@@ -17,6 +17,9 @@ class HelenCover;
 struct HelenMmc;
 class NokiaCmt;
 class NokiaDsp;
+struct CameraSource;
+class StateWriter;
+class StateReader;
 
 template <typename Type> class Savestate;
 template <typename Type> class SavestateProbe;
@@ -41,6 +44,7 @@ struct Omap1510Board {
     bool helen = false;
     uint32_t entry = 0;
     uint16_t screenWidth = 320, screenHeight = 320;
+    bool helen9500 = false, helen9300i = false;
 };
 
 inline constexpr Omap1510Board tungstenTBoard{144000000, 16u << 20, 0x1b47002f, 0x0060, 0x1000, true, true};
@@ -49,6 +53,18 @@ inline constexpr Omap1510Board tungstenT2Board{144000000, 32u << 20, 0x1b47002f,
 // battery cover is closed on MPUIO7 and no card is in the slot on GPIO4.
 inline constexpr Omap1510Board helenBoard{150000000, 64u << 20, 0x1b47002f, 0x0010, 0x0000, false, false,
                                           true, 0x10600000, 640, 200};
+inline constexpr Omap1510Board helen9500Board = [] {
+    auto board = helenBoard;
+    board.helen9500 = true;
+    board.mpuioInputs |= 1u << 1;  // ACX100 IRQ is idle high.
+    return board;
+}();
+
+inline constexpr Omap1510Board helen9300iBoard = [] {
+    auto board = helenBoard;
+    board.helen9300i = true;
+    return board;
+}();
 
 class Omap1510 {
    public:
@@ -108,6 +124,11 @@ class Omap1510 {
     void setMicrophoneSource(const AudioInputSource* source);
     void setMicrophoneFenced(bool fenced);
     void setSerialHooks(bool infrared, const SerialHostHooks* hooks);
+    void saveHelenWifi(StateWriter& archive);
+    void loadHelenWifi(StateReader& archive);
+    void saveHelenCamera(StateWriter& archive);
+    void loadHelenCamera(StateReader& archive);
+    void setHelenCameraSource(const CameraSource* source);
     void setSerialInputs(uint8_t inputs);
     HostUartMode serialMode(bool infrared) const;
     bool serialWantsInput() const;
@@ -157,7 +178,7 @@ class Omap1510 {
 
    private:
     template <typename State> void SaveTo(State& state);
-    template <typename Helper> void DoSaveLoad(Helper& helper, uint32_t version);
+    template <typename Helper> void DoSaveLoad(Helper& helper, uint32_t version, bool loading);
     void runExact(uint64_t end);
     void setHelenCardPin(bool present);
     struct Impl;

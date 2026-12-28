@@ -1,5 +1,6 @@
 struct OmapUart {
-    explicit OmapUart(uint32_t frequency) : cpuFrequency(frequency) {}
+    explicit OmapUart(uint32_t frequency, bool sirStatusIrqs = false)
+        : cpuFrequency(frequency), sirStatusIrqs(sirStatusIrqs) {}
 
     struct Fifo {
         std::array<uint8_t, 64> bytes{};
@@ -38,8 +39,10 @@ struct OmapUart {
     uint8_t frameBofs = 0;
     frondIr::Bytes irEncoded;
     bool irEof = false, irEofPending = false, irLastRead = false, sirStarted = false;
+    bool irTxDone = false;
     uint64_t txAt = 0, rxAt = 0;
     uint32_t cpuFrequency;
+    bool sirStatusIrqs;
     frondIr::SirUnwrapper wire;
 
     bool sir() const { return (registers[8] & 7) == 1; }
@@ -65,6 +68,13 @@ struct OmapUart {
 
     unsigned capacity() const { return fifoControl & 1 ? 64 : 1; }
     bool takesInput() const { return rx.count < capacity(); }
+    bool takesSirFrame() const {
+        return irRxPos == irRxCount && !(registers[15] & 0x20) && (!sirStatusIrqs || !irEof);
+    }
+    bool sirDmaEnabled() const {
+        const auto control = registers[16];
+        return control & 1 ? (control & 6) == 2 : fifoControl & 8;
+    }
 
     uint8_t modemLines() const {
         if (!loopback()) return modem;
@@ -94,7 +104,11 @@ struct OmapUart {
 
     uint8_t interruptId() const {
         unsigned flags = registers[1];
-        if (sir()) return flags & ((irRxPos < irRxCount ? 1 : 0) | (irEofPending ? 0x80 : 0));
+        if (sir()) {
+            // Helen's driver uses the last-byte interrupt to finish a transmitted frame as well.
+            const bool lastByte = sirStatusIrqs && (irLastRead || irTxDone);
+            return flags & ((irRxPos < irRxCount ? 1 : 0) | (irEofPending ? 0x80 : 0) | (lastByte ? 4 : 0));
+        }
         if (flags & 1 && !rx.empty()) return 4;
         if (flags & 2 && tx.empty()) return 2;
         if (flags & 8 && modemDelta) return 0;
@@ -112,7 +126,7 @@ struct OmapUart {
         if (!speed) return;
         if (!sir() && !txAt && !tx.empty() && (!(enhanced & 0x80) || (modemLines() & hostUartCts)))
             txAt = now + byteCycles(speed);
-        if (receive && !rxAt && (sir() ? irRxPos == irRxCount && !(registers[15] & 0x20) : takesInput()))
+        if (receive && !rxAt && (sir() ? takesSirFrame() : takesInput()))
             rxAt = now + (sir() ? 1 : byteCycles(speed));
     }
 
@@ -135,6 +149,7 @@ struct OmapUart {
         if (!speed || length < 2 || length > maxFrame || irTxCount != length || txAt) return;
         frameBofs = registers[18] - 1;
         irWirePos = 0;
+        irTxDone = false;
         irEncoded.clear();
         txAt = now + byteCycles(speed);
     }
@@ -162,7 +177,10 @@ struct OmapUart {
                     ++irWirePos;
                 }
                 if (irWirePos < irEncoded.size()) txAt = sentAt + byteCycles(speed);
-                else endSir();
+                else {
+                    endSir();
+                    irTxDone = sirStatusIrqs;
+                }
             } else if (!tx.empty()) {
                 const uint8_t byte = tx.pop();
                 if (loopback()) {
@@ -175,7 +193,7 @@ struct OmapUart {
         const auto receivedAt = rxAt;
         rxAt = 0;
         if (loopback() || !peer || !peer->read || (peer->pending && !peer->pending(peer->context))) return;
-        if (sir() ? (irRxPos != irRxCount || (registers[15] & 0x20)) : !takesInput()) return;
+        if (!(sir() ? takesSirFrame() : takesInput())) return;
         if (sir()) {
             receiveSir(*peer);
         } else {
@@ -233,7 +251,7 @@ struct OmapUart {
                 } else {
                     const auto id = interruptId();
                     value = id | (!sir() && (fifoControl & 1) ? 0xc0 : 0);
-                    if (sir()) irEofPending = false;
+                    if (sir()) irEofPending = irTxDone = false;
                 }
                 return true;
             case 0x10:
@@ -263,17 +281,40 @@ struct OmapUart {
                     tx.clear();
                     irRxPos = irRxCount = 0;
                     endSir();
-                    irEof = irEofPending = irLastRead = false;
+                    irEof = irEofPending = irLastRead = irTxDone = false;
                     wire.Reset();
                 }
                 break;
+            case 0x28:
+                if (sirStatusIrqs && sir() && !write) {
+                    // Read the status FIFO entry for the complete frame.
+                    irEof = irEofPending = false;
+                    value = 0;
+                    return true;
+                }
+                break;
             case 0x2c:
-                if (sir() && !write) { irEof = irEofPending = irLastRead = false; value = 0; return true; }
+                if (sir() && !write) {
+                    if (!sirStatusIrqs) irEof = irEofPending = irLastRead = false;
+                    value = 0;
+                    return true;
+                }
+                break;
+            case 0x30:
+            case 0x34:
+                if (sirStatusIrqs && sir() && !write) {
+                    value = irEof ? (offset == 0x30 ? uint8_t(irRxCount) : irRxCount >> 8) : 0;
+                    return true;
+                }
                 break;
             case 0x3c:
                 if (sir() && write && (byte & 4)) {
                     sirStarted = true;
                     startSir(now, baud(fastClock));
+                    if (sirStatusIrqs) {
+                        registers[15] = byte & ~4;
+                        return true;
+                    }
                 }
                 break;
             case 0x44:
@@ -298,6 +339,7 @@ struct OmapUart {
         h.DoBuffer(irTx.data(), irTx.size());
         h.Do16(irRxPos).Do16(irRxCount).Do16(irTxCount).Do16(irWirePos).Do8(frameBofs)
             .DoBool(irEof).DoBool(irEofPending).DoBool(irLastRead).DoBool(sirStarted).Do64(txAt).Do64(rxAt);
+        if (version >= 11) h.DoBool(irTxDone);
     }
 
     bool valid() const {

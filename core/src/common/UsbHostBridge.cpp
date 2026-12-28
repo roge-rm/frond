@@ -254,5 +254,6 @@ std::string UsbHostBridge::Describe() const {
 }
 
 uint64_t UsbHostBridge::RouteGeneration() const { return impl->routeGeneration; }
+UsbBusHost* UsbHostBridge::Host() { return impl->host.get(); }
 const UsbBusHost* UsbHostBridge::Host() const { return impl->host.get(); }
 std::vector<std::string> UsbHostBridge::TakeMessages() { return std::move(impl->messages); }

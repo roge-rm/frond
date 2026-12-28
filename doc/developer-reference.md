@@ -110,7 +110,7 @@ The core is in `core/` (based on CloudpilotEmu) and Dynarmic is in `vendor/dynar
 | `--sync-machine KEY`, `--sync-profile NAME` | Use the key to remember the handheld's assigned profile, or name a profile for this run. |
 | `--sync-user NAME`, `--sync-network` | Set the name given to a new Palm on its first HotSync, or route Network HotSync to the built-in Sync Manager, respectively. |
 | `--desktop-socket PATH` | Connect to the desktop launcher's control socket, see [Control socket](#control-socket). Not with `--run-for` or `--script`. |
-| `--pc-link-cable` | Attach the virtual PC Suite cable for a Sony Ericsson P-series phone. |
+| `--pc-link-cable` | Attach the virtual PC link cable for a Sony Ericsson P-series phone or Nokia Communicator. |
 | `--test-palm-wifi` | Refuse session saves, for Palm Wi-Fi Card test runs. Needs `--desktop-socket`, not with `--save-on-disconnect`. |
 | `--save-on-disconnect FILE` | Save the session to this absolute path if the control socket closes without a `quit`, then exit, 1 if that save failed. Holds `FILE.core` locked for the run. Needs `--desktop-socket`. |
 | `--script FILE` | Run console commands from a file at start. One per line, `#` starts a comment. |
@@ -505,6 +505,12 @@ Start the native core with `--pc-link-cable`, or attach the cable through the co
 `phone-sync` needs `--sync-machine`, and uses the profile from `--sync-profile`, else the machine's assignment, else Default. It adds a Frond profile to the phone's Remote sync over ConSvr (TCP 20000) and starts it. The phone then posts SyncML 1.0 messages to `http://169.254.1.1:8080/sync`, one session for each database, and Frond answers as the server. Items are vCard 2.1 and vCalendar 1.0. A session's changes to the profile are kept together when the phone has reported on it, and dropped if it breaks off. `cancel-files` with the job ID stops it.
 
 When reopening a connected save, pass `--pc-link-cable` to attach the cable and let the phone register again. The `pc-link` event reports changes to the link state. File commands take paths such as `C:/Documents/example.jpg`. The `file-progress` event keeps the control request open during a transfer.
+
+### Nokia 9300
+
+Pass the stock `.c01` file with `--device nokia-9300` for 05.22, or `--device nokia-9300i` or `--device nokia-9500` with the model’s own 06.27 set. Supply the matching flash files with `--nokia-language FILE` and `--nokia-user FILE`. Saved machines include the firmware.
+
+Send `fold` with `open` or `closed` to change views. With no argument it reports the current view. The `fold` event reports a change. Use `pc-link-mode` and `pc-link-state` for the USB cable. `nokia-pc-files` returns the PC Suite root drive listing as XML. `phone-sync` uses the assigned Sync Manager profile and exchanges PIM data over USB OBEX.
 
 ### Psion PLP
 

@@ -96,15 +96,12 @@ bool inflateSigned(std::string_view block, std::vector<uint8_t>& out, std::strin
             match = shape[i] == '0' ? digit(block[at + i]) : block[at + i] == shape[i];
         if (!match) continue;
         const auto stream = block.substr(at + shape.size());
-        size_t bytes = 0;
-        void* data = tinfl_decompress_mem_to_heap(stream.data(), stream.size(), &bytes, 0);
-        const bool good = data && bytes && bytes <= maxCore;
-        if (good) {
-            out.assign(static_cast<uint8_t*>(data), static_cast<uint8_t*>(data) + bytes);
-            version = block.substr(at, shape.size() - 1);
-        }
-        mz_free(data);
-        return good;
+        std::vector<uint8_t> data(maxCore);
+        const auto bytes = tinfl_decompress_mem_to_mem(data.data(), data.size(), stream.data(), stream.size(), 0);
+        if (!bytes || bytes == TINFL_DECOMPRESS_MEM_TO_MEM_FAILED) return false;
+        out.assign(data.begin(), data.begin() + bytes);
+        version = block.substr(at, shape.size() - 1);
+        return true;
     }
     return false;
 }
@@ -187,6 +184,21 @@ size_t volumeBytes(std::string_view volume) {
 
 std::vector<uint8_t> copy(std::string_view data) { return {data.begin(), data.end()}; }
 
+Status readCore(std::string_view coreFile, Firmware& result, std::string_view& rofs, RofsHeader& rofsHeader) {
+    std::vector<std::string_view> blocks;
+    if (coreFile.empty() || byteAt(coreFile, 0) != 0xa2) return Status::unrelated;
+    if (!readBlocks(coreFile, blocks) || !inflateCore(blocks, result.core, result.version))
+        return Status::invalidCore;
+    rofs = onlyBlock(blocks, "ROFS");
+    if (!readRofs(rofs, rofsHeader) || rofsHeader.directory != 0x30 || rofsHeader.maximum != rofs.size())
+        return Status::invalidCore;
+    const auto hash = frondSync::Sha256Hex(result.core.data(), result.core.size());
+    for (const auto& known : knownCores)
+        if (hash == known.hash) result.model = known.model;
+    if (result.model == Model::unknown) return Status::otherFirmware;
+    return Status::accepted;
+}
+
 }  // namespace
 
 std::vector<uint8_t> Firmware::rom() const {
@@ -204,23 +216,15 @@ bool LooksLikeCore(std::string_view input) {
 
 Status Import(std::string_view coreFile, std::string_view language, std::string_view user,
               Model wanted, Firmware& firmware) {
-    if (coreFile.empty() || byteAt(coreFile, 0) != 0xa2) return Status::unrelated;
     Firmware result;
-    std::vector<std::string_view> blocks;
-    if (!readBlocks(coreFile, blocks) || !inflateCore(blocks, result.core, result.version))
-        return Status::invalidCore;
-    const auto rofs = onlyBlock(blocks, "ROFS");
+    std::string_view rofs;
     RofsHeader rofsHeader;
-    if (!readRofs(rofs, rofsHeader) || rofsHeader.directory != 0x30 || rofsHeader.maximum != rofs.size())
-        return Status::invalidCore;
-    const auto hash = frondSync::Sha256Hex(result.core.data(), result.core.size());
-    for (const auto& known : knownCores)
-        if (hash == known.hash) result.model = known.model;
-    if (result.model == Model::unknown) return Status::otherFirmware;
-    if (result.model != wanted) return Status::wrongModel;
+    const auto coreStatus = readCore(coreFile, result, rofs, rofsHeader);
+    if (coreStatus != Status::accepted) return coreStatus;
+    if (wanted != Model::unknown && result.model != wanted) return Status::wrongModel;
 
     if (language.empty()) return Status::missingLanguage;
-    blocks.clear();
+    std::vector<std::string_view> blocks;
     if (!readBlocks(language, blocks)) return Status::invalidLanguage;
     const auto rofx = onlyBlock(blocks, "ROFx");
     RofsHeader rofxHeader;
@@ -245,16 +249,23 @@ Status Import(std::string_view coreFile, std::string_view language, std::string_
     return Status::accepted;
 }
 
+Model DetectCore(std::string_view input) {
+    Firmware firmware;
+    std::string_view rofs;
+    RofsHeader header;
+    return readCore(input, firmware, rofs, header) == Status::accepted ? firmware.model : Model::unknown;
+}
+
 const char* Error(Status status) {
     switch (status) {
         case Status::unrelated: return "This isn't a Nokia flash file.";
         case Status::invalidCore: return "The Nokia core file (.c01) is damaged or incomplete.";
         case Status::otherFirmware: return "This Nokia firmware version isn't supported.";
         case Status::wrongModel: return "This firmware is for another Nokia Communicator.";
-        case Status::missingLanguage: return "The Nokia 9300 also needs its language pack (.l18 or similar).";
+        case Status::missingLanguage: return "The Nokia Communicator also needs its language pack (.l18 or similar).";
         case Status::invalidLanguage: return "The Nokia language pack is damaged or incomplete.";
         case Status::otherLanguage: return "The Nokia language pack is for a different firmware version.";
-        case Status::missingUser: return "The Nokia 9300 also needs its user disk (.u18 or similar).";
+        case Status::missingUser: return "The Nokia Communicator also needs its user disk (.u18 or similar).";
         case Status::invalidUser: return "The Nokia user disk is damaged or incomplete.";
         case Status::accepted: return "";
     }

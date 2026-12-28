@@ -1337,14 +1337,30 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
      {.available = true, .width = 208, .height = 320, .storageSlot = DeviceStorageSlot5::memoryStick, .memoryStick = true},
      16 | 32 | 64 | 128, 1024, 156000000},
-    // Boots straight into RAM from the flash set. Not in the picker until it's usable.
-    {deviceTypeNokia9300, "nokia-9300", "Nokia 9300", DeviceGroup5::none, 200503,
-     DeviceCohort5::nokiaS80Flash, DeviceSupport5::staged, DeviceDetect5::nokiaS80Flash, 0, 0,
+    // Boots straight into RAM from the flash set.
+    {deviceTypeNokia9300, "nokia-9300", "Nokia 9300", DeviceGroup5::nokia, 200503,
+     DeviceCohort5::nokiaS80Flash, DeviceSupport5::desktop, DeviceDetect5::nokiaS80Flash, 0, 0,
      DeviceBoard5::omap1510Helen, DeviceArt::nokia9300,
-     {.network = false, .keyboard = false, .serial = false, .usb = false, .fastAudio = false, .infrared = false, .bluetooth = false, .sound = true, .microphone = true},
+     {.network = false, .keyboard = false, .serial = false, .usb = true, .fastAudio = false, .infrared = true, .bluetooth = true, .sound = true, .microphone = true},
      0, 0, 64u << 20, 64u << 20, DisplayMode::mode_640x200, 1u << int(DisplayMode::mode_640x200), false,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2ull << 30,
-     {.width = 640, .height = 200, .storageSlot = DeviceStorageSlot5::mmc},
+     {.available = true, .setup = "nokia-9300", .width = 640, .height = 200, .launcher = "nokia-9300", .storageSlot = DeviceStorageSlot5::mmc},
+     0, 0, 150000000},
+    {deviceTypeNokia9300i, "nokia-9300i", "Nokia 9300i", DeviceGroup5::nokia, 200601,
+     DeviceCohort5::nokiaS80Flash, DeviceSupport5::desktop, DeviceDetect5::nokiaS80Flash, 0, 0,
+     DeviceBoard5::omap1510Helen, DeviceArt::nokia9300i,
+     {.network = false, .keyboard = false, .serial = false, .usb = true, .fastAudio = false, .infrared = true, .bluetooth = true, .sound = true, .microphone = true},
+     0, 0, 64u << 20, 64u << 20, DisplayMode::mode_640x200, 1u << int(DisplayMode::mode_640x200), false,
+     DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2ull << 30,
+     {.available = true, .setup = "nokia-9300i", .width = 640, .height = 200, .launcher = "nokia-9300i", .storageSlot = DeviceStorageSlot5::mmc},
+     0, 0, 150000000},
+    {deviceTypeNokia9500, "nokia-9500", "Nokia 9500", DeviceGroup5::nokia, 200411,
+     DeviceCohort5::nokiaS80Flash, DeviceSupport5::desktop, DeviceDetect5::nokiaS80Flash, 0, 0,
+     DeviceBoard5::omap1510Helen, DeviceArt::nokia9500,
+     {.network = false, .keyboard = false, .serial = false, .usb = true, .fastAudio = false, .infrared = true, .bluetooth = true, .sound = true, .microphone = true},
+     0, 0, 64u << 20, 64u << 20, DisplayMode::mode_640x200, 1u << int(DisplayMode::mode_640x200), false,
+     DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2ull << 30,
+     {.available = true, .setup = "nokia-9500", .width = 640, .height = 200, .camera = true, .launcher = "nokia-9500", .storageSlot = DeviceStorageSlot5::mmc},
      0, 0, 150000000},
     // Spitfire with Windows CE 2.0, keyboard, touch, speaker, serial, IrDA, PC Card and CF.
     {deviceTypeHp360lx, "hp-360lx", "HP 360LX", DeviceGroup5::hp, 199711,
@@ -2308,7 +2324,15 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
     const auto& caps = p.capabilities;
     const bool palmOs = deviceProfileOs5(p) == DeviceOs5::palmOs;
     auto bit = [](bool on, DeviceHardware5 part) { return on ? uint64_t(part) : 0u; };
-    if (deviceTypeIsNokiaS80v25(p.deviceType) && !p.frontend.available) return 0;
+    if (deviceTypeIsNokiaS80v25(p.deviceType)) {
+        if (!p.frontend.available) return 0;
+        return uint64_t(DeviceHardware5::display) | uint64_t(DeviceHardware5::buttons) |
+               uint64_t(DeviceHardware5::builtInKeyboard) | uint64_t(DeviceHardware5::lid) |
+               uint64_t(DeviceHardware5::battery) | uint64_t(DeviceHardware5::callAudio) | uint64_t(DeviceHardware5::network) |
+               bit(caps.sound, DeviceHardware5::speaker) | bit(caps.microphone, DeviceHardware5::microphone) |
+               bit(caps.infrared, DeviceHardware5::infrared) | bit(caps.bluetooth, DeviceHardware5::bluetooth) |
+               bit(caps.usb, DeviceHardware5::usb) | bit(p.frontend.camera, DeviceHardware5::camera);
+    }
     if (deviceTypeIsJornada5(p.deviceType)) {
         if (!p.frontend.available) return 0;
         const bool touchscreen = p.deviceType != deviceTypeHpJornada820;
@@ -2489,6 +2513,7 @@ inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
                                 DeviceHardware5::callAudio, DeviceHardware5::infrared, DeviceHardware5::bluetooth,
                                 DeviceHardware5::usb, DeviceHardware5::network})
             hardware |= uint64_t(part);
+        if (p.deviceType == deviceTypeNokia9500) hardware |= uint64_t(DeviceHardware5::camera);
         return hardware & ~deviceProfileSupportedHardware5(p);
     }
     if (deviceTypeIsNewton5(p.deviceType)) {

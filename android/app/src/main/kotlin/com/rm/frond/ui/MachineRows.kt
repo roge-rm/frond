@@ -121,6 +121,7 @@ internal fun UnavailableRow(title: String, reason: String = Device.HARDWARE_REAS
 
 @Composable
 internal fun PendingAudioRows(device: Device) {
+    if (!device.headphonesSupported) device.reasonFor(Device.HEADPHONES)?.let { UnavailableRow("Headphones", it) }
     device.reasonFor(Device.ATRAC)?.let { UnavailableRow("ATRAC/OpenMG", it) }
     device.reasonFor(Device.SMAF)?.let { UnavailableRow("SMF/SMAF", it) }
     device.reasonFor(Device.WIRED_REMOTE)?.let { UnavailableRow("Headphone remote", it) }
@@ -151,6 +152,7 @@ fun MachineDisplayRows(
     MachineSwitchRow("Smooth pixels", settings.smoothing, listStyle) { onChange(settings.copy(smoothing = it)) }
     if (!device.runs68k) MachineSwitchRow("Show CPU speed", settings.showMips, listStyle) { onChange(settings.copy(showMips = it)) }
     if (device.lcdContrast) MachineContrastRow(settings, listStyle, onChange)
+    if (device.nokiaS80) device.reasonFor(Device.BACKLIGHT)?.let { UnavailableRow("Backlight", it) }
     MachineChoiceRow("Top bar", settings.barMode, BarMode.entries, { it.label }, listStyle) { onChange(settings.copy(barMode = it)) }
     val screenOnly = settings.screenOnly
     MachineSwitchRow("Screen only", screenOnly, listStyle) { onChange(settings.copy(screenOnly = it)) }

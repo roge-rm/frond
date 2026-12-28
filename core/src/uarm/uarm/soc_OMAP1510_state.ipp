@@ -3,7 +3,8 @@
 #include "savestate/SavestateLoader.h"
 
 namespace {
-constexpr uint32_t omapStateVersion = 10;
+constexpr uint32_t omapStateVersion = 10, helenRadioStateVersion = 11, helenAddressStateVersion = 12,
+                   helenWakeStateVersion = 13, helenStateVersion = 14;
 }
 
 void Omap1510::preserveRtcFrom(const Omap1510& previous) {
@@ -14,7 +15,7 @@ void Omap1510::preserveRtcFrom(const Omap1510& previous) {
 }
 
 template <typename Helper>
-void Omap1510::DoSaveLoad(Helper& h, uint32_t version) {
+void Omap1510::DoSaveLoad(Helper& h, uint32_t version, bool loading) {
     auto& state = *impl;
     h.Do64(state.cycle).Do64(state.osExpirations)
         .DoBool(state.irq).DoBool(state.fiq).DoBool(state.bootWindow).Do32(state.dpll);
@@ -114,13 +115,26 @@ void Omap1510::DoSaveLoad(Helper& h, uint32_t version) {
     h.DoBool(disk);
     // Whether a chip is in the socket is the machine's business, checked before this.
     if (disk && parts.disk) parts.disk->State(h, true);
+    if (version >= helenStateVersion) h.Do64(state.usbResetEnd);
+    else if (loading) state.usbResetEnd = UINT64_MAX;
+    if (loading && version < helenWakeStateVersion) state.helenBluetoothWakeUntil = 0;
+    if (version >= helenRadioStateVersion) {
+        state.helenBluetooth->state(h, loading, version >= helenAddressStateVersion);
+        h.Do8(state.uart1.modem);
+        if (version >= helenWakeStateVersion) h.Do64(state.helenBluetoothWakeUntil);
+        if (version == helenRadioStateVersion) {
+            uint64_t oldResetDeadline = UINT64_MAX;
+            h.Do64(oldResetDeadline);
+        }
+    }
 }
 
 template <typename State>
 void Omap1510::SaveTo(State& state) {
     cpuSave(cpu(), state);
     systemStateSave(impl->state, state);
-    auto* chunk = state.GetChunk(ChunkType::omap1510, omapStateVersion);
+    const uint32_t version = impl->board.helen ? helenStateVersion : omapStateVersion;
+    auto* chunk = state.GetChunk(ChunkType::omap1510, version);
     if (!chunk) {
         state.NotifyError();
         return;
@@ -128,7 +142,7 @@ void Omap1510::SaveTo(State& state) {
     impl->bluetooth.backend->Address(impl->bluetooth.address);
     impl->savedWait = waiting();
     SaveChunkHelper helper(*chunk);
-    DoSaveLoad(helper, omapStateVersion);
+    DoSaveLoad(helper, version, false);
 }
 
 void Omap1510::Save(Savestate<ChunkType>& state) { SaveTo(state); }
@@ -136,15 +150,16 @@ void Omap1510::Save(SavestateProbe<ChunkType>& state) { SaveTo(state); }
 
 void Omap1510::Load(SavestateLoader<ChunkType>& state) {
     uint32_t version;
-    auto* chunk = state.GetChunkOrFail(ChunkType::omap1510, omapStateVersion, "OMAP1510", version);
+    const uint32_t maxVersion = impl->board.helen ? helenStateVersion : omapStateVersion;
+    auto* chunk = state.GetChunkOrFail(ChunkType::omap1510, maxVersion, "OMAP1510", version);
     if (!chunk) return;
     const bool hadBootWindow = impl->bootWindow;
     LoadChunkHelper helper(*chunk);
-    DoSaveLoad(helper, version);
+    DoSaveLoad(helper, version, true);
     const bool bluetoothPowered = impl->board.tungstenT && impl->keypad.columns & bluetoothPower;
     if (version >= 6) impl->bluetooth.powered = bluetoothPowered;
     else impl->bluetooth.setPower(bluetoothPowered, false);
-    impl->uart1.modem = bluetoothPowered ? hostUartCts : 0;
+    if (version < helenRadioStateVersion) impl->uart1.modem = bluetoothPowered ? hostUartCts : 0;
     if (!chunk->IsAtEnd()) {
         state.NotifyError();
         return;
@@ -155,7 +170,9 @@ void Omap1510::Load(SavestateLoader<ChunkType>& state) {
         if (!ch.enabled()) continue;
         const unsigned request = ch.request();
         const bool boardRequest = impl->board.helen && (request == Impl::panelRequest || request == 14 || request == 15 ||
-                                                       request == HelenMmc::dmaTx || request == HelenMmc::dmaRx);
+                                                       request == sirDmaTx || request == sirDmaRx ||
+                                                       request == HelenMmc::dmaTx || request == HelenMmc::dmaRx ||
+                                                       (impl->helenCamera && request == HelenCamera::request));
         if ((request != 16 && request != 17 && !boardRequest) || !ch.elements || !ch.frames) {
             state.NotifyError();
             return;
@@ -165,10 +182,13 @@ void Omap1510::Load(SavestateLoader<ChunkType>& state) {
     if (impl->board.helen) {
         const auto& parts = impl->extras;
         if ((activeDma && impl->nextDma == UINT64_MAX) || !parts.uart2.valid() || !parts.keyboard.valid() ||
-            (parts.disk && !parts.disk->StateValid()) || version != omapStateVersion) {
+            (parts.disk && !parts.disk->StateValid()) || version < omapStateVersion ||
+            !impl->helenBluetooth->valid() || (impl->uart1.modem & ~hostUartCts) ||
+            impl->helenBluetooth->localAddress()[5] != 2) {
             state.NotifyError();
             return;
         }
+        if (parts.phone) parts.phone->services().setBluetoothAddress(impl->helenBluetooth->localAddress());
         if (parts.disk) impl->extras.disk->InvalidateReads();
     } else if (activeDma != (impl->nextDma != UINT64_MAX) || (activeDma && impl->nextDma <= impl->cycle)) {
         state.NotifyError();

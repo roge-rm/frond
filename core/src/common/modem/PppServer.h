@@ -40,6 +40,8 @@ class PppServer : public ModemLine {
     size_t ToModem(uint8_t* data, size_t max, uint64_t now) override;
     bool Carrier(uint64_t now) const override;
     void Service(uint64_t now) override;
+    // An LCP Terminate-Request for a peer restored after its server connection was lost.
+    static std::vector<uint8_t> TerminationFrame();
 
     Phase GetPhase() const { return phase; }
     bool LcpOpen() const { return lcp.ackedOurs && lcp.ackedTheirs; }

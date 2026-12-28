@@ -73,7 +73,7 @@ struct OmapUsbDevice {
     uint16_t selection = 0, systemConfig = 0, irqEnable = 0, irqStatus = 0;
     uint16_t deviceStatus = 0, frameNumber = 0;
     uint8_t setupCursor = 0, deviceAddress = 0, nextAddress = 0xff;
-    bool clockOn = false, vbus = false;
+    bool clockOn = false, vbus = false, attachOnVbus = false;
     uint32_t enableCount = 0;
     void (*notify)(void*) = nullptr;
     void* notifyContext = nullptr;
@@ -83,7 +83,9 @@ struct OmapUsbDevice {
     bool enabled() const { return (systemConfig & pullup) && (systemConfig & configLock); }
     bool listening() const { return enabled() && clockOn && vbus; }
     bool generalIrq() const {
-        return clockOn && ((irqEnable & irqStatus & irqState) || ((irqEnable & irqIn0) && (irqStatus & irqControl)));
+        // The device state interrupt uses the interface clock, including on detach.
+        return ((clockOn || attachOnVbus) && (irqEnable & irqStatus & irqState)) ||
+               (clockOn && (irqEnable & irqIn0) && (irqStatus & irqControl));
     }
     bool nonIsoIrq() const { return clockOn && (irqEnable & irqStatus & (irqOut | irqIn)); }
     bool isoIrq() const { return clockOn && (irqEnable & irqStatus & irqFrame); }
@@ -109,11 +111,16 @@ struct OmapUsbDevice {
 
     void linkChanged(bool wasListening) {
         const bool present = listening();
-        if (wasListening == present) return;
-        if (present) ++enableCount;
-        else clearBus();
-        changeState(present ? attached : 0);
-        poke();
+        const bool busAttached = attachOnVbus ? vbus : present;
+        if (wasListening != present) {
+            if (present) ++enableCount;
+            else clearBus();
+            changeState(busAttached ? attached : 0);
+            poke();
+        } else if (attachOnVbus && busAttached != bool(deviceStatus & attached)) {
+            changeState(busAttached ? attached : 0);
+            poke();
+        }
     }
 
     void setConnection(bool clock, bool power) {

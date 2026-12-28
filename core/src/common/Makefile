@@ -88,6 +88,8 @@ SOURCE_CXX = 						\
 	sync/PhoneBackup.cpp \
 	sync/SyncMl.cpp \
 	sync/SyncMlDoc.cpp \
+	sync/SyncMlWbxml.cpp \
+	sync/NokiaSync.cpp \
 	sync/VObject.cpp \
 	sync/MagicCapSync.cpp \
 	sync/PimRecord.cpp			\

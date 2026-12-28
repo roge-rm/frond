@@ -1,6 +1,7 @@
 #ifndef FROND_NOKIA_S80_IMAGE_H
 #define FROND_NOKIA_S80_IMAGE_H
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -9,6 +10,8 @@
 // Nokia Series 80 2.0 firmware (9300, 9300i, 9500): the core (.c01), one language pack (.lNN) and
 // the user disk (.uNN) as Nokia's flash files.
 namespace nokiaS80Image {
+
+constexpr std::size_t maxFlashFileBytes = 40u << 20;
 
 enum class Model { unknown, nokia9300, nokia9300i, nokia9500 };
 
@@ -32,6 +35,7 @@ struct Firmware {
 
 // True for a flash file with a ROFS, so other firmware checks can be skipped.
 bool LooksLikeCore(std::string_view input);
+Model DetectCore(std::string_view input);
 // Fills firmware only when the whole set is accepted for the wanted model.
 Status Import(std::string_view core, std::string_view language, std::string_view user,
               Model wanted, Firmware& firmware);

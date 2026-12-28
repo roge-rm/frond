@@ -1,5 +1,6 @@
 #include "Wbxml.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 
@@ -46,7 +47,15 @@ struct Decoder {
     size_t size, pos{0};
     std::string table{};
     uint8_t page{0};
+    size_t textBytes{0}, elements{0};
+    static constexpr size_t maxTextBytes = 16u << 20, maxElements = 200000;
 
+    bool Append(WbxmlNode& node, const char* value, size_t length) {
+        if (length > maxTextBytes - textBytes) return false;
+        textBytes += length;
+        node.text.append(value, length);
+        return true;
+    }
     bool Byte(uint8_t& value) {
         if (pos >= size) return false;
         value = data[pos++];
@@ -63,7 +72,7 @@ struct Decoder {
         return false;
     }
     bool Element(WbxmlNode& node, uint8_t token, int depth) {
-        if (token & attributeBit || depth > 64) return false;
+        if (token & attributeBit || depth > 64 || ++elements > maxElements) return false;
         node.page = page;
         node.tag = token & 0x3f;
         if (!(token & contentBit)) return true;
@@ -77,16 +86,17 @@ struct Decoder {
                 const size_t start = pos;
                 while (pos < size && data[pos]) ++pos;
                 if (pos >= size) return false;
-                node.text.append(reinterpret_cast<const char*>(data + start), pos - start);
+                if (!Append(node, reinterpret_cast<const char*>(data + start), pos - start)) return false;
                 ++pos;
             } else if (b == strT) {
                 uint32_t offset;
                 if (!MultiByte(offset) || offset >= table.size()) return false;
-                node.text += table.c_str() + offset;
+                const auto endOfText = std::min(table.find('\0', offset), table.size());
+                if (!Append(node, table.data() + offset, endOfText - offset)) return false;
             } else if (b == opaque) {
                 uint32_t length;
                 if (!MultiByte(length) || length > size - pos) return false;
-                node.text.append(reinterpret_cast<const char*>(data + pos), length);
+                if (!Append(node, reinterpret_cast<const char*>(data + pos), length)) return false;
                 node.opaque = true;
                 pos += length;
             } else if ((b & 0x3f) >= 5) {
@@ -112,8 +122,15 @@ std::string WbxmlNode::Text(uint8_t childPage, uint8_t childTag, const std::stri
 }
 
 std::vector<uint8_t> EncodeWbxml(const WbxmlNode& root) {
-    // Version 1.3, unknown public identifier, UTF-8, empty string table.
-    std::vector<uint8_t> out{0x03, 0x01, 0x6a, 0x00};
+    return EncodeWbxmlDocument(root, 1, 3);
+}
+
+std::vector<uint8_t> EncodeWbxmlDocument(const WbxmlNode& root, uint32_t publicId, uint8_t version) {
+    // UTF-8, empty string table.
+    std::vector<uint8_t> out{version};
+    PutMultiByte(out, publicId);
+    out.push_back(0x6a);
+    out.push_back(0);
     uint8_t page = 0;
     EncodeNode(root, page, out);
     return out;

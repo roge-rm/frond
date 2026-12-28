@@ -14,7 +14,11 @@ import java.nio.file.Files
 import java.nio.file.StandardOpenOption
 
 internal object RitaFirmware {
-    const val LIMIT = 32L shl 20
+    private const val RITA_FILE_LIMIT = 32L shl 20
+    // The Nokia 9300i core is larger than 32 MiB.
+    private const val NOKIA_FLASH_FILE_LIMIT = 40L shl 20
+
+    fun limit(device: Device) = if (device.nokiaS80) NOKIA_FLASH_FILE_LIMIT else RITA_FILE_LIMIT
     private const val SAVE_ERROR = "Couldn't save the firmware set."
     const val IN_USE = "The firmware set is in use. Try again."
     private val names = listOf("core.bin", "language.bin", "c-drive.bin")
@@ -26,7 +30,9 @@ internal object RitaFirmware {
         val drive = File(directory, names[2])
         val complete get() = core.isFile && language.isFile && drive.isFile
         val any get() = File(directory, "any-firmware").isFile
-        val arguments get() = listOf(core.path, "--p900-rolf", language.path, "--p900-cdrive", drive.path) +
+        fun arguments(device: Device) = if (device.nokiaS80)
+            listOf(core.path, "--nokia-language", language.path, "--nokia-user", drive.path)
+        else listOf(core.path, "--p900-rolf", language.path, "--p900-cdrive", drive.path) +
             if (any) listOf("--any-firmware") else emptyList()
     }
 
@@ -56,7 +62,7 @@ internal object RitaFirmware {
         return removed
     }
 
-    private fun copy(open: () -> InputStream?, file: File): Boolean = try {
+    private fun copy(open: () -> InputStream?, file: File, limit: Long): Boolean = try {
         val input = open() ?: throw IOException()
         input.use {
             file.outputStream().use { output ->
@@ -66,7 +72,7 @@ internal object RitaFirmware {
                     val count = it.read(buffer)
                     if (count < 0) break
                     size += count
-                    if (size > LIMIT) throw IOException()
+                    if (size > limit) throw IOException()
                     output.write(buffer, 0, count)
                 }
                 output.fd.sync()
@@ -99,7 +105,7 @@ internal object RitaFirmware {
                 val directory = Files.createTempDirectory(target.toPath(), ".pending-set-").toFile()
                 pending = directory
                 for ((index, uri) in picks.withIndex()) {
-                    if (uri != null && !copy({ open(uri) }, File(directory, names[index])))
+                    if (uri != null && !copy({ open(uri) }, File(directory, names[index]), limit(device)))
                         return@withContext "Couldn't read ${name(uri) ?: uri}."
                 }
                 val error = P900FirmwareNative.validate(device.id, directory.path, any)

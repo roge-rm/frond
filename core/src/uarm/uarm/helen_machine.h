@@ -16,7 +16,7 @@
 // it is copied to where the boot loader leaves it and started there.
 class HelenMachine {
    public:
-    enum class Model { nokia9300 };
+    enum class Model { nokia9300, nokia9500, nokia9300i };
     enum class Engine { exact, fast };
 
     static constexpr uint32_t coreAddress = 0x10600000;
@@ -59,6 +59,7 @@ class HelenMachine {
     // hardware() is replaced at a restart, and its clock starts from 0 again. elapsed() carries on.
     Omap1510& hardware() { return *soc; }
     const Omap1510& hardware() const { return *soc; }
+    void setInfraredHooks(const SerialHostHooks* hooks);
     uint64_t elapsed() const { return past + soc->cycles(); }
     NokiaCmt& phone() { return cmt; }
     void pressPowerKey(bool down) { cmt.services().powerKey(down, soc->cycles()); }
@@ -82,6 +83,7 @@ class HelenMachine {
     bool insertDisk(std::vector<uint8_t> image);
 
     const Omap1510Board& board;
+    SerialHostHooks infraredHooks{};
     const std::vector<uint8_t> core;
     const Engine engine;
     uint32_t coreCheck = 0, diskCheck = 0;

@@ -25,6 +25,25 @@ public:
     explicit Ssi(uint64_t clocksPerMillisecond, bool trace = false)
         : wakeInterval(clocksPerMillisecond), trace(trace) {}
 
+    struct E90Peer {
+        uint32_t linkUpWord;
+        void (*receive)(void*, const std::vector<uint8_t>&, uint64_t);
+        void* context;
+    };
+
+    Ssi(uint64_t clocksPerMillisecond, E90Peer peer)
+        : wakeInterval(clocksPerMillisecond), trace(false), e90(peer) {}
+
+    bool queueE90(std::vector<uint8_t> packet) {
+        if (!e90.linkUpWord || link != Link::active || packet.empty() ||
+            packet.size() > maxPacketWords * 4 || pending.size() >= maxQueuedPackets)
+            return false;
+        packet.resize((packet.size() + 3) & ~size_t(3));
+        pending.push_back(std::move(packet));
+        startResponse();
+        return true;
+    }
+
     bool cawake() const { return remoteWake; }
     bool apeResetReleased() const { return powered; }
 
@@ -39,6 +58,7 @@ public:
         resetRequested = resetRequest;
     }
     bool portIrq() const { return (portStatus() & portEnable[0]) != 0; }
+    bool port1Irq1() const { return (portStatus() & portEnable[1]) != 0; }
     bool dmaIrq() const { return (gddStatus & gddEnable) != 0; }
     uint64_t deadline() const { return nextWake; }
 
@@ -48,8 +68,10 @@ public:
         switch (link) {
             case Link::waiting:
                 remoteWake = true;
-                controlRx.push_back(bootInfoReq | 1);
-                link = Link::bootRequest;
+                if (!e90.linkUpWord) {
+                    controlRx.push_back(bootInfoReq | 1);
+                    link = Link::bootRequest;
+                }
                 break;
             case Link::wakeTest:
                 remoteWake = true;
@@ -72,7 +94,8 @@ public:
             const unsigned port = (offset - 0x2000) / 0x1000;
             const bool receiver = (offset & 0x800) != 0;
             const bool ok = portAccess(port, receiver, offset & 0x7ff, write, value, now);
-            if (port == 0 && !write && receiver && (offset & 0x7ff) == 0x80)
+            if (port == 0 && (offset & 0x7ff) == 0x80 &&
+                ((!write && receiver) || (e90.linkUpWord && write && !receiver)))
                 runDma(now, ramAccess);
             return ok;
         }
@@ -81,7 +104,9 @@ public:
             case 0x0010:
                 if (write && (value & 2)) {
                     const bool wasPowered = powered;
+                    const auto peer = e90;
                     *this = Ssi(wakeInterval, trace);
+                    e90 = peer;
                     powered = wasPowered;
                 }
                 return latch(sysConfig, write, value, 0x3019);
@@ -90,6 +115,7 @@ public:
                 if (write) gddStatus &= ~value;
                 return readOnly(gddStatus, write, value);
             case 0x0804: return latch(gddEnable, write, value, 0xff);
+            case 0x0810: return readOnly(e90.linkUpWord ? portStatus() : 0, write, value);
             case 0x0808: return readOnly(portStatus(), write, value);
             case 0x0818: return readOnly(0, write, value);
             case 0x080c:
@@ -131,6 +157,7 @@ private:
     static constexpr uint8_t selfTest = 0x35, selfTestRunReq = 0, selfTestResultsReq = 2;
     static constexpr uint8_t selfTestNotSupported = 4;
     static constexpr uint8_t simDisconnected = 6, simRemoved = 5, secNoSim = 0x16, secCardUnknown = 0x16;
+    static constexpr uint32_t e90Ready = 0x83000000;
     enum class Link { waiting, bootRequest, wakeTest, wakeTestRaised, wakeTestSent, active };
 
     struct DmaChannel {
@@ -143,6 +170,8 @@ private:
     bool trace, powered = false, resetRequested = false, remoteWake = false, receiveReady = false;
     Link link = Link::waiting;
     unsigned requestWords = 0;
+    E90Peer e90{};
+    bool e90Announced = false, e90HeaderRead = false, e90TxReady = false;
     uint16_t epocInfoObject = 0;
     uint8_t rxSequence = 0, txSequence = 0;
     std::vector<uint8_t> request;
@@ -178,6 +207,7 @@ private:
         nextWake = UINT64_MAX;
         rxSequence = txSequence = 0;
         requestWords = epocInfoObject = 0;
+        e90Announced = e90HeaderRead = e90TxReady = false;
         request.clear();
         pending.clear();
         simNotified.reset();
@@ -186,7 +216,8 @@ private:
     }
 
     void startBoot(uint64_t now) {
-        if (powered && link == Link::waiting && nextWake == UINT64_MAX && (portEnable[0] & (1u << 8)))
+        if (powered && link == Link::waiting && nextWake == UINT64_MAX &&
+            (e90.linkUpWord || (portEnable[0] & (1u << 8))))
             nextWake = now + wakeInterval;
     }
 
@@ -206,7 +237,7 @@ private:
         const uint32_t old = wake[port];
         if (offset == 4) wake[port] &= ~(value & 0xff);
         else wake[port] |= value & 0xff;
-        if (port != 0 || old == wake[0]) return true;
+        if (port != 0 || old == wake[0] || e90.linkUpWord) return true;
 
         if (!wake[0] && link == Link::wakeTest) {
             nextWake = now + wakeInterval;
@@ -245,7 +276,7 @@ private:
     }
 
     void finishReceive(uint64_t now) {
-        if (!pending.empty()) return;
+        if (e90.linkUpWord || !pending.empty()) return;
         if (remoteWake && receiveReady) {
             controlRx.push_back(0);  // SW_BREAK
             receiveReady = false;
@@ -262,6 +293,11 @@ private:
         fifo.pop_front();
         if (trace && channel == 0) std::fprintf(stderr, "n900 mcsaab CMT -> APE %08x\n", word);
         if (channel == 0) {
+            if (e90.linkUpWord) {
+                if (word == e90Ready && requestWords) e90TxReady = true;
+                if (e90Announced && !pending.empty() && word == e90Header(pending.front().size() / 4))
+                    e90HeaderRead = true;
+            }
             if (word == wakeTestOk && link == Link::wakeTestSent) {
                 link = Link::active;
                 remoteWake = false;
@@ -274,8 +310,57 @@ private:
         return word;
     }
 
+    static uint32_t e90Header(unsigned words) {
+        return 0x73000000u | (words << 8) | (0x73 ^ (words >> 8) ^ (words & 0xff));
+    }
+
+    void e90Control(uint32_t value) {
+        if (!powered || !remoteWake || controlRx.size() >= maxQueuedPackets) return;
+        if (!value) {
+            resetLink();
+            remoteWake = true;
+            link = Link::active;
+            controlRx.push_back(e90.linkUpWord);
+            return;
+        }
+        if (link != Link::active) return;
+        const unsigned words = (value >> 8) & 0xffff;
+        switch (value >> 24) {
+            case 0x73:
+                if (!requestWords && words && words <= maxPacketWords && value == e90Header(words)) {
+                    requestWords = words;
+                    request.clear();
+                    e90TxReady = false;
+                    controlRx.push_back(e90Ready);
+                }
+                break;
+            case 0x83:
+                if (value == e90Ready && e90HeaderRead) {
+                    receiveReady = true;
+                    startResponse();
+                }
+                break;
+            case 0xca:
+                controlRx.push_back(0xc3000000);
+                break;
+            case 0xc3:
+                if (e90Announced && !pending.empty()) {
+                    const auto header = e90Header(pending.front().size() / 4);
+                    if (std::find(controlRx.begin(), controlRx.end(), header) == controlRx.end()) {
+                        e90HeaderRead = false;
+                        controlRx.push_back(header);
+                    }
+                }
+                break;
+        }
+    }
+
     void sendWord(unsigned channel, uint32_t value, uint64_t now) {
         if (channel == 0) {
+            if (e90.linkUpWord) {
+                e90Control(value);
+                return;
+            }
             if (trace) std::fprintf(stderr, "n900 mcsaab APE -> CMT %08x\n", value);
             switch (value >> 28) {
                 case 1:
@@ -306,11 +391,12 @@ private:
                     break;
                 default: break;
             }
-        } else if (channel == dataChannel && requestWords) {
+        } else if (channel == dataChannel && requestWords && (!e90.linkUpWord || e90TxReady)) {
             if (request.size() < maxPacketWords * 4)
                 for (unsigned byte = 0; byte < 4; ++byte) request.push_back(value >> (byte * 8));
             if (!--requestWords) {
-                dispatch(now);
+                if (!e90.linkUpWord) dispatch(now);
+                else if (e90.receive) e90.receive(e90.context, request, now);
                 request.clear();
             }
         }
@@ -363,6 +449,10 @@ private:
                 ok &= channel == 0 || channel == dataChannel;
             } else {
                 ok &= sync >= 1 && sync <= 8 && ch.dest == peripheral && amode == 1;
+                if (ok && e90.linkUpWord && channel == dataChannel) {
+                    if (!requestWords || !e90TxReady) continue;
+                    ok &= ch.count <= requestWords;
+                }
             }
             for (unsigned n = 0; ok && n < ch.count; ++n) {
                 uint32_t word = 0;
@@ -388,10 +478,19 @@ private:
     }
 
     void startResponse() {
-        if (!receiveReady || pending.empty() || !dataRx.empty() || controlRx.size() >= maxQueuedPackets)
-            return;
+        if (pending.empty() || !dataRx.empty()) return;
         const auto& packet = pending.front();
-        controlRx.push_back(startTransfer | (uint32_t(packet.size() / 4) << 8) | rxSequence++);
+        if (e90.linkUpWord) {
+            if (!e90Announced && controlRx.size() < maxQueuedPackets) {
+                e90Announced = true;
+                controlRx.push_back(e90Header(packet.size() / 4));
+            }
+            if (!receiveReady) return;
+            e90Announced = e90HeaderRead = receiveReady = false;
+        } else {
+            if (!receiveReady || controlRx.size() >= maxQueuedPackets) return;
+            controlRx.push_back(startTransfer | (uint32_t(packet.size() / 4) << 8) | rxSequence++);
+        }
         for (size_t i = 0; i < packet.size(); i += 4)
             dataRx.push_back(uint32_t(packet[i]) | (uint32_t(packet[i + 1]) << 8) |
                              (uint32_t(packet[i + 2]) << 16) | (uint32_t(packet[i + 3]) << 24));

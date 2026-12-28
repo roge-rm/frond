@@ -2,15 +2,20 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <memory>
 #include <optional>
+#include <string>
+#include <utility>
 #include <vector>
 
-#include "DeviceControls.h"
 #include "HelenDecoders.h"
 #include "SoC.h"
+#include "UsbHostHooks.h"
+#include "device_profile5.h"
 #include "helen_cover.h"
 #include "helen_doc_image.h"
 #include "helen_keys.h"
@@ -18,7 +23,7 @@
 #include "nokia_s80_image.h"
 
 // Nokia's Series 80 phones: both screens and their keys, resets and saved machines.
-class HelenSoc final : public SoC {
+class HelenSoc final : public SoC, private HostInfraredPort {
    public:
     // The session's firmware: the ROM's length in four bytes, the ROM and the factory disk.
     static std::vector<uint8_t> PackFirmware(const nokiaS80Image::Firmware& parts) {
@@ -39,7 +44,7 @@ class HelenSoc final : public SoC {
     }
 
     static std::unique_ptr<HelenSoc> Create(DeviceType5 device, std::vector<uint8_t> firmware, HelenMachine::Engine engine) {
-        if (device != deviceTypeNokia9300 || !MatchesFirmware(firmware)) return {};
+        if (!deviceTypeIsNokiaS80v25(device) || !MatchesFirmware(firmware)) return {};
         useHelenDecoders();
         auto soc = std::unique_ptr<HelenSoc>(new HelenSoc(device, std::move(firmware), engine));
         auto machine = soc->Fresh();
@@ -69,7 +74,21 @@ class HelenSoc final : public SoC {
         uint64_t spent = 0;
         while (spent < cycles) {
             PumpInput();
-            if (!machine->run(start + std::min<uint64_t>(cycles, spent + CoreHz() / 1000))) return cycles;
+            const auto now = machine->elapsed();
+            auto end = start + std::min<uint64_t>(cycles, spent + CoreHz() / 1000);
+            if (usbHooks.tick) {
+                usbHooks.tick(usbHooks.context, GetTime());
+                machine->hardware().updateUsbIrqs();
+                const auto wake = usbHooks.wake(usbHooks.context);
+                if (wake != UINT64_MAX) {
+                    // The 150 MHz device runs three clocks in 20 ns.
+                    const auto wakeClock = wake / 20 * 3 + (wake % 20 * 3 + 19) / 20;
+                    end = std::min(end, std::max(now + 1, wakeClock));
+                }
+            }
+            const auto restarts = machine->restarts();
+            if (!machine->run(end)) return cycles;
+            if (restarts != machine->restarts()) ResetUsbHost();
             spent = machine->elapsed() - start;
             if (HostInputPending()) break;
         }
@@ -87,7 +106,7 @@ class HelenSoc final : public SoC {
     bool Load(size_t size, void* bytes) override {
         if (!size) return bool(machine);
         std::string why;
-        auto next = HelenMachine::reopen(HelenMachine::Model::nokia9300, Rom(), engine, FactoryDisk(),
+        auto next = HelenMachine::reopen(Model(), Rom(), engine, FactoryDisk(),
                                          static_cast<const uint8_t*>(bytes), size, why);
         if (!next) {
             std::cerr << why << '\n';
@@ -103,6 +122,7 @@ class HelenSoc final : public SoC {
     void Reset() override {
         SoC::Reset();
         machine->restart();
+        ResetUsbHost();
         Forget();
     }
     // Back to the factory disk and an empty phone memory.
@@ -115,8 +135,28 @@ class HelenSoc final : public SoC {
         SetFoldOpen(open);
     }
 
+    UsbDevicePort GetUsbPort() { return machine->hardware().usbPort(); }
+    void SetUsbCable(bool attached) {
+        usbAttached = attached;
+        machine->hardware().setUsbCable(attached);
+    }
+    bool UsbCableAttached() const { return usbAttached; }
+    void SetCameraSource(const CameraSource* source) { machine->hardware().setHelenCameraSource(source); }
+    void SetUsbHostHooks(const UsbHostHooks* hooks) {
+        usbHooks = hooks ? *hooks : UsbHostHooks{};
+        GetUsbPort().SetNotify(usbHooks.pinsChanged, usbHooks.context);
+    }
+
     bool Halted() const { return machine->fault().size != 0; }
     const HelenMachine& Machine() const { return *machine; }
+
+    bool SetMessaging(std::shared_ptr<frondRadio::MessagingRouter> router, std::shared_ptr<frondRadio::MmsService> mms,
+                      std::string number) {
+        messagingRouter = std::move(router);
+        messagingMms = std::move(mms);
+        messagingNumber = std::move(number);
+        return ConnectMessaging();
+    }
 
     AudioInputDemand MicrophoneDemand() override { return machine->microphoneDemand(); }
     void SetMicrophoneSource(const AudioInputSource* source) override {
@@ -129,8 +169,19 @@ class HelenSoc final : public SoC {
         UpdateAudioQueue();
     }
 
+    HostInfraredPort* InfraredHostPort() override { return this; }
+    bool SetBluetooth(const std::string& path, std::string& error) override {
+        return machine->hardware().setBluetooth(path, error);
+    }
+    std::string BluetoothState() override { return machine->hardware().bluetoothState(); }
     bool KeyboardAttached() const override { return false; }
     bool GuestServicesSupported() const override { return false; }
+    bool BatterySupported() const override { return true; }
+    bool SetBattery(const BatteryPower& value) override {
+        battery = value;
+        machine->phone().services().setBattery(value, machine->hardware().cycles());
+        return true;
+    }
     bool LcdEnabled() override { return true; }
     uint32_t* GetPendingFrame(uint32_t& first, uint32_t& last) override {
         const bool open = Open();
@@ -217,8 +268,13 @@ class HelenSoc final : public SoC {
         return {at, at + RomSize(firmware)};
     }
     std::vector<uint8_t> FactoryDisk() const { return {firmware.end() - HelenDoc::imageSize, firmware.end()}; }
+    HelenMachine::Model Model() const {
+        if (device == deviceTypeNokia9500) return HelenMachine::Model::nokia9500;
+        if (device == deviceTypeNokia9300i) return HelenMachine::Model::nokia9300i;
+        return HelenMachine::Model::nokia9300;
+    }
     std::unique_ptr<HelenMachine> Fresh() const {
-        auto next = HelenMachine::create(HelenMachine::Model::nokia9300, Rom(), engine, FactoryDisk());
+        auto next = HelenMachine::create(Model(), Rom(), engine, FactoryDisk());
         // The VirtualSim is in the phone.
         if (next) next->phone().services().setSim(true);
         return next;
@@ -228,18 +284,62 @@ class HelenSoc final : public SoC {
         lidWanted.reset();
         redraw = true;
     }
+    void ResetUsbHost() {
+        SetUsbCable(false);
+        SetUsbHostHooks(&usbHooks);
+        if (usbHooks.replaced) usbHooks.replaced(usbHooks.context);
+    }
     void Replace(std::unique_ptr<HelenMachine> next) {
         SoC::Reset();
+        if (infraredHooks.replaced) infraredHooks.replaced(infraredHooks.context);
+        if (machine) next->hardware().preserveBluetoothFrom(machine->hardware(), false);
         machine = std::move(next);
+        ResetUsbHost();
+        if (infraredHooks.read) machine->setInfraredHooks(&infraredHooks);
+        if (const auto* ports = std::getenv("FROND_NOKIA_9300_GSM_LINK")) {
+            auto& line = machine->phone().services().phoneLine();
+            line.SetLink(frondRadio::CellularLink::Local(ports));
+            if (!line.Linked()) std::fprintf(stderr, "The phone could not open its local link\n");
+        }
+        machine->phone().services().enablePacketData();
+        // A loaded guest can still be displaying the setting from when it was saved.
+        machine->phone().services().setBattery(battery, machine->hardware().cycles(), true);
+        ConnectMessaging();
         machine->setMicrophoneSource(microphone);
         machine->setMicrophoneFenced(audioFenced);
         UpdateAudioQueue();
         Forget();
     }
 
+    bool ConnectMessaging() {
+        if (!messagingRouter) return false;
+        auto& isi = machine->phone().services();
+        if (!isi.phoneLine().SetMessaging(messagingRouter, messagingNumber, {true, bool(messagingMms)})) return false;
+        isi.setMms(messagingMms, messagingNumber);
+        return true;
+    }
+
     void UpdateAudioQueue() {
         machine->setAudioQueue(pcmEnabled && !pcmSuspended && !audioFenced ? audioQueue : nullptr);
     }
+
+    uint64_t Time() override { return GetTime(); }
+    bool SetHooks(const SerialHostHooks* hooks) override {
+        infraredHooks = hooks ? *hooks : SerialHostHooks{};
+        machine->setInfraredHooks(hooks);
+        return true;
+    }
+    bool PowerEnabled() override { return Mode().transmit; }
+    bool ReceiveEnabled() override { return Mode().receive; }
+    HostUartMode Mode() override { return machine->hardware().serialMode(true); }
+    bool PreserveStreamOnModeChange() const override { return true; }
+    void Kick() override { machine->hardware().kickSerial(); }
+    bool HostIoPaused() override { return Halted(); }
+    bool Sleeping() override { return false; }
+    bool KeyboardAttached() override { return false; }
+    SerialHostHooks infraredHooks{};
+    UsbHostHooks usbHooks{};
+    bool usbAttached = false;
 
     bool Open() const { return machine->hardware().helenLidOpen(); }
     void Key(KeyId key, bool down) {
@@ -278,6 +378,9 @@ class HelenSoc final : public SoC {
     HelenMachine::Engine engine;
     std::vector<uint8_t> firmware, saved;
     std::unique_ptr<HelenMachine> machine;
+    std::shared_ptr<frondRadio::MessagingRouter> messagingRouter;
+    std::shared_ptr<frondRadio::MmsService> messagingMms;
+    std::string messagingNumber;
     std::array<uint16_t, width * height> panel{};
     std::array<uint32_t, width * height> pixels{};
     KeyId jamKey = keyInvalid;

@@ -81,6 +81,43 @@ class RitaFirmwareTest {
         assertEquals(setOf(active.directory, other), tmp.root.listFiles().orEmpty().filter { it.isDirectory }.toSet())
     }
 
+    @Test fun nokia9300UsesTheSameImportAndLaunchFiles() = checkNokia("nokia-9300", "FROND_NOKIA_9300_IMAGES", "RAE6n5221")
+
+    @Test fun nokia9500UsesTheSameImportAndLaunchFiles() = checkNokia("nokia-9500", "FROND_NOKIA_9500_IMAGES", "RA2n6270")
+
+    @Test fun nokia9300iUsesTheSameImportAndLaunchFiles() = checkNokia("nokia-9300i", "FROND_NOKIA_9300I_IMAGES", "RA8n6270")
+
+    private fun checkNokia(id: String, imageFolder: String, stem: String) = runBlocking {
+        val folder = System.getenv(imageFolder)
+        assumeTrue(folder != null)
+        val source = File(checkNotNull(folder))
+        val files = listOf("c01", "l18", "u18").map { File(source, "$stem.$it") }
+        val device = checkNotNull(Device.byId(id))
+        assertTrue(files[0].length() <= Firmware.pickLimit(device))
+        assertEquals(device.id, P900FirmwareNative.detectNokia(files[0].path))
+        val rejected = RitaFirmware.import(tmp.root, device, listOf(files[0], null, files[2]), false,
+            { it.name }, File::inputStream) { error("Unexpected confirmation") }
+        assertTrue(checkNotNull(rejected).contains("language pack"))
+        val other = checkNotNull(Device.byId(if (id == "nokia-9500") "nokia-9300i" else "nokia-9500"))
+        val wrong = RitaFirmware.import(tmp.root, other, files, false,
+            { it.name }, File::inputStream) { error("Unexpected confirmation") }
+        assertTrue(checkNotNull(wrong).contains("another Nokia"))
+        assertEquals(id == "nokia-9500", device.camera)
+        if (id == "nokia-9300i") {
+            assertTrue(device in Device.shown)
+            assertTrue(device.coreDefaultsFast && device.folds && device.splitFirmware && device.hardResetWorks)
+            assertTrue(device.bluetooth && device.infrared && device.usbNetwork)
+            assertEquals(SyncProtocol.PC_LINK, SyncProtocol.forDevice(device))
+            assertEquals("MMC", device.cardLabel)
+        }
+        assertNull(RitaFirmware.import(tmp.root, device, files, false,
+            { it.name }, File::inputStream) { error("Unexpected confirmation") })
+        val set = checkNotNull(RitaFirmware.active(tmp.root))
+        assertTrue(set.complete)
+        assertEquals(listOf(set.core.path, "--nokia-language", set.language.path, "--nokia-user", set.drive.path),
+            set.arguments(device))
+    }
+
     @Test fun removalHonoursTheWriterLockAndRemovesTheActiveDirectory() {
         val root = tmp.root
         val set = RitaFirmware.Set(tmp.newFolder("set-abcdef"))

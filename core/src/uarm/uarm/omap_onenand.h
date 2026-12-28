@@ -54,6 +54,7 @@ private:
     void reset(bool powerOn);
     void command(uint16_t value);
     bool transferPage(bool program, bool spareOnly);
+    void loadBootPage();
     bool setProtection(Protection protection);
     unsigned block() const { return addresses[0] & (blocks - 1); }
 
@@ -61,7 +62,7 @@ private:
     std::vector<uint8_t> otp;
     NAND* nand = nullptr;
     std::array<uint8_t, rawPageBytes> transfer{};
-    static constexpr size_t bootMainBytes = 512;
+    static constexpr size_t bootMainBytes = 1024;
     alignas(4096) std::array<uint8_t, 8192> mainWindow{};
     std::array<uint8_t, 16> bootSpare{};
     std::array<std::array<uint8_t, spareBytes>, 2> dataSpare{};
@@ -69,6 +70,6 @@ private:
     std::array<uint16_t, 8> addresses{};
     uint16_t startBuffer = 0, lastCommand = 0, sysConfig1 = 0, sysConfig2 = 0;
     uint16_t status = 0, interrupt = 0, startBlock = 0;
-    bool readId = false, otpMode = false;
+    bool readId = false, otpMode = false, bootLoadPending = false;
 };
 #endif

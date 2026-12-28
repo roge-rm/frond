@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "amr_encoder.h"
+#include "../../common/radio/CallVoice.h"
 #include "audio_input.h"
 
 struct AudioQueue;
@@ -31,6 +32,8 @@ class NokiaDspDecoder {
 
 // The sound tasks of the DSP in Nokia's Series 80 phones, answered at a high level: players for sound
 // and compressed files, the voice recorder, and the mixer they share.
+namespace frondRadio { class PhoneLine; }
+
 class NokiaDsp {
    public:
     static constexpr uint32_t outputRate = 44100;
@@ -87,7 +90,8 @@ class NokiaDsp {
     bool recording() const;
     uint64_t deadline() const { return nextBlock; }
     // Renders the block that is due. True if a tone came to its end.
-    bool tick(uint64_t now, const AudioInputSource* input, bool fenced, NokiaTone* tone);
+    bool tick(uint64_t now, const AudioInputSource* input, bool fenced, NokiaTone* tone,
+              frondRadio::PhoneLine* line = nullptr, uint32_t callGain = 0);
 
     template <class A> void archive(A& a);
     // Decoders are made again and fed what their last frames came from.
@@ -148,6 +152,7 @@ class NokiaDsp {
     Route route, heard;
     uint64_t nextBlock = UINT64_MAX;
     uint32_t quietBlocks = 0;
+    frondRadio::CallVoice voice{outputRate};
 
     static constexpr std::array<uint32_t, streamCount> filled() {
         std::array<uint32_t, streamCount> v{};

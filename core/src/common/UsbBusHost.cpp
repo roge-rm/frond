@@ -200,6 +200,14 @@ bool UsbBusHost::ReadStringDescriptor(uint8_t index,uint16_t language) {
     return true;
 }
 
+bool UsbBusHost::SelectAlternateSetting(uint8_t interface, uint8_t alternate) {
+    if (mode != Mode::enumerationOnly || phase != Phase::running || control.active ||
+        inFlight != Token::none || clearHalt) return false;
+    StartControl(0x01, 11, alternate, interface, 0, Completion::external);
+    Poke();
+    return true;
+}
+
 void UsbBusHost::StartControl(uint8_t type, uint8_t request, uint16_t value, uint16_t index, uint16_t length, Completion completion) {
     control = {};
     control.active = true;

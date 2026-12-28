@@ -395,7 +395,7 @@ class MainWindow : public QMainWindow {
     GdbRelay gdbRelay;
     QString core, core68k, sessionPath, savingPath, pendingCopy, copyStaging;
     bool hardResetAfterSave{false};
-    std::unique_ptr<QLockFile> sessionLock, copyLock;
+    std::unique_ptr<QLockFile> sessionLock, copyLock, firmwareLaunchLock;
     QComboBox *network, *serial, *usb, *irda;
     QSpinBox* serialPort;
     QSpinBox* usbPort;

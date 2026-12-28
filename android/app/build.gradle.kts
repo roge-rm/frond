@@ -373,6 +373,7 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
     inputs.files(jornadaJni, jornadaSources, jornadaImages.map { File(common, "$it.h") })
     inputs.files(magiccapJni, File(common, "magiccap_image.h"), File(common, "magiccap_image.cpp"))
     inputs.files(p900Jni, File(common, "p900_image.h"), File(common, "p900_image.cpp"))
+    inputs.files(File(common, "nokia_s80_image.h"), File(common, "nokia_s80_image.cpp"))
     inputs.file(clieJni)
     inputs.files(clieSources)
     inputs.files(listOf("clie_hhe_import.h", "ZipfileWalker.h", "sync/PalmDb.h", "sync/Sha256.h").map { File(common, it) })
@@ -402,7 +403,7 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
         "-I\"$common/sync/vendor/arduinojson\" \"$treoMessagingJni\" \"$tungstenRomJni\" " +
         "\"$clieJni\" \"$x51vJni\" \"$common/x51v_image.cpp\" \"$jornadaJni\" " +
         "\"$magiccapJni\" \"$common/magiccap_image.cpp\" \"$p900Jni\" \"$common/p900_image.cpp\" " +
-        "\"$newtonJni\" \"$common/newton_image.cpp\" " +
+        "\"$newtonJni\" \"$common/newton_image.cpp\" \"$common/nokia_s80_image.cpp\" " +
         (messagingSources + clieSources + jornadaSources).joinToString(" ") { "\"$it\"" } + " " +
         "\"$hostStorage/miniz.o\" \"$hostStorage/zip.o\" \"$hostStorage/sqlite.o\" -lz -ldl -pthread " +
         "-o \"$hostStorage/libfrondcard.so\"")

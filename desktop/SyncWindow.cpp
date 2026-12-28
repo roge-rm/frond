@@ -311,7 +311,7 @@ Protocol protocol(frondFirmware::Device device) {
         return Protocol::activeSync;
     if (deviceTypeIsNewton5(int(device)) && frondFirmware::capabilities(device).serial) return Protocol::newton;
     if (frondFirmware::psionLink(device)) return Protocol::psion;
-    if (frondFirmware::isRita(device)) return Protocol::pcLink;
+    if (frondFirmware::isRita(device) || deviceTypeIsNokiaS80v25(int(device))) return Protocol::pcLink;
     if (int(device) == deviceTypeMagicLinkPic2000 || int(device) == deviceTypeMotorolaEnvoy) return Protocol::magicCap;
     const auto caps = frondFirmware::capabilities(device);
     const bool irHotSync = frondFirmware::palmOs(device) && caps.infrared;

@@ -17,12 +17,16 @@ namespace {
 constexpr uint32_t sessionRevision = 1;
 constexpr uint32_t machineSection = stateFourcc("HELN"), socSection = stateFourcc("OMAP"), ramSection = stateFourcc("RAM0"),
                    diskSection = stateFourcc("DISK"), coverSection = stateFourcc("COVR"),
-                   cardSection = stateFourcc("CARD"), soundSection = stateFourcc("SOND");
+                   cardSection = stateFourcc("CARD"), soundSection = stateFourcc("SOND"), radioSection = stateFourcc("RADO"),
+                   packetSection = stateFourcc("HPDP"), circuitSection = stateFourcc("HCSD"),
+                   wifiSection = stateFourcc("HWIF"), cameraSection = stateFourcc("HCAM");
 constexpr uint32_t sdramBase = 0x10000000;
 
 const Omap1510Board* boardFor(HelenMachine::Model model) {
     switch (model) {
         case HelenMachine::Model::nokia9300: return &helenBoard;
+        case HelenMachine::Model::nokia9500: return &helen9500Board;
+        case HelenMachine::Model::nokia9300i: return &helen9300iBoard;
     }
     return nullptr;
 }
@@ -68,6 +72,9 @@ bool HelenMachine::start() {
     if (disk) next->setDiskOnChip(disk.get());
     if (soc) {
         next->preserveRtcFrom(*soc);
+        next->preserveBluetoothFrom(*soc, false);
+        if (infraredHooks.replaced) infraredHooks.replaced(infraredHooks.context);
+        if (infraredHooks.read) next->setSerialHooks(true, &infraredHooks);
         next->setHelenLid(soc->helenLidOpen());
         if (cardPresent()) next->insertHelenCard(cardLocked);
     }
@@ -82,6 +89,11 @@ std::unique_ptr<HelenMachine> HelenMachine::create(Model model, std::vector<uint
     std::unique_ptr<HelenMachine> machine(new HelenMachine(*board, std::move(core), engine));
     if (!disk.empty() && !machine->insertDisk(std::move(disk))) return nullptr;
     return machine->start() ? std::move(machine) : nullptr;
+}
+
+void HelenMachine::setInfraredHooks(const SerialHostHooks* hooks) {
+    infraredHooks = hooks ? *hooks : SerialHostHooks{};
+    soc->setSerialHooks(true, hooks);
 }
 
 void HelenMachine::restart() {
@@ -217,6 +229,29 @@ bool HelenMachine::saveState(std::vector<uint8_t>& out, std::string& why) const 
     auto sound = file.begin(soundSection, sessionRevision);
     self.archiveSound(sound);
     file.end();
+    auto radio = file.begin(radioSection, sessionRevision);
+    self.cmt.services().archiveRadio(radio, soc->cycles());
+    file.end();
+    if (self.cmt.services().hasPacketPipe()) {
+        auto packet = file.begin(packetSection, sessionRevision);
+        self.cmt.services().archivePacket(packet);
+        file.end();
+    }
+    if (self.cmt.services().hasCircuitPipe()) {
+        auto circuit = file.begin(circuitSection, sessionRevision);
+        self.cmt.services().archiveCircuit(circuit);
+        file.end();
+    }
+    if (board.helen9500 || board.helen9300i) {
+        auto wifi = file.begin(wifiSection, sessionRevision);
+        soc->saveHelenWifi(wifi);
+        file.end();
+    }
+    if (board.helen9500) {
+        auto camera = file.begin(cameraSection, sessionRevision);
+        soc->saveHelenCamera(camera);
+        file.end();
+    }
     file.finish();
     why.clear();
     return true;
@@ -300,6 +335,47 @@ std::unique_ptr<HelenMachine> HelenMachine::reopen(Model model, std::vector<uint
             return {};
         }
         machine->soc->helenSound().restored();
+    }
+    if (const auto* radioAt = file.find(radioSection)) {
+        auto radio = file.reader(*radioAt);
+        machine->cmt.services().archiveRadio(radio, machine->soc->cycles());
+        if (radioAt->version != sessionRevision || !radio.complete()) {
+            why = "The Nokia Series 80 session's phone state is damaged.";
+            return {};
+        }
+    }
+    if (const auto* packetAt = file.find(packetSection)) {
+        auto packet = file.reader(*packetAt);
+        machine->cmt.services().archivePacket(packet);
+        if (packetAt->version != sessionRevision || !packet.complete()) {
+            why = "The Nokia Series 80 session's packet data state is damaged.";
+            return {};
+        }
+    }
+    if (const auto* circuitAt = file.find(circuitSection)) {
+        auto circuit = file.reader(*circuitAt);
+        machine->cmt.services().archiveCircuit(circuit);
+        if (circuitAt->version != sessionRevision || !circuit.complete()) {
+            why = "The Nokia Series 80 session's circuit data state is damaged.";
+            return {};
+        }
+    }
+    if (const auto* cameraAt = file.find(cameraSection)) {
+        auto camera = file.reader(*cameraAt);
+        machine->soc->loadHelenCamera(camera);
+        if (!machine->board.helen9500 || cameraAt->version != sessionRevision || !camera.complete()) {
+            why = "The Nokia 9500 session's camera state is damaged.";
+            return {};
+        }
+    }
+    if (const auto* wifiAt = file.find(wifiSection)) {
+        auto wifi = file.reader(*wifiAt);
+        machine->soc->loadHelenWifi(wifi);
+        if ((!machine->board.helen9500 && !machine->board.helen9300i) ||
+            wifiAt->version != sessionRevision || !wifi.complete()) {
+            why = "The session's Nokia Wi-Fi state is damaged.";
+            return {};
+        }
     }
     why.clear();
     return machine;

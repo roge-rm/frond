@@ -20,6 +20,7 @@ class NokiaCmt {
 
     NokiaXbus& link() { return xbus; }
     NokiaIsi& services() { return isi; }
+    const NokiaIsi& services() const { return isi; }
     // The computer starts again at clock 0. The link drops and what the phone remembers stays.
     void restart(uint64_t now);
     template <class A> void archive(A& a) {

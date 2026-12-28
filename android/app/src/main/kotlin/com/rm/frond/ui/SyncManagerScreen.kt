@@ -323,7 +323,11 @@ internal fun SyncManagerScreen(
     val deviceKind = SyncProtocol.deviceKind(protocol)
     // Backups are HotSync's; a Psion has no install queue either.
     val phone = protocol == SyncProtocol.PC_LINK
-    val sections = if (phone) listOf(SyncSection.CONTACTS, SyncSection.CALENDAR, SyncSection.TASKS, SyncSection.FILES, SyncSection.LOG) else SyncSection.entries.filter {
+    val phoneFiles = phoneMachine != null && onBrowsePhone != null
+    val sections = if (phone) {
+        listOf(SyncSection.CONTACTS, SyncSection.CALENDAR, SyncSection.TASKS, SyncSection.FILES, SyncSection.LOG)
+            .filter { it != SyncSection.FILES || phoneFiles }
+    } else SyncSection.entries.filter {
         it != SyncSection.FILES &&
         (protocol !in listOf(SyncProtocol.ACTIVE_SYNC, SyncProtocol.PSION, SyncProtocol.NEWTON, SyncProtocol.MAGIC_CAP) || it != SyncSection.BACKUPS) &&
             (protocol !in listOf(SyncProtocol.PSION, SyncProtocol.NEWTON, SyncProtocol.MAGIC_CAP) || it != SyncSection.INSTALLS)
@@ -333,7 +337,7 @@ internal fun SyncManagerScreen(
     val work = remember(scope) { SyncWork(scope) }
     var profiles by remember { mutableStateOf(emptyList<ProfileChoice>()) }
     var profileId by rememberSaveable { mutableStateOf(0L) }
-    var section by rememberSaveable(protocol) { mutableStateOf(SyncSection.CONTACTS) }
+    var section by rememberSaveable(protocol, phoneFiles) { mutableStateOf(SyncSection.CONTACTS) }
     var rows by remember { mutableStateOf(emptyList<JSONObject>()) }
     var assignments by remember { mutableStateOf(JSONObject()) }
     var assignment by rememberSaveable { mutableStateOf<String?>(null) }

@@ -13,6 +13,7 @@
 #include <string>
 
 #include "ConSvr.h"
+#include "NokiaSync.h"
 #include "SyncManager.h"
 #include "SyncMl.h"
 #include "SyncStore.h"
@@ -27,7 +28,7 @@ class PhoneSync {
     // ask shows the installer's questions, and may pump too.
     using Ask = frondNet::mRouterFiles::InstallClient::Ask;
     PhoneSync(frondNet::SlirpIp& network, std::function<void()> pump, std::function<void()> run, Ask ask = {})
-        : network(network), pump(std::move(pump)), run(std::move(run)), ask(std::move(ask)) {}
+        : network(&network), pump(std::move(pump)), run(std::move(run)), ask(std::move(ask)) {}
 
     // The sync's summary. Throws when it fails, with the changes of an unfinished database dropped.
     std::string Run() {
@@ -41,6 +42,29 @@ class PhoneSync {
             if (!installed.empty()) message += " " + installed;
             if (!failed.empty()) message += " " + failed;
             return message;
+        });
+    }
+
+    static std::string RunNokia(NokiaObex& link) {
+        PhoneSync job;
+        return job.Job([&] {
+            std::vector<std::string> wanted;
+            for (const auto& store : NokiaSyncStores())
+                if (SyncMlServer::Wanted(job.profile, job.key, store))
+                    wanted.push_back(store.name == "./Contacts" ? "contacts" : "calendar");
+            if (wanted.empty()) return std::string("Nothing is set to sync.");
+            const auto result = SyncNokiaPhone(link, job.profile, job.key, job.key + "/" + job.assignment.generation,
+                [](const std::string& stage, int done, int total) {
+                    SyncManager::Get().Update([&](SyncStatus& s) {
+                        s.stage = stage;
+                        s.done = done;
+                        s.total = total;
+                    });
+                });
+            job.assignment.lastSync = NowSeconds();
+            std::string ignored;
+            job.library.FinishAssignment(job.assignment, ignored);
+            return Summary(result, wanted);
         });
     }
 
@@ -64,16 +88,18 @@ class PhoneSync {
     }
 
    private:
+    PhoneSync() = default;
+
     std::string Job(const std::function<std::string()>& job) {
         auto& manager = SyncManager::Get();
         if (manager.Status().state == SyncStatus::State::syncing) throw std::runtime_error("A sync is already running.");
-        if (!network.MRouterRegistered()) throw std::runtime_error("Connect the phone in PC connect mode.");
-        manager.Update([](SyncStatus& s) {
+        if (network && !network->MRouterRegistered()) throw std::runtime_error("Connect the phone in PC connect mode.");
+        manager.Update([&](SyncStatus& s) {
             const auto count = s.syncs;
             s = {};
             s.syncs = count;
             s.state = SyncStatus::State::syncing;
-            s.transport = "serial";
+            s.transport = network ? "serial" : "usb";
             s.stage = "connecting";
         });
         try {
@@ -157,7 +183,7 @@ class PhoneSync {
             try {
                 Bytes sis;
                 if (!profile.LoadInstall(item.id, sis)) throw std::runtime_error("The queued file is damaged.");
-                Session link(network, network.MRouterFiles(), "install", step, std::chrono::minutes(5));
+                Session link(*network, network->MRouterFiles(), "install", step, std::chrono::minutes(5));
                 InstallClient phone(link);
                 const auto product = phone.Install(item.fileName, sis, question, [](size_t done, size_t total) {
                     SyncManager::Get().Update([&](SyncStatus& s) {
@@ -205,7 +231,7 @@ class PhoneSync {
             ~Listener() {
                 if (auto s = stream.lock()) s->Close();
             }
-        } listener{network.MRouterSyncServer()};
+        } listener{network->MRouterSyncServer()};
         listener.Get()->Close();
 
         // Swapped for one that can't stop while the phone is told to give up.
@@ -220,7 +246,7 @@ class PhoneSync {
         std::optional<ConSvr> service;
         for (int i = 0;; ++i) {
             try {
-                link.emplace(network, network.MRouterSync(), "sync", [&] { step(); }, std::chrono::seconds(60));
+                link.emplace(*network, network->MRouterSync(), "sync", [&] { step(); }, std::chrono::seconds(60));
                 service.emplace(*link);
                 if (!service->Busy()) break;
             } catch (const std::runtime_error&) {
@@ -328,7 +354,7 @@ class PhoneSync {
         return message;
     }
 
-    frondNet::SlirpIp& network;
+    frondNet::SlirpIp* network = nullptr;
     const std::function<void()> pump, run;
     const Ask ask;
     std::string key;

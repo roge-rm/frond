@@ -65,6 +65,7 @@
 #include "net/MRouterFileSession.h"
 #include "sync/PhoneBackup.h"
 #include "sync/PhoneSync.h"
+#include "HelenSoc.h"
 #include "FileUtil.h"
 #include "db_backup.h"
 #include "db_installer.h"
@@ -608,7 +609,53 @@ class DesktopControl {
             return ok;
         }
     };
+    Reply nokiaPcJob(commands::Context& ctx, HelenSoc& helen, const std::string& id, frondSync::NokiaObex::Service service) {
+        if (!ctx.usb) return {false, "unsupported", "The 9300 USB host is unavailable."};
+        auto& usb = *ctx.usb;
+        const bool attached = !usb.Host();
+        std::string why;
+        if (attached && !usb.StartCable(&helen, why)) return {false, "pc-link", why};
+        bool fine = false;
+        struct Cable {
+            UsbHostBridge& usb;
+            HelenSoc& helen;
+            bool attached;
+            const bool& fine;
+            ~Cable() {
+                if (attached) usb.Stop();
+                else if (!fine) {
+                    std::string ignored;
+                    if (!usb.StartCable(&helen, ignored)) usb.Stop();
+                }
+            }
+        } cable{usb, helen, attached, fine};
+        auto next = std::chrono::steady_clock::time_point{};
+        frondSync::NokiaObex link(*usb.Host(), [&] { return helen.GetUsbPort(); }, [&](bool quick) {
+            GuestFiles::CheckCancel([&] { return cancelFiles(id); });
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= next) {
+                next = now + std::chrono::seconds(1);
+                event("file-progress", "");
+                flush();
+            }
+            if (helen.Halted()) throw std::runtime_error("The 9300 stopped during the PC link.");
+            helen.Run(helen.CoreHz() / (quick ? 100000 : 200), 0);
+        }, service);
+        if (service == frondSync::NokiaObex::Service::sync) {
+            const auto message = frondSync::PhoneSync::RunNokia(link);
+            fine = link.Reusable();
+            return {true, "synced", message};
+        }
+        link.Connect();
+        const auto list = link.Get("x-obex/folder-listing");
+        link.Disconnect();
+        fine = true;
+        return {true, "files", std::string(list.begin(), list.end())};
+    }
+
     Reply phoneJob(commands::Context& ctx, const std::string& command, const std::string& argument, const std::string& id) {
+        if (auto* helen = dynamic_cast<HelenSoc*>(ctx.soc); helen && command == "phone-sync")
+            return nokiaPcJob(ctx, *helen, id, frondSync::NokiaObex::Service::sync);
         auto* rita = dynamic_cast<RitaSoc*>(ctx.soc);
         if (!rita) return {false, "unsupported", "This device has no mRouter PC link."};
         const auto device = rita->GetDeviceType();
@@ -1863,6 +1910,12 @@ class DesktopControl {
             } else if (!path.empty()) return {false, "argument", "This command takes no argument."};
             return {true, "protection", protectedSlot ? "read-only" : "writable"};
         }
+        if (command == "nokia-pc-files") {
+            if (!path.empty()) return {false, "argument", "This command takes no argument."};
+            if (auto* helen = dynamic_cast<HelenSoc*>(ctx.soc))
+                return nokiaPcJob(ctx, *helen, job, frondSync::NokiaObex::Service::files);
+            return {false, "unsupported", "This device has no Nokia PC Suite link."};
+        }
         if (command.rfind("pc-files-", 0) == 0) return pcFiles(ctx, command, path, job);
         if (command == "phone-sync" || command == "phone-backup" || command == "phone-backups" || command == "phone-restore") {
             if (path.empty() != (command != "phone-restore"))
@@ -2052,6 +2105,22 @@ class DesktopControl {
             return {false, "unsupported", "This device has no emulated network."};
         const bool ritaLinks = deviceProfile5(ctx.soc->GetDeviceType())->board == DeviceBoard5::rita;
         if (command == "pc-link-mode" || command == "pc-link-state") {
+            if (auto* helen = dynamic_cast<HelenSoc*>(ctx.soc); helen && ctx.usb) {
+                bool attached = false;
+                if (command == "pc-link-mode") {
+                    if (path != "off" && path != "cable" && path != "cable-if-off")
+                        return {false, "argument", "Choose off, cable or cable-if-off."};
+                    if (path == "off") ctx.usb->Stop();
+                    else if (!ctx.usb->Host()) {
+                        std::string why;
+                        if (!ctx.usb->StartCable(helen, why)) return {false, "pc-link", why};
+                        attached = path == "cable-if-off";
+                    }
+                }
+                const auto* host = ctx.usb->Host();
+                return {true, attached ? "attached" : "pc-link",
+                        !host ? "off" : host->GetPhase() == UsbBusHost::Phase::running ? "connected" : "waiting"};
+            }
             auto* rita = dynamic_cast<RitaSoc*>(ctx.soc);
             if (!rita) return {false, "unsupported", "This device has no mRouter PC link."};
             if (command == "pc-link-mode") {

@@ -1,7 +1,12 @@
 #include "soc_OMAP1510.h"
 #include "helen_cover.h"
+#include "helen_keyboard.h"
 #include "helen_keys.h"
 #include "helen_mmc.h"
+#include "helen_wifi.h"
+#include "omap1710_wifi.h"
+#include "helen_camera.h"
+#include "machine_state_archive.h"
 
 #include <algorithm>
 #include <array>
@@ -13,6 +18,7 @@
 #include "BluetoothBackend.h"
 #include "CPCrc.h"
 #include "BluetoothBootstrap.h"
+#include "omap1710_bluetooth.h"
 #include "BluetoothUartMessaging.h"
 #include "CPU.h"
 #include "audio_queue.h"
@@ -52,13 +58,45 @@ constexpr uint32_t gpioBase = 0xfffce000;
 constexpr uint32_t lcdBase = 0xfffec000;
 constexpr uint32_t dmaBase = 0xfffed800, mcbsp2Base = 0xfffb1000;
 constexpr uint32_t uart2Base = 0xfffb0800;
+constexpr unsigned sirDmaTx = 18, sirDmaRx = 19;
 constexpr uint32_t resetStatus = 0xfffe0824;
 constexpr uint32_t mmcBase = 0xfffb7800, mmcData = mmcBase + 0x20;
 constexpr uint32_t lcdDmaBase = 0xfffedb00;
 constexpr uint32_t osTimerBase = 0xfffb9000;
 constexpr unsigned osTimerIrq = 22;
 constexpr uint16_t bluetoothPower = 1 << 5;
+constexpr unsigned helenBluetoothHostWake = 11;
+constexpr unsigned helenBluetoothWakeN = 1u << 0, helenBluetoothCtsRequest = 1u << 1, helenBluetoothReset = 1u << 2;
+
+bool helenControllerReply(const uint8_t* command, size_t size, std::array<uint8_t, 260>& out, size_t& length) {
+    if (command[1] || command[2] != 0xfc || size < 7) return false;
+    out[0] = 4;
+    out[1] = 0xff;
+    if (command[4] == 0xf3 && command[5] == 0x21 && command[6] == 1) {
+        // The stock driver selects its radio settings by the BC02 firmware revision.
+        constexpr std::array<uint8_t, 10> version{0xf3, 0, 0x21, 0, 1, 4, '0', '3', '8', '1'};
+        out[2] = version.size();
+        std::copy(version.begin(), version.end(), out.begin() + 3);
+    } else if (command[4] == 0xc2 && size >= 15) {
+        out[2] = command[3];
+        std::copy(command + 4, command + size, out.begin() + 3);
+        out[4] = 1;
+        out[5] = out[12] = out[13] = 0;
+        // The H4+ driver polls the firmware's ready word after a warm reset.
+        if (size == 23 && command[5] == 0 && command[6] == 0 &&
+            command[11] == 1 && command[12] == 0x10 &&
+            command[15] == 0x64 && command[16] == 0xd8 && command[17] == 1 && !command[18]) {
+            out[20] = 8;
+            out[21] = 0;
+        }
+    } else return false;
+    length = (3u + out[2] + 1) & ~1u;
+    return true;
+}
 constexpr unsigned sdSelect = 6, sdLock = 7, sdPower = 9, sdDetect = 12;
+constexpr unsigned helenCxPower = 0;  // GPIO, active high.
+constexpr unsigned helenCxIrq = 4, helenCxSelect = 6;  // MPUIO.
+constexpr std::array<uint8_t, 6> helenCxAddress{0x02, 0x46, 0x72, 0x49, 0x30, 0x01};
 constexpr std::array<unsigned, 3> mpuTimerIrq{26, 30, 16};
 
 struct InputPins {
@@ -178,6 +216,7 @@ struct Rtc {
 
 struct I2c {
     HelenKeyboard* keyboard = nullptr;
+    HelenCamera* camera = nullptr;
     uint16_t control = 0, status = 0, remaining = 0;
     bool addressByte = false;
     std::array<uint16_t, 16> registers{};
@@ -187,6 +226,8 @@ struct I2c {
 
     uint8_t transfer(uint8_t data, bool write, Rtc& rtc) {
         if (keyboard && registers[0x2c / 4] == HelenKeyboard::address) return write ? 0 : keyboard->read();
+        if (camera && registers[0x2c / 4] == HelenCamera::slave)
+            return camera->sensorAccess(data, write, write && std::exchange(addressByte, false));
         const bool isRtc = registers[0x2c / 4] == 0x51;
         auto& pointer = isRtc ? rtcPointer : codecPointer;
         if (write && addressByte) {
@@ -219,23 +260,30 @@ struct I2c {
     }
 
     bool answers(unsigned slave) const {
-        return slave == 0x1a || slave == (keyboard ? HelenKeyboard::address : 0x51);
+        return slave == 0x1a || slave == (keyboard ? HelenKeyboard::address : 0x51) ||
+               (camera && slave == HelenCamera::slave && camera->powered());
     }
 
     // The Helen board's sound from the DSP. The codec's left output feeds the LM4855's phone input, which
     // modes 1 and 5 send to the loudspeaker at a fixed gain. The right one feeds a headset, and none is plugged in.
     // amplifier is the LM4855's byte, sent lowest bit first with the mode in its low three bits.
-    NokiaDsp::Route helenRoute(uint8_t amplifier) const {
+    uint32_t helenSpeakerGain(uint8_t amplifier) const {
         constexpr unsigned mutedBelow = 0x30, zeroDecibels = 0x79;
-        NokiaDsp::Route route;
-        const bool active = codecRegisters[9] & 1;
-        if (!active || !(codecRegisters[4] & 0x10) || !dacOn()) return route;
-        unsigned bits = 0;
-        for (unsigned i = 0; i < 8; ++i) bits |= (amplifier >> i & 1u) << (7 - i);
-        const unsigned mode = bits & 7, volume = codecRegisters[2] & 0x7f;
-        if ((mode == 1 || mode == 5) && volume >= mutedBelow)
-            route.speaker = uint32_t(std::lround(65536 * std::pow(10, (int(volume) - int(zeroDecibels)) / 20.0)));
-        return route;
+        // Modes 1 and 5 send the codec's left output to the loudspeaker.
+        const unsigned mode = (amplifier >> 7 & 1) | (amplifier >> 5 & 2) | (amplifier >> 3 & 4);
+        const unsigned volume = codecRegisters[2] & 0x7f;
+        if (!(codecRegisters[9] & 1) || (mode != 1 && mode != 5) || volume < mutedBelow) return 0;
+        return uint32_t(std::lround(65536 * std::pow(10, (int(volume) - int(zeroDecibels)) / 20.0)));
+    }
+
+    NokiaDsp::Route helenRoute(uint8_t amplifier) const {
+        return {(codecRegisters[4] & 0x10) && dacOn() ? helenSpeakerGain(amplifier) : 0};
+    }
+
+    uint32_t helenCallGain(uint8_t amplifier) const {
+        // The modem drives the earpiece directly, or sends its line output through the codec.
+        if (!(codecRegisters[4] & 8)) return 65536;
+        return !(codecRegisters[6] & 0x91) ? helenSpeakerGain(amplifier) : 0;
     }
 
     bool dacOn() const { return !(codecRegisters[6] & 0x98) && !(codecRegisters[5] & 8); }
@@ -413,7 +461,12 @@ struct McBsp {
     bool emptiesAtOnce = false;
     uint16_t received = 0xffff;
 
-    bool access(unsigned offset, unsigned size, bool write, uint32_t& value, OmapSdSpi* card) {
+    bool canTransmit(bool wifi) const {
+        // WLAN register writes clock the transmitter without bringing the receiver out of reset.
+        return (registers[4] & 1) && (wifi || (registers[5] & 1));
+    }
+
+    bool access(unsigned offset, unsigned size, bool write, uint32_t& value, OmapSdSpi* card, Cx3110x* wifi = nullptr) {
         if (size != 2 || (offset & 1) || offset > 0x24) return false;
         if (offset <= 2) {
             if (write) return false;
@@ -421,9 +474,10 @@ struct McBsp {
             if (offset == 2) receiveReady = false;
             return true;
         }
-        if (offset == 6 && write && (registers[4] & registers[5] & 1)) {
+        if (offset == 6 && write && canTransmit(wifi)) {
             received = 0xffff;
-            if (card) {
+            if (wifi) received = wifi->transfer(value);
+            else if (card) {
                 const auto wordLength = (registers[9] >> 5) & 7;
                 if (wordLength == 0) received = card->exchange(value);
                 if (wordLength == 2) {
@@ -431,7 +485,7 @@ struct McBsp {
                     received |= card->exchange(value);
                 }
             }
-            receiveReady = true;
+            receiveReady = registers[5] & 1;
         }
         if (offset == 0x0a && write && !(value & 1)) receiveReady = false;
         readWrite(registers[offset / 2], write, value);
@@ -489,7 +543,8 @@ struct Omap1510::Impl {
     };
     std::array<DspMailbox, 2> armToDsp{};
     std::unique_ptr<NokiaDsp> sound = board.helen ? std::make_unique<NokiaDsp>(board.cpuHz) : nullptr;
-    OmapDsp dsp{board.helen ? OmapDsp::helen : OmapDsp::palm, sound.get()};
+    OmapDsp dsp{board.helen9300i ? OmapDsp::helen9300i : board.helen ? OmapDsp::helen : OmapDsp::palm,
+                sound.get()};
 
     uint8_t* dspShared() { return sdram.data.buffer + dsp.layout.shared; }
     Trace trace = nullptr;
@@ -502,20 +557,57 @@ struct Omap1510::Impl {
     I2c i2c;
     McBsp mcbsp2, mcbsp3;
     OmapSdSpi sd;
-    OmapUart uart1{board.cpuHz}, uart3{board.cpuHz};
+    OmapUart uart1{board.cpuHz}, uart3{board.cpuHz, board.helen};
     OmapBluetooth bluetooth;
+    std::unique_ptr<NokiaH4Radio> helenBluetooth;
     SerialHostHooks bluetoothPeer{this,
-        [](void* p) { return static_cast<Impl*>(p)->bluetooth.read(); },
+        [](void* p) {
+            auto& self = *static_cast<Impl*>(p);
+            return self.helenBluetooth ? self.helenBluetooth->read() : self.bluetooth.read();
+        },
         [](uint_fast16_t byte, void* p) {
             auto& self = *static_cast<Impl*>(p);
-            self.bluetooth.write(byte, self.cycle);
+            if (self.helenBluetooth) self.helenBluetooth->write(byte, self.cycle);
+            else self.bluetooth.write(byte, self.cycle);
         },
-        [](void* p) { return static_cast<Impl*>(p)->bluetooth.pending(); }};
+        [](void* p) { return static_cast<Impl*>(p)->bluetoothPending(); }};
+    bool bluetoothPending() const {
+        return helenBluetooth ? helenBluetooth->pending() : bluetooth.pending();
+    }
+    uint64_t bluetoothDeadline() const {
+        return helenBluetooth ? helenBluetooth->deadline() : bluetooth.nextPoll;
+    }
+    uint64_t helenBluetoothWakeUntil = 0;
     void scheduleBluetooth(uint64_t now) {
-        uart1.arm(now, highUartClock(false), !hostIoPaused && bluetooth.pending());
+        if (helenBluetooth) {
+            const unsigned pins = gpio.output & ~gpio.direction;
+            helenBluetooth->setReset(pins & helenBluetoothReset);
+            // The stock driver also uses GPIO1 to wake an idle HCI link for transmit.
+            const bool awake = (pins & helenBluetoothCtsRequest) ||
+                               (!board.helen9300i && helenBluetooth->hciRunning() && !(pins & helenBluetoothWakeN));
+            uart1.setModem(helenBluetooth->clearToSend(uart1.rts(), awake) ? hostUartCts : 0);
+            const bool receiving = bluetoothPending() || !uart1.rx.empty();
+            // Keep the host UART awake for a quarter second between packets.
+            if (!helenBluetooth->hciRunning()) helenBluetoothWakeUntil = 0;
+            else if (receiving || (helenBluetoothWakeUntil && !uart1.tx.empty()))
+                helenBluetoothWakeUntil = now + board.cpuHz / 4;
+            else if (now >= helenBluetoothWakeUntil)
+                helenBluetoothWakeUntil = 0;
+            mpuio.setInput(helenBluetoothHostWake, receiving || helenBluetoothWakeUntil);
+            setPending(level2, 5, mpuio.status & ~mpuio.mask);
+            setPending(level2, 14, uart1.irq());
+        }
+        // During HCI traffic the controller keeps wake asserted until the host is ready to read.
+        // The 9300i driver's automatic RTS leaves the manual RTS bit clear.
+        const bool rts = uart1.rts() || (board.helen9300i && (uart1.enhanced & 0x40));
+        const bool receiveEnabled = rts && (uart1.registers[1] & 1);
+        const bool listening = !helenBluetooth || !helenBluetooth->hciRunning() || receiveEnabled;
+        if (!listening) uart1.rxAt = 0;
+        uart1.arm(now, highUartClock(false), listening && !hostIoPaused && bluetoothPending());
     }
     SerialHostHooks serial{}, infrared{};
     OmapUsbDevice usb;
+    uint64_t usbResetEnd = UINT64_MAX;
     bool usbCable = false, hostIoPaused = false;
     Lcd lcd{board};
     Keypad keypad;
@@ -585,8 +677,25 @@ struct Omap1510::Impl {
         std::array<uint32_t, 3> stoppedCount{};
         std::array<Register, 4> registers{{{resetStatus, 1}, {0xfffed400, 0x03310115}, {0xfffecc08}, {0xfffecc34}}};
     } extras{board.cpuHz};
+    std::unique_ptr<HelenWifi> helenWifi;
+    std::unique_ptr<Cx3110x> helenCxWifi;
+    std::unique_ptr<HelenCamera> helenCamera;
 
     Impl(uint8_t* flash, uint32_t bootOffset, const Omap1510Board& board) : board(board), sdram(board.dramSize) {
+        if (board.helen9300i) helenCxWifi = std::make_unique<Cx3110x>();
+        if (board.helen9500) {
+            helenWifi = std::make_unique<HelenWifi>();
+            helenCamera = std::make_unique<HelenCamera>();
+            i2c.camera = helenCamera.get();
+        }
+        if (board.helen) {
+            usb.attachOnVbus = true;
+            usb.resetContext = this;
+            usb.resetStarted = [](void* context) {
+                auto& self = *static_cast<Impl*>(context);
+                self.usbResetEnd = self.cycle + self.board.cpuHz / 100;
+            };
+        }
         rom = flash ? romInit(mem, 0, flash, flashSize) : nullptr;
         mainRam = ramInit(mem, nullptr, sdramBase, board.dramSize, &sdram.data, true);
         internalRam = ramInit(mem, nullptr, sramBase, sramSize, &sram.data, false);
@@ -611,6 +720,9 @@ struct Omap1510::Impl {
             if (!memRegionAdd(mem, 0, sdramBase, accessIo, this) ||
                 !memRegionAdd(mem, sdramEnd, sramBase - sdramEnd, accessIo, this) ||
                 !memRegionAdd(mem, sramEnd, dspRamBase - sramEnd, accessIo, this)) std::abort();
+            helenBluetooth = std::make_unique<NokiaH4Radio>(board.cpuHz,
+                board.helen9300i ? "Nokia 9300i" : "Nokia 9300",
+                NokiaIsi::defaultBluetoothAddress, NokiaH4Radio::Firmware::csr, true, helenControllerReply);
             i2c.keyboard = &extras.keyboard;
             // The sound amplifier's port. Its driver waits for each byte to go out.
             mcbsp2.emptiesAtOnce = true;
@@ -838,9 +950,12 @@ struct Omap1510::Impl {
         updateInterrupts();
     }
 
-    bool infraredSelected() const { return registerValue(modConf) & (1u << 15); }
+    bool infraredSelected() const {
+        if (board.helen) return uart3.sir();
+        return registerValue(modConf) & (1u << 15);
+    }
     bool infraredPowered() const {
-        return infraredSelected() && !(gpio.direction & 6) && !(gpio.output & 6);
+        return infraredSelected() && (board.helen || (!(gpio.direction & 6) && !(gpio.output & 6)));
     }
 
     bool highUartClock(bool cradle) const { return registerValue(modConf) & (1u << (cradle ? 31 : 29)); }
@@ -858,8 +973,18 @@ struct Omap1510::Impl {
         },
         [](void* context) { return static_cast<Impl*>(context)->phoneSending(); }, {}, {}};
 
-    // The driver turns RTS off when it has no transfer set up.
-    bool phoneSending() const { return extras.phone && extras.phone->link().pending() && extras.uart2.rts(); }
+    bool phoneSending() const {
+        if (!extras.phone || !extras.phone->link().pending()) return false;
+        // The driver can leave RTS high between DMA blocks. Wait for it to arm the next
+        // block so the new header or body doesn't arrive while it handles the last interrupt.
+        bool dmaReceive = false;
+        for (const auto& channel : dma) {
+            if (channel.request() != 15) continue;
+            if (channel.enabled()) return extras.uart2.rts() || extras.phone->link().midFrame();
+            dmaReceive = true;
+        }
+        return !dmaReceive && extras.uart2.rts();
+    }
 
     void updatePhoneLines() {
         if (!extras.phone) return;
@@ -885,7 +1010,10 @@ struct Omap1510::Impl {
     void updateUsb() {
         const unsigned mux = registerValue(funcMux);
         const bool vbus = usbCable && (!(mux & (1u << 18)) || (mux & (1u << 19)));
-        usb.setConnection(registerValue(ulpdSoftRequest) & (1u << 4), vbus);
+        // Helen's USB function requests its clock when it detects VBUS.
+        const bool clock = (board.helen && vbus) || (registerValue(ulpdSoftRequest) & (1u << 4));
+        usb.setConnection(clock, vbus);
+        if (!usb.listening()) usbResetEnd = UINT64_MAX;
     }
 
     void updateUsbInterrupts() {
@@ -987,15 +1115,26 @@ struct Omap1510::Impl {
         }
     }
 
+    bool mcbspDmaTransmit(unsigned request, uint32_t destination) const {
+        // The 9300i drives both DMA channels from the receive request when it reads the WLAN chip.
+        return board.helen9300i ? destination == mcbsp2Base + 6 : request == 16;
+    }
+
     bool accessDma(uint32_t address, unsigned size, bool write, uint32_t& value, uint64_t now) {
         const unsigned n = (address - dmaBase) / 0x40;
         const unsigned index = (address & 0x3f) / 2;
         auto& ch = dma[n];
         if (size != 2 || (address & 1) || index > ch.regs.size()) return false;
         if (index == ch.regs.size()) {
-            const bool transmit = ch.request() == 16 ||
-                                  (board.helen && (ch.request() == 14 || ch.request() == panelRequest || ch.request() == HelenMmc::dmaTx));
-            if (!write) value = uint16_t(transmit ? ch.source : ch.destination);
+            const unsigned request = ch.request();
+            const bool transmit = ((request == 16 || request == 17) && mcbspDmaTransmit(request, ch.destination)) ||
+                                  (board.helen && (ch.request() == 14 || ch.request() == sirDmaTx || ch.request() == panelRequest ||
+                                                   ch.request() == HelenMmc::dmaTx));
+            if (!write) {
+                value = uint16_t(transmit ? ch.source : ch.destination);
+                if (helenCamera && ch.request() == HelenCamera::request) value = uint16_t(value - 4);
+                if (board.helen && ch.request() == sirDmaRx) value = uint16_t(value - 1);
+            }
             return true;
         }
         if (index == 3) {
@@ -1018,16 +1157,20 @@ struct Omap1510::Impl {
             if (ch.enabled()) return true;
             const unsigned request = value & 31;
             const bool phone = board.helen && (request == 14 || request == 15);
+            const bool infrared = board.helen && (request == sirDmaTx || request == sirDmaRx);
             const bool panel = board.helen && request == panelRequest;
             const bool card = board.helen && (request == HelenMmc::dmaTx || request == HelenMmc::dmaRx);
-            const bool transmit = request == 16 || request == 14 || panel || request == HelenMmc::dmaTx;
-            const uint32_t transmitPort = phone ? uart2Base : panel ? uWireBase : card ? mmcData : mcbsp2Base + 6;
-            const uint32_t receivePort = phone ? uart2Base : card ? mmcData : mcbsp2Base + 2;
+            const bool camera = helenCamera && request == HelenCamera::request;
+            const uint32_t transmitPort = phone ? uart2Base : infrared ? uart3Base : panel ? uWireBase : card ? mmcData : mcbsp2Base + 6;
+            const uint32_t receivePort = phone ? uart2Base : infrared ? uart3Base : card ? mmcData :
+                                         camera ? HelenCamera::data : mcbsp2Base + 2;
             const uint32_t source = ch.regs[4] | (uint32_t(ch.regs[5]) << 16);
             const uint32_t destination = ch.regs[6] | (uint32_t(ch.regs[7]) << 16);
-            if ((request != 16 && request != 17 && !phone && !panel && !card) || (phone && (ch.regs[0] & 3)) ||
+            const bool transmit = ((request == 16 || request == 17) && mcbspDmaTransmit(request, destination)) ||
+                                  request == 14 || request == sirDmaTx || panel || request == HelenMmc::dmaTx;
+            if ((request != 16 && request != 17 && !phone && !infrared && !panel && !card && !camera) || ((phone || infrared) && (ch.regs[0] & 3)) ||
                 ((panel || card) && (ch.regs[0] & 3) != 1) || !ch.regs[8] || !ch.regs[9] ||
-                (ch.regs[0] & 3) > 1 || ((value >> 12) & 3) == 3 || ((value >> 14) & 3) == 3 ||
+                (ch.regs[0] & 3) > (camera ? 2u : 1u) || ((value >> 12) & 3) == 3 || ((value >> 14) & 3) == 3 ||
                 (transmit ? destination != transmitPort || (value & 0xc000)
                           : source != receivePort || (value & 0x3000)))
                 return false;
@@ -1041,7 +1184,9 @@ struct Omap1510::Impl {
         if (write && index == 1 && board.helen) {
             schedulePanelWord(now);
             scheduleCardWords(now);
-            if (ch.enabled() && (ch.request() == 14 || ch.request() == 15)) nextDma = now;
+            if (helenCamera && ch.enabled() && ch.request() == HelenCamera::request) moveCameraDma();
+            if (ch.enabled() && (ch.request() == 14 || ch.request() == 15 ||
+                                 ch.request() == sirDmaTx || ch.request() == sirDmaRx)) nextDma = now;
         }
         if (write && index == 2) updateDmaIrq(n);
         return true;
@@ -1049,16 +1194,21 @@ struct Omap1510::Impl {
 
     void advanceDma(unsigned n, bool transmit, unsigned size, bool ok) {
         auto& ch = dma[n];
+        uint16_t events = 0;
         if (ok) {
             const auto mode = (ch.regs[1] >> (transmit ? 12 : 14)) & 3;
             const int stride = mode == 1 ? int(size) : mode == 2 ? int(size) + int16_t(ch.regs[11]) - 1 : 0;
             (transmit ? ch.source : ch.destination) += stride;
             if (!--ch.elements) {
-                ch.regs[3] |= 0x08;
+                events |= 0x08;
                 if (--ch.frames) ch.elements = ch.regs[8];
-                else ch.regs[3] |= 0x20;
+                else events |= 0x20;
             }
-        } else ch.regs[3] |= 1;
+        } else events |= 1;
+        // McBSP2 SPI reads leave the dummy transmit channel's interrupts masked. CSR only
+        // latches enabled events, so enabling that channel for the next write cannot retrigger.
+        if (board.helen9300i && (ch.request() == 16 || ch.request() == 17)) events &= ch.regs[2];
+        ch.regs[3] |= events;
         if (!ok || !ch.frames) ch.regs[1] &= ~0x80;
         updateDmaIrq(n);
     }
@@ -1088,16 +1238,55 @@ struct Omap1510::Impl {
         setPending(level2, 15, uart.irq());
     }
 
+    void moveInfraredDma() {
+        if (!uart3.sir() || !uart3.sirDmaEnabled()) return;
+        for (unsigned n = 0; n < dma.size(); ++n) {
+            auto& ch = dma[n];
+            const bool transmit = ch.request() == sirDmaTx;
+            if (!transmit && ch.request() != sirDmaRx) continue;
+            while (ch.enabled() && (transmit ? !uart3.txAt && uart3.irTxCount < OmapUart::maxFrame
+                                            : uart3.irRxPos < uart3.irRxCount)) {
+                const uint32_t addr = transmit ? ch.source : ch.destination;
+                bool ok = addr - sdramBase < sdram.data.size || addr - sramBase < sramSize;
+                uint8_t byte = 0;
+                if (ok && transmit) {
+                    ok = memAccess(mem, addr, 1, false, &byte);
+                    uint32_t value = byte;
+                    if (ok) uart3.access(0, 1, true, value, cycle, highUartClock(true));
+                } else if (ok) {
+                    byte = uart3.readRx();
+                    ok = memAccess(mem, addr, 1, true, &byte);
+                }
+                advanceDma(n, transmit, 1, ok);
+            }
+        }
+        setPending(level1, 15, uart3.irq());
+    }
+
+    bool cxWifiSelected() const { return helenCxWifi && helenCxWifi->isSelected(); }
+
+    bool accessMcbsp2(unsigned offset, unsigned size, bool write, uint32_t& value, uint64_t now) {
+        auto* wifi = cxWifiSelected() ? helenCxWifi.get() : nullptr;
+        if (wifi) wifi->setClock(wifiNs(now));
+        const bool mapped = mcbsp2.access(offset, size, write, value, sdPeer(), wifi);
+        if (wifi) updateWifiIrq();
+        return mapped;
+    }
+
     void tickDma() {
         nextDma = UINT64_MAX;
-        if (board.helen) movePhoneDma();
-        // The transmit request clocks the card, which then asserts the receive request.
-        for (const unsigned request : {16u, 17u}) {
+        if (board.helen) {
+            movePhoneDma();
+            moveInfraredDma();
+        }
+        // Transmitting clocks the SPI bus, then the receiver can take the word.
+        for (const bool transmit : {true, false}) {
             for (unsigned n = 0; n < dma.size(); ++n) {
                 auto& ch = dma[n];
-                if (!ch.enabled() || ch.request() != request) continue;
-                const bool transmit = request == 16;
-                if (transmit ? !(mcbsp2.registers[4] & mcbsp2.registers[5] & 1) : !mcbsp2.receiveReady) continue;
+                const unsigned request = ch.request();
+                if (!ch.enabled() || (request != 16 && request != 17) ||
+                    mcbspDmaTransmit(request, ch.destination) != transmit) continue;
+                if (transmit ? !mcbsp2.canTransmit(cxWifiSelected()) : !mcbsp2.receiveReady) continue;
                 const unsigned size = 1u << (ch.regs[0] & 1);
                 const uint32_t addr = transmit ? ch.source : ch.destination;
                 uint16_t data = 0;
@@ -1107,9 +1296,9 @@ struct Omap1510::Impl {
                 if (ok && transmit) {
                     ok = memAccess(mem, addr, size, false, &data);
                     word = data;
-                    if (ok) mcbsp2.access(6, 2, true, word, sdPeer());
+                    if (ok) accessMcbsp2(6, 2, true, word, cycle);
                 } else if (ok) {
-                    mcbsp2.access(2, 2, false, word, sdPeer());
+                    accessMcbsp2(2, 2, false, word, cycle);
                     data = word;
                     ok = memAccess(mem, addr, size, true, &data);
                 }
@@ -1120,11 +1309,61 @@ struct Omap1510::Impl {
         scheduleDma(cycle);
     }
 
+    void moveCameraDma() {
+        for (unsigned n = 0; n < dma.size(); ++n) {
+            auto& ch = dma[n];
+            if (ch.request() != HelenCamera::request) continue;
+            const unsigned size = 1u << (ch.regs[0] & 3);
+            while (ch.enabled() && helenCamera->dmaReady()) {
+                const auto address = ch.destination;
+                bool ok = address - sdramBase <= sdram.data.size - size || address - sramBase <= sramSize - size;
+                if (ok) {
+                    uint32_t word = helenCamera->readData(size);
+                    ok = memAccess(mem, address, size, true, &word);
+                }
+                advanceDma(n, false, size, ok);
+            }
+        }
+    }
+
+    void updateCameraIrq() {
+        setPending(level1, HelenCamera::irqLine, helenCamera->irq());
+    }
+
+    // Three guest clocks in 20 ns on Helen.
+    static uint64_t wifiNs(uint64_t clocks) { return clocks / 3 * 20 + clocks % 3 * 20 / 3; }
+
+    uint64_t cxWifiDeadline() const {
+        const auto ns = helenCxWifi->deadlineNs();
+        return ns == UINT64_MAX ? ns : ns / 20 * 3 + (ns % 20 * 3 + 19) / 20;
+    }
+
+    void updateCxWifiPins(uint64_t now) {
+        const bool power = gpio.output & ~gpio.direction & (1u << helenCxPower);
+        const bool select = !((mpuio.direction | mpuio.output) & (1u << helenCxSelect));
+        if (power != helenCxWifi->isPowered() && !hostIoPaused) helenCxWifi->setNetwork(power);
+        helenCxWifi->setPins(power, select, wifiNs(now));
+        updateWifiIrq();
+    }
+
+    void updateWifiIrq() {
+        if (helenWifi) mpuio.setInput(HelenWifi::irqPin, !helenWifi->irq());
+        if (helenCxWifi) mpuio.setInput(helenCxIrq, helenCxWifi->irq());
+        setPending(level2, 5, mpuio.status & ~mpuio.mask);
+    }
+
     uint64_t nextDeadline() const {
-        uint64_t next = std::min({lcd.nextFrame, rtc.nextSecond, dsp.deadline(), uart1.deadline(), uart3.deadline(), nextDma});
+        uint64_t next = std::min({lcd.nextFrame, rtc.nextSecond, dsp.deadline(), uart1.deadline(), uart3.deadline(), nextDma, usbResetEnd});
         if (board.helen) next = std::min({next, extras.uart2.deadline(), extras.mmc.finish, extras.mmc.nextWords, nextPanelWord});
-        if (extras.phone) next = std::min(next, extras.phone->link().deadline());
-        if (!hostIoPaused) next = std::min(next, bluetooth.nextPoll);
+        if (helenWifi) next = std::min(next, helenWifi->deadline());
+        if (helenCxWifi) next = std::min(next, cxWifiDeadline());
+        if (extras.phone) {
+            next = std::min(next, extras.phone->link().deadline());
+            if (!hostIoPaused) next = std::min(next, extras.phone->services().radioDeadline());
+        }
+        if (!hostIoPaused) next = std::min(next, bluetoothDeadline());
+        if (helenCamera) next = std::min(next, helenCamera->deadline());
+        if (helenBluetoothWakeUntil) next = std::min(next, helenBluetoothWakeUntil);
         for (const auto& timer : mpuTimers)
             if (timer.deadline) next = std::min(next, timer.deadline);
         if (osTimer.deadline) next = std::min(next, (osTimer.deadline - 1) / 32768 + 1);
@@ -1132,29 +1371,54 @@ struct Omap1510::Impl {
     }
 
     void tick() {
+        if (helenCamera && cycle >= helenCamera->deadline()) {
+            helenCamera->advance(cycle, board.cpuHz);
+            moveCameraDma();
+            updateCameraIrq();
+        }
+        if (cycle >= usbResetEnd) {
+            usbResetEnd = UINT64_MAX;
+            usb.finishReset();
+            usb.poke();
+            updateUsbInterrupts();
+        }
+        if (helenWifi && cycle >= helenWifi->deadline()) {
+            helenWifi->tick(cycle);
+            updateWifiIrq();
+        }
+        if (helenCxWifi && cycle >= cxWifiDeadline()) {
+            helenCxWifi->tick(wifiNs(cycle));
+            updateWifiIrq();
+        }
         if (cycle >= nextDma) tickDma();
         if (cycle >= nextPanelWord) movePanelWord();
         if (cycle >= extras.mmc.nextWords) moveCardWords();
-        if (!hostIoPaused && cycle >= bluetooth.nextPoll) {
-            bluetooth.poll(cycle);
+        if (!hostIoPaused && cycle >= bluetoothDeadline()) {
+            if (helenBluetooth) helenBluetooth->poll(cycle);
+            else bluetooth.poll(cycle);
+            scheduleBluetooth(cycle);
+        } else if (helenBluetoothWakeUntil && cycle >= helenBluetoothWakeUntil) {
             scheduleBluetooth(cycle);
         }
         if (cycle >= uart1.deadline()) {
-            uart1.tick(cycle, highUartClock(false), hostIoPaused || !board.tungstenT ? nullptr : &bluetoothPeer);
+            uart1.tick(cycle, highUartClock(false), hostIoPaused || (!board.tungstenT && !board.helen) ? nullptr : &bluetoothPeer);
             scheduleBluetooth(cycle);
             setPending(level2, 14, uart1.irq());
         }
         if (cycle >= uart3.deadline()) {
             uart3.tick(cycle, highUartClock(true), cradlePeer());
+            if (board.helen) moveInfraredDma();
             setPending(level1, 15, uart3.irq());
         }
+        const bool radioDue = !hostIoPaused && extras.phone && cycle >= extras.phone->services().radioDeadline();
+        if (radioDue) extras.phone->services().pollRadio(cycle, extras.phone->link().canSendData());
         const bool phoneDue = extras.phone && cycle >= extras.phone->link().deadline();
         if (phoneDue) {
             // Lower the line first, so a computer that missed the last wake-up gets another.
             mpuio.setInput(helenPhoneWake, false);
             extras.phone->link().tick(cycle);
         }
-        if (board.helen && (phoneDue || cycle >= extras.uart2.deadline())) {
+        if (board.helen && (phoneDue || radioDue || cycle >= extras.uart2.deadline())) {
             extras.uart2.tick(cycle, phoneUartClock(), extras.phone ? &phonePeer : nullptr);
             movePhoneDma();
             updatePhoneLines();
@@ -1165,10 +1429,16 @@ struct Omap1510::Impl {
             setPending(level2, 23, extras.mmc.irq());
         }
         if (board.tungstenT) dsp.tick(dspShared(), cycle, i2c.dacOn(), i2c.adcOn());
-        if (sound && cycle >= sound->deadline()) {
-            const uint8_t amplifier = mcbsp2.registers[3];
-            if (dsp.tickSound(dspShared(), cycle, i2c.helenRoute(amplifier), extras.phone ? &extras.phone->services().tone() : nullptr))
-                extras.phone->services().toneEnded(cycle);
+        if (sound) {
+            auto* isi = extras.phone ? &extras.phone->services() : nullptr;
+            auto* line = isi && !hostIoPaused ? &isi->phoneLine() : nullptr;
+            if (line && line->VoiceActive() && sound->deadline() == UINT64_MAX) sound->startTone(cycle);
+            if (cycle >= sound->deadline()) {
+                const uint8_t amplifier = mcbsp2.registers[3];
+                const uint32_t callGain = line && line->VoiceActive() ? i2c.helenCallGain(amplifier) : 0;
+                if (dsp.tickSound(dspShared(), cycle, i2c.helenRoute(amplifier), isi ? &isi->tone() : nullptr, line, callGain))
+                    isi->toneEnded(cycle);
+            }
         }
         if (dsp.irq) level1.pending |= 1u << 10;
         if (cycle >= lcd.nextFrame) {
@@ -1199,6 +1469,16 @@ struct Omap1510::Impl {
 
     bool access(uint32_t address, unsigned size, bool write, uint32_t& value, uint64_t now) {
         if (size != 2 && size != 4 && size != 1) return false;
+        if (helenWifi && address >= HelenWifi::base && address < HelenWifi::base + HelenWifi::bytes) {
+            helenWifi->access(address - HelenWifi::base, size, write, value, now);
+            updateWifiIrq();
+            return true;
+        }
+        if (helenCamera && address >= HelenCamera::base && address <= HelenCamera::base + 0x18) {
+            const bool mapped = helenCamera->access(address - HelenCamera::base, size, write, value, now, board.cpuHz);
+            updateCameraIrq();
+            return mapped;
+        }
         if (address >= uWireBase && address <= uWireBase + 0x18 && !(address & 3) && size == 2) {
             const unsigned index = (address - uWireBase) / 4;
             if (!write) {
@@ -1238,7 +1518,9 @@ struct Omap1510::Impl {
         }
         if (address >= uart1Base && address < uart1Base + 0x60) {
             const bool clock = highUartClock(false);
+            const auto baud = uart1.baud(clock);
             const bool mapped = uart1.access(address - uart1Base, size, write, value, now, clock);
+            if (helenBluetooth && baud != uart1.baud(clock)) helenBluetooth->speedChanged();
             scheduleBluetooth(now);
             setPending(level2, 14, uart1.irq());
             return mapped;
@@ -1246,9 +1528,12 @@ struct Omap1510::Impl {
         if (address >= uart3Base && address < uart3Base + 0x60) {
             if (address == uart3Base + 0x14 && !write && uart3.registers[3] != 0xbf) {
                 value = uart3.readLineStatus();
+                if (board.helen) setPending(level1, 15, uart3.irq());
                 return true;
             }
             const bool mapped = uart3.access(address - uart3Base, size, write, value, now, highUartClock(true));
+            if (board.helen && write && (address == uart3Base + 0x40 || address == uart3Base + 8))
+                moveInfraredDma();
             if (write && address != uart3Base && infrared.modeChanged && !hostIoPaused)
                 infrared.modeChanged(infrared.context);
             scheduleCradle(now);
@@ -1261,7 +1546,7 @@ struct Omap1510::Impl {
             return mapped;
         }
         if (address >= mcbsp2Base && address <= mcbsp2Base + 0x24)
-            return mcbsp2.access(address - mcbsp2Base, size, write, value, sdPeer());
+            return accessMcbsp2(address - mcbsp2Base, size, write, value, now);
         if (address >= 0xe1017000 && address <= 0xe1017024)
             return mcbsp3.access(address - 0xe1017000, size, write, value, nullptr);
         if (address >= i2cBase && address < i2cBase + 0x40)
@@ -1461,7 +1746,10 @@ struct Omap1510::Impl {
             updateUsb();
             updateUsbInterrupts();
         }
-        if (write && address == modConf) scheduleCradle(now);
+        if (write && address == modConf) {
+            scheduleCradle(now);
+            if (helenBluetooth) scheduleBluetooth(now);
+        }
         if (!write && address == ulpdDpll && (value & 0x10) && (registerValue(ulpdSoftRequest) & 1))
             value |= 1;
         return mapped;
@@ -1501,6 +1789,7 @@ struct Omap1510::Impl {
                 auto& reg = offset == 4 ? mpuio.output : mpuio.direction;
                 readWrite(reg, write, value);
                 if (write && wasActive && !sdSelected()) sd.deselect();
+                if (write && helenCxWifi) updateCxWifiPins(now);
                 return true;
             }
             case 0x0c: return readWrite(mpuio.extra, write, value);
@@ -1569,6 +1858,12 @@ struct Omap1510::Impl {
                                              !(gpio.output & (1u << helenKeyboardReset)));
                     updateKeyboardPin();
                     updateCardPower(now);
+                    if (helenWifi) {
+                        helenWifi->setPins(gpio.output & ~gpio.direction);
+                        updateWifiIrq();
+                    }
+                    if (helenCxWifi) updateCxWifiPins(now);
+                    scheduleBluetooth(now);
                     if (extras.phone)
                         extras.phone->link().setRequest(gpio.output & ~gpio.direction & (1u << helenPhoneRequest), now);
                 }
@@ -1733,6 +2028,8 @@ uint64_t Omap1510::frameCycles() const { return impl->lcd.frameCycles; }
 void Omap1510::setPhone(NokiaCmt* phone) {
     impl->extras.phone = phone;
     impl->extras.uart2.setModem(phone ? hostUartCts : 0);
+    if (phone && impl->helenBluetooth) phone->services().setBluetoothAddress(impl->helenBluetooth->localAddress());
+    if (phone && impl->helenCxWifi) phone->services().setWlanAddress(helenCxAddress);
 }
 
 uint8_t Omap1510::backlight() const { return impl->pwl[1] & 1 ? impl->pwl[0] : 0; }
@@ -1821,8 +2118,43 @@ void Omap1510::kickSerial() {
     impl->updateInterrupts();
 }
 
+void Omap1510::saveHelenWifi(StateWriter& archive) {
+    if (impl->helenWifi) impl->helenWifi->state(archive);
+    if (impl->helenCxWifi) impl->helenCxWifi->state(archive);
+}
+
+void Omap1510::loadHelenWifi(StateReader& archive) {
+    if (impl->helenWifi) impl->helenWifi->state(archive);
+    if (impl->helenCxWifi) {
+        impl->helenCxWifi->state(archive);
+        if (archive.ok() && !impl->hostIoPaused && impl->helenCxWifi->isPowered())
+            impl->helenCxWifi->setNetwork(true);
+    }
+    impl->updateWifiIrq();
+}
+
+void Omap1510::saveHelenCamera(StateWriter& archive) {
+    if (impl->helenCamera) impl->helenCamera->state(archive);
+}
+
+void Omap1510::loadHelenCamera(StateReader& archive) {
+    if (!impl->helenCamera) return;
+    impl->helenCamera->state(archive);
+    impl->updateCameraIrq();
+}
+
+void Omap1510::setHelenCameraSource(const CameraSource* source) {
+    if (impl->helenCamera) impl->helenCamera->setSource(source);
+}
+
 void Omap1510::setHostIoPaused(bool paused) {
+    if (impl->helenCamera) impl->helenCamera->fence(paused);
     impl->hostIoPaused = paused;
+    if (impl->helenWifi) impl->helenWifi->pauseHost(paused);
+    if (impl->helenCxWifi) {
+        impl->helenCxWifi->pauseHost(paused);
+        if (!paused) impl->helenCxWifi->setNetwork(impl->helenCxWifi->isPowered());
+    }
     if (!paused) {
         if (impl->bluetooth.powerChangedWhilePaused) impl->bluetooth.resetLink();
         impl->scheduleBluetooth(impl->cycle);
@@ -1857,9 +2189,12 @@ bool Omap1510::powerSleeping() const {
 
 AudioInputDemand Omap1510::microphoneDemand() const {
     const auto& dsp = impl->dsp;
-    if (impl->sound)
-        return {impl->sound->recording(), dsp.microphoneFenced,
+    if (impl->sound) {
+        const auto* phone = impl->extras.phone;
+        const bool calling = phone && phone->services().phoneLine().VoiceActive();
+        return {calling || impl->sound->recording(), dsp.microphoneFenced,
                 AudioInputRoute::internalMic, NokiaDsp::recorderRate, 1};
+    }
     return {dsp.capture.running && !dsp.asleep && impl->i2c.adcOn(), dsp.microphoneFenced, AudioInputRoute::internalMic,
             dsp.capture.rate, 1};
 }
@@ -1930,13 +2265,33 @@ void Omap1510::step() {
 #include "soc_OMAP1510_state.ipp"
 
 bool Omap1510::setBluetooth(const std::string& path, std::string& error) {
+    if (auto* radio = impl->helenBluetooth.get()) {
+        if (!radio->configure(path, error)) return false;
+        if (!path.empty() && radio->localAddress() == NokiaIsi::defaultBluetoothAddress) {
+            auto address = NokiaIsi::defaultBluetoothAddress;
+            std::random_device random;
+            for (unsigned i = 0; i < address.size() - 1; ++i) address[i] = uint8_t(random());
+            radio->setLocalAddress(address);
+            if (auto* phone = impl->extras.phone) phone->services().setBluetoothAddress(address);
+        }
+        return true;
+    }
     return impl->bluetooth.configure(path, error);
 }
 
-std::string Omap1510::bluetoothState() const { return impl->bluetooth.state(); }
+std::string Omap1510::bluetoothState() const {
+    if (impl->helenBluetooth) return impl->helenBluetooth->status();
+    return impl->bluetooth.state();
+}
 
 void Omap1510::preserveBluetoothFrom(Omap1510& previous, bool checkpoint) {
-    impl->bluetooth.preserveHost(previous.impl->bluetooth, checkpoint);
+    if (auto* radio = impl->helenBluetooth.get(); radio && previous.impl->helenBluetooth) {
+        auto& old = *previous.impl->helenBluetooth;
+        if (radio->localAddress() == NokiaIsi::defaultBluetoothAddress)
+            radio->setLocalAddress(old.localAddress());
+        if (auto* phone = impl->extras.phone) phone->services().setBluetoothAddress(radio->localAddress());
+        radio->preserveEndpoint(old);
+    } else impl->bluetooth.preserveHost(previous.impl->bluetooth, checkpoint);
 }
 
 void Omap1510::setSdCard(bool inserted) {

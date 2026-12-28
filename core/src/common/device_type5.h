@@ -143,6 +143,8 @@ enum DeviceType5 {
     deviceTypeNewtonMp2000 = 143,
     deviceTypeNewtonMp2100 = 144,
     deviceTypeNokia9300 = 171,
+    deviceTypeNokia9500 = 173,
+    deviceTypeNokia9300i = 174,
     deviceTypeInvalid = -1
 };
 
@@ -151,7 +153,9 @@ inline constexpr bool deviceTypeIsNewton5(int deviceType) {
 }
 
 // Nokia Communicators with Series 80 2.0, all on the same OMAP1510 board.
-inline constexpr bool deviceTypeIsNokiaS80v25(int deviceType) { return deviceType == deviceTypeNokia9300; }
+inline constexpr bool deviceTypeIsNokiaS80v25(int deviceType) {
+    return deviceType == deviceTypeNokia9300 || deviceType == deviceTypeNokia9500 || deviceType == deviceTypeNokia9300i;
+}
 
 inline constexpr bool deviceTypeIsN8x05(int deviceType) {
     return deviceType == deviceTypeNokiaN800 || deviceType == deviceTypeNokiaN810;

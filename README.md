@@ -76,6 +76,7 @@ Let me know what works, what doesn't, and what you'd like in #frond [on my disco
 - **Sony Ericsson P900:** Flight mode organiser, app audio, flip keypad and Memory Stick.
 - **Sony Ericsson P910i:** Flight mode organiser, app audio, flip keypad, thumb keyboard and Memory Stick or Memory Stick Pro.
 - **Sharp Zaurus:** SL-C1000, SL-C3000, SL-C3100 and SL-C3200.
+- **Nokia Series 80:** Nokia 9300, 9300i and 9500 Communicators.
 - **Nokia Maemo:** Nokia 770, N800 and N810 Internet Tablets and Nokia N900.
 - **Magic Cap:** Sony Magic Link PIC-2000 and Motorola Envoy.
 

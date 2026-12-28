@@ -383,7 +383,18 @@ static void client_sdp(const void*data,uint16_t length,void*p){
  rfchannel=find_channel(sdp_attributes,sdp_size,0);assert(rfchannel&&rfchannel<=30);printf("CLIENT_%s_CHANNEL %u\n",dun_mode?"DUN":spp_mode?"SPP":"OPP",rfchannel);fflush(stdout);assert(bthost_connect_rfcomm(host,sdp_handle,rfchannel,client_rfcomm,NULL));
 }
 static bool search_service(void*p){const uint8_t req[]={2,0,1,0,8,0x35,3,0x19,0x11,service_uuid()&255,0,1,0};bthost_send_cid(host,sdp_handle,sdp_remote,req,sizeof(req));return false;}
-static void client_sdp_open(uint8_t code,const void*data,uint16_t length,void*p){const uint8_t*b=data;assert(code==3&&length==8&&!b[4]&&!b[5]);sdp_remote=b[0]|b[1]<<8;bthost_add_cid_hook(host,sdp_handle,0x004f,client_sdp,NULL);timeout_add(500,search_service,NULL,NULL);}
+static void client_sdp_open(uint8_t code,const void*data,uint16_t length,void*p){
+ const uint8_t*b=data;
+ if(code!=3||length!=8||b[4]||b[5]){
+  fputs("SDP connection failed\n",stderr);
+  client_failed=true;
+  mainloop_quit();
+  return;
+ }
+ sdp_remote=b[0]|b[1]<<8;
+ bthost_add_cid_hook(host,sdp_handle,0x004f,client_sdp,NULL);
+ timeout_add(500,search_service,NULL,NULL);
+}
 static void client_connected(uint16_t h,void*p){sdp_handle=h;const uint8_t request[]={1,0,0x4f,0};assert(bthost_l2cap_req(host,h,2,request,sizeof(request),client_sdp_open,NULL));}
 static bool deadline(void*p){fprintf(stderr,"Owned OPP peer deadline\n");mainloop_quit();return false;}
 

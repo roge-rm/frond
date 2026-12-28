@@ -54,6 +54,23 @@ uint16_t Fcs(uint16_t fcs, const uint8_t* data, size_t size) {
 constexpr uint16_t fcsInit = 0xffff;
 constexpr uint16_t fcsGood = 0xf0b8;
 
+template <typename Output>
+void AppendFrame(Output& out, std::vector<uint8_t>& raw, uint32_t accm) {
+    const uint16_t fcs = Fcs(fcsInit, raw.data(), raw.size()) ^ 0xffff;
+    raw.push_back(uint8_t(fcs));
+    raw.push_back(uint8_t(fcs >> 8));
+    out.push_back(0x7e);
+    for (const uint8_t byte : raw) {
+        if (byte == 0x7e || byte == 0x7d || (byte < 32 && (accm >> byte) & 1)) {
+            out.push_back(0x7d);
+            out.push_back(byte ^ 0x20);
+        } else {
+            out.push_back(byte);
+        }
+    }
+    out.push_back(0x7e);
+}
+
 uint32_t Get32(const uint8_t* at) {
     return (uint32_t(at[0]) << 24) | (uint32_t(at[1]) << 16) | (uint32_t(at[2]) << 8) | at[3];
 }
@@ -523,6 +540,13 @@ void PppServer::Control(uint16_t protocol, uint8_t code, uint8_t id, const std::
     Send(protocol, packet);
 }
 
+std::vector<uint8_t> PppServer::TerminationFrame() {
+    std::vector<uint8_t> raw{0xff, 0x03, uint8_t(protocolLcp >> 8), uint8_t(protocolLcp), TerminateRequest, 1, 0, 4};
+    std::vector<uint8_t> frame;
+    AppendFrame(frame, raw, 0xffffffff);
+    return frame;
+}
+
 // Frames a packet. LCP always goes with the full header and every control character escaped
 // (RFC 1662 section 7.2); the rest use what the guest agreed to.
 void PppServer::Send(uint16_t protocol, const std::vector<uint8_t>& packet) {
@@ -533,20 +557,7 @@ void PppServer::Send(uint16_t protocol, const std::vector<uint8_t>& packet) {
     if (lcpFrame || !sendPfc || protocol > 0xff) raw.push_back(uint8_t(protocol >> 8));
     raw.push_back(uint8_t(protocol));
     raw.insert(raw.end(), packet.begin(), packet.end());
-    const uint16_t fcs = Fcs(fcsInit, raw.data(), raw.size()) ^ 0xffff;
-    raw.push_back(uint8_t(fcs));
-    raw.push_back(uint8_t(fcs >> 8));
-    const uint32_t accm = lcpFrame ? 0xffffffff : sendAccm;
-    out.push_back(0x7e);
-    for (const uint8_t byte : raw) {
-        if (byte == 0x7e || byte == 0x7d || (byte < 32 && (accm >> byte) & 1)) {
-            out.push_back(0x7d);
-            out.push_back(byte ^ 0x20);
-        } else {
-            out.push_back(byte);
-        }
-    }
-    out.push_back(0x7e);
+    AppendFrame(out, raw, lcpFrame ? 0xffffffff : sendAccm);
 }
 
 }  // namespace frondModem

@@ -1722,6 +1722,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     maemoCameraOpen = maemoSwitch(tr("Camera open"), "maemo-camera-open", 18);
     maemoCameraTurn = maemoSwitch(tr("Turn camera"), "maemo-camera-turn", 19);
     maemoKeyboardLock = maemoSwitch(tr("Keyboard lock"), "maemo-keyboard-lock", 20);
+    displayGrid->addWidget(cliePendingRow(root, "nokiaPendingDisplay"), 21, 0, 1, 3);
     maemoFm = button(tr("FM station audio…"), "maemoFm");
     maemoFmOff = button(tr("Disconnect FM station"), "maemoFmOff");
     maemoGpsHeading = new QLabel(tr("Serial GPS"), root);
@@ -1831,6 +1832,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         const bool cleanBoot = frondFirmware::isIpaq210(currentDevice());
         const bool maemo = frondFirmware::isMaemo(currentDevice());
         const auto message = maemo ? tr("Restart the tablet from power off? Files and settings are kept.")
+                             : frondFirmware::folds(currentDevice()) ? tr("Restore the factory C: drive? The MMC is kept.")
                              : cleanBoot ? tr("Start a clean boot? Windows Mobile may erase installed programs and files.")
                              : frondFirmware::isH4350(currentDevice())
                                  ? tr("Clear programs, settings and files in RAM? iPAQ File Store and the SD card are kept.")
@@ -2025,6 +2027,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         forceButton->show(); runningBar->setForceStop(true); notify(tr("The emulator is not responding. Waiting for it to finish…"), 0);
     });
     connect(&client, &DesktopClient::started, this, [this] {
+        firmwareLaunchLock.reset();
         microphoneArmed = false; microphoneState->clear();
         springboardCameraFitted = false;
         fillCamera(); showCamera("pattern");
@@ -2035,6 +2038,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         else send("device-state");
     });
     connect(&client, &DesktopClient::finished, this, [this] {
+        firmwareLaunchLock.reset();
         phonePowered.reset(); phoneSimIn.reset(); phonePowerTarget.reset(); ++phoneOperation;
         gdbRelay.stop();
         zaurusPcLink->machineStopped();
@@ -3225,7 +3229,9 @@ void MainWindow::refresh() {
     const bool remoteAttached = zaurus && zaurusRemoteState == "in";
     const bool remoteKnown = zaurusRemoteState == "in" || zaurusRemoteState == "out";
     const bool jackReady = enabled && zaurusRemoteKey.isEmpty();
-    headphonesToggle->setVisible(headphonesSupported);
+    const bool headphonesPresent = frondFirmware::has(currentDevice(), DeviceHardware5::headphones);
+    headphonesToggle->setVisible(headphonesSupported || headphonesPresent);
+    headphonesToggle->setToolTip(headphonesSupported || !headphonesPresent ? QString() : frondFirmware::hardwareReason());
     headphonesToggle->setEnabled(jackReady && headphonesSupported);
     headphonesToggle->setChecked(running && runningPreferences.headphonesIn && !remoteAttached);
     zaurusRemoteToggle->setVisible(zaurus);
@@ -3285,7 +3291,8 @@ void MainWindow::refresh() {
         serialState->setToolTip({});
         serialState->setVisible(has(DeviceHardware5::serial));
     }
-    shown(int(currentDevice()) != deviceTypePalmTungstenW && has(DeviceHardware5::network), {networkLabel, network});
+    shown(int(currentDevice()) != deviceTypePalmTungstenW && !frondFirmware::folds(currentDevice()) &&
+          has(DeviceHardware5::network), {networkLabel, network});
     shown(has(DeviceHardware5::infraredKeyboard), {keyboardLabel, keyboard});
     shown(has(DeviceHardware5::infrared), {irdaLabel, irda, irdaPort});
     if (!has(DeviceHardware5::infrared)) irdaState->setVisible(false);
@@ -3435,7 +3442,7 @@ void MainWindow::refresh() {
     h4350BatteryDoor->setChecked(h4350BatteryDoorState == "open");
     const bool usbJornada820 = int(currentDevice()) == deviceTypeHpJornada820;
     usbLabel->setText(deviceTypeIsJornada5(int(currentDevice())) && !usbJornada820 ? tr("USB serial")
-                          : usbJornada820 ? tr("USB") : h4350 ? tr("USB ActiveSync") : frondFirmware::isMaemo(currentDevice()) ? tr("USB cable")
+                          : usbJornada820 ? tr("USB") : h4350 ? tr("USB ActiveSync") : (frondFirmware::isMaemo(currentDevice()) || frondFirmware::folds(currentDevice())) ? tr("USB cable")
                           : usbNetwork ? tr("USB") : tr("USB HotSync"));
     part(usbLabel, DeviceHardware5::usb, {});
     usb->setItemText(usb->findData("on"), ipaq210 ? tr("ActiveSync cable") : tr("On"));
@@ -5318,6 +5325,7 @@ void MainWindow::startSession(const frondSessions::Info& info) {
     if (client.running() || info.old) return;
     startupHandled = true;
     const auto device = frondFirmware::deviceFromId(info.device);
+    std::unique_ptr<QLockFile> firmwareLock;
     if (!QFileInfo(coreFor(device)).isExecutable()) return failure(tr("The Frond emulator executable could not be found. Reinstall Frond or build both desktop and core targets."));
     QStringList arguments;
     if (info.saved) {
@@ -5329,11 +5337,21 @@ void MainWindow::startSession(const frondSessions::Info& info) {
         if (!frondFirmware::isTreo(device) && frondFirmware::storedAnyFirmware(firmwareRoot(), device)) arguments << "--any-firmware";
     } else if (!frondFirmware::isZaurus(device)) {
         if (!ensureFirmware(device)) return;
-        const auto ritaFiles = frondFirmware::isRita(device) ? frondFirmware::ritaSet(firmwareRoot(), device) : QStringList{};
+        QStringList ritaFiles;
+        if (frondFirmware::splitFirmware(device)) {
+            firmwareLock = std::make_unique<QLockFile>(frondFirmware::folder(firmwareRoot(), device) + "/active-set.lock");
+            firmwareLock->setStaleLockTime(0);
+            if (!firmwareLock->tryLock()) return failure(tr("The firmware set is in use. Try again."));
+            ritaFiles = frondFirmware::ritaSet(firmwareRoot(), device);
+            if (ritaFiles.isEmpty()) return failure(tr("Import the %1 firmware first.").arg(frondFirmware::deviceName(device)));
+        }
         const auto [primary, nand] = frondFirmware::isTreo(device) ? frondFirmware::storedTreoPair(firmwareRoot()) :
             qMakePair(frondFirmware::storedPrimaryFirmware(firmwareRoot(), device), frondFirmware::storedNand(firmwareRoot(), device));
         arguments << "--device" << frondFirmware::deviceId(device) << (ritaFiles.isEmpty() ? primary : ritaFiles[0]);
-        if (!ritaFiles.isEmpty()) arguments << "--p900-rolf" << ritaFiles[1] << "--p900-cdrive" << ritaFiles[2];
+        if (!ritaFiles.isEmpty()) {
+            if (frondFirmware::folds(device)) arguments << "--nokia-language" << ritaFiles[1] << "--nokia-user" << ritaFiles[2];
+            else arguments << "--p900-rolf" << ritaFiles[1] << "--p900-cdrive" << ritaFiles[2];
+        }
         if (!nand.isEmpty()) arguments << "--nand" << nand;
         const bool anyFirmware = ritaFiles.isEmpty() ? frondFirmware::storedAnyFirmware(firmwareRoot(), device)
             : QFileInfo(QFileInfo(ritaFiles[0]).absolutePath() + "/any-firmware").isFile();
@@ -5408,7 +5426,9 @@ void MainWindow::startSession(const frondSessions::Info& info) {
         if (QFileInfo(folder).canonicalFilePath() != QFileInfo(sessionFolder()).canonicalFilePath())
             arguments << "--work-folder" << folder;
     }
+    firmwareLaunchLock = std::move(firmwareLock);
     launch(canonicalSession(info.path), arguments, device);
+    if (!client.running()) firmwareLaunchLock.reset();
 }
 // Starts the core on 'arguments' (the session file or the firmware) and saves to 'target'.
 void MainWindow::launch(const QString& target, QStringList arguments, frondFirmware::Device startDevice) {
@@ -5612,7 +5632,7 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
             arguments << "--messaging-folder" << messagingRoot() << "--messaging-machine" << runningMessagingId;
         }
     }
-    if (frondFirmware::isRita(startDevice) && !syncMachineId.isEmpty()) {
+    if (frondFirmware::splitFirmware(startDevice) && !syncMachineId.isEmpty()) {
         runningMessagingId = syncMachineId;
         arguments << "--messaging-folder" << messagingRoot() << "--messaging-machine" << runningMessagingId;
     }
@@ -5942,7 +5962,7 @@ void MainWindow::showMessages(const QString& selected, bool showFaxes) {
     for (const auto& info : frondSessions::list(sessionFolder())) {
         const auto device = frondFirmware::deviceFromId(info.device);
         const bool mde = frondFirmware::isMde(device);
-        const bool rita = frondFirmware::isRita(device);
+        const bool rita = frondFirmware::splitFirmware(device);
         if (info.old || (!mde && !rita && !frondFirmware::isTreo(device))) continue;
         QString id = frondDesktopSync::readMachineId(info.path);
         if (id.isEmpty()) {

@@ -165,7 +165,7 @@ data class Device internal constructor(
     val installsToCard: Boolean get() = rx1950 || h4350 || ipaq210
     // The core refuses rotate on the Revo; the 68k Palms have no rotate either.
     val rotates: Boolean get() = !runs68k && !epoc && !sibo && os != "newton-os"
-    val hardResetWorks: Boolean get() = rita || palmOs || installsToCard || epoc || sibo || hp360lx || deviceEmulator || aximX51v || maemo || jornada || os == "newton-os"
+    val hardResetWorks: Boolean get() = splitFirmware || palmOs || installsToCard || epoc || sibo || hp360lx || deviceEmulator || aximX51v || maemo || jornada || os == "newton-os"
     // Windows CE links to the infrared phone but its infrared dial-up isn't checked there: the choice is greyed with this.
     val irPhoneGreyed: String? get() = if (irPhone && (hp360lx || aximX51v || h4350 || rx1950 || jornada820)) HARDWARE_REASON else null
     val irPhoneUsable: Boolean get() = irPhone && irPhoneGreyed == null
@@ -249,7 +249,7 @@ data class Device internal constructor(
     // Blazer 2 on these Treos reaches web pages through Frond's SPIN proxy (the Web pages setting).
     val webPages: Boolean get() = id == "treo-180" || id == "treo-180g" || id == "treo-270" || id == "treo-300"
     // The Network modes this device offers, none without an emulated network.
-    val networkModes: List<NetworkMode> get() = if (networkSupported && id != "palm-tungsten-w") NetworkMode.offered(networkWifiOnly) else emptyList()
+    val networkModes: List<NetworkMode> get() = if (networkSupported && id != "palm-tungsten-w" && !nokiaS80) NetworkMode.offered(networkWifiOnly) else emptyList()
     val networkWifiOnly: Boolean get() = wifiOnlyNetwork || (palmWifiCard && !network)
     private val zire31: Boolean get() = id == "palm-zire-31"
     val headphonesSupported: Boolean get() = pxaPalm || zaurus || zire31 || treo650 || h4350 || ipaq210 || jornada720 ||
@@ -301,7 +301,7 @@ data class Device internal constructor(
     val jornada: Boolean get() = jornada720 || jornada820
     val hasSecondaryNand: Boolean get() = hasNand && !singleNand && !treo650 && !ipaq210 && !clieHhe
     val firmwareLabel: String get() = when {
-        rita -> "Core firmware image"
+        splitFirmware -> "Core firmware image"
         os == "newton-os" -> "Newton ROM or MAME ZIP"
         clieHhe -> "Split ROM ZIP"
         ipaq210 -> "Firmware image (HPImage.bin)"
@@ -329,6 +329,7 @@ data class Device internal constructor(
     val nokiaS80: Boolean get() = cohort == "nokia-s80-flash"
     // Folds shut to a portrait cover screen, which the core's fold command opens and closes.
     val folds: Boolean get() = nokiaS80
+    val splitFirmware: Boolean get() = rita || nokiaS80
     val lidCommand: String get() = if (folds) "fold" else "treo-lid"
     // The core says which way round its screen is.
     val turnsScreen: Boolean get() = zodiac || zaurus || netPad || folds
@@ -398,6 +399,7 @@ data class Device internal constructor(
         const val COMPACT_FLASH = "compact-flash"
         const val USB_HOST = "usb-host"
         const val HEADPHONES = "headphones"
+        const val BACKLIGHT = "backlight"
         const val ATRAC = "atrac"
         const val SMAF = "smaf"
         const val PHS = "phs"

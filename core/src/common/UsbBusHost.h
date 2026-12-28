@@ -69,6 +69,8 @@ class UsbBusHost {
     };
     bool ArmStorageWriteCheck(StorageWriteCheck check);
     bool ReadStringDescriptor(uint8_t index, uint16_t language);
+    // Diagnostic hosts manage their own bulk endpoints after changing an alternate setting.
+    bool SelectAlternateSetting(uint8_t interface, uint8_t alternate);
     void Detach();     // cable out: forgets the device
     void Tick(uint64_t nowNs);
     // Optional RNDIS host for RNDIS devices; owned by the caller, set before Attach.

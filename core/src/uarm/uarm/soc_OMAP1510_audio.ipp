@@ -43,6 +43,14 @@ struct OmapDsp {
     // Execute, delete, write memory, configure, priority and copy.
     static constexpr Layout helen{0x10, 0x298, 0x1004c, 0x1fe00, 0x1fef8, 15, 0x800, {0x2b460c},
         {0x2b6020, 0x2b5018, 0x2b58f0, 0x2b6e20, 0x2b68ec, 0x2b6a10}, 0x2ab020, false};
+    // The 9300i DSP image moves the RMS routines and the audio device node.
+    static constexpr Layout helen9300i = [] {
+        auto layout = helen;
+        layout.create = {0x2b458c};
+        layout.status = {0x2b5fa0, 0x2b4f98, 0x2b5870, 0x2b6da0, 0x2b686c, 0x2b6990};
+        layout.deviceNode = 0x2aaf6c;
+        return layout;
+    }();
 
     const Layout& layout;
     // Nokia's sound tasks. Null on the Palm boards.
@@ -246,10 +254,11 @@ struct OmapDsp {
     }
 
     // True if a tone of the phone's came to its end.
-    bool tickSound(uint8_t* shared, uint64_t now, const NokiaDsp::Route& route, NokiaTone* tone) {
+    bool tickSound(uint8_t* shared, uint64_t now, const NokiaDsp::Route& route, NokiaTone* tone,
+                   frondRadio::PhoneLine* line, uint32_t callGain) {
         if (now < sound->deadline()) return false;
         sound->setRoute(route);
-        const bool ended = sound->tick(now, &input, microphoneFenced, tone);
+        const bool ended = sound->tick(now, &input, microphoneFenced, tone, line, callGain);
         if (ready) {
             deliver(shared);
             updateFreeChannels(shared);

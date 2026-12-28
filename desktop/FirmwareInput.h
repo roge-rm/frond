@@ -31,6 +31,7 @@
 #include "jornada820_image.h"
 #include "magiccap_image.h"
 #include "p900_image.h"
+#include "nokia_s80_image.h"
 
 namespace frondFirmware {
 // The devices the desktop starts. Settings and the core get the device's fixed name from
@@ -295,11 +296,12 @@ inline bool runs(Device device, DeviceHardware5 part) {
 }
 // A machine that folds shut to a cover screen, which the core's fold command opens and closes.
 inline bool folds(Device device) { return device != Device::automatic && deviceTypeIsNokiaS80v25(int(device)); }
+inline bool splitFirmware(Device device) { return isRita(device) || folds(device); }
 // The Network modes a device offers, as the core's network-mode names: none when it has no emulated network,
 // Disabled and Virtual Wi-Fi when it is Wi-Fi only (the Palm modes do nothing there), else all of them.
 inline QStringList networkModes(Device device) {
-    // The Tungsten W's network is the guest's own, with no menu.
-    if (!runs(device, DeviceHardware5::network) || int(device) == deviceTypePalmTungstenW) return {};
+    // The Tungsten W and Nokia configure their mobile data in the guest.
+    if (!runs(device, DeviceHardware5::network) || int(device) == deviceTypePalmTungstenW || folds(device)) return {};
     const auto& caps = capabilities(device);
     const bool wifiOnly = caps.wifiOnlyNetwork || (deviceProfileHasPalmSdioWifi5(int(device)) && !caps.network);
     QStringList modes{"disabled", "wireless"};
@@ -738,6 +740,17 @@ inline Device detectDevice(const QString& norPath) {
         case p900Image::Model::p900: return Device(deviceTypeSonyEricssonP900);
         case p900Image::Model::p910: return Device(deviceTypeSonyEricssonP910);
         case p900Image::Model::unknown: break;
+    }
+    if (nor.size() <= qint64(nokiaS80Image::maxFlashFileBytes) &&
+        nor.seek(0) && nor.peek(1) == QByteArray(1, char(0xa2))) {
+        const auto bytes = nor.readAll();
+        const auto model = nokiaS80Image::DetectCore(std::string_view(bytes.constData(), bytes.size()));
+        if (model == nokiaS80Image::Model::nokia9300 && pickerOffers(deviceTypeNokia9300))
+            return Device(deviceTypeNokia9300);
+        if (model == nokiaS80Image::Model::nokia9500 && pickerOffers(deviceTypeNokia9500))
+            return Device(deviceTypeNokia9500);
+        if (model == nokiaS80Image::Model::nokia9300i && pickerOffers(deviceTypeNokia9300i))
+            return Device(deviceTypeNokia9300i);
     }
     if (nokiaN900Nand(nor)) return static_cast<Device>(deviceTypeNokiaN900);
     if (const auto n8x0 = nokiaN8x0Nand(nor); n8x0 != Device::automatic) return n8x0;

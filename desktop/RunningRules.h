@@ -93,16 +93,16 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.cardNetwork = frondFirmware::isZaurus(device);
     t.microphone = frondFirmware::runs(device, DeviceHardware5::microphone);
     t.hasMicrophone = frondFirmware::has(device, DeviceHardware5::microphone);
-    t.network = frondFirmware::runs(device, DeviceHardware5::network);
-    t.hasNetwork = profile.deviceType != deviceTypePalmTungstenW &&
+    t.network = !frondFirmware::folds(device) && frondFirmware::runs(device, DeviceHardware5::network);
+    t.hasNetwork = profile.deviceType != deviceTypePalmTungstenW && !frondFirmware::folds(device) &&
         frondFirmware::has(device, DeviceHardware5::network);
     t.sound = caps.sound;
     t.palmOs = frondFirmware::palmOs(device);
     t.guestServices = t.palmOs && frondFirmware::guestServices(device);
     t.cardInstall = frondFirmware::installsToCard(device);
-    t.hardReset = t.palmOs || frondFirmware::isRita(device) || frondFirmware::ceHardReset(device) || frondFirmware::isPsion(device) || frondFirmware::isMaemo(device) || deviceTypeIsNewton5(int(device));
+    t.hardReset = t.palmOs || frondFirmware::splitFirmware(device) || frondFirmware::ceHardReset(device) || frondFirmware::isPsion(device) || frondFirmware::isMaemo(device) || deviceTypeIsNewton5(int(device));
     t.saveCopy = !frondFirmware::isZaurus(device);
-    t.cardSlot = profile.frontend.sdSlot || profile.frontend.memoryStick ||
+    t.cardSlot = profile.frontend.sdSlot || profile.frontend.memoryStick || frondFirmware::folds(device) ||
                  frondFirmware::isMaemo(device);
     t.powerKey = powerSupported;
     t.gamepad = profile.frontend.clieGamepad;

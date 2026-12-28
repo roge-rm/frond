@@ -36,6 +36,7 @@ class NokiaXbus {
     void send(std::vector<uint8_t> message, uint64_t now);
 
     bool connected() const { return state == State::up; }
+    bool canSendData() const { return connected() && ready() && out.empty() && !waitingForAck && !headSize && !payloadLeft; }
     // The next time tick() has something to do. A tick while bytes still wait means the computer slept
     // through the last wake-up.
     uint64_t deadline() const { return timer < readyAt ? timer : readyAt; }

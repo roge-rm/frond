@@ -921,10 +921,14 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             if (options.nokiaLanguage && !util::ReadFile(options.nokiaLanguage, language, languageSize)) return false;
             if (options.nokiaUser && !util::ReadFile(options.nokiaUser, user, userSize)) return false;
             nokiaS80Image::Firmware firmware;
+            auto wanted = nokiaS80Image::Model::unknown;
+            if (requestedDevice == deviceTypeNokia9300) wanted = nokiaS80Image::Model::nokia9300;
+            if (requestedDevice == deviceTypeNokia9500) wanted = nokiaS80Image::Model::nokia9500;
+            if (requestedDevice == deviceTypeNokia9300i) wanted = nokiaS80Image::Model::nokia9300i;
             const auto status = nokiaS80Image::Import(
                 coreFile, std::string_view(reinterpret_cast<const char*>(language.get()), languageSize),
                 std::string_view(reinterpret_cast<const char*>(user.get()), userSize),
-                nokiaS80Image::Model::nokia9300, firmware);
+                wanted, firmware);
             if (status != nokiaS80Image::Status::accepted) {
                 cerr << nokiaS80Image::Error(status) << endl;
                 return false;
@@ -934,7 +938,11 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 cerr << "The Nokia firmware doesn't fit its disk." << endl;
                 return false;
             }
-            requestedDevice = deviceTypeNokia9300;
+            switch (firmware.model) {
+                case nokiaS80Image::Model::nokia9500: requestedDevice = deviceTypeNokia9500; break;
+                case nokiaS80Image::Model::nokia9300i: requestedDevice = deviceTypeNokia9300i; break;
+                default: requestedDevice = deviceTypeNokia9300; break;
+            }
             auto firmwareBytes = std::make_unique<uint8_t[]>(packed.size());
             std::copy(packed.begin(), packed.end(), firmwareBytes.get());
             nor = {packed.size(), firmwareBytes.release()};
@@ -3079,8 +3087,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool jornada = deviceTypeIsJornada5(deviceType);
         const bool rita = deviceProfile5(deviceType) && deviceProfile5(deviceType)->board == DeviceBoard5::rita;
         const bool helen = deviceProfile5(deviceType) && deviceProfile5(deviceType)->board == DeviceBoard5::omap1510Helen;
-        if (options.pcLinkCable && !rita) {
-            cerr << "--pc-link-cable requires a Sony Ericsson P-series phone." << endl;
+        if (options.pcLinkCable && !rita && !helen) {
+            cerr << "--pc-link-cable requires a Sony Ericsson P-series phone or Nokia Communicator." << endl;
             return false;
         }
         const auto releaseX51vDisk = [fromSession = sessionDevice != deviceTypeInvalid](uint8_t* bytes) {
@@ -4065,6 +4073,14 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 cerr << "Messaging Centre is unavailable for this session" << endl;
         }
 
+        if (helen && options.messagingFolder && options.messagingMachine) {
+            auto store = frondRadio::MessagingStore::Open(*options.messagingFolder);
+            const auto number = store ? store->Register(*options.messagingMachine, {true, true}) : std::string{};
+            if (number.empty() || !store->Acquire(number) ||
+                !helenSoc->SetMessaging(store, std::make_shared<frondRadio::MmsService>(store), number))
+                cerr << "Messaging Centre is unavailable for this session" << endl;
+        }
+
         if (rita && options.messagingFolder && options.messagingMachine) {
             auto store = frondRadio::MessagingStore::Open(*options.messagingFolder);
             constexpr frondRadio::MessagingCapabilities capabilities{true, true};
@@ -4727,14 +4743,16 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             camera.attach = [&](const CameraSource* source) {
                 if (soc->PowerSleeping()) return false;
                 if (n8x0Machine) n8x0Machine->SetCameraSource(source);
-                if (n900Machine) n900Machine->SetCameraSource(source);
+                else if (n900Machine) n900Machine->SetCameraSource(source);
+                else if (helenSoc) helenSoc->SetCameraSource(source);
                 else if (clieMachine) clieMachine->SetCameraSource(source);
                 else socPxa->SetCameraSource(source);
                 return true;
             };
             camera.detach = [&] {
                 if (n8x0Machine) n8x0Machine->SetCameraSource(nullptr);
-                if (n900Machine) n900Machine->SetCameraSource(nullptr);
+                else if (n900Machine) n900Machine->SetCameraSource(nullptr);
+                else if (helenSoc) helenSoc->SetCameraSource(nullptr);
                 else if (clieMachine) clieMachine->SetCameraSource(nullptr);
                 else socPxa->SetCameraSource(nullptr);
             };
@@ -4911,7 +4929,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         unique_ptr<DesktopControl> desktop;
         if (options.pcLinkCable) {
             std::string why;
-            if (!ritaSoc->SetPcLink(true, why)) {
+            const bool attached = helenSoc ? (usbCable || usb.StartCable(soc, why)) : ritaSoc->SetPcLink(true, why);
+            if (!attached) {
                 cerr << "PC link: " << why << endl;
                 return false;
             }
@@ -5963,8 +5982,8 @@ int main(int argc, char** argv) {
     program.add_argument("--mde-screen").help("Device Emulator: screen size (240x320, 480x640...) for a new machine with an unrecognized image and --any-firmware");
     program.add_argument("--mde-bar").help("Device Emulator: Pocket PC button bar, phone, numbered or numbered-below");
     program.add_argument("--mde-edition").help("Device Emulator: pocketpc or smartphone keys for a new machine with an unrecognized image and --any-firmware");
-    program.add_argument("--nokia-language").help("Nokia 9300 language pack (.l18 or similar)").metavar("<file>");
-    program.add_argument("--nokia-user").help("Nokia 9300 user disk (.u18 or similar)").metavar("<file>");
+    program.add_argument("--nokia-language").help("Nokia Communicator language pack (.l18 or similar)").metavar("<file>");
+    program.add_argument("--nokia-user").help("Nokia Communicator user disk (.u18 or similar)").metavar("<file>");
     program.add_argument("--p900-rolf").help("Sony Ericsson P-series language pack (F11 opens or closes the flip)").metavar("<file>");
     program.add_argument("--p900-cdrive").help("Sony Ericsson P-series factory C: drive").metavar("<file>");
     program.add_argument("--nand", "-n").help("NAND rom file").metavar("<nand file>");
@@ -6261,7 +6280,7 @@ int main(int argc, char** argv) {
         });
 
     program.add_argument("--desktop-socket").help("private desktop control socket");
-    program.add_argument("--pc-link-cable").help("attach the P-series PC link cable")
+    program.add_argument("--pc-link-cable").help("attach the P-series or Nokia Communicator PC link cable")
         .default_value(false).implicit_value(true);
 
     program.add_argument("--test-palm-wifi")

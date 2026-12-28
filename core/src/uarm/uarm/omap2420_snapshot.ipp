@@ -10,7 +10,7 @@
 #include "savestate/SavestateProbe.h"
 
 struct Omap2420SnapshotCodec {
-    static constexpr uint32_t version = 2;
+    static constexpr uint32_t version = 3;
     static constexpr uint32_t memoryVersion = 1;
     static constexpr uint32_t maxBoardBytes = 4u << 20;
 
@@ -119,7 +119,7 @@ struct Omap2420SnapshotCodec {
         fields(ar, d.dss, d.dispc, d.rfbi, d.blizzard, d.transferDeadline, d.completedFrames, d.transferPending,
                d.transferActive, d.blizzardIndex, d.rfbiReadData, d.directPixel, d.panelSelected, d.panelAwake,
                d.panelOn, d.panelDiagnostic, d.panelCommand, d.panelReadIndex, d.panelFormat);
-        constexpr unsigned pixels = Omap2420Display::width * Omap2420Display::height;
+        const unsigned pixels = Omap2420Display::width * d.panelHeight();
         ar.DoVector(d.screen, pixels).DoVector(d.transferPixels, pixels);
         ar.Require(d.screen.size() == pixels && d.directPixel <= pixels, "LCD bounds");
         if constexpr (A::loading) d.transferMem = d.transferActive || d.transferPending ? memory : nullptr;
@@ -267,6 +267,7 @@ struct Omap2420SnapshotCodec {
         StateCheck check;
         board(check, live);
         value(check, live.fm.available);
+        value(check, live.flash->bootLoadPending);
         return check.ok();
     }
 
@@ -277,6 +278,7 @@ struct Omap2420SnapshotCodec {
         StateWriter writer(bytes);
         board(writer, b);
         value(writer, b.fm.available);
+        value(writer, b.flash->bootLoadPending);
         if (bytes.size() > maxBoardBytes) { state.NotifyError(); return; }
         auto* boardChunk = state.GetChunk(ChunkType::omap2420, version);
         auto* memoryChunk = state.GetChunk(ChunkType::omap2420Memory, memoryVersion);
@@ -304,6 +306,8 @@ struct Omap2420SnapshotCodec {
         StateReader reader(bytes.data(), bytes.size());
         board(reader, b);
         if (boardVersion >= 2) value(reader, b.fm.available);
+        b.flash->bootLoadPending = false;
+        if (boardVersion >= 3) value(reader, b.flash->bootLoadPending);
         if (!reader.complete() || !boardChunk->IsAtEnd()) { loader.NotifyError(); return; }
         LoadChunkHelper memoryState(*memoryChunk);
         memory(memoryState, b);

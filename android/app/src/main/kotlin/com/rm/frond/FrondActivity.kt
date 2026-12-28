@@ -471,7 +471,7 @@ open class FrondActivity : SDLActivity() {
             arguments += saved.path
             arguments += launchCards
             // A Treo session records the flag itself; the selected firmware variant may not be the session's.
-            if (!device.treo650 && !device.rita && Firmware.storedAnyFirmware(this, device)) arguments += "--any-firmware"
+            if (!device.treo650 && !device.splitFirmware && Firmware.storedAnyFirmware(this, device)) arguments += "--any-firmware"
         } else if (device.zaurus && machineFolder != null) {
             arguments += device.coreFlags
             arguments += File(machineFolder, ZaurusImages.NAND).path
@@ -482,7 +482,7 @@ open class FrondActivity : SDLActivity() {
             val nor = mdeRom?.path ?: extras?.getString(EXTRA_NOR) ?: treoPair?.first?.path ?: Firmware.primaryFirmware(this, device).path
             val nand = extras?.getString(EXTRA_NAND) ?: treoPair?.second?.path ?: Firmware.nand(this, device).path
             arguments += device.coreFlags
-            if (device.rita) {
+            if (device.splitFirmware) {
                 val target = Firmware.folder(this, device)
                 val held = try { RitaFirmware.tryLock(target) } catch (_: java.io.IOException) { null }
                 if (held == null) {
@@ -497,17 +497,17 @@ open class FrondActivity : SDLActivity() {
                 }
                 // The core has read all three files by the time it connects.
                 link.whenConnected { held.close() }
-                arguments += set.arguments
+                arguments += set.arguments(device)
             } else arguments += nor
             if (device.sibo && machineSettings.siboRamKib != 0 && machineSettings.siboRamKib in device.siboRamSizes) arguments += listOf("--ram-kib", machineSettings.siboRamKib.toString())
             if (device.psionSeries5) arguments += listOf("--ram-size", machineSettings.series5RamMib.toString())
             arguments += machineSettings.strongArmArguments(device)
             if (device.osaris) arguments += listOf("--ram-size", machineSettings.osarisRamMib.toString())
             if (device.geofox) arguments += listOf("--ram-size", machineSettings.geofoxRamMib.toString())
-            if (!device.rita && !device.singleNand && !device.ipaq210 && !device.clieHhe && File(nand).isFile) arguments += listOf("--nand", nand)
+            if (!device.splitFirmware && !device.singleNand && !device.ipaq210 && !device.clieHhe && File(nand).isFile) arguments += listOf("--nand", nand)
             if (device.psionBootFiles && machineFolder != null) arguments += PsionProImages.arguments(machineFolder, device.netBook)
             // The stored firmware, which Home passes as EXTRA_NOR too, takes the machine's any-firmware mark.
-            if (!device.rita && File(nor).absoluteFile == Firmware.primaryFirmware(this, device).absoluteFile && Firmware.storedAnyFirmware(this, device))
+            if (!device.splitFirmware && File(nor).absoluteFile == Firmware.primaryFirmware(this, device).absoluteFile && Firmware.storedAnyFirmware(this, device))
                 arguments += "--any-firmware"
             // A new machine runs in its own folder, where cards above 128 MB live until the first save.
             if (!device.runs68k) session?.let { File(it).parentFile }?.takeIf { (it.isDirectory || it.mkdirs()) && it.canonicalFile != Sessions.folder(this).canonicalFile }?.let {
@@ -551,7 +551,7 @@ open class FrondActivity : SDLActivity() {
         messagingCapable = device.treo650 && (saved != null || treoPair == null || TreoFirmware.current(this) != TreoFirmware.other) &&
             (if (saved != null) Sessions.treoVariant(saved)
             else TreoFirmware.variant(extras?.getString(EXTRA_NOR)?.let(::File) ?: treoPair!!.first)) == TreoFirmware.gsm ||
-            device.deviceEmulator && mde.radioEnabled(mdeImage?.cellular == true) || device.rita
+            device.deviceEmulator && mde.radioEnabled(mdeImage?.cellular == true) || device.splitFirmware
         if (messagingCapable) machineId?.let {
             arguments += listOf("--messaging-folder", MessagingCentre.root(this).path, "--messaging-machine", it)
         }

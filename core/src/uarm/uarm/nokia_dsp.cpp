@@ -10,6 +10,7 @@
 #include "audio_queue.h"
 #include "machine_state_archive.h"
 #include "nokia_tone.h"
+#include "../../common/radio/PhoneLine.h"
 
 namespace {
 constexpr uint32_t unityGain = 32768, unityRoute = 65536;
@@ -99,6 +100,7 @@ void NokiaDsp::reset() {
     outgoing.clear();
     volumes = filled();
     muted = 0;
+    voice.Reset();
 }
 
 NokiaDsp::Task* NokiaDsp::find(uint32_t node) {
@@ -423,8 +425,11 @@ void NokiaDsp::record(Task& task, const AudioInputSource* input, bool fenced) {
     task.packets.push_back(std::move(packet));
 }
 
-bool NokiaDsp::tick(uint64_t now, const AudioInputSource* input, bool fenced, NokiaTone* tone) {
+bool NokiaDsp::tick(uint64_t now, const AudioInputSource* input, bool fenced, NokiaTone* tone,
+                    frondRadio::PhoneLine* line, uint32_t callGain) {
     bool toneEnded = false;
+    const bool inCall = line && line->VoiceActive();
+    if (!inCall) voice.Reset();
     if (heard.speaker == noLevel) heard = route;
     while (now >= nextBlock) {
         std::array<int32_t, blockFrames * 2> mix{};
@@ -447,7 +452,16 @@ bool NokiaDsp::tick(uint64_t now, const AudioInputSource* input, bool fenced, No
         for (auto& task : tasks)
             if (task.running && task.plays() && task.ended()) finish(task);
         const bool toned = tone && tone->playing();
-        heardAny |= toned;
+        heardAny |= toned || inCall;
+        std::array<int16_t, blockFrames> telephone{};
+        if (inCall)
+            voice.Mix(telephone.data(), telephone.size(), [&] {
+                return input && input->pull && !fenced
+                    ? input->pull(input->context, AudioInputRoute::internalMic, frondRadio::CallVoice::voiceRate, 1) : 0;
+            }, [&](int16_t sample) {
+                line->SendVoice(sample);
+                return line->ReceiveVoice();
+            });
         const auto ramp = [](uint32_t from, uint32_t to, uint32_t i) {
             return int64_t(from) + (int64_t(to) - int64_t(from)) * int64_t(i) / blockFrames;
         };
@@ -456,7 +470,8 @@ bool NokiaDsp::tick(uint64_t now, const AudioInputSource* input, bool fenced, No
             // The loudspeaker plays both sides as one.
             const int64_t speaker = (int64_t(mix[i * 2]) + mix[i * 2 + 1]) * ramp(heard.speaker, route.speaker, i) / 2 / unityRoute;
             const int64_t beep = toned ? tone->next() : 0;
-            if (queue) audioQueuePush(queue, uint16_t(clip(speaker + beep)) * 0x10001u);
+            const int64_t call = int64_t(telephone[i]) * callGain / unityRoute;
+            if (queue) audioQueuePush(queue, uint16_t(clip(speaker + beep + call)) * 0x10001u);
         }
         toneEnded |= toned && !tone->playing();
         heard = route;

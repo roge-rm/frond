@@ -42,6 +42,12 @@ public:
     // The next SMS-DELIVER. It stays first until the guest has taken it.
     std::optional<std::vector<uint8_t>> PendingSms(uint64_t now);
     void AcceptSms();
+    // Restart polling on the guest's new clock and offer any pending message again.
+    void RestartSms() {
+        offered = false;
+        routed.reset();
+        nextMessagePoll = 0;
+    }
     // After a reset, the messages from the peer that the guest hadn't taken.
     void KeepMessages(const PhoneLine& old) { inbox = old.inbox; }
 
