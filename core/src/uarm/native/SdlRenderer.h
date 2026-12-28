@@ -45,7 +45,7 @@ class SdlRenderer {
     // The Revo lid and keyboard, under the LCD frame. chargeLight lights the red charge light.
     void DrawClamshell(DeviceKeyMask buttons, bool changed, uint8_t light, int icon);
     void DrawSidebar(const DeviceControlProfile& controls, int screenWidth, int screenHeight, DeviceKeyMask buttons,
-                     DeviceStick stick, bool changed);
+                     DeviceStick stick, bool changed, bool stickOnly);
     // Sets the target the device is drawn on (deviceTexture, or the window) and its scale.
     void DrawOnDevice();
     // Copies deviceTexture into its place in the window, presents, and goes back to drawing on the device.

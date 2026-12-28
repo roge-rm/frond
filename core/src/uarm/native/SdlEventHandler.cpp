@@ -1338,7 +1338,6 @@ void SdlEventHandler::UpdateStick() {
     if (now == stick) return;
     stick = now;
     soc->AnalogStick(stick.x, stick.y);
-    redrawRequested = true;
 }
 bool SdlEventHandler::Rumble(bool on, uint64_t nowUsec) {
     controllers->SetRumble(on);

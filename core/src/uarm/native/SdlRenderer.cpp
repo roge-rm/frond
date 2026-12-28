@@ -185,6 +185,9 @@ void SdlRenderer::Render(const uint32_t* frame, uint32_t firstDirtyLine, uint32_
     if (!renderer) return;
     const bool buttonsChanged = pressedButtons != buttons;
     const bool controlsChanged = buttonsChanged || shownStick != stick;
+    // Only the stick moved: its patch of the painted controls is enough.
+    const bool stickOnly = !buttonsChanged && stick.movedFrom(shownStick) &&
+                           deviceStickDrawn(deviceControls(deviceType, controlView), controlView);
     pressedButtons = buttons;
     shownStick = stick;
     this->lcdEnabled = lcdEnabled;
@@ -329,7 +332,7 @@ void SdlRenderer::Render(const uint32_t* frame, uint32_t firstDirtyLine, uint32_
         // Controls all beside the screen leave nothing to draw under it.
         if(!deviceControlsUnits(controls,controlView)) {
             if(controls.sideTabWidth>0 || controls.panelWidth>0)
-                DrawSidebar(controls,screenWidth,screenHeight,buttons,stick,controlsChanged);
+                DrawSidebar(controls,screenWidth,screenHeight,buttons,stick,controlsChanged,stickOnly);
             Present();
             return;
         }
@@ -342,10 +345,13 @@ void SdlRenderer::Render(const uint32_t* frame, uint32_t firstDirtyLine, uint32_
             if(SDL_SetRenderTarget(renderer,controlsTexture)==0) {
                 SDL_RenderSetScale(renderer,1,1);
                 // Transparent where the strip leaves room for the jog panel beside the buttons.
-                SDL_SetRenderDrawColor(renderer,0,0,0,0);
-                SDL_RenderClear(renderer);
+                const bool patch=stickOnly && controlsPainted;
+                if(!patch) {
+                    SDL_SetRenderDrawColor(renderer,0,0,0,0);
+                    SDL_RenderClear(renderer);
+                }
                 // A turned case's strip, whose own width isn't the screen's, starts at the texture's corner too.
-                drawDeviceControls(renderer,controls,controlView.caseTurns ? 0 : screenWidth,0,artworkScale,buttons,controlView,stick);
+                drawDeviceControls(renderer,controls,controlView.caseTurns ? 0 : screenWidth,0,artworkScale,buttons,controlView,stick,patch);
                 DrawOnDevice();
                 SDL_RenderSetScale(renderer,sx,sy);
                 controlsPainted=true;
@@ -358,7 +364,7 @@ void SdlRenderer::Render(const uint32_t* frame, uint32_t firstDirtyLine, uint32_
         } else drawDeviceControls(renderer,controls,screenWidth,screenHeight,scale,buttons,controlView,stick);
         // A jog panel beside the screen or the buttons is drawn straight on the window, after the strip
         // so the strip's texture can't cover the part beside the buttons.
-        if(controls.sideTabWidth>0) DrawSidebar(controls,screenWidth,screenHeight,buttons,stick,controlsChanged);
+        if(controls.sideTabWidth>0) DrawSidebar(controls,screenWidth,screenHeight,buttons,stick,controlsChanged,stickOnly);
     }
     Present();
 }
@@ -478,7 +484,7 @@ void SdlRenderer::DrawClamshell(DeviceKeyMask buttons, bool changed, uint8_t lig
 // The panels beside the screen, painted into a viewport-sized texture only when a key, the stick or the LED
 // changes, and copied over the window on every other draw. Straight on the window if the texture can't be made.
 void SdlRenderer::DrawSidebar(const DeviceControlProfile& controls, int screenWidth, int screenHeight,
-                              DeviceKeyMask buttons, DeviceStick stick, bool changed) {
+                              DeviceKeyMask buttons, DeviceStick stick, bool changed, bool stickOnly) {
     // The texture covers the viewport in output pixels (the whole window when there is no fit viewport).
     int w = 0, h = 0;
     {
@@ -515,9 +521,12 @@ void SdlRenderer::DrawSidebar(const DeviceControlProfile& controls, int screenWi
             return;
         }
         SDL_RenderSetScale(renderer, sx, sy);
-        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0);
-        SDL_RenderClear(renderer);
-        drawDeviceSidebar(renderer, controls, screenWidth, screenHeight, scale, buttons, controlView, stick);
+        const bool patch = stickOnly && sidebarPainted;
+        if (!patch) {
+            SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0);
+            SDL_RenderClear(renderer);
+        }
+        drawDeviceSidebar(renderer, controls, screenWidth, screenHeight, scale, buttons, controlView, stick, patch);
         DrawOnDevice();
         SDL_RenderSetScale(renderer, sx, sy);
         sidebarPainted = true;
