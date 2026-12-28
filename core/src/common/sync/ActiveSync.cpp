@@ -1,6 +1,7 @@
 #include "ActiveSync.h"
 #include "ActiveSyncFiles.h"
 #include "ActiveSyncPartnership.h"
+#include "ActiveSyncWire.h"
 #include "PocketOutlookSync.h"
 #include "Rra.h"
 
@@ -41,9 +42,8 @@ FrondRapiStream RapiByteStream(SyncStream& rapi) {
 }
 
 namespace {
-constexpr size_t longestPassword = 255;
-// Windows Mobile 5 closes the connection on more than 80 bytes, the ending zero included.
-constexpr size_t longestWm5Password = 39;
+constexpr size_t longestPassword = ActiveSyncPassword::longest;
+constexpr size_t longestWm5Password = ActiveSyncPassword::longestWm5;
 
 bool Read(SyncStream& stream, void* data, size_t size, int timeoutMs) {
     const auto end = stream.Now() + std::chrono::milliseconds(timeoutMs);
@@ -74,15 +74,8 @@ void Send(SyncStream& stream, std::initializer_list<uint32_t> values) {
     if (!stream.Write(bytes.data(), bytes.size())) throw std::runtime_error("ActiveSync connection closed.");
 }
 
-struct DeviceInfo {
-    std::string guid;
-    std::vector<uint16_t> name;   // zero-terminated
-    std::vector<uint16_t> model;  // the same, only from a handheld before Windows Mobile 5
-    uint32_t partner{0};
-};
-
-// Gets the handheld past its password, or throws. Takes its Windows CE version and the number for its password.
-using Unlocker = std::function<void(const DeviceInfo&, uint32_t major, uint32_t minor, uint32_t state)>;
+using DeviceInfo = ActiveSyncInfo;
+using Unlocker = ActiveSyncUnlocker;
 
 // Sets rapiExpected right before it asks for the RAPI connection.
 DeviceInfo Connect(SyncStream& control, SyncStream& rapi, std::atomic<bool>& rapiExpected, const Unlocker& unlock) {
@@ -119,8 +112,11 @@ DeviceInfo Connect(SyncStream& control, SyncStream& rapi, std::atomic<bool>& rap
         if (size - pos < 4) throw std::runtime_error("Missing ActiveSync platform information.");
         const size_t length = Get32(data.data() + pos);
         if (length > 255 || size - pos - 4 < length) throw std::runtime_error("Invalid ActiveSync platform information.");
+        if (i)
+            for (size_t at = pos + 4; at < pos + 4 + length && data[at]; ++at) info.model.push_back(data[at]);
         pos += 4 + length;
     }
+    info.model.push_back(0);
     if (size - pos < 9) throw std::runtime_error("Missing ActiveSync components.");
     ++pos;
     const uint32_t count = Get32(data.data() + pos);
@@ -341,6 +337,28 @@ bool StageCab(FrondRapi* client, const Bytes& cab, const InstallItem& item, std:
     return false;
 }
 }  // namespace
+
+ActiveSyncInfo ConnectActiveSync(SyncStream& control, SyncStream& rapi, const ActiveSyncUnlocker& unlock) {
+    std::atomic<bool> expected{false};
+    return Connect(control, rapi, expected, unlock);
+}
+ActiveSyncInfo ConnectLegacyActiveSync(SyncStream& control, std::optional<uint8_t>& passwordKey) {
+    return ConnectLegacy(control, &passwordKey);
+}
+std::string ReadActiveSyncGuid(FrondRapi* legacy) { return ReadNetworkGuid(legacy); }
+
+ActiveSyncPassword::ActiveSyncPassword(const std::u16string& text, uint8_t key) {
+    const size_t count = std::min(text.size(), longest) + 1, length = 2 * count;
+    bytes[0] = uint8_t(length);
+    bytes[1] = uint8_t(length >> 8);
+    for (size_t i = 0; i < count; ++i) {
+        const char16_t c = i + 1 < count ? text[i] : u'\0';
+        bytes[2 + 2 * i] = uint8_t(c) ^ key;
+        bytes[3 + 2 * i] = uint8_t(c >> 8) ^ key;
+    }
+    size = 2 + length;
+}
+void ActiveSyncPassword::Clear() { Wipe(bytes.data(), bytes.size()); }
 
 bool ConfiguredActiveSyncUsesSerial() {
     auto& manager = SyncManager::Get();
@@ -738,24 +756,14 @@ std::unique_ptr<ActiveSyncSession::Password> ActiveSyncSession::GetPassword(Sync
     }
 }
 
-// A 16 bit size, then the text with its ending zero as UTF-16, each byte XORed with the key. All of it little
-// endian. The reply is zero for a wrong one.
+// The reply is zero for a wrong one.
 bool ActiveSyncSession::SendPassword(SyncPipe::End& stream, const Password& password, size_t replySize, Waits::Time wait) {
-    const auto& text = *password.text;
-    std::array<uint8_t, 2 + 2 * (longestPassword + 1)> bytes{};
-    const size_t size = 2 * (text.size() + 1);
-    bytes[0] = uint8_t(size);
-    bytes[1] = uint8_t(size >> 8);
-    for (size_t i = 0; i <= text.size(); ++i) {
-        const char16_t c = i < text.size() ? text[i] : u'\0';
-        bytes[2 + 2 * i] = uint8_t(c) ^ password.key;
-        bytes[3 + 2 * i] = uint8_t(c >> 8) ^ password.key;
-    }
+    ActiveSyncPassword bytes(*password.text, password.key);
     // Anything that came before can't be the reply.
     stream.Flush();
     passwordSent = passwordGiven = true;
-    const bool sent = stream.WriteSecret(bytes.data(), 2 + size);
-    Wipe(bytes.data(), bytes.size());
+    const bool sent = stream.WriteSecret(bytes.bytes.data(), bytes.size);
+    bytes.Clear();
     std::array<uint8_t, 2> reply{};
     const bool answered = sent && Read(stream, reply.data(), replySize, int(wait.count()));
     if (!answered) stream.DropSecret();

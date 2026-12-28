@@ -92,6 +92,7 @@ SOURCE_CXX = 						\
 	sync/PsionSync.cpp \
 	device/DeviceSession.cpp \
 	device/PsionDevice.cpp \
+	device/WindowsMobileDevice.cpp \
 	sync/MagicCapSync.cpp \
 	sync/PimRecord.cpp			\
 	sync/PimSync.cpp				\
