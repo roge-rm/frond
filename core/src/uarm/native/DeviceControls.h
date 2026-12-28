@@ -1899,8 +1899,8 @@ inline const DeviceControlProfile& nokiaE90Controls(bool closed) {
 // command keys in a 110-unit column right of it; the keyboard from a front photo of a 9210, its
 // camera lean taken out: eight small application keys, then five rows on one 60-unit column grid
 // (no stagger once the lean is out), Enter over two rows, the arrow rocker two columns wide bottom
-// right and Menu a key after a gap beside the space bar. Closed: the 80x48 cover screen at 2 units
-// per pixel with the front 58 units either side, the soft keys, scroll rocker, Call and End in a
+// right and Menu a key after a gap beside the space bar. Closed: the 84x48 cover screen at 2 units
+// per pixel, the soft keys, scroll rocker, Call and End in a
 // cluster under it, voice and power keys either side, then the 4x3 keypad of long oval keys.
 inline const DeviceControlProfile& nokia9210Controls(bool closed) {
     constexpr auto kb=DeviceControlSection::keyboard;
