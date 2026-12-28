@@ -3505,7 +3505,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool hasSlider = deviceTypeHasSlider5(deviceType);
         if (options.sliderOpen && !hasSlider) throw runtime_error("--slider requires a Tungsten T, T2, T3 or Zire 71");
         const bool pxaTungsten = deviceTypeIsPxaTungsten5(deviceType);
-        const bool fastByDefault = rita || pxaTungsten || tungstenT || spitz || revo || deviceType == deviceTypeZire31 || z22 || treo || treoStaged || t5 || lifeDrive || mde || h4350 || x51v || rx5915 || ipaq210 || clieHhe || n8x0;
+        const bool fastByDefault = rita || pxaTungsten || tungstenT || zaurus || revo || deviceType == deviceTypeZire31 || z22 || treo || treoStaged || t5 || lifeDrive || mde || h4350 || x51v || rx5915 || ipaq210 || clieHhe || n8x0;
         const bool fastEngine = options.engine.value_or(fastByDefault ? "fast" : "exact") == "fast";
         if (rx5915 && (options.gdbPort || options.experimentalFastAudio)) {
             cerr << "--gdb and --fast-audio are not available on the rx5915" << endl;

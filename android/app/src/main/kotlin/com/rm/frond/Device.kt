@@ -159,7 +159,7 @@ data class Device internal constructor(
     val installsToCard: Boolean get() = rx1950 || rx5915 || h4350 || ipaq210
     // The core refuses rotate on the Revo; the 68k Palms have no rotate either.
     val rotates: Boolean get() = !runs68k && !epoc && !sibo && os != "newton-os"
-    val hardResetWorks: Boolean get() = rita || palmOs || installsToCard || epoc || sibo || hp360lx || deviceEmulator || aximX51v || maemo || jornada || os == "newton-os"
+    val hardResetWorks: Boolean get() = zaurusTosa || rita || palmOs || installsToCard || epoc || sibo || hp360lx || deviceEmulator || aximX51v || maemo || jornada || os == "newton-os"
     // Windows CE links to the infrared phone but its infrared dial-up isn't checked there: the choice is greyed with this.
     val irPhoneGreyed: String? get() = if (irPhone && (hp360lx || aximX51v || h4350 || rx1950 || jornada820)) HARDWARE_REASON else null
     val irPhoneUsable: Boolean get() = irPhone && irPhoneGreyed == null

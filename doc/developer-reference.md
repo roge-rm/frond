@@ -65,6 +65,8 @@ The core is in `core/` (based on CloudpilotEmu) and Dynarmic is in `vendor/dynar
 | `--netpad-panel reflective\|transflective` | The panel for a new netPad. |
 | `--netpad-orientation landscape\|portrait` | The case orientation for a new netPad. Set the screen orientation in EPOC. |
 | `--cf-protected` | Write-protect the external CF card. |
+| `--tosa-jacket-cf FILE` | Attach the SL-6000L expansion jacket and insert a raw CF image. |
+| `--tosa-jacket-cf-protected` | Write-protect the jacket CF image. |
 | `--ipaq-uart btuart\|stuart` | Route an iPAQ 210 diagnostic UART to the endpoint in `--serial`. |
 | `--mde-network off\|ne2000\|cs8900` | Device Emulator: the network adapter. |
 | `--mde-folder FOLDER` | Device Emulator: a host folder shared as the Storage Card. |
@@ -575,13 +577,19 @@ The positional firmware argument accepts a Sharp NAND backup. Use the matching d
 | `cf-create` | Card size in MiB | Create and insert a FAT CompactFlash card in the Series 5mx family. |
 | `cf-insert`, `cf-export` | Absolute image path | Import a raw external CF image or export an ejected CF image. |
 | `cf-eject`, `cf-reinsert` | | `ejected` or `inserted`. |
+| `tosa-jacket` | `on` or `off` | Attach or detach the SL-6000L jacket. The console takes the same argument. |
+| `tosa-jacket-state` | | `jacket` with `on` or `off`. |
+| `jacket-cf-state` | | `card` with `none`, `inserted` or `ejected`. |
+| `jacket-cf-insert`, `jacket-cf-export` | Absolute image path | Import a raw jacket CF image or export the ejected image. |
+| `jacket-cf-eject`, `jacket-cf-reinsert` | | `ejected` or `inserted`. |
+| `jacket-cf-protection`, `jacket-cf-protect` | None to read, `on` or `off` to set | `protection` with `read-only` or `writable`. Eject the card first to change protection. |
 | `cf-protection`, `cf-protect` | None to read, `on` or `off` to set | `protection`: `read-only` or `writable`. Change protection with the card ejected. |
 | `cf-identity`, `cf-take-out` | | Return the external CF identity and protection. Taking out an ejected card settles the image so the launcher can move it. |
 | `cf-put-in` | `IDENTITY protected\|writable [ejected]` | Load the machine folder's external CF image using its 64-digit identity and protection. The optional `ejected` keeps it out of the slot. |
-| `zaurus-usb-host` | None to read, an absolute raw disk image path to insert, or `off` | Read or change the read-only Mini-A flash drive. The host drive and USB device cable share the connector. |
+| `zaurus-usb-host` | None to read, an absolute raw disk image path to insert, or `off` | Read or change the read-only Mini-A flash drive. On Zaurus clamshells the drive and cable share a connector. The SL-6000L has separate host and device connections. |
 | `usb-mode` | `off`, `probe`, `storage-probe` or `pc-link` | `usb`: the new cable state. The probes do not mount the guest volume on the host. The PC Link cable connects USB TCP/IP without starting a file listener. |
 
-The PC Link browser uses a private Unix socket on supported hosts. Set stock PC Link to USB (TCP/IP) in Qtopia. File paths inside the guest are relative to Internal Disk, and a send refuses to replace an existing file.
+The PC Link browser uses a private Unix socket on supported hosts. Set stock PC Link to USB (TCP/IP) in Qtopia. Paths are relative to the exposed volumes. The SL-6000L exposes mounted cards. A send refuses to replace an existing file.
 
 | Command | Argument | Reply or effect |
 | --- | --- | --- |

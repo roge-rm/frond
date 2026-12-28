@@ -68,6 +68,11 @@ class RunningMenuTest {
         assertTrue(RunningMenu.Id.NETWORK in ids(device))
     }
 
+    @Test fun tosaOffersHardReset() {
+        val device = Device.byId(Device.ZAURUS_TOSA_ID)!!
+        assertTrue(rows(device, RunningMenu.State()).first { it.id == RunningMenu.Id.HARD_RESET }.enabled)
+    }
+
     // The rx1950 (Windows CE) has its own hard reset, a clean boot, so the row is there and on.
     @Test fun syncManagerFollowsNetworkOnSupportedDevices() {
         val tx = ids(Device.TX)

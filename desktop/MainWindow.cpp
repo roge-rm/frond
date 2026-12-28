@@ -1877,6 +1877,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
                                  ? tr("Clear programs, settings and files in RAM? iPAQ File Store and the SD card are kept.")
                              : frondFirmware::isRx5915(currentDevice())
                                  ? tr("Erase programs, settings and files? iPAQ File Store and the SD card are kept.")
+                             : frondFirmware::isTosa(currentDevice())
+                                 ? tr("Erase the files and settings in Internal Flash?")
                                  : tr("Erase everything on the %1?").arg(deviceLabel());
         QMessageBox box(QMessageBox::Warning, tr("Hard reset"), message, QMessageBox::NoButton, this);
         auto* erase = box.addButton(maemo ? tr("Restart") : cleanBoot ? tr("Clean boot") : tr("Erase"), QMessageBox::DestructiveRole);
