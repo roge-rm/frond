@@ -21,7 +21,7 @@
 namespace frondPlp {
 
 constexpr int32_t errNone = 0, errNotFound = -1, errCancelled = -3, errAlreadyExists = -11, errPathNotFound = -12, errInUse = -14,
-                  errAccessDenied = -21, errEof = -25, errDisconnected = -36;
+                  errCorrupt = -20, errAccessDenied = -21, errEof = -25, errDisconnected = -36;
 
 struct DirEntry {
     std::string name;

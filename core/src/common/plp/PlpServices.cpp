@@ -117,7 +117,8 @@ void Rfsv32::Answer(const Bytes& m) {
 void Rfsv32::DriveList(std::function<void(int32_t, uint32_t)> done) {
     Request(getDriveList, {}, [done](int32_t status, const Bytes& d) {
         uint32_t bits = 0;
-        if (status == errNone && d.size() == 26)
+        if (status == errNone && d.size() != 26) status = errCorrupt;
+        if (status == errNone)
             for (int i = 0; i < 26; i++)
                 if (d[i]) bits |= 1u << i;
         done(status, bits);
@@ -135,13 +136,15 @@ std::vector<DirEntry> Rfsv32::ParseDir(const Bytes& d, bool* whole) {
         e.modified = uint64_t(GetU32(d, at + 12)) | uint64_t(GetU32(d, at + 16)) << 32;
         for (int i = 0; i < 3; i++) e.uid[i] = GetU32(d, at + 20 + 4 * i);
         size_t n = at + 36;
-        if (n + longLen > d.size()) break;
+        if (longLen > d.size() - n) break;
         e.name.assign(d.begin() + n, d.begin() + n + longLen);
         n += longLen;
         n = (n + 3) & ~size_t(3);
+        out.push_back(std::move(e));
+        // A short name that runs past the reply: what follows can't be told.
+        if (shortLen && (n > d.size() || shortLen > d.size() - n)) break;
         n += shortLen;
         n = (n + 3) & ~size_t(3);
-        out.push_back(std::move(e));
         at = n;
     }
     if (whole) *whole = at >= d.size();
@@ -262,7 +265,7 @@ void Rfsv32::OpenHandle(uint16_t command, uint32_t mode, const std::string& path
     PutU32(a, mode);
     PutName(a, path);
     Request(command, a, [done](int32_t s, const Bytes& d) {
-        if (s == errNone && d.size() < 4) s = -20;  // corrupt
+        if (s == errNone && d.size() < 4) s = errCorrupt;
         done(s, s == errNone ? GetU32(d, 0) : 0);
     });
 }
