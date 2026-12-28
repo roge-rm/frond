@@ -340,6 +340,8 @@ public:
     }
 
     bool PhonePowered() const { return RadioPowered(); }
+    // The Centro keeps the modem powered when the user turns off the radio.
+    bool PhoneRadioOn() const { return usbRadio && cdma ? cdma->Online() : RadioPowered(); }
     bool PhoneHasSim() const { return radio != nullptr; }
     bool PhoneSimInserted() const { return radio && radio->SimInserted(); }
     bool PhoneSetSim(bool in) { return radio && radio->SetSim(in); }

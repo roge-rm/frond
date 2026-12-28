@@ -30,6 +30,7 @@ public:
     void SetCentroVariant(std::function<bool()> isVerizon) { verizonCentro = std::move(isVerizon); }
     void SetPower(bool enabled, uint64_t now);
     bool Powered() const { return powered; }
+    bool Online() const { return powered && online; }
     uint32_t Signal() const { return signal; }
     void SetSignal(uint32_t value);
     template<typename Helper>

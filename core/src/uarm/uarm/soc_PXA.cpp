@@ -3521,14 +3521,14 @@ void SocPXA::ReleaseKeyboard() {
 
 std::string SocPXA::PhoneState() const {
     if (!treoBoard) return "unavailable";
-    return std::string(treoBoard->PhonePowered() ? "on" : "off") + " " +
+    return std::string(treoBoard->PhoneRadioOn() ? "on" : "off") + " " +
         (treoBoard->PhoneHasSim() ? (treoBoard->PhoneSimInserted() ? "in" : "out") : "-") +
         " " + std::to_string(treoBoard->PhoneSignal());
 }
 
 bool SocPXA::SetPhonePower(bool on) {
     if (!treoBoard) return false;
-    if (treoBoard->PhonePowered() != on) JamKey(keyIdPower, 2600);
+    if (treoBoard->PhoneRadioOn() != on) JamKey(keyIdPower, 2600);
     return true;
 }
 
