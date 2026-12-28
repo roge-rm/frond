@@ -77,7 +77,7 @@ namespace {
         }
     }
 
-    KeyId zaurusKeyboardKey(SDL_Scancode scan) {
+    KeyId zaurusKeyboardKey(SDL_Scancode scan, DeviceType5 device) {
         constexpr std::string_view letters[] = {
             "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m",
             "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z"
@@ -118,7 +118,7 @@ namespace {
             default: return keyInvalid;
         }
         const int index = zaurusKeyIndex(name);
-        return index < 0 ? keyInvalid : zaurusArtKey(zaurusArt().keys[index]);
+        return index < 0 ? keyInvalid : zaurusArtKey(zaurusArt().keys[index], device);
     }
 
     KeyId zaurusControllerKey(const SDL_Keysym& key) {
@@ -481,7 +481,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                     ? tungstenCHostKey(event.key.keysym) : TungstenCHostKey{};
                 KeyId modifier = keyInvalid;
                 if (!builtIn) {
-                    if (controlView.zaurus) builtIn = zaurusKeyboardKey(scan);
+                    if (controlView.zaurus) builtIn = zaurusKeyboardKey(scan, soc->GetDeviceType());
                     else if (soc->GetDeviceType() == deviceTypePsionNetPad) builtIn = netPadHostKey(scan);
                     else if (revo) {
                         const bool recorder = controlView.revo && revoHasRecorder(*controlView.revo);
@@ -868,7 +868,7 @@ KeyId SdlEventHandler::ControlAt(int x, int y, KeyId* also) const {
     }
     if (controlView.zaurus && !controlView.bare) {
         const int index = zaurusKeyAt(zaurusDeviceLayout(ScreenWidth(), ScreenHeight(), *controlView.zaurus, scale), x, y);
-        return index < 0 ? keyInvalid : zaurusArtKey(zaurusArt().keys[index]);
+        return index < 0 ? keyInvalid : zaurusArtKey(zaurusArt().keys[index], soc->GetDeviceType());
     }
     if (controlView.revo && !controlView.bare) {
         const int index = revoKeyAt(revoDeviceLayout(controlView.keyboard, scale, *controlView.revo), x, y);

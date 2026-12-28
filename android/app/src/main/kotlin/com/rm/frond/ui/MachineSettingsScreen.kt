@@ -211,17 +211,19 @@ fun MachineSettingsScreen(model: HomeModel) {
                             SetupImagePicker("Existing CF image", picks.cf) { pickCf.launch(arrayOf("*/*")) }
                         }
                     }
-                    val fontOnly = c3000 && picks.create
-                    val promLabel = when {
-                        fontOnly -> "CS0 font source"
-                        c3000 -> "CS0 boot PROM"
-                        else -> "CS0 dump"
-                    }
-                    SetupImagePicker("$promLabel (optional)", picks.prom) { pickProm.launch(arrayOf("*/*")) }
-                    if (picks.prom != null)
-                        TextButton(onClick = { model.chooseZaurusImages { it.copy(prom = null) } }) {
-                            Text(if (fontOnly) "Remove font source" else if (c3000) "Remove boot PROM" else "Remove CS0 dump")
+                    if (!device.zaurusCorgi) {
+                        val fontOnly = c3000 && picks.create
+                        val promLabel = when {
+                            fontOnly -> "CS0 font source"
+                            c3000 -> "CS0 boot PROM"
+                            else -> "CS0 dump"
                         }
+                        SetupImagePicker("$promLabel (optional)", picks.prom) { pickProm.launch(arrayOf("*/*")) }
+                        if (picks.prom != null)
+                            TextButton(onClick = { model.chooseZaurusImages { it.copy(prom = null) } }) {
+                                Text(if (fontOnly) "Remove font source" else if (c3000) "Remove boot PROM" else "Remove CS0 dump")
+                            }
+                    }
                 }
                 if (draft.device.deviceEmulator) {
                     val settings = draft.settings.deviceEmulatorSettings

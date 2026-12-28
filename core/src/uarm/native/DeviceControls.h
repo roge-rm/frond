@@ -5402,9 +5402,21 @@ struct ZaurusArt {
 const ZaurusArt& zaurusArt();
 constexpr int zaurusKeyboardWidth=600, zaurusKeyboardHeight=332;
 constexpr int zaurusIconsLength=480, zaurusIconsDepth=64, zaurusSideWidth=52;
-inline KeyId zaurusArtKey(const ZaurusKeyArt& key) {
+inline KeyId zaurusArtKey(const ZaurusKeyArt& key, DeviceType5 device = deviceTypeSpitz) {
     if (key.mark == ZaurusMark::power) return keyIdPower;
-    return key.row >= 0 ? spitzKey(key.row, key.column) : keyInvalid;
+    if (key.row < 0) return keyInvalid;
+    if (!deviceTypeIsCorgi5(device)) return spitzKey(key.row, key.column);
+    if (key.part == ZaurusPart::side) {
+        switch (key.mark) {
+            case ZaurusMark::ok: return corgiKey(7, 1);
+            case ZaurusMark::cancel: return corgiKey(7, 2);
+            case ZaurusMark::jogDown: return corgiKey(7, 3);
+            case ZaurusMark::jogUp: return corgiKey(7, 4);
+            default: return keyInvalid;
+        }
+    }
+    const bool moved = (key.row == 4 && key.column == 9) || (key.row == 5 && key.column == 10);
+    return corgiKey(key.row, key.column + moved);
 }
 inline int zaurusKeyIndex(std::string_view name) {
     const auto& art=zaurusArt();

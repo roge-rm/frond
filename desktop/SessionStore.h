@@ -592,33 +592,12 @@ inline bool zaurusFileName(const QString& name) {
 }
 
 inline bool validZaurusNand(QFile& nand, frondFirmware::Device device) {
-    constexpr int blocks = 1024, headerBytes = 16;
-    const bool small = device == frondFirmware::Device::zaurus;
-    const qint64 rawBytes = small ? spitzNandRawSize : spitzLargeNandRawSize;
-    const qint64 backupBytes = small ? spitzNandDbkSize : spitzLargeNandDbkSize;
-    if (!nand.open(QIODevice::ReadOnly) || (nand.size() != rawBytes && nand.size() != backupBytes)) return false;
-    if (!small) {
-        const size_t prefixSize = spitzNandBootPrefixSize(nand.size());
-        const auto prefix = nand.read(prefixSize);
-        SpitzNandInfo info;
-        if (!spitzReadNandInfoFromPrefix(reinterpret_cast<const uint8_t*>(prefix.constData()), prefix.size(),
-                                        nand.size(), info) || int(spitzNandDevice(info.model)) != int(device)) return false;
-    }
-    if (nand.size() == rawBytes) return true;
-    const int blockBytes = rawBytes / blocks;
-    const int mainBytes = blockBytes / 33 * 32;
-    if (!nand.seek(0)) return false;
-    const auto header = nand.read(headerBytes);
-    if (header.size() != headerBytes || !header.startsWith("[I]JFFS2TOP:") ||
-        le32(header, 12) != (small ? 0x6a0000u : 0x680000u)) return false;
-    for (int block = 0; block < blocks; ++block) {
-        if (!nand.seek(headerBytes + qint64(block) * (headerBytes + blockBytes))) return false;
-        const auto record = nand.read(8);
-        if (record.size() != 8 || le32(record, 0) != quint32(block * mainBytes)) return false;
-        const auto tag = QByteArrayView(record).sliced(4);
-        if (tag != "[GL]" && tag != "[GP]" && tag != "[E] ") return false;
-    }
-    return true;
+    if (!nand.open(QIODevice::ReadOnly)) return false;
+    return spitzValidateNandFile(nand.size(), DeviceType5(device),
+        [](void* context, size_t offset, uint8_t* data, size_t size) {
+            auto& file = *static_cast<QFile*>(context);
+            return file.seek(offset) && file.read(reinterpret_cast<char*>(data), size) == qint64(size);
+        }, &nand);
 }
 
 inline QString checkZaurusCompanions(const QString& dir, bool saved,
@@ -2200,7 +2179,7 @@ inline QString importArchive(const QString& folder, const QString& from, QString
                             : name == "nand.frondnand" ? maxNandFileBytes(frondFirmware::deviceFromId(archived))
                             : name == zaurusCf ? (1ull << 37)
                             : name == zaurusCfId || name == zaurusCfCommit ? 32
-                            : name == zaurusNand ? spitzLargeNandDbkSize
+                            : name == zaurusNand ? spitzClamshell128DbkSize
                             : name == zaurusProm ? 8ull << 20
                             : name.endsWith(".frond") ? 512ull << 20
                             : name.endsWith(".json") ? 1ull << 20

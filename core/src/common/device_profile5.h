@@ -39,7 +39,7 @@ enum class DeviceDetect5 { cardHeader, norSize, none, romHeader68k, epocRom, nan
 enum class DeviceBoard5 { pxa255E2, pxa270Tx, pxa270Zire72, paravirtual, none, pxa250SonyTG50, ez328, vz328, imx1Zodiac,
                           s3c2442Rx1950, pxa270Spitz, windermereRevo, pxa255Zire31, s3c2410Z22, sh7707HpLx, eigerSeries5, eigerOsaris, eigerGeofox,
                           pxa270Treo650, siboAsic9, s3c2410DeviceEmulator, pxa255H4350, pxa310Ipaq210, sa1100Series7,
-                          sa1110NetPad, omap1510TungstenT, sonyHhe, sz328, pxa270AximX51v, omap1710Nokia770, omap2420NokiaN8x0, omap3430NokiaN900, magiccapSony, magiccapEnvoy, sa1110Jornada720, sa1100Jornada820, rita, newtonA, newtonB, voyager, imx1ClieTj, pxa255TungstenC, pxa263TungstenT3, pxa270PalmDoc, pxa270LifeDrive, pxa270Treo700p, pxa270Treo680, pxa270Centro, s3c2442Rx5915 };
+                          sa1110NetPad, omap1510TungstenT, sonyHhe, sz328, pxa270AximX51v, omap1710Nokia770, omap2420NokiaN8x0, omap3430NokiaN900, magiccapSony, magiccapEnvoy, sa1110Jornada720, sa1100Jornada820, rita, newtonA, newtonB, voyager, imx1ClieTj, pxa255TungstenC, pxa263TungstenT3, pxa270PalmDoc, pxa270LifeDrive, pxa270Treo700p, pxa270Treo680, pxa270Centro, s3c2442Rx5915, pxa25xCorgi };
 // Which button bar and silkscreen art a device gets (native/DeviceControls.h draws them).
 enum class DeviceArt { none, tx, e2, zire72, m515, iiix, tg50, zodiac, hpIpaq210, hpIpaqRx1950, hpIpaqH4350,
                        m125, iiie, iiixe, v, vx, m100, m105, m500, c500, iiic, m505, m130, m520, t415, iii,
@@ -1426,6 +1426,46 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
       "app1|app2|app3|app4|up|down|left|right|centre|home|back|jog-up|jog-down|jog-press|power",
       -1, -1, -1, -1, false, true},
      0, 0, 416000000},
+    {deviceTypeZaurusC700, "sharp-zaurus-sl-c700", "Sharp Zaurus SL-C700", DeviceGroup5::sharp, 200212,
+     DeviceCohort5::spitzNand, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
+     DeviceBoard5::pxa25xCorgi, DeviceArt::none,
+     {.keyboard = true, .serial = true, .usb = true, .infrared = true, .sound = true, .microphone = true, .irPhone = true},
+     8u << 20, 528u * 32 * 4096, 32u << 20, 32u << 20, DisplayMode::mode_480x640, 1u << 11, true,
+     DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
+     {true, "", 480, 640, 0, 0, "Calendar|Address|Mail|Menu",
+      "app1|app2|app3|app4|up|down|left|right|centre|home|back|jog-up|jog-down|jog-press|power",
+      -1, -1, -1, -1, false, true},
+     0, 0, 400000000},
+    {deviceTypeZaurusC750, "sharp-zaurus-sl-c750", "Sharp Zaurus SL-C750", DeviceGroup5::sharp, 200305,
+     DeviceCohort5::spitzNand, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
+     DeviceBoard5::pxa25xCorgi, DeviceArt::none,
+     {.keyboard = true, .serial = true, .usb = true, .infrared = true, .sound = true, .microphone = true, .irPhone = true},
+     8u << 20, 528u * 32 * 4096, 64u << 20, 64u << 20, DisplayMode::mode_480x640, 1u << 11, true,
+     DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
+     {true, "", 480, 640, 0, 0, "Calendar|Address|Mail|Menu",
+      "app1|app2|app3|app4|up|down|left|right|centre|home|back|jog-up|jog-down|jog-press|power",
+      -1, -1, -1, -1, false, true},
+     0, 0, 400000000},
+    {deviceTypeZaurusC760, "sharp-zaurus-sl-c760", "Sharp Zaurus SL-C760", DeviceGroup5::sharp, 200306,
+     DeviceCohort5::spitzNand, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
+     DeviceBoard5::pxa25xCorgi, DeviceArt::none,
+     {.keyboard = true, .serial = true, .usb = true, .infrared = true, .sound = true, .microphone = true, .irPhone = true},
+     8u << 20, 528u * 32 * 8192, 64u << 20, 64u << 20, DisplayMode::mode_480x640, 1u << 11, true,
+     DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
+     {true, "", 480, 640, 0, 0, "Calendar|Address|Mail|Menu",
+      "app1|app2|app3|app4|up|down|left|right|centre|home|back|jog-up|jog-down|jog-press|power",
+      -1, -1, -1, -1, false, true},
+     0, 0, 400000000},
+    {deviceTypeZaurusC860, "sharp-zaurus-sl-c860", "Sharp Zaurus SL-C860", DeviceGroup5::sharp, 200311,
+     DeviceCohort5::spitzNand, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
+     DeviceBoard5::pxa25xCorgi, DeviceArt::none,
+     {.keyboard = true, .serial = true, .usb = true, .infrared = true, .sound = true, .microphone = true, .irPhone = true},
+     8u << 20, 528u * 32 * 8192, 64u << 20, 64u << 20, DisplayMode::mode_480x640, 1u << 11, true,
+     DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
+     {true, "", 480, 640, 0, 0, "Calendar|Address|Mail|Menu",
+      "app1|app2|app3|app4|up|down|left|right|centre|home|back|jog-up|jog-down|jog-press|power",
+      -1, -1, -1, -1, false, true},
+     0, 0, 400000000},
     // Psion Revo (EPOC Release 5): a Cirrus Logic Windermere (ARM710T) at 36.864 MHz, 8 MB of DRAM, 8 MB of ROM,
     // a 480x160 grey LCD with a touch panel that runs past it for the icon bar, and a keyboard. The core and
     // runner start it from the ROM image; infrared (beaming and the IR phone), the dock's serial port with an
@@ -2446,7 +2486,7 @@ inline DeviceOs5 deviceProfileOs5(const DeviceProfile5& profile) {
     if (deviceTypeIsNewton5(profile.deviceType)) return DeviceOs5::newtonOs;
     if (profile.cohort == DeviceCohort5::magiccapRom) return DeviceOs5::magiccap;
     if (profile.board == DeviceBoard5::rita) return DeviceOs5::symbian;
-    if (profile.board == DeviceBoard5::pxa270Spitz || profile.board == DeviceBoard5::omap1710Nokia770 ||
+    if (deviceTypeIsZaurus5(profile.deviceType) || profile.board == DeviceBoard5::omap1710Nokia770 ||
         profile.board == DeviceBoard5::omap2420NokiaN8x0 || profile.board == DeviceBoard5::omap3430NokiaN900)
         return DeviceOs5::linuxOs;
     if (deviceTypeIsPsionEpoc5(profile.deviceType) || deviceTypeIsSibo5(profile.deviceType)) return DeviceOs5::epoc;

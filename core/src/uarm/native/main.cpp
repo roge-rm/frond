@@ -3864,7 +3864,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
 
         const auto board = deviceProfile5(deviceType)->board;
-        const bool pxa270 = board == DeviceBoard5::pxa270Tx || board == DeviceBoard5::pxa270Zire72 || t5 || lifeDrive || spitz;
+        const bool pxa270 = board == DeviceBoard5::pxa270Tx || board == DeviceBoard5::pxa270Zire72 || t5 || lifeDrive || deviceTypeIsSpitz5(deviceType);
         if (deviceTypeIsClieTg5(sessionDevice) &&
             (memory.size != tg50RamBackingSize(sessionDevice) + 2 * MEMORY_BUFFER_GRANULARITY || !savestate.size)) {
             cerr << deviceProfile5(sessionDevice)->displayName << " session requires complete RAM and CPU/peripheral state" << endl;
@@ -5112,7 +5112,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const auto& capabilities = deviceProfile5(deviceType)->capabilities;
         if (deviceTypeIsPalmTxBoard5(soc->GetDeviceType()) || deviceProfileIsE2Board5(soc->GetDeviceType()) ||
             soc->GetDeviceType() == DeviceType5::deviceTypeTreo650 || deviceTypeIsClieTg5(soc->GetDeviceType()) ||
-            deviceTypeIsPxaTungsten5(soc->GetDeviceType()) ||
+            deviceTypeIsPxaTungsten5(soc->GetDeviceType()) || deviceTypeIsCorgi5(soc->GetDeviceType()) ||
             soc->GetDeviceType() == DeviceType5::deviceTypeH4350 || x51v) {
             commandContext.serialUart = static_cast<SocPXA*>(soc)->GetSerialUart();
             commandContext.serialRoute = static_cast<SocPXA*>(soc)->GetSerialRoute();
@@ -5122,7 +5122,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             commandContext.serialUart = static_cast<SocIpaq210*>(soc)->DebugUart(*options.ipaqUart == "stuart");
         const bool serialFree = !sibo || !sibo->HasThreeFax();
         if (serialFree && serialConfig.kind != HostSerial::Kind::off) {
-            if ((h4350 || x51v) && serialConfig.kind == HostSerial::Kind::syncManager) {
+            if ((h4350 || x51v || deviceTypeIsCorgi5(deviceType)) && serialConfig.kind == HostSerial::Kind::syncManager) {
                 cerr << "This serial connection takes off, pty, tcp:PORT or unix:PATH" << endl;
                 return false;
             }
@@ -6210,7 +6210,8 @@ int zaurusMaintenanceMain(const std::vector<std::string>& args) {
         std::cerr << "Could not read the NAND image." << std::endl;
         return 1;
     }
-    if (nand.size() == spitzNandDbkSize || nand.size() == spitzLargeNandDbkSize) {
+    if (nand.size() == spitzNandDbkSize || nand.size() == spitzLargeNandDbkSize ||
+        nand.size() == spitzClamshell64DbkSize || nand.size() == spitzClamshell128DbkSize) {
         std::vector<uint8_t> raw;
         if (!spitzImportDbk(nand.data(), nand.size(), raw)) {
             std::cerr << "The NAND image is not a Zaurus NAND." << std::endl;
@@ -6305,7 +6306,7 @@ int main(int argc, char** argv) {
     program.add_argument("--nand", "-n").help("NAND rom file").metavar("<nand file>");
     program.add_argument("--spitz-prom").help("8 MiB CS0 dump for SL-C3000 PROM boot or sibling font resources").metavar("<prom file>");
     program.add_argument("--zaurus-factory-reset")
-        .help("Initialise home and factory disk folders on a cold boot of the SL-C1000, SL-C3100 or SL-C3200")
+        .help("Initialise the Zaurus home and factory disk folders on a cold boot where supported")
         .default_value(false).implicit_value(true);
     program.add_argument("--zaurus-update-mode")
         .help("Start a Zaurus with OK held, into Sharp's Maintenance Menu")

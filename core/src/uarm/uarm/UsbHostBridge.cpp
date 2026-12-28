@@ -28,7 +28,7 @@ static UsbHostBridge::Backend PxaBackend(SocPXA* soc, UsbBusHost::Mode mode) {
     return {
         [soc, mode] {
             return UsbBusHost::ByteLink(mode) || mode == UsbBusHost::Mode::drive ? soc->GetUsbPort()
-                                                                                 : UsbDevicePort(soc->GetUsbController());
+                                                                                 : soc->GetUsbProbePort();
         },
         [soc](bool attached) { soc->SetUsbTestCable(attached); },
         [soc] { return soc->UsbTestCableAttached(); },

@@ -1631,6 +1631,8 @@ static FORCE_INLINE bool cpuPrvDelayFirst(const ArmCpu *cpu, uint32_t pc, uint32
                (treo && first == kDelayLoopTreoDal[0]);
     }
     return word == kDelayLoopTg50[0] || word == kDelayLoopZire72[0] ||
+           (cpu->delayProfile == CpuDelayProfile::zaurus && cpu->costCore == uint8_t(cost::Core::pxa25x) &&
+            cpu->privileged && word == kDelayLoopCorgiCountdown[0]) ||
            (word == kDelayLoopZire31[0] && cpu->delayProfile == CpuDelayProfile::zire31) ||
            (cpu->delayProfile == CpuDelayProfile::h4350 &&
             (word == kDelayLoopH4350Oem[0] || word == kDelayLoopH4350Driver[0])) ||
@@ -1677,6 +1679,9 @@ static const DelayLoop *cpuPrvDelayLoopAt(ArmCpu *cpu, uint32_t pc, bool thumb, 
     for (const DelayLoop &l : kDelayLoops) {
         if (l.thumb != thumb) continue;
         if (l.only != CpuDelayProfile::common && l.only != cpu->delayProfile) continue;
+        if (l.kind == DelayLoopKind::corgiCountdown &&
+            (cpu->costCore != uint8_t(cost::Core::pxa25x) || !cpu->privileged))
+            continue;
         if (!delayProfileIsWinCe(l.only) && l.only != CpuDelayProfile::tungstenT3 && l.start != kNoLow &&
             ((cpu->delayProfile != CpuDelayProfile::treo650 && cpu->delayProfile != CpuDelayProfile::t5) ||
              !cpuPrvPollSkipOn))
@@ -1722,6 +1727,19 @@ static uint32_t cpuPrvDelaySkip(ArmCpu *cpu, uint32_t left) {
     ArmCpu::IdleMatch *match;
     const DelayLoop *l = cpuPrvDelayLoopAt(cpu, pc, cpu->T, &match);
     if (!l) return 0;
+    if (l->kind == DelayLoopKind::corgiCountdown) {
+        // Leave the exit pass to the CPU. The last skipped SUBS has carry set and a nonzero result.
+        if (r[0] < 2) return 0;
+        uint32_t unusedLoad;
+        const uint32_t pass = delayPassCost(*l, cpu->ic->costOn, cost::Core(cpu->costCore), &unusedLoad);
+        const uint32_t passes = std::min(r[0] - 1, (left - 1) / pass);
+        if (!passes) return 0;
+        r[0] -= passes;
+        cpu->flags = (r[0] & ARM_SR_N) | ARM_SR_C | (r[0] == 0x7fffffffu ? ARM_SR_V : 0);
+        cpuPrvDelaySkips++;
+        cpuPrvDelaySkipCycles += uint64_t(passes) * pass;
+        return passes * pass;
+    }
     uint32_t base = r[l->base];
     if (l->literalAt != kNoLow) {
         // After a pass the elapsed register says so, and the literal's line is in the data cache.
@@ -1832,7 +1850,8 @@ static bool cpuPrvPollCodeAt(ArmCpu *cpu, uint32_t va, const PollLoop &l) {
 static FORCE_INLINE bool cpuPrvPollFirst(const ArmCpu *cpu, uint32_t word, bool thumb) {
     if (thumb) return false;
     if (cpu->delayProfile == CpuDelayProfile::e2) return word == kPollLoopE2NandReady[0] || word == kPollLoopE2NandBusy[0];
-    if (cpu->delayProfile == CpuDelayProfile::zaurus) return word == kPollLoopZaurusI2sTx[0];
+    if (cpu->delayProfile == CpuDelayProfile::zaurus)
+        return word == kPollLoopZaurusI2sTx[0] || word == kPollLoopCorgiI2sTx[0];
     if (cpu->delayProfile == CpuDelayProfile::treo650)
         return word == kPollLoopTreo700pNandReady[0] || word == kPollLoopTreo700pNandBusy[0];
     return cpu->delayProfile == CpuDelayProfile::tx && word == kPollLoopTxNandReady[0];
@@ -1943,7 +1962,19 @@ static uint32_t cpuPrvPollSkip(ArmCpu *cpu, uint32_t left) {
     if (!l) return 0;
     if (l->kind == PollLoopKind::spitzVsyncLow || l->kind == PollLoopKind::spitzVsyncHigh)
         return cpuPrvVsyncWaitSkip(cpu, *l, match, left);
-    const uint32_t va = r[l->base] + l->offset;
+    uint32_t base = r[l->base];
+    uint32_t literalCharge = 0;
+    if (l->kind == PollLoopKind::corgiI2sTx) {
+        const auto literalVa = cpuPrvXscaleMva(cpu, pc + kCorgiI2sLiteralOffset);
+        const auto literal = mmuTranslateCached<false, true>(cpu->memorySystem.mmu, literalVa, cpu->privileged);
+        if (!MMU_TRANSLATE_RESULT_OK(literal)) return 0;
+        const uint32_t literalPa = MMU_TRANSLATE_RESULT_PA(literal);
+        const uint8_t* host = memRamHost(cpu->mem, literalPa);
+        if (!host) return 0;
+        memcpy(&base, host, sizeof(base));
+        if (cpu->costMemory) literalCharge = cpu->regionCharge[cpuPrvPxaRegion(cpu, literalPa)][0];
+    }
+    const uint32_t va = base + l->offset;
     if (va & 3) return 0;
     const MMUTranslateResult t = mmuTranslateCached<false, true>(cpu->memorySystem.mmu, cpuPrvXscaleMva(cpu, va), cpu->privileged);
     if (!MMU_TRANSLATE_RESULT_OK(t)) return 0;
@@ -1966,9 +1997,10 @@ static uint32_t cpuPrvPollSkip(ArmCpu *cpu, uint32_t left) {
         pass = pollPassCost(*l, on, core, &load);
     }
     // The load's region charge (Fast at Original), which the interpreter adds before the access.
-    if (cpu->costMemory) pass += cpu->regionCharge[cpuPrvPxaRegion(cpu, pa)][0];
+    if (cpu->costMemory) pass += cpu->regionCharge[cpuPrvPxaRegion(cpu, pa)][0] + literalCharge;
     most = std::min(most, (left - 1) / pass);
     if (!most) return 0;
+    if (l->kind == PollLoopKind::corgiI2sTx) r[l->base] = base;
     cpu->flags = pollAfter(*l, v, most, r, cpu->flags);
     cpuPrvPollSkips++;
     cpuPrvPollSkipCycles += uint64_t(most) * pass;

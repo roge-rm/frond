@@ -397,7 +397,7 @@ void SdlRenderer::DrawZaurus(DeviceKeyMask buttons, bool changed) {
         ZaurusKeysHeld held;
         const auto& art = zaurusArt();
         for (size_t i = 0; i < art.count; ++i) {
-            const KeyId key = zaurusArtKey(art.keys[i]);
+            const KeyId key = zaurusArtKey(art.keys[i], deviceType);
             held.Set(i, key && (buttons & deviceKeyBit(key)));
         }
         if (!controlsTexture) {

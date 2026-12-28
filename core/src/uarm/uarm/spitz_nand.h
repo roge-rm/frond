@@ -18,7 +18,12 @@ constexpr size_t spitzLargeNandRawSize = 1024 * 64 * 2112;
 constexpr size_t spitzNandDbkSize = spitzNandRawSize + 1025 * 16;
 constexpr size_t spitzLargeNandDbkSize = spitzLargeNandRawSize + 1025 * 16;
 
-enum class SpitzNandModel { unknown, slC1000, slC3000, slC3100, slC3200 };
+constexpr size_t spitzClamshell64RawSize = 4096 * 32 * 528;
+constexpr size_t spitzClamshell128RawSize = 8192 * 32 * 528;
+constexpr size_t spitzClamshell64DbkSize = spitzClamshell64RawSize + 4097 * 16;
+constexpr size_t spitzClamshell128DbkSize = spitzClamshell128RawSize + 8193 * 16;
+
+enum class SpitzNandModel { unknown, slC1000, slC3000, slC3100, slC3200, slC700, slC750, slC760, slC860 };
 
 inline constexpr DeviceType5 spitzNandDevice(SpitzNandModel model) {
     switch (model) {
@@ -26,9 +31,23 @@ inline constexpr DeviceType5 spitzNandDevice(SpitzNandModel model) {
         case SpitzNandModel::slC3000: return deviceTypeSpitz;
         case SpitzNandModel::slC3100: return deviceTypeBorzoi;
         case SpitzNandModel::slC3200: return deviceTypeTerrier;
+        case SpitzNandModel::slC700: return deviceTypeZaurusC700;
+        case SpitzNandModel::slC750: return deviceTypeZaurusC750;
+        case SpitzNandModel::slC760: return deviceTypeZaurusC760;
+        case SpitzNandModel::slC860: return deviceTypeZaurusC860;
         case SpitzNandModel::unknown: return deviceTypeInvalid;
     }
     return deviceTypeInvalid;
+}
+
+inline constexpr SpitzNandModel corgiNandModel(DeviceType5 type) {
+    switch (type) {
+        case deviceTypeZaurusC700: return SpitzNandModel::slC700;
+        case deviceTypeZaurusC750: return SpitzNandModel::slC750;
+        case deviceTypeZaurusC760: return SpitzNandModel::slC760;
+        case deviceTypeZaurusC860: return SpitzNandModel::slC860;
+        default: return SpitzNandModel::unknown;
+    }
 }
 
 struct SpitzNandInfo {
@@ -44,6 +63,10 @@ size_t spitzNandBootPrefixSize(size_t imageSize);
 bool spitzReadNandInfoFromPrefix(const uint8_t* data, size_t prefixSize, size_t imageSize,
                                SpitzNandInfo& info);
 bool spitzReadNandInfo(const uint8_t* data, size_t size, SpitzNandInfo& info);
+
+// Checks a firmware file without reading the NAND data beyond the boot area.
+using SpitzNandReader = bool (*)(void* context, size_t offset, uint8_t* data, size_t size);
+bool spitzValidateNandFile(size_t size, DeviceType5 model, SpitzNandReader read, void* context);
 
 
 // Converts separate main and spare runs in a service backup to interleaved NAND pages.
@@ -66,7 +89,7 @@ enum class SpitzMaintenanceCopy { copied, badNand, badDbk, otherModel, noMainten
 SpitzMaintenanceCopy spitzCopyMaintenance(std::vector<uint8_t>& raw, const uint8_t* dbk, size_t dbkSize);
 
 SpitzNand* spitzNandInit(ArmMem* mem, Reschedule reschedule, uint8_t* raw, size_t size,
-                         const MemoryBuffer* pageBuffer);
+                         const MemoryBuffer* pageBuffer, SpitzNandModel model = SpitzNandModel::unknown);
 void spitzNandDestroy(SpitzNand* controller);
 // Whether the NAND's chip select is a 16-bit bus (MSC1 RBW3), where a word read is two bus beats
 // that each read a NAND byte. Without it every word read is two beats.

@@ -583,7 +583,15 @@ private fun StorageRows(model: RunningModel, actions: RunningBarActions) {
         }
         SheetAction("Export portable folder…", enabled = model.busy == null) { savePortable.launch("${model.device.label}.zip") }
     }
-    if (model.device.zaurus) {
+    if (model.device.zaurusCorgi) {
+        UnavailableRow("CF camera", "The CE-AG06 camera card is unavailable.")
+        if (model.device.id == "sharp-zaurus-sl-c860")
+            UnavailableRow("USB Drive", "The stock USB Drive reports no medium.")
+        UnavailableRow("Intellisync", "Contacts and calendar sync are unavailable.")
+        UnavailableRow("Back up…", "Use Backup/Restore in Qtopia.")
+        UnavailableRow("Restore…", "Use Backup/Restore in Qtopia.")
+    }
+    if (model.device.zaurusUsbHost) {
         val pickUsb = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) model.insertUsbDrive(uri)
         }

@@ -166,6 +166,30 @@ constexpr int hp360lxKeyIndex(KeyId key) {
 }
 static_assert(hp360lxKey(49) < keyIdPadUp && hp360lxKey(hp360lxKeyCount - 1) < keyIdGeofoxKeyboard);
 
+// Corgi sense 0–7 and strobe 0–11 use the stock keyboard scan order.
+constexpr KeyId corgiKey(unsigned sense, unsigned strobe) {
+    constexpr uint16_t switches[] = {0x1fe, 0x1fe, 0xff, 0x2ff, 0x57f, 0x8bf, 0x1ff, 0x1f};
+    if (sense >= 8 || strobe >= 12 || !(switches[sense] & (1u << strobe))) return keyInvalid;
+    switch (sense * 12 + strobe) {
+        case 3 * 12 + 0: return keyIdHard2;
+        case 4 * 12 + 0: return keyIdHard1;
+        case 5 * 12 + 0: return keyIdHard3;
+        case 5 * 12 + 7: return keyIdUp;
+        case 6 * 12 + 0: return keyIdHome;
+        case 6 * 12 + 3: return keyIdBack;
+        case 6 * 12 + 4: return keyIdSelect;
+        case 6 * 12 + 5: return keyIdHard4;
+        case 6 * 12 + 6: return keyIdLeft;
+        case 6 * 12 + 7: return keyIdDown;
+        case 6 * 12 + 8: return keyIdRight;
+        case 7 * 12 + 0: return keyIdPower;
+        case 7 * 12 + 1: return keyIdJogPress;
+        case 7 * 12 + 3: return keyIdJogDown;
+        case 7 * 12 + 4: return keyIdJogUp;
+        default: return KeyId(keyIdKeyboard + sense * 12 + strobe);
+    }
+}
+
 constexpr int spitzTabletKeyY = 665;
 
 // ASIC9 keyboard columns and Port AB bits.

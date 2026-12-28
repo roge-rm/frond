@@ -1186,6 +1186,24 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     cardLayout->addWidget(palmRestoreButton);
     connect(palmBackupButton, &QPushButton::clicked, this, [this] { palmBackupStart(false); });
     connect(palmRestoreButton, &QPushButton::clicked, this, [this] { palmBackupStart(true); });
+    auto* corgiStorage = new QWidget(root);
+    corgiStorage->setObjectName("corgiStorage");
+    auto* corgiStorageLayout = new QVBoxLayout(corgiStorage);
+    corgiStorageLayout->setContentsMargins(0, 0, 0, 0);
+    auto* corgiCamera = new QPushButton(tr("CF camera"), corgiStorage);
+    corgiCamera->setEnabled(false);
+    corgiCamera->setToolTip(tr("The CE-AG06 camera card is unavailable."));
+    corgiStorageLayout->addWidget(corgiCamera);
+    auto* corgiDrive = new QPushButton(tr("USB Drive"), corgiStorage);
+    corgiDrive->setObjectName("corgiUsbDrive");
+    corgiDrive->setEnabled(false);
+    corgiDrive->setToolTip(tr("The stock USB Drive reports no medium."));
+    corgiStorageLayout->addWidget(corgiDrive);
+    auto* intellisync = new QPushButton(tr("Intellisync"), corgiStorage);
+    intellisync->setEnabled(false);
+    intellisync->setToolTip(tr("Contacts and calendar sync are unavailable."));
+    corgiStorageLayout->addWidget(intellisync);
+    cardLayout->addWidget(corgiStorage);
     zaurusPcLink = new ZaurusPcLinkDialog(client, this);
     cardLayout->addStretch();
     connect(internalButton, &QPushButton::clicked, this, &MainWindow::openInternal);
@@ -1832,6 +1850,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         const bool cleanBoot = frondFirmware::isIpaq210(currentDevice());
         const bool maemo = frondFirmware::isMaemo(currentDevice());
         const auto message = maemo ? tr("Restart the tablet from power off? Files and settings are kept.")
+                             : deviceTypeIsCorgi5(int(currentDevice()))
+                                 ? tr("Reset the internal flash to factory settings? SD and CF cards are kept.")
                              : cleanBoot ? tr("Start a clean boot? Windows Mobile may erase installed programs and files.")
                              : frondFirmware::isH4350(currentDevice())
                                  ? tr("Clear programs, settings and files in RAM? iPAQ File Store and the SD card are kept.")
@@ -2227,7 +2247,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             zaurusSdFamily->setCurrentIndex(zaurusSdFamily->findData(zaurusSdFamilyState));
             refresh();
             if (initial && !stopping) {
-                zaurusUsbDriveStartup = send("zaurus-usb-host");
+                zaurusUsbDriveStartup = deviceTypeIsSpitz5(int(runningDevice)) && send("zaurus-usb-host");
                 if (!zaurusUsbDriveStartup) send("network-state");
             }
             return;
@@ -2297,7 +2317,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             refresh();
             if (!stopping) {
                 if (initial && !zaurusCfKnown) send("cf-state");
-                else if (!zaurusUsbDriveKnown) send("zaurus-usb-host");
+                else if (deviceTypeIsSpitz5(int(runningDevice)) && !zaurusUsbDriveKnown) send("zaurus-usb-host");
             }
             return;
         }
@@ -3412,14 +3432,14 @@ void MainWindow::refresh() {
     const bool usbNetwork = frondFirmware::usbNetwork(currentDevice());
     // Rows the device doesn't take are hidden in the list and disabled, so the wheel and arrow keys skip them too.
     offerMode(usb, "on", usbNetwork && !zaurus);
-    offerMode(usb, "pty", !usbNetwork || ipaq210);
-    offerMode(usb, "tcp", !usbNetwork || ipaq210);
+    offerMode(usb, "pty", !zaurus && (!usbNetwork || ipaq210));
+    offerMode(usb, "tcp", !zaurus && (!usbNetwork || ipaq210));
     offerMode(usb, "sync", usbSyncAvailable);
-    offerMode(usb, "storage-probe", zaurus);
+    offerMode(usb, "storage-probe", deviceTypeIsSpitz5(int(currentDevice())));
     offerMode(usb, "pc-link", zaurus);
     const auto usbMode = usb->currentData().toString();
     if (usbMode != "off") {
-        const bool available = zaurus ? usbMode == "storage-probe" || usbMode == "pc-link"
+        const bool available = zaurus ? (deviceTypeIsSpitz5(int(currentDevice())) && usbMode == "storage-probe") || usbMode == "pc-link"
             : (usbNetwork && usbMode == "on") ||
               ((!usbNetwork || ipaq210) && (usbMode == "pty" || usbMode == "tcp")) ||
               (usbMode == "sync" && usbSyncAvailable);
@@ -3433,12 +3453,13 @@ void MainWindow::refresh() {
     usbLabel->setText(deviceTypeIsJornada5(int(currentDevice())) && !usbJornada820 ? tr("USB serial")
                           : usbJornada820 ? tr("USB") : h4350 ? tr("USB ActiveSync") : frondFirmware::isMaemo(currentDevice()) ? tr("USB cable")
                           : usbNetwork ? tr("USB") : tr("USB HotSync"));
+    if (zaurus) usbLabel->setText(tr("USB cable"));
     part(usbLabel, DeviceHardware5::usb, {});
     usb->setItemText(usb->findData("on"), ipaq210 ? tr("ActiveSync cable") : tr("On"));
     // A port field shows only for the mode that uses it.
     usbPort->setVisible((has(DeviceHardware5::usb) || zaurus) && (!usbNetwork || ipaq210) && usb->currentData() == "tcp");
     const bool usbSupported = frondFirmware::runs(currentDevice(), DeviceHardware5::usb);
-    usb->setEnabled(editable && (zaurus ? running && zaurusUsbDriveKnown && !zaurusUsbDriveAttached : usbSupported));
+    usb->setEnabled(editable && (zaurus ? running && (deviceTypeIsCorgi5(int(currentDevice())) || zaurusUsbDriveKnown) && !zaurusUsbDriveAttached : usbSupported));
     usbPort->setEnabled(usbSupported && usb->currentData() == "tcp"); usbPort->setReadOnly(!editable);
     // IR HotSync: the HotSync app's IR to a PC/Handheld, on a HotSync device with infrared.
     const bool irSyncAvailable = syncAvailable && protocol == frondDesktopSync::Protocol::hotSync && caps.infrared && irSyncWorks;
@@ -3527,11 +3548,14 @@ void MainWindow::refresh() {
     zaurusSdFamilyRow->setVisible(zaurus && supported);
     zaurusSdFamily->setEnabled(enabled && !cardInserted && !zaurusSdFamilyState.isEmpty());
     const bool psion = frondFirmware::isPsion(currentDevice());
-    internalHeading->setText(zaurus ? tr("Internal CF") : psion ? tr("C: drive") : tr("Internal"));
+    const bool corgi = deviceTypeIsCorgi5(int(currentDevice()));
+    findChild<QWidget*>("corgiStorage")->setVisible(corgi);
+    findChild<QWidget*>("corgiUsbDrive")->setVisible(int(currentDevice()) == deviceTypeZaurusC860);
+    internalHeading->setText(corgi ? tr("Internal Flash") : zaurus ? tr("Internal CF") : psion ? tr("C: drive") : tr("Internal"));
     placeInternalGroup(psion);
     const bool hp = frondFirmware::isHp360lx(currentDevice());
     internalHeading->setVisible(!magicCap && !newton && !hp && !ipaq210 && !frondFirmware::isRx5915(currentDevice()) &&
-                               (!zaurus || frondFirmware::hasZaurusMicrodrive(currentDevice())) && (!psion || sisInstall));
+                               (!zaurus || corgi || frondFirmware::hasZaurusMicrodrive(currentDevice())) && (!psion || sisInstall));
     const bool diablo = n800 || n810;
     internalButton->setVisible(!magicCap && !newton && (diablo || runningRules::internalFiles(currentDevice())));
     internalButton->setEnabled(!diablo && enabled && !internalFiles);
@@ -3542,11 +3566,11 @@ void MainWindow::refresh() {
     psionRestoreButton->setEnabled(enabled && !internalFiles && !internalJob.active);
     const bool palmBackups = runningRules::palmBackups(currentDevice());
     for (auto* button : {palmBackupButton, palmRestoreButton}) {
-        button->setVisible(diablo || n900 || palmBackups || x51v);
+        button->setVisible(diablo || n900 || palmBackups || x51v || corgi);
         button->setEnabled(palmBackups && enabled && !internalFiles && !internalJob.active && !palmBackup.active);
-        button->setToolTip(x51v ? tr("Guest backup and restore are unavailable.") : diablo ? tr("Use Diablo’s Backup.") : n900 ? tr("Use Fremantle’s Backup.") : QString());
+        button->setToolTip(corgi ? tr("Use Backup/Restore in Qtopia.") : x51v ? tr("Guest backup and restore are unavailable.") : diablo ? tr("Use Diablo’s Backup.") : n900 ? tr("Use Fremantle’s Backup.") : QString());
     }
-    zaurusUsbDrivePanel->setVisible(zaurus);
+    zaurusUsbDrivePanel->setVisible(deviceTypeIsSpitz5(int(currentDevice())));
     zaurusUsbDrivePanel->setEnabled(enabled);
     zaurusUsbDriveState->setText(!zaurusUsbDriveKnown ? tr("Not known") :
                                  zaurusUsbDriveAttached ? tr("Read-only") : tr("No drive"));

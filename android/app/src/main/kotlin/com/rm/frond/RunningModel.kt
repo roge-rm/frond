@@ -1991,7 +1991,7 @@ class RunningModel(
         browser.refresh()
     }
 
-    var zaurusUsbDriveAttached by mutableStateOf<Boolean?>(null)
+    var zaurusUsbDriveAttached by mutableStateOf<Boolean?>(if (device.zaurusCorgi) false else null)
         private set
 
     var ipaqUsbDock by mutableStateOf<String?>(null)
@@ -2023,7 +2023,7 @@ class RunningModel(
 
     fun readUsbHost() {
         val l = link ?: return
-        if ((!device.zaurus && !device.ipaq210 && !device.nokiaN8x0 && !device.jornada820) || waitingForGdb) return
+        if ((!device.zaurusUsbHost && !device.ipaq210 && !device.nokiaN8x0 && !device.jornada820) || waitingForGdb) return
         activity.lifecycleScope.launch {
             showUsbHost(withContext(Dispatchers.IO) { l.request(usbHostCommand, timeoutSeconds = 5) })
         }

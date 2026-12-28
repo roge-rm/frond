@@ -530,19 +530,16 @@ extern "C" JNIEXPORT void JNICALL STORAGE(checkName)(JNIEnv* env, jclass, jstrin
 }
 
 // The staged raw NAND or DBK must identify the selected model before the session is created.
-extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_ZaurusImages_nativeNandModel(JNIEnv* env, jclass, jstring path) {
-    return guarded(env, jstring(nullptr), [&]() -> jstring {
-        const frondStorage::Fd file(::open(utf8(env, path).c_str(), O_RDONLY | O_CLOEXEC));
-        if (file.fd < 0) return nullptr;
+extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_ZaurusImages_nativeValidNand(
+        JNIEnv* env, jclass, jstring path, jstring device) {
+    return guarded(env, jboolean(false), [&] {
+        frondStorage::Fd file(::open(utf8(env, path).c_str(), O_RDONLY | O_CLOEXEC));
+        if (file.fd < 0) return jboolean(false);
         const auto size = frondStorage::sizeOf(file.fd);
-        if (size <= 0 || uint64_t(size) > spitzLargeNandDbkSize) return nullptr;
-        const size_t prefixSize = spitzNandBootPrefixSize(size_t(size));
-        if (!prefixSize) return nullptr;
-        std::vector<uint8_t> prefix(prefixSize);
-        SpitzNandInfo info;
-        if (!frondStorage::readAllAt(file.fd, prefix.data(), prefix.size(), 0) ||
-            !spitzReadNandInfoFromPrefix(prefix.data(), prefix.size(), size_t(size), info)) return nullptr;
-        const char* name = deviceName5(spitzNandDevice(info.model));
-        return name ? env->NewStringUTF(name) : nullptr;
+        if (size <= 0 || uint64_t(size) > spitzClamshell128DbkSize) return jboolean(false);
+        return jboolean(spitzValidateNandFile(size_t(size), deviceTypeNamed5(utf8(env, device).c_str()),
+            [](void* context, size_t offset, uint8_t* data, size_t length) {
+                return frondStorage::readAllAt(static_cast<const frondStorage::Fd*>(context)->fd, data, length, offset);
+            }, &file));
     });
 }

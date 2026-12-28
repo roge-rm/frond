@@ -9,9 +9,11 @@ struct MicrodriveDisk;
 struct PxaGpio;
 struct SpitzPcmcia;
 
-SpitzPcmcia* spitzPcmciaInit(ArmMem* mem, PxaGpio* gpio, bool hasMicrodrive = true);
+SpitzPcmcia* spitzPcmciaInit(ArmMem* mem, PxaGpio* gpio, bool hasMicrodrive = true, bool corgi = false);
 void spitzPcmciaDeinit(SpitzPcmcia* pcmcia);
 void spitzPcmciaReset(SpitzPcmcia* pcmcia);
+void spitzPcmciaSetGpioInputs(SpitzPcmcia* pcmcia, unsigned slot, uint16_t inputs);
+uint16_t spitzPcmciaGpioInputs(const SpitzPcmcia* pcmcia, unsigned slot);
 uint16_t spitzPcmciaGpioOutputs(const SpitzPcmcia* pcmcia, unsigned slot);
 bool spitzPcmciaGpioDrivenLow(const SpitzPcmcia* pcmcia, unsigned slot, uint16_t mask);
 void spitzPcmciaObserveGpioOutputs(SpitzPcmcia* pcmcia, void (*callback)(void*, unsigned), void* context);

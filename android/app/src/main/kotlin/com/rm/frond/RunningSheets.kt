@@ -175,7 +175,8 @@ object RunningSheets {
 
             fun portFree(cable: ZaurusUsbMode?, driveAttached: Boolean?) = cable == OFF && driveAttached == false
 
-            fun choices() = entries.map { it.arg to it.label }
+            fun choices(storageProbe: Boolean = true) =
+                entries.filter { storageProbe || it != DRIVE_PROBE }.map { it.arg to it.label }
         }
     }
 
