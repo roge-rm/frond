@@ -282,6 +282,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
                                  : frondFirmware::isRx5915(selected) ? tr("Firmware image (DSK1 dump)")
                                  : frondFirmware::isNokiaN900(selected) ? tr("Prepared machine")
                                  : frondFirmware::isNokiaN8x0(selected) ? tr("OneNAND image (onenand.bin)")
+                                 : frondFirmware::isCollie(selected) ? tr("NOR image (OSPACK)")
                                  : bootNand ? tr("NAND image")
                                  : psionPro ? tr("Bootloader image (v1.09)")
                                  : netBook ? tr("Boot flash (v011)")

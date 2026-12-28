@@ -111,6 +111,8 @@ bool Sa11x0::serviceDma() {
             return mcpAudioTransfer && (mcpAudio.status(mcp[0] & Sa11x0McpAudio::enabledBit) & bit);
         }
         if (!dmaRequestLive(request)) return false;
+        if (request == 14)
+            return sspExternalWordRate && sspExternalWordRate() && (sspControl[0] & 0x80) && sspTx.size() <= 4;
         if (request <= 1) return udc.dmaReady(receive);
         if (request < 4 || request > 9) return false;
         const unsigned port = (request - 2) / 2;
@@ -121,7 +123,8 @@ bool Sa11x0::serviceDma() {
         if (request == 10 || request == 11) {
             if (receive) value = mcpAudio.read();
             else mcpAudio.write(value);
-        } else if (request <= 1) udc.access(0x28, !receive, value);
+        } else if (request == 14) accessSerial(0x8007006c, true, value);
+        else if (request <= 1) udc.access(0x28, !receive, value);
         else {
             const unsigned uart = (request - 4) / 2;
             --(receive ? uartReceive[uart] : uartTransmit[uart]);

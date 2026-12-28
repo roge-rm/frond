@@ -9,7 +9,6 @@
 #include <random>
 
 #include "BluetoothBackend.h"
-#include "CPCrc.h"
 #include "BluetoothBootstrap.h"
 #include "BluetoothUartMessaging.h"
 #include "CPU.h"
@@ -22,8 +21,7 @@
 #include "omap1_peripherals.h"
 #include "patch_dispatch.h"
 #include "system_state.h"
-#include "sdcard.h"
-#include "vSD.h"
+#include "sd_spi_card.h"
 #include "../../common/ir/Sir.h"
 
 namespace {
@@ -384,14 +382,12 @@ struct Lcd {
     }
 };
 
-#include "soc_OMAP1510_sd.ipp"
-
 struct McBsp {
     std::array<uint16_t, 19> registers{};
     bool receiveReady = false;
     uint16_t received = 0xffff;
 
-    bool access(unsigned offset, unsigned size, bool write, uint32_t& value, OmapSdSpi* card) {
+    bool access(unsigned offset, unsigned size, bool write, uint32_t& value, SdSpiCard* card) {
         if (size != 2 || (offset & 1) || offset > 0x24) return false;
         if (offset <= 2) {
             if (write) return false;
@@ -479,7 +475,7 @@ struct Omap1510::Impl {
     Rtc rtc{board.cpuHz};
     I2c i2c;
     McBsp mcbsp2, mcbsp3;
-    OmapSdSpi sd;
+    SdSpiCard sd;
     OmapUart uart1{board.cpuHz}, uart3{board.cpuHz};
     OmapBluetooth bluetooth;
     SerialHostHooks bluetoothPeer{this,
@@ -824,7 +820,7 @@ struct Omap1510::Impl {
 
     bool sdPowered() const { return !((gpio.direction | gpio.output) & (1u << sdPower)); }
     bool sdSelected() const { return !((mpuio.direction | mpuio.output) & (1u << sdSelect)); }
-    OmapSdSpi* sdPeer() { return board.tungstenT && sd.sectors && sdPowered() && sdSelected() ? &sd : nullptr; }
+    SdSpiCard* sdPeer() { return board.tungstenT && sd.sectors && sdPowered() && sdSelected() ? &sd : nullptr; }
 
     void setSdDetect() {
         if (board.mmc != Omap1510Mmc::none) {

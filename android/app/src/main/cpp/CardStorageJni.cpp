@@ -20,6 +20,7 @@
 #include "storage/CardFile.h"
 #include "storage/FatImage.h"
 #include "storage/Io.h"
+#include "zaurus_collie_image.h"
 
 namespace {
 
@@ -527,6 +528,18 @@ extern "C" JNIEXPORT void JNICALL STORAGE(sync)(JNIEnv* env, jclass, jlong h) {
 // checkName(name): throws FatException when FAT can't hold the name.
 extern "C" JNIEXPORT void JNICALL STORAGE(checkName)(JNIEnv* env, jclass, jstring name) {
     guardedVoid(env, [&] { frondStorage::fat::checkName(utf8(env, name)); });
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_ZaurusImages_nativeCollieNor(JNIEnv* env, jclass, jstring path) {
+    return guarded(env, jboolean(false), [&] {
+        const frondStorage::Fd file(::open(utf8(env, path).c_str(), O_RDONLY | O_CLOEXEC));
+        if (file.fd < 0) return jboolean(false);
+        const auto size = frondStorage::sizeOf(file.fd);
+        if (size < 0) return jboolean(false);
+        return jboolean(zaurusCollieImage::Matches(size_t(size), [&](uint64_t at, uint8_t* bytes, size_t count) {
+            return frondStorage::readAllAt(file.fd, bytes, count, at);
+        }));
+    });
 }
 
 // The staged raw NAND or DBK must identify the selected model before the session is created.

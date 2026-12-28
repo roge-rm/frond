@@ -259,7 +259,8 @@ class DesktopControl {
                 try {
                     if (command == "save")
                         deferred = startSave(ctx, request.argument, request.id, result);
-                    else if (command == "zaurus-pc-link-close" && deviceTypeIsZaurus5(ctx.soc->GetDeviceType())) {
+                    else if (command == "zaurus-pc-link-close" &&
+                             (deviceTypeIsZaurus5(ctx.soc->GetDeviceType()) || ctx.soc->GetDeviceType() == deviceTypeZaurusCollie)) {
                         zaurusPcLink.BeginClose();
                         pcLinkCloseRequest = request.id;
                         deferred = true;
@@ -1444,9 +1445,10 @@ class DesktopControl {
         }
         if (command.rfind("sibo-", 0) == 0) return dispatchSibo(ctx, command, path);
         if (command.rfind("zaurus-pc-link-", 0) == 0) {
-            if (!deviceTypeIsZaurus5(ctx.soc->GetDeviceType()) || !ctx.usb)
-                return {false, "unsupported", "This command requires a Zaurus SL-C3000."};
-            auto result = zaurusPcLink.Command(*ctx.usb, static_cast<SocPXA&>(*ctx.soc), command, path);
+            const auto device = ctx.soc->GetDeviceType();
+            if ((!deviceTypeIsZaurus5(device) && device != deviceTypeZaurusCollie) || !ctx.usb)
+                return {false, "unsupported", "PC Link is unavailable on this device."};
+            auto result = zaurusPcLink.Command(*ctx.usb, *ctx.soc, command, path);
             return {result.ok, std::move(result.code), std::move(result.message)};
         }
         if (command.rfind("cf-", 0) == 0) {
@@ -1663,7 +1665,7 @@ class DesktopControl {
             return {true, name, machine.pcCardModemState()};
         }
         if (command == "hp-pc-card") {
-            if (auto* jornada = dynamic_cast<JornadaSoc*>(ctx.soc)) {
+            if (auto* jornada = dynamic_cast<JornadaSoc*>(ctx.soc); jornada && !jornada->IsCollie()) {
                 if (!path.empty() && !jornada->SetPcCard(path))
                     return {false, "card", "Eject the current card first. Use modem, ethernet or off."};
                 return {true, "hp-pc-card", jornada->PcCardState()};
@@ -2419,6 +2421,17 @@ class DesktopControl {
         }
         if (command == "usb-state") return {true, "usb", UsbState(ctx)};
         if (command == "usb-mode") {
+            if (auto* collie = dynamic_cast<JornadaSoc*>(ctx.soc); collie && collie->IsCollie() && ctx.usb) {
+                ctx.usbError.clear();
+                if (path == "off") ctx.usb->Stop();
+                else {
+                    if (path != "pc-link") return {false, "argument", "Use off or pc-link."};
+                    if (const char* error = collie->PcLinkFirmwareError()) return {false, "unsupported", error};
+                    if (!ctx.usb->StartZaurusNetworkProbe(jornadaUsbBackend(collie->Machine()), ctx.usbError))
+                        return {false, "usb", ctx.usbError};
+                }
+                return {true, "usb", UsbState(ctx)};
+            }
             if (deviceTypeIsZaurus5(ctx.soc->GetDeviceType()) && ctx.usb) {
                 auto* spitz = static_cast<SocPXA*>(ctx.soc);
                 ctx.usbError.clear();
@@ -2443,7 +2456,7 @@ class DesktopControl {
             if (auto* nokia = dynamic_cast<NokiaN900Soc*>(ctx.soc)) return maemoUsb(nokia);
             if (auto* nokia = dynamic_cast<NokiaN8x0Soc*>(ctx.soc)) return maemoUsb(nokia);
             if (auto* nokia = dynamic_cast<Nokia770Soc*>(ctx.soc)) return maemoUsb(nokia);
-            if (auto* jornada = dynamic_cast<JornadaSoc*>(ctx.soc)) {
+            if (auto* jornada = dynamic_cast<JornadaSoc*>(ctx.soc); jornada && !jornada->IsCollie()) {
                 HostSerial::Config config;
                 if (!ctx.usb || !HostSerial::Parse(path, config) || config.kind == HostSerial::Kind::syncManager)
                     return {false, "argument", "Use off, pty, tcp:PORT or unix:PATH."};

@@ -186,10 +186,10 @@ object RunningSheets {
         if (device.has(Device.INFRARED)) rows += ConnRow.BEAM
         if (device.has(Device.BLUETOOTH)) rows += ConnRow.BLUETOOTH
         if (device.has(Device.SERIAL)) rows += ConnRow.SERIAL
-        if (device.zaurus) rows += ConnRow.ZAURUS_USB
+        if (device.zaurusPcLink) rows += ConnRow.ZAURUS_USB
         else if (device.has(Device.USB)) rows += ConnRow.USB
         if (device.has(Device.USB_HOST)) rows += ConnRow.USB_HOST
-        if (device.runs(Device.USB) && (!device.usbNetwork || device.ipaq210) && !device.zaurus &&
+        if (device.runs(Device.USB) && (!device.usbNetwork || device.ipaq210) && !device.zaurusPcLink &&
             usb == NetRelay.Phase.DISCONNECTED) rows += ConnRow.USB_RETRY
         if (PrintJob.rowShown(device)) rows += ConnRow.USB_PORT
         if (device.builtInWifi) rows += ConnRow.WIFI_MODULE

@@ -253,7 +253,7 @@ if(FROND_JIT_DIFFERENTIAL AND TARGET dynarmic)
     target_compile_options(jit-differential PRIVATE -O2 -g -UNDEBUG -Wno-macro-redefined)
     target_link_libraries(jit-differential PRIVATE frondcore dynarmic log)
     # benchmark-replay too, for Bike and FrondBench speed and hashes on a device.
-    add_executable(benchmark-replay "${FROND_DEV}/tools/benchmark-replay.cpp")
+    add_executable(benchmark-replay "${FROND_DEV}/tools/benchmark-replay.cpp" "${UARM}/native/JornadaSoc.cpp")
     target_include_directories(benchmark-replay PRIVATE "${FROND_DEV}/tools" "${UARM}/native")
     target_compile_definitions(benchmark-replay PRIVATE SDL_MAIN_HANDLED)
     target_compile_options(benchmark-replay PRIVATE -O2 -g)

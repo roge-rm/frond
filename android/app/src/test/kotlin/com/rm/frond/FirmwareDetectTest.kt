@@ -14,6 +14,55 @@ import java.io.RandomAccessFile
 
 class FirmwareDetectTest {
 
+    @Test fun collieTakesOneCompleteNorImage() {
+        val device = checkNotNull(Device.byId(Device.COLLIE_ID)
+            ?: stagedFirmwareDevices.firstOrNull { it.collie })
+        val available = Device.byId(Device.COLLIE_ID) != null
+        val image = tmp.newFile("OSPACK")
+        RandomAccessFile(image, "rw").use { flash ->
+            flash.setLength(16L shl 20)
+            flash.seek(0x1d64)
+            flash.writeBytes("SHARP-ROMIMAGE00")
+            flash.seek(0xc0024)
+            flash.writeInt(0x18286f01)
+            flash.seek(0x1c0000)
+            flash.writeInt(0x453dcd28)
+        }
+        assertTrue(ZaurusImages.collieNor(image.path))
+        assertEquals(device.takeIf { available }, Firmware.detect(image))
+        assertEquals(if (available) null else "The Sharp Zaurus SL-5500 isn't available yet.",
+            Firmware.check(device, image, null))
+        assertNotNull(Firmware.check(device, image, image))
+        assertEquals("This firmware is for the Sharp Zaurus SL-5500.",
+            Firmware.check(Device.TX, image, null))
+        assertEquals("NOR image (OSPACK)", device.firmwareLabel)
+        assertEquals(Engine.FAST, device.defaultEngine)
+        assertTrue(device.engineChoice)
+        assertFalse(device.zaurus)
+        assertTrue(device.hardResetWorks)
+        assertTrue(device.keyboardChoice)
+        assertTrue(device.headphonesSupported)
+        assertTrue(device.externalPower)
+        assertTrue(device.zaurusPcLink)
+        fun pcLink(mode: RunningSheets.ZaurusUsbMode): RunningMenu.Row =
+            RunningMenu.rows(device, RunningMenu.State(zaurusUsbCable = mode)).single { it.id == RunningMenu.Id.PC_LINK }
+        assertTrue(pcLink(RunningSheets.ZaurusUsbMode.OFF).enabled)
+        assertFalse(pcLink(RunningSheets.ZaurusUsbMode.PC_LINK).enabled)
+        assertFalse(device.usbNetwork)
+        assertFalse(device.gdbServer)
+        RandomAccessFile(image, "rw").use { flash ->
+            flash.seek(0x1c0000)
+            flash.writeInt(0)
+        }
+        assertFalse(ZaurusImages.collieNor(image.path))
+        assertNotNull(Firmware.check(device, image, null))
+        RandomAccessFile(image, "rw").use { flash -> flash.setLength(image.length() - 1) }
+        assertFalse(ZaurusImages.collieNor(image.path))
+        val unsupported = Firmware.Unsupported(true)
+        assertNotNull(Firmware.check(device, image, null, unsupported = unsupported))
+        assertFalse(unsupported.used)
+    }
+
     @Test fun nokia770TakesOnePreparedNandImage() {
         val device = checkNotNull(Device.byId("nokia-770"))
         val flash = tmp.newFile("nokia-nand.bin")

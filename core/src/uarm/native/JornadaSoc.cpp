@@ -12,6 +12,9 @@
 #include "jornada720_image.h"
 #include "jornada820_board.h"
 #include "jornada820_image.h"
+#include "zaurus_collie_board.h"
+#include "zaurus_collie_image.h"
+#include "zaurus_collie_keys.h"
 
 namespace {
 
@@ -30,10 +33,16 @@ uint32_t panelPixel(uint16_t rgb, unsigned backlight, int contrast) {
 }  // namespace
 
 std::unique_ptr<JornadaSoc> JornadaSoc::Create(DeviceType5 device, std::vector<uint8_t> firmware,
-                                               uint32_t rtcStart, bool allowOther, std::string& error) {
+                                               uint32_t rtcStart, bool allowOther, std::string& error, bool fast) {
     std::unique_ptr<Sa1110WinCeMachine> machine;
     bool anyFirmware = false;
-    if (device == deviceTypeHpJornada820) {
+    if (device == deviceTypeZaurusCollie) {
+#ifndef FROND_DYNARMIC
+        if (fast) std::cerr << "The Fast engine isn't built in here, running Exact.\n";
+        fast = false;
+#endif
+        machine = zaurus::CollieBoard::create(firmware, error, fast);
+    } else if (device == deviceTypeHpJornada820) {
         machine = Jornada820Board::create(firmware, error);
     } else if (jornada720Keyboard(device)) {
         std::vector<uint8_t> extracted;
@@ -63,7 +72,7 @@ JornadaSoc::JornadaSoc(DeviceType5 device, std::vector<uint8_t> firmware, std::u
     displayConfiguration = deviceConfigurationDisplayConfigForDevice(device, GetDisplayMode());
     this->machine->board().setAudioOutput([this](uint32_t frame) { PushAudio(frame); });
     if (Is820()) Board820().bindCardStore(JornadaCards::compactFlash, sdCardStore(1));
-    else Board720().bindCardStore(JornadaCards::compactFlash, sdCardStore(1));
+    else if (!IsCollie()) Board720().bindCardStore(JornadaCards::compactFlash, sdCardStore(1));
     SetBattery(battery);
 }
 
@@ -74,6 +83,14 @@ JornadaSoc::~JornadaSoc() {
 Jornada720Board& JornadaSoc::Board720() { return static_cast<Jornada720Board&>(machine->board()); }
 Jornada820Board& JornadaSoc::Board820() { return static_cast<Jornada820Board&>(machine->board()); }
 
+const char* JornadaSoc::PcLinkFirmwareError() const {
+    if (IsCollie() && zaurusCollieImage::UsesLegacyPcLink(firmware.data(), firmware.size()))
+        return "USB PC Link requires Sharp ROM 3.10 or later.";
+    return nullptr;
+}
+
+zaurus::CollieBoard& JornadaSoc::BoardCollie() { return static_cast<zaurus::CollieBoard&>(machine->board()); }
+
 DisplayMode JornadaSoc::GetDisplayMode() { return deviceProfile5(device)->defaultDisplay; }
 
 bool JornadaSoc::PowerSleeping() const { return machine->peripherals().sleeping(); }
@@ -82,31 +99,49 @@ void JornadaSoc::ForwardClock(uint64_t seconds) { machine->peripherals().forward
 
 bool JornadaSoc::SetBattery(const BatteryPower& value) {
     battery = value;
-    if (Is820()) Board820().setBattery(value);
+    if (IsCollie()) BoardCollie().setBattery(value);
+    else if (Is820()) Board820().setBattery(value);
     else Board720().setBattery(value);
     return true;
 }
 
 SoC::Attention JornadaSoc::GuestAttention() {
-    if (Is820()) return {};
+    if (Is820() || IsCollie()) return {};
     const auto mode = Board720().alarmLedMode();
     const bool lit = mode == Jornada720Board::AlarmLed::on ||
                      (mode == Jornada720Board::AlarmLed::blink && (GetTime() / 500'000'000) % 2 == 0);
     return {0, false, lit};
 }
 
-bool JornadaSoc::SetAlarmButton(bool down) { return !Is820() && Board720().setAlarmButton(down); }
+bool JornadaSoc::SetAlarmButton(bool down) { return !IsCollie() && !Is820() && Board720().setAlarmButton(down); }
 
 bool JornadaSoc::HeadphonesSupported() const { return !Is820(); }
 
 bool JornadaSoc::SetHeadphones(bool inserted) {
     if (!HeadphonesSupported()) return false;
     headphones = inserted;
-    Board720().setHeadphones(inserted);
+    if (IsCollie()) BoardCollie().setHeadphones(inserted);
+    else Board720().setHeadphones(inserted);
     return true;
 }
 
+void JornadaSoc::SetSdWriteProtect(bool locked) {
+    if (IsCollie()) BoardCollie().setSdWriteProtect(locked);
+}
+
+void JornadaSoc::OnSdInsert() {
+    if (!IsCollie()) return;
+    auto& board = BoardCollie();
+    board.setSd(true);
+    std::memcpy(cardId, board.sdIdentity(), sizeof(cardId));
+}
+
+void JornadaSoc::OnSdEject() {
+    if (IsCollie()) BoardCollie().setSd(false);
+}
+
 bool JornadaSoc::InsertCompactFlash(bool writeProtected) {
+    if (IsCollie()) return BoardCollie().insertCf(writeProtected);
     constexpr unsigned slot = JornadaCards::compactFlash;
     auto& store = sdCardStore(1);
     return Is820() ? Board820().insertCard(slot, store, writeProtected)
@@ -114,12 +149,17 @@ bool JornadaSoc::InsertCompactFlash(bool writeProtected) {
 }
 
 void JornadaSoc::EjectCompactFlash() {
+    if (IsCollie()) {
+        BoardCollie().ejectCf();
+        return;
+    }
     constexpr unsigned slot = JornadaCards::compactFlash;
     if (Is820()) Board820().ejectCard(slot);
     else Board720().ejectCard(slot);
 }
 
 bool JornadaSoc::CompactFlashInserted() const {
+    if (IsCollie()) return static_cast<const zaurus::CollieBoard&>(machine->board()).cfInserted();
     constexpr unsigned slot = JornadaCards::compactFlash;
     const auto type = Is820() ? static_cast<const Jornada820Board&>(machine->board()).cardType(slot)
                              : static_cast<const Jornada720Board&>(machine->board()).cardType(slot);
@@ -127,11 +167,13 @@ bool JornadaSoc::CompactFlashInserted() const {
 }
 
 void JornadaSoc::SetCompactFlashSwapOnLoad(bool allow) {
-    if (Is820()) Board820().allowCompactFlashSwap(allow);
+    if (IsCollie()) BoardCollie().allowCfSwap(allow);
+    else if (Is820()) Board820().allowCompactFlashSwap(allow);
     else Board720().allowCompactFlashSwap(allow);
 }
 
 bool JornadaSoc::SetPcCard(const std::string& mode) {
+    if (IsCollie()) return false;
     constexpr unsigned slot = JornadaCards::pcCard;
     if (mode == "off") {
         if (Is820()) Board820().ejectCard(slot);
@@ -147,6 +189,7 @@ bool JornadaSoc::SetPcCard(const std::string& mode) {
 }
 
 std::string JornadaSoc::PcCardState() {
+    if (IsCollie()) return "off";
     constexpr unsigned slot = JornadaCards::pcCard;
     return Is820() ? Board820().cardDescription(slot) : Board720().cardDescription(slot);
 }
@@ -183,12 +226,12 @@ void JornadaSoc::StateChanged(bool loaded) {
             input.releaseFrom = 0;
             if (Is820()) input.releasePointer = true;
             else {
-                Board720().setPen(0, 0, false);
+                SetPen(0, 0, false);
                 SetAlarmButton(false);
             }
         }
         SetBattery(battery);
-        if (HeadphonesSupported()) Board720().setHeadphones(headphones);
+        if (HeadphonesSupported()) SetHeadphones(headphones);
         SetMicrophoneSource(nullptr);
     }
     redraw = true;
@@ -210,6 +253,11 @@ bool JornadaSoc::Load(size_t size, void* bytes) {
         std::cerr << deviceProfile5(device)->displayName << ": " << error << '\n';
         return false;
     }
+    if (IsCollie()) {
+        const auto& board = BoardCollie();
+        cardInserted = board.sdInserted();
+        std::memcpy(cardId, board.sdIdentity(), sizeof(cardId));
+    }
     StateChanged(true);
     return true;
 }
@@ -218,12 +266,21 @@ std::function<void()> JornadaSoc::CapturePeripheralInput() {
     return [this, original = input] { input = original; };
 }
 
+unsigned JornadaSoc::ScanForKey(KeyId key) const {
+    return IsCollie() ? zaurus::collieScan(key) : jornadaScanForKey(key, Is820());
+}
+
+bool JornadaSoc::SetPen(unsigned x, unsigned y, bool down) {
+    return IsCollie() ? BoardCollie().setPen(x, y, down) : Board720().setPen(x, y, down);
+}
+
 bool JornadaSoc::SetScan(unsigned scan, bool down) {
+    if (IsCollie()) return BoardCollie().setKey(scan, down);
     return Is820() ? Board820().setKey(uint8_t(scan), down) : Board720().setKey(scan, down);
 }
 
 void JornadaSoc::JamKey(KeyId key, uint32_t durationMsec) {
-    const unsigned scan = jornadaScanForKey(key, Is820());
+    const unsigned scan = ScanForKey(key);
     if (!scan || !SetScan(scan, true)) return;
     const uint64_t until = GetTime() + uint64_t(durationMsec) * 1'000'000;
     for (auto& jam : input.jams) {
@@ -249,12 +306,17 @@ void JornadaSoc::PumpInput() {
             keyEventQueue->Pop();
             continue;
         }
-        const unsigned scan = jornadaScanForKey(event.key, Is820());
+        const unsigned scan = ScanForKey(event.key);
         if (scan) {
             const bool jammed = std::any_of(input.jams.begin(), input.jams.end(),
                                             [scan](const Jam& jam) { return jam.scan == scan; });
-            if (!SetScan(scan, jammed || event.keyDown)) break;
-            input.keys[scan] = event.keyDown;
+            bool down = event.keyDown;
+            if (IsCollie() && (event.key == keyIdBack || event.key == keyIdPower)) {
+                input.collieOnKeys.set(event.key == keyIdPower, down);
+                down = input.collieOnKeys.any();
+            }
+            if (!SetScan(scan, jammed || down)) break;
+            input.keys[scan] = down;
         }
         keyEventQueue->Pop();
     }
@@ -272,7 +334,7 @@ void JornadaSoc::PumpPen() {
             input.y = std::clamp(event.y, 0, int(displayConfiguration.height) - 1);
             if (!input.penDown) input.penDownAt = now;
         } else if (input.penDown && now - input.penDownAt < minimumHold) break;
-        if (!Board720().setPen(input.x, input.y, event.penDown)) break;
+        if (!SetPen(input.x, input.y, event.penDown)) break;
         input.penDown = event.penDown;
         penEventQueue->Pop();
     }
@@ -333,14 +395,15 @@ uint64_t JornadaSoc::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
 
 bool JornadaSoc::LcdEnabled() {
     return !PowerSleeping() && machine->board().lcdPowered() &&
-           (!Is820() || machine->peripherals().lcdEnabled());
+           (!(Is820() || IsCollie()) || machine->peripherals().lcdEnabled());
 }
 
 uint32_t* JornadaSoc::GetPendingFrame(uint32_t& first, uint32_t& last) {
     const uint64_t now = GetTime();
     const bool panelOn = LcdEnabled();
-    const unsigned backlight = Is820() ? Board820().backlightLevel() : Board720().backlightLevel();
-    const int contrast = Is820() ? Board820().panelContrast() : Board720().panelContrast();
+    const unsigned backlight = IsCollie() ? std::min(BoardCollie().frontlight() * 255 / 194, 255u) :
+                              Is820() ? Board820().backlightLevel() : Board720().backlightLevel();
+    const int contrast = IsCollie() ? 0 : Is820() ? Board820().panelContrast() : Board720().panelContrast();
     const bool panelChanged = panelOn != panelWasOn || backlight != lastBacklight || contrast != lastContrast;
     if (redraw || panelChanged || now >= nextFrame) {
         nextFrame = now + 16'666'667;
@@ -350,10 +413,21 @@ uint32_t* JornadaSoc::GetPendingFrame(uint32_t& first, uint32_t& last) {
             screen.resize(size);
             pixels.resize(size);
         }
-        if (panelOn && Is820()) {
+        if (panelOn && (Is820() || IsCollie())) {
             Sa11x0::Frame lcd;
-            if (machine->lcdFrame(lcd) && lcd.width == width && lcd.height == height) scan = std::move(lcd.rgb565);
-            else scan.assign(size, 0);
+            if (!machine->lcdFrame(lcd)) {
+                scan.assign(size, 0);
+            } else if (IsCollie() && lcd.width == height && lcd.height == width) {
+                // Collie's LCD scans left to right along the physical screen's long edge.
+                scan.resize(size);
+                for (unsigned y = 0; y < height; ++y)
+                    for (unsigned x = 0; x < width; ++x)
+                        scan[y * width + x] = lcd.rgb565[x * height + (height - 1 - y)];
+            } else if (lcd.width == width && lcd.height == height) {
+                scan = std::move(lcd.rgb565);
+            } else {
+                scan.assign(size, 0);
+            }
         } else if (panelOn) Board720().frame(scan);
         else scan.assign(size, 0);
         for (unsigned y = 0; y < height; ++y) {

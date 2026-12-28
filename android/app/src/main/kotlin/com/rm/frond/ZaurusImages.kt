@@ -137,6 +137,12 @@ object ZaurusImages {
         if (device.id == Device.ZAURUS_ID) C3000_NAND_ERROR
         else "Choose a NAND backup or a raw NAND image with spare bytes for the ${device.label.removePrefix("Sharp Zaurus ")}."
 
+    internal fun collieNor(path: String): Boolean {
+        System.loadLibrary("frondcard")
+        return nativeCollieNor(path)
+    }
+
+    @JvmStatic private external fun nativeCollieNor(path: String): Boolean
     @JvmStatic private external fun nativeNandModel(path: String): String?
 
     private fun validNand(file: File, device: Device): Boolean {

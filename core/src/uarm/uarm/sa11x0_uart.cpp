@@ -121,6 +121,10 @@ uint32_t Sa11x0::uartBaud(unsigned port) const { return clockHz / 16 / uarts[por
 uint32_t Sa11x0::uartFormat(unsigned port) const { return uarts[port - 1].control[0]; }
 
 uint64_t Sa11x0::sspWordNs() const {
+    if (sspExternalWordRate) {
+        const uint32_t rate = sspExternalWordRate();
+        if (rate) return (billion + rate - 1) / rate;
+    }
     const uint64_t bits = (sspControl[0] & 15) + 1;
     const uint64_t divisor = 2 * (((sspControl[0] >> 8) & 0xff) + 1);
     return (bits * divisor * billion + clockHz - 1) / clockHz;
@@ -220,7 +224,8 @@ bool Sa11x0::accessSerial(uint32_t address, bool write, uint32_t& value) {
             mcp[6] &= ~0x3000;
             if (write) {
                 mcpCommand = value & 0x1fffff;
-                if (mcp[0] & (1u << 16)) mcpLeft = mcpFrameNs(mcpControl);
+                if (mcp[0] & (1u << 16))
+                    mcpLeft = mcpFrameNs(Sa11x0McpAudio::serialClock(mcp[0], mcpControl, mcpExternalClock));
             } else {
                 value = mcp[4];
             }
@@ -249,7 +254,7 @@ bool Sa11x0::accessSerial(uint32_t address, bool write, uint32_t& value) {
             mcp[6] = 0;
         }
         serialReg(reg >> 2, UINT32_MAX, mcp, write, value);
-        if (mcpAudioTransfer && reg == 0 && write) mcpAudio.updateClock(mcp[0], mcpControl);
+        if (mcpAudioTransfer && reg == 0 && write) mcpAudio.updateClock(mcp[0], mcpControl, mcpExternalClock);
         return true;
     }
     if (port != 7) return false;
