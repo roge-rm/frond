@@ -64,6 +64,7 @@ def main():
             run(output / 'config-test')
         run(output / 'bluetooth-opp-peer', '--selftest-dun')
         run(output / 'bluetooth-opp-peer', '--selftest-hotsync')
+        run(output / 'bluetooth-opp-peer', '--selftest-spp')
     print('Built peer:', output / 'bluetooth-opp-peer')
     print('Provider source and executable unchanged; upstream bthost SHA256:', hashlib.sha256(original).hexdigest())
 
