@@ -40,7 +40,7 @@ object RunningMenu {
     fun rows(device: Device, s: State): List<Row> {
         fun onOff(on: Boolean?) = when (on) { true -> "On"; false -> "Off"; null -> null }
         val rows = mutableListOf<Row>()
-        if (device.holdPresent) rows += Row(Id.HOLD, if (device.id == "palm-treo650") "Silent" else "Hold", onOff(s.hold),
+        if (device.holdPresent) rows += Row(Id.HOLD, if (device.silentSwitch) "Silent" else "Hold", onOff(s.hold),
             enabled = device.holdSupported && s.hold != null && !s.busy, note = if (device.holdSupported) null else Device.HARDWARE_REASON)
         if (PalmButton.ROTATE in PalmButton.listed(device)) rows += Row(Id.ROTATE_BUTTON, "Press the rotate button")
         // The keyboard and beaming share the Palm's infrared port.

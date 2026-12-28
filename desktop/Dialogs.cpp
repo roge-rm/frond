@@ -278,6 +278,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
                                  : x51v ? tr("Firmware image (.nb0 or ZIP)")
                                  : clieSplit ? tr("Split ROM ZIP")
                                  : treo || palmUpdater ? tr("Firmware updater (ZIP or EXE)")
+                                 : selected == frondFirmware::treo600Device ? tr("Firmware updater (ZIP or PRC)")
                                  : frondFirmware::isTungstenSlider(selected) ? tr("Split ROM ZIP")
                                  : frondFirmware::isH4350(selected) ? tr("DiskOnChip image")
                                  : frondFirmware::isRx5915(selected) ? tr("Firmware image (DSK1 dump)")

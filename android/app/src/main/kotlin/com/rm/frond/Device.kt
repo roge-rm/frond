@@ -281,6 +281,8 @@ data class Device internal constructor(
         else -> "SD card"
     }
     val treo650: Boolean get() = id == "palm-treo650"
+    // Hold is the Treos' ringer switch.
+    val silentSwitch: Boolean get() = treo650 || id == TungstenRom.treo600DeviceId
     val hasSlider: Boolean get() = tungstenSlider || id == "palm-tungsten-t3" || id == "palm-zire-71"
     val tungstenT5: Boolean get() = id == "palm-tungsten-t5"
     val lifeDrive: Boolean get() = id == "palm-lifedrive"
@@ -316,6 +318,7 @@ data class Device internal constructor(
         jornada720 -> "Flash image (.bin or ZIP)"
         jornada820 -> "ROM image"
         treo650 || palmUpdater -> "Firmware updater (ZIP or EXE)"
+        id == TungstenRom.treo600DeviceId -> "Firmware updater (ZIP or PRC)"
         tungstenSlider -> "Split ROM ZIP"
         h4350 -> "DiskOnChip image"
         nokiaN900 -> "Prepared machine"
