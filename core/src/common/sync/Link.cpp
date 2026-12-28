@@ -142,6 +142,8 @@ class PadpLink final : public HandheldLink {
             const uint32_t size = flags & padpLong ? Get32(&f.body[2]) : Get16(&f.body[2]);
             if (type == padpAbort) return Fail("The handheld ended the sync.");
             if (type != padpData) continue;  // stray acks and tickles
+            // The same limit as a NetSync frame.
+            if (size > 0x1000000) return Fail("The handheld's reply is too big.");
             Ack(f, flags, size);
             const uint8_t* data = f.body.data() + header;
             const size_t n = f.body.size() - header;
