@@ -2,7 +2,7 @@
 
 #include <SDL_scancode.h>
 
-#include "tosa_controls.h"
+#include "keys.h"
 
 inline KeyId tosaKeyboardKey(SDL_Scancode scan) {
     using tosa::MatrixKey;

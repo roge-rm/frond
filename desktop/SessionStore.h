@@ -908,7 +908,7 @@ inline QString checkImportedSiblings(const QString& dir, const QString& frond, b
                     return mismatch;
                 for (int i = 48; i < 64; ++i)
                     if (hdr[i]) return mismatch;
-                if (card.kind == 6) {
+                if (cfCard) {
                     sd.close();
                     frondSdFile::Info info;
                     if (!frondStorage::verify(std::filesystem::u8path(path.toUtf8().constData()), info).ok) return mismatch;

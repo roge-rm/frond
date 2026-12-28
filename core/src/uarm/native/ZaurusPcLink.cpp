@@ -293,7 +293,10 @@ ZaurusPcLink::Reply ZaurusPcLink::Command(UsbHostBridge& bridge, SocPXA& soc, co
     impl->result.clear();
     impl->error.clear();
     std::optional<zaurusPcLink::RemovableVolumes> cards;
-    if (removable) cards = zaurusPcLink::RemovableVolumes{soc.SdInserted(), soc.CompactFlashInserted()};
+    if (removable) {
+        cards = zaurusPcLink::RemovableVolumes{soc.SdInserted(), soc.CompactFlashInserted(),
+            device == deviceTypeTosa && soc.TosaJacketAttached() && soc.TosaJacketCfInserted()};
+    }
     impl->job.Start([state = impl.get(), command, remote = std::move(remote), local = std::move(local), cards] {
         try {
             state->Run(command, remote, local, cards);

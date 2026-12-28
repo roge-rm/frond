@@ -676,13 +676,17 @@ Add `--spitz-prom cs0.bin` to boot through a CS0 dump. The core opens the intern
 
 In **Add machine**, choose **Sharp Zaurus SL-6000L** and select the NAND backup. Use `SYST0006.DBK` from the stock English 1.12 E backup or a raw NAND image with spare bytes for this model.
 
-Press the Power key if the stock setup puts the machine to sleep. Type with the host keyboard or tap the drawn keys. F1 through F4 open Calendar, Address Book, Menu and Mail. F8 is Record, F9 is cradle Sync and F10 is Power.
+If stock setup puts the machine to sleep, hold Power for about three guest seconds and give Qtopia time to redraw. Type with the host keyboard or tap the drawn keys. F1 through F4 open Calendar, Address Book, Menu and Mail. F8 is Record, F9 is cradle Sync and F10 is Power.
 
 This command starts the stand-alone core with the stock backup.
 
 ```sh
 out/frond SYST0006.DBK --device sharp-zaurus-sl-6000l
 ```
+
+Choose **Virtual Wi-Fi** under **Network**. In the Zaurus Network settings, add a Wireless LAN service for the open network **Frond** and leave DHCP on.
+
+For **PC Link**, open the Zaurus PC Link settings and choose **USB – TCP/IP (advanced)**. PC Link in Frond gives you access to mounted cards. You can attach the expansion jacket and import its CompactFlash image in the machine's storage controls.
 
 ## Running a machine
 

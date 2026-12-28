@@ -106,7 +106,8 @@ CfAta::Bus TosaSlots::Socket::Bus() {
 
 void TosaSlots::UpdateDetect() {
     if (!gpio) return;
-    pxaGpioSetState(gpio, cfDetect, !sockets[mainSlot].Present() && !sockets[jacketSlot].Present());
+    // Only the main socket drives CF_CD. The jacket reports presence in its SCOOP.
+    pxaGpioSetState(gpio, cfDetect, !sockets[mainSlot].Present());
     pxaGpioSetState(gpio, sdDetect, !sdInserted);
 }
 
@@ -256,10 +257,20 @@ bool TosaSlots::SocketAccess(void* context, uint32_t address, uint_fast8_t size,
         else offset = UINT32_MAX;
     }
     const bool taskFile = (space == 0 && mode >= 1 && mode <= 3) || (space == 3 && !mode);
-    if (taskFile && socket.Ready() && offset <= 0xf)
-        socket.ata.Access(socket.Bus(), offset, size, write, bytes);
-    else if (!write)
-        std::memset(bytes, 0xff, size);
+    if (!taskFile || !socket.Ready() || offset > 0xf) {
+        if (!write) std::memset(bytes, 0xff, size);
+        return true;
+    }
+    const auto bus = socket.Bus();
+    if (write || size == 1 || offset == 0 || offset == 8 || offset == 9) {
+        socket.ata.Access(bus, offset, size, write, bytes);
+    } else {
+        // Stock PXA IDE reads the aligned halfword and selects the byte addressed.
+        for (unsigned i = 0; i < size; ++i) {
+            if (offset + i <= 0xf) socket.ata.Access(bus, offset + i, 1, false, bytes + i);
+            else bytes[i] = 0xff;
+        }
+    }
     return true;
 }
 

@@ -54,13 +54,13 @@ class UsbPrism2Adapter {
     }
 
     void setNetworkAvailable(bool available) {
-        if(networkAvailable == available) return;
+        const bool changed = networkAvailable != available;
         networkAvailable = available;
         if(!enabled_ || adhoc()) return;
         if(connected_ && !available) {
             connected_ = false;
             linkStatus(2);
-        } else if(available) {
+        } else if(changed && available) {
             evaluateLink();
         }
     }

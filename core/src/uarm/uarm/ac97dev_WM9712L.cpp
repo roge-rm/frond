@@ -14,12 +14,14 @@
 
 #include "audio_queue.h"
 #include "cputil.h"
+#include "i2s_resampler.h"
 #include "tosa_audio.h"
 #include "savestate/savestateAll.h"
 
-// Version 1 adds the ADC state. Boards without an ADC model write version 0.
+// Version 1 adds the ADC state. Version 2 adds the Tosa playback clock.
 #define SAVESTATE_VERSION 0
 #define SAVESTATE_VERSION_ADC 1
+#define SAVESTATE_VERSION_TOSA 2
 
 enum WM9712REG {
     RESET = 0x00,
@@ -92,6 +94,8 @@ struct WM9712L {
     bool treoAudio, treoHeadset;
     tosa::AudioOutput (*tosaOutput)(void*);
     void* tosaOutputContext;
+    tosa::DacClock tosaDac;
+    I2sResampler tosaResampler;
     frondRadio::GsmModem* treoRadio;
     bool voiceClockValid;
     uint64_t voiceClock, voicePhase, voicePlaybackPhase;
@@ -701,10 +705,24 @@ static uint32_t wm9712LTreoOutput(const WM9712L* wm, uint32_t sample, bool phone
 static void wm9712LprvNewAudioPlaybackSample(struct WM9712L *wm, uint32_t samp) {
     if (!wm->audioQueue) return;
     if (wm->treoAudio) samp = wm9712LTreoOutput(wm, samp);
-    if (wm->tosaOutput)
-        samp = tosa::Playback(wm->tosaOutput(wm->tosaOutputContext), samp, wm->volOut2, wm->volHP,
-                              wm->dacVol, wm->volOut3, wm->pdown1, wm->pdown2, wm9712LPlaybackGain);
     audioQueuePush(wm->audioQueue, samp);
+}
+
+static void wm9712LTosaAdvance(WM9712L* wm) {
+    const uint32_t rate = tosa::DacClock::Rate(wm->extdCtl & 1, wm->dacRate);
+    const uint64_t now = wm->getTime.getTimeF(wm->getTime.userdata);
+    const unsigned due = wm->tosaDac.Advance(now, rate);
+    if (!due) return;
+    if (wm->audioQueue && !wm->tosaResampler.RateIs(rate, 1))
+        wm->tosaResampler.SetRate(rate, 1);
+    for (unsigned i = 0; i < due; ++i) {
+        uint32_t pcm = 0;
+        pxaAC97clientClientWantData(wm->ac97, Ac97PrimaryAudio, &pcm);
+        if (!wm->audioQueue) continue;
+        pcm = tosa::Playback(wm->tosaOutput(wm->tosaOutputContext), pcm, wm->volOut2, wm->volHP,
+                             wm->dacVol, wm->volOut3, wm->pdown1, wm->pdown2, wm9712LPlaybackGain);
+        wm->tosaResampler.Push(wm->audioQueue, int16_t(pcm), int16_t(pcm >> 16));
+    }
 }
 
 static bool wm9712LprvHaveAudioOutSample(struct WM9712L *wm, uint32_t *sampP) {
@@ -1074,12 +1092,16 @@ static void wm9712LTreoVoice(WM9712L* wm, uint32_t dac) {
 
 void wm9712Lperiodic(struct WM9712L *wm) {
     uint32_t val = 0;
-    const bool play = pxaAC97clientClientWantData(wm->ac97, Ac97PrimaryAudio, &val);
-    if (wm->treoRadio && wm->treoRadio->VoiceActive()) {
-        wm9712LTreoVoice(wm, play ? val : 0);
+    if (wm->tosaOutput) {
+        wm9712LTosaAdvance(wm);
     } else {
-        wm->voiceClockValid = false;
-        if (play) wm9712LprvNewAudioPlaybackSample(wm, val);
+        const bool play = pxaAC97clientClientWantData(wm->ac97, Ac97PrimaryAudio, &val);
+        if (wm->treoRadio && wm->treoRadio->VoiceActive()) {
+            wm9712LTreoVoice(wm, play ? val : 0);
+        } else {
+            wm->voiceClockValid = false;
+            if (play) wm9712LprvNewAudioPlaybackSample(wm, val);
+        }
     }
 
     if (wm9712LprvAdcRunning(wm))
@@ -1137,6 +1159,7 @@ void wm9712LsetPen(struct WM9712L *wm, int16_t x, int16_t y,
 }
 
 void wm9712LsetAudioQueue(struct WM9712L *wm, struct AudioQueue *audioQueue) {
+    if (wm->tosaOutput && wm->audioQueue != audioQueue) wm->tosaResampler = {};
     wm->audioQueue = audioQueue;
 }
 
@@ -1149,15 +1172,20 @@ void wm9712LsetHeadphones(WM9712L* wm, bool in) {
     wm9712LprvGpioRecalc(wm);
 }
 
+static uint32_t wm9712LStateVersion(const WM9712L* wm) {
+    if (wm->tosaOutput) return SAVESTATE_VERSION_TOSA;
+    return wm->adcModel ? SAVESTATE_VERSION_ADC : SAVESTATE_VERSION;
+}
+
 template <typename T>
 void wm9712Lsave(struct WM9712L *wm, T &savestate) {
-    auto chunk = savestate.GetChunk(ChunkType::wm9712L,
-                                    wm->adcModel ? SAVESTATE_VERSION_ADC : SAVESTATE_VERSION);
+    auto chunk = savestate.GetChunk(ChunkType::wm9712L, wm9712LStateVersion(wm));
     if (!chunk) ERR("unable to allocate chunk");
 
     SaveChunkHelper helper(*chunk);
     wm->DoSaveLoad(helper);
     if (wm->adcModel) wm->DoSaveLoadAdc(helper);
+    if (wm->tosaOutput) wm->tosaDac.Serialize(helper);
 }
 
 std::function<void()> wm9712CaptureInput(struct WM9712L *wm) {
@@ -1171,9 +1199,7 @@ std::function<void()> wm9712CaptureInput(struct WM9712L *wm) {
 template <typename T>
 void wm9712Load(struct WM9712L *wm, T &loader, bool preserveInput) {
     uint32_t version = 0;
-    auto chunk = loader.GetChunkOrFail(ChunkType::wm9712L,
-                                       wm->adcModel ? SAVESTATE_VERSION_ADC : SAVESTATE_VERSION,
-                                       "wm9712L", version);
+    auto chunk = loader.GetChunkOrFail(ChunkType::wm9712L, wm9712LStateVersion(wm), "wm9712L", version);
     if (!chunk) return;
 
     LoadChunkHelper helper(*chunk);
@@ -1190,6 +1216,18 @@ void wm9712Load(struct WM9712L *wm, T &loader, bool preserveInput) {
         if (version >= SAVESTATE_VERSION_ADC) {
             wm->DoSaveLoadAdc(helper);
             if (wm->adcPhase >= 1000000000ull || wm->alcGain > 63 || wm->alcPeak > 32767) {
+                loader.NotifyError();
+                return;
+            }
+        }
+    }
+
+    if (wm->tosaOutput) {
+        wm->tosaDac = {};
+        wm->tosaResampler = {};
+        if (version >= SAVESTATE_VERSION_TOSA) {
+            wm->tosaDac.Serialize(helper);
+            if (wm->tosaDac.phase >= tosa::DacClock::second) {
                 loader.NotifyError();
                 return;
             }

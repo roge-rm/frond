@@ -1524,8 +1524,8 @@ class DesktopControl {
             return dispatchCompactFlash(ctx, *ctx.soc, command, path, job);
         }
         if (command == "zaurus-install") {
-            if (!deviceTypeIsZaurus5(ctx.soc->GetDeviceType()))
-                return {false, "unsupported", "This command requires a Zaurus SL-C3000."};
+            if (!deviceTypeIsZaurusNand5(ctx.soc->GetDeviceType()))
+                return {false, "unsupported", "This command requires a supported Zaurus with NAND."};
             auto& spitz = static_cast<SocPXA&>(*ctx.soc);
             if (ctx.sessionFolder.empty()) return {false, "folder", "Save the machine before queuing an IPK."};
             auto& store = sdCardStore(path.rfind("cf ", 0) == 0 ? 1 : 0);

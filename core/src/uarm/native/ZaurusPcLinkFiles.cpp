@@ -102,6 +102,7 @@ std::string_view AvailableCard(RemovableVolumes cards, std::string_view name) {
     };
     if (cards.sd && matches("SD_Card")) return "SD_Card";
     if (cards.cf && matches("CF_Card")) return "CF_Card";
+    if (cards.jacketCf && matches("CF_Card2")) return "CF_Card2";
     return {};
 }
 
