@@ -2060,7 +2060,7 @@ void SocPXA::ApplySdWriteProtect(bool inserted) {
         h4350Board->SetSdWriteProtected(locked);
         return;
     }
-    if (type == deviceTypeZire31) return;
+    if (type == deviceTypeZire31 || (treoBoard && treoPins(type).sdLock == TreoPins::none)) return;
     if (auto* board = deviceTungstenT3(dev)) {
         board->SetSdCard(inserted ? vSD : nullptr, locked);
         return;
@@ -2942,6 +2942,9 @@ uint64_t SocPXA::MinimumHz() {
     // A T|X, T5 or LifeDrive hard reset looks at Power a fixed way into the boot. On a slow host the boot would
     // otherwise get fewer cycles a guest second and only look after the jammed key is let go. The LifeDrive looks
     // within a second at full rate, and a quarter of it keeps the wait for the key's release short.
+    // The megapixel camera's DMA handler cleans and invalidates each preview buffer.
+    // If the CPU falls behind the sensor the handler never gives the buttons a turn.
+    if (deviceCameraNeedsFullRate(dev)) return CoreHz();
     if (x51vBoard && x51vBoard->NeedsFullRate()) return CoreHz();
     if (jammedKey != keyIdPower || !deviceTypeIsPalmTxBoard5(GetDeviceType())) return 0;
     return GetDeviceType() == deviceTypePalmLifeDrive ? CoreHz() / 4 : CoreHz();

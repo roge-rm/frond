@@ -71,6 +71,7 @@ public:
 
     bool Attach(ArmMem* mem, PxaGpio* gpioPins, GetEmuTime guestTime, GetEmuTime batteryTime, Reschedule schedule) {
         gpio = gpioPins;
+        if (!pins.asic) RefreshCableInput();
         clock = guestTime;
         wireClock = batteryTime;
         reschedule = schedule;
@@ -120,7 +121,7 @@ public:
 
     void SetUsbAttached(bool connected) {
         asic.SetUsbAttached(connected);
-        RefreshCpldIrq();
+        RefreshCableInput();
     }
     bool UsbAttached() const { return asic.UsbAttached(); }
 
@@ -231,7 +232,7 @@ public:
         asic.Reset();
         pxaGpioSetState(gpio, pins.bluetoothWake, false);
         RefreshBluetoothIrq();
-        RefreshCpldIrq();
+        RefreshCableInput();
         failedAddress = 0;
         if (pins.hotSyncStrap) pxaGpioSetState(gpio, 93, false);
     }
@@ -305,7 +306,7 @@ public:
         }
         loadedRadioState = savedRadio;
         RefreshBluetoothIrq();
-        RefreshCpldIrq();
+        RefreshCableInput();
         if (flash) flash->InvalidateReads();
         if (pins.hotSyncStrap) pxaGpioSetState(gpio, 93, false);
         failedAddress = 0;
@@ -411,7 +412,11 @@ private:
         pxaUartSetModemInputs(cdmaDataUart, pins);
     }
 
-    void RefreshCpldIrq() { pxaGpioSetState(gpio, pins.cpldIrq, asic.CpldInterrupt()); }
+    void RefreshCableInput() {
+        if (pins.asic) pxaGpioSetState(gpio, pins.cpldIrq, asic.CpldInterrupt());
+        // The 680 and Centro wire the active-low cable input straight to GPIO1.
+        else pxaGpioSetState(gpio, 1, !UsbAttached());
+    }
 
     void RefreshBluetoothIrq() {
         pxaGpioSetState(gpio, pins.bluetoothIrq, BluetoothPowered() && asic.UartInterrupt());
@@ -446,7 +451,7 @@ private:
         }
         const bool bluetoothPower = write && board.BluetoothPowered();
         if (board.asic.Access(offset, size, write, data, board.clock.getTimeF(board.clock.userdata))) {
-            if (write && (offset & ~1u) == 0x30) board.RefreshCpldIrq();
+            if (write && (offset & ~1u) == 0x30) board.RefreshCableInput();
             if (offset < 0x10 || (write && bluetoothPower != board.BluetoothPowered())) {
                 board.RefreshBluetoothIrq();
                 if (write && board.BluetoothPending())

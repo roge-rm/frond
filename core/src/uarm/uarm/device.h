@@ -107,6 +107,7 @@ struct CameraSource;
 // microphone input does the same to the camera.
 void deviceSetCameraSource(Device *, const CameraSource *);
 bool deviceHasCamera(Device *);
+bool deviceCameraNeedsFullRate(const Device *);
 // GPIO7 is high on the charger or with the USB data cable attached.
 void deviceSetZire31UsbCable(Device*, bool attached);
 bool deviceZire31UsbCableAttached(const Device*);

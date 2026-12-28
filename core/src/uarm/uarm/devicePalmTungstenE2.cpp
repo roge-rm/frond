@@ -579,7 +579,7 @@ struct Device *deviceSetup(enum DeviceType5 type, struct SocPeriphs *sp,
             dev->bcm2035 = bcm2035Init(getTime, nullptr, true);
             bcm2035SetPowerCheck(dev->bcm2035, [](const void* context) {
                 return pxaUartRunning(static_cast<const PxaUart*>(context));
-            }, sp->btUart);
+            }, sp->btUart, type == deviceTypePalmCentro ? BcmDownload::binary : BcmDownload::shortCommand);
             bcm2035RegisterWithUart(dev->bcm2035, sp->btUart);
             pxaUartSetModeObserver(sp->btUart, [](void* context) {
                 bcm2035PowerChanged(static_cast<Bcm2035*>(context));
@@ -1577,6 +1577,11 @@ void deviceDisarmInput(Device *d) {
 void deviceSetCameraSource(Device *d, const CameraSource *s) {
     if (d->qci) pxaQciSetSource(d->qci, s);
     else if (d->tg50) tg50BoardSetCameraSource(d->tg50, s);
+}
+bool deviceCameraNeedsFullRate(const Device *d) {
+    // During JPEG encoding QCI stops collecting frames but still clocks the sensor.
+    return d && d->qci && (deviceTypeIsTreo700p5(d->type) || d->type == deviceTypePalmCentro) &&
+           (pxaQciTaskRequired(d->qci) || pxaQciSensorClocked(d->qci));
 }
 bool deviceHasCamera(Device *d) { return d && (d->qci || (d->tg50 && tg50BoardHasCamera(d->tg50))); }
 void deviceCameraSleepReset(Device *d) {

@@ -32,7 +32,8 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 | Palm T\|X | 5.4 | 320×480 colour | SD | yes | yes | yes | virtual Wi-Fi | USB, serial |
 | Palm Treo 600 | 5.2.1 | 160×160 colour | SD | yes | yes | | | USB |
 | Palm Treo 650 | 5.4 | 320×320 colour | SD | yes | yes | yes | GSM GPRS or Sprint 1x | USB, serial |
-| Palm Treo 680, 700p and 755p, Centro | 5.4 | 320×320 colour | SD | yes | yes | | | serial |
+| Palm Treo 680 | 5.4 | 320×320 colour | SD | yes | yes | | | USB, serial |
+| Palm Treo 700p and 755p, Centro | 5.4 | 320×320 colour | SD | yes | yes | yes | | USB, serial |
 | Palm Tungsten T | 5.0 | 320×320 colour | SD | yes | yes | yes | | USB, serial |
 | Palm Tungsten T2 | 5.2.1 | 320×320 colour | SD | yes | yes | yes | | USB, serial |
 | Palm Tungsten E | 5.2.1 | 320×320 colour | SD | yes | yes | | | USB |
@@ -429,6 +430,10 @@ F5, or **Record** in the Android top bar, opens Voice Memo. Turn on **Microphone
 To receive over Bluetooth, set **Connectable** to Yes in Palm OS Preferences and tap **Done**.
 
 Install PRC and PDB files from **Applications**, as on the other Palms. **Storage → Internal** has Files, Back up and Restore. Restore from the launcher, as an open app keeps its own data from being replaced.
+
+### Palm Treo 680, 700p and 755p and Centro
+
+On these four phones, press Home if Phone opens after a reset. Wait for the launcher before installing or restoring apps. Palm OS may skip databases it has open during a restore. Calls and mobile data are unavailable.
 
 ### Palm Treo 650
 

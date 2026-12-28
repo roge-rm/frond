@@ -122,7 +122,7 @@ static uint32_t pxaQciPrvMclk(const PxaQci *q) {
 }
 
 // The sensor drives pixels only while it runs and has its input clock.
-static bool pxaQciPrvSensorClocked(const PxaQci *q) {
+bool pxaQciSensorClocked(const PxaQci *q) {
     if (!pxaQciPrvMclk(q)) return false;
     return q->mt9v111 ? mt9v111Running(q->mt9v111) : ov9640Running(q->ov9640);
 }
@@ -263,7 +263,7 @@ static void pxaQciPrvDeliver(PxaQci *q, uint64_t now) {
 
 void pxaQciPeriodic(PxaQci *q) {
     if (!q->running) return;
-    if (!pxaQciPrvSensorClocked(q)) return;  // no pixel clock: the frame stalls
+    if (!pxaQciSensorClocked(q)) return;  // no pixel clock: the frame stalls
     const uint64_t now = pxaQciPrvNow(q);
     if (!q->inFrame && now >= q->nextSof) {
         q->nextSof = now;  // a stalled sensor does not queue the frames it missed
@@ -433,7 +433,7 @@ void pxaQciFenceSource(PxaQci *q, bool fence) {
         q->source.fence(q->source.context, q->fences != 0);
 }
 
-bool pxaQciCapturing(const PxaQci *q) { return q->running && pxaQciPrvSensorClocked(q); }
+bool pxaQciCapturing(const PxaQci *q) { return q->running && pxaQciSensorClocked(q); }
 uint64_t pxaQciFrameNumber(const PxaQci *q) { return q->frameNumber; }
 
 template <typename H> static void pxaQciPrvState(PxaQci &q, H &h) {
