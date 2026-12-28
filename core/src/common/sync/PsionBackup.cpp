@@ -11,6 +11,10 @@ namespace frondPlp {
 
 namespace fs = std::filesystem;
 
+namespace {
+constexpr int32_t errBadName = -28;
+}
+
 // ---- HostRemote ----
 
 void HostRemote::OpenFiles() {
@@ -396,6 +400,7 @@ struct Backup : std::enable_shared_from_this<Backup> {
     std::deque<std::string> folders{""};  // below the root, each ending in a backslash ("" is the root)
     std::deque<std::pair<std::string, DirEntry>> pending;
     std::vector<std::string> skipped, vanished, refused;
+    std::vector<SkippedFile> leftOut;
     uint64_t count{0}, bytes{0};
     bool finished{false};
     std::function<void(JobResult)> done;
@@ -453,21 +458,24 @@ struct Backup : std::enable_shared_from_this<Backup> {
             message += " Skipped, names the host can't use safely:";
             for (const auto& s : refused) message += "\n" + s;
         }
-        Finish({errNone, message});
+        Finish({errNone, message, std::move(leftOut)});
     }
     void Store(const std::string& below, const DirEntry& entry, int32_t s, const Bytes& data) {
         if (s == errInUse || s == -21) {
             skipped.push_back(Latin1ToUtf8(below));
+            leftOut.push_back({skipped.back(), s});
             return Step();
         }
         if (s == errNotFound || s == errPathNotFound) {
             vanished.push_back(Latin1ToUtf8(below));
+            leftOut.push_back({vanished.back(), s});
             return Step();
         }
         if (s != errNone) return Finish({s, Latin1ToUtf8(below) + ": " + ErrorText(s)});
         fs::path out;
         if (!HostPath(files, below, out)) {
             refused.push_back(Latin1ToUtf8(below));
+            leftOut.push_back({refused.back(), errBadName});
             return Step();
         }
         std::ofstream f(out, std::ios::binary);
@@ -490,6 +498,7 @@ struct Backup : std::enable_shared_from_this<Backup> {
             fs::path host;
             if (!HostPath(files, path, host)) {
                 refused.push_back(Latin1ToUtf8(path));
+                leftOut.push_back({refused.back(), errBadName});
                 continue;
             }
             if (e.attributes & Rfsv32::directory) {
@@ -836,7 +845,10 @@ void RestoreDriveOpen(Remote& remote, const std::string& folder, std::function<v
             message += " Skipped, names that aren't safe to use:";
             for (const auto& s : *refused) message += "\n" + s;
         }
-        done({errNone, message});
+        std::vector<SkippedFile> leftOut;
+        for (const auto& s : *skipped) leftOut.push_back({s, errInUse});
+        for (const auto& s : *refused) leftOut.push_back({s, errBadName});
+        done({errNone, message, std::move(leftOut)});
     };
     steps->Next();
 }
