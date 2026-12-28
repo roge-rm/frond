@@ -145,6 +145,8 @@ class UsbBusHost {
     bool SelectStorage();
     bool SelectClieStorage();
     bool SelectZaurusNetwork();
+    bool SelectCollieNetwork(uint8_t& dataInterface, uint8_t& alternate);
+    void FinishZaurusNetwork();
     void ZaurusNetworkIn(const uint8_t* data, unsigned size);
     void StorageReply(const uint8_t* data, unsigned size);
     void StorageDataStage();

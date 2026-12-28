@@ -55,8 +55,9 @@ void Sa11x0::reset(Reset cause, uint32_t seconds) {
         resetStatus = 0;
     }
     if (cause == Reset::sleep) pmStatus |= 0x18;
-    if (cause != Reset::sleep) gpioOut = gpioDir = gpioAlt = gpioRise = gpioFall = 0;
-    gpioEdge = interruptMask = interruptLevel = interruptControl = 0;
+    // The resume code reads the GPIO edge that caused the sleep reset.
+    if (cause != Reset::sleep) gpioOut = gpioDir = gpioAlt = gpioRise = gpioFall = gpioEdge = 0;
+    interruptMask = interruptLevel = interruptControl = 0;
     osStatus = osEnable = watchdog = 0;
     std::fill(std::begin(osMatch), std::end(osMatch), 0);
     resetStatus |= uint32_t(cause);
@@ -213,9 +214,14 @@ bool Sa11x0::advance(uint64_t ns) {
             const unsigned reg = (mcpCommand >> 17) & 15;
             mcp[4] = (reg << 17) | mcpCodec(reg, write, mcpCommand & 0xffff);
             mcp[6] |= write ? 0x1000 : 0x2000;
-            if (mcpAudioTransfer && write && reg == 8) {
+            if (mcpAudioTransfer && write && (reg == 8 || (reg == 7 && mcpAudioDirections))) {
                 // The MCP and codec start their sampling counters together at this write.
-                mcpAudio.directions(mcpCommand & 0x8000, mcpCommand & 0x4000);
+                if (mcpAudioDirections) {
+                    const auto directions = mcpAudioDirections();
+                    mcpAudio.directions(directions.play, directions.record);
+                } else {
+                    mcpAudio.directions(mcpCommand & 0x8000, mcpCommand & 0x4000);
+                }
                 audioChanged = true;
             }
         } else {
@@ -256,7 +262,16 @@ bool Sa11x0::accessTimers(uint32_t address, bool write, uint32_t& value) {
     switch (address) {
         case 0x90000000: case 0x90000004: case 0x90000008: case 0x9000000c:
             return reg(write, value, osMatch[(address >> 2) & 3]);
-        case 0x90000010: return reg(write, value, osCount);
+        case 0x90000010:
+            if (!write) value = osCount;
+            else {
+                osCount = value;
+                // Writing the counter can put it directly at a match.
+                for (unsigned n = 0; n < 4; ++n)
+                    if (osCount == osMatch[n]) osStatus |= osEnable & (1u << n);
+                if (watchdog && osCount == osMatch[3]) resetPending = Reset::watchdog;
+            }
+            return true;
         case 0x90000014: return statusReg(write, value, osStatus);
         case 0x90000018:
             if (write) watchdog |= value & 1;
@@ -302,16 +317,17 @@ bool Sa11x0::accessSystem(uint32_t address, bool write, uint32_t& value) {
         case 0x90030008: return reg(write, value, testControl);
         case 0x90040000: {
             const uint32_t outputs = sleep || (pmStatus & 0x10) ? gpioSleep : gpioOut;
-            return readOnly(write, value, (gpioIn & ~gpioDir) | (outputs & gpioDir));
+            if (!write) value = (gpioIn & ~gpioDir) | (outputs & gpioDir);
+            return true; // The pin level register ignores writes.
         }
         case 0x90040004: return reg(write, value, gpioDir, gpioMask);
         case 0x90040008:
-            if (!write) return false;
-            gpioOut |= value & gpioMask;
+            if (write) gpioOut |= value & gpioMask;
+            else value = 0;
             return true;
         case 0x9004000c:
-            if (!write) return false;
-            gpioOut &= ~value;
+            if (write) gpioOut &= ~value;
+            else value = 0;
             return true;
         case 0x90040010: return reg(write, value, gpioRise, gpioMask);
         case 0x90040014: return reg(write, value, gpioFall, gpioMask);
@@ -333,7 +349,7 @@ bool Sa11x0::accessSystem(uint32_t address, bool write, uint32_t& value) {
         case 0x90060028: return reg(write, value, hsspControl);
         case 0x90060030:
             reg(write, value, mcpControl);
-            if (write && mcpAudioTransfer) mcpAudio.updateClock(mcp[0], mcpControl);
+            if (write && mcpAudioTransfer) mcpAudio.updateClock(mcp[0], mcpControl, mcpExternalClock);
             return true;
         default: return false;
     }

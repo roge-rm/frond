@@ -1318,8 +1318,11 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
         RunningSheets.Group.AUDIO -> {
             for (row in RunningSheets.audioRows(device)) when (row) {
                 AudioRow.SOUND -> MachineSwitchRow("Sound", device.sound && state.sound, true, enabled = device.sound) { actions.toggleSound() }
-                AudioRow.HEADPHONES -> if (device.zaurus) ZaurusAudioJack(model)
-                    else MachineHeadphonesRow(model.settings, true) { model.changeSettings(it) }
+                AudioRow.HEADPHONES -> if (device.zaurus) ZaurusAudioJack(model) else {
+                    MachineHeadphonesRow(model.settings, true) { model.changeSettings(it) }
+                    if (device.collie) MachineSwitchRow("Wired remote in", false, true, enabled = false,
+                        reason = Device.HARDWARE_REASON) {}
+                }
                 AudioRow.MICROPHONE -> MicrophoneRow(model)
                 AudioRow.AUDIO_PREVIEW -> MachineAudioPreviewRow(device, model.settings, true, APPLIES_AT_NEXT_START) { model.changeSettings(it) }
                 AudioRow.RUMBLE -> MachineRumbleRow(device, model.settings, true) { model.changeSettings(it) }
@@ -1516,6 +1519,7 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
                     device.localTalkReason?.let { UnavailableRow("LocalTalk over UDP", it) }
             }
             ConnRow.USB -> if (device.h4350) H4350UsbRow(device)
+                else if (device.collie) UnavailableRow("USB cable")
                 else if (device.clieHhe && !device.usb) UnavailableRow("USB HotSync")
                 else if (device.usbNetwork) {
                     val state = when {
@@ -1530,12 +1534,12 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
                     if (device.usb) (if (model.usbSync) "Sync Manager" else relayText(model.usb)) else device.reasonFor(Device.USB)) { choosing = LinkKind.USB }
             ConnRow.ZAURUS_USB -> {
                 val cable = model.zaurusUsbCable
-                val drive = model.zaurusUsbDriveAttached
+                val drive = if (device.collie) false else model.zaurusUsbDriveAttached
                 val ready = model.busy == null && !model.waitingForGdb
                 when {
                     drive == true -> ConnItem("USB cable", false, "USB flash drive inserted") { }
                     drive == null || cable == null -> SheetAction("Refresh USB cable", icon = Icons.Default.Refresh, enabled = ready) {
-                        model.readUsbHost()
+                        if (device.zaurus) model.readUsbHost()
                         model.loadUsbCable()
                     }
                     else -> ConnItem("USB cable", ready, cable.label) { choosing = LinkKind.USB }

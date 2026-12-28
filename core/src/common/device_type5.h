@@ -169,6 +169,7 @@ enum DeviceType5 {
     deviceTypeZaurusC750 = 180,
     deviceTypeZaurusC760 = 181,
     deviceTypeZaurusC860 = 182,
+    deviceTypeZaurusCollie = 183,
     deviceTypeInvalid = -1
 };
 
@@ -379,7 +380,8 @@ constexpr bool deviceTypeIsJornada5(int type) {
 
 // The NX70V, NX60 and NZ90 have a CF slot too, but nothing in their ROMs drives a card.
 constexpr bool deviceTypeHasCompactFlash5(int deviceType) {
-    return deviceTypeIsZaurus5(deviceType) || deviceTypeIsPsion5mxFamily5(deviceType) ||
+    return deviceTypeIsZaurus5(deviceType) || deviceType == deviceTypeZaurusCollie ||
+           deviceTypeIsPsion5mxFamily5(deviceType) ||
            deviceType == deviceTypeHp360lx || deviceType == deviceTypePsionSeries5 ||
            deviceType == deviceTypeOregonOsaris || deviceType == deviceTypeGeofoxOne ||
            deviceType == deviceTypeIpaq210 || deviceType == deviceTypeClieVZ90 ||

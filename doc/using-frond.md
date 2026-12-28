@@ -129,6 +129,7 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 | Apple eMate 300 | 2.2 | 480×320 grey | SRAM and 5 V flash PC Card | yes | Sharp ASK and IrDA | | PC Card modem | Newton Dock |
 | Apple MessagePad 2000 and 2100 | 2.1 | 320×480 grey | internal flash | | | | PC Card Ethernet on MessagePad 2000 | Newton Dock on MessagePad 2000 |
 | **Linux, ARM** | | | | | | | | |
+| Sharp Zaurus SL-5500 | Sharp Qtopia (Linux) | 240×320 colour | CF and SD | buzzer and headphones | | | | USB PC Link on 3.10 |
 | Sharp Zaurus SL-C700 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | yes | CF network card, IR phone | USB |
 | Sharp Zaurus SL-C750 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | yes | CF network card, IR phone | USB |
 | Sharp Zaurus SL-C760 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | yes | CF network card, IR phone | USB |
@@ -346,6 +347,7 @@ Which file each device takes. The sections below cover the ones that need more.
 | Nokia N800 | | `onenand.bin` from the [Diablo firmware import](#nokia-n800-and-n810) |
 | Nokia N810 | | `onenand.bin` from the [Diablo firmware import](#nokia-n800-and-n810) |
 | Nokia N900 | | Prepared [Maemo 5 machine](#nokia-n900) |
+| Sharp Zaurus SL-5500 | 16 MiB stock NOR image, `OSPACK` | optional raw SD and CF images |
 | Sharp Zaurus SL-C700 | | `SYSTC700.DBK` or raw NAND with spare bytes |
 | Sharp Zaurus SL-C750 | | `SYSTC750.DBK` or raw NAND with spare bytes |
 | Sharp Zaurus SL-C760 | | `SYSTC760.DBK` or raw NAND with spare bytes |
@@ -618,6 +620,16 @@ The N900 starts in Exact. Use **Show keyboard** to move the slide. A hardware ke
 Run `python3 tools/nokia-770-import.py FIRMWARE MACHINE-FOLDER` on the stock Nokia 770 Maemo 2.2 combined update. In **Add machine → Nokia 770**, choose the `nand.bin` in the folder the importer creates.
 
 Frond saves the internal storage and card files with the machine. A live save reopens where you left off. If a host link or audio decoder was active during the save, Maemo starts from the saved storage. **Hard reset** restarts the tablet from power off and keeps files and settings. The buttons to the left of the screen are the directional pad, Back, Menu and Home. On a hardware keyboard, Escape is Back, F4 and F5 are Menu and Home, F6 is Full screen, F7 and F8 are Zoom in and Zoom out, and F10 is Power. The card slot takes RS-MMC images. To reset Maemo’s settings, use **Restore original settings** in the guest Control panel. **USB cable** connects the virtual host to Maemo’s mass-storage gadget. Use Frond’s MMC tools to copy files.
+
+### Sharp Zaurus SL-5500
+
+Choose **Add machine → Sharp Zaurus SL-5500** and select the complete 16 MiB `OSPACK` NOR image. On the first start, wait for Sharp’s reset to finish, then press **On/Off**. Tap the Welcome screen and follow Qtopia’s calibration, time, owner and security screens.
+
+Use **Show keyboard** in Display settings to slide the cover down and reveal the QWERTY keys. Hold **Menu** to switch the front light.
+
+For PC Link on stock 3.10, open **Settings → PC Link** in Qtopia, choose **USB – TCP/IP (advanced)** and tap **OK**. Allow about 50 guest seconds for the stock service to start, then choose **PC Link…** in Frond to copy files to or from **Main_Memory**.
+
+The SL-5500 stores its home files in a RAM disk. Saving the machine keeps those files. **Hard reset** clears them and starts setup again. SD and CompactFlash files stay on their cards.
 
 ### Sharp Zaurus SL-C3000
 
@@ -1435,21 +1447,21 @@ What each device has, beyond the [Devices](#devices) table. The additional CLIÉ
 | Web pages in Blazer | | | yes | yes |
 | Input | Graffiti | QWERTY | QWERTY, Graffiti on 180g | QWERTY |
 
-| | X51v | h4350 | rx1950 | rx5915 | iPAQ 210 | Microsoft Device Emulator | Zaurus | HP 360LX | Psion Revo family | Psion 5mx family | Series 5 | Osaris | Geofox One | Nokia 770 | Nokia N800 | Nokia N810 | Nokia N900 |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---| --- | --- | --- | --- |
-| Sound | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | buzzer | yes | yes | yes | yes | yes |
-| Low-latency audio | | shorter queue | shorter queue | shorter queue | shorter queue | | shorter queue | | | | | | |  |  |  |  |
-| Microphone | yes | yes | yes | yes | yes | yes | SL-C700 to SL-C860 | | | yes | yes | | yes | yes | yes | yes | yes |
-| Network | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi, CF Ethernet | CS8900, NE2000, GSM on supported images | CF network card, IR dial-up | Serial and PC Card dial-up, PC Card Ethernet | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR, serial and PC Card dial-up | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi |
-| Serial port | ActiveSync, RAPI 1 | ActiveSync, RAPI 1 | ActiveSync | | | COM1–3, ActiveSync on COM1 | SL-C700 to SL-C860 | yes | yes, the dock | yes | yes | yes | yes |  |  |  |  |
-| USB HotSync | ActiveSync | not offered | ActiveSync | ActiveSync | ActiveSync, USB serial route | | PC Link | | | | | | |  |  |  |  |
-| ActiveSync over DMA | | | | | | yes | | | | | | | |  |  |  |  |
-| Infrared beaming | yes | yes | yes | | | UART2 with guest driver | yes | yes | yes | yes | yes | yes | yes |  |  |  |  |
-| Mobile phone (infrared) | | | | | | | yes | | yes | yes | yes | yes | yes |  |  |  |  |
-| Dial-up modem | | | | | | | | yes | yes | yes | yes | yes | yes |  |  |  |  |
-| Card | SD and CompactFlash | SD | SD | SD | SD, SDHC and CompactFlash | Folder share | CompactFlash and SD | CompactFlash, PC Card | none | CompactFlash | CompactFlash | CompactFlash | PC Card | RS-MMC | SD and SD | miniSD and iNAND | microSD and eMMC |
-| Bluetooth | yes | yes | | yes | OPP | | | | | | | | | yes | yes | yes | yes |
-| USB dock | | | | | flash drive, keyboard, mouse, printer | | | | | | | | |  |  |  |  |
+| | X51v | h4350 | rx1950 | rx5915 | iPAQ 210 | Microsoft Device Emulator | Zaurus SL-C series | SL-5500 | HP 360LX | Psion Revo family | Psion 5mx family | Series 5 | Osaris | Geofox One | Nokia 770 | Nokia N800 | Nokia N810 | Nokia N900 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---| --- | --- | --- | --- |
+| Sound | yes | yes | yes | yes | yes | yes | yes | buzzer and headphones | yes | yes | yes | yes | buzzer | yes | yes | yes | yes | yes |
+| Low-latency audio | | shorter queue | shorter queue | shorter queue | shorter queue | | shorter queue |  | | | | | | |  |  |  |  |
+| Microphone | yes | yes | yes | yes | yes | yes | SL-C700 to SL-C860 | external | | | yes | yes | | yes | yes | yes | yes | yes |
+| Network | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi, CF Ethernet | CS8900, NE2000, GSM on supported images | CF network card, IR dial-up |  | Serial and PC Card dial-up, PC Card Ethernet | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR, serial and PC Card dial-up | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi |
+| Serial port | ActiveSync, RAPI 1 | ActiveSync, RAPI 1 | ActiveSync | | | COM1–3, ActiveSync on COM1 | SL-C700 to SL-C860 |  | yes | yes, the dock | yes | yes | yes | yes |  |  |  |  |
+| USB HotSync | ActiveSync | not offered | ActiveSync | ActiveSync | ActiveSync, USB serial route | | PC Link | PC Link on 3.10 | | | | | | |  |  |  |  |
+| ActiveSync over DMA | | | | | | yes | |  | | | | | | |  |  |  |  |
+| Infrared beaming | yes | yes | yes | | | UART2 with guest driver | yes |  | yes | yes | yes | yes | yes | yes |  |  |  |  |
+| Mobile phone (infrared) | | | | | | | yes |  | | yes | yes | yes | yes | yes |  |  |  |  |
+| Dial-up modem | | | | | | | |  | yes | yes | yes | yes | yes | yes |  |  |  |  |
+| Card | SD and CompactFlash | SD | SD | SD | SD, SDHC and CompactFlash | Folder share | CompactFlash and SD | CompactFlash and SD | CompactFlash, PC Card | none | CompactFlash | CompactFlash | CompactFlash | PC Card | RS-MMC | SD and SD | miniSD and iNAND | microSD and eMMC |
+| Bluetooth | yes | yes | | yes | OPP | | |  | | | | | | | yes | yes | yes | yes |
+| USB dock | | | | | flash drive, keyboard, mouse, printer | | |  | | | | | | |  |  |  |  |
 
 The Psion Revo family is the Revo, Revo Plus and 618c. The Psion 5mx family is the Series 5mx, Ericsson MC218 and Series 5mx Pro.
 

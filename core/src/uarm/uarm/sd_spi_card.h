@@ -1,4 +1,17 @@
-struct OmapSdSpi {
+#ifndef FROND_SD_SPI_CARD_H
+#define FROND_SD_SPI_CARD_H
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <cstring>
+
+#include "CPCrc.h"
+#include "sdcard.h"
+#include "vSD.h"
+
+// Standard-capacity SD card on the SPI bus, backed by the first SD slot.
+struct SdSpiCard {
     enum Transfer : uint8_t { command, readMultiple, writeSingle, writeMultiple };
     static constexpr uint8_t idleBit = 1, illegal = 4, crcError = 8, addressError = 32, parameterError = 64;
     static constexpr uint8_t dataToken = 0xfe, multiWriteToken = 0xfc, stopToken = 0xfd;
@@ -6,6 +19,7 @@ struct OmapSdSpi {
     uint32_t sectors = 0;
     std::array<char, SD_CARD_ID_MAX_LEN + 1> id{};
     bool writeProtected = false;
+    bool legacyMultiWriteToken = false;
 
     bool idle = true, app = false, checkCrc = false, receiving = false;
     uint8_t transfer = command, writeStatus = 0;
@@ -210,7 +224,9 @@ struct OmapSdSpi {
             writeData[written++] = byte;
             if (written == writeData.size()) finishWrite();
         } else if (transfer == writeSingle || transfer == writeMultiple) {
-            if (byte == (transfer == writeSingle ? dataToken : multiWriteToken)) receiving = true;
+            const bool start = transfer == writeSingle ? byte == dataToken :
+                               byte == multiWriteToken || (legacyMultiWriteToken && byte == dataToken);
+            if (start) receiving = true;
             else if (transfer == writeMultiple && byte == stopToken) {
                 transfer = command;
                 put(0);
@@ -244,3 +260,5 @@ struct OmapSdSpi {
                (!replySize ? !replyPos : replyPos < replySize);
     }
 };
+
+#endif

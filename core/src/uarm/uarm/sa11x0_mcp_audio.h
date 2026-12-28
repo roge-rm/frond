@@ -16,7 +16,13 @@ class Sa11x0McpAudio {
     uint32_t rateDenominator() const { return divisor; }
     bool recording() const { return record && divisor; }
 
-    void updateClock(uint32_t control, uint32_t clockControl) {
+    static constexpr uint32_t serialClock(uint32_t control, uint32_t clockControl, uint32_t externalClock) {
+        if (externalClock && (control & (1u << 17)))
+            return externalClock / (((control >> 24) & 3) + 1);
+        return (clockControl & slowClockBit) ? slowClock : fastClock;
+    }
+
+    void updateClock(uint32_t control, uint32_t clockControl, uint32_t externalClock = 0) {
         if (!(control & enabledBit)) {
             transmit = {};
             receive = {};
@@ -26,7 +32,7 @@ class Sa11x0McpAudio {
             // MCE clears the MCP FIFOs. The external codec keeps its power settings.
             return;
         }
-        const uint32_t nextClock = (clockControl & slowClockBit) ? slowClock : fastClock;
+        const uint32_t nextClock = serialClock(control, clockControl, externalClock);
         const uint32_t samples = control & 127;
         const uint32_t nextDivisor = samples >= 6 ? samples * 32 : 0;
         if (clock == nextClock && divisor == nextDivisor) return;
@@ -83,12 +89,13 @@ class Sa11x0McpAudio {
         return true;
     }
 
-    template <class A> void state(A& a) {
+    template <class A> void state(A& a, uint32_t externalClock = 0) {
         transmit.state(a);
         receive.state(a);
         a.Do32(errors).Do16(lastSample).Do32(clock).Do32(divisor).Do64(phase).DoBool(play).DoBool(record);
         a.Require((errors & ~(underrun | overrun)) == 0 && (lastSample & 15) == 0 &&
-                  (clock == 0 || clock == slowClock || clock == fastClock) &&
+                  (clock == 0 || clock == slowClock || clock == fastClock ||
+                   (externalClock && externalClock % clock == 0 && externalClock / clock <= 4)) &&
                   (!divisor || (clock && divisor % 32 == 0 && divisor >= 6 * 32 && divisor <= 127 * 32)) &&
                   (divisor && (play || record) ? phase < unitsPerSample() : phase == 0), "SA-1100 MCP audio");
     }

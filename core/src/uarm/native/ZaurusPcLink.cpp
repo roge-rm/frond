@@ -13,6 +13,8 @@
 
 #include "BackgroundJob.h"
 #include "PosixCompat.h"
+#include "JornadaSoc.h"
+#include "jornada_usb_backend.h"
 #include "UsbHostBridge.h"
 #include "ZaurusPcLinkFiles.h"
 #include "soc_PXA.h"
@@ -240,12 +242,16 @@ void ZaurusPcLink::Close() {
     impl->directory.clear();
 }
 
-ZaurusPcLink::Reply ZaurusPcLink::Command(UsbHostBridge& bridge, SocPXA& soc, const std::string& command,
+ZaurusPcLink::Reply ZaurusPcLink::Command(UsbHostBridge& bridge, SoC& soc, const std::string& command,
                                          const std::string& argument) {
     if (impl->bridge && bridge.RouteGeneration() != impl->generation) Close();
-    const bool mainMemory = deviceTypeIsCorgi5(soc.GetDeviceType());
+    auto* pxa = dynamic_cast<SocPXA*>(&soc);
+    auto* collie = soc.GetDeviceType() == deviceTypeZaurusCollie ? dynamic_cast<JornadaSoc*>(&soc) : nullptr;
+    const bool mainMemory = collie || deviceTypeIsCorgi5(soc.GetDeviceType());
     const bool volumes = mainMemory || soc.GetDeviceType() == deviceTypeAkita;
     if (command == "zaurus-pc-link-open") {
+        if (const char* error = collie ? collie->PcLinkFirmwareError() : nullptr)
+            return {false, "unsupported", error};
         const Reply opened{true, "opened", volumes ? "removable" : ""};
         if (impl->bridge) return opened;
         if (bridge.Host()) return {false, "busy", "The virtual USB cable is already in use."};
@@ -253,7 +259,10 @@ ZaurusPcLink::Reply ZaurusPcLink::Command(UsbHostBridge& bridge, SocPXA& soc, co
         try {
             PrepareEndpoint(*endpoint, impl->controlPath, impl->directory);
             std::string error;
-            if (!bridge.StartZaurusNetworkProbe(&soc, error, 0, endpoint)) {
+            const bool started = collie
+                ? bridge.StartZaurusNetworkProbe(jornadaUsbBackend(collie->Machine()), error, 0, endpoint)
+                : bridge.StartZaurusNetworkProbe(pxa, error, 0, endpoint);
+            if (!started) {
                 Close();
                 return {false, "failed", error};
             }
@@ -311,7 +320,7 @@ struct ZaurusPcLink::Impl {};
 ZaurusPcLink::ZaurusPcLink(std::string) {}
 ZaurusPcLink::~ZaurusPcLink() = default;
 
-ZaurusPcLink::Reply ZaurusPcLink::Command(UsbHostBridge&, SocPXA&, const std::string&, const std::string&) {
+ZaurusPcLink::Reply ZaurusPcLink::Command(UsbHostBridge&, SoC&, const std::string&, const std::string&) {
     return {false, "unsupported", "PC Link files are unavailable on Windows."};
 }
 void ZaurusPcLink::BeginClose() {}

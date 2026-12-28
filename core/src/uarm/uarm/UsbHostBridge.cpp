@@ -105,12 +105,18 @@ bool UsbHostBridge::StartZaurusNetworkProbe(SocPXA* soc, std::string& error, uin
         error = "Eject the virtual USB drive first.";
         return false;
     }
+    return StartZaurusNetworkProbe(PxaBackend(soc, UsbBusHost::Mode::zaurusNetwork), error, filesPort,
+                                   std::move(files));
+}
+
+bool UsbHostBridge::StartZaurusNetworkProbe(Backend backend, std::string& error, uint16_t filesPort,
+                                           std::shared_ptr<ZaurusFilesEndpoint> files) {
     struct Desktop {
         uint32_t generation{0};
         std::unique_ptr<frondNet::DesktopLink> link;
     };
     auto desktop = std::make_shared<Desktop>();
-    auto backend = PxaBackend(soc, UsbBusHost::Mode::zaurusNetwork);
+    backend.mode = UsbBusHost::Mode::zaurusNetwork;
     backend.ethernetPoll = [desktop, files](uint64_t now, const uint8_t*, uint32_t generation) {
         if (!desktop->link || desktop->generation != generation) {
             if (files) files->status = 0;

@@ -1,5 +1,6 @@
 #include "SdlEventHandler.h"
 #include "JornadaKeyboardMapping.h"
+#include "zaurus_collie_keys.h"
 #include "NokiaN8x0Soc.h"
 #include "DeviceEmulatorKeys.h"
 
@@ -121,6 +122,37 @@ namespace {
         return index < 0 ? keyInvalid : zaurusArtKey(zaurusArt().keys[index], device);
     }
 
+    KeyId collieHostKey(SDL_Scancode scan) {
+        if (scan >= SDL_SCANCODE_A && scan <= SDL_SCANCODE_Z)
+            return zaurus::collieLetterKey('a' + scan - SDL_SCANCODE_A);
+        switch (scan) {
+            case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: return zaurus::collieKeyReturn;
+            case SDL_SCANCODE_ESCAPE: return keyIdBack;
+            case SDL_SCANCODE_BACKSPACE: return zaurus::collieKeyBackspace;
+            case SDL_SCANCODE_TAB: return zaurus::collieKeyTab;
+            case SDL_SCANCODE_SPACE: return zaurus::collieKeySpace;
+            case SDL_SCANCODE_COMMA: return zaurus::collieKeyComma;
+            case SDL_SCANCODE_PERIOD: return zaurus::collieKeyPeriod;
+            case SDL_SCANCODE_APOSTROPHE: return zaurus::collieKeyApostrophe;
+            case SDL_SCANCODE_SLASH: return zaurus::collieKeySlash;
+            case SDL_SCANCODE_LSHIFT: return zaurus::collieKeyShift;
+            case SDL_SCANCODE_RSHIFT: return zaurus::collieKeyRightShift;
+            case SDL_SCANCODE_LALT: case SDL_SCANCODE_RALT: return zaurus::collieKeyFn;
+            case SDL_SCANCODE_F1: return keyIdHard1;
+            case SDL_SCANCODE_F2: return keyIdHard2;
+            case SDL_SCANCODE_F3: return keyIdHard4;
+            case SDL_SCANCODE_F4: case SDL_SCANCODE_APPLICATION: return keyIdHard3;
+            case SDL_SCANCODE_F6: case SDL_SCANCODE_HOME: return keyIdHome;
+            case SDL_SCANCODE_F10: return keyIdPower;
+            case SDL_SCANCODE_UP: return keyIdUp;
+            case SDL_SCANCODE_DOWN: return keyIdDown;
+            case SDL_SCANCODE_LEFT: return keyIdLeft;
+            case SDL_SCANCODE_RIGHT: return keyIdRight;
+            case SDL_SCANCODE_INSERT: return zaurus::collieKeyOk;
+            default: return keyInvalid;
+        }
+    }
+
     KeyId zaurusControllerKey(const SDL_Keysym& key) {
         if (key.scancode != SDL_SCANCODE_UNKNOWN) return keyInvalid;
         switch (key.sym) {
@@ -220,6 +252,8 @@ bool SdlEventHandler::ReplayKey(KeyId key, bool down) {
     if (key != keyIdPower) {
         if (deviceTypeIsSibo5(soc->GetDeviceType())) {
             if (siboKeyIndex(key, soc->GetDeviceType()) < 0) return false;
+        } else if (soc->GetDeviceType() == deviceTypeZaurusCollie) {
+            if (!zaurus::collieScan(key)) return false;
         } else if (deviceTypeIsJornada5(soc->GetDeviceType())) {
             const bool is820 = soc->GetDeviceType() == deviceTypeHpJornada820;
             if ((!is820 || (key != jornada820PointerLeft && key != jornada820PointerRight)) &&
@@ -422,6 +456,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
 
             case SDL_KEYDOWN: {
                 const bool hp360lx = soc->GetDeviceType() == deviceTypeHp360lx;
+                const bool collie = soc->GetDeviceType() == deviceTypeZaurusCollie;
                 const bool jornada820 = soc->GetDeviceType() == deviceTypeHpJornada820;
                 const bool jornada = jornada820 || jornada720Keyboard(soc->GetDeviceType());
                 const bool sibo = deviceTypeIsSibo5(soc->GetDeviceType());
@@ -447,7 +482,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                 if (shortcutSink && !(sibo && event.key.keysym.scancode == SDL_SCANCODE_F11)) {
                     if (const auto name = shortcutName(event.key.keysym.sym, event.key.keysym.mod, soc->KeyboardAttached(),
                                                        controlView.zaurus.has_value() || controlView.deviceEmulator.has_value() || revo || hp360lx || sibo ||
-                                                       h4350 || jornada || deviceTypeIsClieUx5(soc->GetDeviceType()))) {
+                                                       h4350 || jornada || collie || deviceTypeIsClieUx5(soc->GetDeviceType()))) {
                         if (!event.key.repeat) shortcutSink(*name);
                         break;
                     }
@@ -492,6 +527,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                                                         controlView.sibo == SiboVariant::workaboutLaser);
                     else if (hp360lx) builtIn = hp360lxHostKey(event.key.keysym);
                     else if (jornada) builtIn = jornadaHostKey(scan, jornada820);
+                    else if (collie) builtIn = collieHostKey(scan);
                     else if (controlView.deviceEmulator) builtIn = FallbackKey(event.key.keysym);
                     else if (h4350) {
                         builtIn = h4350HostKey(event.key.keysym);

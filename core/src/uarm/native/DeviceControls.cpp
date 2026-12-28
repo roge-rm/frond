@@ -13771,6 +13771,27 @@ void drawDeviceLamp(SDL_Renderer* renderer, int x, int y, uint8_t colour) {
     }
 }
 
+void paintCollieControls(Canvas& canvas, const DeviceControlProfile& profile, DeviceKeyMask pressed,
+                         const DeviceControlView& view) {
+    const int height = deviceControlsUnits(profile, view);
+    const int coverTop = view.keyboard ? profile.keyboardHeight : 0;
+    canvas.paint(0,0,profile.width,height,[](float,float) {return 1.f;},[&](float,float y,Rgb) {
+        return y < coverTop ? Rgb{51,58,70}
+                            : mix(Rgb{228,229,231},Rgb{164,171,180},(y-coverTop)/72.f);
+    });
+    for (size_t i=0;i<profile.count;++i) {
+        const auto& button = profile.buttons[i];
+        const bool typing = button.section == DeviceControlSection::keyboard;
+        if (typing && !view.keyboard) continue;
+        auto r = button.bounds;
+        r.y = deviceShownRow(profile,view,r.y);
+        const bool held = bool(pressed & deviceKeyBit(button.key));
+        paintSilverKey(canvas,r,button.corner,held,button.icon,0.65f,deKeyLook,!typing);
+        if (typing)
+            paintZaurusText(canvas,button.label,r.x+r.w/2.f,r.y+5+(held ? 1 : 0),0.78f,Rgb{34,43,60});
+    }
+}
+
 void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& profile,
                         int width, int height, float scale, DeviceKeyMask pressed,
                         const DeviceControlView& shown, DeviceStick stick) {
@@ -13917,6 +13938,7 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::ipaqH3800: paintIpaqH3800Controls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::jornada545: paintJornada540Controls(canvas,profile,width*u,pressed,jornada545Look);break;
         case DeviceControlStyle::jornada548: paintJornada540Controls(canvas,profile,width*u,pressed,jornada548Look);break;
+        case DeviceControlStyle::collie: paintCollieControls(canvas,profile,pressed,view);break;
         case DeviceControlStyle::jornada720:
             paintJornada720Controls(canvas,profile,width*u,pressed,view,jornada720Look);
             break;

@@ -1629,8 +1629,8 @@ open class FrondActivity : SDLActivity() {
         model.readNetwork()
         model.readMicrophone()
         model.readCard()
+        if (model.device.zaurusPcLink) model.loadUsbCable()
         if (model.device.zaurus) {
-            model.loadUsbCable()
             model.readUsbHost()
             model.readZaurusUpdateMode()
         }

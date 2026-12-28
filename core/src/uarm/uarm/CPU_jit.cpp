@@ -3,6 +3,7 @@
 // The Fast engine's glue (Dynarmic): its memory, fetch and code callbacks, the idle, delay and poll loop
 // skips, WinCE HLE and the JIT batch loop. Stubs without FROND_DYNARMIC.
 #include "CPU_internal.h"
+#include "sa1110_fast.h"
 #include "arm926_jit_fetch.h"
 #include "arm926_jit_lines.h"
 #include "arm926_jit_resume.h"
@@ -2963,9 +2964,8 @@ bool cpuArm920StepSkipAllowed(const ArmCpu *cpu) {
            !icacheArm920ContinuationPending(cpu->ic);
 }
 
-// A cached StrongARM block can run only from the current ROM line, with fetch permissions
-// already checked. The translator reads backing ROM, so the cached words must agree.
-static bool cpuPrvSa1100JitRomHit(ArmCpu* cpu) {
+// Use the current StrongARM I-cache line with its live permissions and matching backing bytes.
+static bool cpuPrvSa1100JitLineHit(ArmCpu* cpu, bool allowCachedRam) {
     const auto* ic = cpu->ic;
     const auto* mmu = ic->memorySystem.mmu;
     const uint32_t pc = cpu->regs[REG_NO_PC];
@@ -2983,12 +2983,12 @@ static bool cpuPrvSa1100JitRomHit(ArmCpu* cpu) {
     const uint32_t pa = (memo.paPage << 12) | offset;
     const auto& rom = cpu->mem->regions[REGION_ROM];
     const auto& line = ic->arm920Lines[segment][recent];
-    if (pa < rom.pa || uint64_t(pa) + sizeof(line.words) > rom.ub ||
-        !cpuJitPlain(cpu, pc, line.words[(mva & 31) / 4], false))
-        return false;
+    const bool inRom = pa >= rom.pa && uint64_t(pa) + sizeof(line.words) <= rom.ub;
+    if ((!inRom && !allowCachedRam) || !cpuJitPlain(cpu, pc, line.words[(mva & 31) / 4], false)) return false;
     bool counted;
     const uint8_t* page = cpu->leanPage(cpu->leanContext, pa & ~0xfffu, false, &counted);
-    return page && !counted && std::memcmp(page + offset, line.words, sizeof(line.words)) == 0;
+    return page && (counted ? allowCachedRam : inRom) &&
+           std::memcmp(page + offset, line.words, sizeof(line.words)) == 0;
 }
 
 // An ARM load or store with one data access and no base writeback: LDR, STR, LDRB and STRB, and the halfword and
@@ -3138,7 +3138,8 @@ uint32_t cpuJitDataAbortInRun(ArmCpu *cpu, uint32_t *regs, uint32_t *cpsr, uint3
     return ran;
 }
 
-uint32_t cpuArm920RunJit(ArmCpu *cpu, uint32_t budget, int *stop, uint32_t span, uint32_t *instructions) {
+static uint32_t cpuPrvArm920RunJit(ArmCpu* cpu, uint32_t budget, int* stop, uint32_t span,
+                                  uint32_t* instructions, bool allowCachedRam) {
     *stop = arm920JitExit;
     if (instructions) *instructions = 0;
     if (!cpu->jitBlocks || !budget) return 0;
@@ -3147,7 +3148,7 @@ uint32_t cpuArm920RunJit(ArmCpu *cpu, uint32_t budget, int *stop, uint32_t span,
     const bool strongArm = cpu->model == ArmCpuModel::sa1100 && !cpu->saLate;
     const bool strongArmCached = strongArm && cpu->ic->arm920Enabled;
     if (strongArmCached) {
-        if (!cpuPrvSa1100JitRomHit(cpu)) return 0;
+        if (!cpuPrvSa1100JitLineHit(cpu, allowCachedRam)) return 0;
         // A second block would need another I-cache and permission check.
         budget = 1;
     }
@@ -3260,6 +3261,15 @@ uint32_t cpuArm920RunJit(ArmCpu *cpu, uint32_t budget, int *stop, uint32_t span,
     return ran;
 }
 
+uint32_t cpuArm920RunJit(ArmCpu* cpu, uint32_t budget, int* stop, uint32_t span, uint32_t* instructions) {
+    return cpuPrvArm920RunJit(cpu, budget, stop, span, instructions, false);
+}
+
+uint32_t cpuSa1100RunCachedRamJit(ArmCpu* cpu, uint32_t budget, int* stop, uint32_t* instructions) {
+    return cpuPrvArm920RunJit(cpu, budget, stop, 0, instructions, true);
+}
+
+
 uint32_t cpuArm7100RunJit(ArmCpu *cpu, uint32_t budget, uint32_t *instructions) {
     *instructions = 0;
     // One block can run past its JIT budget. Leave room for its fetch misses and the outstanding writes.
@@ -3343,6 +3353,9 @@ bool cpuArm920JitCanRun(const ArmCpu *) { return false; }
 bool cpuArm920StepSkipAllowed(const ArmCpu *) { return false; }
 // The GLES HLE finds Dell's exports through these; without them it matches none and the guest runs its own code.
 bool cpuJitCodePa(ArmCpu *, uint32_t, uint32_t *, uint32_t *) { return false; }
+uint32_t cpuSa1100RunCachedRamJit(ArmCpu* cpu, uint32_t budget, int* stop, uint32_t* instructions) {
+    return cpuArm920RunJit(cpu, budget, stop, 0, instructions);
+}
 bool cpuJitFetch(ArmCpu *, uint32_t, uint32_t *) { return false; }
 uint32_t cpuArm920RunJit(ArmCpu *, uint32_t, int *stop, uint32_t, uint32_t *instructions) {
     *stop = arm920JitExit;
