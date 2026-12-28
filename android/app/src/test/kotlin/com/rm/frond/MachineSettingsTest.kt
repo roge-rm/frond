@@ -270,7 +270,7 @@ class MachineSettingsTest {
     }
 
     @Test fun newZaurusUsesFastAndRespectsAnExplicitExactSelection() {
-        val models = Device.entries.filter { it.zaurus }
+        val models = Device.entries.filter { it.zaurus && !it.zaurusTosa }
         assertEquals(4, models.size)
         for (device in models) {
             val defaults = MachineSettings.defaults(device)

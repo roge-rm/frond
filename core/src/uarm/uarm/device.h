@@ -118,6 +118,7 @@ void deviceAudioSleepReset(Device *);
 void deviceAudioAdvance(Device *, uint64_t ns);
 void devicePcmPeriodic(struct Device *dev);
 void deviceTouch(struct Device *dev, int x, int y);
+struct WM9712L* deviceTosaCodec(struct Device* dev);
 
 bool deviceTaskRequired(struct Device *dev, uint32_t tier);
 

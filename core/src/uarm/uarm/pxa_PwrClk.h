@@ -13,7 +13,7 @@ struct PxaRtc;
 struct PxaKpc;
 
 struct PxaPwrClk* pxaPwrClkInit(struct ArmCpu* cpu, struct ArmMem* physMem, class SoC* soc,
-                                bool isPXA270);
+                                bool isPXA270, bool enableXsc1Pmu = false);
 
 void pxaPwrClkReset(struct PxaPwrClk* pc);
 void pxaPwrClkSetClockConfig(struct PxaPwrClk* pc, uint32_t value);

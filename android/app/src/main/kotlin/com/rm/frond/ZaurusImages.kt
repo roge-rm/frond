@@ -17,13 +17,16 @@ object ZaurusImages {
     private const val CF_JOURNAL_PREFIX = "microdrive.journal-"
     private val cfToken = Regex("[0-9a-f]{32}")
     const val EXTERNAL_CF = "cf.frondcf"
+    const val JACKET_CF = "jacket-cf.frondcf"
     const val CF_SLOT = "cf-slot.json"
     const val MAX_EXTERNAL_CF_BYTES = 2L shl 30
     val removableCfFiles = listOf(EXTERNAL_CF, CF_SLOT)
-    val companions = listOf(NAND, CF, PROM, CF_ID, CF_COMMIT) + removableCfFiles
+    val companions = listOf(NAND, CF, PROM, CF_ID, CF_COMMIT, JACKET_CF) + removableCfFiles
 
     private const val RAW_NAND_BYTES = 1024L * 32 * 528
     private const val DBK_BYTES = RAW_NAND_BYTES + 1025 * 16
+    private const val TOSA_RAW_NAND_BYTES = 4096L * 32 * 528
+    private const val TOSA_DBK_BYTES = TOSA_RAW_NAND_BYTES + 4097 * 16
     private const val LARGE_RAW_NAND_BYTES = 1024L * 64 * 2112
     private const val LARGE_DBK_BYTES = LARGE_RAW_NAND_BYTES + 1025 * 16
     private const val PROM_BYTES = 8L shl 20
@@ -39,7 +42,7 @@ object ZaurusImages {
         CF -> MAX_CF_BYTES
         CF_ID, CF_COMMIT -> 32
         CF_SLOT -> 1024
-        EXTERNAL_CF -> MAX_EXTERNAL_CF_BYTES + (1L shl 20)
+        EXTERNAL_CF, JACKET_CF -> MAX_EXTERNAL_CF_BYTES + (1L shl 20)
         else -> 0
     }
 
@@ -101,12 +104,16 @@ object ZaurusImages {
               progress: (Long, Long) -> Unit) {
         val nand = File(dir, NAND)
         val nandError = nandError(device)
-        val maxNand = if (device.id == Device.ZAURUS_ID) DBK_BYTES else LARGE_DBK_BYTES
+        val maxNand = when (device.id) {
+            Device.ZAURUS_ID -> DBK_BYTES
+            Device.ZAURUS_TOSA_ID -> TOSA_DBK_BYTES
+            else -> LARGE_DBK_BYTES
+        }
         copy(resolver, Uri.parse(requireNotNull(picks.nand)), nand, maxNand, nandError, cancelled)
         if (!validNand(nand, device)) throw IOException(nandError)
 
         val fontOnly = device.id == Device.ZAURUS_ID && picks.create
-        val prom = picks.prom?.let { uri ->
+        val prom = picks.prom?.takeUnless { device.zaurusTosa }?.let { uri ->
             val error = if (fontOnly) FONT_ERROR else PROM_ERROR
             File(dir, if (fontOnly) ".font-rom" else PROM).also { file ->
                 copy(resolver, Uri.parse(uri), file, PROM_BYTES, error, cancelled)
@@ -142,13 +149,23 @@ object ZaurusImages {
     private fun validNand(file: File, device: Device): Boolean {
         if (!file.isFile) return false
         val c3000 = device.id == Device.ZAURUS_ID
-        val physicalBytes = if (c3000) RAW_NAND_BYTES else LARGE_RAW_NAND_BYTES
-        val backupBytes = if (c3000) DBK_BYTES else LARGE_DBK_BYTES
-        val dataBlockBytes = if (c3000) 32 * 512 else 64 * 2048
-        val logicalTop = if (c3000) 0x6a0000 else 0x680000
+        val tosa = device.id == Device.ZAURUS_TOSA_ID
+        val physicalBytes = when {
+            c3000 -> RAW_NAND_BYTES
+            tosa -> TOSA_RAW_NAND_BYTES
+            else -> LARGE_RAW_NAND_BYTES
+        }
+        val backupBytes = when {
+            c3000 -> DBK_BYTES
+            tosa -> TOSA_DBK_BYTES
+            else -> LARGE_DBK_BYTES
+        }
+        val dataBlockBytes = if (c3000 || tosa) 32 * 512 else 64 * 2048
+        val logicalTop = if (c3000 || tosa) 0x6a0000 else 0x680000
+        val blockCount = if (tosa) 4096 else 1024
         when (file.length()) {
             physicalBytes -> Unit
-            backupBytes -> if (!validDbkRecords(file, dataBlockBytes, logicalTop)) return false
+            backupBytes -> if (!validDbkRecords(file, blockCount, dataBlockBytes, logicalTop)) return false
             else -> return false
         }
         if (c3000) return true
@@ -156,7 +173,7 @@ object ZaurusImages {
         return nativeNandModel(file.path) == device.id
     }
 
-    private fun validDbkRecords(file: File, blockDataBytes: Int, logicalTop: Int): Boolean {
+    private fun validDbkRecords(file: File, blockCount: Int, blockDataBytes: Int, logicalTop: Int): Boolean {
         val record = ByteArray(16)
         val blockBytes = blockDataBytes + blockDataBytes / 32
         return RandomAccessFile(file, "r").use { nand ->
@@ -164,7 +181,7 @@ object ZaurusImages {
             nand.readFully(record, 0, 12)
             if (!record.copyOf(12).contentEquals("[I]JFFS2TOP:".toByteArray(Charsets.US_ASCII)) ||
                 read32() != logicalTop) return@use false
-            for (block in 0 until 1024) {
+            for (block in 0 until blockCount) {
                 nand.seek(16L + block * (16L + blockBytes))
                 if (read32() != block * blockDataBytes) return@use false
                 nand.readFully(record, 0, 4)

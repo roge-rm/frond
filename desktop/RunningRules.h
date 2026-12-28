@@ -87,7 +87,7 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.hasKeyboard = frondFirmware::has(device, DeviceHardware5::infraredKeyboard);
     t.phone = profile.deviceType == deviceTypeTreo650;
     t.builtInKeyboard = !t.hasKeyboard;
-    t.cardNetwork = frondFirmware::isZaurus(device);
+    t.cardNetwork = deviceTypeIsZaurus5(int(device));
     t.microphone = frondFirmware::runs(device, DeviceHardware5::microphone);
     t.hasMicrophone = frondFirmware::has(device, DeviceHardware5::microphone);
     t.network = frondFirmware::runs(device, DeviceHardware5::network);
@@ -107,9 +107,9 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.voiceKey = frondFirmware::hasVoiceKey(device);
     t.rotate = !t.runs68k && !frondFirmware::isPsion(device) && !deviceTypeIsNewton5(int(device));
 #ifndef Q_OS_WIN
-    t.pcLink = frondFirmware::isZaurus(device);
+    t.pcLink = frondFirmware::isZaurus(device) && caps.usb;
 #endif
-    t.updateMode = frondFirmware::isZaurus(device);
+    t.updateMode = deviceTypeIsZaurus5(int(device));
     t.keyboardChoice = deviceKeyboardChoice5(int(device));
     return t;
 }

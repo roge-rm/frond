@@ -14,6 +14,7 @@
 
 #include "audio_queue.h"
 #include "cputil.h"
+#include "tosa_audio.h"
 #include "savestate/savestateAll.h"
 
 // Version 1 adds the ADC state. Boards without an ADC model write version 0.
@@ -89,6 +90,8 @@ struct WM9712L {
     uint16_t gpioCfg, gpioPolTyp, gpioSticky, gpioWake, gpioStatus, gpioSharing;
     bool headphoneInput, headphones;
     bool treoAudio, treoHeadset;
+    tosa::AudioOutput (*tosaOutput)(void*);
+    void* tosaOutputContext;
     frondRadio::GsmModem* treoRadio;
     bool voiceClockValid;
     uint64_t voiceClock, voicePhase, voicePlaybackPhase;
@@ -696,7 +699,12 @@ static uint32_t wm9712LTreoOutput(const WM9712L* wm, uint32_t sample, bool phone
 }
 
 static void wm9712LprvNewAudioPlaybackSample(struct WM9712L *wm, uint32_t samp) {
-    if (wm->audioQueue) audioQueuePush(wm->audioQueue, wm->treoAudio ? wm9712LTreoOutput(wm, samp) : samp);
+    if (!wm->audioQueue) return;
+    if (wm->treoAudio) samp = wm9712LTreoOutput(wm, samp);
+    if (wm->tosaOutput)
+        samp = tosa::Playback(wm->tosaOutput(wm->tosaOutputContext), samp, wm->volOut2, wm->volHP,
+                              wm->dacVol, wm->volOut3, wm->pdown1, wm->pdown2, wm9712LPlaybackGain);
+    audioQueuePush(wm->audioQueue, samp);
 }
 
 static bool wm9712LprvHaveAudioOutSample(struct WM9712L *wm, uint32_t *sampP) {
@@ -767,6 +775,11 @@ void wm9712LEnableAdc(struct WM9712L *wm, struct GetEmuTime getTime) {
     wm->adcModel = true;
     wm->getTime = getTime;
     wm->alcGain = 23;
+}
+
+void wm9712LSetTosaOutput(WM9712L* wm, tosa::AudioOutput (*route)(void*), void* context) {
+    wm->tosaOutput = route;
+    wm->tosaOutputContext = context;
 }
 
 void wm9712LEnableTreoAudio(WM9712L* wm, struct GetEmuTime getTime) {

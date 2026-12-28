@@ -243,7 +243,8 @@ void ZaurusPcLink::Close() {
 ZaurusPcLink::Reply ZaurusPcLink::Command(UsbHostBridge& bridge, SocPXA& soc, const std::string& command,
                                          const std::string& argument) {
     if (impl->bridge && bridge.RouteGeneration() != impl->generation) Close();
-    const bool removable = soc.GetDeviceType() == deviceTypeAkita;
+    const auto device = soc.GetDeviceType();
+    const bool removable = device == deviceTypeAkita || device == deviceTypeTosa;
     if (command == "zaurus-pc-link-open") {
         const Reply opened{true, "opened", removable ? "removable" : ""};
         if (impl->bridge) return opened;

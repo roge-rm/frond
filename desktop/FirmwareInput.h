@@ -61,7 +61,8 @@ inline bool nokia770Nand(QFile& file) {
         return file.seek(qint64(offset)) && file.read(reinterpret_cast<char*>(bytes), qint64(count)) == qint64(count);
     });
 }
-inline bool isZaurus(Device device) { return deviceTypeIsZaurus5(int(device)); }
+inline bool isTosa(Device device) { return int(device) == deviceTypeTosa; }
+inline bool isZaurus(Device device) { return deviceTypeIsZaurus5(int(device)) || isTosa(device); }
 inline bool hasZaurusMicrodrive(Device device) { return deviceTypeHasZaurusMicrodrive5(int(device)); }
 inline bool hasCompactFlash(Device device) { return deviceTypeHasCompactFlash5(int(device)); }
 inline bool hasCompactFlash(const QString& id) {
@@ -106,7 +107,7 @@ inline constexpr Device ipaq210Device = static_cast<Device>(deviceTypeIpaq210);
 inline bool isIpaq210(Device device) { return device == ipaq210Device; }
 inline bool isClieNx73(Device device) { return deviceTypeIsClieNx73Board5(int(device)); }
 // A CF slot that also takes a network card.
-inline bool hasCfNetworkSlot(Device device) { return isZaurus(device) || isIpaq210(device) || isClieNx73(device); }
+inline bool hasCfNetworkSlot(Device device) { return deviceTypeIsZaurus5(int(device)) || isIpaq210(device) || isClieNx73(device); }
 inline constexpr Device aximX51vDevice = static_cast<Device>(deviceTypeAximX51v);
 
 inline x51vImage::Status aximX51vImage(QFile& file) {

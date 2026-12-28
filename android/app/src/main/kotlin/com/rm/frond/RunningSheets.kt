@@ -188,7 +188,7 @@ object RunningSheets {
         if (device.has(Device.SERIAL)) rows += ConnRow.SERIAL
         if (device.zaurus) rows += ConnRow.ZAURUS_USB
         else if (device.has(Device.USB)) rows += ConnRow.USB
-        if (device.has(Device.USB_HOST)) rows += ConnRow.USB_HOST
+        if (device.has(Device.USB_HOST) && !device.zaurusTosa) rows += ConnRow.USB_HOST
         if (device.runs(Device.USB) && (!device.usbNetwork || device.ipaq210) && !device.zaurus &&
             usb == NetRelay.Phase.DISCONNECTED) rows += ConnRow.USB_RETRY
         if (PrintJob.rowShown(device)) rows += ConnRow.USB_PORT

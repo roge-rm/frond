@@ -36,6 +36,7 @@
 #include "pxa_MemCtrl.h"
 #include "spitz_pcmcia.h"
 #include "treo650_board.h"
+#include "tosa_controls.h"
 #include "tungsten_t3_board.h"
 
 // clang-format off
@@ -569,6 +570,13 @@ struct Device *deviceSetup(enum DeviceType5 type, struct SocPeriphs *sp,
 
     if (type == deviceTypeH4350 || type == deviceTypeAximX51v) return dev;
 
+    if (type == deviceTypeTosa) {
+        dev->wm9712L = wm9712LInit(sp->ac97, sp->gpio, -1, -1);
+        if (!dev->wm9712L || !tosa::SetupKeypad(kp)) ERR("cannot initialize Tosa controls");
+        tosa::Touch(dev->gpio, dev->wm9712L, -1, -1);
+        return dev;
+    }
+
     if (treoBoot) {
         dev->treoBoot = true;
         dev->kpc = static_cast<PxaKpc*>(sp->kpc);
@@ -889,9 +897,14 @@ void devicePcmPeriodic(struct Device *dev) {
     else if (dev->ucb1400) ucb1400Periodic(dev->ucb1400);
 }
 
+WM9712L* deviceTosaCodec(Device* dev) {
+    return dev->type == deviceTypeTosa ? dev->wm9712L : nullptr;
+}
+
 void deviceTouch(struct Device *dev, int x, int y) {
     if (dev->tg50) { tg50BoardTouch(dev->tg50, x, y); return; }
     if (dev->tungstenT3) { dev->tungstenT3->Touch(x, y); return; }
+    if (dev->type == deviceTypeTosa) { tosa::Touch(dev->gpio, dev->wm9712L, x, y); return; }
     if (dev->spitzNand) {
         dev->spitzPenDown = x >= 0 && y >= 0;
         if (dev->spitzPenDown) {

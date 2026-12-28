@@ -29,6 +29,7 @@ constexpr const char* storageCardDirectory = "storage-card";
 // The Zodiac's second SD slot (the W4200's), in its own card store.
 constexpr const char* sd2Sibling = "sd2.frondsd";
 constexpr const char* cfSibling = "cf.frondcf";
+constexpr const char* jacketCfSibling = "jacket-cf.frondcf";
 constexpr const char* cfSlotFile = "cf-slot.json";
 constexpr const char* microdriveSibling = "microdrive.img";
 constexpr const char* microdriveId = "microdrive.id";
@@ -45,7 +46,7 @@ constexpr const char* androidSession = "session.frond";
 // Which card the frontend's slot holds; packed with the machine, never read by the core.
 constexpr const char* slotFile = "slot.json";
 constexpr const char* slot2File = "slot2.json";
-constexpr uint32_t kindSd = 1, kindMs = 2, kindMsPro = 3, kindNand = 4, kindSd2 = 5, kindCf = 6;
+constexpr uint32_t kindSd = 1, kindMs = 2, kindMsPro = 3, kindNand = 4, kindSd2 = 5, kindCf = 6, kindJacketCf = 7;
 constexpr size_t nameBytes = 32, identityBytes = 32;
 // v7 descriptors are 92 bytes; v8 adds the SD content generation as a u64 at 92, which for a classic
 // Memory Stick is its change counter.
@@ -54,6 +55,7 @@ constexpr const char* sdJournalPrefix = "sd.frondsd.journal-";
 constexpr const char* sd2JournalPrefix = "sd2.frondsd.journal-";
 constexpr const char* msProJournalPrefix = "ms.frondmsp.journal-";
 constexpr const char* cfJournalPrefix = "cf.frondcf.journal-";
+constexpr const char* jacketCfJournalPrefix = "jacket-cf.frondcf.journal-";
 constexpr const char* msJournalPrefix = "ms.frondms.journal-";
 constexpr const char* nandJournalPrefix = "nand.frondnand.journal-";
 // Raw NAND pages are 528-byte units, 512 main and 16 spare, so 1/33 of a raw NAND is spare.
@@ -63,7 +65,10 @@ inline bool validNandBytes(uint64_t raw) { return raw && raw % nandUnitBytes == 
 inline uint64_t nandMainBytes(uint64_t raw) { return raw / nandUnitBytes * nandUnitMainBytes; }
 inline uint64_t nandSpareBytes(uint64_t raw) { return raw / nandUnitBytes * nandUnitSpareBytes; }
 // Cards kept as .frondsd sidecars with journals and generations: SD cards, CompactFlash and Memory Stick Pros.
-inline bool fileCardKind(uint32_t kind) { return kind == kindSd || kind == kindSd2 || kind == kindCf || kind == kindMsPro; }
+inline bool compactFlashKind(uint32_t kind) { return kind == kindCf || kind == kindJacketCf; }
+inline bool fileCardKind(uint32_t kind) {
+    return kind == kindSd || kind == kindSd2 || compactFlashKind(kind) || kind == kindMsPro;
+}
 // Cards in the card store (sdcard.h), saved through the same journals: those, and a classic
 // Memory Stick in a v2 .frondms.
 inline bool storeCardKind(uint32_t kind) { return fileCardKind(kind) || kind == kindMs; }
@@ -71,7 +76,8 @@ inline bool storeCardKind(uint32_t kind) { return fileCardKind(kind) || kind == 
 inline bool journalledKind(uint32_t kind) { return storeCardKind(kind) || kind == kindNand; }
 inline const char* fileCardSibling(uint32_t kind) {
     return kind == kindNand ? nandSibling : kind == kindMsPro ? msProSibling : kind == kindMs ? msSibling
-           : kind == kindSd2 ? sd2Sibling : kind == kindCf ? cfSibling : sdSibling;
+           : kind == kindSd2 ? sd2Sibling : kind == kindCf ? cfSibling
+           : kind == kindJacketCf ? jacketCfSibling : sdSibling;
 }
 inline const char* fileCardJournalPrefix(uint32_t kind) {
     return kind == kindNand    ? nandJournalPrefix
@@ -79,7 +85,8 @@ inline const char* fileCardJournalPrefix(uint32_t kind) {
            : kind == kindMs    ? msJournalPrefix
            : kind == kindSd2   ? sd2JournalPrefix
                                : kind == kindCf    ? cfJournalPrefix
-                               : sdJournalPrefix;
+           : kind == kindJacketCf ? jacketCfJournalPrefix
+                                 : sdJournalPrefix;
 }
 // The 128 MB stick, the only size before v7 sessions and the one v6 sessions embed.
 constexpr uint64_t msLogicalBytes = frondMsGeometry::largest.LogicalBytes();
@@ -106,7 +113,7 @@ inline bool endsWith(std::string_view name, std::string_view suffix) {
 inline bool packableName(std::string_view name) {
     if (ignoredName(name)) return false;
     if (name == sdSibling || name == sd2Sibling || name == msSibling || name == msProSibling || name == nandSibling || name == slotFile ||
-        name == slot2File || name == cfSibling || name == cfSlotFile || name == microdriveSibling ||
+        name == slot2File || name == cfSibling || name == jacketCfSibling || name == cfSlotFile || name == microdriveSibling ||
         name == microdriveId || name == microdriveCommit || name == zaurusNand || name == zaurusProm)
         return true;
     // An exported session's NAND, packed (storage/Packed.h); a load unpacks it.
@@ -149,7 +156,7 @@ inline uint64_t containerPayload(const Media& media) {
 }
 
 inline bool validMedia(const Media& media) {
-    if (media.kind == kindSd || media.kind == kindSd2 || media.kind == kindCf)
+    if (media.kind == kindSd || media.kind == kindSd2 || compactFlashKind(media.kind))
         return media.name == fileCardSibling(media.kind) && media.logicalSize == media.physicalSize &&
                frondSdFile::validPayloadSize(media.physicalSize);
     if (media.kind == kindMsPro)
@@ -382,7 +389,7 @@ inline SiblingStatus checkSdSibling(const std::filesystem::path& path, const Med
 // `loneSd2` allows a second SD card file the saved cards don't list: the card was taken out and stays for sd2-put-in.
 inline SiblingStatus checkSiblings(const std::filesystem::path& folder, const std::vector<Media>& cards,
                                    bool full = false, bool loneSd2 = false, bool loneCf = false) {
-    bool expectCf = false, expectSd = false, expectSd2 = false, expectMs = false, expectMsPro = false, expectNand = false;
+    bool expectJacketCf = false, expectCf = false, expectSd = false, expectSd2 = false, expectMs = false, expectMsPro = false, expectNand = false;
     for (const auto& card : cards) {
         if (!validMedia(card)) return SiblingStatus::mismatch;
         if (card.kind == kindNand) {
@@ -395,7 +402,7 @@ inline SiblingStatus checkSiblings(const std::filesystem::path& folder, const st
             if (status != SiblingStatus::ok) return status;
         } else if (fileCardKind(card.kind)) {
             bool& expect = card.kind == kindSd ? expectSd : card.kind == kindSd2 ? expectSd2
-                           : card.kind == kindCf ? expectCf : expectMsPro;
+                           : card.kind == kindCf ? expectCf : card.kind == kindJacketCf ? expectJacketCf : expectMsPro;
             if (expect) return SiblingStatus::mismatch;
             expect = true;
             const auto path = folder / fileCardSibling(card.kind);
@@ -426,6 +433,7 @@ inline SiblingStatus checkSiblings(const std::filesystem::path& folder, const st
     if (!expectSd && std::filesystem::is_regular_file(folder / sdSibling, ec)) return SiblingStatus::extra;
     if (!expectSd2 && !loneSd2 && std::filesystem::is_regular_file(folder / sd2Sibling, ec)) return SiblingStatus::extra;
     if (!expectCf && !loneCf && std::filesystem::is_regular_file(folder / cfSibling, ec)) return SiblingStatus::extra;
+    if (!expectJacketCf && std::filesystem::is_regular_file(folder / jacketCfSibling, ec)) return SiblingStatus::extra;
     if (!expectMs && std::filesystem::is_regular_file(folder / msSibling, ec)) return SiblingStatus::extra;
     if (!expectMsPro && std::filesystem::is_regular_file(folder / msProSibling, ec)) return SiblingStatus::extra;
     if (!expectNand && std::filesystem::is_regular_file(folder / nandSibling, ec)) return SiblingStatus::extra;

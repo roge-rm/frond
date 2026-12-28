@@ -13770,6 +13770,32 @@ void drawDeviceLamp(SDL_Renderer* renderer, int x, int y, uint8_t colour) {
     }
 }
 
+static void paintTosaControls(Canvas& canvas, const DeviceControlProfile& profile,
+                              DeviceKeyMask pressed, const DeviceControlView& view) {
+    const auto height = deviceControlsUnits(profile, view);
+    const Rgb silver{177, 184, 192}, front{213, 220, 226}, graphite{50, 57, 66};
+    const SilverKeyLook cap{graphite, Rgb{105, 115, 129}, Rgb{65, 73, 84}, Rgb{32, 38, 46},
+                            silver, Rgb{250, 251, 252}, Rgb{254, 254, 254}, 1.2f, 0.8f, 0.1f};
+    const SDL_Rect plate{0, -8, profile.width, height + 8};
+    canvas.paint(0, 0, profile.width, height,
+                 [&](float x, float y) { return canvas.edge(deviceRoundedDistance(plate, 20, x, y)); },
+                 [&](float, float y, Rgb) { return mix(front, silver, clamp01(y / height)); });
+    if (view.keyboard) {
+        canvas.paint(7, 99, profile.width - 7, height - 5, [](float, float) { return 0.22f; },
+                     [&](float, float, Rgb) { return graphite; });
+    }
+    for (size_t i = 0; i < profile.count; ++i) {
+        const auto& button = profile.buttons[i];
+        if (!deviceControlShown(button, view)) continue;
+        const auto rect = button.bounds;
+        const bool held = bool(pressed & deviceKeyBit(button.key));
+        paintSilverKey(canvas, rect, deviceButtonCorner(profile, button), held, button.icon, 1, cap, false);
+        if (button.icon == DeviceControlIcon::legend)
+            paintZaurusText(canvas, button.label, rect.x + rect.w * 0.5f, rect.y + rect.h * 0.5f - 3.5f,
+                            rect.w > 64 ? 1.2f : 1.0f, held ? cap.inkHeld : cap.ink);
+    }
+}
+
 void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& profile,
                         int width, int height, float scale, DeviceKeyMask pressed,
                         const DeviceControlView& shown, DeviceStick stick) {
@@ -13814,6 +13840,7 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
     }
     canvas.originX=scaled ? transform.left/transform.scale : beside ? 0 : deviceScreenLeft(profile,view)*u;
     switch(profile.style) {
+        case DeviceControlStyle::tosa: paintTosaControls(canvas, profile, pressed, view); break;
         case DeviceControlStyle::e2: paintE2Controls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::zire72: paintZire72Controls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::m515: paintM515Controls(canvas,profile,width*u,pressed,m515Look);break;

@@ -62,7 +62,12 @@ class UsbDevicePort {
         };
         if(p) { context=p; ops=&operations; }
     }
-    UsbDevicePort(Pxa255Udc* p, bool (*gate)(void*), void* gateContext): UsbDevicePort(p) { listeningGate=gate; this->gateContext=gateContext; }
+    UsbDevicePort(Pxa255Udc* p, bool (*gate)(void*), void* gateContext, bool gateIsPullup = false)
+        : UsbDevicePort(p) {
+        listeningGate = gate;
+        this->gateContext = gateContext;
+        this->gateIsPullup = gateIsPullup;
+    }
     UsbDevicePort(Pxa270Udc* p, bool (*gate)(void*), void* context): UsbDevicePort(p) {
         listeningGate = gate;
         gateContext = context;

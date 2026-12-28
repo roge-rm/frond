@@ -725,13 +725,16 @@ internal fun checkImportedSiblings(dir: File, frond: File, swap: Boolean = false
     if (bytes.size < 8) return "Couldn't read that file."
     val version = le32(bytes, 4)
     if (version != 7L && version != 8L && version != 9L) return null
-    val nandMax = nandRawMax(frondDevice(bytes))
+    val deviceId = frondDevice(bytes)
+    val nandMax = nandRawMax(deviceId)
+    val hasJacket = deviceId == Device.ZAURUS_TOSA_ID
     val hasCf = bytes.size >= 40 && Device.hasCompactFlash(String(bytes, 8, 32, Charsets.US_ASCII).substringBefore('\u0000'))
     val descSize = if (version == 7L) 92 else 100
     data class Card(val kind: Long, val physical: Long, val generation: Long)
     val cards = mutableListOf<Card>()
     var nand: Card? = null
     var cf: Card? = null
+    var jacket: Card? = null
     if (bytes.size >= 40 + 52) {
         val mediaCount = le32(bytes, 88)
         val descBytes = mediaCount * descSize
@@ -770,6 +773,13 @@ internal fun checkImportedSiblings(dir: File, frond: File, swap: Boolean = false
                         physical !in 512..ZaurusImages.MAX_EXTERNAL_CF_BYTES || physical % 512 != 0L)
                         return mismatch
                     cf = Card(kind, physical, generation)
+                    continue
+                }
+                7L -> {
+                    if (!hasJacket || version != 9L || jacket != null || name != ZaurusImages.JACKET_CF ||
+                        logical != physical || physical !in 512..ZaurusImages.MAX_EXTERNAL_CF_BYTES || physical % 512 != 0L)
+                        return mismatch
+                    jacket = Card(kind, physical, generation)
                     continue
                 }
                 else -> return mismatch
@@ -849,6 +859,12 @@ internal fun checkImportedSiblings(dir: File, frond: File, swap: Boolean = false
             info.payload % 512 != 0L || (!cfSwap && (cf == null || info.payload != cf.physical || info.generation != cf.generation)))
             return mismatch
     } else if (cfFile.isFile) return mismatch
+    val jacketFile = File(dir, ZaurusImages.JACKET_CF)
+    if (jacket != null) {
+        val info = CardFile.info(jacketFile, checked = true) ?: return mismatch
+        if (info.kind != 0 || info.side != 0L || info.payload != jacket.physical || info.generation != jacket.generation)
+            return mismatch
+    } else if (jacketFile.isFile) return mismatch
     val nandFile = File(dir, NAND_FILE)
     val want = nand
     if (want == null) return if (nandFile.isFile) mismatch else null
@@ -994,11 +1010,12 @@ internal fun sessionPathIn(dir: File): File = sessionFile(dir) ?: File(dir, "${d
 
 // The content generation of the file-backed card (kind 1 SD, 2 classic stick or 3 Pro) a v8 or
 // v9 .frond describes, with its kind, or 0 for none. With `nand` it's the v9 internal NAND's (kind 4).
-internal fun sdCardOf(frond: File?, nand: Boolean = false, second: Boolean = false, cf: Boolean = false): Pair<Long, Long> = try {
+internal fun sdCardOf(frond: File?, nand: Boolean = false, second: Boolean = false,
+                      cf: Boolean = false, jacket: Boolean = false): Pair<Long, Long> = try {
     val head = frond?.inputStream()?.use { it.readExact(92 + 400) } ?: ByteArray(0)
     if (head.size < 92 || (le32(head, 4) != 8L && le32(head, 4) != 9L)) 0L to 1L
     else (0 until minOf(le32(head, 88), 4L).toInt()).map { 92 + it * 100 }
-        .firstOrNull { it + 100 <= head.size && le32(head, it).let { kind -> when { cf -> kind == 6L; second -> kind == 5L; nand -> kind == 4L; else -> kind in 1L..3L } } }
+        .firstOrNull { it + 100 <= head.size && le32(head, it).let { kind -> when { jacket -> kind == 7L; cf -> kind == 6L; second -> kind == 5L; nand -> kind == 4L; else -> kind in 1L..3L } } }
         ?.let { le64(head, it + 92) to le32(head, it) } ?: (0L to 1L)
 } catch (e: IOException) {
     0L to 1L
@@ -1015,9 +1032,17 @@ internal fun sdGenerationOf(frond: File?): Long = sdCardOf(frond).first
 internal class SdSettle(val full: File?, val journal: File?, val sibling: String = "sd.frondsd")
 
 internal fun sdSettleOf(dir: File, frond: File? = sessionFile(dir), nand: Boolean = false,
-                        second: Boolean = false, cf: Boolean = false): SdSettle {
-    val (want, kind) = sdCardOf(frond, nand, second, cf)
-    val sibling = if (cf) ZaurusImages.EXTERNAL_CF else if (nand) NAND_FILE else if (second) "sd2.frondsd" else when (kind) { 3L -> "ms.frondmsp"; 2L -> "ms.frondms"; else -> "sd.frondsd" }
+                        second: Boolean = false, cf: Boolean = false, jacket: Boolean = false): SdSettle {
+    val (want, kind) = sdCardOf(frond, nand, second, cf, jacket)
+    val sibling = when {
+        jacket -> ZaurusImages.JACKET_CF
+        cf -> ZaurusImages.EXTERNAL_CF
+        nand -> NAND_FILE
+        second -> "sd2.frondsd"
+        kind == 3L -> "ms.frondmsp"
+        kind == 2L -> "ms.frondms"
+        else -> "sd.frondsd"
+    }
     val none = SdSettle(null, null, sibling)
     if (want == 0L) return none
     val sd = File(dir, sibling)
@@ -1044,8 +1069,9 @@ internal fun moveRecoveryCards(from: File, frond: File, dest: File): Boolean {
     val settle = sdSettleOf(from, frond)
     val nandSettle = sdSettleOf(from, frond, true)
     val sd2Settle = sdSettleOf(from, frond, second = true)
+    val jacketSettle = sdSettleOf(from, frond, jacket = true)
     val moves = buildList {
-        for (s in listOf(settle, nandSettle, sd2Settle)) {
+        for (s in listOf(settle, nandSettle, sd2Settle, jacketSettle)) {
             val sd = s.full ?: File(from, s.sibling)
             if (sd.isFile) add(sd to s.sibling)
             s.journal?.let { add(it to it.name) }
@@ -1070,7 +1096,8 @@ internal fun exportPackable(dir: File?, open: () -> java.io.OutputStream?, delet
 internal fun zipPackable(dir: File, output: java.io.OutputStream, linked: Boolean = false) {
     if (!linked && sessionFile(dir)?.let { DanaSession.wrapped(it) } == true)
         throw IOException("Independent-card sessions require a native portable folder export.")
-    val settles = listOf(sdSettleOf(dir), sdSettleOf(dir, nand = true), sdSettleOf(dir, second = true), sdSettleOf(dir, cf = true))
+    val settles = listOf(sdSettleOf(dir), sdSettleOf(dir, nand = true), sdSettleOf(dir, second = true),
+        sdSettleOf(dir, cf = true), sdSettleOf(dir, jacket = true))
     ZipOutputStream(output).use { zip ->
         val internalSecond = Cards.internalSlot(dir, 1)
         val files = dir.listFiles()?.filter { it.isFile && packableName(it.name) &&
@@ -1257,7 +1284,7 @@ internal fun copyMachine(from: File, dest: File, free: Long, copyCard: Boolean =
     if (dest.exists()) return "Couldn't duplicate the session."
     val copySecond = copyCard || Cards.internalSlot(from, 1)
     val settles = listOfNotNull(if (copyCard) sdSettleOf(from) else null, sdSettleOf(from, nand = true),
-        if (copySecond) sdSettleOf(from, second = true) else null, sdSettleOf(from, cf = true))
+        if (copySecond) sdSettleOf(from, second = true) else null, sdSettleOf(from, cf = true), sdSettleOf(from, jacket = true))
     val frond = sessionFile(from)
     // A Pro's setup input is needed until its first save embeds RAM and links the card.
     val setupFiles = if (frond == null) PsionProImages.Source.entries.map { it.file } else emptyList()

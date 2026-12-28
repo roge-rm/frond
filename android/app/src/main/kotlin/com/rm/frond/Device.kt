@@ -356,9 +356,10 @@ data class Device internal constructor(
     val aximX51v: Boolean get() = id == "dell-axim-x51v"
     val hp360lx: Boolean get() = id == HP360LX_ID
     val zaurus: Boolean get() = cohort == "spitz-nand"
+    val zaurusTosa: Boolean get() = id == ZAURUS_TOSA_ID
     val clieNx73: Boolean get() = id == "sony-clie-nx73v" || id == "sony-clie-nx80v"
-    val cfNetwork: Boolean get() = zaurus || ipaq210 || clieNx73
-    val zaurusHasInternalCf: Boolean get() = zaurus && id != ZAURUS_C1000_ID
+    val cfNetwork: Boolean get() = (zaurus && !zaurusTosa) || ipaq210 || clieNx73
+    val zaurusHasInternalCf: Boolean get() = zaurus && !zaurusTosa && id != ZAURUS_C1000_ID
     val geofox: Boolean get() = id == GEOFOX_ID
     val psionContacts: Boolean get() = !(psionSeries5 || osaris || geofox)
     val externalPower: Boolean get() = psionWithRecorder || osaris || geofox || hp360lx || sibo || ipaq210 || jornada
@@ -420,6 +421,7 @@ data class Device internal constructor(
         const val H4350_ID = "hp-ipaq-h4350"
         const val HP360LX_ID = "hp-360lx"
         const val ZAURUS_ID = "sharp-zaurus-sl-c3000"
+        const val ZAURUS_TOSA_ID = "sharp-zaurus-sl-6000l"
         const val ZAURUS_C1000_ID = "sharp-zaurus-sl-c1000"
         const val ZAURUS_C3200_ID = "sharp-zaurus-sl-c3200"
         const val GEOFOX_ID = "geofox-one"

@@ -36,8 +36,8 @@ class RunningMenuTest {
     }
 
     @Test fun updateModeIsAZaurusRowGreyedWithoutIt() {
-        for (d in Device.entries.filter { !it.zaurus }) assertFalse(d.id, RunningMenu.Id.UPDATE_MODE in ids(d))
-        for (d in Device.entries.filter { it.zaurus }) {
+        for (d in Device.entries.filter { !it.zaurus || it.zaurusTosa }) assertFalse(d.id, RunningMenu.Id.UPDATE_MODE in ids(d))
+        for (d in Device.entries.filter { it.zaurus && !it.zaurusTosa }) {
             fun row(s: RunningMenu.State) = rows(d, s).first { it.id == RunningMenu.Id.UPDATE_MODE }
             assertFalse(d.id, row(RunningMenu.State()).enabled)
             assertFalse(d.id, row(RunningMenu.State(zaurusUpdateMode = false)).enabled)
@@ -57,6 +57,15 @@ class RunningMenuTest {
         assertFalse(row(free.copy(zaurusUsbDriveAttached = true)).enabled)
         for (mode in ZaurusUsbMode.entries.filter { it != ZaurusUsbMode.OFF })
             assertFalse(row(free.copy(zaurusUsbCable = mode)).enabled)
+    }
+
+    @Test fun tosaPcLinkCanOpenWithAnExternalUsbDrive() {
+        val device = Device.byId(Device.ZAURUS_TOSA_ID)!!
+        val state = RunningMenu.State(zaurusUsbCable = ZaurusUsbMode.OFF, zaurusUsbDriveAttached = true)
+        val pcLink = rows(device, state).first { it.id == RunningMenu.Id.PC_LINK }
+        assertTrue(pcLink.enabled)
+        assertNull(pcLink.value)
+        assertTrue(RunningMenu.Id.NETWORK in ids(device))
     }
 
     // The rx1950 (Windows CE) has its own hard reset, a clean boot, so the row is there and on.
@@ -186,7 +195,7 @@ class RunningMenuTest {
     }
 
     @Test fun zaurusHasNoInfraredKeyboardOrNetworkRow() {
-        val zaurus = Device.entries.filter { it.zaurus }
+        val zaurus = Device.entries.filter { it.zaurus && !it.zaurusTosa }
         assertEquals(4, zaurus.size)
         for (device in zaurus) {
             val ids = rows(device, RunningMenu.State()).map { it.id }

@@ -672,6 +672,18 @@ out/frond SYSTC300.DBK --device sharp-zaurus-sl-c3000 --microdrive microdrive.im
 
 Add `--spitz-prom cs0.bin` to boot through a CS0 dump. The core opens the internal image read-only by default. Pass `--microdrive-writable` with a working copy to keep disk writes. Use `--cf` for a raw image in the external CF slot and `--mmc` with `--sd` for a legacy MMC image. See the [developer reference](developer-reference.md#command-line) for USB probes and command line options.
 
+### Sharp Zaurus SL-6000L
+
+In **Add machine**, choose **Sharp Zaurus SL-6000L** and select the NAND backup. Use `SYST0006.DBK` from the stock English 1.12 E backup or a raw NAND image with spare bytes for this model.
+
+Press the Power key if the stock setup puts the machine to sleep. Type with the host keyboard or tap the drawn keys. F1 through F4 open Calendar, Address Book, Menu and Mail. F8 is Record, F9 is cradle Sync and F10 is Power.
+
+This command starts the stand-alone core with the stock backup.
+
+```sh
+out/frond SYST0006.DBK --device sharp-zaurus-sl-6000l
+```
+
 ## Running a machine
 
 On Linux the window shows the running machine's controls instead of the list, and the title is its name. Double-click a row, press Enter or click **Start** to start it.

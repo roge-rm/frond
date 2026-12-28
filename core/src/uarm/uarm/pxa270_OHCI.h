@@ -22,6 +22,9 @@ class Pxa270Ohci {
         std::function<bool(uint32_t, void*, unsigned, bool)> access;
         // Ports on the root hub, 1 to 3. A device goes on the first.
         unsigned ports = 1;
+        // Optional built-in device on port 2, separate from the external port.
+        bool internalPort = false;
+        bool hccaAtZero = false;
     };
     // The SA-1101 (one port) and the S3C2442 (two) have the same OHCI registers, which their boards map.
     Pxa270Ohci(ExternalDma dma, std::function<void(bool)> irq, std::function<void()> reschedule);
@@ -30,6 +33,8 @@ class Pxa270Ohci {
     struct ControllerState {
         std::array<uint32_t, 28> registers{};
         uint64_t nextFrame = 0, portResetAt = 0, doneAt = 0;
+        uint64_t internalResetAt = 0;
+        bool defaultInternal = false;
     };
     ControllerState CaptureControllerState() const;
     bool RestoreControllerState(const ControllerState& state);
@@ -53,10 +58,16 @@ class Pxa270Ohci {
         virtual ~Device() = default;
         // One packet: pid 0 setup, 1 out, 2 in. The bytes taken or given, or one of the three above.
         virtual int Packet(unsigned address, unsigned endpoint, unsigned pid, uint8_t* data, unsigned length) = 0;
+        virtual int PacketWithToggle(unsigned address, unsigned endpoint, unsigned pid, bool,
+                                     uint8_t* data, unsigned length) {
+            return Packet(address, endpoint, pid, data, length);
+        }
         virtual void Reset() = 0;
     };
     // Null takes it off. Not with a drive or an accessory attached.
     void SetDevice(Device* value);
+    void SetInternalDevice(Device* value);
+    void SetPortPower(bool external, bool internal);
     void ResetMedia();
     int PeripheralPacket(unsigned address, unsigned endpoint, unsigned pid, bool toggle,
                          uint8_t* data, unsigned length);
@@ -78,6 +89,10 @@ class Pxa270Ohci {
     void Write(unsigned offset, uint32_t value);
     void Reset();
     void SyncPort();
+    void SyncPort(unsigned reg, bool present, uint64_t& resetAt);
+    void FinishPortReset(unsigned reg, uint64_t& resetAt);
+    int BusPacket(unsigned address, unsigned endpoint, unsigned pid, bool toggle,
+                  uint8_t* data, unsigned length);
     void SyncIrq();
     void RunFrame();
     bool ServiceList(uint32_t& current, unsigned& budget, bool& foundTransfer, bool periodic);
@@ -95,7 +110,10 @@ class Pxa270Ohci {
     std::unique_ptr<UsbDrive> drive;
     std::unique_ptr<UsbAccessory> accessory;
     Device* device = nullptr;
+    Device* internalDevice = nullptr;
     bool clockEnabled = false, portPowered = false;
+    bool externalPower = true, internalPower = true, defaultInternal = false;
+    uint64_t internalResetAt = 0;
     uint64_t now = 0, nextFrame = 0, portResetAt = 0, doneAt = 0;
     uint64_t setupPackets = 0, sectorsRead = 0;
 };
