@@ -121,6 +121,8 @@ bool SameFolded(const std::string& a, const std::string& b) {
     return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [&](char x, char y) { return fold(x) == fold(y); });
 }
 
+std::string ParentOf(const std::string& path) { return path.substr(0, path.rfind('/')); }
+
 // FILETIME counts 100 ns from 1601.
 constexpr int64_t epochMicros = 11644473600000000;
 std::optional<int64_t> FromFileTime(uint64_t time) {
@@ -334,12 +336,15 @@ class MobileSession final : public Session {
         Error e = Check(from, source);
         if (e.ok()) e = Check(to, target);
         if (!e.ok()) return e;
-        Listed found;
-        if (!(e = Find(source, from.path, found)).ok()) return e;
+        Listed old, found;
+        if (!(e = Find(source, from.path, old)).ok()) return e;
         if (!SameFolded(from.path, to.path)) {
             e = Find(target, to.path, found);
-            if (e.ok()) return {ErrorCode::alreadyExists, to.path, 0, true, TextFor(errAlreadyExists)};
-            if (e.code != ErrorCode::notFound) return e;
+            // The handheld folds the case of other letters too. One folder has a name only once, so the same stored
+            // name is the same file.
+            const bool same = e.ok() && found.name == old.name && SameFolded(ParentOf(from.path), ParentOf(to.path));
+            if (e.ok() && !same) return {ErrorCode::alreadyExists, to.path, 0, true, TextFor(errAlreadyExists)};
+            if (!same && e.code != ErrorCode::notFound) return e;
         }
         if (FrondRapiMove(client, source.data(), target.data())) return {};
         e = MakeError(from.path, true, false);
@@ -413,6 +418,7 @@ class MobileSession final : public Session {
         if (!(r.error = CheckPackage(package)).ok()) return r;
         const std::string name = "/Temp/Frond-" + frondSync::Sha256Hex(package.data.data(), package.data.size()).substr(0, 24) + ".cab";
         Wide path, installer, arguments;
+        cardRoot.clear();
         ToWide(name, path);
         std::replace(path.begin(), path.end(), uint16_t('/'), uint16_t('\\'));
         ToWide("\\Windows\\wceload.exe", installer);
@@ -495,6 +501,7 @@ class MobileSession final : public Session {
         std::replace(text.begin(), text.end(), '/', '\\');
         if (!ToWide(text, out) || out.size() - 1 > maxPath) return bad;
         if (!path.media.empty()) return {ErrorCode::changed, path.path, 0, false, "The handheld can't tell which card is in."};
+        cardRoot.clear();
         if (internal && path.path == "/") return {};
         // The first folder says which storage it is.
         Wide first(out.begin(), std::find(out.begin() + 1, out.end() - 1, uint16_t('\\')));
@@ -505,6 +512,7 @@ class MobileSession final : public Session {
         const bool storage = there && IsStorage(attributes);
         if (internal && storage) return {ErrorCode::refused, path.path, 0, true, "That's a storage of its own, a volume by its name."};
         if (!internal && !storage) return {ErrorCode::notFound, path.path, 0, true, "That card isn't in the handheld."};
+        if (!internal) cardRoot = std::move(first);
         return {};
     }
 
@@ -562,10 +570,19 @@ class MobileSession final : public Session {
         return e.ok() ? e : TakeAway(path, made, e);
     }
 
+    // Removes a file. One that isn't there counts, unless it's the card that isn't.
+    bool Gone(const Wide& path) {
+        if (lost) return false;
+        if (FrondRapiRemove(client, path.data())) return true;
+        if (!Missing(FrondRapiError(client))) return false;
+        uint32_t attributes = 0;
+        return cardRoot.empty() || (FrondRapiGetAttributes(client, cardRoot.data(), &attributes) && IsStorage(attributes));
+    }
+
     // Removes a file this session made and couldn't finish, and says in e when it may still be there.
     Error TakeAway(const Wide& path, const std::string& made, Error e) {
         const std::string left = " Part of the file may still be on the handheld as " + made + ".";
-        const bool gone = !lost && (FrondRapiRemove(client, path.data()) || Missing(FrondRapiError(client)));
+        const bool gone = Gone(path);
         if (gone) {
             if (e.code == ErrorCode::uncertain) {
                 e.code = ErrorCode::failed;  // it's known after all: nothing of it is there
@@ -670,7 +687,7 @@ class MobileSession final : public Session {
             }
             return TakeAway(from, made, e);
         }
-        if (!moved || FrondRapiRemove(client, aside.data()) || Missing(FrondRapiError(client))) return {};
+        if (!moved || Gone(aside)) return {};
         Error e = MakeError(name, true, false);
         if (e.code != ErrorCode::uncertain) e.code = ErrorCode::incomplete;
         e.retrySafe = false;
@@ -1041,6 +1058,7 @@ class MobileSession final : public Session {
     const WindowsMobileOptions options;
     std::unique_ptr<ByteLink> control, rapi;
     FrondRapi* client{nullptr};
+    Wide cardRoot;  // the card the last checked path is on, empty for the internal storage
     bool lost{false};
     ErrorCode lostWhy{ErrorCode::disconnected};
     std::optional<uint64_t> drain;  // when the call in hand was cancelled

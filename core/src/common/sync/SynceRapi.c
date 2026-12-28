@@ -748,23 +748,17 @@ uint32_t FrondRapiOpenFile(FrondRapi* client, const uint16_t* path) {
 bool FrondRapiRead(FrondRapi* client, uint32_t handle, void* data, uint32_t capacity, uint32_t* count) {
     if (client->legacy) return LegacyRead(client, handle, data, capacity, count);
     RapiContext* rapi = &client->rapi;
-    uint32_t ok;
     return rapi_context_begin_command(rapi, 0x17) &&
            rapi_buffer_write_uint32(rapi->send_buffer, handle) &&
-           rapi_buffer_write_uint32(rapi->send_buffer, capacity) && rapi2_context_call(rapi) &&
-           rapi_buffer_read_uint32(rapi->recv_buffer, &rapi->last_error) &&
-           rapi_buffer_read_uint32(rapi->recv_buffer, &ok) && ok &&
+           rapi_buffer_write_uint32(rapi->send_buffer, capacity) && ModernCall(client) &&
            rapi_buffer_read_uint32(rapi->recv_buffer, count) && *count <= capacity &&
            rapi_buffer_read_data(rapi->recv_buffer, data, *count);
 }
 
 static bool FileCommand(FrondRapi* client, uint32_t opcode, const uint16_t* source, const uint16_t* destination) {
     RapiContext* rapi = &client->rapi;
-    uint32_t ok;
     return rapi_context_begin_command(rapi, opcode) && rapi2_buffer_write_string(rapi->send_buffer, source) &&
-           (!destination || rapi2_buffer_write_string(rapi->send_buffer, destination)) && rapi2_context_call(rapi) &&
-           rapi_buffer_read_uint32(rapi->recv_buffer, &rapi->last_error) &&
-           rapi_buffer_read_uint32(rapi->recv_buffer, &ok) && ok;
+           (!destination || rapi2_buffer_write_string(rapi->send_buffer, destination)) && ModernCall(client);
 }
 
 bool FrondRapiMakeDirectory(FrondRapi* client, const uint16_t* path) {
@@ -803,16 +797,17 @@ static bool ModernList(FrondRapi* client, const uint16_t* pattern, bool times, F
     RapiBuffer* reply = rapi->recv_buffer;
     // CeFindAllFiles requests the name, attributes and full size, and the last write time (0x8) if it's wanted.
     const uint32_t flags = times ? 0xb9 : 0xb1;
-    uint32_t status, count;
+    uint32_t error, status, count;
     if (!rapi_context_begin_command(rapi, 0x1a) ||
         !rapi2_buffer_write_string(rapi->send_buffer, pattern) ||
         !rapi_buffer_write_uint32(rapi->send_buffer, flags) || !rapi2_context_call(rapi) ||
-        !rapi_buffer_read_uint32(reply, &rapi->last_error) ||
+        !rapi_buffer_read_uint32(reply, &error) ||
         !rapi_buffer_read_uint32(reply, &status) ||
         !rapi_buffer_read_uint32(reply, &count) || count > entryLimit ||
         // The shortest entry is a name of just its ending zero.
         count > Remaining(reply) / (times ? 26 : 18))
         return false;
+    rapi->last_error = error;
     if (rapi->last_error) return rapi->last_error == ERROR_FILE_NOT_FOUND && !count;
     for (uint32_t i = 0; i < count; ++i) {
         uint32_t length, attributes, high, low;

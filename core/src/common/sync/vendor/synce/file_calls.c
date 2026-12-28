@@ -7,6 +7,15 @@
 
 #include <stdlib.h>
 
+/* Reads a call's result. Without one the error before it doesn't count: whether the call was done isn't known. */
+static bool read_result(RapiContext *context, uint32_t *result)
+{
+    if ( rapi_buffer_read_uint32(context->recv_buffer, result) )
+        return true;
+    context->last_error = 0;
+    return false;
+}
+
 HANDLE _CeCreateFile2(
         RapiContext *context,
         LPCWSTR lpFileName,
@@ -33,7 +42,7 @@ HANDLE _CeCreateFile2(
         return INVALID_HANDLE_VALUE;
 
     rapi_buffer_read_uint32(context->recv_buffer, &context->last_error);
-    rapi_buffer_read_uint32(context->recv_buffer, &handle);
+    read_result(context, &handle);
 
     return handle;
 }
@@ -62,7 +71,7 @@ BOOL _CeWriteFile2(
         return false;
 
     rapi_buffer_read_uint32(context->recv_buffer, &context->last_error);
-    rapi_buffer_read_uint32(context->recv_buffer, &return_value);
+    read_result(context, &return_value);
 
     rapi_buffer_read_uint32(context->recv_buffer, &bytes_written);
     if (lpNumberOfBytesWritten)
@@ -86,7 +95,7 @@ BOOL _CeCloseHandle2(
         return false;
 
     rapi_buffer_read_uint32(context->recv_buffer, &context->last_error);
-    rapi_buffer_read_uint32(context->recv_buffer, &return_value);
+    read_result(context, &return_value);
 
     return return_value;
 }
@@ -105,7 +114,7 @@ BOOL _CeDeleteFile2(
         return 0;
 
     rapi_buffer_read_uint32(context->recv_buffer, &context->last_error);
-    rapi_buffer_read_uint32(context->recv_buffer, &return_value);
+    read_result(context, &return_value);
 
     return return_value;
 }
@@ -142,7 +151,10 @@ BOOL _CeCreateProcess2(
 	
     rapi_buffer_read_uint32(context->recv_buffer, &context->last_error);
     synce_trace("last_error = %i", context->last_error);
-    rapi_buffer_read_uint32(context->recv_buffer, &result);
+    read_result(context, &result);
+    /* An error left from before, if it did start. */
+    if ( result )
+        context->last_error = 0;
     synce_trace("result = %i", result);
 
 	if ( !rapi_buffer_read_data(context->recv_buffer, lpProcessInformation, sizeof(PROCESS_INFORMATION)) ){
