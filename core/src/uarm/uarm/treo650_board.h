@@ -184,7 +184,12 @@ public:
         cdma = std::move(modem);
         usbRadio = std::make_unique<CdmaUsb>(*cdma, [this] { return RadioTime(); });
         usbChanged = std::move(changed);
-        ConnectRadioUart(control, trace);
+        if (control) {
+            ConnectRadioUart(control, trace);
+        } else {
+            cdma->SetTrace(trace);
+            WatchRadioPower();
+        }
     }
 
     CdmaUsb* UsbRadio() { return usbRadio.get(); }
