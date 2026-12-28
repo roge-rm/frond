@@ -2139,9 +2139,11 @@ void Omap1510::setBattery(unsigned percent, bool charger) {
     impl->setPending(impl->level2, 5, impl->mpuio.status & ~impl->mpuio.mask);
 }
 
+bool Omap1510::lcdEnabled() const { return impl->lcd.control & 1; }
+
 bool Omap1510::powerSleeping() const {
     // The Tungsten T's DSP sleeps too. The others have it off all the time.
-    return (impl->dsp.asleep || !impl->board.tungstenT) && !(impl->lcd.control & 1);
+    return (impl->dsp.asleep || !impl->board.tungstenT) && !lcdEnabled();
 }
 
 AudioInputDemand Omap1510::microphoneDemand() const {

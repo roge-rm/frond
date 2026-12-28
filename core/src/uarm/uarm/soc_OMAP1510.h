@@ -170,6 +170,7 @@ class Omap1510 {
     // The Treo 600's light behind the keys.
     bool keyboardLight() const;
     void setBattery(unsigned percent, bool charger);
+    bool lcdEnabled() const;
     bool powerSleeping() const;
     AudioInputDemand microphoneDemand() const;
     void runUntil(uint64_t end);

@@ -473,7 +473,10 @@ void SocTungstenT::PumpInput(uint64_t now) {
         // waits and is then held for as long.
         const bool option = board.treo600 && next.keyDown && next.key == treoKey(20);
         const bool waited = optionSettled && next.keyDown;
-        keyNextEdge[next.key] = now + (option || waited ? optionMs : minimumKeyMs) * inputPeriod;
+        // Keep the wake key down through the first half second, even if the DSP is still awake.
+        const bool wake = next.keyDown && board.tungstenT && !machine->lcdEnabled();
+        const unsigned holdMs = wake ? 500 : (option || waited ? optionMs : minimumKeyMs);
+        keyNextEdge[next.key] = now + holdMs * inputPeriod;
         if (next.keyDown) optionSettled = option ? keyNextEdge[next.key] : 0;
         SetKey(next.key, next.keyDown);
     }
