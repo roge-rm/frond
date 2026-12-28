@@ -31,6 +31,8 @@ public:
     virtual Status resize(uint64_t size) = 0;
     virtual Status size(uint64_t& size) = 0;
     virtual Status setModified(uint64_t) { return 0; }
+    // Size and modified time as a listing would show them now. Any error makes the caller list the folder again.
+    virtual Status listed(uint64_t& size, uint64_t& modified) { (void)size; (void)modified; return 50; }
 };
 
 class DocumentTree {
@@ -50,7 +52,9 @@ public:
     virtual bool lost() const = 0;
 };
 
-// Win32 card rules over a DocumentTree. Folder listings are cached for two seconds; a find always lists again.
+// Win32 card rules over a DocumentTree. Folder listings are cached for two seconds and follow the guest's own changes in
+// place, which doesn't make them last longer. A wildcard find always lists again. A name that isn't in a listing lists the
+// folder again once the listing is older than its settle time.
 class DocumentFolderFs final : public FolderFs {
 public:
     using Clock = std::function<uint64_t()>;  // Milliseconds.
@@ -87,14 +91,13 @@ private:
     struct Listing {
         std::string id;
         std::vector<Child> children;
-        uint64_t listed = 0;
+        uint64_t listed = 0, settle = 0;  // Milliseconds.
     };
     struct Location {
         std::string parentId;
         std::u16string parentKey;
         std::u16string name;  // Host spelling when it exists, else as asked. Empty for the root.
         bool exists = false;
-        bool cached = false;  // The parent listing came from the cache.
         DocEntry entry;
     };
     struct OpenFile {
@@ -114,16 +117,23 @@ private:
                 std::u16string& key) const;
     Status lookup(const std::u16string& key, const std::string& id, std::u16string_view wanted, bool fresh,
                   Location& result) const;
+    bool settled(const Listing& list) const;
+    Status missing(Status status) const;
+    void putChild(const std::u16string& parentKey, const std::string& oldId, const DocEntry& entry) const;
+    void dropChild(const std::u16string& parentKey, const std::string& id) const;
+    void dropFolder(const std::u16string& key) const;
+    void refresh(const std::u16string& parentKey, const std::string& id, DocFile& file) const;
     static Info infoOf(const DocEntry& entry);
     template <class Fn> Status retried(Fn&& fn) const;
     Status sharingBlocks(const std::string& id) const;
-    Status moveRenamed(const Location& source, const std::string& to, const std::u16string& name);
+    Status moveRenamed(const Location& source, const std::string& to, const std::u16string& name, std::string& id);
 
     std::shared_ptr<DocumentTree> tree;
     Clock clock;
     mutable std::string rootDoc;
     mutable std::map<std::u16string, Listing> cache;
     mutable bool usedCache = false;
+    mutable bool absent = false;  // The last status came from a listing without the name, not from the provider.
     std::array<OpenFile, 40> files;
 };
 
