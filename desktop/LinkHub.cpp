@@ -81,14 +81,14 @@ struct Hub::Attach {
     bool phone{false};  // Bluetooth on this Frond's radio with the mobile phone
     // A phone tied to the machine's Sync Manager profile has a radio of its own, with the phone started
     // with --sync-folder and --sync-machine.
-    QString syncFolder, syncMachine;
-    bool privateRadio() const { return phone && !syncMachine.isEmpty(); }
+    QString syncFolder, syncMachine, gpsReplay;
+    bool privateRadio() const { return !gpsReplay.isEmpty() || (phone && !syncMachine.isEmpty()); }
     QProcess* ownRadio{nullptr};
-    QProcess* ownPhone{nullptr};
-    QString ownFolder, ownCall;
+    QProcess* ownPeer{nullptr};
+    QString ownFolder, ownCall, gpsState;
     QByteArray ownOutput;
     qint64 ownStarted{-100000};
-    qint64 ownPhoneStarted{-100000};
+    qint64 ownPeerStarted{-100000};
     QLocalSocket* core{nullptr};
     bool coreUp{false};
     qint64 nextCoreTry{0};
@@ -1183,6 +1183,7 @@ QJsonObject Hub::status(const Attach* a) const {
                 o["state"] = radioProgram().isEmpty() || !radioRuns ? "noradio" : phoneProgram().isEmpty() ? "nophone" : "radio";
                 o["private"] = true;
                 if (!a->ownCall.isEmpty()) o["call"] = a->ownCall;
+                if (!a->gpsReplay.isEmpty()) o["gps"] = a->gpsState;
                 return o;
             }
             o["state"] = radioProgram().isEmpty() ? "noradio" : a->phone && phoneProgram().isEmpty() ? "nophone" : "radio";
@@ -1414,6 +1415,10 @@ void Hub::btAttach(Client* c, const QJsonObject& op) {
     a->link = op.value("link").toString();
     a->socketPath = op.value("socket").toString();
     a->phone = a->link == QLatin1String("radio") && op.value("phone").toBool();
+    if (a->link == QLatin1String("radio") && !a->phone) {
+        const auto replay = op.value("gpsReplay").toString();
+        if (QDir::isAbsolutePath(replay)) a->gpsReplay = replay;
+    }
     if (a->phone) {
         a->syncFolder = op.value("syncFolder").toString();
         a->syncMachine = op.value("syncMachine").toString();
@@ -1439,7 +1444,7 @@ void Hub::btAttach(Client* c, const QJsonObject& op) {
 }
 
 void Hub::stopOwn(Attach* a) {
-    for (auto** process : {&a->ownPhone, &a->ownRadio}) {
+    for (auto** process : {&a->ownPeer, &a->ownRadio}) {
         if (!*process) continue;
         (*process)->disconnect(this);
         if ((*process)->state() != QProcess::NotRunning) {
@@ -1450,12 +1455,13 @@ void Hub::stopOwn(Attach* a) {
         *process = nullptr;
     }
     a->ownCall.clear();
+    a->gpsState.clear();
     a->ownOutput.clear();
     if (!a->ownFolder.isEmpty()) QDir(a->ownFolder).removeRecursively();
     a->ownFolder.clear();
 }
 
-// Runs the private radio and phone of a machine with a Sync Manager profile.
+// Runs a private radio for a Sync Manager phone or a GPS replay.
 void Hub::ownTick(Attach* a) {
     const bool radioUp = a->ownRadio && a->ownRadio->state() != QProcess::NotRunning;
     if (!radioUp) {
@@ -1463,7 +1469,9 @@ void Hub::ownTick(Attach* a) {
         const auto runtime = runtimeFolder();
         if (program.isEmpty() || runtime.isEmpty() || now() - a->ownStarted < kRadioStartMs) return;
         stopOwn(a);
-        a->ownFolder = runtime + "/radio-" + QString::number(qHash(a->syncMachine), 16);
+        a->ownFolder = a->gpsReplay.isEmpty()
+            ? runtime + "/radio-" + QString::number(qHash(a->syncMachine), 16)
+            : runtime + "/gps-" + QString::number(qHash(a->socketPath), 16);
         QDir(a->ownFolder).removeRecursively();
         QDir().mkpath(a->ownFolder);
         QFile::setPermissions(a->ownFolder, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
@@ -1480,32 +1488,54 @@ void Hub::ownTick(Attach* a) {
         if (!a->ownRadio->waitForStarted(2000)) stopOwn(a);
         return;
     }
-    if (a->ownPhone && a->ownPhone->state() != QProcess::NotRunning) return;
-    if (now() - a->ownStarted < kRadioStartMs || now() - a->ownPhoneStarted < kRadioStartMs) return;
+    if (a->gpsState == "error" || (a->ownPeer && a->ownPeer->state() != QProcess::NotRunning)) return;
+    if (now() - a->ownStarted < kRadioStartMs || now() - a->ownPeerStarted < kRadioStartMs) return;
     const auto program = phoneProgram();
     if (program.isEmpty()) return;
-    a->ownPhoneStarted = now();
-    if (a->ownPhone) { a->ownPhone->disconnect(this); a->ownPhone->deleteLater(); }
+    a->ownPeerStarted = now();
+    if (a->ownPeer) { a->ownPeer->disconnect(this); a->ownPeer->deleteLater(); }
     a->ownCall.clear();
     a->ownOutput.clear();
-    auto* process = a->ownPhone = new QProcess(this);
+    auto* process = a->ownPeer = new QProcess(this);
     process->setProgram(program);
-    process->setArguments({a->ownFolder + "/bt-server-bredr", "--dun", "--sync-folder", a->syncFolder, "--sync-machine", a->syncMachine});
+    const auto socket = a->ownFolder + "/bt-server-bredr";
+    if (a->gpsReplay.isEmpty())
+        process->setArguments({socket, "--dun", "--sync-folder", a->syncFolder, "--sync-machine", a->syncMachine});
+    else
+        process->setArguments({socket, "--spp-gps", a->gpsReplay});
     process->setStandardErrorFile(QProcess::nullDevice());
     connect(process, &QProcess::readyReadStandardOutput, this, [this, a, process] {
-        if (!attaches.contains(a) || process != a->ownPhone) return;
+        if (!attaches.contains(a) || process != a->ownPeer) return;
         a->ownOutput += process->readAllStandardOutput();
         for (int end; (end = a->ownOutput.indexOf('\n')) >= 0;) {
             const auto line = QString::fromUtf8(a->ownOutput.left(end)).trimmed();
             a->ownOutput.remove(0, end + 1);
-            if (line.startsWith("DUN_STATE ")) {
+            if (!a->gpsReplay.isEmpty()) {
+                if (line.startsWith("GPS_CONNECTED ")) a->gpsState = "connected";
+                else if (line == "GPS_REPLAY_FINISHED") a->gpsState = "finished";
+                else if (line.startsWith("READY Frond GPS ") || line.startsWith("GPS_CLOSED "))
+                    a->gpsState = "ready";
+            } else if (line.startsWith("DUN_STATE ")) {
                 a->ownCall = line.mid(10);
                 if (a->ownCall == "off") a->ownCall = "idle";
             }
         }
         if (a->ownOutput.size() > 4096) a->ownOutput.clear();
     });
-    connect(process, &QProcess::started, this, [a, process] { if (process == a->ownPhone && a->ownCall.isEmpty()) a->ownCall = "idle"; });
+    if (a->gpsReplay.isEmpty()) {
+        connect(process, &QProcess::started, this, [a, process] {
+            if (process == a->ownPeer && a->ownCall.isEmpty()) a->ownCall = "idle";
+        });
+    } else {
+        connect(process, &QProcess::errorOccurred, this, [this, a, process](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart && attaches.contains(a) && process == a->ownPeer)
+                a->gpsState = "error";
+        });
+        connect(process, &QProcess::finished, this, [this, a, process](int code, QProcess::ExitStatus exit) {
+            if (attaches.contains(a) && process == a->ownPeer)
+                a->gpsState = exit == QProcess::NormalExit && code == 0 ? QString() : QStringLiteral("error");
+        });
+    }
 #ifdef Q_OS_LINUX
     process->setChildProcessModifier([] { ::prctl(PR_SET_PDEATHSIG, SIGTERM); });
 #endif

@@ -1,6 +1,7 @@
 /* Owned virtual BR/EDR protocol peer. No host Bluetooth adapter or guest API hooks. */
 #define _GNU_SOURCE
 #include <assert.h>
+#include <ctype.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -29,15 +30,17 @@ static uint16_t rfhandle,rfcid;
 static unsigned rfchannel=CHANNEL;
 static bool push_mode,hold_put,client_held,spp_mode,spp_waiting_disconnect;
 /* DUN: a phone's Dial-up Networking service, the channel's bytes going to a Hayes modem and PPP (bluetooth-dun.h). */
-static bool dun_mode, hotsync_mode;
+static bool dun_mode, hotsync_mode, gps_mode;
 /* The phone's BD_ADDR, 02:46:52:4E:44:50 (wire order here). Locally administered, so it can't
    clash with a guest's factory address or btvirt's own 00:AA:01:00:00:xx. */
 static const uint8_t phone_address[6]={0x50,0x44,0x4e,0x52,0x46,0x02};
 static const uint8_t hotsync_address[6]={0x53,0x44,0x4e,0x52,0x46,0x02};
+static const uint8_t gps_address[6]={0x47,0x44,0x4e,0x52,0x46,0x02};
 static bool address_set,peer_named,dun_disc_hangup;
-static const uint8_t* server_address(void){return hotsync_mode?hotsync_address:phone_address;}
+static const uint8_t* server_address(void){return gps_mode ? gps_address : hotsync_mode ? hotsync_address : phone_address;}
 static uint16_t service_uuid(void){return dun_mode?0x1103:spp_mode?0x1101:0x1105;}
-static const char* service_name(void){return dun_mode?"Dial-up Networking":hotsync_mode?"Frond HotSync":spp_mode?"Frond SPP endpoint":"Frond OPP endpoint";}
+static const char* service_name(void){return gps_mode ? "Frond GPS" : dun_mode ? "Dial-up Networking" : hotsync_mode ? "Frond HotSync" :
+       spp_mode ? "Frond SPP endpoint" : "Frond OPP endpoint";}
 static const char* gate_path;
 static uint8_t remote_address[6];
 static const char* output_path;
@@ -66,13 +69,25 @@ static bool element(const uint8_t*p,size_t n,struct element*e){
  else{unsigned w=1u<<(k-5);if(n<1+w)return false;h+=w;z=0;for(unsigned i=1;i<h;++i){if(z>65535)return false;z=(z<<8)|p[i];}}
  if(h>n||z>n-h)return false;e->value=p+h;e->size=z;e->span=h+z;return true;
 }
-static bool has_uuid(const uint8_t*p,size_t n,uint16_t wanted,unsigned depth){
+static bool uuid_number(const struct element* e, uint32_t* number) {
+ static const uint8_t base_tail[] = {0,0,0x10,0,0x80,0,0,0x80,0x5f,0x9b,0x34,0xfb};
+
+ if (e->type != 3) return false;
+ if (e->size == 2) {
+  *number = be16(e->value);
+  return true;
+ }
+ if (e->size == 4 || (e->size == 16 && !memcmp(e->value + 4, base_tail, sizeof(base_tail)))) {
+  *number = be32(e->value);
+  return true;
+ }
+ return false;
+}
+static bool has_uuid(const uint8_t*p,size_t n,uint32_t wanted,unsigned depth){
  if(depth>8)return false;struct element e;if(!element(p,n,&e))return false;
  if(e.type==3){
-  static const uint8_t tail[]={0,0,0x10,0,0x80,0,0,0x80,0x5f,0x9b,0x34,0xfb};
-  if(e.size==2)return be16(e.value)==wanted;
-  if(e.size==4)return be32(e.value)==wanted;
-  return e.size==16&&be32(e.value)==wanted&&!memcmp(e.value+4,tail,12);
+  uint32_t number;
+  return uuid_number(&e, &number) && number == wanted;
  }
  if(e.type==6||e.type==7){size_t at=0;while(at<e.size){struct element child;if(!element(e.value+at,e.size-at,&child))return false;if(has_uuid(e.value+at,child.span,wanted,depth+1))return true;at+=child.span;}}
  return false;
@@ -96,13 +111,30 @@ static struct bytes record(const struct selection*s){
  if(!spp_mode&&!dun_mode&&selected(s,0x303)){attr(&b,0x303);a=seq(&b);u8(&b,8);u8(&b,0xff);endseq(&b,a);}
  endseq(&b,all);return b;
 }
+// Search the full record, even when the reply requests only a few attributes.
+static bool matches_search_pattern(const struct element* pattern) {
+ const struct selection all = {.lo = {0}, .hi = {0xffff}, .n = 1};
+ const struct bytes advertised = record(&all);
+
+ if (!pattern->size) return false;
+ for (size_t offset = 0; offset < pattern->size;) {
+  struct element entry;
+  uint32_t number;
+  if (!element(pattern->value + offset, pattern->size - offset, &entry) ||
+      !uuid_number(&entry, &number) || !has_uuid(advertised.b, advertised.n, number, 0)) {
+   return false;
+  }
+  offset += entry.span;
+ }
+ return true;
+}
 struct sdplink{bool used;uint16_t handle,cid;};static struct sdplink links[32];
 static void sdp_reply(struct sdplink*l,uint8_t opcode,uint16_t transaction,const struct bytes*parameters){struct bytes b={0};u8(&b,opcode);u16(&b,transaction);u16(&b,parameters->n);add(&b,parameters->b,parameters->n);bthost_send_cid(host,l->handle,l->cid,b.b,b.n);}
 static void sdp_error(struct sdplink*l,uint16_t t,uint16_t code){struct bytes b={0};u16(&b,code);sdp_reply(l,1,t,&b);}
 static void sdp_data(const void*data,uint16_t length,void*context){
  struct sdplink*l=context;const uint8_t*p=data;if(length<5)return;uint16_t t=be16(p+1);if(be16(p+3)!=length-5){sdp_error(l,t,3);return;}
  uint8_t op=p[0];p+=5;size_t n=length-5,at=0;bool match=true;uint16_t limit;struct element pattern;struct selection attrs={0};
- if(op==2||op==6){if(!element(p,n,&pattern)||pattern.type!=6){sdp_error(l,t,3);return;}match=has_uuid(p,pattern.span,service_uuid(),0)||has_uuid(p,pattern.span,0x1002,0);at=pattern.span;}
+ if(op==2||op==6){if(!element(p,n,&pattern)||pattern.type!=6){sdp_error(l,t,3);return;}match=matches_search_pattern(&pattern);at=pattern.span;}
  else if(op==4){if(n<4||be32(p)!=RECORD_HANDLE){sdp_error(l,t,2);return;}at=4;}
  else{sdp_error(l,t,3);return;}
  if(n-at<2){sdp_error(l,t,3);return;}limit=be16(p+at);at+=2;
@@ -157,18 +189,102 @@ static void rfcomm_data(const void*data,uint16_t length,void*p){
  if(length>sizeof(obex)-obex_size){obex_status(0xc0);return;}memcpy(obex+obex_size,data,length);obex_size+=length;
  while(obex_size>=3){size_t want=be16(obex+1);if(want<3||want>OPP_MTU){obex_status(0xc0);obex_size=0;return;}if(obex_size<want)return;obex_packet(obex,want);memmove(obex,obex+want,obex_size-want);obex_size-=want;}
 }
-/* One modem or HotSync session per peer. bthost keeps each channel hook until its ACL link closes. */
+/* One serial session per peer. bthost keeps each channel hook until its ACL link closes. */
 static struct frond_dun* dun;
 static bool stream_open;
 static uint16_t stream_hooked[32];
 static unsigned stream_hooked_count;
 static char dun_state[32]="off";
 static struct bytes selftest_output;
+static FILE* gps_route;
+static bool gps_eof, gps_failed;
+static char gps_epoch[2048];
+static size_t gps_size, gps_sent, gps_line;
+static uint64_t gps_next;
 
 static uint64_t monotonic_ns(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000000000u+(uint64_t)t.tv_nsec;}
 static void dun_report(void){const char* now=frond_dun_state(dun);if(strcmp(now,dun_state)){snprintf(dun_state,sizeof(dun_state),"%s",now);printf("DUN_STATE %s\n",dun_state);fflush(stdout);}}
 
+static bool gps_sentence(const char* sentence, size_t size) {
+ if (size < 5 || sentence[0] != '$' || sentence[size - 3] != '*' ||
+     !isxdigit((unsigned char)sentence[size - 2]) || !isxdigit((unsigned char)sentence[size - 1]))
+  return false;
+ unsigned checksum = 0;
+ for (size_t i = 1; i < size - 3; ++i) {
+  const unsigned char byte = sentence[i];
+  if (byte < 32 || byte > 126 || byte == '*') return false;
+  checksum ^= byte;
+ }
+ const char hex[] = {sentence[size - 2], sentence[size - 1], 0};
+ return checksum == strtoul(hex, NULL, 16);
+}
+
+// Blank lines separate one-second epochs. The serial wire always uses CRLF.
+static bool gps_read_epoch(void) {
+ char line[128];
+ gps_sent = gps_size = 0;
+ while (fgets(line, sizeof(line), gps_route)) {
+  ++gps_line;
+  const size_t size = strcspn(line, "\r\n");
+  if (!size && (line[0] == '\n' || !strcmp(line, "\r\n"))) {
+   if (gps_size) break;
+   continue;
+  }
+  const char* ending = line + size;
+  if ((*ending ? strcmp(ending, "\n") && strcmp(ending, "\r\n") : !feof(gps_route)) ||
+      !gps_sentence(line, size) || size + 2 > sizeof(gps_epoch) - gps_size) {
+   fprintf(stderr, "Invalid GPS replay sentence or oversized epoch at line %zu\n", gps_line);
+   return false;
+  }
+  memcpy(gps_epoch + gps_size, line, size);
+  memcpy(gps_epoch + gps_size + size, "\r\n", 2);
+  gps_size += size + 2;
+ }
+ if (ferror(gps_route)) {
+  perror("Read GPS replay");
+  return false;
+ }
+ return true;
+}
+
+static void gps_flush(void) {
+ size_t space = frond_rfcomm_stream_space(host, rfhandle, rfcid);
+ if (!stream_open || !space || gps_eof) return;
+ if (gps_sent == gps_size) {
+  const uint64_t now = monotonic_ns();
+  if (now < gps_next) return;
+  if (!gps_read_epoch()) {
+   gps_failed = true;
+   mainloop_quit();
+   return;
+  }
+  if (!gps_size) {
+   gps_eof = true;
+   puts("GPS_REPLAY_FINISHED");
+   fflush(stdout);
+   return;
+  }
+  gps_next = now + 1000000000u;
+ }
+ // Keep at most one epoch queued if the guest stops granting credits.
+ while (space && gps_sent < gps_size) {
+  const size_t remaining = gps_size - gps_sent;
+  const size_t size = remaining < space ? remaining : space;
+  if (!frond_rfcomm_stream_send(host, rfhandle, rfcid, gps_epoch + gps_sent, size)) return;
+  gps_sent += size;
+  space = frond_rfcomm_stream_space(host, rfhandle, rfcid);
+ }
+}
+
+static const char* stream_name(void) {
+ return gps_mode ? "GPS" : dun ? "DUN" : "HOTSYNC";
+}
+
 static void stream_flush(void) {
+ if (gps_mode) {
+  if (stream_open) gps_flush();
+  return;
+ }
  uint8_t out[FROND_RFCOMM_MAX_FRAME];
  if (dun) {
   size_t n;
@@ -192,8 +308,8 @@ static void stream_closed(uint16_t handle, const char* reason) {
  if (!stream_open || handle != rfhandle) return;
  stream_open = false;
  if (dun) frond_dun_close(dun, monotonic_ns());
- else frond_bt_sync_close();
- printf("%s_CLOSED %s\n", dun ? "DUN" : "HOTSYNC", reason);
+ else if (hotsync_mode) frond_bt_sync_close();
+ printf("%s_CLOSED %s\n", stream_name(), reason);
  fflush(stdout);
  if (dun) dun_report();
 }
@@ -201,7 +317,7 @@ static void stream_closed(uint16_t handle, const char* reason) {
 static void stream_data(const void* data, uint16_t length, void* context) {
  if (!stream_open || (uint16_t)(uintptr_t)context != rfhandle) return;
  if (dun) frond_dun_input(dun, data, length, monotonic_ns());
- else if (!frond_bt_sync_input(data, length)) {
+ else if (hotsync_mode && !frond_bt_sync_input(data, length)) {
   stream_closed(rfhandle, "receive queue full");
   bthost_hci_disconnect(host, rfhandle, 0x13);
   return;
@@ -221,21 +337,32 @@ static bool stream_is_hooked(uint16_t handle) {
 }
 
 static void stream_connected(uint16_t handle, uint16_t cid) {
- const char* mode = dun ? "DUN" : "HOTSYNC";
+ const char* mode = stream_name();
  if (stream_open && handle != rfhandle) {
   printf("%s_BUSY handle=%04x\n", mode, handle);
   fflush(stdout);
-  if (hotsync_mode) bthost_hci_disconnect(host, handle, 0x13);
+  if (hotsync_mode || gps_mode) bthost_hci_disconnect(host, handle, 0x13);
   return;
  }
- // A retried SABM on the same HotSync channel must not restart its session.
- if (stream_open && hotsync_mode && cid == rfcid) return;
+ // A retried SABM on the same RFCOMM channel must not restart its session.
+ if (stream_open && (hotsync_mode || gps_mode) && cid == rfcid) return;
  if (stream_open) stream_closed(handle, "reopen");
  rfhandle = handle;
  rfcid = cid;
  stream_open = true;
  if (dun) frond_dun_open(dun, monotonic_ns());
- else frond_bt_sync_open();
+ else if (hotsync_mode) frond_bt_sync_open();
+ else {
+  if (fseek(gps_route, 0, SEEK_SET)) {
+   perror("Rewind GPS replay");
+   gps_failed = true;
+   mainloop_quit();
+   return;
+  }
+  gps_size = gps_sent = gps_line = 0;
+  gps_eof = false;
+  gps_next = 0;
+ }
  if (!selftest && !stream_is_hooked(handle)) {
   assert(stream_hooked_count < sizeof(stream_hooked) / sizeof(stream_hooked[0]));
   bthost_add_rfcomm_chan_hook(host, handle, CHANNEL, stream_data, (void*)(uintptr_t)handle);
@@ -255,7 +382,7 @@ static void stream_link_gone(uint16_t handle) {
  stream_closed(handle, "link");
 }
 
-static void hotsync_disc(uint16_t handle, uint16_t cid) {
+static void stream_disc(uint16_t handle, uint16_t cid) {
  if (cid == rfcid) stream_closed(handle, "disc");
 }
 
@@ -267,8 +394,8 @@ static void stream_watch_disc(const uint8_t* p, size_t n) {
   stream_closed(rfhandle, "disc");
 }
 
-static void rfcomm_connected(uint16_t h,uint16_t c,void*p,bool ok){assert(ok);if(dun_mode||hotsync_mode){stream_connected(h,c);return;}rfhandle=h;rfcid=c;bthost_add_rfcomm_chan_hook(host,h,CHANNEL,rfcomm_data,NULL);printf("RFCOMM_CONNECTED channel=%u handle=%04x\n",CHANNEL,h);fflush(stdout);}
-static void rfcomm_closed(uint16_t h,uint16_t c,void*p){if(dun_mode||hotsync_mode){if(c==rfcid)stream_closed(h,"l2cap");return;}printf("RFCOMM_L2CAP_CLOSED complete=%u\n",completed);fflush(stdout);}
+static void rfcomm_connected(uint16_t h,uint16_t c,void*p,bool ok){assert(ok);if(dun_mode||hotsync_mode||gps_mode){stream_connected(h,c);return;}rfhandle=h;rfcid=c;bthost_add_rfcomm_chan_hook(host,h,CHANNEL,rfcomm_data,NULL);printf("RFCOMM_CONNECTED channel=%u handle=%04x\n",CHANNEL,h);fflush(stdout);}
+static void rfcomm_closed(uint16_t h,uint16_t c,void*p){if(dun_mode||hotsync_mode||gps_mode){if(c==rfcid)stream_closed(h,"l2cap");return;}printf("RFCOMM_L2CAP_CLOSED complete=%u\n",completed);fflush(stdout);}
 static void send_h4(const struct iovec*iov,int n,void*p){
  uint8_t packet[65540];size_t count=0;for(int i=0;i<n;++i){assert(iov[i].iov_len<=sizeof(packet)-count);memcpy(packet+count,iov[i].iov_base,iov[i].iov_len);count+=iov[i].iov_len;}
  size_t at=0;while(at<count){ssize_t z=send(sk,packet+at,count-at,MSG_NOSIGNAL);if(z<0&&errno==EINTR)continue;assert(z>0);at+=z;}
@@ -389,12 +516,12 @@ static bool open_client_sdp(void*p){const uint8_t request[]={1,0,0x4f,0};assert(
 static void client_connected(uint16_t h,void*p){sdp_handle=h;timeout_add(500,open_client_sdp,NULL,NULL);}
 static bool deadline(void*p){fprintf(stderr,"Owned OPP peer deadline\n");mainloop_quit();return false;}
 
-static void send_name(void){uint8_t cmd[252]={1,0x13,0x0c,248};const char*name=dun_mode?"Frond Phone":hotsync_mode?"Frond HotSync":"Frond OPP endpoint";memcpy(cmd+4,name,strlen(name)+1);assert(send(sk,cmd,sizeof(cmd),MSG_NOSIGNAL)==sizeof(cmd));}
+static void send_name(void){uint8_t cmd[252]={1,0x13,0x0c,248};const char*name=gps_mode?"Frond GPS":dun_mode?"Frond Phone":hotsync_mode?"Frond HotSync":"Frond OPP endpoint";memcpy(cmd+4,name,strlen(name)+1);assert(send(sk,cmd,sizeof(cmd),MSG_NOSIGNAL)==sizeof(cmd));}
 static void command(uint16_t op,uint8_t status,const void*data,uint8_t len,void*p){
  printf("CMD opcode=%04x status=%u len=%u\n",op,status,len);
  if(op==0x1009&&len>=7){const uint8_t*b=(const uint8_t*)data+1;printf("BDADDR_LE ");for(unsigned i=0;i<6;++i)printf("%02x",b[i]);puts("");}
  /* Read back the stable address before naming the server. */
- if(op==0xfc01&&(dun_mode||hotsync_mode)&&!push_mode){assert(!status);address_set=true;const uint8_t cmd[]={1,0x09,0x10,0};assert(send(sk,cmd,sizeof(cmd),MSG_NOSIGNAL)==sizeof(cmd));}
+ if(op==0xfc01&&(dun_mode||hotsync_mode||gps_mode)&&!push_mode){assert(!status);address_set=true;const uint8_t cmd[]={1,0x09,0x10,0};assert(send(sk,cmd,sizeof(cmd),MSG_NOSIGNAL)==sizeof(cmd));}
  if(op==0x1009&&address_set&&!peer_named){assert(!status&&len>=7&&!memcmp((const uint8_t*)data+1,server_address(),6));peer_named=true;send_name();}
  if(op==0x0c13&&dun_mode){assert(!status);/* Class of device: a phone (smartphone) with networking, object transfer and telephony. */uint8_t cmd[]={1,0x24,0x0c,3,0x0c,0x02,0x52};assert(send(sk,cmd,sizeof(cmd),MSG_NOSIGNAL)==sizeof(cmd));}
  else if(op==0x0c13&&hotsync_mode){assert(!status);/* Desktop computer. */uint8_t cmd[]={1,0x24,0x0c,3,0x04,0x01,0x00};assert(send(sk,cmd,sizeof(cmd),MSG_NOSIGNAL)==sizeof(cmd));}
@@ -404,13 +531,13 @@ static void command(uint16_t op,uint8_t status,const void*data,uint8_t len,void*
 static void ready(void){
  if(push_mode){bthost_hci_connect(host,remote_address,0);return;}
  /* Keep pairings across runs, regardless of which controller joins btvirt first. */
- if(dun_mode||hotsync_mode){uint8_t cmd[10]={1,0x01,0xfc,6};memcpy(cmd+4,server_address(),6);assert(send(sk,cmd,sizeof(cmd),MSG_NOSIGNAL)==sizeof(cmd));return;}
+ if(dun_mode||hotsync_mode||gps_mode){uint8_t cmd[10]={1,0x01,0xfc,6};memcpy(cmd+4,server_address(),6);assert(send(sk,cmd,sizeof(cmd),MSG_NOSIGNAL)==sizeof(cmd));return;}
  send_name();
 }
 static void read_h4(int fd,uint32_t events,void*p){
  static uint8_t data[65540];static size_t count;if(events&(EPOLLERR|EPOLLHUP)){mainloop_quit();return;}
  ssize_t n=recv(fd,data+count,sizeof(data)-count,MSG_DONTWAIT);if(n<0&&(errno==EAGAIN||errno==EINTR))return;if(n<=0){mainloop_quit();return;}count+=n;
- for(;;){if(!count)break;size_t want;if(data[0]==4){if(count<3)break;want=3+data[2];}else if(data[0]==2){if(count<5)break;want=5+data[3]+((size_t)data[4]<<8);}else if(data[0]==3){if(count<4)break;want=4+data[3];}else{fprintf(stderr,"Unexpected H4 type %u\n",data[0]);exit(2);}assert(want<=sizeof(data));if(count<want)break;bool disconnected_link=push_mode && client_state==5 && want==7 && data[0]==4 && data[1]==5 && data[2]==4 && !data[3] && (data[4]|data[5]<<8)==rfhandle;if(spp_mode&&!push_mode&&completed&&want==7&&data[0]==4&&data[1]==5&&data[2]==4&&!data[3]&&(data[4]|data[5]<<8)==rfhandle){disconnected=true;puts("SPP_HCI_DISCONNECT_COMPLETE");mainloop_quit();}if(!push_mode&&want==7&&data[0]==4&&data[1]==5&&!data[3])sdp_link_gone(data[4]|data[5]<<8);if((dun||hotsync_mode)&&!push_mode&&want==7&&data[0]==4&&data[1]==5&&!data[3])stream_link_gone(data[4]|data[5]<<8);if(dun&&!push_mode)stream_watch_disc(data,want);map_cids(data,want);bthost_receive_h4(host,data,want);if(disconnected_link){if(spp_mode)disconnected=true;push_link_closed=true;puts("HCI_DISCONNECT_COMPLETE");fflush(stdout);mainloop_quit();}memmove(data,data+want,count-want);count-=want;}
+ for(;;){if(!count)break;size_t want;if(data[0]==4){if(count<3)break;want=3+data[2];}else if(data[0]==2){if(count<5)break;want=5+data[3]+((size_t)data[4]<<8);}else if(data[0]==3){if(count<4)break;want=4+data[3];}else{fprintf(stderr,"Unexpected H4 type %u\n",data[0]);exit(2);}assert(want<=sizeof(data));if(count<want)break;bool disconnected_link=push_mode && client_state==5 && want==7 && data[0]==4 && data[1]==5 && data[2]==4 && !data[3] && (data[4]|data[5]<<8)==rfhandle;if(spp_mode&&!push_mode&&completed&&want==7&&data[0]==4&&data[1]==5&&data[2]==4&&!data[3]&&(data[4]|data[5]<<8)==rfhandle){disconnected=true;puts("SPP_HCI_DISCONNECT_COMPLETE");mainloop_quit();}if(!push_mode&&want==7&&data[0]==4&&data[1]==5&&!data[3])sdp_link_gone(data[4]|data[5]<<8);if((dun||hotsync_mode||gps_mode)&&!push_mode&&want==7&&data[0]==4&&data[1]==5&&!data[3])stream_link_gone(data[4]|data[5]<<8);if(dun&&!push_mode)stream_watch_disc(data,want);map_cids(data,want);bthost_receive_h4(host,data,want);if(disconnected_link){if(spp_mode)disconnected=true;push_link_closed=true;puts("HCI_DISCONNECT_COMPLETE");fflush(stdout);mainloop_quit();}memmove(data,data+want,count-want);count-=want;}
 }
 static void stopped(int sig,void*p){mainloop_quit();}
 static void debug(const char*line,void*p){printf("H4 %s\n",line);fflush(stdout);}
@@ -421,6 +548,22 @@ static void tests(void){
  const char type[]="application/x-frond-bt";struct bytes packet={0};u8(&packet,2);u16(&packet,3+3+sizeof(type)+5);u8(&packet,0x42);u16(&packet,3+sizeof(type));add(&packet,type,sizeof(type));u8(&packet,0xc3);u32(&packet,4096);rfcomm_data(packet.b,packet.n,NULL);assert(last_response[0]==0x90);
  for(unsigned offset=0;offset<4096;offset+=512){struct bytes put={0};u8(&put,offset+512==4096?0x82:2);u16(&put,518);u8(&put,offset+512==4096?0x49:0x48);u16(&put,515);for(unsigned i=offset;i<offset+512;++i)u8(&put,(uint8_t)((i*73+17)^((i>>8)*31)));rfcomm_data(put.b,2,NULL);rfcomm_data(put.b+2,put.n-2,NULL);assert(last_response[0]==(offset+512==4096?0xa0:0x90));}
  assert(completed&&payload_size==4096);puts("PASS owned SDP record and fragmented OBEX Connect/Put exact4096");
+}
+static void sdp_search_tests(void) {
+ spp_mode = true;
+ const uint8_t l2cap[] = {0x35, 3, 0x19, 0x01, 0x00};
+ const uint8_t l2cap_and_spp[] = {0x35, 8, 0x1a, 0, 0, 0x01, 0x00, 0x19, 0x11, 0x01};
+ const uint8_t browse[] = {0x35, 3, 0x19, 0x10, 0x02};
+ const uint8_t pnp[] = {0x35, 3, 0x19, 0x12, 0x00};
+ const uint8_t spp_and_pnp[] = {0x35, 6, 0x19, 0x11, 0x01, 0x19, 0x12, 0x00};
+ struct element pattern;
+
+ assert(element(l2cap, sizeof(l2cap), &pattern) && matches_search_pattern(&pattern));
+ assert(element(l2cap_and_spp, sizeof(l2cap_and_spp), &pattern) && matches_search_pattern(&pattern));
+ assert(element(browse, sizeof(browse), &pattern) && matches_search_pattern(&pattern));
+ assert(element(pnp, sizeof(pnp), &pattern) && !matches_search_pattern(&pattern));
+ assert(element(spp_and_pnp, sizeof(spp_and_pnp), &pattern) && !matches_search_pattern(&pattern));
+ puts("PASS SDP searches match all requested UUIDs against the SPP record");
 }
 static void spp_tests(void){spp_mode=true;selftest=true;struct selection s={.lo={0},.hi={0xffff},.n=1};struct bytes r=record(&s);assert(has_uuid(r.b,r.n,0x1101,0)&&!has_uuid(r.b,r.n,0x1105,0)&&!has_uuid(r.b,r.n,8,0));uint8_t bytes[128];for(size_t at=0;at<4096;at+=sizeof(bytes)){for(size_t i=0;i<sizeof(bytes);++i)bytes[i]=(uint8_t)(((at+i)*73+19)^(((at+i)>>8)*11));struct bytes f=uih_frame(bytes,sizeof(bytes));assert(f.n==133&&f.b[2]==0&&f.b[3]==1&&!memcmp(f.b+4,bytes,sizeof(bytes)));rfcomm_data(bytes,sizeof(bytes),NULL);}assert(completed&&payload_size==4096);for(size_t i=0;i<4096;++i)assert(payload[i]==(uint8_t)((i*73+19)^((i>>8)*11)));puts("PASS SPP UUID1101, extended UIH framing and exact4096 stream");}
 static void dun_tests(void){
@@ -467,7 +610,7 @@ static void hotsync_tests(void) {
   assert(!memcmp(reply, wakeup, 3) && reply[10] == 2);  // PADP ACK
   assert(!memcmp(reply + 16, wakeup, 3) && reply[26] == 1 && reply[30] == 2);  // CMP INIT
   if (i == 0) {
-   hotsync_disc(1, 0x40);
+   stream_disc(1, 0x40);
   } else {
    stream_link_gone(1);
   }
@@ -478,13 +621,13 @@ static void hotsync_tests(void) {
 
 int main(int argc,char**argv){
  if(argc==2&&!strcmp(argv[1],"--selftest-hotsync")){hotsync_tests();return 0;}
- if(argc==2&&!strcmp(argv[1],"--selftest-spp")){spp_tests();return 0;}
+ if(argc==2&&!strcmp(argv[1],"--selftest-spp")){sdp_search_tests();spp_tests();return 0;}
  if(argc==2&&!strcmp(argv[1],"--selftest-dun")){dun_tests();return 0;}
  if(argc==2&&!strcmp(argv[1],"--selftest")){tests();return 0;}assert(argc>=3);
  /* SOCKET OUTPUT [options] for OPP and SPP; SOCKET --dun [--pin PIN] [--sync-folder DIR [--sync-profile NAME]]
     for the phone; SOCKET --spp-hotsync --sync-folder DIR [--sync-profile NAME] [--pin PIN]
     for the HotSync desktop; SOCKET --dun-dial ADDRESS for the phone test client. */
- const char *sync_folder=NULL, *sync_profile=NULL, *sync_machine=NULL;
+ const char *sync_folder=NULL, *sync_profile=NULL, *sync_machine=NULL, *gps_path=NULL;
  int first=3;if(!strncmp(argv[2],"--",2))first=2;else output_path=argv[2];
  for(int at=first;at<argc;++at){
   if(!strcmp(argv[at],"--sync-folder")||!strcmp(argv[at],"--sync-profile")||!strcmp(argv[at],"--sync-machine")){
@@ -495,6 +638,14 @@ int main(int argc,char**argv){
    if(!strcmp(option,"--sync-folder"))sync_folder=argv[at];
    else if(!strcmp(option,"--sync-profile"))sync_profile=argv[at];
    else sync_machine=argv[at];
+   continue;
+  }
+  if (!strcmp(argv[at], "--spp-gps")) {
+   if (++at >= argc || !argv[at][0] || !strncmp(argv[at], "--", 2)) {
+    fputs("--spp-gps needs a replay file\n", stderr);
+    return 2;
+   }
+   gps_path = argv[at];
    continue;
   }
   if(!strcmp(argv[at],"--spp-hotsync")){hotsync_mode=true;continue;}
@@ -516,10 +667,22 @@ int main(int argc,char**argv){
   spp_mode = true;
   frond_bt_sync_configure(sync_folder, sync_profile);
  }
- assert(!hold_put||!push_mode);assert(!dun_disc_hangup||(dun_mode&&push_mode));assert(!gate_path||push_mode);assert((dun_mode||hotsync_mode)!=!!output_path&&!(dun_mode&&spp_mode));if(output_path)assert(access(output_path,F_OK)!=0);
+ if (gps_path) {
+  if (dun_mode || hotsync_mode || spp_mode || push_mode || output_path || hold_put || gate_path || dun_disc_hangup) {
+   fputs("Use SOCKET --spp-gps REPLAY [--pin PIN]\n", stderr);
+   return 2;
+  }
+  gps_route = fopen(gps_path, "r");
+  if (!gps_route) {
+   perror(gps_path);
+   return 2;
+  }
+  gps_mode = spp_mode = true;
+ }
+ assert(!hold_put||!push_mode);assert(!dun_disc_hangup||(dun_mode&&push_mode));assert(!gate_path||push_mode);assert((dun_mode||hotsync_mode||gps_mode)!=!!output_path&&!(dun_mode&&spp_mode));if(output_path)assert(access(output_path,F_OK)!=0);
  if(dun_mode&&!push_mode){dun=frond_dun_create(sync_folder,sync_profile,sync_machine);if(!dun){fprintf(stderr,"slirp did not start\n");return 2;}}
  sk=socket(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0);assert(sk>=0);struct sockaddr_un a={.sun_family=AF_UNIX};assert(strlen(argv[1])<sizeof(a.sun_path));strcpy(a.sun_path,argv[1]);
  /* The phone may start beside a btvirt that hasn't made its socket yet. */
- for(int tries=(dun_mode||hotsync_mode)&&!push_mode?50:1;connect(sk,(void*)&a,sizeof(a));){assert(--tries>0);usleep(100000);}
- mainloop_init();host=bthost_create();assert(host);bthost_set_send_handler(host,send_h4,NULL);bthost_set_debug(host,debug,NULL,NULL);bthost_set_cmd_complete_cb(host,command,NULL);bthost_notify_ready(host,ready);bthost_set_pin_code(host,(const uint8_t*)pin_code,strlen(pin_code));if(push_mode)bthost_set_connect_cb(host,client_connected,NULL);else{bthost_add_l2cap_server(host,1,sdp_connected,sdp_closed,NULL);bthost_add_l2cap_server(host,3,NULL,rfcomm_closed,NULL);bthost_add_rfcomm_server(host,CHANNEL,rfcomm_connected,NULL);if(hotsync_mode)frond_rfcomm_stream_enable(host,CHANNEL,hotsync_disc);}assert(!mainloop_add_fd(sk,EPOLLIN,read_h4,NULL,NULL));bthost_start(host);if(push_mode)timeout_add(60000,deadline,NULL,NULL);if(gate_path)timeout_add(20,check_gate,NULL,NULL);if((dun||hotsync_mode)&&!push_mode)timeout_add(5,stream_tick,NULL,NULL);mainloop_run_with_signal(stopped,NULL);printf("RESULT put_complete=%u disconnect_seen=%u bytes=%zu\n",completed,disconnected,payload_size);bthost_destroy(host);close(sk);if(hotsync_mode){frond_bt_sync_close();return 0;}if(dun_mode&&!push_mode){frond_dun_destroy(dun);return 0;}return completed && disconnected && (!push_mode || push_link_closed) && !client_failed?0:2;
+ for(int tries=(dun_mode||hotsync_mode||gps_mode)&&!push_mode?50:1;connect(sk,(void*)&a,sizeof(a));){assert(--tries>0);usleep(100000);}
+ mainloop_init();host=bthost_create();assert(host);bthost_set_send_handler(host,send_h4,NULL);bthost_set_debug(host,debug,NULL,NULL);bthost_set_cmd_complete_cb(host,command,NULL);bthost_notify_ready(host,ready);bthost_set_pin_code(host,(const uint8_t*)pin_code,strlen(pin_code));if(push_mode)bthost_set_connect_cb(host,client_connected,NULL);else{bthost_add_l2cap_server(host,1,sdp_connected,sdp_closed,NULL);bthost_add_l2cap_server(host,3,NULL,rfcomm_closed,NULL);bthost_add_rfcomm_server(host,CHANNEL,rfcomm_connected,NULL);if(hotsync_mode||gps_mode)frond_rfcomm_stream_enable(host,CHANNEL,stream_disc);}assert(!mainloop_add_fd(sk,EPOLLIN,read_h4,NULL,NULL));bthost_start(host);if(push_mode)timeout_add(60000,deadline,NULL,NULL);if(gate_path)timeout_add(20,check_gate,NULL,NULL);if((dun||hotsync_mode||gps_mode)&&!push_mode)timeout_add(5,stream_tick,NULL,NULL);mainloop_run_with_signal(stopped,NULL);printf("RESULT put_complete=%u disconnect_seen=%u bytes=%zu\n",completed,disconnected,payload_size);bthost_destroy(host);close(sk);if(gps_mode){fclose(gps_route);return gps_failed?2:0;}if(hotsync_mode){frond_bt_sync_close();return 0;}if(dun_mode&&!push_mode){frond_dun_destroy(dun);return 0;}return completed && disconnected && (!push_mode || push_link_closed) && !client_failed?0:2;
 }
