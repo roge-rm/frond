@@ -447,7 +447,18 @@ object Firmware {
         }
     }
 
+    private val treoArchives = listOf(
+        "palm-treo680" to KnownFile("Treo680_2_11_ATT_SDupdater.zip", 19243365L, "fc295cd2f8ad48a705731daa54276f7a4b91a7ca80c959ee08a7f1085b23de6f"),
+        "palm-treo680" to KnownFile("Treo680_2_12_ROW_SDupdater.zip", 23895615L, "5551f3672b5ba0df8e4bd7a7f2e8d1f08fdb452d77d336cdd7201f67a75cd1ed"),
+        "palm-treo700p" to KnownFile("SprintTreo700pSDUpdate.zip", 17692276L, "1c51bd293b8b5e0ecb5f5c9ad66b8ef7faa32543fddfa25d9881b8660452a280"),
+        "palm-treo755p" to KnownFile("Treo755p_1_07_SPNT_SDupdater.zip", 18859886L, "801bc93aca64896d463652a6b020452e7f6b02c13804dfc9001cc7b0d944948c"),
+        "palm-centro" to KnownFile("Palm-CentroCDMA.split_.zip", 15647246L, "b1534375edbffbb5fa7ea834ae12042617e9f4aaad482262dbd594cc995bea25"),
+        "palm-centro" to KnownFile("Palm-CentroGSM.split_.zip", 15991642L, "c67e0202cd7d86b18231c8ac35555487d16ec1a0e3b3d9bfc4c54acb87c749fa"),
+    )
+    private fun treoArchive(file: File) = treoArchives.firstOrNull { matches(file, it.second) }?.first
+
     fun detect(nor: File): Device? {
+        treoArchive(nor)?.let { return Device.byId(it) }
         PalmUpdater.inspect(nor)?.let { return Device.byId(it.id) }
         P900FirmwareNative.detect(nor.path)?.let { return Device.byId(it) }
         NewtonFirmwareNative.device(nor)?.let { return it }
@@ -972,6 +983,7 @@ object Firmware {
                     }
                 }
             }
+            if (treoArchive(to) != null) return null
             if (PalmUpdater.inspect(to) != null) {
                 val error = PalmUpdater.rejection(to, device)
                 if (error != null) to.delete()
@@ -1076,6 +1088,12 @@ object Firmware {
     // Returns a message to show, or null when the files are fine. nand is null when none was chosen.
     fun check(device: Device, nor: File, nand: File?, anyFirmware: Boolean = false,
               unsupported: Unsupported? = null, stored: Boolean = false): String? {
+        if (device.centro || device.treoSdUpdater) return when {
+            treoArchive(nor) != device.id -> "Choose the ${device.firmwareLabel} for ${device.label}."
+            device.centro && nand?.let { treoArchive(it) } != "palm-treo680" -> "Choose the Treo 680 SD updater ZIP for the Centro loaders."
+            !device.centro && nand != null -> "Choose only the SD updater ZIP."
+            else -> null
+        }
         if (device.palmUpdater || PalmUpdater.inspect(nor) != null) return PalmUpdater.check(device, nor, nand, unsupported)
         if (device.os == "newton-os") {
             val allowOther = anyFirmware || unsupported?.allowed == true

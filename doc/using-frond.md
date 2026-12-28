@@ -32,6 +32,7 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 | Palm T\|X | 5.4 | 320×480 colour | SD | yes | yes | yes | virtual Wi-Fi | USB, serial |
 | Palm Treo 600 | 5.2.1 | 160×160 colour | SD | yes | yes | | | USB |
 | Palm Treo 650 | 5.4 | 320×320 colour | SD | yes | yes | yes | GSM GPRS or Sprint 1x | USB, serial |
+| Palm Treo 680, 700p and 755p, Centro | 5.4 | 320×320 colour | SD | yes | yes | | | serial |
 | Palm Tungsten T | 5.0 | 320×320 colour | SD | yes | yes | yes | | USB, serial |
 | Palm Tungsten T2 | 5.2.1 | 320×320 colour | SD | yes | yes | yes | | USB, serial |
 | Palm Tungsten E | 5.2.1 | 320×320 colour | SD | yes | yes | | | USB |
@@ -277,6 +278,10 @@ Which file each device takes. The sections below cover the ones that need more.
 | Palm T\|X | 16 MiB | 132 MiB raw dump, with spare bytes |
 | Palm Treo 600 | Cingular GSM 1.11 updater as its ZIP or PRC, or the raw 8 MB flash | none |
 | Palm Treo 650 | [Palm updater EXE or ZIP](#palm-treo-650) | built from the updater |
+| Palm Treo 680 | Palm SD updater ZIP, AT&T 2.11 or ROW 2.12 | none |
+| Palm Treo 700p | SprintTreo700pSDUpdate.zip | none |
+| Palm Treo 755p | Treo755p_1_07_SPNT_SDupdater.zip | none |
+| Palm Centro | Palm-CentroCDMA.split_.zip or Palm-CentroGSM.split_.zip | Treo 680 SD updater ZIP for the boot loaders |
 | Palm Tungsten T | [Palm-TungstenT.split_.zip](#palm-tungsten-t-and-t2) | none |
 | Palm Tungsten T2 | [Palm-TungstenT2.split_.zip](#palm-tungsten-t-and-t2) | none |
 | Palm Tungsten E | 3,997,696 bytes | none |
@@ -759,7 +764,7 @@ Set these when you add a machine, or in Edit settings while it's stopped. On And
 | Screen only | Every device. Hides the frame, the button bar and its controls and scales the LCD into the available space. The Palm OS devices keep the Graffiti area when it is open. |
 | Touch controls | Show, Hide or Hide with a controller (the default), set in the app settings and overridden per machine. Hidden takes away the on-screen buttons, jog panels and drawn keyboards, and on Android the bar and the keyboard button. Touch controls in the Machine menu (⋮ on Android) switches it for the machine. |
 | Open slider | Tungsten T, T2 and T3. Opens the Graffiti area below the screen. On the Zire 71 it uncovers the camera. |
-| Show keyboard | Treo 600 and 650, CLIÉ TG50, NX60, NX70V, NX73V, NX80V, NZ90, UX50 and UX40, iPAQ h4350, HP 360LX, Device Emulator and the Psions. It draws the keyboard under the screen. Off while Screen only is on. |
+| Show keyboard | Treo 600, 650, 680, 700p and 755p, Centro, CLIÉ TG50, NX60, NX70V, NX73V, NX80V, NZ90, UX50 and UX40, iPAQ h4350, HP 360LX, Device Emulator and the Psions. It draws the keyboard under the screen. Off while Screen only is on. |
 | Jog controls, Jog in landscape | On the TH55, choose Hidden or Left of screen. On the NX60, NX70V, NX73V, NX80V and NZ90, choose Hidden, Left of screen or Left of keyboard. On the TG50, Jog controls are Hidden, Left of screen or Left of keyboard; with the game controller in, Left of keyboard puts them left of the controller. Jog in landscape is where they go once the game controller's grips are either side of the screen: Hidden, Left of controller, Under screen or Over screen. Under and over turn them on their side, with jog up on the left. |
 | Sound | Turns Palm sound on or off. It can also be switched in the Display panel or the bar. |
 | Low-latency audio | Less delay between a tap and the sound. See below. |
@@ -889,7 +894,7 @@ Panning is manual.
 
 ## Storage cards
 
-The T|X, LifeDrive, Treo 600 and 650, Tungsten T, T2, T3, T5, C and E, E2, E3, Zire 31, 71 and 72, h4350, rx1950 and rx5915 take an SD card, the Zaurus a CompactFlash and an SD card, the HP 360LX a CompactFlash or PC Card, the Series 5, 5mx family and Osaris a CompactFlash card, the Geofox One a PC Card, the TG50, NX60, NX70V, NZ90, TJ25, TJ27, TJ35, TJ37 and CLIÉ T415 a Memory Stick, the NX73V and NX80V a Memory Stick and a CompactFlash card. The Z22, Zire 21, the Revos and the Pilots and PalmPilots take no card. The rx1950 takes cards from 32 MB to 2 GB. Format a new one as FAT16 on your computer first. The m125, m130, m500, c500, m505, m515 and m520 take one SD or MMC card, handled like the Zodiac and Dana cards in [Two-slot cards](#zodiac-and-68k-palm-cards). A card is its own thing, kept in the Cards drawer, and sits in one machine at a time. Delete a machine and its card stays in the drawer.
+The T|X, LifeDrive, Treo 600, 650, 680, 700p and 755p, Centro, Tungsten T, T2, T3, T5, C and E, E2, E3, Zire 31, 71 and 72, h4350, rx1950 and rx5915 take an SD card, the Zaurus a CompactFlash and an SD card, the HP 360LX a CompactFlash or PC Card, the Series 5, 5mx family and Osaris a CompactFlash card, the Geofox One a PC Card, the TG50, NX60, NX70V, NZ90, TJ25, TJ27, TJ35, TJ37 and CLIÉ T415 a Memory Stick, the NX73V and NX80V a Memory Stick and a CompactFlash card. The Z22, Zire 21, the Revos and the Pilots and PalmPilots take no card. The rx1950 takes cards from 32 MB to 2 GB. Format a new one as FAT16 on your computer first. The m125, m130, m500, c500, m505, m515 and m520 take one SD or MMC card, handled like the Zodiac and Dana cards in [Two-slot cards](#zodiac-and-68k-palm-cards). A card is its own thing, kept in the Cards drawer, and sits in one machine at a time. Delete a machine and its card stays in the drawer.
 
 The iPAQ 210 takes SD, SDHC and CompactFlash. Its 4, 8, 16 and 32 GB SDHC choices make FAT32 cards. Use the guest to work with files on FAT32. A Socket Low Power Ethernet adapter can go in the CompactFlash slot when it is empty.
 

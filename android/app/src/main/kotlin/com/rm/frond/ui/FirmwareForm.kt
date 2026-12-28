@@ -302,7 +302,7 @@ internal fun FirmwareRows(form: FirmwareForm, zaurus: Boolean, stored: Boolean) 
                 trailingContent = { TextButton(onClick = launch, enabled = !form.busy) { Text("Choose") } },
             )
         } else if (device?.hasSecondaryNand != false) ListItem(
-            headlineContent = { Text(if (device?.rx1950 == true) "OS image (CEOS.nbf)" else if (device?.nandRequired == false) "NAND image (optional)" else "NAND image") },
+            headlineContent = { Text(if (device?.centro == true) "Treo 680 SD updater ZIP" else if (device?.rx1950 == true) "OS image (CEOS.nbf)" else if (device?.nandRequired == false) "NAND image (optional)" else "NAND image") },
             supportingContent = { Text(form.name(form.nand) ?: "Not chosen", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             trailingContent = { TextButton(onClick = { pickNand.launch(arrayOf("*/*")) }, enabled = !form.busy) { Text("Choose") } },
         )

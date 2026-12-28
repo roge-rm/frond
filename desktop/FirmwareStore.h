@@ -330,7 +330,7 @@ inline bool storedAnyFirmware(const QString& root, Device device) {
     return QFileInfo(anyFirmwareMarker(root, device)).isFile();
 }
 inline QString storedNand(const QString& root, Device device) {
-    if (singleNandDevice(device) || isIpaq210(device) || isClieSplit(device) || isPalmUpdater(device)) return {};
+    if (singleNandDevice(device) || isIpaq210(device) || isClieSplit(device) || treoSdUpdater(device) || isPalmUpdater(device)) return {};
     const auto path = isTreo(device) ? storedTreoPair(root).second : folder(root, device) + "/nand.bin";
     return QFileInfo(path).isFile() ? path : QString();
 }
@@ -350,7 +350,7 @@ inline Device tungstenSplitDevice(tungstenFirmware::SplitRom split) {
 
 // Rebuild firmware archives in scratch before the normal NOR checks.
 inline QString norFile(const QString& path, Device device, QTemporaryDir& scratch, QString* error = nullptr) {
-    if (!QFileInfo(path).isFile()) return path;
+    if (!QFileInfo(path).isFile() || treoArchive(path) != Device::automatic) return path;
     if (QFile updater(path); updater.open(QIODevice::ReadOnly) && palmUpdater(updater).device != Device::automatic) return path;
     const auto split = tungstenFirmware::IdentifySplitRom(path.toStdString());
     const auto detected = tungstenSplitDevice(split);
@@ -410,6 +410,7 @@ inline QString norFile(const QString& path, Device device, QTemporaryDir& scratc
 
 // The device a picked NOR is for, also from a Zodiac update.
 inline Device detectPicked(const QString& path) {
+    if (auto model = treoArchive(path); model != Device::automatic) return model;
     if (treoUpdater(path)) return treoDevice;
     if (QFile updater(path); QFileInfo(path).isFile() && updater.open(QIODevice::ReadOnly))
         if (const auto found = palmUpdater(updater).device; found != Device::automatic)
@@ -498,7 +499,7 @@ inline QString importImages(const QString& root, Device chosen, const QString& n
         QFile file(marker);
         return file.open(QIODevice::WriteOnly);
     };
-    if (singleNandDevice(device) || isIpaq210(device) || isClieSplit(device) || isPalmUpdater(device)) {
+    if (singleNandDevice(device) || isIpaq210(device) || isClieSplit(device) || treoSdUpdater(device) || isPalmUpdater(device)) {
         QLockFile lock(directory + "/.firmware.lock");
         if (isClieSplit(device) && !lock.tryLock(5000)) return QStringLiteral("Couldn't lock the firmware folder.");
         if (!setMarker(markerOn)) { setMarker(hadMarker); return QStringLiteral("Couldn't save the firmware."); }
@@ -512,7 +513,7 @@ inline QString importImages(const QString& root, Device chosen, const QString& n
         qint64 count;
         while ((count = input.read(buffer, sizeof(buffer))) > 0)
             if (output.write(buffer, count) != count) { setMarker(hadMarker); return QStringLiteral("Couldn't save the firmware."); }
-        const auto expected = isClieSplit(device) || isPalmUpdater(device) ? input.size() : isIpaq210(device) ? qint64(ipaq210Update.bytes)
+        const auto expected = isClieSplit(device) || treoSdUpdater(device) || isPalmUpdater(device) ? input.size() : isIpaq210(device) ? qint64(ipaq210Update.bytes)
                               : isH4350(device) ? qint64(H4350Doc::rawBytes) : qint64(profile(device).nandSize);
         if (count < 0 || output.size() != expected || !output.commit()) {
             setMarker(hadMarker);

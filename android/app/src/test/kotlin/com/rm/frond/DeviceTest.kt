@@ -7,6 +7,37 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class DeviceTest {
+    @Test fun treoSdUpdates() {
+        for (id in listOf("palm-treo680", "palm-treo700p", "palm-treo755p", "palm-centro")) {
+            val d = checkNotNull(Device.byId(id))
+            assertTrue(d.silentSwitch && d.coreDefaultsFast)
+            assertEquals(id == "palm-centro", d.hasSecondaryNand)
+            assertTrue(Firmware.check(d, java.io.File("missing.zip"), null) != null)
+        }
+    }
+
+    @Test fun stockTreoArchives() {
+        val path = System.getenv("FROND_PALM_UPDATES")
+        org.junit.Assume.assumeTrue(!path.isNullOrEmpty())
+        val root = java.io.File(checkNotNull(path))
+        val loaders = root.resolve("Treo-680/Treo680_2_12_ROW_SDupdater.zip")
+        for ((id, name) in listOf(
+            "palm-treo680" to "Treo-680/Treo680_2_11_ATT_SDupdater.zip",
+            "palm-treo680" to "Treo-680/Treo680_2_12_ROW_SDupdater.zip",
+            "palm-treo700p" to "Treo-700p/SprintTreo700pSDUpdate.zip",
+            "palm-treo755p" to "Treo-755p/Treo755p_1_07_SPNT_SDupdater.zip",
+            "palm-centro" to "Centro/Palm-CentroCDMA.split_.zip",
+            "palm-centro" to "Centro/Palm-CentroGSM.split_.zip",
+        )) {
+            val file = root.resolve(name)
+            val device = checkNotNull(Firmware.detect(file))
+            assertEquals(id, device.id)
+            assertNull(Firmware.check(device, file, loaders.takeIf { device.centro }))
+            assertTrue(Firmware.check(device, file, file) != null)
+            if (device.centro) assertTrue(Firmware.check(device, file, null) != null)
+        }
+    }
+
     @Test
     fun namesMatchTheCoreTable() {
         assertEquals("palm-tx", Device.TX.id)

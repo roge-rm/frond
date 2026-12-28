@@ -214,7 +214,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         const bool ipaq210 = frondFirmware::isIpaq210(selected);
         const bool x51v = selected == frondFirmware::aximX51vDevice;
         const bool clieSplit = frondFirmware::isClieSplit(selected);
-        const bool palmUpdater = frondFirmware::isPalmUpdater(selected);
+        const bool palmUpdater = frondFirmware::isPalmUpdater(selected) || frondFirmware::treoSdUpdater(selected);
         const auto id = mdeChoice->currentData().toString();
         mdeChoice->clear();
         if (mde) {
@@ -277,6 +277,8 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
                                  : ipaq210 ? tr("Firmware image (HPImage.bin)")
                                  : x51v ? tr("Firmware image (.nb0 or ZIP)")
                                  : clieSplit ? tr("Split ROM ZIP")
+                                 : int(selected) == deviceTypePalmCentro ? tr("Centro split ROM ZIP")
+                                 : frondFirmware::treoSdUpdater(selected) ? tr("SD updater ZIP")
                                  : treo || palmUpdater ? tr("Firmware updater (ZIP or EXE)")
                                  : selected == frondFirmware::treo600Device ? tr("Firmware updater (ZIP or PRC)")
                                  : frondFirmware::isTungstenSlider(selected) ? tr("Split ROM ZIP")
@@ -294,14 +296,14 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
                                  : selected == Device::automatic ? tr("Firmware image") : tr("NOR image"));
         const bool rx1950 = frondFirmware::profile(selected).board == DeviceBoard5::s3c2442Rx1950;
         nandLabel->setText(zaurus ? tr("NAND backup") :
-                           rx1950 ? tr("OS image (CEOS.nbf)")
+                           int(selected) == deviceTypePalmCentro ? tr("Treo 680 SD updater ZIP") : rx1950 ? tr("OS image (CEOS.nbf)")
                            : frondFirmware::profile(selected).requiresExplicitNand ? tr("NAND image") : tr("NAND image (optional)"));
         norLabel->setToolTip(zaurus ? tr("A dump of the boot PROM on chip select 0 (CS0).")
                              : mde ? tr("The Device Emulator image: the OS, edition and screen it was built for.")
-                             : treo || psionPro || clieSplit || palmUpdater || x51v || frondFirmware::isRx5915(selected) || selected == Device::automatic ? QString()
+                             : treo || psionPro || clieSplit || palmUpdater || int(selected) == deviceTypePalmCentro || x51v || frondFirmware::isRx5915(selected) || selected == Device::automatic ? QString()
                              : bootNand ? tr("The NAND flash image the device boots from.")
                              : tr("The device's NOR flash: the ROM it boots from."));
-        nandLabel->setToolTip(zaurus ? tr("A backup of the NAND flash with its spare bytes.")
+        nandLabel->setToolTip(int(selected) == deviceTypePalmCentro ? QString() : zaurus ? tr("A backup of the NAND flash with its spare bytes.")
                               : tr("The NAND flash: the device's storage. Some devices keep part of the OS here."));
         if (threeLinkRom) {
             form->setRowVisible(threeLinkRomLabel, sibo::supportsThreeLinkRom(int(selected)));
@@ -315,8 +317,8 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
             psionBootLabel->setText(netBook ? tr("OS image (OS.IMG or ZIP)") :
                                    psionBootUsesCard() ? tr("CompactFlash boot card image") : tr("OS image (SYS$ROM.BIN)"));
             QString storedImage;
-            if ((psionPro || netBook || ipaq210 || clieSplit || palmUpdater || rita) && frondFirmware::ready(this->root, selected))
-                storedImage = rita ? tr("Use imported firmware") : clieSplit ? tr("Use imported split ROM") : palmUpdater ? tr("Use imported updater") : ipaq210 ? tr("Use imported HPImage.bin") : tr("Use imported bootloader");
+            if ((psionPro || netBook || ipaq210 || clieSplit || palmUpdater || int(selected) == deviceTypePalmCentro || rita) && frondFirmware::ready(this->root, selected))
+                storedImage = rita || int(selected) == deviceTypePalmCentro ? tr("Use imported firmware") : clieSplit ? tr("Use imported split ROM") : palmUpdater ? tr("Use imported updater") : ipaq210 ? tr("Use imported HPImage.bin") : tr("Use imported bootloader");
             nor->setPlaceholderText(storedImage);
         }
         if (cfMode) {
@@ -543,7 +545,8 @@ QString FirmwareDialog::importImages() {
         stored = detected;
         return {};
     }
-    if ((frondFirmware::isIpaq210(detected) || frondFirmware::isClieSplit(detected) || frondFirmware::isPalmUpdater(detected)) &&
+    if ((frondFirmware::isIpaq210(detected) || frondFirmware::isClieSplit(detected) || frondFirmware::isPalmUpdater(detected) ||
+         frondFirmware::treoSdUpdater(detected) || int(detected) == deviceTypePalmCentro) &&
         machineSettings && nor->text().isEmpty() && frondFirmware::ready(root, detected)) {
         stored = detected;
         return {};
@@ -1599,8 +1602,15 @@ QSize deviceWindowSize(Device device, bool keyboard, frondSessions::JogControls 
         const auto fit = upstreamDWindowFit(UpstreamDModel::tungstenT3, keyboard);
         return {fit.width, fit.height - (screenOnly ? display.stripHeight : 0)};
     }
+    if (!screenOnly && (frondFirmware::treoSdUpdater(device) || int(device) == deviceTypePalmCentro)) {
+        const auto model = int(device) == deviceTypePalmCentro ? UpstreamDModel::centro
+                         : int(device) == deviceTypePalmTreo700p ? UpstreamDModel::treo700p
+                         : int(device) == deviceTypePalmTreo755p ? UpstreamDModel::treo755p : UpstreamDModel::treo680;
+        const auto fit = upstreamDWindowFit(model, false, keyboard);
+        return {fit.width, fit.height};
+    }
     if ((int(device) == deviceTypePalmZire71 || device == frondFirmware::treo600Device) && !screenOnly) {
-        const auto fit = upstreamDWindowFit(device == frondFirmware::treo600Device ? UpstreamDModel::treo600 : UpstreamDModel::zire71, keyboard);
+        const auto fit = upstreamDWindowFit(device == frondFirmware::treo600Device ? UpstreamDModel::treo600 : UpstreamDModel::zire71, keyboard, keyboard);
         return {fit.width, fit.height};
     }
     if (frondFirmware::isRx5915(device) && !screenOnly) {

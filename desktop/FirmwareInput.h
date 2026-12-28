@@ -471,7 +471,7 @@ inline bool usbNetwork(Device device) {
 // These cores start on Fast and need an explicit Exact override.
 inline bool coreDefaultsFast(Device device) {
     return isRita(device) || isZaurus(device) || device == Device::zire31 || nandBootDevice(device) || deviceTypeIsPsionEpoc5(int(device)) ||
-           deviceTypeIsPsion5mxFamily5(int(device)) || isTreo(device) || isPalmUpdater(device) || int(device) == deviceTypePalmTungstenC || int(device) == deviceTypePalmTungstenT3 || isMde(device) || isH4350(device) || isIpaq210(device) || device == aximX51vDevice || deviceTypeIsPalmOmap15xx5(int(device)) || (isClieSplit(device) && !deviceTypeIsClieNx5(int(device))) || isNokiaN8x0(device) || isRx5915(device);
+           deviceTypeIsPsion5mxFamily5(int(device)) || deviceTypeIsPxaTreo5(int(device)) || isPalmUpdater(device) || int(device) == deviceTypePalmTungstenC || int(device) == deviceTypePalmTungstenT3 || isMde(device) || isH4350(device) || isIpaq210(device) || device == aximX51vDevice || deviceTypeIsPalmOmap15xx5(int(device)) || (isClieSplit(device) && !deviceTypeIsClieNx5(int(device))) || isNokiaN8x0(device) || isRx5915(device);
 }
 // A 68k device has no JIT to pick and the HP 360LX and Jornadas always run Exact.
 inline bool engineChoice(Device device) {
@@ -505,6 +505,24 @@ inline bool firmwareFileMatches(const QString& path, const DeviceFirmwareFile5& 
         it = hashes.insert(key, {info.size(), modified, hash.result().toHex()});
     }
     return it->sha256 == QByteArray(expected.sha256);
+}
+
+inline bool treoSdUpdater(Device d) {
+    return int(d) == deviceTypePalmTreo680 || deviceTypeIsTreo700p5(int(d));
+}
+
+inline Device treoArchive(const QString& path) {
+    static constexpr struct { DeviceType5 model; DeviceFirmwareFile5 file; } archives[] = {
+        {deviceTypePalmTreo680, {"Treo680_2_11_ATT_SDupdater.zip", 19243365, "fc295cd2f8ad48a705731daa54276f7a4b91a7ca80c959ee08a7f1085b23de6f", 0}},
+        {deviceTypePalmTreo680, {"Treo680_2_12_ROW_SDupdater.zip", 23895615, "5551f3672b5ba0df8e4bd7a7f2e8d1f08fdb452d77d336cdd7201f67a75cd1ed", 0}},
+        {deviceTypePalmTreo700p, {"SprintTreo700pSDUpdate.zip", 17692276, "1c51bd293b8b5e0ecb5f5c9ad66b8ef7faa32543fddfa25d9881b8660452a280", 0}},
+        {deviceTypePalmTreo755p, {"Treo755p_1_07_SPNT_SDupdater.zip", 18859886, "801bc93aca64896d463652a6b020452e7f6b02c13804dfc9001cc7b0d944948c", 0}},
+        {deviceTypePalmCentro, {"Palm-CentroCDMA.split_.zip", 15647246, "b1534375edbffbb5fa7ea834ae12042617e9f4aaad482262dbd594cc995bea25", 0}},
+        {deviceTypePalmCentro, {"Palm-CentroGSM.split_.zip", 15991642, "c67e0202cd7d86b18231c8ac35555487d16ec1a0e3b3d9bfc4c54acb87c749fa", 0}},
+    };
+    for (const auto& entry : archives)
+        if (firmwareFileMatches(path, entry.file)) return Device(entry.model);
+    return Device::automatic;
 }
 
 inline bool firmwareArchiveMatches(QFile& file, const DeviceFirmwareFile5& expected) {
@@ -794,6 +812,7 @@ inline magiccapImage::Result magiccapRom(QFile& rom) {
 }
 
 inline Device detectDevice(const QString& norPath) {
+    if (auto model = treoArchive(norPath); model != Device::automatic) return model;
     QFile nor(norPath);
     if (!QFileInfo(norPath).isFile() || !nor.open(QIODevice::ReadOnly)) return Device::automatic;
     if (const auto updater = palmUpdater(nor); updater.device != Device::automatic)
@@ -887,6 +906,18 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
                  : isRx5915(chosen) ? QStringLiteral("Choose the DSK1 dump of the HP iPAQ rx5915.")
                  : isPalmUpdater(chosen) ? palmUpdaterChoose(chosen)
                                       : QStringLiteral("Choose a readable firmware file.");
+    const auto model = treoArchive(norPath);
+    if (model != Device::automatic || treoSdUpdater(chosen) || int(chosen) == deviceTypePalmCentro) {
+        if (model == Device::automatic || (chosen != Device::automatic && chosen != model))
+            return int(chosen) == deviceTypePalmCentro ? QStringLiteral("Choose a Palm Centro split ROM ZIP.")
+                : QStringLiteral("Choose the Palm SD updater ZIP for %1.").arg(deviceName(chosen));
+        if (int(model) == deviceTypePalmCentro) {
+            if (int(treoArchive(nandPath)) != deviceTypePalmTreo680)
+                return QStringLiteral("Choose the Treo 680 SD updater ZIP for the Centro loaders.");
+        } else if (!nandPath.isEmpty()) return QStringLiteral("Choose only the SD updater ZIP.");
+        if (resolved) *resolved = model;
+        return {};
+    }
     const auto updater = palmUpdater(nor, isPalmUpdater(chosen));
     if (isPalmUpdater(chosen) || updater.device != Device::automatic) {
         if (updater.device == Device::automatic) return palmUpdaterChoose(chosen);
