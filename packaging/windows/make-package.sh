@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds out/Frond-VERSION-windows-x64.zip and, with Inno Setup, out/Frond-VERSION-setup.exe, in MSYS2 UCRT64.
+# Builds out/Frond-VERSION-windows-x64.zip and, with Inno Setup, out/Frond-VERSION-windows-x64-setup.exe, in MSYS2 UCRT64.
 # Run from the repository root after out/frond.exe, out/frond-68k.exe and build/out/desktop/frond-desktop.exe exist.
 # out/commit has the commit they were built from (library_list.py commit), which the package names. The commit and the
 # checksums of the zip and the installer go in out/Frond-VERSION-windows.sha256, for release-day.sh.
@@ -55,8 +55,8 @@ if [ -n "$ISCC" ]; then
     export MSYS2_ARG_CONV_EXCL="*"  # keep /D... as they are
     "$ISCC" "/DAppVersion=$VERSION" "/DSourceDir=$(cygpath -w "$PWD/$DIR")" "/DOutputDir=$(cygpath -w "$PWD/out")" \
         "$(cygpath -w "$PWD/packaging/windows/frond.iss")"
-    echo "out/Frond-$VERSION-setup.exe"
-    (cd out && echo "# commit $FROND_COMMIT" > "$SUMS" && sha256sum "${ZIP#out/}" "Frond-$VERSION-setup.exe" >> "$SUMS")
+    echo "out/Frond-$VERSION-windows-x64-setup.exe"
+    (cd out && echo "# commit $FROND_COMMIT" > "$SUMS" && sha256sum "${ZIP#out/}" "Frond-$VERSION-windows-x64-setup.exe" >> "$SUMS")
 else
     echo "Inno Setup not found; no installer" >&2
     exit 1

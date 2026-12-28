@@ -101,7 +101,7 @@ What you get depends on the device.
 | | |
 |---|---|
 | [Machines](doc/using-frond.md#running-a-machine) | Saves where you left off. Each machine has its own settings, and you can duplicate, export and import it |
-| [Engines](doc/using-frond.md#engines) | Exact runs the device exactly. Fast, on the ARM devices and the SIBO Psions, is for slower computers and phones |
+| [Engines](doc/using-frond.md#engines) | Exact runs the device exactly. Fast is for slower computers and phones, on the SIBO Psions and most ARM devices |
 | [Controls](doc/using-frond.md#buttons-keys-and-controllers) | The device's own buttons and silkscreen, your keyboard or a game controller |
 | [Apps](doc/using-frond.md#apps) | Install PRC, PDB, CAB and SIS files, launch, export and delete apps |
 | [Storage](doc/using-frond.md#storage-cards) | SD, Memory Stick, CompactFlash, PC Card, Psion SSD and Visor Springboard modules, with a file manager |

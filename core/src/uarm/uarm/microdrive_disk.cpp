@@ -113,4 +113,13 @@ bool MicrodriveDisk::WriteBase(uint64_t offset, const void* data, size_t count) 
            frondStorage::writeAllAt(disk, data, count, offset);
 }
 
+bool MicrodriveDisk::Rebase(uint64_t offset, const void* data, size_t count) const {
+    std::vector<uint8_t> guest(count);
+    if (!overlay || !data || !overlay->Read(offset, count, guest.data())) return false;
+    // The overlay notes a page that matches the image as unchanged, so one that won't match any more is written again.
+    // It stays in the cache, and is compared with the new image when it leaves.
+    if (std::memcmp(guest.data(), data, count) != 0 && !overlay->Write(offset, count, guest.data())) return false;
+    return WriteBase(offset, data, count);
+}
+
 bool MicrodriveDisk::ResetOverlay() const { return !overlay || overlay->Rollback(); }

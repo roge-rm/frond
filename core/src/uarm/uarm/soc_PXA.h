@@ -144,6 +144,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     // The guest is paused while the machine save journals and applies these pages.
     bool ForEachMicrodriveChange(const CardBacking::OverlayFn& fn) const;
     bool WriteMicrodriveBase(uint64_t offset, const void* data, size_t count);
+    bool RebaseMicrodrive(uint64_t offset, const void* data, size_t count);
     bool ResetMicrodriveOverlay();
     const MicrodriveDisk* Microdrive() const;
     // The external CF socket uses the card in sdCardStore(1).

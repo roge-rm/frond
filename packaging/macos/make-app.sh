@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds out/Frond.app (the desktop with the cores beside it) and out/Frond-VERSION-ARCH.dmg.
+# Builds out/Frond.app (the desktop with the cores beside it) and out/Frond-VERSION-macos-ARCH.dmg.
 # Run from the repository root after out/frond, out/frond-68k and build/out/desktop/frond-desktop exist.
 set -eu
 python3 packaging/check-asserts.py out/frond out/frond-68k
@@ -64,7 +64,7 @@ cp -R licences "$APP/Contents/Resources/licences"
 python3 packaging/check-licences.py mac "$APP" "$APP/Contents/Resources/licences"
 python3 packaging/library_list.py mac "$APP" "$LIB_PREFIX" "$APP/Contents/Resources/licences"
 codesign --force --deep --sign - "$APP"
-DMG="out/Frond-$VERSION-$ARCH.dmg"
+DMG="out/Frond-$VERSION-macos-$ARCH.dmg"
 rm -f "$DMG"
 STAGE=$(mktemp -d)
 cp -R "$APP" LICENSE licences "$STAGE/"

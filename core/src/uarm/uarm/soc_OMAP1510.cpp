@@ -1619,6 +1619,8 @@ struct Omap1510::Impl {
             if (board.treo600 && address >= oneWireBase && address < oneWireBase + 0x10)
                 return extras.treo.accessOneWire(address - oneWireBase, write, value);
         }
+        // The Tungsten T and T2 clear the reset status over and over while they sleep, and never read it.
+        if (board.tungstenT && write && address == resetStatus) return true;
         const bool mapped = accessRegisters(registers, address, write, value);
         if (write && (address == funcMux || address == ulpdSoftRequest)) {
             updateUsb();

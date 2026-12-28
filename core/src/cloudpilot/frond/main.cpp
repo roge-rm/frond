@@ -1652,6 +1652,7 @@ class Runner {
         if (auto* legend = LegendP168(); legend && legend->RecordingRate())
             legend->Capture(done, gSession->GetClocksPerSecond(), [this](unsigned rate) { return PullMicrophone(rate); });
         Sound();
+        if (danaResetAtOriginal && !gSession->HoldingHardResetKey()) SetSpeed(speed);
         ServiceLinks();
         return true;
     }
@@ -2392,7 +2393,22 @@ class Runner {
 
     void SetSpeed(Speed value) {
         speed = value;
-        gSession->SetClockFactor(speed.kind == Speed::Kind::uncapped ? kUncappedFactor : speed.Multiplier());
+        // Dana's ROM samples Power during boot. At higher speeds it can miss the held key.
+        danaResetAtOriginal = deviceTypeIsDana5(profile->deviceType) && gSession->HoldingHardResetKey();
+        const double factor = speed.kind == Speed::Kind::uncapped ? kUncappedFactor : speed.Multiplier();
+        gSession->SetClockFactor(danaResetAtOriginal ? 1.0 : factor);
+    }
+
+    void ResetGuest(EmSession::ResetType type) {
+        if (type == EmSession::ResetType::hard)
+            if (auto* gateway = PalmNetGateway()) gateway->SetMailCursor({});
+        ReleaseInput();
+        UsbReplaced();
+        irTransport->DeviceReset();
+        hostCamera.Disarm();
+        gSession->Reset(type);
+        if (deviceTypeIsDana5(profile->deviceType)) SetSpeed(speed);
+        piezo.Restart(gSession->GetSystemCycles());
     }
 
     // Measured over about a second of wall time; one cycle is one 68000 clock.
@@ -2733,17 +2749,9 @@ class Runner {
             if (!argument(path)) return void(cout << "usage: load-session <file>" << endl);
             LoadSession(path);
         } else if (command == "reset" || command == "reset-hard" || command == "reset-noext") {
-            if (command == "reset-hard") {
-                if (auto* gateway = PalmNetGateway()) gateway->SetMailCursor({});
-            }
-            ReleaseInput();
-            UsbReplaced();
-            irTransport->DeviceReset();
-            hostCamera.Disarm();
-            gSession->Reset(command == "reset"        ? EmSession::ResetType::soft
-                            : command == "reset-hard" ? EmSession::ResetType::hard
-                                                      : EmSession::ResetType::noext);
-            piezo.Restart(gSession->GetSystemCycles());
+            ResetGuest(command == "reset"        ? EmSession::ResetType::soft
+                       : command == "reset-hard" ? EmSession::ResetType::hard
+                                                 : EmSession::ResetType::noext);
             cout << command << " done" << endl;
         } else if (command == "input-replay") {
             if (!argument(path)) return void(cout << "usage: input-replay <file>" << endl);
@@ -3685,15 +3693,7 @@ class Runner {
             return DeleteReply(EmPalmOS::DeleteDatabaseByName(argument));
         }
         if (command == "reset" || command == "hard-reset") {
-            if (command == "hard-reset") {
-                if (auto* gateway = PalmNetGateway()) gateway->SetMailCursor({});
-            }
-            ReleaseInput();
-            UsbReplaced();
-            irTransport->DeviceReset();
-            hostCamera.Disarm();
-            gSession->Reset(command == "reset" ? EmSession::ResetType::soft : EmSession::ResetType::hard);
-            piezo.Restart(gSession->GetSystemCycles());
+            ResetGuest(command == "reset" ? EmSession::ResetType::soft : EmSession::ResetType::hard);
             return {true, "done", "Done."};
         }
         if (command == "hotsync") {
@@ -5224,6 +5224,7 @@ class Runner {
     Replay replay;
     Console console;
     Speed speed{};
+    bool danaResetAtOriginal{false};
     double guestSeconds{0};
     double measuredHz{0};
     pair<double, double> speedMark{0, 0};
