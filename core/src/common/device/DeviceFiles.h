@@ -26,7 +26,7 @@ struct Volume {
     std::string label{};
     bool present{true}, removable{false}, locked{false};
     std::optional<std::string> stableId{};  // the card's own id
-    std::string media{};                    // different after a card is swapped
+    std::string media{};                    // different after a card is swapped, empty when that can't be told
     std::optional<uint64_t> size, free;     // not set when the device doesn't say
     struct Can {
         bool list{false}, read{false}, write{false}, makeFolder{false}, rename{false}, remove{false};

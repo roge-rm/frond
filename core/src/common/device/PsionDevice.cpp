@@ -22,7 +22,7 @@ using plp::JobResult;
 using plp::Rfsv32;
 using plp::Rpcs;
 
-constexpr int32_t errCorrupt = -20, errBadName = -28, errNotSupported = -5;
+constexpr int32_t errBadName = -28, errNotSupported = -5;
 // EPOC counts microseconds from 0 AD; 1970 in that count.
 constexpr int64_t epoc1970 = 62168256000000000;
 const char* const badNameCharacters = "<>:\"/|?*\\";
@@ -35,7 +35,7 @@ ErrorCode CodeFor(int32_t status) {
         case errNotSupported: return ErrorCode::unsupported;
         case plp::errAlreadyExists: return ErrorCode::alreadyExists;
         case plp::errInUse: case -16: return ErrorCode::busy;
-        case errCorrupt: return ErrorCode::badData;
+        case plp::errCorrupt: return ErrorCode::badData;
         case -6: case plp::errAccessDenied: case errBadName: case -46: return ErrorCode::refused;
         case -22: return ErrorCode::locked;
         case -26: return ErrorCode::noSpace;
@@ -108,7 +108,9 @@ uint32_t ToEpocAttributes(uint32_t a) {
            (a & Attribute::system ? uint32_t(Rfsv32::system) : 0u) | (a & Attribute::archive ? uint32_t(Rfsv32::archive) : 0u);
 }
 
+// Only a card's own id tells it from another; empty without one.
 std::string MediaToken(const Rfsv32::DriveInfo& i) {
+    if (!i.uid) return {};
     return HexText(i.mediaType) + "-" + HexText(i.uid) + "-" + HexText(i.size) + "-" + i.name;
 }
 
@@ -283,13 +285,11 @@ class PsionSession final : public Session {
             s = Find(epoc, old);
             if (s == plp::errNone && old.attributes & Rfsv32::directory) s = plp::errAlreadyExists;
             else if (s == plp::errNone && old.attributes & Rfsv32::readOnly) s = plp::errAccessDenied;
-            else if (s == plp::errNone || s == plp::errNotFound) {
-                for (int i = 0; i < 10; i++) {
-                    to = epoc + ".frond" + (i ? std::to_string(i) : "");
-                    s = OpenHandle(&Rfsv32::Create, to, handle);
-                    if (s != plp::errAlreadyExists) break;
-                }
+            if (s != plp::errNone && s != plp::errNotFound) {
+                r.error = MakeError(s, file.path);
+                return r;
             }
+            s = OpenBeside(epoc, to, handle);
         }
         if (s != plp::errNone) {
             r.error = MakeError(s, file.path, true, mode == WriteMode::replace);
@@ -313,28 +313,13 @@ class PsionSession final : public Session {
         }
         const int32_t closing = AskStatus([&](auto done) { host.rfsv.CloseHandle(handle, done); });
         if (s == plp::errNone) s = closing;
-        if (s == plp::errNone && !refused && mode == WriteMode::replace) {
-            s = Remove(epoc);
-            if (s == plp::errNotFound) s = plp::errNone;
-            if (s == plp::errNone) {
-                s = AskStatus([&](auto done) { host.rfsv.Rename(to, epoc, done); });
-                if (s != plp::errNone && !lost) {
-                    r.error = {ErrorCode::incomplete, file.path, s, false,
-                               "The new file is whole but is still called " + PlainPath(to) + "."};
-                    return r;
-                }
-            }
-        }
         if (s == plp::errNone && !refused) {
-            r.value = written;
+            if (mode == WriteMode::replace) r.error = SwapIn(to, epoc);
+            if (r.ok()) r.value = written;
             return r;
         }
-        r.error = refused && !lost ? Stopped(file.path) : MakeError(s, file.path, true, mode == WriteMode::replace);
-        if (lost) return r;
-        const int32_t gone = Remove(to);
-        if (gone != plp::errNone && gone != plp::errNotFound)
-            r.error = {lost ? ErrorCode::uncertain : ErrorCode::incomplete, file.path, gone, false,
-                       "Part of the file may still be on the Psion as " + PlainPath(to) + "."};
+        r.error = TakeAway(to, refused && !lost ? Stopped(file.path)
+                                                : MakeError(s, file.path, true, mode == WriteMode::replace));
         return r;
     }
 
@@ -445,20 +430,24 @@ class PsionSession final : public Session {
             if (r.ok()) return out;
             if (changed) out.value.rollback = JobReport::Rollback::notPossible;
             Error& e = out.error;
-            if (psion.lost) {
+            if (!trouble.ok()) {
+                e = trouble;
+            } else if (psion.lost) {
                 e = psion.MakeError(plp::errDisconnected, item, writing, false);
             } else if (stop == Stop::cancelled || stop == Stop::vetoed) {
-                e = {ErrorCode::cancelled, {}, 0, true, stop == Stop::vetoed ? "Stopped before the first write." : "Cancelled."};
+                e = {ErrorCode::cancelled, cut, 0, true, stop == Stop::vetoed ? "Stopped before the first write." : "Cancelled."};
             } else if (stop == Stop::deadline) {
-                e = {ErrorCode::timedOut, {}, 0, true, "The job took too long."};
+                e = {ErrorCode::timedOut, cut, 0, true, "The job took too long."};
             } else {
                 // The jobs use -1 for trouble on the host too.
                 e.code = r.status == -1 && last != -1 ? ErrorCode::failed : CodeFor(r.status);
                 e.native = r.status == -1 && last != -1 ? 0 : r.status;
+                if (e.code == ErrorCode::disconnected) e.code = ErrorCode::failed;  // the link itself is up
                 e.path = e.native ? item : std::string();
                 e.message = r.message;
             }
             if (e.message.empty()) e.message = r.message;
+            if (!cut.empty() && trouble.ok()) e.message += " " + cut + " is as it was before.";
             return out;
         }
 
@@ -519,10 +508,10 @@ class PsionSession final : public Session {
         void Delete(const std::string& path, Done done) override {
             Add([this, path, done] {
                 int32_t s = May(path, true);
-                if (s == plp::errNone) s = psion.Remove(path);
+                if (s == plp::errNone) s = Unsure(psion.Remove(path), path);
                 const auto kept = reads.find(path);
-                // A lost answer may still have deleted it.
-                if (kept != reads.end() && (s == plp::errNone || psion.lost)) removed.insert(*kept);
+                // A lost answer may still have deleted it, with the link up or down.
+                if (kept != reads.end() && (s == plp::errNone || s == plp::errDisconnected)) removed.insert(*kept);
                 done(Note(s));
             });
         }
@@ -530,7 +519,14 @@ class PsionSession final : public Session {
             Changing(path, done, [this, path](auto d) { psion.host.rfsv.RemoveDir(path, d); });
         }
         void Rename(const std::string& from, const std::string& to, Done done) override {
-            Changing(from, done, [this, from, to](auto d) { psion.host.rfsv.Rename(from, to, d); });
+            Add([this, from, to, done] {
+                int32_t s = May(from, true);
+                if (s == plp::errNone) s = Unsure(psion.AskStatus([&](auto d) { psion.host.rfsv.Rename(from, to, d); }), from);
+                // What was read under the old name is what the new one holds now.
+                const auto kept = reads.find(from);
+                if (s == plp::errNone && kept != reads.end()) reads.emplace(to, kept->second);
+                done(Note(s));
+            });
         }
         void SetAttributes(const std::string& path, uint32_t set, uint32_t clear, Done done) override {
             Changing(path, done, [this, path, set, clear](auto d) { psion.host.rfsv.SetAttributes(path, set, clear, d); });
@@ -578,11 +574,15 @@ class PsionSession final : public Session {
             });
         }
 
-        // Into the file itself; a stopped one is taken away again.
+        // Into the file itself when there's none yet, else into one beside it, so what's there stays until the new
+        // one is whole.
         int32_t WriteWhole(const std::string& path, const Bytes& data) {
             uint32_t handle = 0;
-            int32_t s = psion.OpenHandle(&Rfsv32::Replace, path, handle);
-            if (s != plp::errNone) return s;
+            std::string to = path;
+            int32_t s = psion.OpenHandle(&Rfsv32::Create, to, handle);
+            const bool beside = s == plp::errAlreadyExists;
+            if (beside) s = psion.OpenBeside(path, to, handle);
+            if (s != plp::errNone) return Unsure(s, path);
             for (size_t at = 0; at < data.size() && s == plp::errNone;) {
                 if (Stopped()) {
                     s = plp::errCancelled;
@@ -595,9 +595,19 @@ class PsionSession final : public Session {
             }
             const int32_t closing = psion.AskStatus([&](auto d) { psion.host.rfsv.CloseHandle(handle, d); });
             if (s == plp::errNone) s = closing;
-            if (s != plp::errNone && !psion.lost) psion.Remove(path);
+            Error e;
+            if (s != plp::errNone) {
+                if (s == plp::errCancelled) cut = PlainPath(path);
+                e = psion.TakeAway(to, psion.MakeError(s, PlainPath(path), true, false));
+            } else if (beside) {
+                e = psion.SwapIn(to, path);
+                s = e.native;
+            }
+            if (e.code == ErrorCode::uncertain || e.code == ErrorCode::incomplete) trouble = e;
             return s;
         }
+        // The first change whose outcome isn't known, or that was left half done.
+        Error trouble;
         bool changed{false}, writing{false};
 
        private:
@@ -606,7 +616,7 @@ class PsionSession final : public Session {
         void Changing(const std::string& path, Done done, Start start) {
             Add([this, path, done, start] {
                 int32_t s = May(path, true);
-                if (s == plp::errNone) s = psion.AskStatus(start);
+                if (s == plp::errNone) s = Unsure(psion.AskStatus(start), path);
                 done(Note(s));
             });
         }
@@ -634,6 +644,10 @@ class PsionSession final : public Session {
             return plp::errNone;
         }
         int32_t Note(int32_t s) { return last = s; }
+        int32_t Unsure(int32_t s, const std::string& path) {
+            if (s == plp::errDisconnected && trouble.ok()) trouble = psion.MakeError(s, PlainPath(path), true, false);
+            return s;
+        }
         void Moved(size_t bytes, Progress::Stage stage) {
             moved += bytes;
             if (control.progress) control.progress({stage, item, moved, std::nullopt});
@@ -647,6 +661,7 @@ class PsionSession final : public Session {
         const JobControl& control;
         std::deque<std::function<void()>> tasks;
         std::string item;
+        std::string cut;  // the file a cancel or deadline stopped
         uint64_t moved{0}, deadline{0};
         int32_t last{0};
     };
@@ -665,6 +680,7 @@ class PsionSession final : public Session {
         using Alarms = plp::PsionPimSync::AgendaAlarms;
         plp::PsionPimSync sync(hasContacts, false, options.agendaAlarmsOnOpen ? Alarms::onOpen : Alarms::refresh);
         sync.UseOptions(where);
+        sync.previewOnly = preview;
         std::optional<SyncPlan> plan;
         bool stale = false;
         Job job(*this, control);
@@ -726,6 +742,7 @@ class PsionSession final : public Session {
         bool all = !lost;
         if (all) {
             job.stop = Job::Stop::no;
+            job.trouble = {};
             const JobResult back = job.Finish([&](plp::Remote& remote, Ended done) {
                 plp::WithProgramsClosed(remote, 'C', [&](Ended finished) {
                     for (const auto& [path, data] : job.removed) {
@@ -743,11 +760,15 @@ class PsionSession final : public Session {
         }
         if (all) {
             r.value.rollback = JobReport::Rollback::done;
+            if (r.error.code == ErrorCode::uncertain || r.error.code == ErrorCode::incomplete)
+                r.error = {ErrorCode::failed, r.error.path, r.error.native, true, "The sync stopped while it was writing."};
+            r.error.message += " The Psion's Contacts and Agenda were put back as they were.";
             return;
         }
         r.value.rollback = JobReport::Rollback::notPossible;
         r.error.code = ErrorCode::uncertain;
         r.error.retrySafe = false;
+        if (!lost && !job.trouble.ok()) r.error.message += " " + job.trouble.message;
         r.error.message += " Check the Psion's Contacts and Agenda. Copies from before the sync are in the sync profile's "
                            "psion folder.";
     }
@@ -905,6 +926,50 @@ class PsionSession final : public Session {
     int32_t OpenHandle(void (Rfsv32::*open)(const std::string&, Rfsv32::Handle), const std::string& path, uint32_t& handle) {
         return Ask([&](auto done) { (host.rfsv.*open)(path, done); }, handle);
     }
+    // A new file next to path, for what takes its place once it's whole.
+    int32_t OpenBeside(const std::string& path, std::string& to, uint32_t& handle) {
+        int32_t s = plp::errAlreadyExists;
+        for (int i = 0; i < 10 && s == plp::errAlreadyExists; i++) {
+            const std::string end = ".frond" + (i ? std::to_string(i) : "");
+            to = path.size() + end.size() <= 255 ? path + end : ParentOf(path) + "~" + end;
+            s = OpenHandle(&Rfsv32::Create, to, handle);
+        }
+        return s;
+    }
+    // Puts the whole file from in path's place. From the moment the old file may be gone, from is never removed.
+    Error SwapIn(const std::string& from, const std::string& path) {
+        const std::string name = PlainPath(path);
+        int32_t s = Remove(path);
+        if (s == plp::errDisconnected)
+            return {ErrorCode::uncertain, name, s, false,
+                    "The Psion's answer was lost while the old file was taken away. The new one is whole as " +
+                        PlainPath(from) + "."};
+        if (s != plp::errNone && s != plp::errNotFound) return TakeAway(from, MakeError(s, name));
+        s = AskStatus([&](auto done) { host.rfsv.Rename(from, path, done); });
+        if (s == plp::errNone) return {};
+        if (s == plp::errDisconnected)
+            return {ErrorCode::uncertain, name, s, false,
+                    "The Psion's answer was lost at the last step. The new file is whole, under its own name or as " +
+                        PlainPath(from) + "."};
+        return {ErrorCode::incomplete, name, s, false, "The new file is whole but is still called " + PlainPath(from) + "."};
+    }
+    // Removes a file this session made and couldn't finish, and says in e when it may still be there.
+    Error TakeAway(const std::string& made, Error e) {
+        const std::string left = "Part of the file may still be on the Psion as " + PlainPath(made) + ".";
+        if (lost) {
+            e.message += " " + left;
+            return e;
+        }
+        const int32_t gone = Remove(made);
+        if (gone != plp::errNone && gone != plp::errNotFound)
+            return {gone == plp::errDisconnected ? ErrorCode::uncertain : ErrorCode::incomplete, e.path, gone, false, left};
+        if (e.code == ErrorCode::uncertain) {
+            e.code = ErrorCode::failed;  // it's known after all: nothing of it is there
+            e.retrySafe = true;
+            e.message = "The Psion's answer was lost, so the file wasn't written.";
+        }
+        return e;
+    }
     void CloseHandle(uint32_t handle) {
         if (!lost) AskStatus([&](auto done) { host.rfsv.CloseHandle(handle, done); });
     }
@@ -929,7 +994,7 @@ class PsionSession final : public Session {
                     done(status, Part{std::move(e), whole});
                 });
             }, part);
-            if (s == plp::errNone && (!part.whole || part.entries.empty())) s = errCorrupt;
+            if (s == plp::errNone && (!part.whole || part.entries.empty())) s = plp::errCorrupt;
             entries.insert(entries.end(), part.entries.begin(), part.entries.end());
         }
         CloseHandle(handle);
@@ -986,7 +1051,7 @@ class PsionSession final : public Session {
         if (changing) {
             e.code = ErrorCode::uncertain;
             e.retrySafe = again;
-            e.message = "The link went before the Psion answered, so this may or may not have been done.";
+            e.message = "The Psion's answer was lost, so this may or may not have been done.";
         } else if (lost) {
             e.code = lostWhy;
             if (lostWhy == ErrorCode::timedOut) e.message = "The Psion stopped answering.";
