@@ -123,7 +123,8 @@ class PadpLink final : public HandheldLink {
     }
 
     bool Receive(Bytes& message, int timeoutMs) override {
-        const auto deadline = Clock::now() + std::chrono::milliseconds(timeoutMs);
+        auto deadline = Clock::now() + std::chrono::milliseconds(timeoutMs);
+        size_t furthest = 0;
         message.clear();
         size_t total = 0;
         bool started = false;
@@ -156,6 +157,11 @@ class PadpLink final : public HandheldLink {
             if ((flags & padpLast) || message.size() >= total) {
                 lastReceived = f.xid;
                 return true;
+            }
+            // A slow reply can outlast one wait. Only payload past the furthest point restarts it.
+            if (message.size() > furthest) {
+                furthest = message.size();
+                deadline = Clock::now() + std::chrono::milliseconds(timeoutMs);
             }
         }
     }
