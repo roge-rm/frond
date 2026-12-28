@@ -9,6 +9,8 @@
 #include <random>
 
 #include "BatteryPower.h"
+#include "radio/GsmModem.h"
+#include "TreoCellularNetwork.h"
 #include "BluetoothBackend.h"
 #include "CPCrc.h"
 #include "BluetoothBootstrap.h"
@@ -72,6 +74,7 @@ constexpr unsigned chargingPin = 2, powerPin = 0;
 // Its other inputs, high with a headset in, the ringer switch at silent and the card locked, its output latch's
 // card supply and infrared shutdown, and the interrupt a card holds up.
 constexpr unsigned headsetPin = 1, silentPin = 7, treoLockPin = 12, treoCardIrq = 3;
+constexpr uint16_t latchRadioResetN = 1 << 12, latchRadioPower = 1 << 13, latchRadioWake = 1 << 15;
 constexpr uint16_t latchCardPower = 1 << 8, latchInfraredOff = 1 << 9, latchKeysDark = 1 << 10;
 constexpr std::array<unsigned, 3> mpuTimerIrq{26, 30, 16};
 
@@ -500,6 +503,24 @@ struct Omap1510::Impl {
     McBsp mcbsp2, mcbsp3;
     OmapSdSpi sd;
     OmapUart uart1{board.cpuHz}, uart3{board.cpuHz};
+    std::unique_ptr<frondRadio::GsmModem> radio;
+    TreoCellularNetwork* cellular = nullptr;
+    std::shared_ptr<frondRadio::MessagingRouter> messaging;
+    std::shared_ptr<frondRadio::MmsService> mmsService;
+    std::string phoneNumber;
+    frondRadio::MessagingCapabilities capabilities{};
+    uint64_t radioTime() const { return cycle / board.cpuHz * 1000000000 + cycle % board.cpuHz * 1000000000 / board.cpuHz; }
+    SerialHostHooks radioPeer{this,
+        [](void* p) -> uint_fast16_t {
+            auto& self = *static_cast<Impl*>(p);
+            int value = self.radio->Read();
+            return value < 0 ? hostUartNone : value;
+        },
+        [](uint_fast16_t byte, void* p) {
+            auto& self = *static_cast<Impl*>(p);
+            self.radio->Receive(byte, self.radioTime());
+        },
+        [](void* p) { return static_cast<Impl*>(p)->radio->Pending(); }};
     OmapBluetooth bluetooth;
     SerialHostHooks bluetoothPeer{this,
         [](void* p) { return static_cast<Impl*>(p)->bluetooth.read(); },
@@ -508,13 +529,13 @@ struct Omap1510::Impl {
             self.bluetooth.write(byte, self.cycle);
         },
         [](void* p) { return static_cast<Impl*>(p)->bluetooth.pending(); }};
-    // UART1 is Bluetooth on the Tungsten T, and the cradle's RS-232 pins on the Zire 71.
+    // UART1 is Bluetooth on the Tungsten T, the cradle on the Zire 71 and GSM on the Treo 600.
     const SerialHostHooks* uart1Peer() const {
-        return hostIoPaused ? nullptr : board.camera ? &serial : &bluetoothPeer;
+        return hostIoPaused ? nullptr : radio ? &radioPeer : board.camera ? &serial : &bluetoothPeer;
     }
     OmapUart& cradleUart() { return board.camera ? uart1 : uart3; }
 
-    void scheduleBluetooth(uint64_t now) {
+    void scheduleUart1(uint64_t now) {
         const auto* peer = uart1Peer();
         uart1.arm(now, highUartClock(false), peer && peer->pending && peer->pending(peer->context));
     }
@@ -597,7 +618,13 @@ struct Omap1510::Impl {
     Impl(uint8_t* flash, uint32_t bootOffset, const Omap1510Board& board) : board(board), sdram(board.dramSize) {
         if (board.camera || board.treo600) i2c.camera = &extras.camera;
         extras.camera.micron = board.treo600;
-        if (board.treo600) extras.mmc.setPlainCard();
+        if (board.treo600) {
+            extras.mmc.setPlainCard();
+            auto network = std::make_unique<TreoCellularNetwork>();
+            cellular = network.get();
+            radio = std::make_unique<frondRadio::GsmModem>(std::move(network));
+            radio->SetTrace(std::getenv("FROND_TREO_GSM_TRACE") != nullptr);
+        }
         if (!board.tungstenT) {
             // These USB drivers set up their endpoints when the bus reset ends.
             usb.resetContext = this;
@@ -1392,6 +1419,11 @@ struct Omap1510::Impl {
     }
 
     void tick() {
+        if (radio && radio->Powered() && cycle >= lcd.nextFrame && !hostIoPaused) {
+            radio->Service(radioTime());
+            radio->PollPeer(radioTime());
+            scheduleUart1(cycle);
+        }
         if (cycle >= nextDma) tickDma();
         if (cycle >= extras.nextSound) tickSound();
         if (cycle >= extras.copyDone) finishCopies();
@@ -1409,11 +1441,11 @@ struct Omap1510::Impl {
         }
         if (!hostIoPaused && cycle >= bluetooth.nextPoll) {
             bluetooth.poll(cycle);
-            scheduleBluetooth(cycle);
+            scheduleUart1(cycle);
         }
         if (cycle >= uart1.deadline()) {
             uart1.tick(cycle, highUartClock(false), uart1Peer());
-            scheduleBluetooth(cycle);
+            scheduleUart1(cycle);
             setPending(level2, 14, uart1.irq());
         }
         if (cycle >= uart3.deadline()) {
@@ -1488,7 +1520,7 @@ struct Omap1510::Impl {
         if (address >= uart1Base && address < uart1Base + 0x60) {
             const bool clock = highUartClock(false);
             const bool mapped = uart1.access(address - uart1Base, size, write, value, now, clock);
-            scheduleBluetooth(now);
+            scheduleUart1(now);
             setPending(level2, 14, uart1.irq());
             return mapped;
         }
@@ -1759,7 +1791,7 @@ struct Omap1510::Impl {
                     if (powered != bluetooth.powered) {
                         bluetooth.setPower(powered, hostIoPaused);
                         uart1.setModem(powered ? hostUartCts : 0);
-                        scheduleBluetooth(now);
+                        scheduleUart1(now);
                         setPending(level2, 14, uart1.irq());
                     }
                 }
@@ -1842,6 +1874,16 @@ struct Omap1510::Impl {
             const uint16_t before = self.extras.treo.latch;
             std::memcpy(&self.extras.treo.latch, data, 2);
             const uint16_t changed = before ^ self.extras.treo.latch;
+            // MPUIO3 acknowledges the host wake request once the modem is out of reset.
+            if (changed & (latchRadioResetN | latchRadioPower | latchRadioWake)) {
+                const auto latch = self.extras.treo.latch;
+                const bool on = (latch & latchRadioResetN) && (latch & latchRadioPower);
+                if (!self.hostIoPaused) self.radio->SetPower(on, self.radioTime());
+                self.uart1.setModem(on ? hostUartCts | hostUartDsr : 0);
+                self.mpuio.setInput(3, on && (latch & latchRadioWake));
+                self.setPending(self.level2, 5, self.mpuio.status & ~self.mpuio.mask);
+                self.setPending(self.level2, 14, self.uart1.irq());
+            }
             if (changed & (latchCardPower | latchInfraredOff)) {
                 const uint32_t progress = cpuCyclesInProgress(self.core);
                 const uint64_t now = self.cycle + (progress ? progress - 1 : 0);
@@ -2052,15 +2094,50 @@ void Omap1510::receiveInfraredKeyboard(const uint8_t* packet) {
 
 void Omap1510::kickSerial() {
     impl->scheduleCradle(impl->cycle);
-    if (impl->board.camera) impl->scheduleBluetooth(impl->cycle);
+    if (impl->board.camera) impl->scheduleUart1(impl->cycle);
     impl->updateInterrupts();
+}
+
+frondRadio::GsmModem* Omap1510::phone() const { return impl->radio.get(); }
+
+bool Omap1510::SetTreoMessaging(std::shared_ptr<frondRadio::MessagingRouter> router,
+                                std::shared_ptr<frondRadio::MmsService> mms, std::string_view number,
+                                frondRadio::MessagingCapabilities capabilities) {
+    if (!impl->radio || (capabilities.mms && (!router || !mms))) return false;
+    if (!impl->radio->SetMessagingRouter(router, number, capabilities)) return false;
+    impl->messaging = std::move(router);
+    impl->mmsService = std::move(mms);
+    impl->phoneNumber = frondRadio::MessagingRouter::CanonicalNumber(number);
+    impl->capabilities = capabilities;
+    impl->cellular->SetMmsService(capabilities.mms ? impl->mmsService : nullptr, impl->phoneNumber);
+    return true;
+}
+
+void Omap1510::preservePhoneFrom(Omap1510& previous, bool checkpoint, bool reset) {
+    if (!impl->radio) return;
+    auto& old = *previous.impl;
+    if (checkpoint) {
+        // Temporary guest work paused the live modem. Keep its open links.
+        impl->radio = std::move(old.radio);
+        impl->cellular = old.cellular;
+        impl->messaging = std::move(old.messaging);
+        impl->mmsService = std::move(old.mmsService);
+        impl->phoneNumber = std::move(old.phoneNumber);
+        impl->capabilities = old.capabilities;
+        return;
+    }
+    if (reset) {
+        impl->radio->SetSim(old.radio->SimInserted());
+        impl->radio->SetSignal(old.radio->Signal());
+    } else impl->radio->RestoreLinks();
+    if (old.messaging) SetTreoMessaging(old.messaging, old.mmsService, old.phoneNumber, old.capabilities);
 }
 
 void Omap1510::setHostIoPaused(bool paused) {
     impl->hostIoPaused = paused;
     if (!paused) {
         if (impl->bluetooth.powerChangedWhilePaused) impl->bluetooth.resetLink();
-        impl->scheduleBluetooth(impl->cycle);
+        impl->scheduleUart1(impl->cycle);
         kickSerial();
     }
 }

@@ -218,7 +218,7 @@ data class Device internal constructor(
     val serialPrinter: Boolean get() = serialPort && (epoc || sibo || hp360lx)
     // Lists only the hardware it has; the others grey out what isn't done yet.
     val listsPresentOnly: Boolean get() = runs68k || epoc || sibo
-    val phoneRadio: Boolean get() = treo650
+    val phoneRadio: Boolean get() = treo650 || id == TungstenRom.treo600DeviceId
     // The name in the Add device and Import firmware lists.
     val listLabel: String get() = label
 

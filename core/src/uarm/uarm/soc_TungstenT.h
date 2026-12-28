@@ -34,6 +34,14 @@ class SocTungstenT final : public SoC, public RomPace {
     bool HeadphonesSupported() const override { return board.jack; }
     bool HeadphonesIn() const override { return headphones; }
     bool SetHeadphones(bool in) override;
+    bool SetTreoMessaging(std::shared_ptr<frondRadio::MessagingRouter> router,
+                          std::shared_ptr<frondRadio::MmsService> mms, std::string_view number,
+                          frondRadio::MessagingCapabilities capabilities);
+    std::string PhoneState() const;
+    bool SetPhonePower(bool on);
+    bool SetPhoneSim(bool in);
+    bool SetPhoneSignal(unsigned signal);
+
     // The Treo 600's ringer switch, on at silent.
     bool HoldSwitchSupported() const override { return board.treo600; }
     bool HoldSwitchOn() const override { return machine->silent(); }

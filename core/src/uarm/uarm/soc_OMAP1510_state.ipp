@@ -4,7 +4,7 @@
 
 namespace {
 constexpr uint32_t omapStateVersion = 10;
-constexpr uint32_t extrasStateVersion = 1;
+constexpr uint32_t extrasStateVersion = 1, treoExtrasStateVersion = 2;
 
 template <class Helper, class Extras>
 void saveLoadExtras(Helper& h, Extras& extras) {
@@ -133,7 +133,7 @@ void Omap1510::SaveTo(State& state) {
     SaveChunkHelper helper(*chunk);
     DoSaveLoad(helper, omapStateVersion);
     if (impl->board.tungstenT) return;
-    auto* extras = state.GetChunk(ChunkType::palmOmap15xxExtras, extrasStateVersion);
+    auto* extras = state.GetChunk(ChunkType::palmOmap15xxExtras, impl->radio ? treoExtrasStateVersion : extrasStateVersion);
     if (!extras) {
         state.NotifyError();
         return;
@@ -141,6 +141,7 @@ void Omap1510::SaveTo(State& state) {
     impl->extras.treo.keys = impl->keypad.pressed;
     SaveChunkHelper extrasHelper(*extras);
     saveLoadExtras(extrasHelper, impl->extras);
+    if (impl->radio && (!impl->radio->State(extrasHelper) || !impl->radio->SettingsState(extrasHelper, true))) state.NotifyError();
     if (auto* card = impl->extras.mmc.sdCard()) vsdSave(card, state);
 }
 
@@ -188,7 +189,7 @@ void Omap1510::Load(SavestateLoader<ChunkType>& state) {
         return;
     }
     if (!impl->board.tungstenT) {
-        auto* extras = state.GetChunkOrFail(ChunkType::palmOmap15xxExtras, extrasStateVersion, "OMAP311 board", version);
+        auto* extras = state.GetChunkOrFail(ChunkType::palmOmap15xxExtras, impl->radio ? treoExtrasStateVersion : extrasStateVersion, "OMAP311 board", version);
         if (!extras) return;
         LoadChunkHelper extrasHelper(*extras);
         if (impl->board.mmc != Omap1510Mmc::none && impl->sd.sectors) {
@@ -196,6 +197,17 @@ void Omap1510::Load(SavestateLoader<ChunkType>& state) {
             vsdLoad(impl->extras.mmc.sdCard(), state);
         }
         saveLoadExtras(extrasHelper, impl->extras);
+        if (impl->radio) {
+            if (version >= treoExtrasStateVersion) {
+                if (!impl->radio->State(extrasHelper) || !impl->radio->SettingsState(extrasHelper, true)) {
+                    state.NotifyError();
+                    return;
+                }
+            } else {
+                impl->radio->SetPower(false, impl->radioTime());
+            }
+            impl->uart1.modem = impl->radio->Powered() ? hostUartCts | hostUartDsr : 0;
+        }
         impl->dsp.reset(nullptr, false);
         impl->keypad.pressed = impl->board.treo600 ? impl->extras.treo.keys : impl->keypad.pressed;
         if (!extras->IsAtEnd() || !impl->extras.treo.valid() || !impl->extras.mmc.valid() || !impl->extras.uart2.valid() || impl->bootWindow ||

@@ -74,6 +74,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     bool disableSleep{false};
     bool spitzDirectBoot{false};
     bool spitzUsbCableAttached{false};
+    std::unique_ptr<class Bcm2045Usb> treoUsbBluetooth;
     std::unique_ptr<Pxa270Ohci> usbHost;
     void RefreshUsbHost();
     std::unique_ptr<frondNet::WifiRouter> spitzCfRouter;

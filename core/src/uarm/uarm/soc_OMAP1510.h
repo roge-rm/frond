@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "savestate/ChunkTypeUarm.h"
@@ -13,6 +14,7 @@
 #include "HostUartPort.h"
 #include "UsbDevicePort.h"
 
+namespace frondRadio { class MessagingRouter; class MmsService; struct MessagingCapabilities; class GsmModem; }
 struct AudioQueue;
 
 template <typename Type> class Savestate;
@@ -158,6 +160,11 @@ class Omap1510 {
     void setHostIoPaused(bool paused);
     bool setBluetooth(const std::string& path, std::string& error);
     std::string bluetoothState() const;
+    bool SetTreoMessaging(std::shared_ptr<frondRadio::MessagingRouter> router,
+                          std::shared_ptr<frondRadio::MmsService> mms, std::string_view number,
+                          frondRadio::MessagingCapabilities capabilities);
+    frondRadio::GsmModem* phone() const;
+    void preservePhoneFrom(Omap1510& previous, bool checkpoint, bool reset);
     void preserveBluetoothFrom(Omap1510& previous, bool checkpoint);
     void preserveSerialPeerFrom(Omap1510& previous);
     UsbDevicePort usbPort();

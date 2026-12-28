@@ -17,6 +17,8 @@
 class Bcm2045Usb final : public Pxa270Ohci::Device {
    public:
     using Address = Bcm2045::Address;
+    Bcm2045Usb() = default;
+    explicit Bcm2045Usb(uint16_t product) : product(product), radio(product == 0x2045) {}
 
     // Called as the pins change, and each guest millisecond while the chip is on.
     void Poll(bool power, uint64_t now);
@@ -84,6 +86,7 @@ class Bcm2045Usb final : public Pxa270Ohci::Device {
     void Collect();
     void ClearData();
 
+    uint16_t product = 0x2039;
     Bcm2045 radio;
     Address address{};
     Bus bus;

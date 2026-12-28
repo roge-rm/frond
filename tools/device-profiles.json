@@ -2367,6 +2367,7 @@
         "serial",
         "usb",
         "infrared",
+        "bluetooth",
         "microphone",
         "camera",
         "hold-switch"
@@ -2437,7 +2438,7 @@
       "keyboard": true,
       "usb": true,
       "infrared": true,
-      "bluetooth": false,
+      "bluetooth": true,
       "modem": false,
       "ir_phone": true,
       "usb_printer": false,

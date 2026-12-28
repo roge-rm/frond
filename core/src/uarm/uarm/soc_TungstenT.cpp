@@ -1,4 +1,5 @@
 #include "soc_TungstenT.h"
+#include "radio/GsmModem.h"
 
 #include <algorithm>
 #include <chrono>
@@ -575,6 +576,33 @@ void SocTungstenT::OnSdEject() {
     machine->setSdCard(false);
 }
 
+bool SocTungstenT::SetTreoMessaging(std::shared_ptr<frondRadio::MessagingRouter> router,
+                                    std::shared_ptr<frondRadio::MmsService> mms, std::string_view number,
+                                    frondRadio::MessagingCapabilities capabilities) {
+    return machine->SetTreoMessaging(std::move(router), std::move(mms), number, capabilities);
+}
+
+std::string SocTungstenT::PhoneState() const {
+    auto* modem = machine->phone();
+    if (!modem) return "unavailable";
+    return std::string(modem->Powered() ? "on" : "off") + (modem->SimInserted() ? " in " : " out ") +
+           std::to_string(modem->Signal());
+}
+
+bool SocTungstenT::SetPhonePower(bool on) {
+    if (!machine->phone()) return false;
+    if (machine->phone()->Powered() != on) JamKey(keyIdPower, 2600);
+    return true;
+}
+
+bool SocTungstenT::SetPhoneSim(bool in) { return machine->phone() && machine->phone()->SetSim(in); }
+
+bool SocTungstenT::SetPhoneSignal(unsigned signal) {
+    if (!machine->phone() || signal > 31) return false;
+    machine->phone()->SetSignal(signal);
+    return true;
+}
+
 void SocTungstenT::Reset() {
     auto reset = NewMachine();
     std::memcpy(reset->sdram(), machine->sdram(), ramSize);
@@ -583,6 +611,7 @@ void SocTungstenT::Reset() {
     reset->preserveRtcFrom(*machine);
     reset->setSliderOpen(machine->sliderOpen());
     reset->setSilent(machine->silent());
+    reset->preservePhoneFrom(*machine, false, true);
     reset->preserveBluetoothFrom(*machine, false);
     if (fast) reset->enableFast();
     DisarmMicrophone();
@@ -631,6 +660,7 @@ bool SocTungstenT::Load(size_t size, void* data) {
     if (!loader.Load(data, size, state)) return false;
     if (fast) restored->enableFast();
     const bool checkpoint = RestoringCheckpoint();
+    restored->preservePhoneFrom(*machine, checkpoint, false);
     restored->preserveBluetoothFrom(*machine, checkpoint);
     if (checkpoint) restored->preserveSerialPeerFrom(*machine);
     else DisarmMicrophone();

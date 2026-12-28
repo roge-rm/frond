@@ -533,7 +533,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceCohort5::treo680DiskOnChip, DeviceSupport5::experimentalDesktop, DeviceDetect5::treo680Updater,
      0, 0, DeviceBoard5::pxa270Treo680, DeviceArt::treo680,
      {.network = false, .keyboard = true, .serial = true, .usb = true, .fastAudio = false,
-      .infrared = true, .bluetooth = false, .sound = true, .microphone = true, .irPhone = true, .vibrate = true},
+      .infrared = true, .bluetooth = true, .sound = true, .microphone = true, .irPhone = true, .vibrate = true},
      treo680Firmware::iplBytes, treo680Firmware::flashBytes, 64u << 20, 64u << 20,
      DisplayMode::mode_320x320, 1u << 5, true,
      DeviceNorLayout5::any, 0, 0, false, 512, 2048u << 20,

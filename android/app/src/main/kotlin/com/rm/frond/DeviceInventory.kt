@@ -1246,7 +1246,7 @@ internal val deviceInventory = listOf(
         keyboard = true,
         usb = true,
         infrared = true,
-        bluetooth = false,
+        bluetooth = true,
         modem = false,
         irPhone = true,
         usbPrinter = false,
@@ -1290,7 +1290,7 @@ internal val deviceInventory = listOf(
         os = "palm-os",
         vibrate = true,
         hardwarePresent = setOf("serial", "usb", "infrared", "bluetooth", "microphone", "camera", "hold-switch", "call-audio"),
-        hardwareSupported = setOf("serial", "usb", "infrared", "microphone", "camera", "hold-switch"),
+        hardwareSupported = setOf("serial", "usb", "infrared", "bluetooth", "microphone", "camera", "hold-switch"),
         storageSlots = listOf(
             StorageSlot(0, 1, "sd", listOf(
                 CardFamily("sdsc", 512L, 2147483648L, "legacy-profile-aligned-512", listOf(), listOf()),

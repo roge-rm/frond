@@ -14,7 +14,7 @@
 #include "palm_doc_board.h"
 #include "treo650_board.h"
 #include "treo650_firmware.h"
-#include "net/SlirpIp.h"
+#include "TreoCellularNetwork.h"
 #include "xscale_cost.h"
 
 #include <algorithm>
@@ -47,6 +47,8 @@
 #include "pxa270_IMC.h"
 #include "pxa270_KPC.h"
 #include "pxa270_OHCI.h"
+#include "Bcm2045Usb.h"
+#include "machine_state_archive.h"
 #include "pxa270_UDC.h"
 #include "pxa270_WMMX.h"
 #include "pxa_AC97.h"
@@ -357,17 +359,6 @@ uint8_t TreoPanelLevel(unsigned duty) {
     return levels[duty];
 }
 
-class TreoCellularNetwork final : public frondNet::SlirpIp {
-public:
-    void Input(const uint8_t* packet, size_t size, uint64_t now) override {
-        // The virtual operator routes only to the simulated host gateway.
-        constexpr auto host = frondNet::hostAddress;
-        if (IsMmsPacket(packet, size) ||
-            (size >= 20 && packet[16] == (host >> 24) && packet[17] == ((host >> 16) & 0xff) &&
-             packet[18] == ((host >> 8) & 0xff) && packet[19] == (host & 0xff)))
-            SlirpIp::Input(packet, size, now);
-    }
-};
 
 }
 
@@ -884,22 +875,29 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     }
     if (deviceTypeIsTreo6805(deviceType) && romSize >= DiskOnChipG4::bootBytes)
         treoBoard->SetBootBlock(static_cast<const uint8_t*>(romData));
-    if (deviceType == deviceTypePalmCentro) {
-        // Its Bluetooth chip would be here. The guest looks at the controller while it starts.
+    if (deviceTypeIsTreo6805(deviceType) || deviceTypeIsTreo700p5(deviceType)) {
+        // Palm uses the first root port for the internal controller.
+        if (deviceType == deviceTypePalmTreo680) treoUsbBluetooth = std::make_unique<Bcm2045Usb>(0x2045);
         usbHost = std::make_unique<Pxa270Ohci>(mem, [this](bool active) { pxaIcInt(ic, PXA_I_USBH1, active); },
-                                               [this] { KickUsbHost(); });
+                                               [this] { KickUsbHost(); }, true);
+        if (treoUsbBluetooth) usbHost->SetDevice(treoUsbBluetooth.get());
         pxaPwrClkSetClockObserver(pwrClk, this, [](void* context) {
             auto& soc = *static_cast<SocPXA*>(context);
             RefreshIrConfiguration(context);
             if (!soc.restoringPowerState) soc.RefreshUsbHost();
         });
     }
-    if (deviceType == deviceTypeTreo650) {
-        deviceAttachTreoBluetooth(dev, *treoBoard, getEmuTime);
+    if (deviceType == deviceTypeTreo650) deviceAttachTreoBluetooth(dev, *treoBoard, getEmuTime);
+    if (deviceTypeIsPxaTreo5(deviceType) && deviceType != deviceTypePalmTreo680) {
         auto network = std::make_unique<TreoCellularNetwork>();
         treoNetwork = network.get();
         const auto firmware = treo650Firmware::identifyIpl(static_cast<const uint8_t*>(romData), romSize);
-        if (firmware == treo650Firmware::Variant::Sprint112) {
+        if (deviceTypeIsTreo700p5(deviceType) || deviceType == deviceTypePalmCentro) {
+            treoBoard->ConnectUsbRadio(std::make_unique<frondRadio::CdmaModem>(std::move(network)),
+                std::getenv("FROND_TREO_CDMA_TRACE") != nullptr, [this] { RefreshUsbHost(); });
+            // Attach once so restoring the port never resets the saved USB address before power returns.
+            usbHost->SetDevice(treoBoard->UsbRadio());
+        } else if (deviceType == deviceTypeTreo650 && firmware == treo650Firmware::Variant::Sprint112) {
             treoBoard->ConnectRadio(btUart, ffUart, std::make_unique<frondRadio::CdmaModem>(std::move(network)),
                 std::getenv("FROND_TREO_CDMA_TRACE") != nullptr);
         } else {
@@ -908,7 +906,8 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
                 cellularLink = frondRadio::CellularLink::Local(ports);
                 if (!cellularLink) std::fprintf(stderr, "Treo GSM could not open its local link\n");
             }
-            auto radio = std::make_unique<frondRadio::GsmModem>(std::move(network), std::move(cellularLink));
+            auto radio = std::make_unique<frondRadio::GsmModem>(std::move(network), std::move(cellularLink),
+                frondRadio::GsmModem::Protocol::broadcom);
             deviceAttachTreoRadio(dev, radio.get());
             treoBoard->ConnectRadio(ffUart, std::move(radio),
                 std::getenv("FROND_TREO_GSM_TRACE") != nullptr);
@@ -2157,6 +2156,19 @@ uint16_t SocPXA::Tg50ConnectorAux() { return deviceTg50AccessoryAuxCode(dev); }
 void SocPXA::RefreshUsbHost() {
     if (!usbHost) return;
     const bool clock = !PowerSleeping() && (pxaPwrClkClockMask(pwrClk) & (1u << 10));
+    if (treoUsbBluetooth) {
+        if (usbHostPaused || irReplacementDepth) return;
+        // The internal port follows the USB host clock.
+        treoUsbBluetooth->Poll(clock, GetTime());
+        usbHost->SetBus(clock, clock, GetTime());
+        return;
+    }
+    if (treoBoard && treoBoard->UsbRadio()) {
+        if (usbHostPaused || irReplacementDepth) return;
+        const bool powered = treoBoard->PhonePowered();
+        usbHost->SetBus(clock, powered, GetTime());
+        return;
+    }
     // Sharp selects port 2 in UP2OCR and sets the power latch even with GPIO37 left as an input.
     const bool power = deviceTypeIsZaurus5(GetDeviceType()) && usbHost->Attached() && !pxaGpioInputLevel(gpio, spitzUsbDeviceRole) &&
                        pxa270UdcPort2HostSelected(udc2) &&
@@ -2523,6 +2535,21 @@ void SocPXA::OnLoad(SavestateLoader<ChunkType> &loader) {
         if (uart) pxaUartResync(uart);
     pxaMemCtrlrLoad(memCtrl, loader);
     pxaPwrClkLoad(pwrClk, loader);
+    if (treoUsbBluetooth) {
+        Bcm2045Usb saved;
+        if (loader.HasChunk(ChunkType::treoUsbBluetooth)) {
+            auto* chunk = loader.GetChunkOrFail(ChunkType::treoUsbBluetooth, 0, "Treo Bluetooth");
+            if (!chunk) return;
+            const auto size = chunk->Get32();
+            if (size > 512) { loader.NotifyError(); return; }
+            std::vector<uint8_t> bytes(size);
+            chunk->GetBuffer(bytes.data(), size);
+            StateReader reader(bytes.data(), size);
+            saved.state(reader);
+            if (chunk->HasError() || !reader.complete() || !saved.stateValid()) { loader.NotifyError(); return; }
+        }
+        treoUsbBluetooth->take(saved, !PowerSleeping() && (pxaPwrClkClockMask(pwrClk) & (1u << 10)));
+    }
     if (socRev == 2) pxaI2cLoad(pwrI2c, loader, 1);
     if (deviceTypeIsZaurus5(GetDeviceType())) {
         auto chunk = loader.GetChunkOrFail(ChunkType::spitzRegulator, 0, "Spitz core regulator");
@@ -2681,6 +2708,15 @@ void SocPXA::OnSave(T &savestate) {
     pxaPwrClkSave(pwrClk, savestate);
     if (socRev == 2) pxaI2cSave(pwrI2c, savestate, 1);
     if (usbHost) usbHost->Save(savestate);
+    if (treoUsbBluetooth) {
+        std::vector<uint8_t> bytes;
+        StateWriter writer(bytes);
+        treoUsbBluetooth->state(writer);
+        auto* chunk = savestate.GetChunk(ChunkType::treoUsbBluetooth, 0);
+        if (!chunk) ERR("cannot allocate Treo Bluetooth state");
+        chunk->Put32(bytes.size());
+        chunk->PutBuffer(bytes.data(), bytes.size());
+    }
     if (deviceTypeIsZaurus5(GetDeviceType())) {
         auto chunk = savestate.GetChunk(ChunkType::spitzRegulator, 0);
         if (!chunk) ERR("cannot allocate Spitz core regulator state");
@@ -2885,7 +2921,8 @@ void SocPXA::StateReplaced(StateReplacement replacement) {
     if (!RestoringCheckpoint()) {
         if (h4350Board && replacement == StateReplacement::load) h4350Board->ReleaseInput();
         if (SpitzRemoteInserted()) headphones = false;
-        if (usbHost) {
+        // The Treos save their internal USB device along with the controller.
+        if (usbHost && !treoUsbBluetooth && !(treoBoard && treoBoard->UsbRadio())) {
             if (replacement == StateReplacement::load) SetSpitzUsbDrive({});
             usbHost->MediaStateReplaced();
         }
@@ -2904,6 +2941,8 @@ void SocPXA::StateReplaced(StateReplacement replacement) {
     if (h4350Board) h4350Board->RefreshBluetoothPower();
     if (x51vBoard) x51vBoard->RefreshBluetoothPower();
     if (!RestoringCheckpoint()) deviceBluetoothStateReplaced(dev);
+    if (treoUsbBluetooth || (treoBoard && treoBoard->UsbRadio())) RefreshUsbHost();
+    if (treoUsbBluetooth && !RestoringCheckpoint()) treoUsbBluetooth->StateReplaced();
     if(fastAudio) {fastAudio->GuestReplacementFinished();RestoreFastAudioRoute();}
     for (auto* uart : {ffUart, stUart, btUart, hwUart})
         if (uart) pxaUartResumeExternal(uart, false);
@@ -2992,8 +3031,11 @@ void SocPXA::CycleBatch0() {
     }
     devicePeriodic(dev, DEVICE_PERIODIC_TIER0);
     if (auto* wifi = PcmciaWifi(); wifi && wifi->NextEvent() <= GetTime()) wifi->Service(GetTime());
-    if (usbHost && !UsbHostIoPaused() && usbHost->Wake() <= GetTime())
+    if (usbHost && !UsbHostIoPaused() && usbHost->Wake() <= GetTime()) {
+        if (treoUsbBluetooth && treoUsbBluetooth->Powered()) treoUsbBluetooth->Poll(true, GetTime());
+        if (treoBoard) treoBoard->ServiceUsbRadio();
         usbHost->Tick(GetTime());
+    }
     if (usbHostHooks.tick && !usbHostPaused &&
         (!usbHostHooks.wake || usbHostHooks.wake(usbHostHooks.context) <= GetTime()))
         usbHostHooks.tick(usbHostHooks.context, GetTime());
@@ -3487,11 +3529,14 @@ bool SocPXA::SetTreoMessaging(std::shared_ptr<frondRadio::MessagingRouter> route
 }
 
 bool SocPXA::SetBluetooth(const std::string& path, std::string& error) {
+    if (treoUsbBluetooth) return treoUsbBluetooth->SetBackend(path, error);
     if (!deviceSetBluetooth(dev, path, error)) return false;
     if (treoBoard) RescheduleCB(this, RESCHEDULE_TASK_UART);
     return true;
 }
-std::string SocPXA::BluetoothState() {return deviceBluetoothState(dev);}
+std::string SocPXA::BluetoothState() {
+    return treoUsbBluetooth ? treoUsbBluetooth->State() : deviceBluetoothState(dev);
+}
 SocPXA::~SocPXA() {
     cpuDropJit(cpu);
     EjectPalmWifi();
