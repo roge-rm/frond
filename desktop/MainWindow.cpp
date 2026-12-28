@@ -2537,7 +2537,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             else afterDevice();
             return;
         }
-        if (deleteApp.active && !stopping && command == "delete-db") { deleteReply(ok, message); return; }
+        if (deleteApp.active && !stopping && command == "delete-db") { deleteReply(ok, code, message); return; }
         if (command == "input-replay") {
             replayFiles.reset();
             const bool rearm = ok && replayMicrophone;
@@ -7196,13 +7196,23 @@ void MainWindow::deleteNext() {
         else failure(tr("%1 was deleted, but its data was not all: %2").arg(name, failed.join("; ")));
         return;
     }
-    if (!send("delete-db", deleteApp.queue.takeFirst())) { deleteApp = {}; appsStale = true; }
+    deleteApp.current = deleteApp.queue.takeFirst();
+    deleteApp.retries = 5;
+    if (!send("delete-db", deleteApp.current)) { deleteApp = {}; appsStale = true; }
 }
-void MainWindow::deleteReply(bool ok, const QString& message) {
+void MainWindow::deleteReply(bool ok, const QString& code, const QString& message) {
     if (!ok && deleteApp.first) {
         deleteApp = {};
         appsStale = true;
         failure(message);
+        return;
+    }
+    // The launcher starts again once the application is gone, so its data can be asked for too soon.
+    if (!ok && code == "not-ready" && deleteApp.retries > 0) {
+        --deleteApp.retries;
+        QTimer::singleShot(2000, this, [this] {
+            if (deleteApp.active && !stopping && !send("delete-db", deleteApp.current)) { deleteApp = {}; appsStale = true; }
+        });
         return;
     }
     if (!ok) deleteApp.failed << message;
