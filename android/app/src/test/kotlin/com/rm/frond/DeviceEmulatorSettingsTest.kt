@@ -1,5 +1,6 @@
 package com.rm.frond
 
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -185,12 +186,24 @@ class DeviceEmulatorSettingsTest {
         assertEquals(settings, back)
     }
 
-    @Test fun oldPathIsKeptAndPassed() {
+    @Test fun oldPathIsKeptAndPassedOnlyWhenUsable() {
         val old = DeviceEmulatorSettings.from(org.json.JSONObject().put("folder", "/storage/emulated/0/WinMobile"))
         assertEquals("", old.folderLabel)
         assertFalse(old.treeShare)
-        val args = old.arguments(true, false, shareAvailable = false)
+        assertFalse(old.arguments(true, false, shareAvailable = false).contains("--mde-folder"))
+        val args = old.arguments(true, false, shareAvailable = true)
         assertEquals("/storage/emulated/0/WinMobile", args[args.indexOf("--mde-folder") + 1])
+    }
+
+    @Test fun pathsOnSharedStorageNeedAPickedFolder() {
+        val own = listOf(File("/storage/emulated/0/Android/data/com.rm.frond/files"), File("/data/user/0/com.rm.frond/files"))
+        for (path in listOf("/storage/emulated/0/WinMobile", "/storage/emulated/0", "/storage/ABCD-1234/games", "/sdcard/WinMobile",
+            "/mnt/sdcard/WinMobile", " /storage/emulated/0/Download/ ", "/storage/emulated/0/Android/data/com.rm.frond/files2",
+            "/storage/emulated/0/Android/data/com.rm.frond/files/../../../../WinMobile"))
+            assertFalse(path, ShareGrants.pathUsable(path, own))
+        for (path in listOf("", " ", "/storage/emulated/0/Android/data/com.rm.frond/files/Device Emulator",
+            "/storage/emulated/0/Android/data/com.rm.frond/files/Device Emulator/games/", "/data/user/0/com.rm.frond/files/Device Emulator"))
+            assertTrue(path, ShareGrants.pathUsable(path, own))
     }
 
     @Test fun unavailableShareLeavesOutTheFolder() {
