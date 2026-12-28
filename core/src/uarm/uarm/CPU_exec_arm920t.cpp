@@ -34,6 +34,7 @@ bool cpuArm920PeekStep(ArmCpu *cpu, uint32_t va, uint32_t *word, uint8_t **note,
 
 uint32_t cpuArm920RunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, const uint32_t *stops, uint32_t stopCount,
                            ArmExactCheck check, void *context, ArmExactRun *run) {
+    FROND_COST_GRANT();
     return cpuPrvRunExact<false>(cpu, budget, count, stops, stopCount, 0, 0, check, context, run);
 }
 
@@ -332,6 +333,8 @@ uint32_t cpuArm920RunLean(ArmCpu *cpu, uint32_t budget, uint32_t *blNext, uint64
 
 uint32_t cpuArm920RunLeanFor(ArmCpu *cpu, uint32_t budget, uint32_t count, uint32_t *blNext, uint64_t *busAccesses,
                              uint32_t *clocks) {
+    FROND_COST_GRANT();
+    FROND_COST_SCOPE(kCostLean);
     *blNext = ~0u;
     *busAccesses = 0;
     if (clocks) *clocks = 0;

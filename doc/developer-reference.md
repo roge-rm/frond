@@ -983,6 +983,18 @@ Bluetooth phone (desktop only, any `bluetooth` device): the settings value `blue
 
 For local HotSync over Bluetooth, run `bluetooth-opp-peer RADIO-SOCKET --spp-hotsync --sync-folder DIR` beside `btvirt`. Pair with **Frond HotSync** from a Palm connection set to PC via Bluetooth and use that connection in HotSync. The peer advertises Serial Port (0x1101) on RFCOMM channel 9 and runs the Sync Manager's serial protocol on it. The peer sends up to the negotiated RFCOMM frame size and waits for credits when the link uses credit-based flow control. Use `--sync-profile NAME` to select a profile and `--pin PIN` to set the passkey (default 1234).
 
+### Bluetooth GPS replay
+
+For Bluetooth GPS replay, run the peer on the same private `btvirt` BR/EDR socket as the guest controller.
+
+```sh
+build/bluetooth-opp-peer/bluetooth-opp-peer RADIO-SOCKET --spp-gps REPLAY
+```
+
+Pair with **Frond GPS** using PIN 1234, or set a PIN with `--pin PIN`. On Windows Mobile, select the receiver on the outgoing Bluetooth serial port and set the GPS app to use that port.
+
+The replay is a text file with checksummed NMEA sentences, one per line. Put a blank line between each second's sentences and send RMC before GGA. Include void RMC and no-fix GGA lines to replay a loss of fix. The peer sends CRLF on the wire, goes quiet at the end of the file and starts from the beginning each time the serial channel opens.
+
 ## Tungsten T and T2 slider
 
 The control socket sends a `slider` event with `open` or `closed` when the slider moves.
@@ -1270,7 +1282,7 @@ command. Reconnect after a failed sync to restore RAPI access.
 | `generate-device-data`, `check-device-data` | Write, or check, the generated profile data. |
 | `frondbench` | Build FrondBench with m68k-palmos-gcc. |
 | `frondbench-ce` | Build FrondBench for Windows CE with arm-mingw32ce-gcc. |
-| `bluetooth-opp-peer` | Build the OPP test peer, Bluetooth phone and SPP HotSync peer. |
+| `bluetooth-opp-peer` | Build the virtual peer for OPP tests, the Bluetooth phone, HotSync and GPS replay. |
 
 ## Palm Portable Keyboard
 

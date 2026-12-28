@@ -1384,6 +1384,13 @@ Identities: the T|X's address comes from its image, so two clones of one T|X ima
 
 Tested: discovery, sending a Memo or file by Bluetooth (OPP), PIN and Trusted Devices on all four, and serial (SPP) on the T|X, E2 and TG50. TG50 payload transfers aren't checked on Android. Other Bluetooth networking (LAN access, PAN) and other profiles aren't supported.
 
+
+### Replay GPS over Bluetooth
+
+On the Linux desktop, start a machine with Bluetooth and open **Connections**. Set **Bluetooth** to **GPS receiver…** and choose an NMEA replay file. When the status says the receiver is ready, turn Bluetooth on in the guest and pair with **Frond GPS** using PIN 1234. In Windows Mobile, set your map app to use the outgoing Bluetooth serial port.
+
+The replay starts when the guest opens that port. Change the Bluetooth choice to detach the receiver. Closing the machine also detaches it. See the [NMEA replay format](developer-reference.md#bluetooth-gps-replay) if you're making your own file.
+
 ## Windows and macOS
 
 The Windows installer (`Frond-*-setup.exe`) and zip are for 64-bit Windows, and the dmg is for Apple silicon and Intel Macs with macOS 15 or newer. They're made as is and I haven't tried them. They aren't signed, so Windows asks before running the installer, and on a Mac you right-click Frond and pick Open the first time. Host serial ports, the NetLib redirect, Bluetooth between machines on one computer, 68k HostLink and the debugger aren't in these builds yet.

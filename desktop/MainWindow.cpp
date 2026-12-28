@@ -1454,6 +1454,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     bluetooth->addItem(tr("Off"), "off");
     bluetooth->addItem(tr("This Frond"), "radio");
     bluetooth->addItem(tr("Mobile phone"), "phone");
+    bluetooth->addItem(tr("GPS receiver…"), "gps");
     bluetooth->addItem(tr("Controller socket"), "socket");
     bluetoothSocket = new QLineEdit(root);
     bluetoothSocket->setObjectName("bluetoothSocket");
@@ -1874,12 +1875,30 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         }
         attachBluetooth();
         if (bluetoothCore == bluetoothArgument()) {
-            bluetoothCoreChoice = runningPreferences.bluetooth = bluetoothChoice();
-            savePeripherals();
+            bluetoothCoreChoice = bluetoothChoice();
+            if (bluetoothCoreChoice != "gps") {
+                runningPreferences.bluetooth = bluetoothCoreChoice;
+                savePeripherals();
+            }
         } else applyBluetoothLink();
         refresh();
     };
-    connect(bluetooth, qOverload<int>(&QComboBox::activated), this, bluetoothChanged);
+    connect(bluetooth, qOverload<int>(&QComboBox::activated), this, [this, bluetoothChanged] {
+        if (bluetooth->currentData() == "gps") {
+            // The dialog runs its own event loop, so the old choice stays in place until a file is picked.
+            const QSignalBlocker blocked(bluetooth);
+            const auto mode = bluetoothCoreChoice.startsWith("socket:") ? QStringLiteral("socket") : bluetoothCoreChoice;
+            bluetooth->setCurrentIndex(std::max(0, bluetooth->findData(mode)));
+            const auto file = QFileDialog::getOpenFileName(this, tr("Choose GPS replay"), {},
+                                                          tr("NMEA replay (*.nmea *.txt *.log);;All files (*)"));
+            if (!file.isEmpty() && client.running()) {
+                bluetoothGpsReplay = file;
+                ++bluetoothGpsRun;
+                bluetooth->setCurrentIndex(bluetooth->findData("gps"));
+            }
+        }
+        bluetoothChanged();
+    });
     connect(bluetoothSocket, &QLineEdit::editingFinished, this, [this, bluetoothChanged] {
         if (bluetooth->currentData() == "socket") bluetoothChanged();
     });
@@ -2896,8 +2915,11 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             if(command=="bluetooth-mode") {
                 bluetoothCore = bluetoothSent.isEmpty() ? bluetoothArgument() : bluetoothSent;
                 bluetoothSent.clear();
-                bluetoothCoreChoice = runningPreferences.bluetooth = bluetoothChoice();
-                savePeripherals();
+                bluetoothCoreChoice = bluetoothChoice();
+                if (bluetoothCoreChoice != "gps") {
+                    runningPreferences.bluetooth = bluetoothCoreChoice;
+                    savePeripherals();
+                }
                 attachBluetooth();
             }
             showBluetooth(message);
@@ -3458,6 +3480,7 @@ void MainWindow::refresh() {
     {
         const QSignalBlocker blocked(bluetooth);
         frondLink::showEndpointChoice(bluetooth, "phone", !rita);
+        frondLink::showEndpointChoice(bluetooth, "gps", running);
     }
     const bool bluetoothSupported = frondFirmware::runs(currentDevice(), DeviceHardware5::bluetooth) && !bluetoothImageMissing;
     bluetooth->setEnabled(editable && bluetoothSupported);
@@ -5762,17 +5785,19 @@ QString MainWindow::bluetoothChoice() const {
 }
 bool MainWindow::bluetoothViaHub() const {
     const auto choice = bluetoothChoice();
-    return choice == "radio" || choice == "phone" || (choice.startsWith("link:") && choice != "link:local" && frondLink::knownLink(choice));
+    return choice == "radio" || choice == "phone" || choice == "gps" || (choice.startsWith("link:") && choice != "link:local" && frondLink::knownLink(choice));
 }
 // The core's endpoint: the socket path, or the hub's socket for this window.
 QString MainWindow::bluetoothArgument() const {
     const auto choice = bluetoothChoice();
     if (choice.startsWith("socket:")) return choice.size() > 7 ? choice.mid(7) : QStringLiteral("off");
     if (!bluetoothViaHub()) return QStringLiteral("off");
-    const auto path = frondLink::coreSocketPath("bt", QString::number(QCoreApplication::applicationPid()));
+    const auto tag = QString::number(QCoreApplication::applicationPid());
+    const auto path = frondLink::coreSocketPath("bt", choice == "gps" ? tag + "-gps" + QString::number(bluetoothGpsRun) : tag);
     return path.isEmpty() ? QStringLiteral("off") : path;
 }
 void MainWindow::loadBluetoothSettings() {
+    bluetoothGpsReplay.clear();
     const auto value = frondFirmware::isRita(runningDevice) && runningPreferences.bluetooth == "phone"
         ? QStringLiteral("off") : runningPreferences.bluetooth;
     const QSignalBlocker blocked(bluetooth);
@@ -5806,10 +5831,11 @@ void MainWindow::attachBluetooth() {
     const auto choice = bluetoothChoice();
     QJsonObject op{{"op", "bt-attach"}, {"machine", QFileInfo(sessionPath).completeBaseName()},
                          {"device", frondFirmware::deviceName(runningDevice)},
-                         {"link", choice == "radio" || choice == "phone" ? QStringLiteral("radio") : choice.mid(5)},
+                         {"link", choice == "radio" || choice == "phone" || choice == "gps" ? QStringLiteral("radio") : choice.mid(5)},
                          {"socket", bluetoothArgument()}};
     // The phone is a second device on this Frond's radio, which the hub runs beside it.
     if (choice == "phone") op["phone"] = true;
+    if (choice == "gps") op["gpsReplay"] = bluetoothGpsReplay;
     // With a Sync Manager profile assigned the phone gets a radio private to this machine and syncs to it.
     if (choice == "phone" && !syncMachineId.isEmpty()) {
         frondSync::SyncLibrary library;
@@ -5825,6 +5851,7 @@ void MainWindow::attachBluetooth() {
     bluetoothListening = false;
     bluetoothLinkText = choice == "radio"   ? tr("Bluetooth: This Frond's radio")
                         : choice == "phone" ? tr("Bluetooth: %1, with the mobile phone").arg(phoneRadioName())
+                        : choice == "gps" ? tr("Bluetooth GPS: starting…")
                                             : tr("Bluetooth: connecting to %1").arg(frondLink::connectionName(choice.mid(5)));
     link.setSticky("bt", op);
     if (bluetoothCore == bluetoothArgument()) bluetoothState->setText(bluetoothLinkText);
@@ -5855,9 +5882,19 @@ void MainWindow::showBluetoothLink(const QJsonObject& s) {
                : call[0] == "idle" ? tr("Bluetooth: %1, Mobile phone: idle").arg(radioName)
                                     : tr("Bluetooth: %1, with the mobile phone").arg(radioName);
     }
+    else if (state == "radio" && bluetoothChoice() == "gps") {
+        const auto gps = s.value("gps").toString();
+        if (gps == "connected") text = tr("Bluetooth GPS: connected");
+        else if (gps == "finished") text = tr("Bluetooth GPS: replay finished");
+        else if (gps == "ready") text = tr("Bluetooth GPS: ready to pair or connect");
+        else if (gps == "error") text = tr("Bluetooth GPS: could not start or read the replay");
+        else text = tr("Bluetooth GPS: starting…");
+    }
     else if (state == "radio") text = tr("Bluetooth: This Frond's radio");
     else if (state == "noradio") text = tr("Bluetooth: this Frond has no radio (btvirt is missing)");
-    else if (state == "nophone") text = tr("Bluetooth: this Frond has no mobile phone (bluetooth-phone is missing)");
+    else if (state == "nophone") text = bluetoothChoice() == "gps"
+        ? tr("Bluetooth GPS: receiver program is missing")
+        : tr("Bluetooth: this Frond has no mobile phone (bluetooth-phone is missing)");
     else if (state == "here") text = tr("Bluetooth: this Frond's radio, with %1").arg(peer);
     else if (state == "there") text = tr("Bluetooth: %1's radio").arg(peer);
     else if (state == "notfound") text = tr("Bluetooth: %1 not found").arg(peer);
