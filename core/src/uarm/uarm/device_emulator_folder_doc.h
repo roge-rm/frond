@@ -133,6 +133,7 @@ private:
     mutable std::string rootDoc;
     mutable std::map<std::u16string, Listing> cache;
     mutable bool usedCache = false;
+    mutable bool justListed = false;  // The last listing() asked the provider.
     mutable bool absent = false;  // The last status came from a listing without the name, not from the provider.
     std::array<OpenFile, 40> files;
 };

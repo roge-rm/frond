@@ -130,6 +130,7 @@ Status DocumentFolderFs::listing(const std::u16string& key, const std::string& i
                                  const Listing*& result) const {
     const auto now = clock();
     const auto found = cache.find(key);
+    justListed = false;
     if (found != cache.end() && !fresh && found->second.id == id && now - found->second.listed < listingLifeMs) {
         usedCache = true;
         result = &found->second;
@@ -151,6 +152,7 @@ Status DocumentFolderFs::listing(const std::u16string& key, const std::string& i
         next.children.push_back({std::move(entry), std::move(folded)});
     }
     result = &(cache[key] = std::move(next));
+    justListed = true;
     return ok;
 }
 
@@ -179,7 +181,8 @@ Status DocumentFolderFs::lookup(const std::u16string& key, const std::string& id
         result.name = found->entry.name;
         return ok;
     }
-    return fresh || settled(*list) ? ok : lookup(key, id, wanted, true, result);
+    // A slow listing can be unsettled already when it arrives.
+    return justListed || settled(*list) ? ok : lookup(key, id, wanted, true, result);
 }
 
 Status DocumentFolderFs::walk(const std::vector<std::u16string>& components, size_t count, bool, std::string& id,
@@ -388,7 +391,7 @@ Status DocumentFolderFs::find(std::u16string_view wildcard, std::vector<Info>& e
             entries.clear();
             for (const auto& child : list->children)
                 if (match(pattern, child.folded)) entries.push_back(infoOf(child.entry));
-            if (fresh || !entries.empty() || settled(*list)) return ok;
+            if (justListed || !entries.empty() || settled(*list)) return ok;
         }
     });
     if (status != ok) return status;
@@ -406,6 +409,7 @@ Status DocumentFolderFs::mkdir(std::u16string_view path) {
         if (target.exists) return alreadyExists;
         DocEntry entry;
         status = tree->create(target.parentId, target.name, true, entry);
+        if (status == alreadyExists) cache.erase(target.parentKey);
         if (status != ok) return status;
         if (entry.name != target.name) {
             tree->remove(entry.id);

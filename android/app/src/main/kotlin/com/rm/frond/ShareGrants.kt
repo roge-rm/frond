@@ -49,7 +49,8 @@ object ShareGrants {
     }
 
     private fun appFolders(context: Context) =
-        (context.getExternalFilesDirs(null).filterNotNull() + context.filesDir).flatMap { listOf(it, it.canonicalFile) }
+        (context.getExternalFilesDirs(null).mapNotNull { it?.parentFile } + context.externalMediaDirs.filterNotNull() +
+            context.filesDir).flatMap { listOf(it, it.canonicalFile) }
 
     // No folder is fine. A path has to be one the app can use, and a tree needs both permissions kept and a
     // root that answers.
