@@ -239,6 +239,7 @@ struct Preferences {
     bool headphonesIn{false};
     // Network mode of an emulated network (the core's network-mode names), applied at every start.
     QString network{"disabled"};
+    bool nokiaTestPhone{false};
     // Treo 180, 180g, 270 and 300: Blazer's web pages through Frond (SPIN), and whether sites on this
     // computer and the home network are refused. Applied at start.
     bool webPages{true}, webBlockLocal{false};
@@ -278,6 +279,8 @@ inline bool dropAbsentPeripherals(frondFirmware::Device device, Preferences* pre
     // A mode the device doesn't offer is disabled.
     if (prefs->network != "disabled" && !frondFirmware::networkModes(device).contains(prefs->network))
         prefs->network = QStringLiteral("disabled"), changed = true;
+    if (prefs->nokiaTestPhone && !frondFirmware::isNokiaGeos(device))
+        prefs->nokiaTestPhone = false, changed = true;
     return changed;
 }
 // The core's arguments for the Music output setting: none for FM, or for a choice with nothing picked.
@@ -359,6 +362,7 @@ inline bool readPreferences(const QString& path, Preferences* result, bool defau
     result->batteryCharging = object.value("batteryCharging").toBool(true);
     result->headphonesIn = object.value("headphonesIn").toBool(false);
     if (const auto mode = object.value("network").toString(); networkModeValid(mode)) result->network = mode;
+    result->nokiaTestPhone = object.value("nokiaTestPhone").toBool();
     result->rumble = object.value("rumble").toBool(true);
     result->directStick = object.value("directStick").toBool(true);
     result->hostGpu3d = object.value("hostGpu3d").toBool(true);
@@ -446,6 +450,7 @@ inline QString writePreferences(const QString& path, const Preferences& prefs) {
     if (!prefs.batteryCharging) object.insert("batteryCharging", false);
     if (prefs.headphonesIn) object.insert("headphonesIn", true);
     if (prefs.network != "disabled") object.insert("network", prefs.network);
+    if (prefs.nokiaTestPhone) object.insert("nokiaTestPhone", true);
     if (!prefs.rumble) object.insert("rumble", false);
     if (!prefs.directStick) object.insert("directStick", false);
     if (!prefs.hostGpu3d) object.insert("hostGpu3d", false);
@@ -752,13 +757,17 @@ inline bool siboSlotsValid(const QString& path) {
     return true;
 }
 
-inline bool siboCardJobs(const QString& from, const QString& to, QList<QPair<QString, QString>>& jobs, qint64& bytes) {
+inline bool accessoryJobs(const QString& from, const QString& to, QList<QPair<QString, QString>>& jobs,
+                          qint64& bytes, frondFirmware::Device device) {
+    const bool sibo = frondFirmware::isSibo(device);
+    if (!sibo && !frondFirmware::isNokiaGeos(device)) return true;
     const QFileInfo folder(from + "/cards");
     if (folder.isSymLink()) return false;
     if (!folder.exists()) return true;
-    if (!siboSlotsValid(folder.absoluteFilePath()) || !QDir().mkpath(to + "/cards")) return false;
+    if (!folder.isDir() || (sibo && !siboSlotsValid(folder.absoluteFilePath())) ||
+        !QDir().mkpath(to + "/cards")) return false;
     for (const auto& entry : QDir(folder.absoluteFilePath()).entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot)) {
-        if (!siboSsdName(entry.fileName())) continue;
+        if (sibo ? !siboSsdName(entry.fileName()) : !sibo::faxPageFile(entry.fileName().toStdString())) continue;
         if (entry.isSymLink() || !entry.isFile() || entry.size() > siboSsdLimit(entry.fileName())) return false;
         jobs.append({entry.absoluteFilePath(), to + "/cards/" + entry.fileName()});
         bytes += entry.size();
@@ -777,6 +786,20 @@ inline quint64 maxNandFileBytes(frondFirmware::Device device) {
     return frondSdFile::headerBytes + (mib << 20) + 4 * mib;
 }
 
+inline bool cardFolderMatchesDevice(const QString& path, frondFirmware::Device device) {
+    const QFileInfo folder(path);
+    if (folder.isSymLink()) return false;
+    if (!folder.exists()) return true;
+    if (!folder.isDir()) return false;
+    if (frondFirmware::isSibo(device)) return true;
+    if (!frondFirmware::isNokiaGeos(device)) return false;
+    for (const auto& page : QDir(path).entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot))
+        if (!page.isFile() || page.isSymLink() || page.size() > sibo::faxPageBytes ||
+            !sibo::faxPageFile(page.fileName().toStdString()))
+            return false;
+    return true;
+}
+
 inline QString checkImportedSiblings(const QString& dir, const QString& frond, bool swap = false, bool cfSwap = false, bool packedNand = false) {
     const auto mismatch = QStringLiteral("That machine's card files don't match.");
     QFile file(frond);
@@ -785,7 +808,7 @@ inline QString checkImportedSiblings(const QString& dir, const QString& frond, b
     if (head.size() < 8) return QStringLiteral("Couldn't read that file.");
     const auto device = head.size() == 40 ? QString::fromLatin1(head.mid(8).constData()) : QString{};
     const auto type = frondFirmware::deviceFromId(device);
-    if (QFileInfo::exists(dir + "/cards") && !frondFirmware::isSibo(type)) return mismatch;
+    if (!cardFolderMatchesDevice(dir + "/cards", type)) return mismatch;
     if (!sibo::supportsThreeLinkRom(int(type)) &&
         QFileInfo::exists(dir + "/cards/" + sibo::threeLinkRomFile)) return mismatch;
     if (!sibo::supportsThreeFax(int(type)) &&
@@ -990,6 +1013,7 @@ inline bool ignoredName(const QString& name) {
            name.startsWith("microdrive.journal-") || name.startsWith(".microdrive.journal-") ||
            name.startsWith(".dup-");
 }
+inline constexpr auto nokiaGeosStartMmc = "nokia-geos-mmc.img";
 inline constexpr auto psionProBootOs = "psion-pro-os.bin";
 inline constexpr auto psionProBootCard = "psion-pro-boot.img";
 inline bool psionProBootInput(const QString& name) {
@@ -1019,7 +1043,7 @@ inline bool webCookiesFile(const QString& name) {
 // Files Frond keeps in a machine folder, saved or working.
 inline bool machineFileName(const QString& name) {
     return zaurusFileName(name) || packableName(name) || ignoredName(name) || name.endsWith(".frond.lock") || name.endsWith(".frond.new") ||
-           name.endsWith(".frond.work") || name.endsWith(".frond.core") || psionProBootInput(name) || webCookiesFile(name);
+           name.endsWith(".frond.work") || name.endsWith(".frond.core") || name == nokiaGeosStartMmc || psionProBootInput(name) || webCookiesFile(name);
 }
 inline QString packableDestName(const QString& name, const QString& sessionName) {
     if (name.endsWith(".frond.settings.json")) return sessionName + ".frond.settings.json";
@@ -1553,9 +1577,11 @@ inline QString copyPackable(const QString& fromDir, const QString& toDir, const 
         }
         total += QFileInfo(source).size();
     };
+    const auto device = frondFirmware::deviceFromId(id);
     for (const auto& entry : QDir(fromDir).entryInfoList(QDir::Files)) {
         const auto name = entry.fileName();
-        if (frondFirmware::isMaemoSlider(frondFirmware::deviceFromId(id)) && name == "slot2.json") continue;
+        if ((name == "slot2.json" && frondFirmware::isMaemoSlider(device)) ||
+            (name == "slot.json" && frondFirmware::isNokiaGeosMmc(device))) continue;
         const bool companion = (zaurus && zaurusFileName(name)) || (hasCf && compactFlashFileName(name));
         if (!packableName(name) && !companion) continue;
         if ((zaurus || companion) && entry.isSymLink()) return failed;
@@ -1573,7 +1599,7 @@ inline QString copyPackable(const QString& fromDir, const QString& toDir, const 
         jobs.append({entry.absoluteFilePath(), toDir + '/' + packableDestName(entry.fileName(), newName)});
         total += entry.size();
     }
-    if (frondFirmware::isSibo(frondFirmware::deviceFromId(id)) && !siboCardJobs(fromDir, toDir, jobs, total)) return failed;
+    if (!accessoryJobs(fromDir, toDir, jobs, total, device)) return failed;
     if (jobs.isEmpty() && packFrom.isEmpty()) return failed;
     if (!settle.full.isEmpty()) {
         jobs.append({settle.full, toDir + '/' + settle.sibling});
@@ -1895,6 +1921,14 @@ inline QString duplicate(const QString& folder, const Info& info, QString* newNa
         if (!marker.open(QIODevice::WriteOnly) || marker.write(info.device.toUtf8()) < 0) return fail(failed);
         const auto prefs = preferencesPath(info.path);
         if (QFileInfo::exists(prefs)) jobs.append({prefs, preferencesPath(frond)});
+        if (frondFirmware::isNokiaGeosMmc(device)) {
+            const QFileInfo card(fromDir + '/' + nokiaGeosStartMmc);
+            if (card.exists()) {
+                if (!card.isFile() || card.isSymLink()) return fail(failed);
+                jobs.append({card.absoluteFilePath(), dest + '/' + nokiaGeosStartMmc});
+                total += card.size();
+            }
+        }
         if (frondFirmware::psionBootSetup(device)) {
             const bool netBook = frondFirmware::isNetBook(device);
             const QFileInfo card(fromDir + '/' + psionProBootCard);
@@ -1912,7 +1946,7 @@ inline QString duplicate(const QString& folder, const Info& info, QString* newNa
             }
         }
     }
-    if (frondFirmware::isSibo(device) && !siboCardJobs(fromDir, dest, jobs, total)) return fail(failed);
+    if (!accessoryJobs(fromDir, dest, jobs, total, device)) return fail(failed);
     if (hasCf) {
         if (info.saved) cfSettle = sdSettleOf(fromDir, info.path, false, false, true);
         for (const auto* companion : {zaurusCf, zaurusCfId, zaurusCfCommit, zaurusNand, zaurusProm, zaurusExternalCf, zaurusExternalCfSlot}) {
@@ -1942,7 +1976,7 @@ inline QString duplicate(const QString& folder, const Info& info, QString* newNa
     for (const auto& [source, target] : jobs) {
         const auto name = QFileInfo(target).fileName();
         const bool companion = (zaurus && zaurusFileName(name)) || (hasCf && compactFlashFileName(name)) ||
-                               psionProBootInput(name) || (info.device == "nokia-n900" && name == "sd2.frondsd");
+                               name == nokiaGeosStartMmc || psionProBootInput(name) || (info.device == "nokia-n900" && name == "sd2.frondsd");
         if (!copyChunked(source, target, &done, total, watch, companion || sparseNand(info.device, name)))
             return fail(cancelled ? QStringLiteral("Duplicate cancelled.") : failed);
         if (zaurus || companion) {
@@ -2236,7 +2270,7 @@ inline QString importArchive(const QString& folder, const QString& from, QString
     if (sessions != 1) return invalid;
     const auto id = readHeader(staged.filePath("session.frond")).device;
     const auto device = frondFirmware::deviceFromId(id);
-    if (QFileInfo::exists(staged.filePath("cards")) && !frondFirmware::isSibo(device)) return invalid;
+    if (!cardFolderMatchesDevice(staged.filePath("cards"), device)) return invalid;
     for (const auto& name : QDir(staged.path()).entryList(QDir::Files)) {
         if (zaurusFileName(name) && !frondFirmware::isZaurus(device) &&
             !(compactFlashFileName(name) && frondFirmware::hasCompactFlash(id))) return invalid;
@@ -2291,7 +2325,7 @@ inline QString importFile(const QString& folder, const QString& from, QString* n
         siblings.append({src, destDir + '/' + sibling});
         copyTotal += QFileInfo(src).size();
     }
-    if (frondFirmware::isSibo(frondFirmware::deviceFromId(header.device)) && !siboCardJobs(sourceDir, destDir, siblings, copyTotal)) return fail();
+    if (!accessoryJobs(sourceDir, destDir, siblings, copyTotal, frondFirmware::deviceFromId(header.device))) return fail();
     const qint64 packedBytes =
         QFileInfo::exists(sourceDir + "/nand.frondnand") ? 0 : QFileInfo(sourceDir + "/nand.frondnand.gz").size();
     bool stopped = false;
@@ -2340,17 +2374,19 @@ inline bool isMachineFolder(const QString& dir) {
     if (!info.isDir() || info.isSymLink()) return false;
     const auto entries = QDir(dir).entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
     QString stem;
-    bool zaurus = false, hasCf = false, psionBoot = false, sibo = false;
+    bool zaurus = false, hasCf = false, psionBoot = false, sibo = false, geos = false;
+    auto device = frondFirmware::Device::automatic;
     for (const auto& candidate : {info.fileName(), QStringLiteral("session")}) {
         const auto file = dir + '/' + candidate + ".frond";
         const QFileInfo session(file);
         if (!session.isFile() || session.isSymLink()) continue;
         const auto header = readHeader(file);
         if (!header.readable || header.magic != magic) return false;
-        const auto device = frondFirmware::deviceFromId(header.device);
+        device = frondFirmware::deviceFromId(header.device);
         zaurus = frondFirmware::isZaurus(device);
         hasCf = frondFirmware::hasCompactFlash(header.device);
         psionBoot = frondFirmware::psionBootSetup(device);
+        geos = frondFirmware::isNokiaGeosMmc(device);
         sibo = frondFirmware::isSibo(device);
         stem = candidate;
         break;
@@ -2358,6 +2394,10 @@ inline bool isMachineFolder(const QString& dir) {
     if (stem.isEmpty()) return false;
     for (const auto& entry : entries) {
         const auto name = entry.fileName();
+        if (name == "cards" && !sibo && frondFirmware::isNokiaGeos(device)) {
+            if (!cardFolderMatchesDevice(entry.absoluteFilePath(), device)) return false;
+            continue;
+        }
         if (sibo && name == "cards" && entry.isDir() && !entry.isSymLink()) {
             for (const auto& card : QDir(entry.absoluteFilePath()).entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot))
                 if (!card.isFile() || card.isSymLink() || (!siboSsdName(card.fileName()) && !card.fileName().endsWith(".frondssd.lock")))
@@ -2365,6 +2405,10 @@ inline bool isMachineFolder(const QString& dir) {
             continue;
         }
         if (!entry.isFile() || entry.isSymLink() || !machineFileName(name)) return false;
+        if (name == nokiaGeosStartMmc) {
+            if (!geos) return false;
+            continue;
+        }
         if (psionProBootInput(name)) {
             if (!psionBoot) return false;
             continue;

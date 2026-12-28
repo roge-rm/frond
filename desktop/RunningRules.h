@@ -109,6 +109,7 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
 #ifndef Q_OS_WIN
     t.pcLink = frondFirmware::isZaurus(device);
 #endif
+    t.pcLink = t.pcLink || frondFirmware::isNokiaGeos(device);
     t.updateMode = frondFirmware::isZaurus(device);
     t.keyboardChoice = deviceKeyboardChoice5(int(device));
     return t;

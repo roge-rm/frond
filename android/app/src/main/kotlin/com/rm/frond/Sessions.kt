@@ -293,6 +293,12 @@ object Sessions {
             PsionProImages.stage(context.contentResolver, pick, it, cancelled, progress, device.netBook)
         }
 
+    internal fun createNokiaGeosMmc(context: Context, device: Device, settings: MachineSettings, uri: Uri,
+                                    cancelled: () -> Boolean, progress: (Long, Long) -> Unit): Session =
+        createWithImages(context, device, settings, listOf(NokiaGeosMmc.IMAGE), cancelled) {
+            NokiaGeosMmc.stage(context.contentResolver, uri, it, cancelled, progress)
+        }
+
     internal fun createSibo(context: Context, device: Device, settings: MachineSettings,
                             picks: SiboAccessories.Picks, cancelled: () -> Boolean): Session =
         createWithImages(context, device, settings, listOf("cards"), cancelled) {
@@ -642,11 +648,17 @@ object Sessions {
                 return "That machine contains storage images for another device."
             }
             val ssds = File(files, "cards")
-            if (ssds.exists() && (!device.sibo || !siboSlotsValid(ssds) ||
-                    !device.threeLinkRom && File(ssds, SiboAccessories.LINK_FILE).exists() ||
-                    !device.threeFax && File(ssds, SiboAccessories.FAX_FILE).exists() ||
-                    !ssds.renameTo(File(dest, "cards"))))
-                return "Couldn't import the SSD files."
+            if (ssds.exists()) {
+                val valid = when {
+                    device.sibo -> siboSlotsValid(ssds) &&
+                        (device.threeLinkRom || !File(ssds, SiboAccessories.LINK_FILE).exists()) &&
+                        (device.threeFax || !File(ssds, SiboAccessories.FAX_FILE).exists())
+                    device.nokiaGeos -> ssds.listFiles()?.all { SiboAccessories.faxPageFile(it.name) } == true
+                    else -> false
+                }
+                if (!valid || !ssds.renameTo(File(dest, "cards")))
+                    return if (device.nokiaGeos) "Couldn't import the fax pages." else "Couldn't import the SSD files."
+            }
             if (device.separateCompactFlash && File(files, ZaurusImages.CF_SLOT).exists() && ZaurusCfSlot.read(files) == null)
                 return "The removable CF card state is invalid. Choose another file."
             if (!linked && header.version >= 7L) {
@@ -1072,9 +1084,8 @@ internal fun zipPackable(dir: File, output: java.io.OutputStream, linked: Boolea
         throw IOException("Independent-card sessions require a native portable folder export.")
     val settles = listOf(sdSettleOf(dir), sdSettleOf(dir, nand = true), sdSettleOf(dir, second = true), sdSettleOf(dir, cf = true))
     ZipOutputStream(output).use { zip ->
-        val internalSecond = Cards.internalSlot(dir, 1)
-        val files = dir.listFiles()?.filter { it.isFile && packableName(it.name) &&
-            !(internalSecond && it.name == "slot2.json") }.orEmpty()
+        val internalSlots = (0 until Cards.SLOTS).filter { Cards.internalSlot(dir, it) }.map { Cards.slotFile(it) }
+        val files = dir.listFiles()?.filter { it.isFile && packableName(it.name) && it.name !in internalSlots }.orEmpty()
             .filterNot { f -> settles.any { it.full != null && f.name == it.sibling } }
         val entries = (files.map { it.name to it } + settles.mapNotNull { s -> s.full?.let { s.sibling to it } } +
             siboSsdFiles(dir).map { "cards/${it.name}" to it })
@@ -1259,8 +1270,8 @@ internal fun copyMachine(from: File, dest: File, free: Long, copyCard: Boolean =
     val settles = listOfNotNull(if (copyCard) sdSettleOf(from) else null, sdSettleOf(from, nand = true),
         if (copySecond) sdSettleOf(from, second = true) else null, sdSettleOf(from, cf = true))
     val frond = sessionFile(from)
-    // A Pro's setup input is needed until its first save embeds RAM and links the card.
-    val setupFiles = if (frond == null) PsionProImages.Source.entries.map { it.file } else emptyList()
+    // Setup images are needed until the first save.
+    val setupFiles = if (frond == null) PsionProImages.Source.entries.map { it.file } + NokiaGeosMmc.IMAGE else emptyList()
     // slot.json and slot2.json are written by the duplicate; card files only when the card is copied.
     val files = from.listFiles()?.filter { it.isFile && (it.name in setupFiles || packableName(it.name)) &&
         it.name != "slot.json" && it.name != "slot2.json" &&

@@ -89,6 +89,7 @@ The full manual is [Using Frond](doc/using-frond.md).
 | Sony Ericsson | P800, P900 and P910i, as organisers |
 | Sharp Zaurus | SL-C1000, SL-C3000, SL-C3100 and SL-C3200 |
 | Nokia Maemo | 770, N800, N810 and N900 |
+| Nokia Communicator | 9000, 9000i, 9110 and 9110i, running GEOS |
 | Apple Newton | MessagePad, MessagePad 100, 110, 120, 130, 2000 and 2100, eMate 300, Sharp ExpertPad PI-7000, Siemens NotePhone, Motorola Marco |
 | Magic Cap | Sony Magic Link PIC-2000 and Motorola Envoy |
 
@@ -101,7 +102,7 @@ What you get depends on the device.
 | | |
 |---|---|
 | [Machines](doc/using-frond.md#running-a-machine) | Saves where you left off. Each machine has its own settings, and you can duplicate, export and import it |
-| [Engines](doc/using-frond.md#engines) | Exact runs the device exactly. Fast, on the ARM devices and the SIBO Psions, is for slower computers and phones |
+| [Engines](doc/using-frond.md#engines) | Exact runs the device exactly. Fast, on supported ARM devices, the SIBO Psions and the Nokia GEOS Communicators, is for slower computers and phones |
 | [Controls](doc/using-frond.md#buttons-keys-and-controllers) | The device's own buttons and silkscreen, your keyboard or a game controller |
 | [Apps](doc/using-frond.md#apps) | Install PRC, PDB, CAB and SIS files, launch, export and delete apps |
 | [Storage](doc/using-frond.md#storage-cards) | SD, Memory Stick, CompactFlash, PC Card, Psion SSD and Visor Springboard modules, with a file manager |

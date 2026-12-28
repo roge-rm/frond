@@ -52,6 +52,7 @@ struct Shared {
     std::atomic<uint64_t> received{0}, sent{0}, rxDiscarded{0}, txDropped{0};
     uint64_t txGeneration{0};  // bumped under mutex whenever tx is cleared
     bool scopedReceive{false}; // immutable after worker start; legacy serial/USB unchanged
+    bool drainOnDisconnect{false}; // keep queued input from the closing scoped peer
     bool receiveEnabled{false}; // mutex-protected, for scoped links only
     uint64_t receiveTag{0}, receiveGeneration{0};
     std::atomic<uint64_t> peerGeneration{0};
@@ -91,7 +92,10 @@ struct Shared {
         std::lock_guard lock(mutex);
         connected = false;
         ClearTx();
-        if (scopedReceive) {ClearReceive();++peerGeneration;}
+        if (scopedReceive) {
+            if (!drainOnDisconnect) ClearReceive();
+            ++peerGeneration;
+        }
     }
 };
 
@@ -141,7 +145,7 @@ bool pump(Shared& s, int fd, short revents, bool socket) {
             }
         }
     }
-    if (s.txSize.load()) {
+    if (s.txSize.load() && !(s.drainOnDisconnect && hangup)) {
         uint8_t buffer[1024];
         size_t count;
         uint64_t generation;
@@ -262,7 +266,8 @@ void ttyWorker(std::shared_ptr<Shared> s, int fd) {
 void tcpWorker(std::shared_ptr<Shared> s, int listener) {
     int client = -1;
     while (!s->stop) {
-        pollfd fds[3] = {{s->wake, POLLIN, 0}, {listener, POLLIN, 0}, {client, 0, 0}};
+        const bool draining = client < 0 && s->drainOnDisconnect && s->rxSize;
+        pollfd fds[3] = {{s->wake, POLLIN, 0}, {draining ? -1 : listener, POLLIN, 0}, {client, 0, 0}};
         if (client >= 0) {
             fds[2].events = POLLRDHUP;  // peer close, seen even while not reading
             if (s->rxSize < HostSerial::queueBytes) fds[2].events |= POLLIN;
@@ -822,11 +827,13 @@ struct HostByteLink::Impl {
 HostByteLink::HostByteLink() : impl(std::make_unique<Impl>()) {}
 HostByteLink::~HostByteLink() { Close(); }
 
-bool HostByteLink::Open(const HostSerial::Config& config, std::string& error, bool scopedReceive) {
+bool HostByteLink::Open(const HostSerial::Config& config, std::string& error, bool scopedReceive,
+                        DisconnectInput disconnectInput) {
     Close();
     if (config.kind == HostSerial::Kind::off) return true;
     auto shared = std::make_shared<Shared>();
     shared->scopedReceive=scopedReceive;
+    shared->drainOnDisconnect = scopedReceive && disconnectInput == DisconnectInput::drain;
     int fd = -1;
     std::string endpoint;
     uint16_t port = 0;
@@ -873,11 +880,18 @@ HostSerial::Config HostByteLink::GetConfig() const { return impl->config; }
 std::string HostByteLink::Endpoint() const { return impl->endpoint; }
 
 size_t HostByteLink::Receive(uint8_t* out, size_t max) {
+    return ReceiveForPeer(out, max, UINT64_MAX);
+}
+
+size_t HostByteLink::ReceiveForPeer(uint8_t* out, size_t max, uint64_t generation) {
     auto* s = impl->shared.get();
     if (!s || !s->rxSize.load(std::memory_order_relaxed)) return 0;
     size_t count, left;
     {
         std::lock_guard lock(s->mutex);
+        const auto peer = s->peerGeneration.load();
+        const bool draining = s->drainOnDisconnect && !s->connected && peer == generation + 1;
+        if (generation != UINT64_MAX && peer != generation && !draining) return 0;
         count = std::min(max, s->rx.size());
         if (s->rxPacketEnd) {
             count = std::min(count, s->rxPacketEnd);
@@ -888,7 +902,8 @@ size_t HostByteLink::Receive(uint8_t* out, size_t max) {
         left = s->rxSize = s->rx.size();
     }
     // The worker stopped reading the host while the queue was full.
-    if (count && left + count >= HostSerial::queueBytes / 2 && left < HostSerial::queueBytes / 2) s->Wake();
+    if (count && ((s->drainOnDisconnect && left == 0) ||
+        (left + count >= HostSerial::queueBytes / 2 && left < HostSerial::queueBytes / 2))) s->Wake();
     return count;
 }
 
@@ -902,6 +917,14 @@ size_t HostByteLink::Send(const uint8_t* data, size_t size) {
     return SendForPeer(data,size,UINT64_MAX);
 }
 uint64_t HostByteLink::PeerGeneration() const {return impl->shared?impl->shared->peerGeneration.load():0;}
+bool HostByteLink::PeerActive(uint64_t generation, bool includeDraining) const {
+    auto* s = impl->shared.get();
+    if (!s) return false;
+    std::lock_guard lock(s->mutex);
+    const auto peer = s->peerGeneration.load();
+    if (s->connected) return peer == generation;
+    return includeDraining && s->drainOnDisconnect && peer == generation + 1 && !s->rx.empty();
+}
 size_t HostByteLink::SendForPeer(const uint8_t* data, size_t size,uint64_t generation) {
     auto* s = impl->shared.get();
     if (!s || !s->connected) return 0;
@@ -932,7 +955,7 @@ void HostByteLink::Clear() {
         s->rxPacketEnd = 0;
         s->ClearTx();
     }
-    if (wasFull) s->Wake();
+    if (wasFull || s->drainOnDisconnect) s->Wake();
 }
 
 size_t HostByteLink::PendingReceive() const { return impl->shared ? impl->shared->rxSize.load() : 0; }

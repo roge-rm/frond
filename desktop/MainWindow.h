@@ -97,6 +97,7 @@ class MainWindow : public QMainWindow {
     void renameSession(const QString& path);
     void duplicateSession(const QString& path);
     void editSession(const QString& path);
+    void changeNokiaMmc(const QString& path, bool remove);
     frondSessions::Preferences defaultPreferences(frondFirmware::Device device) const;
     // `source` is the saved session to go by when the machine has no settings yet and its own file isn't there either.
     QString loadPreferences(const QString& path, frondFirmware::Device device, frondSessions::Preferences* prefs,
@@ -561,6 +562,10 @@ class MainWindow : public QMainWindow {
     QStringList installQueue, installFailed;  // files waiting, and "name: reason" for those that failed
     int installTotal{0}, installHint{0};
     QString installCurrent;
+    QProgressDialog* nokiaLinkProgress{nullptr};
+    QTimer* nokiaLinkPoll{nullptr};
+    bool nokiaLinkCancelling{false};
+    QString nokiaLinkJob;
     QProgressDialog* cardProgress{nullptr};  // shown while an SD create, import or export runs
     QPointer<QMessageBox> failureBox;  // the error showing now; later errors are added to it
     bool cardPresent{false}, cardInserted{false}, sdKnown{false};

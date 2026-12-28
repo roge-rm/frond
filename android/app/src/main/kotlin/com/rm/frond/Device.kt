@@ -241,7 +241,11 @@ data class Device internal constructor(
     // Blazer 2 on these Treos reaches web pages through Frond's SPIN proxy (the Web pages setting).
     val webPages: Boolean get() = id == "treo-180" || id == "treo-180g" || id == "treo-270" || id == "treo-300"
     // The Network modes this device offers, none without an emulated network.
-    val networkModes: List<NetworkMode> get() = if (networkSupported && id != "palm-tungsten-w") NetworkMode.offered(networkWifiOnly) else emptyList()
+    val networkModes: List<NetworkMode> get() = when {
+        !networkSupported || id == "palm-tungsten-w" -> emptyList()
+        nokiaGeos -> listOf(NetworkMode.DISABLED, NetworkMode.INTERNET)
+        else -> NetworkMode.offered(networkWifiOnly)
+    }
     val networkWifiOnly: Boolean get() = wifiOnlyNetwork || (palmWifiCard && !network)
     private val zire31: Boolean get() = id == "palm-zire-31"
     private val tungstenC: Boolean get() = id == "palm-tungsten-c" || id == "palm-tungsten-t3"
@@ -305,6 +309,7 @@ data class Device internal constructor(
     val jornada: Boolean get() = jornada720 || jornada820
     val hasSecondaryNand: Boolean get() = hasNand && !singleNand && !treo650 && !ipaq210 && !clieSplit
     val firmwareLabel: String get() = when {
+        nokiaGeos -> "PDA flash image"
         rita -> "Core firmware image"
         os == "newton-os" -> "Newton ROM or MAME ZIP"
         clieSplit -> "Split ROM ZIP"
@@ -375,7 +380,9 @@ data class Device internal constructor(
     // A 68k device has no JIT to pick and the HP 360LX and Jornadas always run Exact.
     val engineChoice: Boolean get() = !runs68k && !hp360lx && !jornada && os != "newton-os" && cohort != "magic-cap-rom"
     // These cores need an explicit Exact override.
-    val coreDefaultsFast: Boolean get() = rita || tungstenC || zaurus || epoc || zire31 || nandBoot || h4350 || deviceEmulator || ipaq210 || treo650 || tungstenT5 || lifeDrive || tungstenSlider || palmOmap31x || (clieSplit && !clieNx) || aximX51v || nokiaN8x0 || rx5915
+    val nokiaGeosMmc: Boolean get() = id == "nokia-9110" || id == "nokia-9110i"
+    val nokiaGeos: Boolean get() = nokiaGeosMmc || id == "nokia-9000" || id == "nokia-9000i"
+    val coreDefaultsFast: Boolean get() = nokiaGeos || rita || tungstenC || zaurus || epoc || zire31 || nandBoot || h4350 || deviceEmulator || ipaq210 || treo650 || tungstenT5 || lifeDrive || tungstenSlider || palmOmap31x || (clieSplit && !clieNx) || aximX51v || nokiaN8x0 || rx5915
     val buttons: List<String> get() = buttonsText.split('|')
 
     internal fun unresolvedFirmware(): Device = withFirmware(firmwareVariants.firstOrNull { !it.powerSupported })

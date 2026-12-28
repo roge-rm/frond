@@ -218,6 +218,8 @@ class RunningModel(
     fun endLinkJob() {
         linkCancel = null
         newtonDockBusy = false
+        nokiaPcBackupBusy = false
+        nokiaPcRestoreBusy = false
         busy = null
         canCancelFiles = false
         cancellingFiles = false
@@ -2231,11 +2233,13 @@ class RunningModel(
     var treoLid by mutableStateOf<String?>(null)
         private set
 
+    private fun lidCommand() = if (device.nokiaGeos) "geos-lid" else "treo-lid"
+
     fun readTreoLid() {
         val l = link ?: return
         if (!device.runs(Device.LID) || waitingForGdb) return
         activity.lifecycleScope.launch {
-            val reply = withContext(Dispatchers.IO) { l.request("treo-lid", timeoutSeconds = 5) }
+            val reply = withContext(Dispatchers.IO) { l.request(lidCommand(), timeoutSeconds = 5) }
             if (reply.ok && link === l) treoLid = reply.message
         }
     }
@@ -2245,7 +2249,7 @@ class RunningModel(
     }
 
     fun changeTreoLid(open: Boolean) = device("Moving lid", "Couldn't move the lid", false) { l ->
-        val reply = l.request("treo-lid", if (open) "open" else "closed", timeoutSeconds = 5)
+        val reply = l.request(lidCommand(), if (open) "open" else "closed", timeoutSeconds = 5)
         if (reply.ok) activity.runOnUiThread { treoLid = reply.message }
         if (reply.ok) null else reply.message
     }
@@ -2560,6 +2564,164 @@ class RunningModel(
             } finally {
                 endLinkJob()
             }
+        }
+    }
+
+    var nokiaPcBackupBusy by mutableStateOf(false)
+        private set
+
+    fun nokiaPcBackup(uri: Uri) {
+        // This URI is the new document returned by the backup picker.
+        fun discardDocument() {
+            runCatching { android.provider.DocumentsContract.deleteDocument(activity.contentResolver, uri) }
+        }
+
+        val channel = link
+        val cancelled = java.util.concurrent.atomic.AtomicBoolean()
+        if (channel == null || !device.nokiaGeos || waiting() ||
+            !beginLinkJob("Nokia PC Link backup") { cancelled.set(true) }) {
+            activity.lifecycleScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { discardDocument() }
+            }
+            return
+        }
+        nokiaPcBackupBusy = true
+        note = "Start a cable backup in Backup/Restore on the Nokia."
+        activity.lifecycleScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            var exported = false
+            try {
+                val reply = withContext(Dispatchers.IO) {
+                    val folder = java.nio.file.Files.createTempDirectory(activity.cacheDir.toPath(), "nokia-backup-").toFile()
+                    val file = File(folder, "Nokia.zip")
+                    var started = false
+                    var terminal = false
+                    try {
+                        var state = channel.request("geos-pccom-backup", file.path, timeoutSeconds = 10)
+                        started = state.ok
+                        while (state.ok && state.code == "pending") {
+                            kotlinx.coroutines.delay(1000)
+                            val command = if (cancelled.get()) "geos-pccom-backup-cancel" else "geos-pccom-backup-state"
+                            state = channel.request(command, timeoutSeconds = 10)
+                        }
+                        terminal = state.code in setOf("complete", "cancelled", "write")
+                        if (state.ok && state.code == "complete") {
+                            val export = withContext(Dispatchers.Main) {
+                                canCancelFiles = false
+                                !cancellingFiles
+                            }
+                            if (!export) return@withContext ControlLink.Reply(false, "cancelled", "Nokia backup cancelled.")
+                            val output = activity.contentResolver.openOutputStream(uri, "wt")
+                                ?: error("Could not write the backup file.")
+                            output.use { to -> file.inputStream().use { from -> from.copyTo(to) } }
+                            exported = true
+                        }
+                        state
+                    } finally {
+                        if (started && !terminal) withContext(kotlinx.coroutines.NonCancellable) {
+                            channel.request("geos-pccom-backup-cancel", timeoutSeconds = 10)
+                        }
+                        folder.deleteRecursively()
+                    }
+                }
+                if (reply.ok || reply.code == "cancelled") note = reply.message
+                else alert = "PC Link" to reply.message
+            } catch (problem: Exception) {
+                if (problem is kotlinx.coroutines.CancellationException) throw problem
+                alert = "PC Link" to (problem.message ?: "Could not write the backup file.")
+            } finally {
+                if (!exported)
+                    withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { discardDocument() }
+                endLinkJob()
+            }
+        }
+    }
+
+    var nokiaPcRestoreBusy by mutableStateOf(false)
+        private set
+
+    fun nokiaPcRestore(uri: Uri) {
+        val channel = link ?: return
+        val cancelled = java.util.concurrent.atomic.AtomicBoolean()
+        if (!device.nokiaGeos || device.nokiaGeosMmc || waiting() ||
+            !beginLinkJob("Nokia PC Link restore") { cancelled.set(true) }) return
+        nokiaPcRestoreBusy = true
+        activity.lifecycleScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            try {
+                val reply = withContext(Dispatchers.IO) {
+                    val file = File.createTempFile("nokia-restore-", ".zip", activity.cacheDir)
+                    var requested = false
+                    var terminal = false
+                    try {
+                        val copied = try {
+                            activity.contentResolver.openInputStream(uri)?.use {
+                                BoundedCardImage.copy(it, file, 17L * 1024 * 1024) { cancelled.get() }
+                            } == true
+                        } catch (problem: java.io.InterruptedIOException) {
+                            if (!cancelled.get()) throw problem
+                            return@withContext ControlLink.Reply(false, "cancelled", "Nokia restore cancelled.")
+                        }
+                        if (!copied) error("Could not read the backup ZIP. Its maximum size is 17 MiB.")
+                        if (cancelled.get())
+                            return@withContext ControlLink.Reply(false, "cancelled", "Nokia restore cancelled.")
+                        requested = true
+                        var state = channel.request("geos-pccom-restore", file.path, timeoutSeconds = 10)
+                        if (state.ok && state.code == "pending") withContext(Dispatchers.Main) {
+                            note = state.message
+                        }
+                        while (state.ok && state.code == "pending") {
+                            kotlinx.coroutines.delay(1000)
+                            val command = if (cancelled.get()) "geos-pccom-restore-cancel" else "geos-pccom-restore-state"
+                            state = channel.request(command, timeoutSeconds = 10)
+                        }
+                        terminal = state.code in setOf("complete", "cancelled", "restore", "rollback", "pc-link")
+                        state
+                    } finally {
+                        if (requested && !terminal) withContext(kotlinx.coroutines.NonCancellable) {
+                            channel.request("geos-pccom-restore-cancel", timeoutSeconds = 10)
+                        }
+                        file.delete()
+                    }
+                }
+                if (reply.ok || reply.code == "cancelled") note = reply.message
+                else alert = "PC Link" to reply.message
+            } catch (problem: Exception) {
+                if (problem is kotlinx.coroutines.CancellationException) throw problem
+                alert = "PC Link" to (problem.message ?: "Could not read the Nokia backup ZIP.")
+            } finally {
+                endLinkJob()
+            }
+        }
+    }
+
+    fun nokiaPcLink(uri: Uri? = null) {
+        if (!device.nokiaGeos) return
+        device(if (uri == null) "Disconnecting" else "Sharing file", "PC Link", false) { l ->
+            val reply = try {
+                if (uri == null) {
+                    l.request("geos-pccom-disconnect")
+                } else {
+                    val name = displayName(uri)
+                    if (name.isNullOrEmpty() || name == "." || name == ".." || name.any { it == '/' || it == '\\' })
+                        return@device "Choose a file with a DOS 8.3 filename."
+                    val folder = java.nio.file.Files.createTempDirectory(activity.cacheDir.toPath(), "nokia-pc-link-").toFile()
+                    try {
+                        val file = File(folder, name)
+                        val copied = activity.contentResolver.openInputStream(uri)?.use {
+                            BoundedCardImage.copy(it, file, 16L * 1024 * 1024)
+                        } == true
+                        if (!copied) return@device "Could not read the file. The share holds up to 16 MiB."
+                        l.request("geos-pccom-share", file.path)
+                    } finally {
+                        folder.deleteRecursively()
+                    }
+                }
+            } catch (problem: Exception) {
+                if (problem is kotlinx.coroutines.CancellationException) throw problem
+                return@device problem.message ?: "Could not open the PC Link file."
+            }
+            if (!reply.ok) return@device reply.message
+            activity.runOnUiThread { alert = "PC Link" to reply.message }
+            null
         }
     }
 

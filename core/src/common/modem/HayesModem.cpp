@@ -1,4 +1,5 @@
 #include "HayesModem.h"
+#include "FaxModem.h"
 
 #include <algorithm>
 #include <cctype>
@@ -56,6 +57,7 @@ HayesModem::HayesModem(ModemLine& line, Options options) : line(line), options(s
 
 // Factory settings, as after AT&F or ATZ.
 void HayesModem::Reset() {
+    if (options.fax) options.fax->Reset();
     s.fill(0);
     s[2] = '+';
     s[3] = '\r';
@@ -105,7 +107,7 @@ void HayesModem::SetDTR(bool on, uint64_t now) {
             }
             break;
         case 2:
-            if (state != State::Command || holding) EndCall(true);
+            if (OffHook()) EndCall(true);
             break;
         case 3:
             EndCall(false);
@@ -119,6 +121,10 @@ void HayesModem::Write(const uint8_t* data, size_t size, uint64_t now) {
     if (state == State::Off) return;
     for (size_t i = 0; i < size; ++i) {
         const uint8_t byte = data[i];
+        if (options.fax && options.fax->PageMode()) {
+            options.fax->PageByte(byte, toGuest);
+            continue;
+        }
         switch (state) {
             case State::Dialling:
                 // Any key while dialling gives up the call.
@@ -141,8 +147,12 @@ void HayesModem::Drop(uint64_t now) {
     if (state == State::Off) return;
     command.clear();
     toGuest.clear();
-    if (state != State::Command || holding) EndCall(true);
+    if (OffHook()) EndCall(true);
     paceMark = now;
+}
+
+bool HayesModem::OffHook() const {
+    return state != State::Off && (state != State::Command || holding || (options.fax && options.fax->OffHook()));
 }
 
 std::string HayesModem::SavedCall() const {
@@ -173,6 +183,7 @@ bool HayesModem::LineDropped(const std::string& saved, uint64_t now) {
         registers[i] = uint8_t(high << 4 | low);
     }
     // This modem's own call, if any, isn't the guest's.
+    if (options.fax) options.fax->Reset();
     if (state == State::Online || state == State::OnlineCommand) line.HangUp();
     s = registers;
     echo = e;
@@ -194,6 +205,7 @@ bool HayesModem::LineDropped(const std::string& saved, uint64_t now) {
 }
 
 void HayesModem::Service(uint64_t now) {
+    if (options.fax) options.fax->Service(now, toGuest);
     switch (state) {
         case State::Dialling:
             if (now < dialEnd) break;
@@ -313,6 +325,11 @@ void HayesModem::CommandByte(uint8_t byte, uint64_t now) {
 }
 
 void HayesModem::Execute(const std::string& body, uint64_t now) {
+    if (state == State::Command && options.fax) {
+        auto upper = body;
+        for (auto& c : upper) c = char(toupper(uint8_t(c)));
+        if (options.fax->Command(upper, now, toGuest)) return;
+    }
     size_t i = 0;
     while (i < body.size()) {
         const char c = char(toupper(uint8_t(body[i++])));
@@ -531,6 +548,7 @@ void HayesModem::Connect(uint64_t now) {
 
 // Back to command mode on hook, with NO CARRIER if report is set.
 void HayesModem::EndCall(bool report) {
+    if (options.fax && options.fax->OffHook()) options.fax->Reset();
     if (state == State::Online || state == State::OnlineCommand) line.HangUp();
     if (state != State::Off) state = State::Command;
     holding = false;

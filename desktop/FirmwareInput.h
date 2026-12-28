@@ -30,6 +30,7 @@
 #include "jornada720_image.h"
 #include "jornada820_image.h"
 #include "magiccap_image.h"
+#include "communicator_image.h"
 #include "p900_image.h"
 #include "rx5915_image.h"
 
@@ -330,11 +331,19 @@ inline bool runs(Device device, DeviceHardware5 part) {
     if (isRita(device) && part == DeviceHardware5::battery) return true;
     return deviceProfileRuns5(profile(device), part);
 }
+inline bool isNokiaGeos(Device device) {
+    const auto* profile = deviceProfile5(int(device));
+    return profile && profile->cohort == DeviceCohort5::communicatorFlash;
+}
+inline bool isNokiaGeosMmc(Device device) {
+    return int(device) == deviceTypeNokia9110 || int(device) == deviceTypeNokia9110i;
+}
 // The Network modes a device offers, as the core's network-mode names: none when it has no emulated network,
 // Disabled and Virtual Wi-Fi when it is Wi-Fi only (the Palm modes do nothing there), else all of them.
 inline QStringList networkModes(Device device) {
     // The Tungsten W's network is the guest's own, with no menu.
     if (!runs(device, DeviceHardware5::network) || int(device) == deviceTypePalmTungstenW) return {};
+    if (isNokiaGeos(device)) return {"disabled", "internet"};
     const auto& caps = capabilities(device);
     const bool wifiOnly = caps.wifiOnlyNetwork || (deviceProfileHasPalmSdioWifi5(int(device)) && !caps.network);
     QStringList modes{"disabled", "wireless"};
@@ -404,7 +413,10 @@ inline bool caseFitsWindow(Device device) { return isSibo(device) || (isPsion(de
 inline bool psionLink(Device device) { return deviceTypeIsPsionEpoc5(int(device)) && capabilities(device).serial; }
 // Frond Printer on the serial port: the Psions and the HP 360LX's COM1.
 inline bool infraredPrinter(Device device) {
-    return !isRita(device) && (!deviceTypeIsNewton5(int(device)) || deviceProfileInfraredPrinter5(profile(device)));
+    const auto& selected = profile(device);
+    if (selected.cohort == DeviceCohort5::communicatorFlash || deviceTypeIsNewton5(int(device)))
+        return deviceProfileInfraredPrinter5(selected);
+    return !isRita(device);
 }
 inline bool serialPrinter(Device device) { return psionLink(device) || ((isSibo(device) || isHp360lx(device)) && capabilities(device).serial); }
 inline bool headphonesSupported(Device device) {
@@ -433,7 +445,7 @@ inline bool usbNetwork(Device device) {
 }
 // These cores start on Fast and need an explicit Exact override.
 inline bool coreDefaultsFast(Device device) {
-    return isRita(device) || isZaurus(device) || device == Device::zire31 || nandBootDevice(device) || deviceTypeIsPsionEpoc5(int(device)) ||
+    return isNokiaGeos(device) || isRita(device) || isZaurus(device) || device == Device::zire31 || nandBootDevice(device) || deviceTypeIsPsionEpoc5(int(device)) ||
            deviceTypeIsPsion5mxFamily5(int(device)) || isTreo(device) || device == tungstenT5Device || device == lifeDriveDevice || int(device) == deviceTypePalmTungstenC || int(device) == deviceTypePalmTungstenT3 || isMde(device) || isH4350(device) || isIpaq210(device) || device == aximX51vDevice || deviceTypeIsPalmOmap15xx5(int(device)) || (isClieSplit(device) && !deviceTypeIsClieNx5(int(device))) || isNokiaN8x0(device) || isRx5915(device);
 }
 // A 68k device has no JIT to pick and the HP 360LX and Jornadas always run Exact.
@@ -756,12 +768,47 @@ inline magiccapImage::Result magiccapRom(QFile& rom) {
     return magiccapImage::Inspect(reinterpret_cast<const uint8_t*>(bytes.constData()), size_t(bytes.size()));
 }
 
+inline std::optional<communicatorImage::Image> communicatorPieces(const QString& path) {
+    const QFileInfo first(path);
+    if (first.suffix() != "001" || first.size() != qint64(communicatorImage::pieceBytes[0])) return std::nullopt;
+    std::array<communicatorImage::Bytes, 3> pieces;
+    auto base = first.absoluteFilePath();
+    base.chop(3);
+    for (size_t i = 0; i < pieces.size(); ++i) {
+        QFile file(base + QStringLiteral("00%1").arg(i + 1));
+        const auto size = qint64(communicatorImage::pieceBytes[i]);
+        if (!file.open(QIODevice::ReadOnly) || file.size() != size)
+            return communicatorImage::Image{{communicatorImage::Status::invalidPieces}, {}, {}};
+        const auto bytes = file.read(size);
+        if (bytes.size() != size)
+            return communicatorImage::Image{{communicatorImage::Status::invalidPieces}, {}, {}};
+        pieces[i].assign(bytes.begin(), bytes.end());
+    }
+    return communicatorImage::importPieces(pieces);
+}
+
+inline communicatorImage::Detection communicatorRom(QFile& rom) {
+    if (auto split = communicatorPieces(rom.fileName())) return split->detection;
+    const auto size = rom.size();
+    if (size != qint64(communicatorImage::osFlashBytes) && size != 4030464 && size != 984120 && size != 65608)
+        return {};
+    if (!rom.seek(0)) return {};
+    const auto bytes = rom.read(size);
+    if (bytes.size() != size) return {};
+    return communicatorImage::inspect(reinterpret_cast<const uint8_t*>(bytes.constData()), size_t(size));
+}
+
 inline Device detectDevice(const QString& norPath) {
     QFile nor(norPath);
     if (!QFileInfo(norPath).isFile() || !nor.open(QIODevice::ReadOnly)) return Device::automatic;
     if (rx5915Firmware(nor) == rx5915Image::Status::accepted) return static_cast<Device>(deviceTypeRx5915);
     if (const auto newton = detectNewton(nor); newton.bootable(true))
         return static_cast<Device>(newton.device);
+    const auto communicator = communicatorRom(nor);
+    if (communicator.status == communicatorImage::Status::accepted &&
+        profile(static_cast<Device>(communicator.device)).frontend.available)
+        return static_cast<Device>(communicator.device);
+    if (communicator.status != communicatorImage::Status::unrelated) return Device::automatic;
     const auto magiccap = magiccapRom(nor);
     if (magiccap.status != magiccapImage::Status::unrelated) {
         if (magiccap.status == magiccapImage::Status::accepted ||
@@ -865,6 +912,19 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
         return QString::fromUtf8(newtonImage::Error(newton.status));
     if (const auto* message = p900Image::StagedImportError(norPath.toStdU16String(), false, isRita(chosen)))
         return QString::fromUtf8(message);
+    const auto communicator = communicatorRom(nor);
+    if (isNokiaGeos(chosen) || communicator.status != communicatorImage::Status::unrelated) {
+        if (communicator.status != communicatorImage::Status::accepted)
+            return QString::fromUtf8(communicatorImage::error(communicator.status));
+        const auto detected = static_cast<Device>(communicator.device);
+        if (!isNokiaGeos(detected) || !profile(detected).frontend.available)
+            return QStringLiteral("The %1 isn't supported yet.").arg(deviceName(detected));
+        if (chosen != Device::automatic && chosen != detected)
+            return QStringLiteral("This firmware is for the %1.").arg(deviceName(detected));
+        if (!nandPath.isEmpty()) return QStringLiteral("Choose one Nokia Communicator PDA flash image.");
+        if (resolved) *resolved = detected;
+        return {};
+    }
     const auto magiccap = magiccapRom(nor);
     if (magiccap.status != magiccapImage::Status::unrelated) {
         using magiccapImage::Status;

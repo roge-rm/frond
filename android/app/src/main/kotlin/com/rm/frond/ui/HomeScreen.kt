@@ -1,5 +1,6 @@
 package com.rm.frond.ui
 
+import android.net.Uri
 import android.text.format.DateUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -66,6 +67,7 @@ import com.rm.frond.CardChoices
 import com.rm.frond.Cards
 import com.rm.frond.Device
 import com.rm.frond.HomeModel
+import com.rm.frond.NokiaGeosMmc
 import com.rm.frond.Session
 import com.rm.frond.SettingsTransfer
 import com.rm.frond.Sessions
@@ -104,6 +106,30 @@ fun HomeScreen(model: HomeModel) {
     var settingsForId by rememberSaveable { mutableStateOf<String?>(null) }
     var plan by remember { mutableStateOf<SettingsTransfer.Plan?>(null) }
     val app = context.applicationContext
+    var mmcForId by rememberSaveable { mutableStateOf<String?>(null) }
+    var mmcImage by rememberSaveable { mutableStateOf<String?>(null) }
+    fun changeMmc(session: Session, image: Uri?, outgoing: Uri?) {
+        model.runJob("Changing MMC", "Couldn't change the MMC", "MMC changed") { _, progress ->
+            NokiaGeosMmc.change(app, session, image, outgoing, progress)
+        }
+    }
+    val keepMmc = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val session = model.sessions.firstOrNull { it.id == mmcForId }
+        val image = mmcImage?.let(Uri::parse)
+        mmcForId = null
+        mmcImage = null
+        if (uri != null && session != null) changeMmc(session, image, uri)
+    }
+    val chooseMmc = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val session = model.sessions.firstOrNull { it.id == mmcForId }
+        if (session != null && uri != null && NokiaGeosMmc.hasCard(session)) {
+            mmcImage = uri.toString()
+            keepMmc.launch("mmc.img")
+        } else {
+            mmcForId = null
+            if (session != null && uri != null) changeMmc(session, uri, null)
+        }
+    }
     fun fail(text: String) { model.alert = "Settings" to text }
     fun writeJob(done: String, work: () -> Unit) {
         scope.launch {
@@ -229,6 +255,10 @@ fun HomeScreen(model: HomeModel) {
                 }, onExport = {
                     exporting = it
                     exportSession.launch("${it.name}.zip")
+                }, onMmc = { session, remove ->
+                    mmcForId = session.id
+                    mmcImage = null
+                    if (remove) keepMmc.launch("mmc.img") else chooseMmc.launch(arrayOf("*/*"))
                 })
             }
             if (model.sessions.isEmpty()) item(key = "empty") { EmptyNote("No machines yet. Tap Add machine to set one up.") }
@@ -364,6 +394,7 @@ private fun SessionRow(
     onExport: (Session) -> Unit,
     onExportSettings: (Session) -> Unit,
     onImportSettings: (Session) -> Unit,
+    onMmc: (Session, Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
@@ -392,6 +423,16 @@ private fun SessionRow(
                     DropdownMenuItem(text = { Text("Export…") }, enabled = s.saved && !s.old, onClick = { menu = false; onExport(s) })
                     DropdownMenuItem(text = { Text("Export settings…") }, enabled = editable && !s.old, onClick = { menu = false; onExportSettings(s) })
                     DropdownMenuItem(text = { Text("Import settings…") }, enabled = editable && !s.old, onClick = { menu = false; onImportSettings(s) })
+                    if (s.saved && s.device?.nokiaGeosMmc == true) {
+                        DropdownMenuItem(text = { Text("Change MMC…") }, enabled = editable && !s.old, onClick = {
+                            menu = false
+                            onMmc(s, false)
+                        })
+                        DropdownMenuItem(text = { Text("Remove MMC…") }, enabled = editable && !s.old && NokiaGeosMmc.hasCard(s), onClick = {
+                            menu = false
+                            onMmc(s, true)
+                        })
+                    }
                     DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; onDelete(s) })
                 }
             }

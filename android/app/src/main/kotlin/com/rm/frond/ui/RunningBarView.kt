@@ -219,9 +219,17 @@ private fun Bar(state: RunningBarState, actions: RunningBarActions) {
                     else -> Unit
                 }
                 val dock = state.model?.takeIf { it.newtonDockBusy }
+                val nokiaLink = state.model?.takeIf { it.nokiaPcBackupBusy || it.nokiaPcRestoreBusy }
                 if (dock != null) add(BarOption("Cancel Newton Dock", 7, !dock.cancellingFiles, dock::cancelFiles) {
                     Icon(Icons.Filled.Close, contentDescription = "Cancel Newton Dock")
                 })
+                else if (nokiaLink != null) {
+                    val label = if (nokiaLink.nokiaPcRestoreBusy) "Cancel Nokia restore" else "Cancel Nokia backup"
+                    add(BarOption(label, 7, nokiaLink.canCancelFiles && !nokiaLink.cancellingFiles,
+                        nokiaLink::cancelFiles) {
+                        Icon(Icons.Filled.Close, contentDescription = label)
+                    })
+                }
                 else if (device?.os == "newton-os" && !device.newtonDock) add(BarOption("Sync", 2, false, {}) {
                     Icon(painterResource(R.drawable.ic_hotsync), contentDescription = device.newtonDockReason)
                 })
@@ -358,7 +366,7 @@ private fun MenuDialogs(state: RunningBarState, actions: RunningBarActions) {
         confirmButton = { TextButton(onClick = { actions.answerPartnership(true) }) { Text("Set up") } },
         dismissButton = { TextButton(onClick = { actions.answerPartnership(false) }) { Text("Connect as guest") } },
     )
-    if (!model.newtonDockBusy) BusyDialog(model)
+    if (!model.newtonDockBusy && !model.nokiaPcBackupBusy && !model.nokiaPcRestoreBusy) BusyDialog(model)
     AlertBox(model)
     CardPickerDialogs(model)
     if (model.path != null) {

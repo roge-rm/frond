@@ -181,6 +181,7 @@ data class MachineSettings(
     val headphonesIn: Boolean = false,
     // The emulated network's mode, for a device that has one. Applied at every start.
     val network: NetworkMode = NetworkMode.DISABLED,
+    val nokiaTestPhone: Boolean = false,
     // Zodiac: Music output, the SoundFont's copy in the app's files (SoundFonts) and the MIDI device's name. With
     // nothing picked the game's own sound plays. Applied at every start.
     val musicOutput: MusicOutput = MusicOutput.FM,
@@ -219,6 +220,7 @@ data class MachineSettings(
         if (!batteryCharging) it.put("batteryCharging", false)
         if (headphonesIn) it.put("headphonesIn", true)
         if (network != NetworkMode.DISABLED) it.put("network", network.id)
+        if (nokiaTestPhone) it.put("nokiaTestPhone", true)
         if (!directStick) it.put("directStick", false)
         if (!hostGpu3d) it.put("hostGpu3d", false)
         if (!webPages) it.put("webPages", false)
@@ -285,6 +287,7 @@ data class MachineSettings(
             bluetooth else BluetoothChoice.OFF,
         microphone = microphone && device.has(Device.MICROPHONE),
         network = if (network in device.networkModes) network else NetworkMode.DISABLED,
+        nokiaTestPhone = nokiaTestPhone && device.nokiaGeos,
     )
 
     // The Revo Plus's model for the core.
@@ -431,6 +434,7 @@ data class MachineSettings(
                 batteryCharging = json.optBoolean("batteryCharging", true),
                 headphonesIn = json.optBoolean("headphonesIn", false),
                 network = NetworkMode.byId(json.optString("network")) ?: NetworkMode.DISABLED,
+                nokiaTestPhone = json.optBoolean("nokiaTestPhone"),
                 musicOutput = MusicOutput.entries.firstOrNull { it.arg == json.optString("musicOutput") } ?: MusicOutput.FM,
                 soundFont = json.optString("soundFont", ""),
                 midiDevice = json.optString("midiDevice", ""),

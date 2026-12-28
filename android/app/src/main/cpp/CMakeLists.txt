@@ -93,8 +93,9 @@ set_source_files_properties(${vo_aac_c} PROPERTIES
 core_sources("${UARM}" SOURCE_CXX_NATIVE uarm_cxx)
 core_sources("${UARM}" SOURCE_CXX_SH3 sh3_cxx)
 core_sources("${UARM}" SOURCE_CXX_V30 v30_cxx)
+core_sources("${UARM}" SOURCE_CXX_X86 x86_cxx)
 core_sources("${UARM}" M68K32_SOURCES m68k32_cxx)
-list(APPEND uarm_cxx ${sh3_cxx} ${v30_cxx} ${m68k32_cxx})
+list(APPEND uarm_cxx ${sh3_cxx} ${v30_cxx} ${x86_cxx} ${m68k32_cxx})
 core_sources("${COMMON}" SOURCE_C common_c)
 core_sources("${COMMON}" SOURCE_CXX common_cxx)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
@@ -118,7 +119,7 @@ add_library(frondcore STATIC ${uarm_c} ${uarm_cxx} ${maemo_board} "${UARM}/uarm/
     "${UARM}/uarm/soc_OMAP3430.cpp" "${UARM}/maemo-gpu/host.cpp")
 target_link_libraries(frondcore PRIVATE EGL GLESv2)
 target_include_directories(frondcore PUBLIC
-    "${UARM}/uarm" "${UARM}" "${FROND_CORE}/src/argparse" "${FROND_CORE}/src/sh3" "${FROND_CORE}/src/v30" "${FROND_CORE}/src/m68k32")
+    "${UARM}/uarm" "${UARM}" "${FROND_CORE}/src/argparse" "${FROND_CORE}/src/sh3" "${FROND_CORE}/src/v30" "${FROND_CORE}/src/x86" "${FROND_CORE}/src/m68k32")
 target_link_libraries(frondcore PUBLIC frondcommon)
 # Audio decoders and the iLBC encoder for the Nokia 770 DSP.
 set(maemo_codecs "${FROND_MAEMO_CODECS_ROOT}/${ANDROID_ABI}/install")
@@ -359,7 +360,7 @@ endif()
 # ZodiacRomJni.cpp and firmware/ZodiacRom.cpp make the Zodiac ROM from Tapwave's update (zlib from the NDK).
 # ZaurusCfJni.cpp builds the Zaurus internal CF from a Sharp HDD1 archive.
 set(ZODIAC_ROM "${FROND_REPO}/zodiac-rom")
-add_library(frondcard SHARED CardToolJni.cpp HandspringRomJni.cpp ClieHheFirmwareJni.cpp H4350FirmwareJni.cpp X51vFirmwareJni.cpp NewtonFirmwareJni.cpp MagicCapFirmwareJni.cpp JornadaFirmwareJni.cpp P900FirmwareJni.cpp Rx5915FirmwareJni.cpp CardStorageJni.cpp ZaurusCfJni.cpp ZodiacRomJni.cpp TungstenRomJni.cpp TreoMessagingJni.cpp DeviceEmulatorJni.cpp "${ZODIAC_ROM}/ZodiacRom.cpp")
+add_library(frondcard SHARED CardToolJni.cpp HandspringRomJni.cpp ClieHheFirmwareJni.cpp H4350FirmwareJni.cpp X51vFirmwareJni.cpp NewtonFirmwareJni.cpp MagicCapFirmwareJni.cpp CommunicatorFirmwareJni.cpp JornadaFirmwareJni.cpp P900FirmwareJni.cpp Rx5915FirmwareJni.cpp CardStorageJni.cpp ZaurusCfJni.cpp ZodiacRomJni.cpp TungstenRomJni.cpp TreoMessagingJni.cpp DeviceEmulatorJni.cpp "${ZODIAC_ROM}/ZodiacRom.cpp")
 target_include_directories(frondcard PRIVATE "${COMMON}/sync/vendor/arduinojson" "${UARM}/native" "${UARM}/uarm" "${ZODIAC_ROM}")
 target_compile_options(frondcard PRIVATE -O2 -g -Wno-unused-parameter)
 target_link_libraries(frondcard PRIVATE frondcore log z)
@@ -393,7 +394,7 @@ endif()
 
 # The desktop front end (what out/frond runs) with the readline CLI swapped for a
 # stub. Its main() is renamed so android_main.cpp can set up the process first.
-add_library(main SHARED android_main.cpp CliNone.cpp ZodiacMidiJni.cpp PrintWprtJni.cpp ShareDocumentsJni.cpp ${front_end})
+add_library(main SHARED android_main.cpp NokiaGeosMmcJni.cpp CliNone.cpp ZodiacMidiJni.cpp PrintWprtJni.cpp ShareDocumentsJni.cpp ${front_end})
 target_include_directories(main PRIVATE "${UARM}/native" "${network}/include" "${FROND_REPO}/print")
 set_source_files_properties("${UARM}/native/main.cpp" PROPERTIES
     COMPILE_DEFINITIONS "SDL_MAIN_HANDLED;main=frond_core_main")

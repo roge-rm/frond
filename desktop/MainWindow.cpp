@@ -9,6 +9,7 @@
 #include "DanaViewControls.h"
 #include "LicencesDialog.h"
 #include "FirmwareInput.h"
+#include "NokiaGeosMmcImage.h"
 #include "CardFilesWindow.h"
 #include "Dialogs.h"
 #include "FirmwareStore.h"
@@ -772,7 +773,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (command == "cradle-setting") showCradle(ok ? message : QString());
         if (command == "zaurus-hardware" && ok) showZaurusHardware(message);
         if (command == "psion-case" && ok) showPsionCase(message);
-        if (command == "treo-lid" && ok) showTreoLid(message);
+        if ((command == "treo-lid" || command == "geos-lid") && ok) showTreoLid(message);
         if (command == "rita-flip" && ok) showRitaFlip(message);
         if (command == "ipaq-battery-door" && ok) {
             h4350BatteryDoorState = message;
@@ -1698,7 +1699,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     displayGrid->addWidget(swivelButton, 17, 0, 1, 3);
     connect(swivelButton, &QPushButton::clicked, this, [this] { send("swivel", "toggle"); });
     connect(treoLidButton, &QPushButton::clicked, this, [this] {
-        send("treo-lid", treoLid == "open" ? "closed" : "open");
+        send(frondFirmware::isNokiaGeos(runningDevice) ? "geos-lid" : "treo-lid",
+             treoLid == "open" ? "closed" : "open");
     });
     connect(psionCaseButton, &QPushButton::clicked, this, [this] {
         send("psion-case", psionCase == "open" ? "closed" : "open");
@@ -2169,6 +2171,52 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
                 exchangeStage == ExchangeStage::None && cardMove.stage == CardMove::None)
                 save();
         });
+        if (command.startsWith("geos-pccom-backup") || command.startsWith("geos-pccom-restore")) {
+            const bool started = command == "geos-pccom-backup" || command == "geos-pccom-restore";
+            if (started) {
+                if (ok && code == "pending") nokiaLinkJob = command;
+                busy = false;
+                refresh();
+            } else if (ok && code == "pending") {
+                return;
+            }
+            if (ok && code == "pending") {
+                if (stopping) return;
+                nokiaLinkProgress = new QProgressDialog(message, tr("Cancel"), 0, 0, this);
+                nokiaLinkProgress->setWindowTitle(tr("Nokia PC Link"));
+                nokiaLinkProgress->setWindowModality(Qt::NonModal);
+                nokiaLinkProgress->setMinimumDuration(0);
+                nokiaLinkCancelling = false;
+                connect(nokiaLinkProgress, &QProgressDialog::canceled, this, [this] {
+                    nokiaLinkCancelling = true;
+                });
+                if (!nokiaLinkPoll) {
+                    nokiaLinkPoll = new QTimer(this);
+                    connect(nokiaLinkPoll, &QTimer::timeout, this, [this] {
+                        if (stopping || !client.running()) {
+                            nokiaLinkPoll->stop();
+                            if (!client.running()) nokiaLinkJob.clear();
+                            delete nokiaLinkProgress;
+                            nokiaLinkProgress = nullptr;
+                        } else if (client.available()) {
+                            client.request(nokiaLinkJob + (nokiaLinkCancelling ? "-cancel" : "-state"));
+                        }
+                    });
+                }
+                nokiaLinkPoll->start(1000);
+                nokiaLinkProgress->show();
+            } else {
+                if (nokiaLinkPoll) nokiaLinkPoll->stop();
+                delete nokiaLinkProgress;
+                nokiaLinkProgress = nullptr;
+                nokiaLinkJob.clear();
+                if (!stopping) {
+                    if (ok || code == "cancelled") notify(message);
+                    else failure(message);
+                }
+            }
+            return;
+        }
         if (command.startsWith("zaurus-pc-link-") || command.startsWith("pc-files-") ||
             command == "pc-link-mode" || command == "pc-link-state") {
             zaurusPcLink->reply(command, ok, code, message);
@@ -2343,7 +2391,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             if (stopping) save();
             return;
         }
-        if (command == "treo-lid") {
+        if (command == "treo-lid" || command == "geos-lid") {
             if (ok) showTreoLid(message);
             else failure(message);
             return;
@@ -2728,7 +2776,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             client.requestBackground("psion-case");
         if (!stopping && frondFirmware::runs(runningDevice, DeviceHardware5::lid) &&
             (command == "reset" || command == "hard-reset"))
-            client.requestBackground("treo-lid");
+            client.requestBackground(frondFirmware::isNokiaGeos(runningDevice) ? "geos-lid" : "treo-lid");
         if (!stopping && frondFirmware::isZodiac(runningDevice) &&
             (command == "cradle" || command == "reset" || command == "hard-reset") && send("cradle-setting")) return;
         if (!stopping && frondFirmware::isZaurus(runningDevice) &&
@@ -2999,12 +3047,15 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if ((command == "ms-create" || command == "ms-insert" || command == "ms-reinsert" || command == "ms-put-in") && !stopping) { send("ms-protection"); return; }
         // A new machine's cards go in one slot after another once its start replies are in.
         if (!startCards.isEmpty() && command != "save" && putInStartCard()) return;
-        notify(command == "save" ? tr("Saved.") : tr("Running. Machines save automatically on close."));
+        if (command.startsWith("geos-pccom-")) notify(message, 8000);
+        else notify(command == "save" ? tr("Saved.") : tr("Running. Machines save automatically on close."));
         const bool savedWorkingCopy = command == "save" && savingPath == sessionPath;
         if (command == "save") {
             if (savedWorkingCopy) {
                 if (frondFirmware::psionBootSetup(runningDevice))
                     frondSessions::clearPsionProBootInputs(runningMachineDir());
+                if (frondFirmware::isNokiaGeos(runningDevice))
+                    QFile::remove(runningMachineDir() + '/' + frondSessions::nokiaGeosStartMmc);
                 // While Files has the card out, the slot keeps swap until it's back in.
                 if (exchangeStage == ExchangeStage::None) {
                     const auto dir = frondSessions::machineDirOf(sessionPath);
@@ -3256,7 +3307,8 @@ void MainWindow::refresh() {
                                  frondFirmware::irPcLink(currentDevice()));
         if (const int at = irda->findData(mode); at >= 0) irda->setCurrentIndex(at);
         frondLink::setInfraredPrinterChoice(irda, frondFirmware::infraredPrinter(currentDevice()),
-            frondFirmware::isRita(currentDevice()) ? frondFirmware::hardwareReason() : QString());
+            (frondFirmware::isRita(currentDevice()) || frondFirmware::isNokiaGeos(currentDevice()))
+                ? frondFirmware::hardwareReason() : QString());
     }
     {
         const QSignalBlocker blocked(serial);
@@ -4296,7 +4348,7 @@ void MainWindow::afterDevice() {
     // Asks the core what it supports, once a second until it answers, then the host battery once a minute.
     batteryTimer->start(1000);
     if (frondFirmware::psionCaseSwitch(runningDevice)) client.requestBackground("psion-case");
-    if (frondFirmware::runs(runningDevice, DeviceHardware5::lid)) client.requestBackground("treo-lid");
+    if (frondFirmware::runs(runningDevice, DeviceHardware5::lid)) client.requestBackground(frondFirmware::isNokiaGeos(runningDevice) ? "geos-lid" : "treo-lid");
 
     batteryTick();
     const auto protocol = frondDesktopSync::protocol(runningDevice);
@@ -4517,7 +4569,42 @@ void MainWindow::barChosen(runningRules::Id id) {
         case Id::SaveStop: stopButton->click(); break;
         case Id::FullScreen: toggleFullScreen(); break;
         case Id::SyncManager: showSyncManager(); break;
-        case Id::PcLink: zaurusPcLink->browse(); break;
+        case Id::PcLink:
+            if (frondFirmware::isNokiaGeos(runningDevice)) {
+                QMessageBox choices(this);
+                choices.setWindowTitle(tr("PC Link"));
+                choices.setText(tr("Nokia PC Link"));
+                auto* share = choices.addButton(tr("Share a file over PC Link…"), QMessageBox::ActionRole);
+                auto* disconnect = choices.addButton(tr("Disconnect PC Link file share"), QMessageBox::ActionRole);
+                auto* backup = choices.addButton(tr("Back up over PC Link…"), QMessageBox::ActionRole);
+                backup->setEnabled(nokiaLinkJob.isEmpty());
+                QAbstractButton* restore = nullptr;
+                const auto type = DeviceType5(runningDevice);
+                if (type == deviceTypeNokia9000 || type == deviceTypeNokia9000i) {
+                    restore = choices.addButton(tr("Restore over PC Link…"), QMessageBox::ActionRole);
+                    restore->setEnabled(nokiaLinkJob.isEmpty());
+                }
+                choices.addButton(QMessageBox::Cancel);
+                choices.exec();
+                if (choices.clickedButton() == share) {
+                    const auto path = QFileDialog::getOpenFileName(this, tr("Share a file over PC Link"));
+                    if (!path.isEmpty()) send("geos-pccom-share", path);
+                } else if (choices.clickedButton() == disconnect) {
+                    send("geos-pccom-disconnect");
+                } else if (choices.clickedButton() == backup) {
+                    const auto path = outputFile(tr("Back up Nokia"), tr("ZIP archives (*.zip)"), "Nokia.zip");
+                    if (!path.isEmpty()) send("geos-pccom-backup", path);
+                } else if (restore && choices.clickedButton() == restore) {
+                    const auto path = QFileDialog::getOpenFileName(this, tr("Open Nokia backup"), {}, tr("ZIP archives (*.zip)"));
+                    if (!path.isEmpty() && QMessageBox::question(this, tr("Restore Nokia"),
+                            tr("Replace the selected data on the Nokia with data from this backup?"),
+                            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Yes)
+                        send("geos-pccom-restore", path);
+                }
+            } else {
+                zaurusPcLink->browse();
+            }
+            break;
         case Id::Network: break;
     }
 }
@@ -4746,6 +4833,14 @@ QMenu* MainWindow::rowMenu(const QString& path, QWidget* parent) {
     exportAction->setObjectName("exportSession");
     exportAction->setEnabled(info.saved && !info.old && (!zaurus || (!client.running() && !busy && !frondSessions::inUse(path))));
     const bool settingsFree = !info.old && !client.running() && !busy && !frondSessions::inUse(path);
+    if (info.saved && frondFirmware::isNokiaGeosMmc(frondFirmware::deviceFromId(info.device))) {
+        const auto change = [this, path](bool removeCard) {
+            QTimer::singleShot(0, this, [this, path, removeCard] { changeNokiaMmc(path, removeCard); });
+        };
+        menu->addAction(tr("Change MMC…"), this, [change] { change(false); })->setEnabled(settingsFree);
+        menu->addAction(tr("Remove MMC…"), this, [change] { change(true); })->setEnabled(
+            settingsFree && frondSessions::sdGenerationOf(info.path));
+    }
     auto* exportSettingsAction = menu->addAction(tr("Export settings…"), this, [this, path] { QTimer::singleShot(0, this, [this, path] { exportMachineSettings(path); }); });
     exportSettingsAction->setObjectName("exportMachineSettings");
     exportSettingsAction->setEnabled(settingsFree);
@@ -4755,6 +4850,57 @@ QMenu* MainWindow::rowMenu(const QString& path, QWidget* parent) {
     auto* remove = menu->addAction(tr("Delete"), this, [this, path] { QTimer::singleShot(0, this, [this, path] { deleteSession(path); }); });
     remove->setObjectName("deleteSession");
     return menu;
+}
+void MainWindow::changeNokiaMmc(const QString& path, bool remove) {
+    const auto info = infoFor(path);
+    if (client.running() || busy || !info.saved || info.old ||
+        !frondFirmware::isNokiaGeosMmc(frondFirmware::deviceFromId(info.device))) return;
+    const auto session = QFileInfo(frondSessions::resolveFrond(info.path)).canonicalFilePath();
+    if (session.isEmpty()) return;
+    const auto folder = QFileInfo(session).absolutePath();
+    auto lock = std::make_shared<QLockFile>(session + ".lock");
+    lock->setStaleLockTime(0);
+    if (!frondSessions::tryLockSession(*lock, session)) {
+        failure(tr("Stop this machine before changing its MMC."));
+        return;
+    }
+    const auto image = remove ? QStringLiteral("empty") :
+        QFileDialog::getOpenFileName(this, tr("Choose an MMC image"), {}, tr("Raw card images (*.img *.mmc);;All files (*)"));
+    if (image.isEmpty()) return;
+    QStringList args{folder, "--nokia-mmc-change", image};
+    if (frondSessions::sdGenerationOf(session) || QFileInfo::exists(folder + "/sd.frondsd")) {
+        const auto parent = QFileDialog::getExistingDirectory(this, tr("Keep the outgoing MMC in"), QDir::homePath());
+        if (parent.isEmpty()) return;
+        const auto base = parent + '/' + QFileInfo(folder).fileName() + tr(" MMC");
+        auto keep = base;
+        for (int n = 2; QFileInfo::exists(keep) || QFileInfo(keep).isSymLink(); ++n)
+            keep = base + ' ' + QString::number(n);
+        args << "--nokia-mmc-keep" << keep;
+    }
+    auto* process = new QProcess(this);
+    auto* progress = new QProgressDialog(remove ? tr("Removing MMC…") : tr("Changing MMC…"), {}, 0, 0, this);
+    progress->setCancelButton(nullptr);
+    progress->setWindowModality(Qt::WindowModal);
+    progress->setMinimumDuration(0);
+    busy = true;
+    refresh();
+    const auto done = [this, process, progress, lock](bool ok) {
+        const auto details = QString::fromUtf8(process->readAllStandardError()).trimmed();
+        progress->deleteLater();
+        process->deleteLater();
+        lock->unlock();
+        busy = false;
+        refreshSessions();
+        if (ok) notify(tr("MMC changed."));
+        else failure(tr("Couldn't change this machine's MMC."), details.isEmpty() ? process->errorString() : details);
+    };
+    connect(process, &QProcess::finished, this, [done](int code, QProcess::ExitStatus status) {
+        done(code == 0 && status == QProcess::NormalExit);
+    });
+    connect(process, &QProcess::errorOccurred, this, [done](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) done(false);
+    });
+    process->start(core, args);
 }
 frondSessions::Preferences MainWindow::defaultPreferences(frondFirmware::Device device) const {
     const frondSessions::Preferences fresh;
@@ -4983,6 +5129,8 @@ void MainWindow::deleteSession(const QString& path) {
     }
     if (info.saved && !info.old) {
         const auto dir = frondSessions::machineDirOf(info.path);
+        if (frondFirmware::isNokiaGeosMmc(frondFirmware::deviceFromId(info.device)) && QFileInfo::exists(dir + "/sd.frondsd"))
+            question += ' ' + tr("Its MMC image will also be deleted.");
         frondCards::reconcile(sessionFolder());
         quint32 version = 0;
         frondCards::descriptorsOf(info.path, &version);
@@ -5244,6 +5392,10 @@ void MainWindow::addDevice() {
         return;
     }
     const auto chosenCards = dialog.chosenCards();
+    const auto mmcSource = frondFirmware::isNokiaGeosMmc(device) ? dialog.nokiaGeosMmcSource() : QString();
+    const QFileInfo mmc(mmcSource);
+    const auto mmcSizeError = tr("Choose a raw MMC image with a supported capacity.");
+    if (!mmcSource.isEmpty() && (!mmc.isFile() || !frondNokiaGeosMmcImage::fits(mmc.size()))) return failure(mmcSizeError);
     const auto name = frondSessions::reserve(sessionFolder(), frondFirmware::deviceName(device), frondFirmware::deviceId(device));
     if (name.isEmpty())
         return failure(tr("Couldn't create the machine storage folder. Free some space and try again."));
@@ -5276,6 +5428,34 @@ void MainWindow::addDevice() {
         auto error = stage(dialog.psionBootSource(), !netBook && dialog.psionBootUsesCard());
         if (error.isEmpty() && netBook && !dialog.netBookCardSource().isEmpty())
             error = stage(dialog.netBookCardSource(), true);
+        if (!error.isEmpty()) {
+            lock.unlock();
+            frondSessions::removeMachineFolder(dir);
+            if (error != frondSessions::cancelledText()) failure(error);
+            return;
+        }
+    }
+    if (!mmcSource.isEmpty()) {
+        const auto dir = frondSessions::machineDirOf(path);
+        const auto target = dir + '/' + frondSessions::nokiaGeosStartMmc;
+        const auto pending = target + ".frond.tmp-import";
+        const auto error = runCardJob(this, tr("Copying the MMC image…"), [&](const frondSessions::CopyProgress& progress) {
+            qint64 done = 0;
+            bool cancelled = false;
+            const auto watch = [&](qint64 copied, qint64 total) {
+                cancelled = !progress(copied, total);
+                return !cancelled;
+            };
+            if (!frondSessions::copyChunked(mmcSource, pending, &done, mmc.size(), watch, true) ||
+                !QFile::setPermissions(pending, QFileDevice::ReadOwner | QFileDevice::WriteOwner))
+                return cancelled ? frondSessions::cancelledText() : tr("Couldn't copy the MMC image.");
+            QFile copy(pending);
+            if (!copy.open(QIODevice::ReadOnly)) return tr("Couldn't read the MMC image.");
+            const auto magic = copy.read(7);
+            if (copy.size() != mmc.size() || magic == "FRONDSD" || magic == "FRONDCF") return mmcSizeError;
+            copy.close();
+            return QFile::rename(pending, target) ? QString() : tr("Couldn't save the MMC image.");
+        });
         if (!error.isEmpty()) {
             lock.unlock();
             frondSessions::removeMachineFolder(dir);
@@ -5439,6 +5619,13 @@ void MainWindow::startSession(const frondSessions::Info& info) {
     }
     if (!QDir().mkpath(sessionFolder())) return failure(tr("Couldn't create the machine storage folder. Free some space and try again."));
     const auto folder = frondSessions::machineDirOf(canonicalSession(info.path));
+    if (frondFirmware::isNokiaGeosMmc(device) && !info.saved) {
+        const QFileInfo card(folder + '/' + frondSessions::nokiaGeosStartMmc);
+        if (card.exists()) {
+            if (!card.isFile() || card.isSymLink()) return failure(tr("Couldn't read the MMC image."));
+            arguments << "--sd" << card.absoluteFilePath();
+        }
+    }
     if (frondFirmware::psionBootSetup(device) && !info.saved) {
         const bool netBook = frondFirmware::isNetBook(device);
         const QFileInfo card(folder + '/' + frondSessions::psionProBootCard);
@@ -5561,8 +5748,11 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     if (caps.modem && frondFirmware::runs68k(startDevice)) arguments << "--modem-sync" << modemSyncArgument();
     if (frondFirmware::runs(startDevice, DeviceHardware5::usb) && usbArgument() != "off") arguments << "--usb" << usbArgument();
     frondLink::setInfraredPrinterChoice(irda, frondFirmware::infraredPrinter(startDevice),
-            frondFirmware::isRita(startDevice) ? frondFirmware::hardwareReason() : QString());
+            (frondFirmware::isRita(startDevice) || frondFirmware::isNokiaGeos(startDevice))
+            ? frondFirmware::hardwareReason() : QString());
     if (caps.infrared && irdaArgument() != "off") arguments << "--irda" << irdaArgument();
+    if (frondFirmware::isNokiaGeos(startDevice) && runningPreferences.nokiaTestPhone)
+        arguments << "--nokia-phone-peer" << "test";
     // This Frond and connections start off: the hub listens first, then bluetooth-mode points the core at it.
     bluetoothCore = caps.bluetooth && !bluetoothViaHub() ? bluetoothArgument() : QStringLiteral("off");
     bluetoothCoreChoice = bluetoothCore == "off" ? QStringLiteral("off") : bluetoothChoice();
@@ -6578,6 +6768,10 @@ QString MainWindow::outputFile(const QString& title, const QString& filter, cons
 void MainWindow::save(bool saveAs) {
     if (!client.available() || (stopping && !zaurusRemoteKey.isEmpty())) return;
     if (stopping && danaView.finishChanges()) return;
+    if (stopping && nokiaLinkJob == "geos-pccom-restore") {
+        client.request("geos-pccom-restore-cancel");
+        return;
+    }
     if (!saveAs) {
         savingPath = sessionPath; send("save", sessionPath);
         return;

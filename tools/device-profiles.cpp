@@ -54,6 +54,7 @@ static const char* cohortName(DeviceCohort5 cohort) {
         case DeviceCohort5::clieTj: return "clie-tj";
         case DeviceCohort5::aximX51vDiskOnChip: return "axim-x51v-diskonchip";
         case DeviceCohort5::jornada720Rom: return "jornada720-rom";
+        case DeviceCohort5::communicatorFlash: return "communicator-flash";
         case DeviceCohort5::jornada820Rom: return "jornada820-rom";
     }
     return "unknown";
@@ -150,6 +151,7 @@ int main() {
                                       deviceProfileOs5(p) == DeviceOs5::newtonOs ? "newton-os" :
                                       deviceProfileOs5(p) == DeviceOs5::epoc ? "epoc" :
                                       deviceProfileOs5(p) == DeviceOs5::symbian ? "symbian" :
+                                      deviceProfileOs5(p) == DeviceOs5::geos ? "geos" :
                                       deviceProfileOs5(p) == DeviceOs5::magiccap ? "magic-cap" : "palm-os") << "\""
                   << ",\"cpu_hz\":" << p.cpuHz
                   << ",\"original_hz\":" << (p.deviceType == deviceTypeInvalid && p.cpuHz ? p.cpuHz : deviceProfileOriginalHz5(p.deviceType))

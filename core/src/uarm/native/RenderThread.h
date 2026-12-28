@@ -87,6 +87,7 @@ struct RenderDrawState {
     DeviceStick stick{};
     std::optional<ZaurusViewState> zaurus;
     std::optional<DeviceEmulatorSkin> deviceEmulator;
+    std::optional<bool> nokiaGeosClosed;
     std::optional<RevoVariant> revo;  // the Revo's art changed
     bool redraw{false};  // the guest asked for a redraw, e.g. after an expose or a new layout
 };
@@ -131,7 +132,9 @@ class RenderLink {
         std::optional<uint32_t> pointerTime{};
     };
 
-    RenderLink(int width, int height) : width(width), height(height), renderThread(std::this_thread::get_id()) {
+    RenderLink(int width, int height, int geosCoverWidth = 84, int geosCoverHeight = 48)
+        : width(width), height(height), geosCoverWidth(geosCoverWidth), geosCoverHeight(geosCoverHeight),
+          renderThread(std::this_thread::get_id()) {
         for (auto& buffer : buffers) buffer.assign(size_t(width) * height, 0);
         // Each buffer takes the whole frame the first time it is filled.
         for (auto& stale : staleLines) stale = {0, uint32_t(height - 1)};
@@ -212,7 +215,18 @@ class RenderLink {
     // Guest thread: one draw. frame is the SoC's whole LCD frame or null.
     void Publish(const uint32_t* frame, uint32_t firstDirtyLine, uint32_t lastDirtyLine, bool lcdEnabled,
                  DeviceKeyMask buttons, bool redraw, DeviceStick stick = {}, std::optional<ZaurusViewState> zaurus = {},
-                 std::optional<RevoVariant> revo = {}, std::optional<DeviceEmulatorSkin> deviceEmulator = {}) {
+                 std::optional<RevoVariant> revo = {}, std::optional<DeviceEmulatorSkin> deviceEmulator = {},
+                 std::optional<bool> nokiaGeosClosed = {}) {
+        if (frame && nokiaGeosClosed) {
+            width = *nokiaGeosClosed ? geosCoverWidth : 640;
+            height = *nokiaGeosClosed ? geosCoverHeight : 200;
+            if (buffers[back].size() != size_t(width) * height) {
+                buffers[back].resize(size_t(width) * height);
+                firstDirtyLine = 0;
+                lastDirtyLine = height - 1;
+                staleLines[back] = {UINT32_MAX, 0};
+            }
+        }
         if (frame && deviceEmulator) {
             width = deviceEmulator->screenWidth;
             height = deviceEmulator->screenHeight;
@@ -242,7 +256,7 @@ class RenderLink {
             std::lock_guard<std::mutex> lock(mutex);
             if (frame) {
                 std::swap(back, middle);
-                if (!pendingFrame || deviceEmulator) {
+                if (!pendingFrame || deviceEmulator || (nokiaGeosClosed && pending.nokiaGeosClosed != nokiaGeosClosed)) {
                     pending.firstDirtyLine = firstDirtyLine;
                     pending.lastDirtyLine = lastDirtyLine;
                 } else {
@@ -257,6 +271,7 @@ class RenderLink {
             if (zaurus) pending.zaurus = zaurus;
             if (revo) pending.revo = revo;
             if (deviceEmulator) pending.deviceEmulator = deviceEmulator;
+            if (nokiaGeosClosed) pending.nokiaGeosClosed = nokiaGeosClosed;
             pending.redraw = pending.redraw || redraw;
             pendingDraw = true;
             woken = true;
@@ -275,6 +290,7 @@ class RenderLink {
         pending.zaurus.reset();
         pending.revo.reset();
         pending.deviceEmulator.reset();
+        pending.nokiaGeosClosed.reset();
         if (pendingFrame) {
             std::swap(front, middle);
             out.pixels = buffers[front].data();
@@ -474,6 +490,7 @@ class RenderLink {
     }
 
     int width, height;
+    const int geosCoverWidth, geosCoverHeight;
     const std::thread::id renderThread;
 
     std::mutex mutex;
