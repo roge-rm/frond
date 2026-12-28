@@ -2226,6 +2226,7 @@ class DesktopControl {
             };
             switch (ctx.soc->GetDeviceType()) {
                 case deviceTypePalmTreo600: return phone(static_cast<SocTungstenT*>(ctx.soc));
+                case deviceTypePalmTreo680:
                 case deviceTypeTreo650: return phone(static_cast<SocPXA*>(ctx.soc));
                 default: return {false, "unavailable", "Phone controls are unavailable."};
             }

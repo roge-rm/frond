@@ -202,9 +202,9 @@ public:
         WithRadio([](auto& baseband) { baseband.EndIoCheckpoint(); });
         if (RadioIoPaused()) return;
         const bool powered = pxaGpioGetState(gpio, radioPowerPin) == PxaGpioStateHigh;
-        // Older sessions can have the power pin high with no USB radio. Only
+        // Older sessions can have the power pin high with no saved radio. Only
         // a guest power edge can start that radio, never a host checkpoint.
-        if (powered != RadioPowered() && !(usbRadio && powered)) SetRadioPower(powered);
+        if (powered != RadioPowered() && (!powered || (pins.asic && !usbRadio))) SetRadioPower(powered);
     }
 
     void CommitRadioLoad() {
@@ -212,7 +212,7 @@ public:
         WithRadio([](auto& baseband) { baseband.RestoreLinks(); });
         if (!loadedRadioState) {
             SetRadioPower(false);
-            if (!usbRadio) SetRadioPower(pxaGpioGetState(gpio, radioPowerPin) == PxaGpioStateHigh);
+            if (pins.asic && !usbRadio) SetRadioPower(pxaGpioGetState(gpio, radioPowerPin) == PxaGpioStateHigh);
         } else {
             RefreshRadioModemInputs();
         }
@@ -485,6 +485,11 @@ private:
         }
         const bool bluetoothPower = write && board.BluetoothPowered();
         if (board.asic.Access(offset, size, write, data, board.clock.getTimeF(board.clock.userdata))) {
+            // The 700p and 755p poll ASIC6 input R2 after pulsing GPIO57 to wake the modem.
+            if (!write && board.usbRadio && offset <= 0x6a && offset + size > 0x6a) {
+                auto& input = static_cast<uint8_t*>(data)[0x6a - offset];
+                input = (input & ~4u) | (board.RadioPowered() ? 4u : 0u);
+            }
             if (write && (offset & ~1u) == 0x30) board.RefreshCableInput();
             if (offset < 0x10 || (write && bluetoothPower != board.BluetoothPowered())) {
                 board.RefreshBluetoothIrq();

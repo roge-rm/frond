@@ -17,6 +17,8 @@ class RunningMenuTest {
         assertEquals("Silent", rows.first { it.id == RunningMenu.Id.HOLD }.label)
         assertFalse(rows.first { it.id == RunningMenu.Id.KEYBOARD }.enabled)
         assertTrue(treo.sdWriteProtection)
+        val treo680 = rows(Device.byId("palm-treo680")!!, RunningMenu.State(phonePowered = true))
+        assertEquals("On", treo680.first { it.id == RunningMenu.Id.PHONE }.value)
         val treo600 = rows(Device.byId("palm-treo-600")!!, RunningMenu.State(phonePowered = false))
         assertEquals("Silent", treo600.first { it.id == RunningMenu.Id.HOLD }.label)
         assertEquals("Off", treo600.first { it.id == RunningMenu.Id.PHONE }.value)

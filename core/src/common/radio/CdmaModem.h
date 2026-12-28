@@ -19,7 +19,7 @@ namespace frondRadio {
 
 class CdmaModem {
 public:
-    enum class Protocol { treo650, treo300 };
+    enum class Protocol { treo650, treo300, treo700p, centro };
     explicit CdmaModem(std::unique_ptr<frondNet::IpNetwork> network,
                        Protocol protocol = Protocol::treo650);
     ~CdmaModem();

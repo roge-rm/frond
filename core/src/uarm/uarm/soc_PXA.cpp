@@ -888,12 +888,14 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
         });
     }
     if (deviceType == deviceTypeTreo650) deviceAttachTreoBluetooth(dev, *treoBoard, getEmuTime);
-    if (deviceTypeIsPxaTreo5(deviceType) && deviceType != deviceTypePalmTreo680) {
+    if (deviceTypeIsPxaTreo5(deviceType)) {
         auto network = std::make_unique<TreoCellularNetwork>();
         treoNetwork = network.get();
         const auto firmware = treo650Firmware::identifyIpl(static_cast<const uint8_t*>(romData), romSize);
         if (deviceTypeIsTreo700p5(deviceType) || deviceType == deviceTypePalmCentro) {
-            treoBoard->ConnectUsbRadio(std::make_unique<frondRadio::CdmaModem>(std::move(network)),
+            using Protocol = frondRadio::CdmaModem::Protocol;
+            const auto protocol = deviceType == deviceTypePalmCentro ? Protocol::centro : Protocol::treo700p;
+            treoBoard->ConnectUsbRadio(std::make_unique<frondRadio::CdmaModem>(std::move(network), protocol),
                 std::getenv("FROND_TREO_CDMA_TRACE") != nullptr, [this] { RefreshUsbHost(); });
             // Attach once so restoring the port never resets the saved USB address before power returns.
             usbHost->SetDevice(treoBoard->UsbRadio());
@@ -907,7 +909,8 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
                 if (!cellularLink) std::fprintf(stderr, "Treo GSM could not open its local link\n");
             }
             auto radio = std::make_unique<frondRadio::GsmModem>(std::move(network), std::move(cellularLink),
-                frondRadio::GsmModem::Protocol::broadcom);
+                deviceType == deviceTypePalmTreo680 ? frondRadio::GsmModem::Protocol::treo680
+                                                    : frondRadio::GsmModem::Protocol::broadcom);
             deviceAttachTreoRadio(dev, radio.get());
             treoBoard->ConnectRadio(ffUart, std::move(radio),
                 std::getenv("FROND_TREO_GSM_TRACE") != nullptr);
@@ -2998,6 +3001,11 @@ uint64_t SocPXA::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
         serialResumePending = false;
         for (auto* uart : {ffUart, stUart, btUart, hwUart})
             if (uart) pxaUartKick(uart);
+    }
+    if (treoUsbBluetooth && !UsbHostIoPaused()) {
+        // The 680 suspends USB between transfers. The chip signals pending data on GPIO11 (HAL 0xad).
+        const bool wake = usbHost->Wake() == UINT64_MAX && treoUsbBluetooth->HostWake(GetTime());
+        if (pxaGpioInputLevel(gpio, 11) != wake) pxaGpioSetState(gpio, 11, wake);
     }
     if (palmSdioWifi) {
         palmSdioWifi->Poll(GetTime());

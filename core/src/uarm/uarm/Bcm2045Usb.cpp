@@ -60,6 +60,13 @@ void Bcm2045Usb::Poll(bool power, uint64_t now) {
     radio.Poll(power, now);
 }
 
+bool Bcm2045Usb::HostWake(uint64_t now) {
+    if (!powered || paused || !bus.configuration) return false;
+    radio.Poll(true, now);
+    Collect();
+    return !events.frames.empty() || !received.frames.empty();
+}
+
 bool Bcm2045Usb::SetBackend(const std::string& endpoint, std::string& error) {
     if (!radio.SetBackend(endpoint, address, error)) return false;
     ClearData();

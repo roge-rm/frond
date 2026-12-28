@@ -231,13 +231,13 @@ void CdmaModem::Text(std::string_view text) {
 }
 
 void CdmaModem::DataStatus(uint8_t state) {
-    if (protocol == Protocol::treo650) Send({0x66, 0, 0, state, 0, 0});
+    if (protocol != Protocol::treo300) Send({0x66, 0, 0, state, 0, 0});
 }
 
 void CdmaModem::SetSignal(uint32_t value) {
     if (value > 31 || signal == value) return;
     signal = value;
-    if (online && protocol == Protocol::treo650) ReportSignal();
+    if (online && protocol != Protocol::treo300) ReportSignal();
 }
 
 uint8_t CdmaModem::SignalMagnitude() const {
@@ -547,14 +547,16 @@ void CdmaModem::Command(const uint8_t* bytes, size_t size) {
             Send({0x65, 0, 0, 0, 0, bytes[3]});
             break;
         case 0x6607: {
-            // The handset expects the interface revision and reads preferences through offset 0x5a.
-            uint8_t preferences[0x5b]{0xcf, 3, 0, 0x16};
+            // Sprint's USB phones read the extended preferences through 0x14b or 0x147.
+            const bool treo700 = protocol == Protocol::treo700p;
+            const size_t length = treo700 ? 0x14c : protocol == Protocol::centro ? 0x148 : 0x5b;
+            uint8_t preferences[0x14c]{0xcf, 3, 0, uint8_t(treo700 ? 0x33 : 0x16)};
             constexpr std::string_view carrier = "Frond";
             constexpr std::string_view number = "2025550100";
             std::copy(carrier.begin(), carrier.end(), preferences + 9);
             preferences[0x22] = number.size();
             std::copy(number.begin(), number.end(), preferences + 0x23);
-            Send(preferences, sizeof(preferences));
+            Send(preferences, length);
             break;
         }
         case 0x7507: {

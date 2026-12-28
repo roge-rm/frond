@@ -22,6 +22,7 @@ class Bcm2045Usb final : public Pxa270Ohci::Device {
 
     // Called as the pins change, and each guest millisecond while the chip is on.
     void Poll(bool power, uint64_t now);
+    bool HostWake(uint64_t now);
     bool Powered() const { return powered; }
     // While temporary guest work runs the chip answers nothing, so the host's link is left as it is.
     void SetPaused(bool value) { paused = value; }
