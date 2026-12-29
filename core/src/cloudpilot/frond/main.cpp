@@ -5536,7 +5536,7 @@ int main(int argc, char** argv) {
     // its own fetcher before calling this.
     frondWeb::CurlFetcher::Install();
 #endif
-    if (argc == 2 && string(argv[1]) == "--version") return cout << "frond-68k 0.24.0" << endl, 0;
+    if (argc == 2 && string(argv[1]) == "--version") return cout << "frond-68k 0.25.0" << endl, 0;
     Options options;
     if (!parseOptions(argc, argv, options)) {
         if (options.refused.empty()) return usage(), 2;

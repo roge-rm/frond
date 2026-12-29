@@ -309,18 +309,27 @@ class Canvas {
             }
             return;
         }
-        const int X0=std::max(0,int(std::floor((std::max(x0,clipLeft)+originX)*s))),X1=std::min(w,int(std::ceil((std::min(x1,clipRight)+originX)*s)));
-        const int Y0=std::max(0,int(std::floor((std::max(y0,clipTop)+originY)*s))),
-                  Y1=std::min(h,int(std::ceil((std::min(y1,clipBottom)+originY)*s)));
+        const int X0=std::max(left,int(std::floor((std::max(x0,clipLeft)+originX)*s))),X1=std::min(left+w,int(std::ceil((std::min(x1,clipRight)+originX)*s)));
+        const int Y0=std::max(top,int(std::floor((std::max(y0,clipTop)+originY)*s))),
+                  Y1=std::min(top+h,int(std::ceil((std::min(y1,clipBottom)+originY)*s)));
         for(int Y=Y0;Y<Y1;++Y)for(int X=X0;X<X1;++X) {
             const float x=(X+0.5f)/s-originX,y=(Y+0.5f)/s-originY;
             if(y<clipTop || y>=clipBottom)continue;
             const float c=cover(x,y);
             if(c<=0)continue;
-            auto& p=pixels[size_t(Y)*w+X];p=mix(p,colour(x,y,p),std::min(c,1.f));
+            auto& p=pixels[size_t(Y-top)*w+X-left];p=mix(p,colour(x,y,p),std::min(c,1.f));
         }
     }
+    // Keeps only the pixels of these units, to paint a patch of the art again. Upright only.
+    void window(float x0, float y0, float x1, float y1) {
+        const int X0=std::max(0,int(std::floor((x0+originX)*s))),X1=std::min(w,int(std::ceil((x1+originX)*s)));
+        const int Y0=std::max(0,int(std::floor((y0+originY)*s))),Y1=std::min(h,int(std::ceil((y1+originY)*s)));
+        left=X0;top=Y0;w=std::max(0,X1-X0);h=std::max(0,Y1-Y0);
+        pixels.assign(size_t(w)*h,Rgb{0,0,0});
+    }
     int w, h;
+    // The canvas pixel the first one kept is, when it holds only a patch.
+    int left{0}, top{0};
     float s;
     float originX{0},originY{0};
     float clipLeft{-1e9f},clipRight{1e9f};
@@ -11025,6 +11034,21 @@ void paintDanaKeyboard(Canvas& canvas, const DanaKeysHeld& held) {
     for(size_t i=0;i<art.count;++i)paintDanaKey(canvas,art.keys[i],held.Held(i));
 }
 
+// Narrows a Zodiac canvas to the patch a stick move changes; false when its stick isn't on it.
+bool zodiacStickWindow(Canvas& canvas, const DeviceControlProfile& profile, DeviceControlSection section,
+                       float x0, float x1, int screenHeight) {
+    constexpr int reach=15;
+    for(size_t i=0;i<profile.count;++i) {
+        const auto& b=profile.buttons[i];
+        if(b.icon!=DeviceControlIcon::stick || b.section!=section || b.bounds.x<x0 || b.bounds.x>=x1)continue;
+        const auto& r=b.bounds;
+        const int y=r.y+(section==DeviceControlSection::around ? deviceAroundTop(profile,b,screenHeight) : 0);
+        canvas.window(r.x-reach,y-reach,r.x+r.w+reach,y+r.h+reach+2);
+        return canvas.w>0 && canvas.h>0;
+    }
+    return false;
+}
+
 // Tapwave Zodiac: original vector art on a rounded matte charcoal body with a black bezel where it
 // meets the LCD. Round power, Function and Home keys, the stick as a dark dimpled knob on a light
 // grey collar in a small well that follows the held position, four silver Action keys in a dark
@@ -13977,7 +14001,7 @@ void drawDeviceLamp(SDL_Renderer* renderer, int x, int y, uint8_t colour) {
 
 void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& profile,
                         int width, int height, float scale, DeviceKeyMask pressed,
-                        const DeviceControlView& shown, DeviceStick stick) {
+                        const DeviceControlView& shown, DeviceStick stick, bool stickOnly) {
     const auto view=deviceCaseUpright(shown);
     const auto origin=deviceStripOrigin(width,height,shown);
     if(shown.caseTurns) {
@@ -14039,6 +14063,7 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::iiic: paintIIIcControls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::tg50: paintTg50Controls(canvas,profile,profile.width,pressed,view,transform);break;
         case DeviceControlStyle::zodiac:
+            if(stickOnly && !zodiacStickWindow(canvas,profile,DeviceControlSection::below,0,float(profile.width),0))return;
             paintZodiacControls(canvas,profile,pressed,stick,DeviceControlSection::below,0,float(profile.width),profile.height);
             break;
         case DeviceControlStyle::ipaq210: paintIpaq210Controls(canvas,profile,width*u,pressed);break;
@@ -14237,7 +14262,8 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         std::swap(canvas.w,canvas.h);
     }
     if(auto* texture=canvasTexture(renderer,canvas)) {
-        const SDL_Rect dest{stripX+int(std::lround(origin.x*scale)),int(std::lround((height+transform.top)*scale)),canvas.w,canvas.h};
+        const SDL_Rect dest{stripX+int(std::lround(origin.x*scale))+canvas.left,
+                            int(std::lround((height+transform.top)*scale))+canvas.top,canvas.w,canvas.h};
         SDL_RenderCopy(renderer,texture,nullptr,&dest);
         SDL_DestroyTexture(texture);
     }
@@ -14292,7 +14318,7 @@ static void paintMessagePadEdge(Canvas& canvas, const DeviceControlProfile& prof
 
 void drawDeviceSidebar(SDL_Renderer* renderer, const DeviceControlProfile& profile,
                        int screenWidth, int screenHeight, float scale, DeviceKeyMask pressed,
-                       const DeviceControlView& view, DeviceStick stick) {
+                       const DeviceControlView& view, DeviceStick stick, bool stickOnly) {
     if(profile.style==DeviceControlStyle::newtonPi7000 && !view.bare) {
         const int rows = screenHeight + deviceControlsHeight(profile,screenWidth,view);
         Canvas hinge(sharpExpertPadHingeWidth,rows,scale);
@@ -14414,10 +14440,14 @@ void drawDeviceSidebar(SDL_Renderer* renderer, const DeviceControlProfile& profi
                 paintClieGamepadPanel(canvas,profile,pressed,float(x0),float(x0+profile.panelWidth),-down,rows*profile.unit-down);
             } else if(profile.style==DeviceControlStyle::ngage || profile.style==DeviceControlStyle::ngageQd) {
                 paintNgagePanel(canvas,profile,pressed,float(x0),float(x0+profile.panelWidth),float(rows*profile.unit));
-            } else paintZodiacControls(canvas,profile,pressed,stick,DeviceControlSection::around,float(x0),
-                                       float(x0+profile.panelWidth),float(screenHeight*profile.unit),screenHeight);
+            } else {
+                if(stickOnly && !zodiacStickWindow(canvas,profile,DeviceControlSection::around,float(x0),
+                                                   float(x0+profile.panelWidth),screenHeight))continue;
+                paintZodiacControls(canvas,profile,pressed,stick,DeviceControlSection::around,float(x0),
+                                    float(x0+profile.panelWidth),float(screenHeight*profile.unit),screenHeight);
+            }
             if(auto* texture=canvasTexture(renderer,canvas)) {
-                const SDL_Rect dest{x,0,canvas.w,canvas.h};
+                const SDL_Rect dest{x+canvas.left,canvas.top,canvas.w,canvas.h};
                 SDL_RenderCopy(renderer,texture,nullptr,&dest);
                 SDL_DestroyTexture(texture);
             }

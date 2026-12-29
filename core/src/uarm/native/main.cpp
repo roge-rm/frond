@@ -5535,6 +5535,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             ZaurusSwivel swivel(spitzSwivelled, displayConfiguration.width, displayConfiguration.height);
             const uint32_t* lastSpitzFrame = nullptr;
             optional<RevoVariant> revoShown = controlView.revo;
+            StickPacing stickPacing;
             auto handOff = [&](bool headless) {
                 if (rita) {
                     const auto flip = ritaSoc->Flip();
@@ -5568,7 +5569,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 DeviceKeyMask buttons = sdlEventHandler.PressedButtons();
                 // The pad's Hold slide stays over while it's on.
                 if (soc->GamepadHold()) buttons |= deviceKeyBit(keyIdPadHold);
-                DeviceStick stick = sdlEventHandler.Stick();
+                DeviceStick stick = stickPacing.Next(sdlEventHandler.Stick(), frame != nullptr, timestampUsec());
                 stick.lamp = attention.Shown().ledColour;
                 if ((h4350 || deviceType == deviceTypeRx5915) && attention.Shown().led) stick.lamp |= 4;
                 stick.lampShown = ledColours != 0;
@@ -6294,7 +6295,7 @@ int main(int argc, char** argv) {
     if (argc >= 2 && std::string(argv[1]) == "--zaurus-maintenance")
         return zaurusMaintenanceMain(std::vector<std::string>(argv + 2, argv + argc));
 
-    argparse::ArgumentParser program("frond-core", "0.24.0");
+    argparse::ArgumentParser program("frond-core", "0.25.0");
 
     program.add_description("Frond handheld emulator");
 

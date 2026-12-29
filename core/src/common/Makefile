@@ -90,6 +90,9 @@ SOURCE_CXX = 						\
 	sync/EpocPim.cpp \
 	sync/EpocAgenda.cpp \
 	sync/PsionSync.cpp \
+	device/DeviceSession.cpp \
+	device/PsionDevice.cpp \
+	device/WindowsMobileDevice.cpp \
 	sync/MagicCapSync.cpp \
 	sync/PimRecord.cpp			\
 	sync/PimSync.cpp				\

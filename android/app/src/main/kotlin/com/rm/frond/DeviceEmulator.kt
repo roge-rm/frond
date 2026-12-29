@@ -192,7 +192,7 @@ data class DeviceEmulatorSettings(
     internal fun fitStorage(image: DeviceEmulator.Image?): DeviceEmulatorSettings =
         if (image == null) this else copy(storage = storageChoices(image).lastOrNull { it <= storage } ?: 0)
 
-    // shareAvailable: whether a tree share can still be reached (ShareGrants.available); paths always pass.
+    // shareAvailable: whether the share can be reached (ShareGrants.available).
     // custom: the image has no profile (DeviceEmulator.Image.custom); an other id whose hash has one now runs as that image.
     fun arguments(cold: Boolean, cellularAvailable: Boolean, shareAvailable: Boolean = true,
                   custom: Boolean = DeviceEmulator.isOther(image)): List<String> = buildList {
@@ -212,7 +212,7 @@ data class DeviceEmulatorSettings(
             "--mde-com1", if (radio || syncPort == "serial") "off" else port(com1),
             "--mde-com2", port(com2), "--mde-com3", if (ir != "off") "off" else port(com3),
             "--mde-audio-route", audioRoute.toString()))
-        if (folder.isNotBlank() && (!treeShare || shareAvailable)) addAll(listOf("--mde-folder", folder.trim()))
+        if (folder.isNotBlank() && shareAvailable) addAll(listOf("--mde-folder", folder.trim()))
         if (bar != "phone") addAll(listOf("--mde-bar", bar))
     }
 

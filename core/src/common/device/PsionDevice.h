@@ -1,0 +1,47 @@
+#ifndef FROND_PSION_DEVICE_H
+#define FROND_PSION_DEVICE_H
+
+// EPOC Release 3 to 5 Psions and their relatives (Series 5, 5mx, Revo, Osaris, Geofox One) as a Session, over
+// the Psion Link Protocol. SIBO machines aren't taken.
+//
+// PLP has no timeout of its own while nothing is asked, so Idle sends nothing: it only acks and answers what the
+// Psion sends. A Psion that restarts its link (switched off and on, or put to sleep) ends the session.
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "DeviceLink.h"
+#include "DeviceSession.h"
+
+namespace frondDevice {
+
+struct PsionOptions {
+    Access access{Access::readOnly};
+    // How to set the port up first; not set, it's used as it is.
+    std::optional<SerialSetup> serial{SerialSetup{}};
+    int openMs{15000};   // for the Psion to answer
+    int idleMs{15000};   // a call without any progress for this long ends the session
+    int cancelMs{5000};  // for the answer in hand after a cancel; past it the session is unusable
+    // The clock the Psion compares its own with, seconds since 1970; the host's when unset. It isn't changed.
+    std::function<uint32_t()> hostTime;
+    // Oregon Osaris: Time and Calc stay open in jobs, as it can't start them again.
+    bool keepClockAndCalculator{false};
+    // Geofox One: closing Agenda over the link after a sync crashes its window server, so changed alarms are
+    // registered when the user next opens it.
+    bool agendaAlarmsOnOpen{false};
+};
+
+// Connects and reads who it is. Close the link from another thread to give up early.
+Result<std::unique_ptr<Session>> OpenPsion(SerialLink& link, const PsionOptions& options = {});
+
+// What a read-only session lets through to the Psion's servers, which is every request its jobs and calls make.
+// Anything not known to only read is kept back.
+bool PsionOnlyReads(const std::string& server, const std::vector<uint8_t>& message);
+
+}  // namespace frondDevice
+
+#endif
