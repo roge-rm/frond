@@ -311,6 +311,7 @@ data class Device internal constructor(
     val jornada: Boolean get() = jornada720 || jornada820
     val hasSecondaryNand: Boolean get() = hasNand && !singleNand && !treoSdUpdater && !treo650 && !ipaq210 && !clieSplit && !palmUpdater
     val firmwareLabel: String get() = when {
+        id == "casio-be300" -> "Boot ROM"
         a300 -> "NOR image (all.nb0)"
         rita -> "Core firmware image"
         os == "newton-os" -> "Newton ROM or MAME ZIP"

@@ -18,6 +18,7 @@
 #include "device_profile5.h"
 #include "Peripherals.h"
 #include "Firmware.h"
+#include "be300_image.h"
 #include "RitaSet.h"
 #include "session/MachineStore.h"
 #include <unordered_set>
@@ -687,6 +688,13 @@ extern "C" JNIEXPORT jint JNICALL MACHINE(duplicateCards)(JNIEnv*, jclass, jint 
     return static_cast<jint>(frondMachine::duplicateCards(static_cast<Cards>(choice), hasCard, linkAway));
 }
 #undef MACHINE
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_FirmwareStore_be300(
+    JNIEnv* env, jclass, jstring boot, jstring nand) {
+    return guarded(env, jboolean(false), [&] {
+        return jboolean(be300Image::acceptsFiles(utf8(env, boot), utf8(env, nand)));
+    });
+}
 
 extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_FirmwareStore_primary(
     JNIEnv* env, jclass, jstring id) {

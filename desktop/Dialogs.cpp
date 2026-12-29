@@ -288,6 +288,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
                                  : frondFirmware::isRx5915(selected) ? tr("Firmware image (DSK1 dump)")
                                  : frondFirmware::isNokiaN900(selected) ? tr("Prepared machine")
                                  : frondFirmware::isNokiaN8x0(selected) ? tr("OneNAND image (onenand.bin)")
+                                 : int(selected) == deviceTypeCasioBe300 ? tr("Boot ROM")
                                  : frondFirmware::isCollie(selected) ? tr("NOR image (OSPACK)")
                                  : bootNand ? tr("NAND image")
                                  : psionPro ? tr("Bootloader image (v1.09)")
@@ -304,9 +305,11 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         norLabel->setToolTip(zaurus ? tr("A dump of the boot PROM on chip select 0 (CS0).")
                              : mde ? tr("The Device Emulator image: the OS, edition and screen it was built for.")
                              : treo || psionPro || clieSplit || palmUpdater || int(selected) == deviceTypePalmCentro || x51v || frondFirmware::isRx5915(selected) || selected == Device::automatic ? QString()
+                             : int(selected) == deviceTypeCasioBe300 ? tr("The 16 KiB boot ROM.")
                              : bootNand ? tr("The NAND flash image the device boots from.")
                              : tr("The device's NOR flash: the ROM it boots from."));
         nandLabel->setToolTip(int(selected) == deviceTypePalmCentro ? QString() : zaurus ? tr("A backup of the NAND flash with its spare bytes.")
+                              : int(selected) == deviceTypeCasioBe300 ? tr("The Windows CE 3.0 NAND image.")
                               : tr("The NAND flash: the device's storage. Some devices keep part of the OS here."));
         if (threeLinkRom) {
             form->setRowVisible(threeLinkRomLabel, sibo::supportsThreeLinkRom(int(selected)));

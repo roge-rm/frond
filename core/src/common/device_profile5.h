@@ -1682,7 +1682,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
     {deviceTypeCasioBe300, "casio-be300", "Casio Cassiopeia BE-300", DeviceGroup5::casio, 200109,
      DeviceCohort5::be300Nand, DeviceSupport5::staged, DeviceDetect5::be300Nand, 0, 0,
      DeviceBoard5::vr4131Be300, DeviceArt::casioBe300, {}, 16384, 528 * 32768,
-     16u << 20, 16u << 20, DisplayMode::mode_240x320, 1u << 4, false, DeviceNorLayout5::any,
+     16u << 20, 16u << 20, DisplayMode::mode_240x320, 1u << 4, true, DeviceNorLayout5::any,
      0, 0, false, 0, 0, {.available = false, .width = 240, .height = 320}, 0, 0, 165888000},
     jornada720Profile5(deviceTypeHpJornada720, "hp-jornada-720", "HP Jornada 720", 200000, 32u << 20),
     jornada720Profile5(deviceTypeHpJornada728, "hp-jornada-728", "HP Jornada 728", 200200, 64u << 20),

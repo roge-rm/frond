@@ -20,6 +20,7 @@
 #include "clie_hhe_import.h"
 #include "device_profile5.h"
 #include "Firmware.h"
+#include "be300_image.h"
 #include "a300_firmware.h"
 #include "ZipfileWalker.h"
 #include "h4350_firmware.h"
@@ -822,6 +823,8 @@ inline bool a300Stock(QFile& nor) {
 }
 
 inline Device detectDevice(const QString& norPath) {
+    if (QFileInfo(norPath).size() == 16384 && be300Image::acceptsFiles(norPath.toStdString()))
+        return Device(deviceTypeCasioBe300);
     if (auto model = treoArchive(norPath); model != Device::automatic) return model;
     QFile nor(norPath);
     if (!QFileInfo(norPath).isFile() || !nor.open(QIODevice::ReadOnly)) return Device::automatic;
@@ -918,6 +921,13 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
                  : isRx5915(chosen) ? QStringLiteral("Choose the DSK1 dump of the HP iPAQ rx5915.")
                  : isPalmUpdater(chosen) ? palmUpdaterChoose(chosen)
                                       : QStringLiteral("Choose a readable firmware file.");
+    if (int(chosen) == deviceTypeCasioBe300 ||
+        (chosen == Device::automatic && nor.size() == 16384 && be300Image::acceptsFiles(norPath.toStdString()))) {
+        if (nandPath.isEmpty() || !be300Image::acceptsFiles(norPath.toStdString(), nandPath.toStdString()))
+            return QStringLiteral("Choose the BE-300 boot ROM and Windows CE 3.0 NAND image.");
+        if (resolved) *resolved = Device(deviceTypeCasioBe300);
+        return {};
+    }
     const auto model = treoArchive(norPath);
     if (model != Device::automatic || treoSdUpdater(chosen) || int(chosen) == deviceTypePalmCentro) {
         if (model == Device::automatic || (chosen != Device::automatic && chosen != model))

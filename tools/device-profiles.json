@@ -18587,7 +18587,7 @@
       "ram_max_bytes": 16777216,
       "default_display_mode": 4,
       "display_mode_mask": 16,
-      "explicit_raw_nand": false,
+      "explicit_raw_nand": true,
       "runner_eligible": false,
       "runs_68k": false,
       "hot_sync_button": false,
@@ -18612,7 +18612,9 @@
       "original_hz": 165888000,
       "sound": false,
       "storage_slot": "none",
-      "card_sockets": [],
+      "card_sockets": [
+        "compact-flash"
+      ],
       "storage_slots": [],
       "device_type": 187,
       "detect": 31,

@@ -24,6 +24,24 @@ class FirmwareStoreTest {
         }
     }
 
+    @Test fun be300Pair() {
+        val id = "casio-be300"
+        val device = (Device.entries + stagedFirmwareDevices).first { it.id == id }
+        assertTrue(device.nandRequired && FirmwareStore.required(id))
+        assertNotNull(Firmware.check(device, temp.newFile(), null))
+        val dir = System.getenv("BE300_DIR") ?: return
+        val boot = File(dir, "bootrom.bin")
+        val nand = File(dir, "All_nand_300.bin")
+        assertNull(Firmware.check(device, boot, nand))
+        assertNotNull(Firmware.check(device, boot, File(dir, "300.bin"), true))
+        assertNotNull(Firmware.check(device, boot, File(dir, "All_nand_Net.bin"), true))
+        val folder = temp.newFolder()
+        boot.copyTo(File(folder, "nor.bin.new"))
+        nand.copyTo(File(folder, "nand.bin.new"))
+        assertTrue(FirmwareStore.install(id, folder.path, false, true, false))
+        assertNull(Firmware.check(device, File(folder, "nor.bin"), File(folder, "nand.bin")))
+    }
+
     @Test fun pairedInstall() {
         val dir = temp.newFolder()
         val nor = File(dir, "nor.bin").apply { writeText("old") }

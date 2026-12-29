@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <fstream>
+#include <filesystem>
 
 namespace be300Image {
 namespace {
@@ -116,7 +118,7 @@ bool validRom(const Bytes& rom) {
         "dcef0dc4b672596a4021a4e005d149835761a5906634028e7f5a4f008f31c9f3";
 }
 
-Image import(const Bytes& rom, const Bytes& nand, Bytes& raw) {
+static Image inspect(const Bytes& rom, const Bytes& nand, Bytes* raw) {
     using frondSync::Sha256Hex;
     if (!validRom(rom)) return Image::invalid;
     if (nand.size() == 16777216 && Sha256Hex(nand.data(),nand.size()) ==
@@ -150,7 +152,8 @@ Image import(const Bytes& rom, const Bytes& nand, Bytes& raw) {
         Sha256Hex(data.data(),0x39c000) == "4cff8fd342a35de20d372a1f8abd5c07e03cd120b81fbb42a18b7b164deff326")
         kind = Image::net;
     else return Image::invalid;
-    if (spare) raw = nand;
+    if (!raw) return kind;
+    if (spare) *raw = nand;
     else {
         Bytes built(pageSize * pages,0xff);
         for (unsigned i = 0; i < pages; ++i) {
@@ -163,8 +166,28 @@ Image import(const Bytes& rom, const Bytes& nand, Bytes& raw) {
             for (int j = 0; j < 4; ++j) p[516+j] = (i/32) >> (8*j);
             encode(p);
         }
-        raw.swap(built);
+        raw->swap(built);
     }
     return kind;
+}
+
+Image import(const Bytes& rom, const Bytes& nand, Bytes& raw) {
+    return inspect(rom, nand, &raw);
+}
+
+bool acceptsFiles(const std::string& rom, const std::string& nand) {
+    auto read = [](const std::string& path, bool boot) {
+        std::error_code error;
+        if (!std::filesystem::is_regular_file(std::filesystem::u8path(path), error)) return Bytes{};
+        std::ifstream stream(std::filesystem::u8path(path), std::ios::binary | std::ios::ate);
+        auto size = stream.tellg();
+        if (boot ? size != 16384 : (size != logicalBlocks * 16384 && size != pages * pageSize))
+            return Bytes{};
+        Bytes bytes(static_cast<size_t>(size));
+        if (!stream.seekg(0).read(reinterpret_cast<char*>(bytes.data()), size)) return Bytes{};
+        return bytes;
+    };
+    const auto boot = read(rom, true);
+    return nand.empty() ? validRom(boot) : inspect(boot, read(nand, false), nullptr) == Image::ce3;
 }
 }

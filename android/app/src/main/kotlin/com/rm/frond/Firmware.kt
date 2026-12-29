@@ -493,6 +493,7 @@ object Firmware {
     private fun treoArchive(file: File) = treoArchives.firstOrNull { matches(file, it.second) }?.first
 
     fun detect(nor: File): Device? {
+        if (nor.length() == 16384L && FirmwareStore.be300(nor.path, "")) return Device.byId("casio-be300")
         treoArchive(nor)?.let { return Device.byId(it) }
         PalmUpdater.inspect(nor)?.let { return Device.byId(it.id) }
         if (collieImage(nor)) return Device.byId(Device.COLLIE_ID)
@@ -1143,6 +1144,11 @@ object Firmware {
     // Returns a message to show, or null when the files are fine. nand is null when none was chosen.
     fun check(device: Device, nor: File, nand: File?, anyFirmware: Boolean = false,
               unsupported: Unsupported? = null, stored: Boolean = false): String? {
+        if (device.id == "casio-be300") {
+            if (nand == null || !FirmwareStore.be300(nor.path, nand.path))
+                return "Choose the BE-300 boot ROM and Windows CE 3.0 NAND image."
+            return null
+        }
         if (device.centro || device.treoSdUpdater) return when {
             treoArchive(nor) != device.id -> "Choose the ${device.firmwareLabel} for ${device.label}."
             device.centro && nand?.let { treoArchive(it) } != "palm-treo680" -> "Choose the Treo 680 SD updater ZIP for the Centro loaders."
