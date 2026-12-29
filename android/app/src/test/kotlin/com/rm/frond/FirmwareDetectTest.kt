@@ -17,6 +17,7 @@ class FirmwareDetectTest {
     @Test fun collieTakesOneCompleteNorImage() {
         val device = checkNotNull(Device.byId(Device.COLLIE_ID)
             ?: stagedFirmwareDevices.firstOrNull { it.collie })
+        assertTrue(device.sdSlot && device.sdWriteProtection)
         val available = Device.byId(Device.COLLIE_ID) != null
         val image = tmp.newFile("OSPACK")
         RandomAccessFile(image, "rw").use { flash ->
