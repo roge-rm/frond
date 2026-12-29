@@ -560,9 +560,10 @@ open class FrondActivity : SDLActivity() {
         if (messagingCapable) machineId?.let {
             arguments += listOf("--messaging-folder", MessagingCentre.root(this).path, "--messaging-machine", it)
         }
-        MachineControl.request(device, MachineControl.Action.BatteryLaunch, value = battery.launchSpec())?.let {
-            arguments += listOf(it.name, it.argument)
-        }
+        val spec = battery.launchSpec()
+        val power = MachineControl.request(device, MachineControl.Action.BatteryLaunch, value = spec)
+        if (power != null) arguments += listOf(power.name, power.argument)
+        else if (spec.isNotEmpty()) Log.w(TAG, "Skipping invalid battery launch setting")
         arguments += machineSettings.psionModelArguments(launchDevice())
         if (device.geofox && machineSettings.geofoxKeyboard.isNotEmpty())
             arguments += listOf("--geofox-keyboard", machineSettings.geofoxKeyboard)

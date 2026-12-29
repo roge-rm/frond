@@ -5811,6 +5811,7 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     if (const auto power = frondControl::MachineControl(int(runningDevice)).request(
             frondControl::Action::BatteryLaunch, false, batterySent.toStdString()))
         arguments << power.command << QString::fromStdString(power.argument);
+    else if (!batterySent.isEmpty()) qWarning("Skipping invalid battery launch setting");
     if (runningPreferences.headphonesIn && frondFirmware::headphonesSupported(runningDevice))
         arguments << "--headphones-in";
     powerSupported = frondAudio::powerButtonSupported(startDevice, sourceSession, frondFirmware::storedPrimaryFirmware(firmwareRoot(), startDevice));
