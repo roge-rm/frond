@@ -1,11 +1,12 @@
 #pragma once
 
 #include <QElapsedTimer>
+#include <QDateTime>
 #include <QHostAddress>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTcpSocket>
-#include <cmath>
+#include "Location.h"
 
 class GpsdPosition : public QObject {
 public:
@@ -55,7 +56,11 @@ public:
     bool connected() const { return protocolSupported; }
 
     QString fix() const {
-        return lastFix.isValid() && lastFix.elapsed() < 10000 ? position : QString();
+        return lastFix.isValid() && lastFix.elapsed() < validForMs ? position : QString();
+    }
+
+    QString argument() const {
+        return QString::fromStdString(frondLocation::argument(frondLocation::Source::Host, fix().toStdString()));
     }
 
 private:
@@ -67,12 +72,20 @@ private:
         const auto lat = report.value("lat"), lon = report.value("lon");
         // Some receivers report a TPV in several parts.
         if (!lat.isDouble() || !lon.isDouble()) return;
-        if (!std::isfinite(lat.toDouble()) || !std::isfinite(lon.toDouble()) ||
-            std::abs(lat.toDouble()) > 90 || std::abs(lon.toDouble()) > 180) return;
+        // A TPV can arrive from the daemon's cache. Age it once against UTC, then use monotonic time.
+        const auto stamp = QDateTime::fromString(report.value("time").toString(), Qt::ISODateWithMs);
+        const auto age = stamp.isValid() ? stamp.msecsTo(QDateTime::currentDateTimeUtc()) : report.contains("time") ? lifetimeMs : 0;
+        validForMs = frondLocation::remaining(lat.toDouble(), lon.toDouble(), 0, age, lifetimeMs);
+        if (!validForMs) {
+            position.clear();
+            return;
+        }
         position = QString::number(lat.toDouble(), 'f', 7) + "," + QString::number(lon.toDouble(), 'f', 7);
         lastFix.start();
     }
 
+    static constexpr int64_t lifetimeMs = 10000;
+    int64_t validForMs = 0;
     QTcpSocket socket;
     QElapsedTimer retry, lastFix;
     QString position;

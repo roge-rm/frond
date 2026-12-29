@@ -600,7 +600,11 @@ class RunningModel(
 
     internal val springboardGps = if ((device.springboard || device.id == "nokia-n810" || device.rx5915) && link != null)
         SpringboardLocation(activity.applicationContext, activity.lifecycleScope, link,
-            if (device.rx5915) "gps-location" else if (device.id == "nokia-n810") "maemo-location" else "springboard-location") else null
+            when {
+                device.rx5915 -> LocationSource.Receiver.BuiltIn
+                device.id == "nokia-n810" -> LocationSource.Receiver.Serial
+                else -> LocationSource.Receiver.Springboard
+            }) else null
 
     private var maemoSwitches by mutableStateOf<Map<String, Boolean>>(emptyMap())
     fun maemoSwitch(command: String): Boolean? = maemoSwitches[command]
