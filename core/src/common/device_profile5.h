@@ -1390,7 +1390,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      8u << 20, 0, 4096u << 10, 4096u << 10, DisplayMode::mode_320x480, 1u << 6, false,
      DeviceNorLayout5::any, 0, 0, false, 512, UINT64_MAX, {.available = true, .width = 320, .height = 480, .sideTabWidth = 40},
      0, 0, 162000000},
-    {deviceTypeA300, "sharp-zaurus-sl-a300", "Sharp Zaurus SL-A300", DeviceGroup5::sharp, 0,
+    {deviceTypeA300, "sharp-zaurus-sl-a300", "Sharp Zaurus SL-A300", DeviceGroup5::sharp, 200207,
      DeviceCohort5::a300Nor, DeviceSupport5::experimentalDesktop, DeviceDetect5::none, 0, 0,
      DeviceBoard5::pxa210A300, DeviceArt::a300, {.usb = true, .infrared = true, .sound = true, .microphone = true},
      16u << 20, 0, 64u << 20, 64u << 20, DisplayMode::mode_240x320, 1u << 4, false,

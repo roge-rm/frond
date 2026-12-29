@@ -39,7 +39,7 @@ class RunningMenuTest {
         )
         for (device in Device.entries) {
             assertEquals(device.id, fixed, ids(device).filter { it in fixed })
-            assertEquals(device.id, device.zaurus, RunningMenu.Id.PC_LINK in ids(device))
+            assertEquals(device.id, device.group == "Sharp", RunningMenu.Id.PC_LINK in ids(device))
         }
     }
 
@@ -49,7 +49,7 @@ class RunningMenuTest {
             fun row(s: RunningMenu.State) = rows(d, s).first { it.id == RunningMenu.Id.UPDATE_MODE }
             assertFalse(d.id, row(RunningMenu.State()).enabled)
             assertFalse(d.id, row(RunningMenu.State(zaurusUpdateMode = false)).enabled)
-            assertTrue(d.id, row(RunningMenu.State(zaurusUpdateMode = true)).enabled)
+            assertEquals(d.id, !d.zaurusPoodle, row(RunningMenu.State(zaurusUpdateMode = true)).enabled)
             assertFalse(d.id, row(RunningMenu.State(zaurusUpdateMode = true, busy = true)).enabled)
         }
     }
@@ -209,11 +209,14 @@ class RunningMenuTest {
 
     @Test fun zaurusHasNoInfraredKeyboardOrNetworkRow() {
         val zaurus = Device.entries.filter { it.zaurus && !it.zaurusTosa }
-        assertEquals(4, zaurus.size)
+        assertEquals(9, zaurus.size)
         for (device in zaurus) {
             val ids = rows(device, RunningMenu.State()).map { it.id }
             assertFalse(device.id, RunningMenu.Id.KEYBOARD in ids || RunningMenu.Id.NETWORK in ids)
-            assertTrue(device.id, device.serialAbsent && device.usb && device.network && !device.has(Device.NETWORK))
+            assertTrue(device.id, device.usb && !device.has(Device.NETWORK))
+            val spitz = !device.zaurusCorgi && !device.zaurusPoodle
+            assertEquals(device.id, spitz, device.serialAbsent)
+            assertEquals(device.id, spitz, device.network)
         }
     }
 
