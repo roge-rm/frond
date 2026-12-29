@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -75,6 +76,12 @@ struct AirSyncReview {
     };
     std::map<std::string, Waiting> waiting;  // the changes last answered with defer, by id
     std::set<std::pair<PimKind, int64_t>> unfit;  // records the device can't hold
+    // What a plan's decisions were made on. One about something that has changed since isn't used.
+    struct Seen {
+        std::set<std::string> changes;
+        std::map<std::string, std::string> batches;
+    };
+    std::optional<Seen> seen;
     struct Question {
         std::string key;
         SyncChange change;
@@ -97,6 +104,7 @@ struct AirSyncReview {
     void AskOpen();
 
    private:
+    void DecideBatch(const Batch& batch);
     bool Later() const { return !judge->planOnly && (judge->decide || judge->decideRemovals); }
     SyncDecision AskNow(SyncChange change, SyncDecision usual, const std::string& key);
 };
@@ -111,8 +119,9 @@ class AirSyncServer {
     // the profile's actions apply. Its questions come on the thread of the request, one at a time.
     void SetJudge(SyncJudge& judge);
     // What would go to the device and what waits from before, into a judge that only plans. The device's own new
-    // changes aren't known until it sends them. The profile stays as it is.
-    void Plan(SyncJudge& plan);
+    // changes aren't known until it sends them. The profile stays as it is. Returns a token that stands for all it goes
+    // by on this side, and from then on the judge's decisions only count for what this plan showed.
+    std::string Plan(SyncJudge& plan);
     // Fills in the judge's receipts. Call once after the guest finished or went away.
     void FinishReceipts();
 

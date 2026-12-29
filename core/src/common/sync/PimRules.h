@@ -54,6 +54,8 @@ struct SyncChange {
 };
 const char* SyncWhyName(SyncChange::Why why);
 
+std::string SyncRemovalsId(PimKind kind, SyncSide from);
+
 // The deletions one side would make in a kind, asked about together before any of them.
 struct SyncRemovals {
     std::string id{};

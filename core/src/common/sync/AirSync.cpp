@@ -1639,6 +1639,8 @@ void Must(bool ok, const std::string& error) {
 //   partnership after a reset.
 // - "<scope>/owed": records with an edit from an uploaded copy the device was told to drop. The
 //   item it keeps is older until it has been sent that edit.
+// - "<scope>/over": links from before the profile's edits that were sent in this sync. The device
+//   sends its own changes after it has fetched those, and one to the same item is a conflict.
 // - airsync-held: the last key an estimate request showed the device has.
 // - pim_held has the device's changes that wait for a decision. The answer said they were taken, so the device
 //   doesn't send them again, and each keeps its ServerId. An add's is the id of a deleted record made for it.
@@ -1683,6 +1685,7 @@ class CollectionSync {
             for (const auto& link : added) links.emplace(link.recordId, link);
             ClearLost();
             ClearLinks("/owed", owed);
+            ClearLinks("/over", over);
             // An item not found yet keeps the link from the first start: the device has that version.
             for (const auto& [id, link] : links) {
                 if (!former.count(id) || found.count(id)) {
@@ -1778,7 +1781,10 @@ class CollectionSync {
         if (commands && (!former.empty() || !away.empty())) CountNames(*commands);
         AskRemovals(commands, uploaded);
         if (commands)
-            for (const auto& command : commands->children) Client(command, replies);
+            for (const auto& command : commands->children) {
+                Client(command, replies);
+                said.insert(RecordIdOf(folder, command.Text(pageAirSync, as::ServerId)));
+            }
         if (uploaded) CheckMarks();
         ReviewHeld(uploaded);
         if (uploaded) ClearMarks();
@@ -1810,6 +1816,7 @@ class CollectionSync {
     const AirSyncCounts& Sent() const { return sent; }
     // For the receipts, once the request is committed: what was done to the profile, and what's in this answer.
     const SyncReceipt& Done() const { return done; }
+    const std::set<int64_t>& Crossed() const { return crossed; }
     const std::vector<SyncReceipt::Touched>& Given() const { return given; }
 
     // What would go to the device and what's held, for a plan. The transaction isn't kept.
@@ -1953,6 +1960,7 @@ class CollectionSync {
         lost = ReadLinks("/lost");
         former = ReadLinks("/former");
         owed = ReadLinks("/owed");
+        over = ReadLinks("/over");
         std::string failed;
         for (auto& row : profile.HeldChanges(scope, failed)) held.emplace(row.guestId, std::move(row));
         for (const auto id : ParseIds(profile.DeviceValue(scope, "airsync-held-away")))
@@ -2069,6 +2077,7 @@ class CollectionSync {
 
     void SetLink(const PimLink& link) {
         Keep(link.recordId);
+        ForgetOver(link.recordId);
         SaveLink("", link);
         links[link.recordId] = link;
         resend.erase(link.recordId);
@@ -2127,8 +2136,13 @@ class CollectionSync {
         SetLink(LinkTo(record));
     }
 
+    void ForgetOver(int64_t id) {
+        std::string error;
+        if (over.erase(id)) Must(profile.RemovePimLink(scope + "/over", uint32_t(id), error), error);
+    }
     void Forget(int64_t recordId, std::string& error) {
         Keep(recordId);
+        ForgetOver(recordId);
         Must(profile.RemovePimLink(scope, uint32_t(recordId), error), error);
         links.erase(recordId);
         resend.erase(recordId);
@@ -2231,7 +2245,9 @@ class CollectionSync {
     // for the record was another item there.
     PimLink Base(int64_t id) const {
         const auto again = lost.find(id);
-        return again != lost.end() && again->second.revision >= 0 && !lostClients.count(id) ? again->second : links.at(id);
+        if (again != lost.end() && again->second.revision >= 0 && !lostClients.count(id)) return again->second;
+        const auto was = over.find(id);
+        return was != over.end() ? was->second : links.at(id);
     }
 
     PimLink LinkTo(const PimRecord& record) const {
@@ -2609,6 +2625,7 @@ class CollectionSync {
                 const auto answer = action == PimAction::desktopOverwrites ? AskOverwrite(row, &*local, nullptr) : AskIn(row, &*local, nullptr);
                 if (answer == SyncDecision::defer) {
                     if (again != lost.end() && !lostClients.count(id)) SetLink(PimLink(again->second));
+                    else if (over.count(id)) SetLink(Base(id));
                     return Hold(row);
                 }
                 if (action != PimAction::desktopOverwrites && answer != SyncDecision::computer) RemoveHere(*local);
@@ -2660,7 +2677,7 @@ class CollectionSync {
         auto row = Row(PimHeld::Op::edit, id, base.revision, data);
         switch (AskIn(row, &*local, &applied)) {
             case SyncDecision::defer:
-                if (lost.count(id) && !lostClients.count(id)) SetLink(base);
+                if ((lost.count(id) && !lostClients.count(id)) || over.count(id)) SetLink(base);
                 return Hold(row);
             case SyncDecision::both: {
                 // Keep the device's version as a new record and send the profile's version back to
@@ -2780,7 +2797,9 @@ class CollectionSync {
         const bool all = action == PimAction::handheldOverwrites;
         // What Frondly put off isn't settled without anyone looking.
         if (marks.count(row.guestId) && !review.judge->decide && !review.judge->decisions.count(NameOf(row))) sure = false, clash = true;
-        if (clash.value_or(!all && (changed || dead)))
+        const bool conflict = clash.value_or(!all && (changed || dead));
+        if (conflict && over.count(row.guestId)) crossed.insert(row.guestId);
+        if (conflict)
             return Ask(What::conflict, SyncSide::computer, row, local, item, false,
                        !sure ? SyncDecision::defer : remove ? SyncDecision::computer : dead ? SyncDecision::handheld : SyncDecision::both);
         auto what = add ? What::add : remove ? What::remove : What::edit;
@@ -3295,7 +3314,9 @@ class CollectionSync {
             } else {
                 if (recovered) Must(profile.SavePimRecord(record, error), error);
                 Gave(record);
+                const PimLink was = Base(record.id);
                 Remember(record);
+                if (!said.count(record.id)) SaveLink("/over", over[record.id] = was);
                 ++sent.toDevice;
             }
         }
@@ -3314,14 +3335,15 @@ class CollectionSync {
     const SyncRule* const rule;
     const bool ruled;                 // the caller wants to hear of each change
     std::map<int64_t, PimHeld> held;  // by the number in their ServerIds
-    std::set<int64_t> away, marks;
+    std::set<int64_t> away, marks, crossed;
+    std::set<int64_t> said;           // items the device sent a change for in this request
     std::set<int64_t> fresh;          // held items the device sent as Adds in this request
     bool clashed{false};              // the item in hand was asked about as a conflict, and becomes a record too
     std::string requestKey, codec;
     SyncReceipt done;
     std::vector<SyncReceipt::Touched> given;
     SupportedFields supported;
-    std::map<int64_t, PimLink> links, before, lost, former, owed;  // by record
+    std::map<int64_t, PimLink> links, before, lost, former, owed, over;  // by record
     std::set<int64_t> resend, unconfirmed, beforeResend, beforeUnconfirmed, found, beforeFound;
     std::map<int64_t, std::string> commandedClients, lostClients;  // ClientIds of the device's Adds
     std::set<std::string> clientIds;                               // in this request
@@ -3438,6 +3460,7 @@ bool AirSyncUnbase64(const std::string& text, Bytes& out) { return Unbase64(text
 SyncDecision AirSyncReview::AskNow(SyncChange change, SyncDecision usual, const std::string& key) {
     const auto id = change.id;
     const auto kind = change.kind;
+    if (seen && !seen->changes.count(key)) judge->decisions.erase(id);
     const auto answer = judge->Ask(std::move(change), usual);
     if (answer == SyncDecision::defer) {
         const auto& asked = judge->changes.back();
@@ -3458,9 +3481,17 @@ SyncDecision AirSyncReview::Ask(SyncChange change, SyncDecision usual, const std
 void AirSyncReview::Removals(PimKind kind, SyncSide from, unsigned count, unsigned linked, bool complete, const std::string& ids) {
     const auto name = std::string(PimKindName(kind)) + (from == SyncSide::device ? ":device" : ":computer");
     if (!count || batches[name] == ids) return;
-    if (Later()) return removals.push_back({name, ids, kind, from, count, linked, complete});
-    judge->Removals(kind, from, count, linked, complete);
-    batches[name] = ids;
+    const Batch batch{name, ids, kind, from, count, linked, complete};
+    if (Later()) removals.push_back(batch);
+    else DecideBatch(batch);
+}
+
+void AirSyncReview::DecideBatch(const Batch& b) {
+    if (seen)
+        if (const auto same = seen->batches.find(b.name); same == seen->batches.end() || same->second != b.ids)
+            judge->decisions.erase(SyncRemovalsId(b.kind, b.from));
+    judge->Removals(b.kind, b.from, b.count, b.linked, b.complete);
+    batches[b.name] = b.ids;
 }
 
 void AirSyncReview::AskOpen() {
@@ -3468,10 +3499,7 @@ void AirSyncReview::AskOpen() {
     const auto now = std::move(questions);
     removals.clear();
     questions.clear();
-    for (const auto& b : batchesNow) {
-        judge->Removals(b.kind, b.from, b.count, b.linked, b.complete);
-        batches[b.name] = b.ids;
-    }
+    for (const auto& b : batchesNow) DecideBatch(b);
     for (const auto& q : now)
         if (!answers.count(q.key)) AskNow(q.change, q.usual, q.key);
 }
@@ -3497,21 +3525,36 @@ void AirSyncServer::SetJudge(SyncJudge& judge) {
                 kinds.end());
 }
 
-void AirSyncServer::Plan(SyncJudge& plan) {
+std::string AirSyncServer::Plan(SyncJudge& plan) {
     std::lock_guard one(handling);
     std::lock_guard lock(mutex);
     plan.planOnly = true;
     AirSyncReview planned;
     planned.judge = &plan;
     Change change(profile);  // never committed
+    std::string all = deviceKey + "\n" + plan.Text(), error;
     for (const auto& folder : folderInfo) {
         const auto action = plan.Action(folder.kind, profile.GetPimAction(deviceKey, folder.kind));
+        const auto scope = "airsync:" + deviceKey + "/" + folder.className;
+        all += "\n" + std::to_string(int(action)) + ":" + profile.DeviceValue(scope, "airsync-synckey");
+        for (const auto& r : profile.PimRecords(folder.kind, true))
+            all += ";" + std::to_string(r.id) + "." + std::to_string(r.revision) + (r.deleted ? "d" : "");
+        for (const auto& l : profile.PimLinks(scope, error))
+            all += ";l" + std::to_string(l.recordId) + "." + std::to_string(l.revision) + "." + l.guestHash;
+        for (const auto& h : profile.HeldChanges(scope, error))
+            all += ";h" + std::to_string(h.guestId) + "." + std::to_string(int(h.op)) + "." + std::to_string(h.baseRevision) + "." + h.hash;
+        for (const auto& mark : profile.DeviceValueNames(scope, "frondly-held-", error)) all += ";" + mark;
+        Must(error.empty(), error);
         if (std::find(kinds.begin(), kinds.end(), folder.kind) == kinds.end() || action == PimAction::skip) continue;
         AirSyncCounts none;
         auto zone = timeZone;
         bool queued = false;
         CollectionSync(profile, deviceKey, folder, none, zone, action, queued, planned).Plan();
     }
+    review.seen.emplace();
+    for (const auto& [key, unused] : planned.answers) review.seen->changes.insert(key);
+    review.seen->batches = planned.batches;
+    return Sha256Hex(reinterpret_cast<const uint8_t*>(all.data()), all.size());
 }
 
 // The last answer of a folder got there.
@@ -3562,6 +3605,14 @@ PimAction AirSyncServer::Action(PimKind kind) {
 
 bool AirSyncServer::FinishActions(std::string& error) {
     std::lock_guard lock(mutex);
+    for (const auto& folder : folderInfo) {
+        const auto done = settled.find(folder.kind);
+        if (done == settled.end() || !done->second) continue;
+        const auto scope = "airsync:" + deviceKey + "/" + folder.className + "/over";
+        for (const auto& link : profile.PimLinks(scope, error))
+            if (!profile.RemovePimLink(scope, link.guestId, error)) return false;
+        if (!error.empty()) return false;
+    }
     for (const auto& [kind, action] : actions) {
         if (review.judge->Rule(kind)) continue;
         auto done = settled.find(kind);
@@ -3727,6 +3778,7 @@ Bytes AirSyncServer::Sync(const AirSyncRequest& frame, int& status) {
     const auto reviewed = review;
     std::map<PimKind, SyncReceipt> done;
     std::vector<PimKind> confirmed;
+    std::map<PimKind, std::set<int64_t>> crossed;
     std::map<PimKind, std::pair<AirSyncCounts, std::vector<SyncReceipt::Touched>>> latest;
     Bytes response;
     std::set<PimKind> asked;
@@ -3787,6 +3839,7 @@ Bytes AirSyncServer::Sync(const AirSyncRequest& frame, int& status) {
                 if (sync.Before() == CollectionSync::Outcome::stale) stale.insert(folder->kind);
                 else stale.erase(folder->kind);
                 done[folder->kind] = sync.Done();
+                crossed[folder->kind] = sync.Crossed();
                 latest[folder->kind] = {sync.Sent(), sync.Given()};
                 taken.erase(folder->kind);
                 if (result.Text(pageAirSync, as::Status) != "1") continue;
@@ -3817,6 +3870,14 @@ Bytes AirSyncServer::Sync(const AirSyncRequest& frame, int& status) {
         throw;
     }
     for (const auto kind : confirmed) Give(kind);
+    // The device kept its own version of these over the edit it was sent.
+    for (const auto& [kind, ids] : crossed) {
+        auto& receipt = review.judge->Receipt(kind);
+        auto& all = receipt.touched;
+        const auto from = std::remove_if(all.begin(), all.end(), [&](const auto& t) { return t.to == SyncSide::device && ids.count(t.record); });
+        receipt.toDevice -= std::min(receipt.toDevice, unsigned(all.end() - from));
+        all.erase(from, all.end());
+    }
     for (auto& [kind, answer] : latest) {
         sent[kind] = answer.first;
         given[kind] = std::move(answer.second);

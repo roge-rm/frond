@@ -11,10 +11,6 @@ using Why = SyncChange::Why;
 
 bool There(const std::optional<PimRecord>& r) { return r && !r->deleted && !r->archived; }
 
-std::string RemovalsId(PimKind kind, SyncSide from) {
-    return std::string(PimKindName(kind)) + (from == SyncSide::device ? ":remove-device" : ":remove-computer");
-}
-
 // Its id and flags without anything it says.
 void Blank(std::optional<PimRecord>& r) {
     if (!r) return;
@@ -28,6 +24,10 @@ void Blank(std::optional<PimRecord>& r) {
     r = left;
 }
 }  // namespace
+
+std::string SyncRemovalsId(PimKind kind, SyncSide from) {
+    return std::string(PimKindName(kind)) + (from == SyncSide::device ? ":remove-device" : ":remove-computer");
+}
 
 const char* SyncWhyName(Why why) {
     switch (why) {
@@ -127,7 +127,7 @@ Answer SyncJudge::Await(const std::function<std::optional<Answer>(const Question
 void SyncJudge::Removals(PimKind kind, SyncSide from, unsigned count, unsigned linked, bool complete) {
     const SyncRule* rule = Rule(kind);
     if (!count || again || (rule && (!rule->deletes || !rule->To(from)))) return;
-    SyncRemovals r{RemovalsId(kind, from), kind, from, count, linked, complete};
+    SyncRemovals r{SyncRemovalsId(kind, from), kind, from, count, linked, complete};
     batches.erase(r.id);
     if (!r.Large() && !askAllRemovals) return;
     removals.push_back(r);
@@ -149,7 +149,7 @@ SyncDecision SyncJudge::Choose(const SyncChange& c, SyncDecision usual) {
     if (planOnly) return usual;
     bool agreed = false;
     if (c.what == What::remove) {
-        const auto batch = batches.find(RemovalsId(c.kind, c.to));
+        const auto batch = batches.find(SyncRemovalsId(c.kind, c.to));
         if (batch != batches.end() && !batch->second) return SyncDecision::defer;
         agreed = batch != batches.end();
         if (!agreed && askAllRemovals) return SyncDecision::defer;  // it wasn't counted
