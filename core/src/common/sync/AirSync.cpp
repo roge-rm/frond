@@ -2653,6 +2653,7 @@ class CollectionSync {
         const bool live = !local->deleted && !local->archived;
         const auto mine = ItemHash(*local, zone);
         if (action == PimAction::synchronize && live && (localChanged || ruled) && mine && ItemHash(applied, zone) == mine) {
+            if (review.judge->Protects(*local)) return;
             Remember(*local);
             return Commanded(id);
         }
@@ -3041,7 +3042,7 @@ class CollectionSync {
         if (const auto link = links.find(id); link != links.end()) RecoverPhones(base, link->second);
         const auto applied = ItemOf(row, &base);
         if (!applied) return;
-        if (!Dead(local) && ItemHash(*applied, zone) == ItemHash(local, zone)) {
+        if (!Dead(local) && !review.judge->Protects(local) && ItemHash(*applied, zone) == ItemHash(local, zone)) {
             // Both sides say the same by now.
             if (!lacks) Link(row, LinkTo(local));
             return DropHeld(id);
@@ -3084,7 +3085,7 @@ class CollectionSync {
         unsigned here = 0, there = 0;
         std::string hereIds, thereIds;
         bool sentNow = false;
-        const auto shown = [&](const PimRecord& r) { return !rule || rule->privates || !r.secret; };
+        const auto shown = [&](const PimRecord& r) { return !review.judge->Protects(r); };
         const auto count = [&](int64_t id, int64_t base) {
             const auto local = profile.FindPimRecord(id);
             if (!local || Dead(*local) || !shown(*local) || (action != PimAction::handheldOverwrites && local->revision != base)) return false;
@@ -3109,6 +3110,9 @@ class CollectionSync {
             for (const auto& command : commands->children)
                 if (command.tag == as::Add) ++there, thereIds += "+" + command.Text(pageAirSync, as::ClientId);
         }
+        if (action == PimAction::desktopOverwrites)
+            for (const auto& [id, row] : held)
+                if (row.op == PimHeld::Op::add && (uploaded || !away.count(id))) ++there, thereIds += "," + std::to_string(id);
         for (const auto& record : profile.PimRecords(folder.kind, true)) {
             const auto link = links.find(record.id);
             if (held.count(record.id) || !shown(record)) continue;
@@ -3187,7 +3191,7 @@ class CollectionSync {
     // Whether a record can't go to the device now, by its rule or what was answered in this connection.
     bool KeptBack(const PimRecord& record, bool gone, int64_t linked) const {
         if (!marks.empty()) return true;
-        if (rule && (!rule->To(SyncSide::device) || (record.secret && !rule->privates) || (gone && !rule->deletes))) return true;
+        if (rule && (!rule->To(SyncSide::device) || review.judge->Protects(record) || (gone && !rule->deletes))) return true;
         const auto answer = review.answers.find(OutKey(record, linked));
         return answer != review.answers.end() && answer->second == SyncDecision::defer;
     }
