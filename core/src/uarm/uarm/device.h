@@ -121,6 +121,7 @@ void devicePcmPeriodic(struct Device *dev);
 // Codec periods until one can change something the guest or DMA sees, 1 when the codec doesn't say.
 uint32_t devicePcmQuietPeriods(struct Device *dev);
 void deviceTouch(struct Device *dev, int x, int y);
+struct WM9712L* deviceTosaCodec(struct Device* dev);
 
 bool deviceTaskRequired(struct Device *dev, uint32_t tier);
 
@@ -147,6 +148,7 @@ struct SpitzPowerState;
 bool deviceSetSpitzPower(Device*, const BatteryPower&, bool locked);
 bool deviceSetSpitzBatteryDoorLocked(Device*, bool locked);
 bool deviceGetSpitzPower(const Device*, SpitzPowerState&);
+void deviceSetCorgiHeadphones(Device*, bool in);
 void deviceSetCodecHeadphones(Device*, bool in);
 void deviceSetNxHeadphones(Device*, bool in);
 // The Tungsten C and T3 cradle: GPIO4 low and the USB ID on the codec's ADC.

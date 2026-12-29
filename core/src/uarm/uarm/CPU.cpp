@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "CPU_internal.h"
+#include "sa1110_fast.h"
 #include "spin_skip.h"
 #include "blit_hle.h"
 
@@ -1486,6 +1487,20 @@ void cpuArm920LeanReset(ArmCpu *cpu) {
 }
 
 void cpuArm920LeanFlush(ArmCpu *cpu) { hostTlbFlush(&cpu->mem->hostTlb); }
+
+#ifdef FROND_DYNARMIC
+void cpuArm920PhysicalStore(ArmCpu* cpu, uint32_t address, uint32_t size) {
+    if (!cpu->jitCode) return;
+    while (size) {
+        const uint32_t count = std::min(size, 4096u - (address & 4095u));
+        cpuPrvArm920Stored(cpu, address, count);
+        address += count;
+        size -= count;
+    }
+}
+#else
+void cpuArm920PhysicalStore(ArmCpu*, uint32_t, uint32_t) {}
+#endif
 
 void cpuArm920SetLeanRead(ArmCpu *cpu, Arm920LeanRead read) { cpu->leanRead = read; }
 

@@ -242,6 +242,8 @@ class DesktopControl {
                 const auto& command = request.command;
                 const bool work = command.rfind("magiccap-", 0) == 0 || command == "guest-ready" || command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "db-list" || command == "reset" || command == "hard-reset" || command == "zaurus-update-mode" || command == "launch-app" || (command == "sync-start" && request.argument == "network") || command == "delete-db" || command == "input-replay" || command == "zaurus-install" || (command.rfind("psion-", 0) == 0 && command != "psion-keyboard-state") ||
                                   command.rfind("pc-files-", 0) == 0 ||
+                                  command == "tosa-jacket" ||
+                                  (command.rfind("jacket-cf-", 0) == 0 && command != "jacket-cf-state") ||
                                   (command.rfind("cf-", 0) == 0 && command != "cf-state" &&
                                    command != "cf-identity" && command != "cf-protection") || (command.rfind("sd-", 0) == 0 && command != "sd-state") || (command.rfind("sd2-", 0) == 0 && command != "sd2-state") || (command.rfind("ms-",0)==0&&command!="ms-state"&&command!="ms-type"&&command!="ms-protection");
                 // Installs sent one after another finish together once they stop coming; any other
@@ -261,7 +263,8 @@ class DesktopControl {
                 try {
                     if (command == "save")
                         deferred = startSave(ctx, request.argument, request.id, result);
-                    else if (command == "zaurus-pc-link-close" && deviceTypeIsZaurus5(ctx.soc->GetDeviceType())) {
+                    else if (command == "zaurus-pc-link-close" &&
+                             (deviceTypeIsZaurusNand5(ctx.soc->GetDeviceType()) || ctx.soc->GetDeviceType() == deviceTypeZaurusCollie || ctx.soc->GetDeviceType() == deviceTypeA300)) {
                         zaurusPcLink.BeginClose();
                         pcLinkCloseRequest = request.id;
                         deferred = true;
@@ -774,6 +777,58 @@ class DesktopControl {
         }
         return {false, "command", "Unknown second SD slot command."};
     }
+    Reply dispatchJacketCf(commands::Context& ctx, const std::string& command,
+                           const std::string& path, const std::string& job) {
+        auto* tosa = dynamic_cast<SocPXA*>(ctx.soc);
+        if (!tosa || tosa->GetDeviceType() != deviceTypeTosa)
+            return {false, "unsupported", "This command requires an SL-6000L."};
+        auto& store = sdCardStore(2);
+        auto& protect = frondNative::slotCards().jacketCfProtected;
+        const bool inserted = tosa->TosaJacketCfInserted();
+        if (command == "jacket-cf-insert" || command == "jacket-cf-export") {
+            if (!frondPosix::IsAbsolutePath(path))
+                return {false, "argument", "An absolute file path is required."};
+        } else if (command != "jacket-cf-protect" && !path.empty()) {
+            return {false, "argument", "This command takes no argument."};
+        }
+        if (command == "jacket-cf-state")
+            return {true, "card", !store.initialized() ? "none" : inserted ? "inserted" : "ejected"};
+        if (command == "jacket-cf-insert" || command == "jacket-cf-reinsert") {
+            if (!tosa->TosaJacketAttached()) return {false, "jacket", "Attach the jacket first."};
+            if (inserted) return {false, "busy", "Eject the current CF card first."};
+            if (command == "jacket-cf-insert") {
+                const auto result = frondNative::loadSdImage(ctx.sessionFolder, deviceTypeTosa, path,
+                                                             sdProgress(job), 2, true);
+                if (!result.ok) return {false, result.code, result.message};
+                protect = false;
+            }
+            if (!tosa->InsertTosaJacketCf(protect))
+                return {false, "card", "Could not insert the jacket CF card."};
+            return {true, "inserted", "Jacket CF card inserted."};
+        }
+        if (command == "jacket-cf-eject") {
+            if (!inserted) return {false, "empty", "No jacket CF card is inserted."};
+            tosa->EjectTosaJacketCf();
+            return {true, "ejected", "Jacket CF card ejected."};
+        }
+        if (command == "jacket-cf-export") {
+            if (inserted) return {false, "busy", "Eject the jacket CF card before exporting its image."};
+            const auto result = frondNative::exportSd(path, sdProgress(job), 2);
+            if (!result.ok) return {false, result.code, result.message};
+            return {true, "exported", "Jacket CF image exported."};
+        }
+        if (command == "jacket-cf-protect" || command == "jacket-cf-protection") {
+            if (!store.initialized()) return {false, "empty", "This session has no jacket CF card."};
+            if (command == "jacket-cf-protect") {
+                if (path != "on" && path != "off") return {false, "argument", "Use on or off."};
+                if (inserted) return {false, "busy", "Eject the jacket CF card before changing write protection."};
+                protect = path == "on";
+            }
+            return {true, "protection", protect ? "read-only" : "writable"};
+        }
+        return {false, "command", "Unknown jacket CF command."};
+    }
+
     Reply dispatchCompactFlash(commands::Context& ctx, SoC& soc, const std::string& command,
                                const std::string& path, const std::string& job) {
         auto& store = sdCardStore(1);
@@ -1402,19 +1457,35 @@ class DesktopControl {
         }
         if (command.rfind("sibo-", 0) == 0) return dispatchSibo(ctx, command, path);
         if (command.rfind("zaurus-pc-link-", 0) == 0) {
-            if (!deviceTypeIsZaurus5(ctx.soc->GetDeviceType()) || !ctx.usb)
-                return {false, "unsupported", "This command requires a Zaurus SL-C3000."};
-            auto result = zaurusPcLink.Command(*ctx.usb, static_cast<SocPXA&>(*ctx.soc), command, path);
+            const auto device = ctx.soc->GetDeviceType();
+            if ((!deviceTypeIsZaurusNand5(device) && device != deviceTypeZaurusCollie && device != deviceTypeA300) || !ctx.usb)
+                return {false, "unsupported", "PC Link is unavailable on this device."};
+            auto result = zaurusPcLink.Command(*ctx.usb, *ctx.soc, command, path);
             return {result.ok, std::move(result.code), std::move(result.message)};
         }
+        if (command == "tosa-jacket" || command == "tosa-jacket-state") {
+            if (ctx.soc->GetDeviceType() != deviceTypeTosa)
+                return {false, "unsupported", "This command requires an SL-6000L."};
+            auto& tosa = static_cast<SocPXA&>(*ctx.soc);
+            if (command == "tosa-jacket") {
+                if (path != "on" && path != "off")
+                    return {false, "argument", "Use on or off."};
+                tosa.SetTosaJacketAttached(path == "on");
+            } else if (!path.empty()) {
+                return {false, "argument", "This command takes no argument."};
+            }
+            return {true, "jacket", tosa.TosaJacketAttached() ? "on" : "off"};
+        }
+        if (command.rfind("jacket-cf-", 0) == 0)
+            return dispatchJacketCf(ctx, command, path, job);
         if (command.rfind("cf-", 0) == 0) {
             if (!ctx.soc->HasCompactFlashSlot())
                 return {false, "unsupported", "This device has no CompactFlash slot."};
             return dispatchCompactFlash(ctx, *ctx.soc, command, path, job);
         }
         if (command == "zaurus-install") {
-            if (!deviceTypeIsZaurus5(ctx.soc->GetDeviceType()))
-                return {false, "unsupported", "This command requires a Zaurus SL-C3000."};
+            if (!deviceTypeIsZaurusNand5(ctx.soc->GetDeviceType()))
+                return {false, "unsupported", "This command requires a supported Zaurus with NAND."};
             auto& spitz = static_cast<SocPXA&>(*ctx.soc);
             if (ctx.sessionFolder.empty()) return {false, "folder", "Save the machine before queuing an IPK."};
             auto& store = sdCardStore(path.rfind("cf ", 0) == 0 ? 1 : 0);
@@ -1505,10 +1576,11 @@ class DesktopControl {
             revo && revo->SerialHostPort() && (command == "install" || command == "launch-app" || command.rfind("psion-", 0) == 0))
             return dispatchPsion(ctx, *revo, command, path, job);
         if (command == "zaurus-usb-host") {
-            if (!deviceTypeIsZaurus5(ctx.soc->GetDeviceType()))
-                return {false, "unsupported", "This command requires a Zaurus SL-C3000."};
+            const bool tosa = ctx.soc->GetDeviceType() == deviceTypeTosa;
+            if (!tosa && !deviceTypeIsSpitz5(ctx.soc->GetDeviceType()))
+                return {false, "unsupported", "This command requires a Zaurus with USB host."};
             auto& spitz = static_cast<SocPXA&>(*ctx.soc);
-            if (!path.empty() && path != "off" && ctx.usb && ctx.usb->Host())
+            if (!tosa && !path.empty() && path != "off" && ctx.usb && ctx.usb->Host())
                 return {false, "usb-host", "Disconnect the USB cable first."};
             if (!path.empty() && !spitz.SetSpitzUsbDrive(path == "off" ? std::string{} : path))
                 return {false, "usb-host", "Could not attach the USB drive. Check the disk image and USB connection."};
@@ -1621,7 +1693,7 @@ class DesktopControl {
             return {true, name, machine.pcCardModemState()};
         }
         if (command == "hp-pc-card") {
-            if (auto* jornada = dynamic_cast<JornadaSoc*>(ctx.soc)) {
+            if (auto* jornada = dynamic_cast<JornadaSoc*>(ctx.soc); jornada && !jornada->IsCollie()) {
                 if (!path.empty() && !jornada->SetPcCard(path))
                     return {false, "card", "Eject the current card first. Use modem, ethernet or off."};
                 return {true, "hp-pc-card", jornada->PcCardState()};
@@ -2369,6 +2441,9 @@ class DesktopControl {
                 return {false, "unsupported", "Use a serial endpoint with plptools for Remote Link."};
             if ((dynamic_cast<SocS3C2442*>(ctx.soc) || X51v(ctx.soc)) && config.kind == HostSerial::Kind::syncManager)
                 return {false, "argument", "Use activesync-start serial."};
+            if ((deviceTypeIsCorgi5(ctx.soc->GetDeviceType()) || deviceTypeIsPoodle5(ctx.soc->GetDeviceType())) &&
+                config.kind == HostSerial::Kind::syncManager)
+                return {false, "argument", "Use a PTY, TCP or Unix endpoint for the Zaurus serial port."};
             if (ctx.soc->GetDeviceType() == deviceTypeH4350 && config.kind == HostSerial::Kind::syncManager)
                 return {false, "argument", "Use a PTY, TCP or Unix endpoint for the h4350's serial ActiveSync."};
             if (ctx.modem) ctx.modem->Stop();
@@ -2385,15 +2460,28 @@ class DesktopControl {
         }
         if (command == "usb-state") return {true, "usb", UsbState(ctx)};
         if (command == "usb-mode") {
-            if (deviceTypeIsZaurus5(ctx.soc->GetDeviceType()) && ctx.usb) {
-                auto* spitz = static_cast<SocPXA*>(ctx.soc);
+            if (auto* collie = dynamic_cast<JornadaSoc*>(ctx.soc); collie && collie->IsCollie() && ctx.usb) {
+                ctx.usbError.clear();
+                if (path == "off") ctx.usb->Stop();
+                else {
+                    if (path != "pc-link") return {false, "argument", "Use off or pc-link."};
+                    if (const char* error = collie->PcLinkFirmwareError()) return {false, "unsupported", error};
+                    if (!ctx.usb->StartZaurusNetworkProbe(jornadaUsbBackend(collie->Machine()), ctx.usbError))
+                        return {false, "usb", ctx.usbError};
+                }
+                return {true, "usb", UsbState(ctx)};
+            }
+            const bool a300 = ctx.soc->GetDeviceType() == deviceTypeA300;
+            if ((deviceTypeIsZaurusNand5(ctx.soc->GetDeviceType()) || a300) && ctx.usb) {
+                auto* zaurus = static_cast<SocPXA*>(ctx.soc);
                 ctx.usbError.clear();
                 bool started = true;
                 if (path == "off") ctx.usb->Stop();
-                else if (path == "probe" || path == "storage-probe")
-                    started = ctx.usb->StartZaurusProbe(spitz, path == "storage-probe", ctx.usbError);
-                else if (path == "pc-link") started = ctx.usb->StartZaurusNetworkProbe(spitz, ctx.usbError);
-                else return {false, "argument", "Use off, probe, storage-probe or pc-link."};
+                else if (path == "probe" || (!a300 && path == "storage-probe"))
+                    started = ctx.usb->StartZaurusProbe(zaurus, path == "storage-probe", ctx.usbError);
+                else if (path == "pc-link") started = ctx.usb->StartZaurusNetworkProbe(zaurus, ctx.usbError);
+                else return {false, "argument", a300 ? "Use off, probe or pc-link."
+                                                     : "Use off, probe, storage-probe or pc-link."};
                 if (!started) return {false, "usb", ctx.usbError};
                 return {true, "usb", UsbState(ctx)};
             }
@@ -2409,7 +2497,7 @@ class DesktopControl {
             if (auto* nokia = dynamic_cast<NokiaN900Soc*>(ctx.soc)) return maemoUsb(nokia);
             if (auto* nokia = dynamic_cast<NokiaN8x0Soc*>(ctx.soc)) return maemoUsb(nokia);
             if (auto* nokia = dynamic_cast<Nokia770Soc*>(ctx.soc)) return maemoUsb(nokia);
-            if (auto* jornada = dynamic_cast<JornadaSoc*>(ctx.soc)) {
+            if (auto* jornada = dynamic_cast<JornadaSoc*>(ctx.soc); jornada && !jornada->IsCollie()) {
                 HostSerial::Config config;
                 if (!ctx.usb || !HostSerial::Parse(path, config) || config.kind == HostSerial::Kind::syncManager)
                     return {false, "argument", "Use off, pty, tcp:PORT or unix:PATH."};

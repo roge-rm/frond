@@ -558,6 +558,19 @@ class RunningSheetsTest {
         assertEquals("Not emulated yet", h4350.reasonFor(Device.USB))
     }
 
+    @Test fun clamshellOffersDriveProbeOnlyOnC860() {
+        val c860 = requireNotNull(Device.byId("sharp-zaurus-sl-c860"))
+        assertTrue(c860.zaurusCorgi)
+        assertTrue(c860.hardResetWorks)
+        assertTrue(RunningSheets.ConnRow.ZAURUS_USB in RunningSheets.connectionRows(c860, NetRelay.Phase.DISCONNECTED, false))
+        assertFalse(c860.zaurusUsbHost)
+        assertEquals(listOf("off", "pc-link", "storage-probe"), ZaurusUsbMode.choices(c860.zaurusStorageProbe).map { it.first })
+        for (model in listOf("c700", "c750", "c760")) {
+            val device = requireNotNull(Device.byId("sharp-zaurus-sl-$model"))
+            assertEquals(listOf("off", "pc-link"), ZaurusUsbMode.choices(device.zaurusStorageProbe).map { it.first })
+        }
+    }
+
     @Test fun zaurusUsbShowsTheActualCableMode() {
         assertEquals(ZaurusUsbMode.OFF, ZaurusUsbMode.fromState("off Cable removed"))
         assertEquals(ZaurusUsbMode.PC_LINK, ZaurusUsbMode.fromState("pc-link running"))

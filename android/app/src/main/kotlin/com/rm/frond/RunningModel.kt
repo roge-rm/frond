@@ -789,11 +789,11 @@ class RunningModel(
 
     fun importNewtonCard(slot: Int, media: String, replace: Boolean, uri: Uri) =
         device("Importing image", "Couldn't import the PC Card image", false) { channel ->
-            newtonCardImage("Couldn't read the image.") { image ->
+            temporaryCardImage("newton-card-", "Couldn't read the image.") { image ->
                 val copied = activity.contentResolver.openInputStream(uri)?.use {
                     BoundedCardImage.copy(it, image, 4L shl 20)
                 } == true
-                if (!copied) return@newtonCardImage "Choose a raw PC Card image up to 4 MiB."
+                if (!copied) return@temporaryCardImage "Choose a raw PC Card image up to 4 MiB."
                 val mode = if (replace) "replace-unlocked" else "unlocked"
                 newtonCardRequest(channel, "insert", "$slot $media $mode ${image.path}")
             }
@@ -801,17 +801,17 @@ class RunningModel(
 
     fun exportNewtonCard(slot: Int, uri: Uri) =
         device("Exporting image", "Couldn't export the PC Card image", false) { channel ->
-            newtonCardImage("Couldn't write the image.") { image ->
-                newtonCardRequest(channel, "export", "$slot ${image.path}")?.let { return@newtonCardImage it }
+            temporaryCardImage("newton-card-", "Couldn't write the image.") { image ->
+                newtonCardRequest(channel, "export", "$slot ${image.path}")?.let { return@temporaryCardImage it }
                 val output = activity.contentResolver.openOutputStream(uri, "wt")
-                    ?: return@newtonCardImage "Couldn't open the chosen file."
+                    ?: return@temporaryCardImage "Couldn't open the chosen file."
                 output.use { out -> image.inputStream().use { it.copyTo(out) } }
                 null
             }
         }
 
-    private fun newtonCardImage(error: String, work: (File) -> String?): String? = try {
-        val image = File.createTempFile("newton-card-", ".img", activity.cacheDir)
+    private fun temporaryCardImage(prefix: String, error: String, work: (File) -> String?): String? = try {
+        val image = File.createTempFile(prefix, ".img", activity.cacheDir)
         try {
             work(image)
         } finally {
@@ -822,6 +822,64 @@ class RunningModel(
     } catch (_: SecurityException) {
         error
     }
+
+    var tosaJacketAttached by mutableStateOf<Boolean?>(null)
+        private set
+    var tosaJacketCard by mutableStateOf<String?>(null)
+        private set
+
+    private fun refreshTosaJacket(channel: ControlLink) {
+        val jacket = channel.request("tosa-jacket-state", timeoutSeconds = 5)
+        val card = channel.request("jacket-cf-state", timeoutSeconds = 5)
+        activity.runOnUiThread {
+            tosaJacketAttached = if (jacket.ok) jacket.message == "on" else null
+            tosaJacketCard = if (card.ok) card.message else null
+        }
+    }
+
+    fun readTosaJacket() {
+        if (!device.zaurusTosa || waitingForGdb) return
+        val channel = link ?: return
+        activity.lifecycleScope.launch(Dispatchers.IO) { refreshTosaJacket(channel) }
+    }
+
+    fun setTosaJacket(attached: Boolean) =
+        device("Changing jacket", "Couldn't change the expansion jacket", false) { channel ->
+            val reply = channel.request("tosa-jacket", if (attached) "on" else "off", timeoutSeconds = 10)
+            if (reply.ok) refreshTosaJacket(channel)
+            if (reply.ok) null else reply.message
+        }
+
+    fun changeTosaJacketCard(inserted: Boolean) =
+        device("Changing card", "Couldn't change the jacket card", false) { channel ->
+            val reply = channel.request(if (inserted) "jacket-cf-reinsert" else "jacket-cf-eject", timeoutSeconds = 30)
+            if (reply.ok) refreshTosaJacket(channel)
+            if (reply.ok) null else reply.message
+        }
+
+    fun importTosaJacketCard(uri: Uri) =
+        device("Copying image", "Couldn't insert the jacket card", false) { channel ->
+            temporaryCardImage("jacket-card-", "Couldn't read the image.") { image ->
+                val input = activity.contentResolver.openInputStream(uri)
+                    ?: return@temporaryCardImage "Couldn't open the chosen file."
+                input.use { ZaurusImages.copyImage(it, image, ZaurusImages.MAX_EXTERNAL_CF_BYTES) }
+                val reply = channel.request("jacket-cf-insert", image.path, timeoutSeconds = 120)
+                if (reply.ok) refreshTosaJacket(channel)
+                if (reply.ok) null else reply.message
+            }
+        }
+
+    fun exportTosaJacketCard(uri: Uri) =
+        device("Exporting image", "Couldn't export the jacket card", false) { channel ->
+            temporaryCardImage("jacket-card-", "Couldn't write the image.") { image ->
+                val reply = channel.request("jacket-cf-export", image.path, timeoutSeconds = 120)
+                if (!reply.ok) return@temporaryCardImage reply.message
+                val output = activity.contentResolver.openOutputStream(uri, "wt")
+                    ?: return@temporaryCardImage "Couldn't open the chosen file."
+                output.use { out -> image.inputStream().use { it.copyTo(out) } }
+                null
+            }
+        }
 
     fun createCompactFlash(mib: Int) {
         if (!device.separateCompactFlash || !selectSlot(1)) return
@@ -1755,13 +1813,13 @@ class RunningModel(
         private set
 
     fun acceptUsbCable(state: String) {
-        if (device.zaurus) zaurusUsbCable = ZaurusUsbMode.fromState(state)
+        if (device.zaurusPcLink) zaurusUsbCable = ZaurusUsbMode.fromState(state)
         else if (device.usbNetwork) usbCable = state.startsWith("on")
     }
 
     fun loadUsbCable() {
         val l = link ?: return
-        if ((!device.usbNetwork && !device.zaurus) || waitingForGdb) return
+        if ((!device.usbNetwork && !device.zaurusPcLink) || waitingForGdb) return
         activity.lifecycleScope.launch {
             val reply = withContext(Dispatchers.IO) { runCatching { l.request("usb-state", timeoutSeconds = 5) }.getOrNull() }
             if (reply != null && reply.ok) acceptUsbCable(reply.message)
@@ -1769,7 +1827,7 @@ class RunningModel(
     }
 
     fun changeZaurusUsbCable(mode: ZaurusUsbMode) {
-        if (!device.zaurus || mode == zaurusUsbCable) return
+        if (!device.zaurusPcLink || mode == zaurusUsbCable) return
         device("Changing USB cable", "Couldn't change the USB cable", false) { l ->
             val reply = l.request("usb-mode", mode.arg, timeoutSeconds = 30)
             if (reply.ok) activity.runOnUiThread { acceptUsbCable(reply.message) }
@@ -1910,7 +1968,7 @@ class RunningModel(
 
     fun readZaurusUpdateMode() {
         val l = link ?: return
-        if (!device.zaurus || waitingForGdb || busy != null) return
+        if (!device.zaurus || device.zaurusTosa || waitingForGdb || busy != null) return
         activity.lifecycleScope.launch {
             val reply = withContext(Dispatchers.IO) { l.request("zaurus-update-state", timeoutSeconds = 5) }
             zaurusUpdateMode = if (reply.ok) reply.message == "available" else null
@@ -1935,7 +1993,7 @@ class RunningModel(
 
     fun readZaurusSdFamily() {
         val l = link ?: return
-        if (!device.zaurus || waitingForGdb) return
+        if (!device.zaurus || device.zaurusTosa || waitingForGdb) return
         activity.lifecycleScope.launch {
             showZaurusSdFamily(withContext(Dispatchers.IO) { l.request("zaurus-sd-family", timeoutSeconds = 5) })
         }
@@ -1980,8 +2038,9 @@ class RunningModel(
     fun openPcLink(pauseAudio: Boolean, soundEnabled: () -> Boolean, profileFiles: File? = null,
                    onVisibilityChanged: () -> Unit) {
         val l = link ?: return
-        if (!(device.zaurus || device.rita && profileFiles != null) || pcLink != null || busy != null || waiting() ||
-            device.zaurus && !ZaurusUsbMode.portFree(zaurusUsbCable, zaurusUsbDriveAttached)) return
+        val driveAttached = if (!device.zaurusUsbHost || device.zaurusTosa) false else zaurusUsbDriveAttached
+        if (!(device.zaurusPcLink || device.rita && profileFiles != null) || pcLink != null || busy != null || waiting() ||
+            device.zaurusPcLink && !ZaurusUsbMode.portFree(zaurusUsbCable, driveAttached)) return
         val browser = ZaurusPcLink(activity, l, pauseAudio, soundEnabled, onClose = {
             pcLink = null
             onVisibilityChanged()
@@ -1991,7 +2050,7 @@ class RunningModel(
         browser.refresh()
     }
 
-    var zaurusUsbDriveAttached by mutableStateOf<Boolean?>(null)
+    var zaurusUsbDriveAttached by mutableStateOf<Boolean?>(if (device.zaurus && !device.zaurusUsbHost) false else null)
         private set
 
     var ipaqUsbDock by mutableStateOf<String?>(null)
@@ -2023,7 +2082,7 @@ class RunningModel(
 
     fun readUsbHost() {
         val l = link ?: return
-        if ((!device.zaurus && !device.ipaq210 && !device.nokiaN8x0 && !device.jornada820) || waitingForGdb) return
+        if ((!device.zaurusUsbHost && !device.ipaq210 && !device.nokiaN8x0 && !device.jornada820) || waitingForGdb) return
         activity.lifecycleScope.launch {
             showUsbHost(withContext(Dispatchers.IO) { l.request(usbHostCommand, timeoutSeconds = 5) })
         }
@@ -2140,7 +2199,7 @@ class RunningModel(
 
     fun readZaurusRemote() {
         val l = link ?: return
-        if (!device.zaurus || waitingForGdb || busy != null) return
+        if (!device.zaurus || device.zaurusTosa || waitingForGdb || busy != null) return
         zaurusRemoteAttached = null
         activity.lifecycleScope.launch {
             val reply = withContext(Dispatchers.IO) { l.request("zaurus-remote-state", timeoutSeconds = 5) }
@@ -2309,7 +2368,7 @@ class RunningModel(
 
     fun readZaurusHardware() {
         val l = link ?: return
-        if (!device.zaurus || waitingForGdb) return
+        if (!device.zaurus || device.zaurusTosa || waitingForGdb) return
         activity.lifecycleScope.launch {
             showZaurusHardware(withContext(Dispatchers.IO) { l.request("zaurus-hardware", timeoutSeconds = 5) })
         }

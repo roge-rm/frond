@@ -5517,6 +5517,21 @@ void paintIpaqH3600Controls(Canvas& canvas, const DeviceControlProfile& profile,
 
 // Compaq iPAQ H3800: the silver face to a shallow chin, the dark underside under it, small chrome
 // keys and the wide oval joypad in a chrome rim.
+void paintA300Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed) {
+    const float height = profile.height;
+    const int offset = (width - profile.width) / 2;
+    canvas.paint(0, 0, width, height, [](float, float) { return 1.f; },
+                 [height](float, float y, Rgb) {
+                     return mix(Rgb{225, 226, 229}, Rgb{182, 187, 195}, clamp01(y / height));
+                 });
+    for (size_t i = 0; i < profile.count; ++i) {
+        const auto& button = profile.buttons[i];
+        SDL_Rect rect = button.bounds;
+        rect.x += offset;
+        paintIpaqRoundKey(canvas, rect, (pressed & deviceKeyBit(button.key)) != 0, button.icon, 0.8f, true);
+    }
+}
+
 void paintIpaqH3800Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed) {
     const float W=width,H=profile.height;
     const int ox=(width-profile.width)/2;
@@ -11536,6 +11551,7 @@ ZaurusColours zaurusColours(DeviceType5 device) {
             return {{49, 53, 58}, {27, 31, 35}, {61, 65, 72}, {36, 40, 46},
                     {146, 150, 158}, {108, 112, 122}, {248, 249, 251}, {224, 226, 230}, {131, 176, 232}, {44, 48, 58}, {22, 26, 34},
                     {66, 69, 76}, {34, 37, 42}, {214, 216, 222}};
+        case deviceTypeZaurusC860:
         case deviceTypeTerrier:
             return {{213, 215, 219}, {182, 185, 191}, {232, 234, 237}, {204, 207, 214},
                     {78, 83, 90}, {48, 52, 59}, {242, 244, 247}, zaurusInk, zaurusBlue, okTop, okBottom};
@@ -11655,7 +11671,7 @@ void paintZaurusAppKey(Canvas& canvas, const ZaurusKeyArt& key, bool held, const
     if(*key.blue)paintZaurusText(canvas,key.blue,cx,b.y+b.h+4,0.85f,colours.plateInk);
 }
 
-void paintZaurusKeyboard(Canvas& canvas, const ZaurusKeysHeld& held, const ZaurusColours& colours) {
+void paintZaurusKeyboard(Canvas& canvas, const ZaurusKeysHeld& held, const ZaurusColours& colours, DeviceType5 device) {
     const float W=zaurusKeyboardWidth,H=zaurusKeyboardHeight;
     const auto& art=zaurusArt();
     // Brushed silver body, a slightly lighter plate inset from its edge, and two screws. The
@@ -11761,7 +11777,7 @@ void paintZaurusKeyboard(Canvas& canvas, const ZaurusKeysHeld& held, const Zauru
     }
     for(size_t i=0;i<art.count;++i) {
         const auto& k=art.keys[i];
-        if(k.part!=ZaurusPart::keyboard)continue;
+        if(k.part!=ZaurusPart::keyboard || (deviceTypeIsCorgi5(device) && zaurusArtKey(k, device)==keyInvalid))continue;
         const bool down=held.Held(i);
         if(k.mark>=ZaurusMark::up && k.mark<=ZaurusMark::cancel)continue;
         if(k.mark>=ZaurusMark::calendar && k.mark<=ZaurusMark::menu) {paintZaurusAppKey(canvas,k,down,colours);continue;}
@@ -13999,6 +14015,53 @@ void drawDeviceLamp(SDL_Renderer* renderer, int x, int y, uint8_t colour) {
     }
 }
 
+void paintCollieControls(Canvas& canvas, const DeviceControlProfile& profile, DeviceKeyMask pressed,
+                         const DeviceControlView& view) {
+    const int height = deviceControlsUnits(profile, view);
+    const int coverTop = view.keyboard ? profile.keyboardHeight : 0;
+    canvas.paint(0,0,profile.width,height,[](float,float) {return 1.f;},[&](float,float y,Rgb) {
+        return y < coverTop ? Rgb{51,58,70}
+                            : mix(Rgb{228,229,231},Rgb{164,171,180},(y-coverTop)/72.f);
+    });
+    for (size_t i=0;i<profile.count;++i) {
+        const auto& button = profile.buttons[i];
+        const bool typing = button.section == DeviceControlSection::keyboard;
+        if (typing && !view.keyboard) continue;
+        auto r = button.bounds;
+        r.y = deviceShownRow(profile,view,r.y);
+        const bool held = bool(pressed & deviceKeyBit(button.key));
+        paintSilverKey(canvas,r,button.corner,held,button.icon,0.65f,deKeyLook,!typing);
+        if (typing)
+            paintZaurusText(canvas,button.label,r.x+r.w/2.f,r.y+5+(held ? 1 : 0),0.78f,Rgb{34,43,60});
+    }
+}
+
+static void paintTosaControls(Canvas& canvas, const DeviceControlProfile& profile,
+                              DeviceKeyMask pressed, const DeviceControlView& view) {
+    const auto height = deviceControlsUnits(profile, view);
+    const Rgb silver{177, 184, 192}, front{213, 220, 226}, graphite{50, 57, 66};
+    const SilverKeyLook cap{graphite, Rgb{105, 115, 129}, Rgb{65, 73, 84}, Rgb{32, 38, 46},
+                            silver, Rgb{250, 251, 252}, Rgb{254, 254, 254}, 1.2f, 0.8f, 0.1f};
+    const SDL_Rect plate{0, -8, profile.width, height + 8};
+    canvas.paint(0, 0, profile.width, height,
+                 [&](float x, float y) { return canvas.edge(deviceRoundedDistance(plate, 20, x, y)); },
+                 [&](float, float y, Rgb) { return mix(front, silver, clamp01(y / height)); });
+    if (view.keyboard) {
+        canvas.paint(7, 99, profile.width - 7, height - 5, [](float, float) { return 0.22f; },
+                     [&](float, float, Rgb) { return graphite; });
+    }
+    for (size_t i = 0; i < profile.count; ++i) {
+        const auto& button = profile.buttons[i];
+        if (!deviceControlShown(button, view)) continue;
+        const auto rect = button.bounds;
+        const bool held = bool(pressed & deviceKeyBit(button.key));
+        paintSilverKey(canvas, rect, deviceButtonCorner(profile, button), held, button.icon, 1, cap, false);
+        if (button.icon == DeviceControlIcon::legend)
+            paintZaurusText(canvas, button.label, rect.x + rect.w * 0.5f, rect.y + rect.h * 0.5f - 3.5f,
+                            rect.w > 64 ? 1.2f : 1.0f, held ? cap.inkHeld : cap.ink);
+    }
+}
+
 void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& profile,
                         int width, int height, float scale, DeviceKeyMask pressed,
                         const DeviceControlView& shown, DeviceStick stick, bool stickOnly) {
@@ -14043,6 +14106,7 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
     }
     canvas.originX=scaled ? transform.left/transform.scale : beside ? 0 : deviceScreenLeft(profile,view)*u;
     switch(profile.style) {
+        case DeviceControlStyle::tosa: paintTosaControls(canvas, profile, pressed, view); break;
         case DeviceControlStyle::e2: paintE2Controls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::zire72: paintZire72Controls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::m515: paintM515Controls(canvas,profile,width*u,pressed,m515Look);break;
@@ -14144,8 +14208,10 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::ipaqH3600: paintIpaqH3600Controls(canvas,profile,width*u,pressed,ipaqH3600Look);break;
         case DeviceControlStyle::ipaqH3700: paintIpaqH3600Controls(canvas,profile,width*u,pressed,ipaqH3700Look);break;
         case DeviceControlStyle::ipaqH3800: paintIpaqH3800Controls(canvas,profile,width*u,pressed);break;
+        case DeviceControlStyle::a300: paintA300Controls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::jornada545: paintJornada540Controls(canvas,profile,width*u,pressed,jornada545Look);break;
         case DeviceControlStyle::jornada548: paintJornada540Controls(canvas,profile,width*u,pressed,jornada548Look);break;
+        case DeviceControlStyle::collie: paintCollieControls(canvas,profile,pressed,view);break;
         case DeviceControlStyle::jornada720:
             paintJornada720Controls(canvas,profile,width*u,pressed,view,jornada720Look);
             break;
@@ -15659,7 +15725,7 @@ void drawZaurusControls(SDL_Renderer* renderer, const ZaurusLayout& layout, cons
             SDL_DestroyTexture(texture);
         }
     };
-    draw(layout.keyboard,zaurusKeyboardWidth,[&](Canvas& c) {paintZaurusKeyboard(c,held,colours);});
+    draw(layout.keyboard,zaurusKeyboardWidth,[&](Canvas& c) {paintZaurusKeyboard(c,held,colours,device);});
     const bool turned=layout.style==ZaurusStyle::clamshell;
     draw(layout.icons,turned ? zaurusIconsDepth : zaurusIconsLength,[&](Canvas& c) {paintZaurusIcons(c,turned,held);});
     draw(layout.side,zaurusSideWidth,[&](Canvas& c) {paintZaurusSide(c,held,device==deviceTypeBorzoi);});

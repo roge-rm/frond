@@ -25,6 +25,7 @@
 #include "soc_Sibo.h"
 #include "clie_nx_cf.h"
 #include "soc_Ipaq210.h"
+#include "soc_PXA.h"
 #include "app_launcher.h"
 #include "db_backup.h"
 #include "db_installer.h"
@@ -534,6 +535,20 @@ namespace {
         change.keyboard = args[0] == "open";
         ctx->changeDisplay(change);
         cout << "slider: " << args[0] << endl;
+    }
+
+    void CmdTosaJacket(vector<string> args, cli::CommandEnvironment& env, void* context) {
+        auto* soc = static_cast<commands::Context*>(context)->soc;
+        if (soc->GetDeviceType() != deviceTypeTosa) {
+            cout << "tosa jacket: unavailable" << endl;
+            return;
+        }
+        auto& tosa = static_cast<SocPXA&>(*soc);
+        if (!args.empty()) {
+            if (args.size() != 1 || (args[0] != "on" && args[0] != "off")) return env.PrintUsage();
+            tosa.SetTosaJacketAttached(args[0] == "on");
+        }
+        cout << "tosa jacket: " << (tosa.TosaJacketAttached() ? "on" : "off") << endl;
     }
 
     void CmdPowerState(vector<string> args, cli::CommandEnvironment& env, void* context) {
@@ -1132,6 +1147,10 @@ namespace {
           .usage = "ipaq-usb-host [off|keyboard|mouse|printer|image|key MODIFIERS USAGE|move BUTTONS DX DY|save PATH]",
           .description = "Manage the iPAQ 210 dock's USB device, enter HID reports or save raw print output.",
           .cmd = CmdIpaqUsbHost},
+         {.name = "tosa-jacket",
+          .usage = "tosa-jacket [on|off]",
+          .description = "Show or set the SL-6000L expansion jacket.",
+          .cmd = CmdTosaJacket},
          {.name = "slider",
           .usage = "slider open|closed",
           .description = "Move the Tungsten T, T2, T3 or Zire 71 slider.",

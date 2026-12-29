@@ -14,7 +14,9 @@
 #include <vector>
 #include "device_profile5.h"
 #include "keys.h"
+#include "TosaKeyboardMapping.h"
 #include "SiboControls.h"
+#include "../uarm/zaurus_collie_keys.h"
 
 enum class DeviceControlIcon { home, calendar, contacts, web, up, down, left, right, select, power, tasks, notes,
                                media, music, phone, memo, graffiti, back, legend, stick, action, function,
@@ -43,7 +45,7 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 ngage, ngageQd,
                                 nokia9000, nokia9000Closed, nokia9110, nokia9110Closed, nokia9210, nokia9210Closed,
                                 nokia9300, nokia9300i, nokia9300Closed, nokia9500, nokia9500Closed, nokiaE90, nokiaE90Closed,
-                                jornada820, newtonMp2x00 };
+                                jornada820, newtonMp2x00, collie, tosa, a300 };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -1078,6 +1080,25 @@ inline const DeviceControlProfile& ipaqH3600Controls(DeviceControlStyle style) {
 // pad in a chrome rim with a faint cross. The silver face ends in a shallow curve at row 292 with
 // the dark underside below it; the dark side grips are outside the strip.
 constexpr int ipaqH3800FaceBottom=292;
+inline const DeviceControlProfile& a300Controls() {
+    using Icon = DeviceControlIcon;
+    static constexpr DeviceButton buttons[] = {
+        {keyIdHard1, {36, 25, 42, 35}, "Home", Icon::home},
+        {keyIdHard2, {187, 72, 42, 35}, "Menu", Icon::menu},
+        {keyIdHard3, {162, 25, 42, 35}, "OK", Icon::ok},
+        {keyIdHard4, {11, 72, 42, 35}, "Cancel", Icon::back},
+        {keyIdUp, {107, 16, 26, 29}, "Up", Icon::up},
+        {keyIdDown, {107, 86, 26, 29}, "Down", Icon::down},
+        {keyIdLeft, {78, 52, 25, 28}, "Left", Icon::left},
+        {keyIdRight, {137, 52, 25, 28}, "Right", Icon::right},
+        {keyIdSelect, {108, 53, 24, 26}, "Select", Icon::select},
+        {keyIdPower, {9, 121, 30, 21}, "Power", Icon::power},
+    };
+    static constexpr DeviceControlProfile profile{240, 150, buttons, std::size(buttons),
+        {}, 0, {}, DeviceControlStyle::a300};
+    return profile;
+}
+
 inline const DeviceControlProfile& ipaqH3800Controls() {
     static const DeviceButton keys[] = {
         {keyIdHard1, {12,122,44,44}, "Calendar", DeviceControlIcon::calendarGrid, 22},
@@ -1127,6 +1148,67 @@ inline const DeviceControlProfile& jornada540Controls(DeviceControlStyle style) 
 // here, scaled down with its proportions kept. A row of short keys on top (Esc, eleven hot keys,
 // On/off), then five rows: a tall Enter across two, the record key left of Q, arrows in the
 // bottom right. The whole strip is the keyboard. Ids are jornada720Key placeholders.
+inline const DeviceControlProfile& collieControls() {
+    using I = DeviceControlIcon;
+    using namespace zaurus;
+    constexpr auto kb = DeviceControlSection::keyboard;
+    static constexpr DeviceButton keys[] = {
+        {keyIdHard1, {12,96,44,20}, "Calendar", I::calendar, 8},
+        {keyIdHard2, {69,96,44,20}, "Address Book", I::contacts, 8},
+        {keyIdHard3, {126,96,44,20}, "Menu", I::menu, 8},
+        {keyIdHard4, {183,96,44,20}, "Mail", I::inbox, 8},
+        {keyIdHome, {20,128,35,23}, "Home", I::home, 10},
+        {keyIdPower, {148,128,35,23}, "Cancel / On-Off", I::power, 10},
+        {collieKeyOk, {190,128,35,23}, "OK", I::ok, 10},
+        {keyIdUp, {111,120,18,10}, "Up", I::up, 2},
+        {keyIdDown, {111,148,18,10}, "Down", I::down, 2},
+        {keyIdLeft, {95,130,16,18}, "Left", I::left, 6},
+        {keyIdRight, {129,130,16,18}, "Right", I::right, 6},
+        {keyIdSelect, {111,130,18,18}, "Select", I::select, 8},
+        {collieLetterKey('q'), {12,3,19,18}, "Q", I::legend, 4, kb},
+        {collieLetterKey('w'), {34,3,19,18}, "W", I::legend, 4, kb},
+        {collieLetterKey('e'), {56,3,19,18}, "E", I::legend, 4, kb},
+        {collieLetterKey('r'), {78,3,19,18}, "R", I::legend, 4, kb},
+        {collieLetterKey('t'), {100,3,19,18}, "T", I::legend, 4, kb},
+        {collieLetterKey('y'), {122,3,19,18}, "Y", I::legend, 4, kb},
+        {collieLetterKey('u'), {144,3,19,18}, "U", I::legend, 4, kb},
+        {collieLetterKey('i'), {166,3,19,18}, "I", I::legend, 4, kb},
+        {collieLetterKey('o'), {188,3,19,18}, "O", I::legend, 4, kb},
+        {collieLetterKey('p'), {210,3,19,18}, "P", I::legend, 4, kb},
+        {collieKeyTab, {12,24,19,18}, "Tab", I::legend, 4, kb},
+        {collieLetterKey('a'), {34,24,19,18}, "A", I::legend, 4, kb},
+        {collieLetterKey('s'), {56,24,19,18}, "S", I::legend, 4, kb},
+        {collieLetterKey('d'), {78,24,19,18}, "D", I::legend, 4, kb},
+        {collieLetterKey('f'), {100,24,19,18}, "F", I::legend, 4, kb},
+        {collieLetterKey('g'), {122,24,19,18}, "G", I::legend, 4, kb},
+        {collieLetterKey('h'), {144,24,19,18}, "H", I::legend, 4, kb},
+        {collieLetterKey('j'), {166,24,19,18}, "J", I::legend, 4, kb},
+        {collieLetterKey('k'), {188,24,19,18}, "K", I::legend, 4, kb},
+        {collieLetterKey('l'), {210,24,19,18}, "L", I::legend, 4, kb},
+        {collieKeyShift, {12,45,19,18}, "Shift", I::legend, 4, kb},
+        {collieLetterKey('z'), {34,45,19,18}, "Z", I::legend, 4, kb},
+        {collieLetterKey('x'), {56,45,19,18}, "X", I::legend, 4, kb},
+        {collieLetterKey('c'), {78,45,19,18}, "C", I::legend, 4, kb},
+        {collieLetterKey('v'), {100,45,19,18}, "V", I::legend, 4, kb},
+        {collieLetterKey('b'), {122,45,19,18}, "B", I::legend, 4, kb},
+        {collieLetterKey('n'), {144,45,19,18}, "N", I::legend, 4, kb},
+        {collieLetterKey('m'), {166,45,19,18}, "M", I::legend, 4, kb},
+        {collieKeyComma, {188,45,19,18}, ",", I::legend, 4, kb},
+        {collieKeyPeriod, {210,45,19,18}, ".", I::legend, 4, kb},
+        {collieKeyFn, {12,66,20,18}, "Fn", I::legend, 4, kb},
+        {collieKeyApostrophe, {35,66,20,18}, "'", I::legend, 4, kb},
+        {collieKeySlash, {58,66,20,18}, "/", I::legend, 4, kb},
+        {collieKeySpace, {81,66,59,18}, "Space", I::legend, 4, kb},
+        {collieKeyRightShift, {143,66,20,18}, "Shift", I::legend, 4, kb},
+        {collieKeyBackspace, {166,66,25,18}, "Del", I::legend, 4, kb},
+        {collieKeyReturn, {194,66,29,18}, "Enter", I::legend, 4, kb},
+    };
+    static const DeviceControlProfile profile{240, 160, keys, std::size(keys), {}, 0, {},
+                                               DeviceControlStyle::collie, 0.3f, 1, 0, 88,
+                                               {}, 0, 0, 0, 0, 0, false, 0};
+    return profile;
+}
+
 inline const DeviceControlProfile& jornada720Controls(DeviceControlStyle style) {
     constexpr auto kb=DeviceControlSection::keyboard;
     static const DeviceButton keys[] = {
@@ -1220,6 +1302,60 @@ constexpr KeyId jornada820Key(unsigned scan) { return KeyId(keyIdGeofoxKeyboard 
 constexpr KeyId jornada820PointerLeft = jornada820Key(0x80), jornada820PointerRight = jornada820Key(0x81);
 constexpr SDL_Rect jornada820Touchpad{218,305,124,86};
 constexpr int jornada820KeyCount = 75;
+
+inline const DeviceControlProfile& tosaControls() {
+    using Section = DeviceControlSection;
+    using Icon = DeviceControlIcon;
+    struct Cap { SDL_Scancode scan; const char* label; int width; };
+    static const auto buttons = [] {
+        std::vector<DeviceButton> result{
+            {keyIdHard1, {16, 21, 70, 31}, "Calendar", Icon::legend, 7},
+            {keyIdHard2, {92, 21, 70, 31}, "Address", Icon::legend, 7},
+            {keyIdHard3, {318, 21, 70, 31}, "Menu", Icon::legend, 7},
+            {keyIdHard4, {394, 21, 70, 31}, "Mail", Icon::legend, 7},
+            {keyIdVoice, {16, 61, 70, 29}, "Record", Icon::legend, 7},
+            {keyIdHotSync, {92, 61, 70, 29}, "Sync", Icon::legend, 7},
+            {keyIdHome, {318, 61, 41, 29}, "Home", Icon::legend, 7},
+            {keyIdBack, {367, 61, 41, 29}, "Back", Icon::legend, 7},
+            {keyIdPower, {416, 61, 48, 29}, "Power", Icon::legend, 7},
+            {keyIdUp, {221, 8, 38, 23}, "Up", Icon::up, 8},
+            {keyIdLeft, {179, 34, 37, 32}, "Left", Icon::left, 9},
+            {keyIdSelect, {221, 34, 38, 32}, "OK", Icon::select, 9},
+            {keyIdRight, {264, 34, 37, 32}, "Right", Icon::right, 9},
+            {keyIdDown, {221, 69, 38, 23}, "Down", Icon::down, 8}
+        };
+        const auto row = [&](int y, std::initializer_list<Cap> caps) {
+            int width = 0;
+            for (const auto& cap : caps) width += cap.width + 4;
+            int x = (480 - width + 4) / 2;
+            for (const auto& cap : caps) {
+                result.push_back({tosaKeyboardKey(cap.scan), {x, y, cap.width, 26},
+                                  cap.label, Icon::legend, 6, Section::keyboard});
+                x += cap.width + 4;
+            }
+        };
+        row(108, {{SDL_SCANCODE_Q,"Q",38}, {SDL_SCANCODE_W,"W",38}, {SDL_SCANCODE_E,"E",38},
+                  {SDL_SCANCODE_R,"R",38}, {SDL_SCANCODE_T,"T",38}, {SDL_SCANCODE_Y,"Y",38},
+                  {SDL_SCANCODE_U,"U",38}, {SDL_SCANCODE_I,"I",38}, {SDL_SCANCODE_O,"O",38},
+                  {SDL_SCANCODE_P,"P",38}, {SDL_SCANCODE_BACKSPACE,"Del",44}});
+        row(139, {{SDL_SCANCODE_TAB,"Tab",44}, {SDL_SCANCODE_A,"A",38}, {SDL_SCANCODE_S,"S",38},
+                  {SDL_SCANCODE_D,"D",38}, {SDL_SCANCODE_F,"F",38}, {SDL_SCANCODE_G,"G",38},
+                  {SDL_SCANCODE_H,"H",38}, {SDL_SCANCODE_J,"J",38}, {SDL_SCANCODE_K,"K",38},
+                  {SDL_SCANCODE_L,"L",38}});
+        row(170, {{SDL_SCANCODE_LSHIFT,"Shift",48}, {SDL_SCANCODE_Z,"Z",33}, {SDL_SCANCODE_X,"X",33},
+                  {SDL_SCANCODE_C,"C",33}, {SDL_SCANCODE_V,"V",33}, {SDL_SCANCODE_B,"B",33},
+                  {SDL_SCANCODE_N,"N",33}, {SDL_SCANCODE_M,"M",33}, {SDL_SCANCODE_COMMA,",",33},
+                  {SDL_SCANCODE_PERIOD,".",33}, {SDL_SCANCODE_RETURN,"Enter",53}});
+        row(201, {{SDL_SCANCODE_F5,"Fn",47}, {SDL_SCANCODE_LCTRL,"Ctrl",48},
+                  {SDL_SCANCODE_SPACE,"Space",160}, {SDL_SCANCODE_SLASH,"/",40},
+                  {SDL_SCANCODE_APOSTROPHE,"'",40}, {SDL_SCANCODE_RSHIFT,"Shift",48}});
+        return result;
+    }();
+    static const DeviceControlProfile profile{
+        480, 238, buttons.data(), buttons.size(), {}, 0, {}, DeviceControlStyle::tosa,
+        0.3f, 1, 0, 139};
+    return profile;
+}
 
 inline const DeviceControlProfile& jornada820Controls() {
     constexpr auto kb = DeviceControlSection::keyboard;
@@ -4173,11 +4309,14 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::ipaqH3600: return ipaqH3600Controls(DeviceControlStyle::ipaqH3600);
         case DeviceArt::ipaqH3700: return ipaqH3600Controls(DeviceControlStyle::ipaqH3700);
         case DeviceArt::ipaqH3800: return ipaqH3800Controls();
+        case DeviceArt::a300: return a300Controls();
         case DeviceArt::jornada545: return jornada540Controls(DeviceControlStyle::jornada545);
         case DeviceArt::jornada548: return jornada540Controls(DeviceControlStyle::jornada548);
+        case DeviceArt::collie: return collieControls();
         case DeviceArt::jornada720: return jornada720Controls(DeviceControlStyle::jornada720);
         case DeviceArt::jornada728: return jornada720Controls(DeviceControlStyle::jornada728);
         case DeviceArt::jornada820: return jornada820Controls();
+        case DeviceArt::tosa: return tosaControls();
         case DeviceArt::mobilePro900: return mobilePro900Controls();
         case DeviceArt::mobilePro790: return mobilePro900Controls(DeviceControlStyle::mobilePro790);
         case DeviceArt::mobilePro700: return mobilePro900Controls(DeviceControlStyle::mobilePro700);
@@ -4553,7 +4692,7 @@ inline bool deviceControlsFitWidth(const DeviceControlProfile& profile) {
 // screen the strip and keyboard span the tab's column and the screen together, and any strip
 // under lid columns.
 inline bool deviceControlsSpanWindow(const DeviceControlProfile& profile) {
-    return profile.style==DeviceControlStyle::tg50 || maemoStyle(profile.style) || deviceLidColumns(profile);
+    return profile.style==DeviceControlStyle::tg50 || profile.style==DeviceControlStyle::tosa || maemoStyle(profile.style) || deviceLidColumns(profile);
 }
 // The CLIEs' Jog Dial column: wherever it shows it runs down to the strip's foot with the key bar
 // beside it, in the key bar's background. Every CLIE with a side tab but the TG50, whose keyboard
@@ -5436,9 +5575,21 @@ struct ZaurusArt {
 const ZaurusArt& zaurusArt();
 constexpr int zaurusKeyboardWidth=600, zaurusKeyboardHeight=332;
 constexpr int zaurusIconsLength=480, zaurusIconsDepth=64, zaurusSideWidth=52;
-inline KeyId zaurusArtKey(const ZaurusKeyArt& key) {
+inline KeyId zaurusArtKey(const ZaurusKeyArt& key, DeviceType5 device = deviceTypeSpitz) {
     if (key.mark == ZaurusMark::power) return keyIdPower;
-    return key.row >= 0 ? spitzKey(key.row, key.column) : keyInvalid;
+    if (key.row < 0) return keyInvalid;
+    if (!deviceTypeIsCorgi5(device)) return spitzKey(key.row, key.column);
+    if (key.part == ZaurusPart::side) {
+        switch (key.mark) {
+            case ZaurusMark::ok: return corgiKey(7, 1);
+            case ZaurusMark::cancel: return corgiKey(7, 2);
+            case ZaurusMark::jogDown: return corgiKey(7, 3);
+            case ZaurusMark::jogUp: return corgiKey(7, 4);
+            default: return keyInvalid;
+        }
+    }
+    const bool moved = (key.row == 4 && key.column == 9) || (key.row == 5 && key.column == 10);
+    return corgiKey(key.row, key.column + moved);
 }
 inline int zaurusKeyIndex(std::string_view name) {
     const auto& art=zaurusArt();

@@ -4,7 +4,7 @@
 #include <memory>
 #include <string>
 
-class SocPXA;
+class SoC;
 class UsbHostBridge;
 
 class ZaurusPcLink {
@@ -13,7 +13,7 @@ class ZaurusPcLink {
 
     explicit ZaurusPcLink(std::string controlPath);
     ~ZaurusPcLink();
-    Reply Command(UsbHostBridge& bridge, SocPXA& soc, const std::string& command, const std::string& argument);
+    Reply Command(UsbHostBridge& bridge, SoC& soc, const std::string& command, const std::string& argument);
     void BeginClose();
     bool FinishClose();
     void Close();

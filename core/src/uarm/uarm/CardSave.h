@@ -27,7 +27,10 @@ namespace frondNative {
 using StoreIdentity = std::array<uint8_t, frondMachine::identityBytes>;
 
 // The card store index a kind of card lives in.
-inline unsigned cardStoreSlot(uint32_t kind) { return kind == frondMachine::kindSd2 || kind == frondMachine::kindCf ? 1 : 0; }
+inline unsigned cardStoreSlot(uint32_t kind) {
+    if (kind == frondMachine::kindJacketCf) return 2;
+    return kind == frondMachine::kindSd2 || kind == frondMachine::kindCf ? 1 : 0;
+}
 inline SdCardStore& cardStore(uint32_t kind) { return sdCardStore(cardStoreSlot(kind)); }
 
 // `identity` replaces the card store's id, for a classic stick whose identity is raw bytes.
@@ -386,7 +389,7 @@ inline void afterSdPublish(const std::filesystem::path& folder, uint32_t kind = 
     // card can't move onto the file now there, the next save copies it whole.
     if (store.runsOn(sidecar.c_str())) {
         if (!sdAdoptFailForTest() &&
-            store.adoptSaved(sidecar.c_str(), bytes, frondSdFile::headerBytes, kind == frondMachine::kindCf)) return;
+            store.adoptSaved(sidecar.c_str(), bytes, frondSdFile::headerBytes, frondMachine::compactFlashKind(kind))) return;
         store.markStale();
         std::fprintf(stderr, "frond: the card couldn't move onto the saved file; the next save copies it\n");
         return;
@@ -402,7 +405,7 @@ inline void afterSdPublish(const std::filesystem::path& folder, uint32_t kind = 
     const unsigned slot = cardStoreSlot(kind);
     if (frondSdCandidate::liveIn(folder, slot) &&
         store.backedBy(frondSdCandidate::live(slot).path.c_str()) &&
-        store.adoptSaved(sidecar.c_str(), bytes, frondSdFile::headerBytes, kind == frondMachine::kindCf))
+        store.adoptSaved(sidecar.c_str(), bytes, frondSdFile::headerBytes, frondMachine::compactFlashKind(kind)))
         frondSdCandidate::releaseUnused(slot);
 }
 

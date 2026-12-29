@@ -56,13 +56,14 @@ internal class ZaurusPcLink(
         get() = when {
             phone -> folder.ifEmpty { "Drives" }
             !removable -> if (folder.isEmpty()) "Internal Disk" else "Internal Disk / $folder"
-            choosingCard -> "Cards"
+            choosingCard -> "Storage"
             '/' in folder -> "${cardName(folder.substringBefore('/'))} / ${folder.substringAfter('/')}"
             else -> cardName(folder)
         }
     fun displayName(entry: Entry) = if (choosingCard) cardName(entry.name) else entry.name
 
     private fun cardName(name: String) = when (name) {
+        "Main_Memory" -> "Main Memory"
         "SD_Card" -> "SD card"
         "CF_Card" -> "CF card"
         else -> name

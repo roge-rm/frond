@@ -582,6 +582,7 @@ inline constexpr auto zaurusCfPendingId = ".microdrive.id.pending";
 inline constexpr auto zaurusNand = "zaurus-nand.bin";
 inline constexpr auto zaurusProm = "zaurus-prom.bin";
 inline constexpr auto zaurusExternalCf = "cf.frondcf";
+inline constexpr auto tosaJacketCf = "jacket-cf.frondcf";
 inline constexpr auto zaurusExternalCfSlot = "cf-slot.json";
 
 inline bool compactFlashFileName(const QString& name) {
@@ -589,7 +590,7 @@ inline bool compactFlashFileName(const QString& name) {
 }
 inline bool zaurusFileName(const QString& name) {
     return name == zaurusCf || name == zaurusCfId || name == zaurusCfCommit || name == zaurusNand || name == zaurusProm ||
-           compactFlashFileName(name);
+           compactFlashFileName(name) || name == tosaJacketCf;
 }
 
 inline bool internalDiskName(const QString& name) { return name == zaurusCf || name == zaurusCfId || name == zaurusCfCommit; }
@@ -620,39 +621,18 @@ inline QString checkLifeDriveDisk(const QString& dir) {
 }
 
 inline bool validZaurusNand(QFile& nand, frondFirmware::Device device) {
-    constexpr int blocks = 1024, headerBytes = 16;
-    const bool small = device == frondFirmware::Device::zaurus;
-    const qint64 rawBytes = small ? spitzNandRawSize : spitzLargeNandRawSize;
-    const qint64 backupBytes = small ? spitzNandDbkSize : spitzLargeNandDbkSize;
-    if (!nand.open(QIODevice::ReadOnly) || (nand.size() != rawBytes && nand.size() != backupBytes)) return false;
-    if (!small) {
-        const size_t prefixSize = spitzNandBootPrefixSize(nand.size());
-        const auto prefix = nand.read(prefixSize);
-        SpitzNandInfo info;
-        if (!spitzReadNandInfoFromPrefix(reinterpret_cast<const uint8_t*>(prefix.constData()), prefix.size(),
-                                        nand.size(), info) || int(spitzNandDevice(info.model)) != int(device)) return false;
-    }
-    if (nand.size() == rawBytes) return true;
-    const int blockBytes = rawBytes / blocks;
-    const int mainBytes = blockBytes / 33 * 32;
-    if (!nand.seek(0)) return false;
-    const auto header = nand.read(headerBytes);
-    if (header.size() != headerBytes || !header.startsWith("[I]JFFS2TOP:") ||
-        le32(header, 12) != (small ? 0x6a0000u : 0x680000u)) return false;
-    for (int block = 0; block < blocks; ++block) {
-        if (!nand.seek(headerBytes + qint64(block) * (headerBytes + blockBytes))) return false;
-        const auto record = nand.read(8);
-        if (record.size() != 8 || le32(record, 0) != quint32(block * mainBytes)) return false;
-        const auto tag = QByteArrayView(record).sliced(4);
-        if (tag != "[GL]" && tag != "[GP]" && tag != "[E] ") return false;
-    }
-    return true;
+    if (!nand.open(QIODevice::ReadOnly)) return false;
+    return spitzValidateNandFile(nand.size(), DeviceType5(device),
+        [](void* context, size_t offset, uint8_t* data, size_t size) {
+            auto& file = *static_cast<QFile*>(context);
+            return file.seek(offset) && file.read(reinterpret_cast<char*>(data), size) == qint64(size);
+        }, &nand);
 }
 
 inline QString checkZaurusCompanions(const QString& dir, bool saved,
                                      frondFirmware::Device device = frondFirmware::Device::zaurus) {
     const auto plainFile = [](const QFileInfo& file) { return file.isFile() && !file.isSymLink(); };
-    for (const auto* name : {zaurusCf, zaurusCfId, zaurusCfCommit, zaurusNand, zaurusProm, zaurusExternalCf, zaurusExternalCfSlot}) {
+    for (const auto* name : {zaurusCf, zaurusCfId, zaurusCfCommit, zaurusNand, zaurusProm, zaurusExternalCf, zaurusExternalCfSlot, tosaJacketCf}) {
         const QFileInfo file(dir + '/' + name);
         if ((file.exists() || file.isSymLink()) && !plainFile(file))
             return QStringLiteral("That Zaurus machine has an invalid storage file.");
@@ -675,7 +655,7 @@ inline QString checkZaurusCompanions(const QString& dir, bool saved,
     };
     const auto id = dir + '/' + zaurusCfId, commit = dir + '/' + zaurusCfCommit;
     if (!hasMicrodrive && (cf.exists() || QFileInfo::exists(id) || QFileInfo::exists(commit)))
-        return QStringLiteral("The SL-C1000 has no internal CF.");
+        return QStringLiteral("This Zaurus has no internal CF slot.");
     if (hasMicrodrive && saved && !QFileInfo::exists(id))
         return QStringLiteral("Open this Zaurus machine and save it once before copying it.");
     if ((QFileInfo::exists(id) && !validId(id)) || (QFileInfo::exists(commit) && !validId(commit)))
@@ -821,6 +801,8 @@ inline QString checkImportedSiblings(const QString& dir, const QString& frond, b
     const bool hasCf = frondFirmware::hasCompactFlash(device);
     if (!hasCf && (QFileInfo::exists(dir + '/' + zaurusExternalCf) || QFileInfo::exists(dir + '/' + zaurusExternalCfSlot)))
         return mismatch;
+    const bool hasJacket = frondFirmware::isTosa(type);
+    if (!hasJacket && QFileInfo::exists(dir + '/' + tosaJacketCf)) return mismatch;
     const auto version = le32(head, 4);
     if (version != 7 && version != 8 && version != 9) return {};
     const int descSize = version == 7 ? 92 : 100;
@@ -845,10 +827,12 @@ inline QString checkImportedSiblings(const QString& dir, const QString& frond, b
             const auto logical = le64(desc, 76);
             const auto physical = le64(desc, 84);
             const quint64 generation = descSize == 100 ? le64(desc, 92) : 0;
-            if (kind == 1 || kind == 5 || kind == 6) {
-                if ((kind == 6 && (!hasCf || version != 9)) ||
-                    name != QLatin1String(kind == 1 ? "sd.frondsd" : kind == 5 ? "sd2.frondsd" : zaurusExternalCf) ||
-                    logical != physical || physical < 512 || physical % 512 || (kind == 6 && physical > (2ull << 30)))
+            if (kind == 1 || kind == 5 || kind == 6 || kind == 7) {
+                const bool cfCard = kind == 6 || kind == 7;
+                if ((cfCard && (version != 9 || !(kind == 6 ? hasCf : hasJacket))) ||
+                    name != QLatin1String(kind == 1 ? "sd.frondsd" : kind == 5 ? "sd2.frondsd"
+                                          : kind == 6 ? zaurusExternalCf : tosaJacketCf) ||
+                    logical != physical || physical < 512 || physical % 512 || (cfCard && physical > (2ull << 30)))
                     return mismatch;
             } else if (kind == 3) {
                 // Memory Stick Pro: flat sectors in an SD-style file, 256 MB to 2 GB (1886 MiB).
@@ -875,7 +859,7 @@ inline QString checkImportedSiblings(const QString& dir, const QString& frond, b
     }
     if (swap) {
         // The cards are whatever files are there, described by their own headers.
-        cards.removeIf([](const Card& card) { return card.kind != 6; });
+        cards.removeIf([](const Card& card) { return card.kind != 6 && card.kind != 7; });
         for (quint32 kind : {1u, 2u, 3u, 5u}) {
             QFile card(dir + (kind == 1 ? "/sd.frondsd" : kind == 2 ? "/ms.frondms" : kind == 5 ? "/sd2.frondsd" : "/ms.frondmsp"));
             if (!card.exists()) continue;
@@ -897,24 +881,26 @@ inline QString checkImportedSiblings(const QString& dir, const QString& frond, b
             cards.append({6, le64(hdr, 16), le64(hdr, 28)});
         }
     }
-    bool expectSd = false, expectSd2 = false, expectMs = false, expectPro = false, expectCf = false;
+    bool expectSd = false, expectSd2 = false, expectMs = false, expectPro = false, expectCf = false, expectJacket = false;
     for (const auto& card : cards) {
-        if (card.kind == 1 || card.kind == 3 || card.kind == 5 || card.kind == 6) {
-            auto& expect = card.kind == 1 ? expectSd : card.kind == 5 ? expectSd2 : card.kind == 6 ? expectCf : expectPro;
+        const bool cfCard = card.kind == 6 || card.kind == 7;
+        if (card.kind == 1 || card.kind == 3 || card.kind == 5 || cfCard) {
+            auto& expect = card.kind == 1 ? expectSd : card.kind == 5 ? expectSd2
+                         : card.kind == 6 ? expectCf : card.kind == 7 ? expectJacket : expectPro;
             if (expect) return mismatch;
             expect = true;
             const auto path = dir + '/' + (card.kind == 1 ? "sd.frondsd" : card.kind == 5 ? "sd2.frondsd"
-                                          : card.kind == 6 ? zaurusExternalCf : "ms.frondmsp");
+                                          : card.kind == 6 ? zaurusExternalCf : card.kind == 7 ? tosaJacketCf : "ms.frondmsp");
             QFile sd(path);
             if (!sd.open(QIODevice::ReadOnly)) return mismatch;
             const auto hdr = sd.read(64);
             if (hdr.size() != 64 || hdr.left(8) != QByteArray("FRONDSD\0", 8)) return mismatch;
             const auto sdVersion = le32(hdr, 8);
-            if ((sdVersion != 1 && sdVersion != 2) || (card.kind == 6 && sdVersion != 2) || le32(hdr, 12) != 512)
+            if ((sdVersion != 1 && sdVersion != 2) || (cfCard && sdVersion != 2) || le32(hdr, 12) != 512)
                 return mismatch;
             const auto payload = le64(hdr, 16);
             if (payload < 512 || payload % 512 || payload != card.physical ||
-                (card.kind == 6 && payload > (2ull << 30))) return mismatch;
+                (cfCard && payload > (2ull << 30))) return mismatch;
             if (sdVersion == 1) {
                 if (card.generation || quint64(sd.size()) != 64 + payload) return mismatch;
                 for (int i = 28; i < 64; ++i)
@@ -927,7 +913,7 @@ inline QString checkImportedSiblings(const QString& dir, const QString& frond, b
                     return mismatch;
                 for (int i = 48; i < 64; ++i)
                     if (hdr[i]) return mismatch;
-                if (card.kind == 6) {
+                if (cfCard) {
                     sd.close();
                     frondSdFile::Info info;
                     if (!frondStorage::verify(std::filesystem::u8path(path.toUtf8().constData()), info).ok) return mismatch;
@@ -965,6 +951,7 @@ inline QString checkImportedSiblings(const QString& dir, const QString& frond, b
         }
     }
     if (!expectCf && QFileInfo::exists(dir + '/' + zaurusExternalCf)) return mismatch;
+    if (!expectJacket && QFileInfo::exists(dir + '/' + tosaJacketCf)) return mismatch;
     if (!expectSd && QFileInfo::exists(dir + "/sd.frondsd")) return mismatch;
     if (!expectSd2 && QFileInfo::exists(dir + "/sd2.frondsd")) return mismatch;
     if (!expectMs && QFileInfo::exists(dir + "/ms.frondms")) return mismatch;
@@ -1307,7 +1294,7 @@ inline QString reserve(const QString& folder, const QString& base, const QString
 // The content generation of the file-backed card a v8 or v9 .frond describes, or 0 for none.
 // `kind` gets the descriptor's kind, 1 for SD, 2 for a classic stick or 3 for Pro. With `nand`
 // it's the v9 internal NAND's (kind 4) instead, and with `second` the Zodiac's second SD (kind 5).
-inline quint64 sdGenerationOf(const QString& frond, quint32* kind = nullptr, bool nand = false, bool second = false, bool cf = false) {
+inline quint64 sdGenerationOf(const QString& frond, quint32* kind = nullptr, bool nand = false, bool second = false, bool cf = false, bool jacket = false) {
     QFile file(frond);
     if (!file.open(QIODevice::ReadOnly)) return 0;
     const auto head = file.read(8 + 32 + 52);
@@ -1317,7 +1304,7 @@ inline quint64 sdGenerationOf(const QString& frond, quint32* kind = nullptr, boo
         const auto desc = file.read(100);
         if (desc.size() != 100) return 0;
         const auto found = le32(desc, 0);
-        if (cf ? found == 6 : second ? found == 5 : nand ? found == 4 : found == 1 || found == 2 || found == 3) {
+        if (jacket ? found == 7 : cf ? found == 6 : second ? found == 5 : nand ? found == 4 : found == 1 || found == 2 || found == 3) {
             if (kind) *kind = found;
             return le64(desc, 92);
         }
@@ -1334,10 +1321,11 @@ inline quint64 sdGenerationOf(const QString& frond, quint32* kind = nullptr, boo
 struct SdSettle {
     QString full, journal, sibling{QStringLiteral("sd.frondsd")};
 };
-inline SdSettle sdSettleOf(const QString& dir, const QString& frond, bool nand = false, bool second = false, bool cf = false) {
+inline SdSettle sdSettleOf(const QString& dir, const QString& frond, bool nand = false, bool second = false, bool cf = false, bool jacket = false) {
     quint32 kind = 1;
-    const auto want = sdGenerationOf(frond, &kind, nand, second, cf);
-    const QString sibling = cf ? QLatin1String(zaurusExternalCf) : nand ? QStringLiteral("nand.frondnand")
+    const auto want = sdGenerationOf(frond, &kind, nand, second, cf, jacket);
+    const QString sibling = jacket ? QLatin1String(tosaJacketCf) : cf ? QLatin1String(zaurusExternalCf)
+                          : nand ? QStringLiteral("nand.frondnand")
                           : second ? QStringLiteral("sd2.frondsd") : kind == 3 ? QStringLiteral("ms.frondmsp")
                                   : kind == 2 ? QStringLiteral("ms.frondms") : QStringLiteral("sd.frondsd");
     if (!want) return {{}, {}, sibling};
@@ -1568,6 +1556,7 @@ inline QString copyPackable(const QString& fromDir, const QString& toDir, const 
     if (hasCf && QFileInfo::exists(fromDir + '/' + zaurusExternalCfSlot) && !cfSwap)
         return QStringLiteral("The removable CF card state is invalid. Open the machine, take the card out and save, then try again.");
     const auto cfSettle = hasCf ? sdSettleOf(fromDir, frond, false, false, true) : SdSettle{};
+    const auto jacketSettle = sdSettleOf(fromDir, frond, false, false, false, true);
     const QString nandName = QStringLiteral("nand.frondnand");
     QList<QPair<QString, QString>> jobs;  // source, destination
     QString packFrom;                     // the NAND to pack, a source file or the settled copy
@@ -1594,6 +1583,7 @@ inline QString copyPackable(const QString& fromDir, const QString& toDir, const 
         if (zaurus && entry.fileName().endsWith(".frond.settings.json") && entry.absoluteFilePath() != preferencesPath(frond))
             continue;
         if (!cfSettle.full.isEmpty() && entry.fileName() == cfSettle.sibling) continue;
+        if (!jacketSettle.full.isEmpty() && entry.fileName() == jacketSettle.sibling) continue;
         if (!settle.full.isEmpty() && entry.fileName() == settle.sibling) continue;
         if (!nandSettle.full.isEmpty() && entry.fileName() == nandSettle.sibling) continue;
         if (!sd2Settle.full.isEmpty() && entry.fileName() == sd2Settle.sibling) continue;
@@ -1615,10 +1605,11 @@ inline QString copyPackable(const QString& fromDir, const QString& toDir, const 
         total += QFileInfo(sd2Settle.full).size();
     }
     if (!nandSettle.full.isEmpty()) addNand(nandSettle.full);
-    if (!cfSettle.full.isEmpty()) {
-        if (QFileInfo(cfSettle.full).isSymLink()) return failed;
-        jobs.append({cfSettle.full, toDir + '/' + cfSettle.sibling});
-        total += QFileInfo(cfSettle.full).size();
+    for (const auto* card : {&cfSettle, &jacketSettle}) {
+        if (card->full.isEmpty()) continue;
+        if (QFileInfo(card->full).isSymLink()) return failed;
+        jobs.append({card->full, toDir + '/' + card->sibling});
+        total += QFileInfo(card->full).size();
     }
     qint64 done = 0;
     bool cancelled = false;
@@ -1637,6 +1628,7 @@ inline QString copyPackable(const QString& fromDir, const QString& toDir, const 
     if (!nandSettle.journal.isEmpty() && !applySdJournalCopy(nandSettle.journal, toDir + '/' + nandSettle.sibling))
         return failed;
     if (!sd2Settle.journal.isEmpty() && !applySdJournalCopy(sd2Settle.journal, toDir + '/' + sd2Settle.sibling)) return failed;
+    if (!jacketSettle.journal.isEmpty() && !applySdJournalCopy(jacketSettle.journal, toDir + '/' + jacketSettle.sibling)) return failed;
     if (hasCf) {
         const auto error = finishZaurusCfCopy(fromDir, toDir + '/' + newName + ".frond", cfSettle, cfSwap);
         if (!error.isEmpty()) return error;
@@ -1879,7 +1871,7 @@ inline QString duplicate(const QString& folder, const Info& info, QString* newNa
     };
     const auto frond = dest + '/' + name + ".frond";
     QList<QPair<QString, QString>> jobs;  // source, destination
-    SdSettle settle, nandSettle, sd2Settle, cfSettle;
+    SdSettle settle, nandSettle, sd2Settle, cfSettle, jacketSettle;
     qint64 total = 0, sparseBytes = 0, allocatedBytes = 0;
     const auto count = [&](const QString& source, const QString& sibling) {
         const auto size = QFileInfo(source).size();
@@ -1949,11 +1941,15 @@ inline QString duplicate(const QString& folder, const Info& info, QString* newNa
     }
     if (frondFirmware::isSibo(device) && !siboCardJobs(fromDir, dest, jobs, total)) return fail(failed);
     if (hasCf || lifeDriveDisk) {
-        if (info.saved && hasCf) cfSettle = sdSettleOf(fromDir, info.path, false, false, true);
-        for (const auto* companion : {zaurusCf, zaurusCfId, zaurusCfCommit, zaurusNand, zaurusProm, zaurusExternalCf, zaurusExternalCfSlot}) {
+        if (info.saved && hasCf) {
+            cfSettle = sdSettleOf(fromDir, info.path, false, false, true);
+            jacketSettle = sdSettleOf(fromDir, info.path, false, false, false, true);
+        }
+        for (const auto* companion : {zaurusCf, zaurusCfId, zaurusCfCommit, zaurusNand, zaurusProm, zaurusExternalCf, zaurusExternalCfSlot, tosaJacketCf}) {
             if (!companionName(device, companion)) continue;
-            const auto source = companion == zaurusExternalCf && !cfSettle.full.isEmpty()
-                ? cfSettle.full : fromDir + '/' + companion;
+            const auto source = companion == zaurusExternalCf && !cfSettle.full.isEmpty() ? cfSettle.full
+                : companion == tosaJacketCf && !jacketSettle.full.isEmpty() ? jacketSettle.full
+                : fromDir + '/' + companion;
             const QFileInfo file(source);
             if (!file.exists()) continue;
             if (!file.isFile() || file.isSymLink()) return fail(failed);
@@ -1989,6 +1985,7 @@ inline QString duplicate(const QString& folder, const Info& info, QString* newNa
     if (!settle.journal.isEmpty() && !applySdJournalCopy(settle.journal, dest + '/' + settle.sibling)) return fail(failed);
     if (!nandSettle.journal.isEmpty() && !applySdJournalCopy(nandSettle.journal, dest + '/' + nandSettle.sibling)) return fail(failed);
     if (!sd2Settle.journal.isEmpty() && !applySdJournalCopy(sd2Settle.journal, dest + '/' + sd2Settle.sibling)) return fail(failed);
+    if (!jacketSettle.journal.isEmpty() && !applySdJournalCopy(jacketSettle.journal, dest + '/' + jacketSettle.sibling)) return fail(failed);
     if (hasCf) {
         const auto error = finishZaurusCfCopy(fromDir, frond, cfSettle, zaurusCfSwapOf(dest).has_value());
         if (!error.isEmpty()) return fail(error);
@@ -2235,7 +2232,7 @@ inline QString importArchive(const QString& folder, const QString& from, QString
                             : name == "nand.frondnand" ? maxNandFileBytes(frondFirmware::deviceFromId(archived))
                             : name == zaurusCf ? (1ull << 37)
                             : name == zaurusCfId || name == zaurusCfCommit ? 32
-                            : name == zaurusNand ? spitzLargeNandDbkSize
+                            : name == zaurusNand ? spitzClamshell128DbkSize
                             : name == zaurusProm ? 8ull << 20
                             : name.endsWith(".frond") ? 512ull << 20
                             : name.endsWith(".json") ? 1ull << 20

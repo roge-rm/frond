@@ -73,7 +73,8 @@ enum KeyId {
     keyIdAsic2Keyboard = keyIdSiboKeyboard + 8 * 11,
     keyIdSeries7Keyboard = keyIdAsic2Keyboard + 10 * 8,
     keyIdTungstenWKeyboard = keyIdSeries7Keyboard + 8 * 8 + 1,
-    keyIdCount = keyIdTungstenWKeyboard + 48
+    keyIdTosaKeyboard = keyIdTungstenWKeyboard + 48,
+    keyIdCount = keyIdTosaKeyboard + 7 * 11
 };
 
 // Microsoft Device Emulator keys: soft keys 0 and 1, Talk and End 2 and 3,
@@ -166,6 +167,30 @@ constexpr int hp360lxKeyIndex(KeyId key) {
 }
 static_assert(hp360lxKey(49) < keyIdPadUp && hp360lxKey(hp360lxKeyCount - 1) < keyIdGeofoxKeyboard);
 
+// Corgi sense 0–7 and strobe 0–11 use the stock keyboard scan order.
+constexpr KeyId corgiKey(unsigned sense, unsigned strobe) {
+    constexpr uint16_t switches[] = {0x1fe, 0x1fe, 0xff, 0x2ff, 0x57f, 0x8bf, 0x1ff, 0x1f};
+    if (sense >= 8 || strobe >= 12 || !(switches[sense] & (1u << strobe))) return keyInvalid;
+    switch (sense * 12 + strobe) {
+        case 3 * 12 + 0: return keyIdHard2;
+        case 4 * 12 + 0: return keyIdHard1;
+        case 5 * 12 + 0: return keyIdHard3;
+        case 5 * 12 + 7: return keyIdUp;
+        case 6 * 12 + 0: return keyIdHome;
+        case 6 * 12 + 3: return keyIdBack;
+        case 6 * 12 + 4: return keyIdSelect;
+        case 6 * 12 + 5: return keyIdHard4;
+        case 6 * 12 + 6: return keyIdLeft;
+        case 6 * 12 + 7: return keyIdDown;
+        case 6 * 12 + 8: return keyIdRight;
+        case 7 * 12 + 0: return keyIdPower;
+        case 7 * 12 + 1: return keyIdJogPress;
+        case 7 * 12 + 3: return keyIdJogDown;
+        case 7 * 12 + 4: return keyIdJogUp;
+        default: return KeyId(keyIdKeyboard + sense * 12 + strobe);
+    }
+}
+
 constexpr int spitzTabletKeyY = 665;
 
 // ASIC9 keyboard columns and Port AB bits.
@@ -190,6 +215,27 @@ constexpr int siboKeyIndex(KeyId key, DeviceType5 type) {
     const int index = key - (asic2 ? keyIdAsic2Keyboard : keyIdSiboKeyboard);
     const int rows = asic2 ? 8 : 11;
     return index >= 0 && siboKey(index / rows, index % rows, type) == key && key != keyInvalid ? index : -1;
+}
+
+namespace tosa {
+constexpr KeyId MatrixKey(unsigned sense, unsigned strobe) {
+    constexpr uint16_t switches[] = {0xe2, 0xef, 0xef, 0x1ff, 0x2ff, 0x45f, 0xff};
+    if (sense >= 7 || strobe >= 11 || !(switches[sense] & (1u << strobe))) return keyInvalid;
+    switch (sense * 11 + strobe) {
+        case 3 * 11 + 4: return keyIdHard2;
+        case 3 * 11 + 5: return keyIdBack;
+        case 3 * 11 + 6: return keyIdSelect;
+        case 4 * 11 + 4: return keyIdHard1;
+        case 4 * 11 + 5: return keyIdHome;
+        case 5 * 11 + 4: return keyIdHard3;
+        case 5 * 11 + 6: return keyIdUp;
+        case 6 * 11 + 4: return keyIdHard4;
+        case 6 * 11 + 5: return keyIdLeft;
+        case 6 * 11 + 6: return keyIdDown;
+        case 6 * 11 + 7: return keyIdRight;
+        default: return KeyId(keyIdTosaKeyboard + sense * 11 + strobe);
+    }
+}
 }
 
 struct Keypad *keypadInit(struct PxaGpio *gpio, bool matrixHasPullUps);

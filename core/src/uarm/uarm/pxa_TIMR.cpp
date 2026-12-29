@@ -31,6 +31,8 @@ struct PxaTimr {
     uint32_t (*elapsedTicks)(void*);
     void (*reschedule)(void*);
     void* clockContext;
+    void (*watchdogReset)(void*);
+    void* watchdogContext;
 
     template <typename T>
     void DoSaveLoad(T &chunkHelper, uint32_t version);
@@ -50,11 +52,21 @@ static void pxaTimrPrvRaiseLowerInts(struct PxaTimr *timr) {
     }
 }
 
+void pxaTimrSetWatchdogReset(PxaTimr* timr, void (*reset)(void*), void* context) {
+    timr->watchdogReset = reset;
+    timr->watchdogContext = context;
+}
+
+static void pxaTimrWatchdogFired(PxaTimr* timr) {
+    if (!timr->watchdogReset) ERR("WDT fires\n");
+    timr->watchdogReset(timr->watchdogContext);
+}
+
 static void pxaTimrPrvCheckMatchSingleStep(struct PxaTimr *timr, uint_fast8_t idx) {
     uint_fast8_t v = 1UL << idx;
 
     if (timr->OSCR == timr->OSMR[idx]) {
-        if (idx == 3 && timr->OWER) ERR("WDT fires\n");
+        if (idx == 3 && timr->OWER) pxaTimrWatchdogFired(timr);
 
         if (timr->OIER & v) timr->OSSR |= v;
     }
@@ -66,7 +78,7 @@ static void pxaTimrPrvCheckMatchMultiStep(struct PxaTimr *timr, uint_fast8_t idx
 
     const uint32_t delta = timr->OSMR[idx] - oscrOld;
     if (delta && batchedTicks >= delta) {
-        if (idx == 3 && timr->OWER) ERR("WDT fires\n");
+        if (idx == 3 && timr->OWER) pxaTimrWatchdogFired(timr);
 
         if (timr->OIER & v) timr->OSSR |= v;
     }

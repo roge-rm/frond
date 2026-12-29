@@ -137,10 +137,18 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 | Apple eMate 300 | 2.2 | 480×320 grey | SRAM and 5 V flash PC Card | yes | Sharp ASK and IrDA | | PC Card modem | Newton Dock |
 | Apple MessagePad 2000 and 2100 | 2.1 | 320×480 grey | internal flash | | | | PC Card Ethernet on MessagePad 2000 | Newton Dock on MessagePad 2000 |
 | **Linux, ARM** | | | | | | | | |
+| Sharp Zaurus SL-5500 | Sharp Qtopia (Linux) | 240×320 colour | CF and SD | buzzer and headphones | | | | USB PC Link on 3.10 |
+| Sharp Zaurus SL-B500 and SL-5600 | Sharp Qtopia (Linux) | 240×320 colour | CF and SD | speaker and headphones | | serial port | | USB PC Link |
+| Sharp Zaurus SL-C700 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | yes | CF network card, IR phone | USB |
+| Sharp Zaurus SL-C750 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | yes | CF network card, IR phone | USB |
+| Sharp Zaurus SL-C760 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | yes | CF network card, IR phone | USB |
+| Sharp Zaurus SL-C860 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | yes | CF network card, IR phone | USB |
+| Sharp Zaurus SL-A300 | Sharp Qtopia (Linux) | 240×320 colour | SD and optional CF backpack | yes | yes | | | USB |
 | Sharp Zaurus SL-C3000 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
 | Sharp Zaurus SL-C1000 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
 | Sharp Zaurus SL-C3100 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
 | Sharp Zaurus SL-C3200 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
+| [Sharp Zaurus SL-6000L](#sharp-zaurus-sl-6000l) | Sharp Qtopia (Linux) | 480×640 colour | SD and CF, second CF in jacket | yes | SIR | | Virtual Wi-Fi | USB PC Link, serial |
 | Nokia 770 | Maemo 2.2 | 800×480 colour | RS-MMC | yes | | yes | Wi-Fi | |
 | Nokia N800 | Maemo 4.1 | 800×480 colour | two SD slots | yes | | yes | Wi-Fi, FM | USB |
 | Nokia N810 | Maemo 4.1 | 800×480 colour | miniSD, 2 GB internal | yes | | yes | Wi-Fi, serial GPS | USB |
@@ -360,9 +368,17 @@ Which file each device takes. The sections below cover the ones that need more.
 | Nokia N800 | | `onenand.bin` from the [Diablo firmware import](#nokia-n800-and-n810) |
 | Nokia N810 | | `onenand.bin` from the [Diablo firmware import](#nokia-n800-and-n810) |
 | Nokia N900 | | Prepared [Maemo 5 machine](#nokia-n900) |
+| Sharp Zaurus SL-5500 | 16 MiB stock NOR image, `OSPACK` | optional raw SD and CF images |
+| Sharp Zaurus SL-B500 and SL-5600 | | [Raw NAND with spare bytes from the stock card updater](#sharp-zaurus-sl-b500) |
+| Sharp Zaurus SL-C700 | | `SYSTC700.DBK` or raw NAND with spare bytes |
+| Sharp Zaurus SL-C750 | | `SYSTC750.DBK` or raw NAND with spare bytes |
+| Sharp Zaurus SL-C760 | | `SYSTC760.DBK` or raw NAND with spare bytes |
+| Sharp Zaurus SL-C860 | | `SYSTC860.DBK` or raw NAND with spare bytes |
+| Sharp Zaurus SL-A300 | `all.nb0` from the Sharp 1.10, 1.20 or 1.50 updater | none |
 | Sharp Zaurus SL-C3000 | optional CS0 boot PROM dump | `SYSTC300.DBK` backup or raw NAND dump with spare bytes, plus a CF image or Sharp's HDD1 archive |
 | Sharp Zaurus SL-C1000 | optional CS0 dump for fonts | `SYSTC100.DBK` or raw NAND with spare bytes |
 | Sharp Zaurus SL-C3100 and SL-C3200 | optional CS0 dump for fonts | `SYSTC310.DBK`, `SYSTC320.DBK` or raw NAND with spare bytes, plus an internal CF image, Sharp HDD1 or TRIsoft SYSPART ZIP |
+| [Sharp Zaurus SL-6000L](#sharp-zaurus-sl-6000l) | | `SYST0006.DBK` or 64 MiB raw NAND including spare bytes |
 
 Frond works out the device from the NOR and never changes your files. To try a ROM it doesn't recognise, turn on [Allow unsupported ROMs](#allow-unsupported-roms) in Settings and pick the device yourself. The exact SIBO ROM versions are in [Psion SIBO](#psion-sibo). Which ROM each 68k device and the Zodiac take is above.
 
@@ -645,6 +661,30 @@ Run `python3 tools/nokia-770-import.py FIRMWARE MACHINE-FOLDER` on the stock Nok
 
 Frond saves the internal storage and card files with the machine. A live save reopens where you left off. If a host link or audio decoder was active during the save, Maemo starts from the saved storage. **Hard reset** restarts the tablet from power off and keeps files and settings. The buttons to the left of the screen are the directional pad, Back, Menu and Home. On a hardware keyboard, Escape is Back, F4 and F5 are Menu and Home, F6 is Full screen, F7 and F8 are Zoom in and Zoom out, and F10 is Power. The card slot takes RS-MMC images. To reset Maemo’s settings, use **Restore original settings** in the guest Control panel. **USB cable** connects the virtual host to Maemo’s mass-storage gadget. Use Frond’s MMC tools to copy files.
 
+### Sharp Zaurus SL-5500
+
+Choose **Add machine → Sharp Zaurus SL-5500** and select the complete 16 MiB `OSPACK` NOR image. On the first start, wait for Sharp’s reset to finish, then press **On/Off**. Tap the Welcome screen and follow Qtopia’s calibration, time, owner and security screens.
+
+Use **Show keyboard** in Display settings to slide the cover down and reveal the QWERTY keys. Hold **Menu** to switch the front light.
+
+For PC Link on stock 3.10, open **Settings → PC Link** in Qtopia, choose **USB – TCP/IP (advanced)** and tap **OK**. Allow about 50 guest seconds for the stock service to start, then choose **PC Link…** in Frond to copy files to or from **Main_Memory**.
+
+The SL-5500 stores its home files in a RAM disk. Saving the machine keeps those files. **Hard reset** clears them and starts setup again. SD and CompactFlash files stay on their cards.
+
+### Sharp Zaurus SL-B500
+
+Extract the Japanese SL-B500 1.50 or English SL-5600 1.32 E card updater to a directory containing `zImage.bin`, `initrd.bin` and `mversion.bin`. Build a raw NAND image with spare bytes. For the Japanese updater, run
+
+```sh
+python3 tools/create-zaurus-nand.py --model SL-B500 --updater-dir updater --output sl-b500.nand
+```
+
+For the English updater, use `--model SL-5600` and give the image its own output name. In **Add machine → Sharp**, choose **SL-B500** and pick the prepared image under **NAND backup**. The first boot prepares home storage before Qtopia setup. Leave the machine running through the Sharp and Zaurus wait screens.
+
+The machine folder keeps the NAND and saved state. **Hard reset** restores the stock internal home files. The SD and CompactFlash cards stay with the machine.
+
+Set **PC Link → USB (TCP/IP)** in Qtopia and open **PC Link…** in Frond. It shows **Main Memory** and the SD and CF cards that Qtopia has mounted. **Start in update mode** is unavailable.
+
 ### Sharp Zaurus SL-C3000
 
 Choose **Add machine → Sharp Zaurus SL-C3000**. Pick an SL-C3000 `SYSTC300.DBK` backup or raw NAND dump with spare bytes, and supply the internal disk. Frond keeps its own copies of these images.
@@ -654,6 +694,21 @@ Choose **Add machine → Sharp Zaurus SL-C3000**. Pick an SL-C3000 `SYSTC300.DBK
 - **CS0 boot PROM** is optional. With an existing CF image, supplying a CS0 dump boots through it. For a new CF image, the builder uses a CS0 dump to fill the empty stock LC Fonts. Without one it fills them with look-alike fonts, so the machine still boots straight into the kernel.
 
 New machines start on **Fast**, the JIT. Choose **Exact** for the interpreter. On the first boot, follow Qtopia’s touchscreen, date and owner setup. A fresh start can take several minutes. Sharp 1.01 NAND backups from Conics, TRIsoft and an original SL-C3000 have reached setup. A reconstructed Sharp 1.11 image has reached touchscreen setup in Exact. The TRIsoft English backup can be restored through Qtopia’s **Backup/Restore** from `Backup_Files` at the root of a partitioned FAT16 SD image. An OpenZaurus kernel also needs its matching root filesystem.
+
+#### SL-C700, SL-C750, SL-C760 and SL-C860
+
+Choose the model under **Add machine → Sharp** and pick its DBK backup or raw NAND with spare bytes. On first boot, follow the Qtopia setup on screen. The machine folder keeps the NAND, saved state and any inserted card images together.
+
+Set **PC Link → USB (TCP/IP)** in Qtopia. Open **PC Link…** on Linux, macOS or Android to copy files to and from **Main Memory** and any SD or CF cards Qtopia has mounted. Use **Applications** to queue an IPK on an ejected SD or CF card, then insert it and open the package in Qtopia. Use Qtopia's **Backup/Restore** with a card.
+
+**Start in update mode…** opens Sharp's maintenance menu when the backup includes it. The CF camera and Intellisync are greyed out.
+
+On the SL-C860, insert an SD or CF card. In Qtopia, open **Settings**, **PC Link**, choose **Storage** and the card, then tap **OK**. In Frond, choose **Read first sector** under **USB cable** to check the connection.
+#### SL-A300
+
+Choose **SL-A300** under **Add machine → Sharp** and select `all.nb0` from Sharp's 1.10, 1.20 or 1.50 updater. The NOR includes the bootloader. Stock 1.50 opens Japanese Qtopia. Tap the welcome screen and the five calibration targets, then confirm the date and time, owner and security pages.
+
+Sessions save the NOR and RAM. The SD slot is built in and the CF slot is on the optional backpack. To copy files, open **PC Link…** under Storage on desktop or **More** on Android and choose **Main Memory**.
 
 #### SL-C1000, SL-C3100 and SL-C3200
 
@@ -705,6 +760,22 @@ out/frond SYSTC300.DBK --device sharp-zaurus-sl-c3000 --microdrive microdrive.im
 ```
 
 Add `--spitz-prom cs0.bin` to boot through a CS0 dump. The core opens the internal image read-only by default. Pass `--microdrive-writable` with a working copy to keep disk writes. Use `--cf` for a raw image in the external CF slot and `--mmc` with `--sd` for a legacy MMC image. See the [developer reference](developer-reference.md#command-line) for USB probes and command line options.
+
+### Sharp Zaurus SL-6000L
+
+In **Add machine**, choose **Sharp Zaurus SL-6000L** and select the NAND backup. Use `SYST0006.DBK` from the stock English 1.12 E backup or a raw NAND image with spare bytes for this model.
+
+If stock setup puts the machine to sleep, hold Power for about three guest seconds and give Qtopia time to redraw. Type with the host keyboard or tap the drawn keys. F1 through F4 open Calendar, Address Book, Menu and Mail. F8 is Record, F9 is cradle Sync and F10 is Power.
+
+This command starts the stand-alone core with the stock backup.
+
+```sh
+out/frond SYST0006.DBK --device sharp-zaurus-sl-6000l
+```
+
+Choose **Virtual Wi-Fi** under **Network**. In the Zaurus Network settings, add a Wireless LAN service for the open network **Frond** and leave DHCP on.
+
+For **PC Link**, open the Zaurus PC Link settings and choose **USB – TCP/IP (advanced)**. PC Link in Frond gives you access to mounted cards. You can attach the expansion jacket and import its CompactFlash image in the machine's storage controls.
 
 ## Running a machine
 
@@ -788,7 +859,7 @@ Set these when you add a machine, or in Edit settings while it's stopped. On And
 | Music output | Zodiac only. Where the games' music goes. See [Music output](#music-output). |
 | Contrast | The grey 68k Palms and Dana only. 0 to 100, default 50, lower fades the ink and higher darkens the panel. It's in the Display panel too and is saved with the machine. |
 | Battery | Maximum (the default, with Charging off), Set level (a 0 to 100 slider) or Computer battery, which follows this computer's level and charging, read about once a minute (a computer with no battery reads 100% on external power). On Android it is Battery of the phone or tablet and follows that. Charging says whether the device sits on its charger, for Maximum and Set level. Low levels bring up the device's own warnings and auto-off. It applies at once, is in the Settings panel (Display on Android) too, and is saved with the machine. Greyed in that panel on devices that don't have it yet, and Charging is greyed there where the charger isn't modelled (the saved choice is kept). |
-| Speed | Original, 1.5×, 2×, 3×, 4×, 8× or Uncapped (the 68k Palms stop at 4×); the multiples run that many times faster than Original. On the 68k Palms and Dana, Original runs at the real clock (16.58 MHz on the Pilots, PalmPilots, Palm III, IIIx, IIIe, IIIxe, V, m100 and m105, 20.25 MHz on the Vx and IIIc, 33.16 MHz on the m125, m130, m500, c500, m505, m515, m520 and CLIÉ T415) and Uncapped lets the host run it as fast as it can (timers stay real time); it's in the Display panel or sheet too and applies at once. On the other devices Original follows the clock the OS sets (416 MHz on the Tungsten T5 and LifeDrive, 312 MHz turbo on the T|X, Treo 650 and Zire 72, about 199 MHz on the E2, E3, Zire 31 and TG50, 200 MHz on the Z22 and up to 123 MHz on the CLIÉ Handheld Engine models, lower when the OS slows the chip down) and Uncapped passes `--mips 3000`; both apply at the next start. The rx1950 runs at 296 MHz, the Zaurus at 416 MHz, the HP 360LX at 60 MHz, the Revo and Series 5mx family at 36.86 MHz and the Series 5, Osaris and Geofox One at 18.43 MHz. |
+| Speed | Original, 1.5×, 2×, 3×, 4×, 8× or Uncapped (the 68k Palms stop at 4×); the multiples run that many times faster than Original. On the 68k Palms and Dana, Original runs at the real clock (16.58 MHz on the Pilots, PalmPilots, Palm III, IIIx, IIIe, IIIxe, V, m100 and m105, 20.25 MHz on the Vx and IIIc, 33.16 MHz on the m125, m130, m500, c500, m505, m515, m520 and CLIÉ T415) and Uncapped lets the host run it as fast as it can (timers stay real time); it's in the Display panel or sheet too and applies at once. On the other devices Original follows the clock the OS sets (416 MHz on the Tungsten T5 and LifeDrive, 312 MHz turbo on the T|X, Treo 650 and Zire 72, about 199 MHz on the E2, E3, Zire 31 and TG50, 200 MHz on the Z22 and up to 123 MHz on the CLIÉ Handheld Engine models, lower when the OS slows the chip down) and Uncapped passes `--mips 3000`; both apply at the next start. The rx1950 runs at 296 MHz, the SL-A300 at about 199 MHz, the SL-C1000 to SL-C3200 at 416 MHz, the SL-6000L at 398 MHz, the HP 360LX at 60 MHz, the Revo and Series 5mx family at 36.86 MHz and the Series 5, Osaris and Geofox One at 18.43 MHz. |
 | Engine | Exact or Fast. See [Engines](#engines). New machines start on Fast. The 68k Palms, the Danas and the HP 360LX only run Exact, so it never shows there. |
 
 Android also has Settings in the home menu: Orientation (follow the phone, portrait or landscape), Touch controls, the controller keys, and under Advanced the gdb server and its port. On Linux Touch controls is in Settings.
@@ -1460,23 +1531,39 @@ What each device has, beyond the [Devices](#devices) table. The additional CLIÉ
 | Web pages in Blazer | | | yes | yes |
 | Input | Graffiti | QWERTY | QWERTY, Graffiti on 180g | QWERTY |
 
-| | X51v | h4350 | rx1950 | rx5915 | iPAQ 210 | Microsoft Device Emulator | Zaurus | HP 360LX | Psion Revo family | Psion 5mx family | Series 5 | Osaris | Geofox One | Nokia 770 | Nokia N800 | Nokia N810 | Nokia N900 |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---| --- | --- | --- | --- |
-| Sound | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | buzzer | yes | yes | yes | yes | yes |
-| Low-latency audio | | shorter queue | shorter queue | shorter queue | shorter queue | | shorter queue | | | | | | |  |  |  |  |
-| Microphone | yes | yes | yes | yes | yes | yes | yes | | | yes | yes | | yes | yes | yes | yes | yes |
-| Network | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi, CF Ethernet | CS8900, NE2000, GSM on supported images | CF network card, IR dial-up | Serial and PC Card dial-up, PC Card Ethernet | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR, serial and PC Card dial-up | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi |
-| Serial port | ActiveSync, RAPI 1 | ActiveSync, RAPI 1 | ActiveSync | | | COM1–3, ActiveSync on COM1 | not offered | yes | yes, the dock | yes | yes | yes | yes |  |  |  |  |
-| USB HotSync | ActiveSync | not offered | ActiveSync | ActiveSync | ActiveSync, USB serial route | | PC Link | | | | | | |  |  |  |  |
-| ActiveSync over DMA | | | | | | yes | | | | | | | |  |  |  |  |
-| Infrared beaming | yes | yes | yes | | | UART2 with guest driver | yes | yes | yes | yes | yes | yes | yes |  |  |  |  |
-| Mobile phone (infrared) | | | | | | | yes | | yes | yes | yes | yes | yes |  |  |  |  |
-| Dial-up modem | | | | | | | | yes | yes | yes | yes | yes | yes |  |  |  |  |
-| Card | SD and CompactFlash | SD | SD | SD | SD, SDHC and CompactFlash | Folder share | CompactFlash and SD | CompactFlash, PC Card | none | CompactFlash | CompactFlash | CompactFlash | PC Card | RS-MMC | SD and SD | miniSD and iNAND | microSD and eMMC |
-| Bluetooth | yes | yes | | yes | OPP | | | | | | | | | yes | yes | yes | yes |
-| USB dock | | | | | flash drive, keyboard, mouse, printer | | | | | | | | |  |  |  |  |
+| | X51v | h4350 | rx1950 | rx5915 | iPAQ 210 | Microsoft Device Emulator | Zaurus SL-C series | SL-5500 | SL-6000L | HP 360LX | Psion Revo family | Psion 5mx family | Series 5 | Osaris | Geofox One | Nokia 770 | Nokia N800 | Nokia N810 | Nokia N900 |
+|---|---|---|---|---|---|---|---|---| --- |---|---|---|---|---|---| --- | --- | --- | --- |
+| Sound | yes | yes | yes | yes | yes | yes | yes | buzzer and headphones | yes | yes | yes | yes | yes | buzzer | yes | yes | yes | yes | yes |
+| Low-latency audio | | shorter queue | shorter queue | shorter queue | shorter queue | | shorter queue |  | shorter queue | | | | | | |  |  |  |  |
+| Microphone | yes | yes | yes | yes | yes | yes | SL-C700 to SL-C860 | external | yes | | | yes | yes | | yes | yes | yes | yes | yes |
+| Network | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi, CF Ethernet | CS8900, NE2000, GSM on supported images | CF network card, IR dial-up |  | Virtual Wi-Fi | Serial and PC Card dial-up, PC Card Ethernet | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR, serial and PC Card dial-up | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi |
+| Serial port | ActiveSync, RAPI 1 | ActiveSync, RAPI 1 | ActiveSync | | | COM1–3, ActiveSync on COM1 | SL-C700 to SL-C860 |  | yes | yes | yes, the dock | yes | yes | yes | yes |  |  |  |  |
+| USB HotSync | ActiveSync | not offered | ActiveSync | ActiveSync | ActiveSync, USB serial route | | PC Link | PC Link on 3.10 | PC Link | | | | | | |  |  |  |  |
+| ActiveSync over DMA | | | | | | yes | |  |  | | | | | | |  |  |  |  |
+| Infrared beaming | yes | yes | yes | | | UART2 with guest driver | yes |  | SIR | yes | yes | yes | yes | yes | yes |  |  |  |  |
+| Mobile phone (infrared) | | | | | | | yes |  |  | | yes | yes | yes | yes | yes |  |  |  |  |
+| Dial-up modem | | | | | | | |  |  | yes | yes | yes | yes | yes | yes |  |  |  |  |
+| Card | SD and CompactFlash | SD | SD | SD | SD, SDHC and CompactFlash | Folder share | CompactFlash and SD | CompactFlash and SD | SD, main CF and jacket CF | CompactFlash, PC Card | none | CompactFlash | CompactFlash | CompactFlash | PC Card | RS-MMC | SD and SD | miniSD and iNAND | microSD and eMMC |
+| Bluetooth | yes | yes | | yes | OPP | | |  |  | | | | | | | yes | yes | yes | yes |
+| USB dock | | | | | flash drive, keyboard, mouse, printer | | |  | read-only flash drive | | | | | | |  |  |  |  |
 
 The Psion Revo family is the Revo, Revo Plus and 618c. The Psion 5mx family is the Series 5mx, Ericsson MC218 and Series 5mx Pro.
+
+| SL-A300 | Availability |
+|---|---|
+| Storage | SD and optional CF backpack |
+| USB | PC Link file transfers with stock 1.50. |
+| Infrared | Stock driver and local infrared endpoint. Stock beaming remains unverified. |
+| Audio | Speaker and headphone playback in stock Sound Settings. Microphone input is emulated. |
+| Sessions | Saves and reopens the calibrated Qtopia launcher. |
+
+| SL-B500 and SL-5600 | Availability |
+|---|---|
+| Storage | SD and CompactFlash |
+| USB | PC Link file transfers in USB (TCP/IP) mode |
+| Audio | Speaker and headphones. The SL-5600 also records to SD in Voice Recorder. |
+| Serial and infrared | Serial and infrared endpoints |
+| Sessions | Saves the stock Qtopia session and its NAND. |
 
 | Jornada | Screen and input | RAM | Engine | Sessions |
 |---|---|---|---|---|

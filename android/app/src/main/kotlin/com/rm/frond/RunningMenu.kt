@@ -57,14 +57,15 @@ object RunningMenu {
         rows += Row(Id.DISPLAY, "Settings…", group = 1)
         if (device.phoneRadio) rows += Row(Id.PHONE, "Phone…", onOff(s.phonePowered), enabled = !s.busy, group = 1)
         rows += Row(Id.CONNECTIONS, "Connections…", group = 1)
-        if (device.zaurus) {
+        if (device.zaurusPcLink) {
+            val driveAttached = if (!device.zaurusUsbHost || device.zaurusTosa) false else s.zaurusUsbDriveAttached
             val portUse = when {
-                s.zaurusUsbDriveAttached == true -> "USB flash drive inserted"
+                driveAttached == true -> "USB flash drive inserted"
                 s.zaurusUsbCable != null && s.zaurusUsbCable != ZaurusUsbMode.OFF -> "USB cable connected"
                 else -> null
             }
             rows += Row(Id.PC_LINK, "PC Link…", portUse,
-                enabled = !s.busy && ZaurusUsbMode.portFree(s.zaurusUsbCable, s.zaurusUsbDriveAttached), group = 1)
+                enabled = !s.busy && ZaurusUsbMode.portFree(s.zaurusUsbCable, driveAttached), group = 1)
         }
         rows += Row(Id.SCREENSHOT, "Screenshot", group = 1)
         rows += Row(Id.TOUCH_CONTROLS, "Touch controls", if (s.touchHidden) "Hidden" else "Shown", group = 2)
@@ -72,8 +73,8 @@ object RunningMenu {
         rows += Row(Id.SAVE_COPY, "Save a copy…", enabled = !device.internalDisk, group = 2, note = if (device.internalDisk) NOT_ON_DEVICE else null)
         rows += Row(Id.LOG, "Emulator log…", group = 2)
         rows += Row(Id.RESET, "Reset…", group = 3)
-        if (device.zaurus) rows += Row(Id.UPDATE_MODE, "Start in update mode…", enabled = s.zaurusUpdateMode == true && !s.busy, group = 3,
-            note = if (s.zaurusUpdateMode == false) NO_UPDATE_MODE else null)
+        if (device.zaurus && !device.zaurusTosa) rows += Row(Id.UPDATE_MODE, "Start in update mode…", enabled = !device.zaurusPoodle && s.zaurusUpdateMode == true && !s.busy, group = 3,
+            note = if (device.zaurusPoodle || s.zaurusUpdateMode == false) NO_UPDATE_MODE else null)
         rows += Row(Id.HARD_RESET, "Hard reset…", enabled = device.hardResetWorks, destructive = true, group = 3,
             note = if (device.hardResetWorks) null else Device.HARDWARE_REASON)
         return rows

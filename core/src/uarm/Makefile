@@ -23,7 +23,16 @@ SOURCE_C = 								\
 SOURCE_CXX =		 					\
 	uarm/SoC.cpp 						\
 	uarm/spitz_nand.cpp \
+	uarm/tc6393.cpp \
+	uarm/tc6393_display.cpp \
+	uarm/tc6393_usb.cpp \
+	uarm/tosa_wifi.cpp			\
+	uarm/tosa_slots.cpp			\
+	uarm/tosa_board.cpp \
+	uarm/tosa_controls.cpp \
 	uarm/spitz_nand_image.cpp \
+	uarm/w100_display.cpp \
+	uarm/w100_drawing.cpp \
 	uarm/h4350_board.cpp \
 	uarm/h4350_wifi.cpp \
 	uarm/pxa_prism_socket.cpp \

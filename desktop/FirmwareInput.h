@@ -19,6 +19,7 @@
 #include <vector>
 #include "clie_hhe_import.h"
 #include "device_profile5.h"
+#include "a300_firmware.h"
 #include "ZipfileWalker.h"
 #include "h4350_firmware.h"
 #include "treo650_firmware.h"
@@ -63,7 +64,11 @@ inline bool nokia770Nand(QFile& file) {
         return file.seek(qint64(offset)) && file.read(reinterpret_cast<char*>(bytes), qint64(count)) == qint64(count);
     });
 }
-inline bool isZaurus(Device device) { return deviceTypeIsZaurus5(int(device)); }
+inline bool isA300(Device device) { return int(device) == deviceTypeA300; }
+inline bool isTosa(Device device) { return int(device) == deviceTypeTosa; }
+inline bool isZaurus(Device device) { return deviceTypeIsZaurus5(int(device)) || isTosa(device); }
+inline bool isCollie(Device device) { return int(device) == deviceTypeZaurusCollie; }
+inline bool zaurusPcLink(Device device) { return isZaurus(device) || isCollie(device) || isA300(device); }
 inline bool hasZaurusMicrodrive(Device device) { return deviceTypeHasZaurusMicrodrive5(int(device)); }
 inline bool isLifeDrive(Device device) { return int(device) == deviceTypePalmLifeDrive; }
 // The machine folder holds the device's internal disk, so it only copies whole and stopped.
@@ -141,7 +146,7 @@ inline constexpr Device ipaq210Device = static_cast<Device>(deviceTypeIpaq210);
 inline bool isIpaq210(Device device) { return device == ipaq210Device; }
 inline bool isClieNx73(Device device) { return deviceTypeIsClieNx73Board5(int(device)); }
 // A CF slot that also takes a network card.
-inline bool hasCfNetworkSlot(Device device) { return isZaurus(device) || isIpaq210(device) || isClieNx73(device); }
+inline bool hasCfNetworkSlot(Device device) { return deviceTypeIsZaurus5(int(device)) || isIpaq210(device) || isClieNx73(device); }
 inline constexpr Device aximX51vDevice = static_cast<Device>(deviceTypeAximX51v);
 
 inline x51vImage::Status aximX51vImage(QFile& file) {
@@ -347,7 +352,7 @@ inline bool isZodiac(Device device) {
 inline bool gdbServer(Device device) {
     if (device == Device::automatic) return true;
     const auto board = profile(device).board;
-    return board != DeviceBoard5::imx1Zodiac && board != DeviceBoard5::s3c2442Rx1950 && !isRx5915(device) &&
+    return board != DeviceBoard5::imx1Zodiac && board != DeviceBoard5::s3c2442Rx1950 && !isRx5915(device) && !isCollie(device) &&
            board != DeviceBoard5::s3c2410Z22 && !deviceTypeIsPsionEpoc5(int(device)) && !isHp360lx(device) &&
            !isSibo(device) && !isMde(device) && !isIpaq210(device) && (!isClieSplit(device) || deviceTypeIsClieNx5(int(device))) && !isMaemo(device) &&
            !deviceTypeIsJornada5(int(device));
@@ -443,7 +448,7 @@ inline bool infraredPrinter(Device device) {
 }
 inline bool serialPrinter(Device device) { return psionLink(device) || ((isSibo(device) || isHp360lx(device)) && capabilities(device).serial); }
 inline bool headphonesSupported(Device device) {
-    return int(device) == deviceTypeEmate300 || isH4350(device) || isIpaq210(device) || isRx5915(device) || isZaurus(device) || isClieHhe(device) || isMaemo(device) ||
+    return isA300(device) || isCollie(device) || int(device) == deviceTypeEmate300 || isH4350(device) || isIpaq210(device) || isRx5915(device) || isZaurus(device) || isClieHhe(device) || isMaemo(device) ||
            int(device) == deviceTypePalmTungstenE || int(device) == deviceTypePalmZire71 ||
            device == treo600Device ||
            deviceTypeIsClieTjCodec5(int(device)) || deviceTypeIsClieNx5(DeviceType5(int(device))) || int(device) == deviceTypeAximX51v ||
@@ -466,11 +471,11 @@ inline bool irPcLink(Device device) {
 }
 // The device's USB is a network link (RNDIS) with no host endpoint: on or off.
 inline bool usbNetwork(Device device) {
-    return device != Device::automatic && !palmOs(device) && !deviceTypeIsJornada5(int(device));
+    return device != Device::automatic && !palmOs(device) && !isA300(device) && !isCollie(device) && !deviceTypeIsJornada5(int(device));
 }
 // These cores start on Fast and need an explicit Exact override.
 inline bool coreDefaultsFast(Device device) {
-    return isRita(device) || isZaurus(device) || device == Device::zire31 || nandBootDevice(device) || deviceTypeIsPsionEpoc5(int(device)) ||
+    return isA300(device) || isCollie(device) || isRita(device) || isZaurus(device) || device == Device::zire31 || nandBootDevice(device) || deviceTypeIsPsionEpoc5(int(device)) ||
            deviceTypeIsPsion5mxFamily5(int(device)) || deviceTypeIsPxaTreo5(int(device)) || isPalmUpdater(device) || int(device) == deviceTypePalmTungstenC || int(device) == deviceTypePalmTungstenT3 || isMde(device) || isH4350(device) || isIpaq210(device) || device == aximX51vDevice || deviceTypeIsPalmOmap15xx5(int(device)) || (isClieSplit(device) && !deviceTypeIsClieNx5(int(device))) || isNokiaN8x0(device) || isRx5915(device);
 }
 // A 68k device has no JIT to pick and the HP 360LX and Jornadas always run Exact.
@@ -811,12 +816,22 @@ inline magiccapImage::Result magiccapRom(QFile& rom) {
     return magiccapImage::Inspect(reinterpret_cast<const uint8_t*>(bytes.constData()), size_t(bytes.size()));
 }
 
+inline bool a300Stock(QFile& nor) {
+    if (nor.size() != qint64(a300Firmware::updaterBytes) && nor.size() != qint64(a300Firmware::norBytes)) return false;
+    if (!nor.seek(0) || nor.peek(4) != QByteArray("\xfe\x03\x00\xea", 4)) return false;
+    const auto bytes = nor.readAll();
+    return bytes.size() == nor.size() &&
+           a300Firmware::IsStock(reinterpret_cast<const uint8_t*>(bytes.constData()), size_t(bytes.size()));
+}
+
 inline Device detectDevice(const QString& norPath) {
     if (auto model = treoArchive(norPath); model != Device::automatic) return model;
     QFile nor(norPath);
     if (!QFileInfo(norPath).isFile() || !nor.open(QIODevice::ReadOnly)) return Device::automatic;
     if (const auto updater = palmUpdater(nor); updater.device != Device::automatic)
         return pickerOffers(int(updater.device)) ? updater.device : Device::automatic;
+    if (a300Stock(nor))
+        return static_cast<Device>(deviceTypeA300);
     if (rx5915Firmware(nor) == rx5915Image::Status::accepted) return static_cast<Device>(deviceTypeRx5915);
     if (const auto newton = detectNewton(nor); newton.bootable(true))
         return static_cast<Device>(newton.device);
@@ -929,6 +944,15 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
         if (!updater.stock && !(unsupported && unsupported->tolerate()))
             return QStringLiteral("This firmware updater needs Allow unsupported ROMs in Settings.");
         if (resolved) *resolved = updater.device;
+        return {};
+    }
+    const bool a300Image = a300Stock(nor);
+    if (isA300(chosen) || a300Image) {
+        if (chosen != Device::automatic && !isA300(chosen))
+            return QStringLiteral("This firmware is for the Sharp Zaurus SL-A300.");
+        if (!a300Image) return QStringLiteral("Choose the stock SL-A300 all.nb0 for Sharp 1.10, 1.20 or 1.50.");
+        if (!nandPath.isEmpty()) return QStringLiteral("The Sharp Zaurus SL-A300 takes one NOR image.");
+        if (resolved) *resolved = static_cast<Device>(deviceTypeA300);
         return {};
     }
     rx5915Image::Info rx5915;
@@ -1128,6 +1152,18 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
     }
     const auto header = norHeader(nor);
     const auto detected = inspectNor(nor).profile;
+    constexpr auto collie = static_cast<Device>(deviceTypeZaurusCollie);
+    const bool collieImage = detected && detected->deviceType == deviceTypeZaurusCollie;
+    if (collieImage || isCollie(chosen)) {
+        if (!collieImage) return QStringLiteral("Choose a complete 16 MiB Sharp SL-5500 NOR image.");
+        if (chosen != Device::automatic && chosen != collie)
+            return QStringLiteral("This firmware is for the Sharp Zaurus SL-5500.");
+        if (!pickerOffers(deviceTypeZaurusCollie))
+            return QStringLiteral("The Sharp Zaurus SL-5500 isn't available yet.");
+        if (!nandPath.isEmpty()) return QStringLiteral("The Sharp Zaurus SL-5500 takes one firmware image.");
+        if (resolved) *resolved = collie;
+        return {};
+    }
     if (detected && !detected->frontend.available)
         return QStringLiteral("The %1 isn't supported yet. Choose another device.").arg(QString::fromUtf8(detected->displayName));
     const auto epoc = epocRom(nor);
