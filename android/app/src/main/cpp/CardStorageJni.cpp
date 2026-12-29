@@ -588,9 +588,10 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_Peripherals_usbChoices(
 
 extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_Peripherals_card(
     JNIEnv* env, jclass, jstring device, jstring name, jboolean insert, jstring modem, jstring ethernet,
-    jstring waveLan, jstring gsm, jboolean storageBusy) {
+    jstring waveLan, jstring gsm, jboolean storageBusy, jstring camera, jboolean storageKnown) {
     const frondPeripheral::Peripherals parts(deviceTypeNamed5(utf8(env, device).c_str()));
     const auto result = parts.card(utf8(env, name),
-        {utf8(env, modem), utf8(env, ethernet), utf8(env, waveLan), utf8(env, gsm), bool(storageBusy)}, insert);
+        {utf8(env, modem), utf8(env, ethernet), utf8(env, waveLan), utf8(env, gsm), bool(storageBusy),
+         utf8(env, camera), bool(storageKnown)}, insert);
     return result ? env->NewStringUTF(result.command) : nullptr;
 }
