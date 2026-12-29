@@ -4903,7 +4903,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         // The button bar draws the LED only where the device has one.
         const auto* attentionProfile = deviceProfile5(soc->GetDeviceType());
         const uint8_t ledColours = attentionProfile ? attentionProfile->capabilities.ledColours : 0;
-        const bool zaurusClamshell = spitz && !deviceTypeIsPoodle5(deviceType);
+        const bool zaurusClamshell = deviceTypeIsZaurusClamshell5(deviceType);
         const bool spitzSwivelled = zaurusClamshell && soc->SpitzSwivelled();
         bool spitzPortrait = spitzSwivelled;
         int guestTurns = 0;

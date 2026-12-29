@@ -820,7 +820,7 @@ inline bool resolveCardSwap(const std::filesystem::path& folder, Contents& parse
                                                          {frondMachine::msSibling, frondMachine::msProSibling},
                                                          {frondMachine::sd2Sibling}};
     const auto* profile = deviceProfileNamed5(parsed.deviceName.c_str());
-    const bool zaurus = profile && deviceTypeIsZaurus5(profile->deviceType);
+    const bool zaurus = profile && deviceTypeIsZaurusNand5(profile->deviceType);
     for (size_t slot = 0; slot < slots.size(); ++slot) {
         const frondMachine::Media* saved = nullptr;
         for (const auto& media : parsed.media) {
