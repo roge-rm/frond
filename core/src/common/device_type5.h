@@ -329,8 +329,12 @@ inline constexpr bool deviceTypeIsPoodle5(int deviceType) {
     return deviceType == deviceTypeZaurusB500;
 }
 
+inline constexpr bool deviceTypeIsZaurusClamshell5(int deviceType) {
+    return deviceTypeIsSpitz5(deviceType) || deviceTypeIsCorgi5(deviceType);
+}
+
 inline constexpr bool deviceTypeIsZaurus5(int deviceType) {
-    return deviceTypeIsSpitz5(deviceType) || deviceTypeIsCorgi5(deviceType) || deviceTypeIsPoodle5(deviceType);
+    return deviceTypeIsZaurusClamshell5(deviceType) || deviceTypeIsPoodle5(deviceType);
 }
 
 inline constexpr bool deviceTypeIsZaurusNand5(int deviceType) {

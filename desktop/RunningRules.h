@@ -15,6 +15,12 @@
 // alone. The same rows as the Android bar's menu.
 namespace runningRules {
 
+// Tosa goes straight from the CF slot to USB. The Spitz boards query the SD family first.
+inline bool queryZaurusUsbHost(frondFirmware::Device device, QStringView reply) {
+    if (frondFirmware::isTosa(device)) return reply == u"cf-state" || reply == u"cf-protection";
+    return deviceTypeIsSpitz5(int(device)) && reply == u"zaurus-sd-family";
+}
+
 inline QString newtonGuestReason(frondFirmware::Device device, bool diagnostics, QStringView action) {
     if (diagnostics)
         return QObject::tr("Newton Dock is unavailable in eMate factory diagnostics.");
