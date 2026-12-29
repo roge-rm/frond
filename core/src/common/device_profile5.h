@@ -29,18 +29,18 @@ enum class DisplayMode {
     mode_240x400 = 21, mode_480x800 = 22, mode_800x480 = 23, mode_480x854 = 24, mode_640x480 = 25, mode_208x320 = 26, mode_336x240 = 27
 };
 
-enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand, hplxRom, treoDiskOnChip, siboRom, deviceEmulator, h4350DiskOnChip, ipaq210Nand, tungstenTNor, clieHhe, clieTj, sz68k, aximX51vDiskOnChip, nokia770Nand, nokiaN8x0OneNand, nokiaN900OneNand, magiccapRom, jornada720Rom, jornada820Rom, p900Flash, p800Flash, p910Flash, newtonRom, tungstenCNor, tungstenT3Nor, tungstenT5DiskOnChip, lifeDriveNor, palmOmap31xNor, treo700pNor, treo680DiskOnChip, centroMdoc, rx5915Mdoc, collieRom, a300Nor };
+enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand, hplxRom, treoDiskOnChip, siboRom, deviceEmulator, h4350DiskOnChip, ipaq210Nand, tungstenTNor, clieHhe, clieTj, sz68k, aximX51vDiskOnChip, nokia770Nand, nokiaN8x0OneNand, nokiaN900OneNand, magiccapRom, jornada720Rom, jornada820Rom, p900Flash, p800Flash, p910Flash, newtonRom, tungstenCNor, tungstenT3Nor, tungstenT5DiskOnChip, lifeDriveNor, palmOmap31xNor, treo700pNor, treo680DiskOnChip, centroMdoc, rx5915Mdoc, collieRom, a300Nor, be300Nand };
 enum class DeviceSupport5 { txDesktop, e2Desktop, zire72Desktop, inheritedUnverified, staged, reserved, experimentalDesktop, deviceEmulatorDesktop, desktop };
 // How a device is told from its firmware: the card header's company and HAL IDs, the NOR size, or a
 // big-endian 68k card header, an EPOC ROM image, a NAND boot header or an HP LX Windows CE ROM.
-enum class DeviceDetect5 { cardHeader, norSize, none, romHeader68k, epocRom, nandBoot, hplxRom, treoUpdater, siboRom, deviceEmulator, h4350Updater, ipaq210Update, clieHheSplit, aximX51vDisk, nokia770Nand, nokiaN8x0OneNand, nokiaN900OneNand, magiccapRom, jornada720Rom, jornada820Rom, p900Flash, p800Flash, p910Flash, newtonRom, tungstenT5Updater, lifeDriveUpdater, treo700pUpdater, treo680Updater, centroArchive, rx5915Disk, collieRom };
+enum class DeviceDetect5 { cardHeader, norSize, none, romHeader68k, epocRom, nandBoot, hplxRom, treoUpdater, siboRom, deviceEmulator, h4350Updater, ipaq210Update, clieHheSplit, aximX51vDisk, nokia770Nand, nokiaN8x0OneNand, nokiaN900OneNand, magiccapRom, jornada720Rom, jornada820Rom, p900Flash, p800Flash, p910Flash, newtonRom, tungstenT5Updater, lifeDriveUpdater, treo700pUpdater, treo680Updater, centroArchive, rx5915Disk, collieRom, be300Nand };
 // Which board model runs it. ez328, vz328 and sz328 run in frond-68k, the others in frond. imx1Zodiac is the
 // guarded i.MX1 machine behind SocIMX1 (imx1ClieTj the same machine behind SocClieTj), s3c2442Rx1950 the S3C2442 machine behind SocS3C2442, windermereRevo
 // the Windermere machine behind SocRevo.
 enum class DeviceBoard5 { pxa255E2, pxa270Tx, pxa270Zire72, paravirtual, none, pxa250SonyTG50, ez328, vz328, imx1Zodiac,
                           s3c2442Rx1950, pxa270Spitz, windermereRevo, pxa255Zire31, s3c2410Z22, sh7707HpLx, eigerSeries5, eigerOsaris, eigerGeofox,
                           pxa270Treo650, siboAsic9, s3c2410DeviceEmulator, pxa255H4350, pxa310Ipaq210, sa1100Series7,
-                          sa1110NetPad, omap1510TungstenT, sonyHhe, sz328, pxa270AximX51v, omap1710Nokia770, omap2420NokiaN8x0, omap3430NokiaN900, magiccapSony, magiccapEnvoy, sa1110Jornada720, sa1100Jornada820, rita, newtonA, newtonB, voyager, imx1ClieTj, pxa255TungstenC, pxa263TungstenT3, pxa270PalmDoc, pxa270LifeDrive, pxa270Treo700p, pxa270Treo680, pxa270Centro, s3c2442Rx5915, pxa25xCorgi, sa1110Collie, pxa255Tosa, pxa210A300, pxa25xPoodle };
+                          sa1110NetPad, omap1510TungstenT, sonyHhe, sz328, pxa270AximX51v, omap1710Nokia770, omap2420NokiaN8x0, omap3430NokiaN900, magiccapSony, magiccapEnvoy, sa1110Jornada720, sa1100Jornada820, rita, newtonA, newtonB, voyager, imx1ClieTj, pxa255TungstenC, pxa263TungstenT3, pxa270PalmDoc, pxa270LifeDrive, pxa270Treo700p, pxa270Treo680, pxa270Centro, s3c2442Rx5915, pxa25xCorgi, sa1110Collie, pxa255Tosa, pxa210A300, pxa25xPoodle, vr4131Be300 };
 // Which button bar and silkscreen art a device gets (native/DeviceControls.h draws them).
 enum class DeviceArt { none, tx, e2, zire72, m515, iiix, tg50, zodiac, hpIpaq210, hpIpaqRx1950, hpIpaqH4350,
                        m125, iiie, iiixe, v, vx, m100, m105, m500, c500, iiic, m505, m130, m520, t415, iii,
@@ -117,9 +117,9 @@ struct DeviceFrontend5 {
 };
 
 // The picker's groups, in the order it lists them. psion isn't listed until a Psion is offered.
-enum class DeviceGroup5 { none, palmOs5, palmClassic, sonyClie, tapwave, hp, alphaSmart, ibm, sharp, psion, microsoft, handspring, dell, nokia, magiccap, sonyEricsson, newton };
+enum class DeviceGroup5 { none, palmOs5, palmClassic, sonyClie, tapwave, hp, alphaSmart, ibm, sharp, psion, microsoft, handspring, dell, nokia, magiccap, sonyEricsson, newton, casio };
 inline constexpr DeviceGroup5 deviceGroups5[] = {DeviceGroup5::palmOs5, DeviceGroup5::palmClassic, DeviceGroup5::handspring, DeviceGroup5::sonyClie,
-    DeviceGroup5::tapwave, DeviceGroup5::dell, DeviceGroup5::hp, DeviceGroup5::alphaSmart, DeviceGroup5::ibm, DeviceGroup5::sharp, DeviceGroup5::psion, DeviceGroup5::microsoft, DeviceGroup5::nokia, DeviceGroup5::magiccap, DeviceGroup5::sonyEricsson, DeviceGroup5::newton};
+    DeviceGroup5::tapwave, DeviceGroup5::dell, DeviceGroup5::hp, DeviceGroup5::alphaSmart, DeviceGroup5::ibm, DeviceGroup5::sharp, DeviceGroup5::psion, DeviceGroup5::microsoft, DeviceGroup5::nokia, DeviceGroup5::magiccap, DeviceGroup5::sonyEricsson, DeviceGroup5::newton, DeviceGroup5::casio};
 inline constexpr const char* deviceGroupName5(DeviceGroup5 group) {
     switch (group) {
         case DeviceGroup5::palmOs5: return "Palm OS 5";
@@ -135,6 +135,7 @@ inline constexpr const char* deviceGroupName5(DeviceGroup5 group) {
         case DeviceGroup5::psion: return "Psion";
         case DeviceGroup5::microsoft: return "Microsoft";
         case DeviceGroup5::nokia: return "Nokia";
+        case DeviceGroup5::casio: return "Casio";
         case DeviceGroup5::newton: return "Newton";
         case DeviceGroup5::magiccap: return "Magic Cap";
         case DeviceGroup5::sonyEricsson: return "Sony Ericsson";
@@ -1672,6 +1673,11 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      zaurusCollieImage::flashBytes, 0, 64u << 20, 64u << 20, DisplayMode::mode_240x320,
      1u << int(DisplayMode::mode_240x320), false, DeviceNorLayout5::any, 0, 0,
      false, 512, 2ull << 30, {.available = true, .width = 240, .height = 320, .sdSlot = true}, 0, 0, 206438400},
+    {deviceTypeCasioBe300, "casio-be300", "Casio Cassiopeia BE-300", DeviceGroup5::casio, 200100,
+     DeviceCohort5::be300Nand, DeviceSupport5::staged, DeviceDetect5::be300Nand, 0, 0,
+     DeviceBoard5::vr4131Be300, DeviceArt::casioBe300, {}, 16384, 528 * 32768,
+     16u << 20, 16u << 20, DisplayMode::mode_240x320, 1u << 4, false, DeviceNorLayout5::any,
+     0, 0, false, 0, 0, {.available = false, .width = 240, .height = 320}, 0, 0, 165888000},
     jornada720Profile5(deviceTypeHpJornada720, "hp-jornada-720", "HP Jornada 720", 200000, 32u << 20),
     jornada720Profile5(deviceTypeHpJornada728, "hp-jornada-728", "HP Jornada 728", 200200, 64u << 20),
     {deviceTypeHpJornada820, "hp-jornada-820", "HP Jornada 820", DeviceGroup5::hp, 199800,
@@ -1753,6 +1759,7 @@ inline constexpr uint64_t rom68kVzMaxSize5 = 4u << 20;
 
 // 68k devices with a colour panel, whose controllers give Cloudpilot's 24-bit frames.
 inline bool deviceProfileColourLcd5(int32_t deviceType) {
+    if (deviceType == deviceTypeCasioBe300) return true;
     switch (deviceType) {
         case deviceTypeIIIc: case deviceTypeM505: case deviceTypeM515: case deviceTypeM130: case deviceTypeM520:
         case deviceTypeVisorPrism: case deviceTypeTreo90: case deviceTypeTreo270: case deviceTypeTreo300:
@@ -2530,6 +2537,7 @@ inline DeviceOs5 deviceProfileOs5(const DeviceProfile5& profile) {
         profile.board == DeviceBoard5::omap2420NokiaN8x0 || profile.board == DeviceBoard5::omap3430NokiaN900)
         return DeviceOs5::linuxOs;
     if (deviceTypeIsPsionEpoc5(profile.deviceType) || deviceTypeIsSibo5(profile.deviceType)) return DeviceOs5::epoc;
+    if (profile.board == DeviceBoard5::vr4131Be300) return DeviceOs5::windowsCe;
     if (profile.board == DeviceBoard5::pxa310Ipaq210 || profile.board == DeviceBoard5::s3c2442Rx1950 ||
         profile.board == DeviceBoard5::sh7707HpLx || profile.board == DeviceBoard5::s3c2410DeviceEmulator ||
         profile.board == DeviceBoard5::pxa255H4350 || profile.board == DeviceBoard5::pxa270AximX51v ||
@@ -2864,6 +2872,7 @@ inline const char* deviceProfileCloudpilotId5(int32_t deviceType) {
 // Palm III, the Pilots, the Visors except the Edge, the Treos and the other 68k Palms don't. Devices run
 // by the other cores take it.
 inline bool deviceProfileChargingEmulated5(const DeviceProfile5& p) {
+    if (p.deviceType == deviceTypeCasioBe300) return false;
     if (deviceTypeIsNewton5(p.deviceType)) return false;
     if (!deviceProfileCloudpilotId5(p.deviceType)) return true;
     if (deviceTypeIsClieSz5(p.deviceType)) return true;
@@ -2907,6 +2916,12 @@ inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
         return hardware & ~deviceProfileSupportedHardware5(p);
     }
     uint64_t pending = p.deviceType == deviceTypeH4350 ? uint64_t(DeviceHardware5::usb) : 0;
+    if (p.board == DeviceBoard5::vr4131Be300)
+        pending |= uint64_t(DeviceHardware5::display) | uint64_t(DeviceHardware5::touch) |
+                   uint64_t(DeviceHardware5::backlight) | uint64_t(DeviceHardware5::buttons) |
+                   uint64_t(DeviceHardware5::battery) | uint64_t(DeviceHardware5::speaker) |
+                   uint64_t(DeviceHardware5::serial) | uint64_t(DeviceHardware5::usb) |
+                   uint64_t(DeviceHardware5::compactFlash);
     if (p.board == DeviceBoard5::sa1110Jornada720)
         pending |= uint64_t(DeviceHardware5::display) | uint64_t(DeviceHardware5::touch) |
                    uint64_t(DeviceHardware5::backlight) | uint64_t(DeviceHardware5::buttons) |

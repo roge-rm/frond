@@ -1,0 +1,101 @@
+#pragma once
+
+#include <cstdint>
+#include "mips_cost.h"
+
+enum class MipsChip { VR4101, VR4102, VR4111, VR4121, VR4122, VR4131, VR4181, VR4181A };
+enum class Accumulate { None, Madd16, Macc };
+
+struct MipsCoreConfig {
+    MipsChip chip;
+    unsigned core, instructionKiB, dataKiB, branchEntries;
+    Accumulate accumulate;
+    bool llsc = false;
+    uint32_t pclockHz{};  // Machine strap, zero until configured.
+};
+
+struct MipsBus {
+    // Side-effect-free physical memory, valid until the next bus operation.
+    virtual const uint8_t* direct(uint32_t, unsigned) const { return nullptr; }
+    virtual ~MipsBus() = default;
+    enum Access { Fetch, Read, Write };
+    // Additional PClock cycles for an uncached transfer, refill or writeback.
+    virtual unsigned waitCycles(Access, uint32_t, unsigned) { return 0; }
+    // Little endian, physical addresses. Partial stores write only the selected bytes.
+    virtual bool read(uint32_t address, unsigned bytes, uint64_t& value) = 0;
+    virtual bool write(uint32_t address, unsigned bytes, uint64_t value) = 0;
+};
+
+class MipsCpu {
+   public:
+    enum Fault { Ok, LoadAddress, StoreAddress, InstructionBus, DataBus, Syscall, Break,
+                 Reserved, Coprocessor, Overflow, Trap, Interrupt, Modified, TlbLoad, TlbStore, Watch };
+
+    explicit MipsCpu(MipsBus& bus, MipsChip chip);
+    MipsCpu(MipsBus& bus, MipsCoreConfig config) : config(config), bus(bus) { reset(); }
+    enum Power { Running, Standby, Suspend, Hibernate };
+    enum Reset { Cold, Soft, Nmi };
+    struct Entry {
+        uint64_t hi{};
+        uint32_t lo[2]{}, mask{};
+        bool present{};
+    };
+    struct Control {
+        uint64_t reg[32]{};
+        Entry tlb[32]{};
+        Power power{};
+        uint32_t decodeEpoch{};
+        uint8_t external{};
+        bool timer{};
+    } cp0;
+
+    void reset(Reset kind = Cold, bool mips16 = true);
+    void advanceMasterOut(uint32_t ticks);
+    void setInterrupt(unsigned line, bool high);
+    void flushTranslations();
+    template<class A> void state(A& a);
+    uint64_t retired{}, jitInstructions{};
+    void (*trace)(const MipsCpu&, uint32_t bits){};
+    // step leaves faults pending for probes. Machine callers use stepSystem.
+    Fault step();
+    Fault stepSystem();
+    void invalidateReservation() { linked = false; }
+
+    const MipsCoreConfig config;
+    MipsCost cost;
+    uint32_t pclockHz{};
+    uint64_t r[32]{}, hi{}, lo{};
+    // Bit zero selects MIPS16 in PC, branch targets and return addresses.
+    uint32_t pc{0xbfc00000}, target{}, branchPc{}, badAddress{};
+    bool delay{};
+
+   private:
+    friend class MipsRunner;
+    Fault finishSystem(Fault f);
+    Fault decodedStep(uint32_t instruction, unsigned size, uint32_t expanded, unsigned kind);
+    struct Cached {
+        uint64_t page{};
+        uint32_t frame{};
+        uint8_t asid{};
+        bool valid{}, dirty{}, uncached{};
+    } soft[64]{};
+    uint64_t softPresent{};  // Clear all cached translations in one store.
+    bool refill{};
+    bool timed{}, uncached{};
+    void issue(uint32_t op);
+    void predict(bool taken, uint32_t destination);
+    void access(MipsBus::Access kind, uint32_t va, uint32_t pa, unsigned bytes, int action = -1);
+    unsigned cop{};
+    uint64_t faultAddress{};
+    bool extended() const;
+    bool kernel() const;
+    int probe(uint64_t address) const;
+    Fault translate(uint64_t address, bool store, uint32_t& physical);
+    Fault control(uint32_t op, uint32_t& next);
+    void pending();
+    MipsBus& bus;
+    bool linked{};
+    uint32_t reservation{};
+    Fault execute(uint32_t op, uint32_t& next);
+    Fault transfer(unsigned op, uint64_t address, unsigned rt);
+};

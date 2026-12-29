@@ -56,6 +56,7 @@ static const char* cohortName(DeviceCohort5 cohort) {
         case DeviceCohort5::clieHhe: return "clie-hhe";
         case DeviceCohort5::clieTj: return "clie-tj";
         case DeviceCohort5::aximX51vDiskOnChip: return "axim-x51v-diskonchip";
+        case DeviceCohort5::be300Nand: return "be300-nand";
         case DeviceCohort5::jornada720Rom: return "jornada720-rom";
         case DeviceCohort5::jornada820Rom: return "jornada820-rom";
     }

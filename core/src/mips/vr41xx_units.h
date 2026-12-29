@@ -1,0 +1,38 @@
+#pragma once
+
+#include "MipsCpu.h"
+
+class Vr41xxUnits {
+  public:
+    static constexpr uint32_t base = 0x0f000000;
+    explicit Vr41xxUnits(MipsChip chip);
+    bool read(uint32_t pa, unsigned size, uint64_t& v) const;
+    bool write(uint32_t pa, unsigned size, uint64_t v);
+    void gpio(unsigned bit, bool high);
+    void advance(MipsCpu& cpu, uint32_t clocks);
+    unsigned beforeRtcTick() const { return (hz - phase - 1) / 32768; }
+    unsigned masterTicks(unsigned clocks) const {
+        return (master + clocks) / ((regs[0x15] & 7) * (regs[0x15] & 16 ? 16 : 8));
+    }
+    bool wakeAlarm(MipsCpu& cpu);
+    uint32_t hz;
+    uint64_t elapsed() const { return get(0x100, 6); }
+
+    void restart(MipsCpu& cpu, bool resetSwitch);
+    template<class A> void state(A& a) {
+        a.Fixed32(hz).DoBuffer(regs, sizeof regs).Do64(phase).Do32(master)
+            .DoBuffer(divisor, sizeof divisor).Require(phase < hz && (regs[0x15] & 7) >= 2 && (regs[0x15] & 7) <= 6, "RTC phase");
+        if constexpr (A::loading) irqDirty = true;
+    }
+
+  private:
+    bool irqDirty{true};
+    unsigned irqPins{};
+    uint8_t regs[0x860]{};
+    uint64_t phase{};
+    uint32_t master{};
+    uint8_t divisor[2][2]{};
+    uint64_t get(unsigned i, unsigned n = 2) const;
+    void put(unsigned i, uint64_t v, unsigned n = 2);
+    void tick(uint64_t ticks);
+};

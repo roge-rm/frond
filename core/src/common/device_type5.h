@@ -173,6 +173,7 @@ enum DeviceType5 {
     deviceTypeTosa = 184,
     deviceTypeA300 = 185,
     deviceTypeZaurusB500 = 186,
+    deviceTypeCasioBe300 = 187,
     deviceTypeInvalid = -1
 };
 

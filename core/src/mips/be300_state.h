@@ -1,0 +1,26 @@
+#pragma once
+#include "be300_board.h"
+#include "mips_state.h"
+
+// Restore into a fresh board with its own CPU. Discard the runner after loading.
+template<class A>
+void be300State(A& a, Be300Board& b, MipsCpu& cpu) {
+    uint32_t version = 2;
+    a.Do32(version).Require(version == 1 || version == 2, "BE-300 version");
+    cpu.state(a);
+    b.units.state(a);
+    if constexpr (A::loading) b.raw.resize(528 * 32768);
+    a.Require(b.raw.size() == 528 * 32768, "BE-300 NAND")
+        .DoBuffer(b.rom, sizeof b.rom).DoBuffer(b.raw.data(), b.raw.size())
+        .DoBuffer(b.ram.data(), b.ram.size()).DoBuffer(b.asic.data(), b.asic.size())
+        .Do32(b.command).Do32(b.address).Do32(b.addressBytes).Do32(b.column).Do32(b.page)
+        .DoBuffer(b.buffer, sizeof b.buffer).Do8(b.status).Do32(b.symbols).Do64(b.parity)
+        .Require(b.page < 32768 && b.addressBytes <= 3 && b.symbols <= 6, "NAND latch")
+        .DoBool(b.resetRequested).Do32(b.scan).Do32(b.penX).Do32(b.penY).Do32(b.bank)
+        .DoBool(b.down).Do32(b.interruptLines);
+    if (version >= 2) a.Do64(b.watchdog).Do8(b.contrast).Do8(b.shift);
+    auto& e = b.eeprom;
+    a.DoBuffer(e.bytes, sizeof e.bytes).Do8(e.address).Do8(e.shift).Do8(e.bits)
+        .DoEnum(e.phase, 5).DoBool(e.scl).DoBool(e.sda).DoBool(e.output)
+        .Require(e.bits <= 8 && b.bank <= 1, "BE-300 input");
+}

@@ -1,0 +1,392 @@
+#pragma once
+#include "../common/be300_image.h"
+#include "vr41xx_units.h"
+#include <cstring>
+
+struct Be300Board : MipsBus {
+    using Bytes = be300Image::Bytes;
+    Bytes raw, asic = Bytes(0x300000), ram = Bytes(16 << 20);
+    Vr41xxUnits units{MipsChip::VR4131};
+    uint8_t rom[16384]{};
+    unsigned command{}, address{}, addressBytes{}, column{}, page{};
+    uint8_t buffer[528]{}, status = 0x40;
+
+    Be300Board() {
+        units.gpio(10, false);
+        units.gpio(0, false);
+        battery(100, true);
+        asic[0xa0e0] = 1;  // 16 MiB installed
+        asic[0xa0c1] = 0x71;  // Companion identification
+        asic[0x3c4] = 1;  // Codec ready
+        asic[0xa008] = 2;  // CF empty
+        asic[0xa440] = 1;  // NAND ready
+    }
+
+    static uint64_t load(const uint8_t* p, unsigned n) {
+        uint64_t v = 0;
+        while (n) v = v * 256 + p[--n];
+        return v;
+    }
+    static void store(uint8_t* p, unsigned n, uint64_t v) {
+        while (n--) { *p++ = v; v >>= 8; }
+    }
+
+    void latch(uint8_t byte) {
+        if (asic[0xa414] == 3) {
+            if (raw.size() == 528 * 32768) {
+                auto p = raw.data() + page * 528;
+                if (byte == 0x10 && command == 0x80 && addressBytes == 3)
+                    for (unsigned i = 0; i < 528; ++i) p[i] &= buffer[i];
+                if (byte == 0xd0 && command == 0x60 && addressBytes == 2)
+                    std::memset(raw.data() + (page & ~31u) * 528, 255, 32 * 528);
+            }
+            command = byte;
+            address = addressBytes = 0;
+        } else if (asic[0xa414] == 6 && addressBytes < 3) {
+            address |= unsigned(byte) << (8 * addressBytes++);
+            if (command == 0x60) {
+                page = address & 32767;
+            } else if (addressBytes == 3) {
+                page = address >> 8 & 32767;
+                column = (address & 255) + (command == 0x50 ? 512 : command == 1 ? 256 : 0);
+                std::memset(buffer, 255, sizeof buffer);
+                if (command != 0x80 && raw.size() == 528 * 32768)
+                    std::memcpy(buffer, raw.data() + page * 528, sizeof buffer);
+            }
+        }
+    }
+
+    static constexpr unsigned frame = 0x200000;
+    bool resetRequested{};
+    unsigned scan{}, penX{}, penY{}, bank{};
+    bool down{};
+    void inputIrq() {
+        interrupt(9, asic[0x304] & asic[0x305]);
+    }
+    // The driver subtracts each pair, adds 4095 and halves the result.
+    // Leave headroom at both ends of the resistive panel.
+    void touch(unsigned x, unsigned y, bool pressed) {
+        penX = 256 + (x < 240 ? x : 239) * 15;
+        penY = 192 + (y < 378 ? y : 377) * 10;
+        if (pressed == down) return;
+        down = pressed;
+        scan = 0;
+        asic[0x304] |= 1;
+        inputIrq();
+    }
+    void sample(unsigned clocks) {
+        // The CE driver programs a 45 ms scan interval.
+        if (!down || (scan += clocks) < units.hz * 9 / 200) return;
+        scan = 0;
+        unsigned flag = bank ? 16 : 8;
+        unsigned a = bank ? 0x350 : 0x320;
+        if (asic[0x304] & flag) {
+            asic[0x304] |= 4;
+        } else {
+            store(&asic[a], 4, penX);
+            store(&asic[a+4], 4, 4095-penX);
+            store(&asic[a+8], 4, penY);
+            store(&asic[a+12], 4, 4095-penY);
+            asic[0x304] |= flag;
+            bank ^= 1;
+        }
+        inputIrq();
+    }
+    uint64_t watchdog{};
+    uint8_t contrast = 0xc1, shift{};
+    void battery(unsigned percent, bool ac) {
+        units.gpio(12, !ac);
+        units.gpio(2, ac && percent < 100);
+        // Five gwes bands, EEPROM defaults at 3.7 and 4.2 V.
+        unsigned adc = percent <= 10 ? 0xbb0 : percent <= 25 ? 0xbf8 :
+                       percent <= 50 ? 0xc44 : percent <= 75 ? 0xcc0 : 0xd96;
+        store(&asic[0x390], 2, adc);
+    }
+    void powerFail(bool fail) {
+        units.gpio(11, !fail);
+        units.gpio(10, fail);
+    }
+    unsigned brightness() const {
+        if (!(asic[0x980] && (asic[0x1128] & 1))) return 0;
+        unsigned duty = load(&asic[0x98c], 2);
+        return duty >= 3339 ? 1 : duty >= 2553 ? 2 : duty >= 1964 ? 3 : duty >= 981 ? 4 : 5;
+    }
+    void powerWrite(unsigned a, unsigned v) {
+        if (a == 0xc4c) {
+            if ((v & 2) && !(asic[a] & 2)) shift = uint8_t(shift * 2 + ((v >> 2) & 1));
+            if ((v & 1) && !(asic[a] & 1)) contrast = shift;
+        }
+        if (a == 0x7800 && v == 0x5c && asic[0x7804] == 0x35) {
+            watchdog = 0;
+            asic[0x7834] = 0;
+        }
+        if (a == 0x7808 && v == 0x3a && asic[0x780c] == 0x53) asic[0x7834] = 3;
+        if ((a == 0x7808 || a == 0x7814) && asic[0x7834] == 3)
+            watchdog = uint64_t(a == 0x7814 ? uint8_t(v) : asic[0x7814]) * units.hz;
+    }
+    void advance(MipsCpu& cpu, unsigned clocks) {
+        units.advance(cpu, clocks);
+        sample(clocks);
+        if (cpu.cp0.power == MipsCpu::Suspend) {
+            // The compare timer keeps running while the CPU sleeps.
+            auto clocksToTick = uint32_t(cpu.cp0.reg[11] - cpu.cp0.reg[9]);
+            if (clocksToTick > 8192) clocksToTick = 8192;
+            // The BE-300 divider is two after the alarm wake, 16 PClocks per MasterOut tick.
+            unsigned wait = clocksToTick ? clocksToTick * 16 : 16;
+            cpu.cost.cycles += wait;
+            units.advance(cpu, wait);
+            clocks += wait;
+            sample(wait);
+        }
+        if (watchdog) {
+            if (clocks < watchdog) watchdog -= clocks;
+            else {
+                watchdog = 0;
+                asic[0x7834] = 0;
+                asic[0x7812] |= 1;
+                resetRequested = true;
+            }
+        }
+        if (resetRequested) {
+            resetRequested = false;
+            cpu.reset();
+            cpu.pclockHz = units.hz;
+        }
+    }
+    uint32_t interruptLines{};
+    enum Key { Ok = 2, Escape, Up, Down, Right, Left, Menu = 12, Power = 15 };
+    void key(Key key, bool held) {
+        unsigned bit = 1u << key;
+        unsigned keys = load(&asic[0xa044], 2);
+        store(&asic[0xa044], 2, held ? keys | bit : keys & ~bit);
+        interrupt(1, (load(&asic[0xa044], 2) & load(&asic[0xa040], 2)) != 0);
+    }
+
+    void restart(MipsCpu& cpu, bool reset) {
+        uint64_t pins{};
+        units.read(0xf000144,2,pins);
+        units.restart(cpu,reset);
+        for (unsigned pin : {2u, 10u, 11u, 12u}) units.gpio(pin,pins & (1u << pin));
+    }
+
+    // Hold Power for full initialisation or OK for Safe Mode until the guest samples it.
+    void resetSwitch(MipsCpu& cpu) {
+        resetRequested = false;
+        restart(cpu, true);
+        asic[0xa07a] &= ~4u;  // Arm the reset latch for the first kernel read.
+        asic[0xa07c] |= 4;  // External reset, sampled by the kernel before the OK key.
+        updateInterrupts();
+    }
+    bool wakePower(MipsCpu& cpu) {
+        if (cpu.cp0.power != MipsCpu::Hibernate) return false;
+        resetRequested = false;
+        restart(cpu, false);
+        asic[0xa07c] &= ~4u;
+        updateInterrupts();
+        return true;
+    }
+
+    // eeprom.dll clocks an I2C byte address followed by a repeated start for reads.
+    struct Eeprom {
+        uint8_t bytes[256]{}, address{}, shift{}, bits{};
+        enum Phase { Idle, Device, Address, WriteData, ReadData } phase = Idle;
+        bool scl = true, sda = true, output = true;
+        void line(bool clock, bool high) {
+            if (!clock) {
+                if (scl && sda != high) {
+                    phase = high ? Idle : Device;
+                    bits = 0;
+                    shift = 0;
+                    output = true;
+                }
+                sda = high;
+                return;
+            }
+            if (scl == high) return;
+            scl = high;
+            if (phase == Idle) return;
+            if (!high) { output = true; return; }
+            if (bits++ < 8) {
+                if (phase == ReadData)
+                    output = bytes[address] & (256 >> bits);
+                else shift = (shift << 1) | sda;
+                return;
+            }
+            output = false;
+            switch (phase) {
+                case Device:
+                    if ((shift & 0xfe) != 0xa0) { phase = Idle; output = true; }
+                    else phase = shift & 1 ? ReadData : Address;
+                    break;
+                case Address: address = shift; phase = WriteData; break;
+                case WriteData: bytes[address++] = shift; break;
+                case ReadData:
+                    ++address;
+                    output = sda;
+                    if (sda) phase = Idle;
+                    break;
+                default: break;
+            }
+            bits = shift = 0;
+        }
+    } eeprom;
+    void updateInterrupts() {
+        unsigned pending = 0;
+        for (unsigned bit = 0; bit < 16; ++bit)
+            if ((asic[0x10 + 4*bit] & 12) == 12) pending |= interruptLines & (1u << bit);
+        store(&asic[4], 4, pending);
+        units.gpio(0, (asic[8] & 1) && pending);
+    }
+    void interrupt(unsigned bit, bool active) {
+        if (bit >= 16) return;
+        if (active) interruptLines |= 1u << bit;
+        else interruptLines &= ~(1u << bit);
+        updateInterrupts();
+    }
+    uint16_t pixel(unsigned x, unsigned y) const {
+        return x < 240 && y < 320 && (asic[0xc2c] & 1)
+            ? load(&asic[frame + 512*y + 2*x], 2) : 0;
+    }
+
+    void draw() {
+        auto reg = [&](unsigned i) { return unsigned(load(&asic[0x200 + i], 2)); };
+        unsigned mode = reg(0), w = reg(8), h = reg(12);
+        unsigned dst = reg(16) | reg(20) << 16, src = reg(24) | reg(28) << 16;
+        int dx = mode & 0x400 ? -2 : 2, dy = mode & 0x800 ? -512 : 512;
+        asic[0x234] = 0;
+        if (w > 256 || h > 2048) return;
+        for (unsigned y = 0; y < h; ++y) {
+            for (unsigned x = 0; x < w; ++x) {
+                unsigned delta = y*dy + x*dx;
+                unsigned d = (dst & 0xfffff) + delta, s = (src & 0xfffff) + delta;
+                if (d >= 0xfffff) continue;
+                unsigned colour = reg(4);
+                switch (mode & 3) {
+                    case 0: break;
+                    case 1:
+                        if (s >= 0xfffff) continue;
+                        colour = load(&asic[frame+s], 2);
+                        break;
+                    case 2: {
+                        // The driver stages glyph rows in the padding after pixel 239.
+                        unsigned bit = x + (reg(40) & 7);
+                        if (!(asic[frame + 512*y + 480 + bit/8] & (128 >> (bit&7)))) continue;
+                        break;
+                    }
+                    default: return;
+                }
+                store(&asic[frame+d], 2, colour);
+            }
+        }
+    }
+    unsigned symbols{};
+    uint64_t parity{};
+
+    void result(uint64_t bits) {
+        for (unsigned i = 0; i < 4; ++i)
+            store(&asic[0xa4a0 + i * 4], 4, (bits >> (16 * i)) & 65535);
+    }
+
+    void transfer(uint8_t* p, unsigned n, bool program) {
+        if (column > 528 || n > 528 - column) {
+            if (!program) std::memset(p, 255, n);
+            return;
+        }
+        if (program) std::memcpy(buffer + column, p, n);
+        else std::memcpy(p, buffer + column, n);
+        column += n;
+        if (column == 520 && asic[0xa464] == 7) {
+            be300Image::encode(buffer);
+            result(load(buffer + 520, 8));
+        }
+    }
+
+    void dma() {
+        const unsigned offset = load(&asic[0x1cdc], 4);
+        const unsigned n = load(&asic[0x1cd8], 4);
+        bool valid = offset <= ram.size() && n <= ram.size() - offset &&
+                     column <= 528 && n <= 528 - column;
+        if (valid) transfer(ram.data() + offset, n, asic[0x1cd4] & 1);
+        asic[0x1cd0] = 0;
+        asic[0x1cf4] = valid ? 1 : 2;
+    }
+
+    const uint8_t* direct(uint32_t a, unsigned n) const override {
+        return uint64_t(a) + n <= ram.size() ? ram.data() + a : nullptr;
+    }
+
+    bool read(uint32_t a, unsigned n, uint64_t& v) override {
+        // Empty expansion ROM and debug board sockets.
+        if (a == 0x1e000000 || a - 0xc000120u < 0x410) { v = 0; return true; }
+        if (a < ram.size() && n <= ram.size() - a) v = load(&ram[a], n);
+        else if (a - 0x1fc00000u <= sizeof rom - n) v = load(rom + (a - 0x1fc00000u), n);
+        else if (a - 0xa000000 <= asic.size() - n) {
+            a -= 0xa000000;
+            if (a == 0xb000) {
+                uint8_t data[8]{};
+                transfer(data, n, false);
+                v = load(data, n);
+            } else if (a == 0xa420 && command == 0x70) v = status;
+            else v = load(&asic[a], n);
+            if (a == 0x300) v = (v & ~0x3c00u) | (down ? 0x2000 : (v & 2) ? 0x1000 : 0x400);
+            if (a == 0x1b10) v |= 0x40;  // No PC Card jacket (nk 8007b134)
+            if (a == 0xa1a4) v = eeprom.output;
+        } else return units.read(a, n, v);
+        return true;
+    }
+    bool write(uint32_t a, unsigned n, uint64_t v) override {
+        if (a - 0xc000120u < 0x410) return true;
+        if (a < ram.size() && n <= ram.size() - a) store(&ram[a], n, v);
+        else if (a - 0xa000000 <= asic.size() - n) {
+            a -= 0xa000000;
+            powerWrite(a, v);
+            if (a == 0x304) {
+                asic[a] &= ~v;
+                if (n > 1) asic[a+1] = v >> 8;
+                inputIrq();
+                return true;
+            }
+            // cedmbltin acknowledges the watchdog reset latch at startup.
+            if (a == 0x7810 && n == 4)
+                v = (v & ~0x10000u) | (load(&asic[a], 4) & ~v & 0x10000u);
+            if (a == 0x1cf4) asic[a] &= ~v;
+            else store(&asic[a], n, v);
+            if (a == 0xa19c || a == 0xa1a0) eeprom.line(a == 0xa19c, v & 1);
+            if (a == 0xa040) interrupt(1, load(&asic[0xa044], 2) & v);
+            if (a == 8 || (a >= 0x10 && a < 0x50)) updateInterrupts();
+            if (a == 0xa0c8 && (asic[0xa0c4] & 4) && v == 10) resetRequested = true;
+            if (a == 0xa0c0) asic[0xa0c1] = 0x71;
+            if (a == 0x300 && (v & 0x1e) == 10) {
+                asic[0x304] |= 0x40;
+                inputIrq();
+            }
+            if (a == 0x300) asic[a] &= ~1u;  // Touch reset completes.
+            if (a == 0xa00 && (v & 1)) {
+                unsigned src = load(&asic[0xa10],4) & 0x1fffffff;
+                unsigned dst = load(&asic[0xa14],4);
+                uint64_t size = load(&asic[0xa08],4)*4;
+                if (src+size <= ram.size() && dst+size <= asic.size()-frame)
+                    std::memcpy(asic.data()+frame+dst, ram.data()+src, size);
+                asic[a] = 0;
+            }
+            if (a == 0x234 && (v & 1)) draw();
+            if (a == 0xa420) latch(v);
+            if (a == 0xa464 && v == 1) {
+                symbols = 0;
+                parity = 0;
+            }
+            // The reader feeds the six parity symbols high first after the spare.
+            if (a == 0xa468 && symbols < 6) {
+                ++symbols;
+                parity = (parity << 10) | (v & 1023);
+                if (symbols == 6) {
+                    store(buffer + 520, 8, parity);
+                    result(be300Image::syndromeBits(buffer));
+                }
+            }
+            if (a >= 0xb000 && a < 0xb004) transfer(&asic[a], n, true);
+            if (a == 0x1cd0 && (v & 1)) dma();
+        } else return units.write(a, n, v);
+        return true;
+    }
+};
