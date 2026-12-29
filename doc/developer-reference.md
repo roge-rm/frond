@@ -1008,6 +1008,16 @@ The replay is a text file with checksummed NMEA sentences, one per line. Put a b
 
 The control socket sends a `slider` event with `open` or `closed` when the slider moves.
 
+## Messaging Centre API
+
+Use `frondRadio::MessagingCentre` in `core/src/common/radio/MessagingCentre.h`.
+
+- In a frontend, call `Open` on the messaging folder. Use `Register` with the saved machine ID and its SMS and MMS capabilities to get a stable number. Use `SendText`, `SendJpeg`, `Messages`, `AttachmentBytes`, `Retry` and `Discard` for the conversation.
+- In a running machine, call `Attach` once per mailbox. Pass the returned router, number and capabilities to the radio and the MMS service to the data connection. A second attachment fails while either service holds the number.
+- On the modem thread, use `Radio` to send SMS and poll for deliveries. Reserve space before acknowledging a delivery. Only an unknown number falls back to the paired line.
+- Use `Calls` for dialling, answering, hanging up and sending and receiving 8 kHz mono audio. Pass a cellular link for GSM. The default line echoes the CDMA test call.
+- Include `radio/MessagingFax.h` for `Fax`. Use `Publish` for each completed TIFF and `Pages` and `Read` with the machine’s cards folder. These operations also work when the machine is stopped.
+
 ## Treo 650 phone
 
 `phone-state` reads radio, SIM and signal state. Send `phone-power` with `on` or `off`, `phone-sim` with `in` or `out` on GSM with the radio off, and `phone-signal` with a number from 0 to 31. The controls return the new phone state.

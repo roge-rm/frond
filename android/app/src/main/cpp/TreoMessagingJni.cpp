@@ -4,8 +4,8 @@
 #include <string>
 #include <vector>
 
-#include "radio/MessagingStore.h"
-#include "radio/MmsService.h"
+#include "radio/MessagingCentre.h"
+#include "radio/MessagingFax.h"
 #include "sync/vendor/arduinojson/ArduinoJson.h"
 #include "treo650_firmware.h"
 #include "treo650_import.h"
@@ -58,8 +58,8 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_TreoFirmwareNative_known
 
 extern "C" JNIEXPORT jbyteArray JNICALL Java_com_rm_frond_MessagingNative_query(
     JNIEnv* env, jclass, jstring root, jstring op, jstring arg, jbyteArray text, jint flags, jbyteArray data) {
-    using frondRadio::MessagingStore;
-    const auto store = MessagingStore::Open(Text(env, root));
+    using frondRadio::MessagingCentre;
+    const auto store = MessagingCentre::Open(Text(env, root));
     const auto operation = Text(env, op);
     const auto value = Text(env, arg);
     const auto textBytes = Bytes(env, text, 480);
@@ -87,16 +87,15 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_com_rm_frond_MessagingNative_query(
         } else if (operation == "send") {
             if (!data) doc["ok"] = store->SendText(value, title);
             else {
-                frondRadio::MmsService mms(store);
-                doc["ok"] = mms.SendJpeg(MessagingStore::centreNumber, value, title,
-                    Bytes(env, data, frondRadio::MmsService::maxMessageBytes));
+                doc["ok"] = store->SendJpeg(value, title,
+                    Bytes(env, data, frondRadio::MessagingCentre::maxMessageBytes));
             }
         } else {
             const auto end = value.data() + value.size();
             const auto parsed = std::from_chars(value.data(), end, id);
             if (parsed.ec == std::errc{} && parsed.ptr == end && id) {
                 if (operation == "attachment") {
-                    const auto bytes = store->Attachment(id);
+                    const auto bytes = store->AttachmentBytes(id);
                     return Array(env, bytes.data(), bytes.size());
                 }
                 if (operation == "discard") doc["ok"] = store->Discard(id);
@@ -108,4 +107,26 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_com_rm_frond_MessagingNative_query(
     std::string json;
     ArduinoJson::serializeJson(doc, json);
     return Array(env, reinterpret_cast<const uint8_t*>(json.data()), json.size());
+}
+
+extern "C" JNIEXPORT jobjectArray JNICALL Java_com_rm_frond_MessagingNative_faxPages(
+    JNIEnv* env, jclass, jstring folder) {
+    const auto names = frondRadio::MessagingCentre::Fax::Pages(Text(env, folder));
+    auto type = env->FindClass("java/lang/String");
+    if (!type) return nullptr;
+    auto result = env->NewObjectArray(names.size(), type, nullptr);
+    if (!result) return nullptr;
+    for (size_t i = 0; i < names.size(); ++i) {
+        auto name = env->NewStringUTF(names[i].c_str());
+        if (!name) return nullptr;
+        env->SetObjectArrayElement(result, i, name);
+        env->DeleteLocalRef(name);
+    }
+    return result;
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL Java_com_rm_frond_MessagingNative_faxPage(
+    JNIEnv* env, jclass, jstring folder, jstring name) {
+    const auto bytes = frondRadio::MessagingCentre::Fax::Read(Text(env, folder), Text(env, name));
+    return bytes.empty() ? nullptr : Array(env, bytes.data(), bytes.size());
 }
