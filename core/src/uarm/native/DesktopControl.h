@@ -1,6 +1,7 @@
 #ifndef FROND_DESKTOP_CONTROL_H
 #define FROND_DESKTOP_CONTROL_H
 
+#include "Be300Soc.h"
 #include <algorithm>
 #include <charconv>
 #include <chrono>
@@ -843,6 +844,9 @@ class DesktopControl {
         if (command == "cf-state")
             return {true, "card", !store.initialized() ? "none" : inserted ? "inserted" : "ejected"};
         const bool puttingIn = command == "cf-put-in" && !frondMachine::endsWith(path, " ejected");
+        if (auto* casio = dynamic_cast<Be300Soc*>(&soc); casio && casio->AccessoryInserted() &&
+            (command == "cf-create" || command == "cf-insert" || command == "cf-reinsert" || puttingIn))
+            return {false, "busy", "Eject the current CF card first."};
         if (device == deviceTypeGeofoxOne && static_cast<SocRevo&>(soc).Machine().pcCardModemInserted() &&
             (command == "cf-create" || command == "cf-insert" || command == "cf-reinsert" || puttingIn))
             return {false, "busy", "Eject the PC Card modem first."};
@@ -889,6 +893,7 @@ class DesktopControl {
         if (command == "cf-eject") {
             if (!inserted) return {false, "empty", "No CF card is inserted."};
             soc.EjectCompactFlash();
+            if (soc.CompactFlashInserted()) return {false, "card", "Could not flush the CF card."};
             frondNative::noteEjected(soc, true);
             return {true, "ejected", "CF card ejected. Its contents remain in this session."};
         }
@@ -1478,6 +1483,18 @@ class DesktopControl {
         }
         if (command.rfind("jacket-cf-", 0) == 0)
             return dispatchJacketCf(ctx, command, path, job);
+        if (auto* casio = dynamic_cast<Be300Soc*>(ctx.soc); casio) {
+            if (command == "cf-modem" || command == "cf-camera" || command == "cf-network") {
+                std::string result;
+                const bool ok = casio->CardCommand(command,path,result);
+                return {ok, ok ? command : "card", result};
+            }
+            if (command == "cf-card") {
+                if (path.empty()) return {true, command, casio->CompactFlashInserted() ? "in" : "out"};
+                if (path != "in" && path != "out") return {false, "argument", "Use in or out."};
+                return dispatchCompactFlash(ctx, *casio, path == "in" ? "cf-reinsert" : "cf-eject", "", job);
+            }
+        }
         if (command.rfind("cf-", 0) == 0) {
             if (!ctx.soc->HasCompactFlashSlot())
                 return {false, "unsupported", "This device has no CompactFlash slot."};

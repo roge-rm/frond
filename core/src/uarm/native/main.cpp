@@ -5215,6 +5215,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             commandContext.camera = &camera;
             camera.attach = [&](const CameraSource* source) {
                 if (soc->PowerSleeping()) return false;
+                if (casioMachine) return casioMachine->CameraInput(source);
                 if (n8x0Machine) n8x0Machine->SetCameraSource(source);
                 if (n900Machine) n900Machine->SetCameraSource(source);
                 else if (clieMachine) clieMachine->SetCameraSource(source);
@@ -5224,6 +5225,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 return true;
             };
             camera.detach = [&] {
+                if (casioMachine) { casioMachine->CameraInput(nullptr); return; }
                 if (n8x0Machine) n8x0Machine->SetCameraSource(nullptr);
                 if (n900Machine) n900Machine->SetCameraSource(nullptr);
                 else if (clieMachine) clieMachine->SetCameraSource(nullptr);

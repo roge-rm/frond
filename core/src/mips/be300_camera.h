@@ -40,7 +40,7 @@ struct Be300Camera {
         unsigned h=w*3/4;
         rgb.resize(w*h*3);
         pixels.resize(width*height*2);
-        if (fenced || !source.pull || !source.pull(source.context,w,h,frame,rgb.data()))
+        if (w != 160 || fenced || !source.pull || !source.pull(source.context,w,h,frame,rgb.data()))
             cameraTestPattern(w,h,frame,rgb.data());
         for (unsigned i=0; i<w*h; i+=2) {
             unsigned dst=2*((i/w)*width+i%w);

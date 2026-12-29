@@ -1,4 +1,6 @@
 #include "Be300Soc.h"
+#include "../../mips/be300_network.h"
+#include "sdcard.h"
 #include "DeviceControls.h"
 
 #include "device_profile5.h"
@@ -7,6 +9,7 @@
 #include "../../mips/mips_runner.h"
 
 struct Be300Soc::Machine {
+    std::unique_ptr<Be300Network> network;
     Be300Board board;
     MipsCpu cpu{board, MipsChip::VR4131};
     MipsRunner runner;
@@ -21,7 +24,72 @@ Be300Soc::Be300Soc(bool fast) : machine(new Machine(fast)), fast(fast) {
     displayConfiguration = deviceConfigurationDisplayConfigForDevice(GetDeviceType(), GetDisplayMode());
     SetBattery(battery);
 }
-Be300Soc::~Be300Soc() = default;
+Be300Soc::~Be300Soc() { CameraInput(nullptr); }
+
+bool Be300Soc::CompactFlashInserted() const { return machine->board.cf.bus.sectors != 0; }
+bool Be300Soc::AccessoryInserted() const { return machine->board.cf.link || machine->board.cf.camera.inserted; }
+
+bool Be300Soc::InsertCompactFlash(bool protect) {
+    auto& b = Board();
+    auto& store = sdCardStore(1);
+    const auto sectors = store.sectorCount();
+    if (b.cf.occupied() || !store.initialized() || !*store.getId() || !sectors || sectors > CfAta::maxSectors) return false;
+    b.cf.bus = {uint32_t(sectors), !protect, true, &store,
+        [](void*, uint32_t n, uint8_t* data) { return sdCardStore(1).read(n,data); },
+        [](void*, uint32_t n, const uint8_t* data) { return sdCardStore(1).write(n,data); },
+        [](void*) { return bool(sdCardStore(1).snapshot()); }, nullptr};
+    b.asic[0xa008] = 1;
+    b.asic[0xa03c] = 2;
+    b.interrupt(0,true);
+    return true;
+}
+
+void Be300Soc::EjectCompactFlash() {
+    if (CompactFlashInserted()) Board().ejectCf();
+}
+
+bool Be300Soc::CameraInput(const CameraSource* source) {
+    auto& camera = Board().cf.camera;
+    if (!camera.inserted) return false;
+    if (!source) { camera.fence(true); camera.disarm(); }
+    camera.source = source ? *source : CameraSource{};
+    camera.fence(!source);
+    return true;
+}
+
+bool Be300Soc::CardCommand(const std::string& command, const std::string& arg, std::string& result) {
+    const bool modem = command == "cf-modem", ethernet = command == "cf-network";
+    const bool camera = command == "cf-camera";
+    const std::string in = ethernet ? "ne2000" : "in", out = ethernet ? "off" : "out";
+    if ((!modem && !ethernet && !camera) || (!arg.empty() && arg != in && arg != out)) {
+        result = "Invalid card command.";
+        return false;
+    }
+    auto& b = Board();
+    auto kind = modem ? Be300Communications::Modem : Be300Communications::Ethernet;
+    const bool active = camera ? b.cf.camera.inserted : b.cf.link && b.cf.link->kind == kind;
+    if (arg == in && active && machine->network && !machine->network->card.service)
+        if (!machine->network->start(result)) return false;
+    if (arg == in && !active) {
+        if (b.cf.occupied()) {
+            result = "Eject the current CF card first.";
+            return false;
+        }
+        if (camera) b.insertCamera({});
+        else {
+            auto card = std::make_unique<Be300Network>(kind);
+            if (!card->start(result)) return false;
+            b.insertCommunications(card->card);
+            machine->network = std::move(card);
+        }
+    } else if (arg == out && active) {
+        if (camera) b.cf.camera.fence(true);
+        if (!b.ejectCf()) return false;
+        machine->network.reset();
+    }
+    result = arg.empty() ? (active ? in : out) : arg;
+    return true;
+}
 Be300Board& Be300Soc::Board() { return machine->board; }
 MipsCpu& Be300Soc::Cpu() { return machine->cpu; }
 uint64_t Be300Soc::CoreHz() const { return machine->board.units.hz; }
@@ -138,6 +206,10 @@ bool Be300Soc::Save() {
     saved.clear();
     StateWriter w(saved);
     w.Do64(ns).Do64(fraction).Do64(wakes).Do64(releasePower).Do64(rtcFraction);
+    // Attach the saved controller only to the same external medium.
+    uint32_t marker = 0xbe300001;
+    uint8_t link = Board().cf.link ? uint8_t(Board().cf.link->kind) : 0;
+    w.Do32(marker).Do8(link).DoString(CompactFlashInserted() ? sdCardStore(1).getId() : "", SD_CARD_ID_MAX_LEN);
     be300State(w,Board(),Cpu());
     return true;
 }
@@ -146,13 +218,29 @@ bool Be300Soc::Load(size_t size, void* bytes) {
     if (!bytes || !size) return false;
     auto next = std::make_unique<Machine>(fast);
     next->board.cf.bus = Board().cf.bus;
-    next->board.cf.link = Board().cf.link;
+
     uint64_t time{}, remainder{}, wakeCount{}, release{}, phase{};
     StateReader reader(static_cast<const uint8_t*>(bytes),size);
     reader.Do64(time).Do64(remainder).Do64(wakeCount).Do64(release).Do64(phase);
+    uint32_t marker{};
+    if (size < 44) return false;
+    std::memcpy(&marker, static_cast<uint8_t*>(bytes)+40, sizeof marker);
+    if (marker == 0xbe300001) {
+        uint8_t link{};
+        std::string identity;
+        reader.Do32(marker).Do8(link).DoString(identity, SD_CARD_ID_MAX_LEN);
+        if (identity != (CompactFlashInserted() ? sdCardStore(1).getId() : "") ||
+            link > Be300Communications::Modem) return false;
+        if (link) {
+            // Keep the restored guest card offline until an explicit host reconnect.
+            next->network = std::make_unique<Be300Network>(Be300Communications::Kind(link));
+            next->board.cf.link = &next->network->card;
+        }
+    } else if (CompactFlashInserted()) return false;
     be300State(reader,next->board,next->cpu);
     if (!reader.complete() || phase >= CoreHz() || remainder >= next->board.units.hz ||
         std::memcmp(Board().rom,next->board.rom,sizeof Board().rom)) return false;
+    CameraInput(nullptr);
     machine = std::move(next);
     SyncAudio();
     redraw = true;

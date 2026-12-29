@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SoC.h"
+#include "camera_input.h"
 #include <memory>
 #include <vector>
 
@@ -15,6 +16,13 @@ class Be300Soc final : public SoC {
     ~Be300Soc();
     Be300Board& Board();
     MipsCpu& Cpu();
+    bool HasCompactFlashSlot() const override { return true; }
+    bool InsertCompactFlash(bool protect) override;
+    void EjectCompactFlash() override;
+    bool CompactFlashInserted() const override;
+    bool AccessoryInserted() const;
+    bool CardCommand(const std::string& command, const std::string& arg, std::string& result);
+    bool CameraInput(const CameraSource* source);
     void Reset() override;
     void HardReset() override;
     void ForwardClock(uint64_t seconds) override;
