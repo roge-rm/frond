@@ -5859,7 +5859,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     if (!waitForPreviewAudio && pending > 6 * audioPeriod) waitForPreviewAudio = true;
                     if (waitForPreviewAudio && pending < 4 * audioPeriod) waitForPreviewAudio = false;
                 } else waitForPreviewAudio = false;
-                if (hasMicrophone) microphone.Service(soc->MicrophoneDemand());
+                if (hasMicrophone && microphone.Service(soc->MicrophoneDemand())) link.Wake();
                 if (hasCamera) camera.Service();
                 serial.Service();
                 if (h4350) static_cast<SocPXA*>(soc)->SetH4350SerialCableAttached(serial.Connected());

@@ -104,17 +104,6 @@ open class FrondActivity : SDLActivity() {
         HostAudio.mayArm(foreground, checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
             android.content.pm.PackageManager.PERMISSION_GRANTED, microphoneResume, resume)
 
-    private val checkMicrophone = object : Runnable {
-        override fun run() {
-            if (!foreground || leaving || destroyed) return
-            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                microphoneOnReturn(false)
-                Thread { link.request("microphone-mode", "off", timeoutSeconds = 2) }
-                    .apply { isDaemon = true }.start()
-            } else window.decorView.postDelayed(this, 1000)
-        }
-    }
-
     private fun startPendingMicrophone() {
         if (leaving || !pendingMicrophone) return
         pendingMicrophone = false
@@ -332,11 +321,7 @@ open class FrondActivity : SDLActivity() {
             if (name == "microphone") {
                 Log.i(TAG, "microphone: $state")
                 // The core turns capture off and on by itself too, around a TG50 sleep.
-                runOnUiThread {
-                    menuModel?.acceptMicrophone(state)
-                    window.decorView.removeCallbacks(checkMicrophone)
-                    if (state == "on") checkMicrophone.run()
-                }
+                runOnUiThread { menuModel?.acceptMicrophone(state) }
             }
             if (name == "slider" && launchDevice().hasSlider && state in listOf("open", "closed"))
                 runOnUiThread { acceptSliderState(state == "open") }
@@ -1126,7 +1111,6 @@ open class FrondActivity : SDLActivity() {
 
     override fun onPause() {
         foreground = false
-        window.decorView.removeCallbacks(checkMicrophone)
         microphoneResume++
         pendingMicrophone = false
         if (launchDevice().hostAudio.microphone && link.connectedOnce) {

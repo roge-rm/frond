@@ -17,7 +17,9 @@ class HostAudioTest {
                 !d.palmOmap31x && d.os != "magic-cap" && !d.epoc && !d.sibo && !d.nandBoot && !d.hp360lx &&
                 !d.deviceEmulator && !d.rita
             assertEquals(id, supported, d.lowLatencyAudio)
-            if (d.hostAudio.refused) assertFalse(id, MachineRows.of(d).audioPreview)
+            val shown = !d.listsPresentOnly && !d.zodiac && d.cohort != "clie-tj" &&
+                !d.tungstenSlider && !d.palmOmap31x && id != "palm-z22"
+            assertEquals(id, shown, MachineRows.of(d).audioPreview)
             val boardJack = id in setOf("palm-tx", "palm-e2", "palm-e2-franken", "palm-zire-72",
                 "palm-tungsten-c", "palm-tungsten-t3") || d.a300 || d.zaurus || d.collie || id == "palm-zire-31" ||
                 d.treo650 || d.treoSdUpdater || d.centro || d.palmUpdater || d.h4350 || d.ipaq210 ||

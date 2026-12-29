@@ -140,9 +140,10 @@ public:
         Disarm();
         PumpCapture();
     }
-    void Service(const AudioInputDemand& demand) {
+    // Wake a sleeping SDL pump once when recording starts.
+    bool Service(const AudioInputDemand& demand) {
         std::unique_lock lock(mutex);
-        if (background) return;
+        if (background) return false;
         if (pendingArm || (wanted && !armed && awake && awake())) {
             const auto request = epoch;
             pendingArm = false;
@@ -150,13 +151,14 @@ public:
             Arm(request);
             lock.lock();
         }
-        if (!armed) return;
+        if (!armed) return false;
         queue.Configure(demand);
-        if (demand.fenced) return;
+        if (demand.fenced) return false;
         const bool active = demand.active && demand.rateNumerator && demand.rateDenominator;
-        if (active == recording) return;
+        if (active == recording) return false;
         recording = active;
         if (!recording) idleUntil = Clock::now() + std::chrono::milliseconds(1500);
+        return recording;
     }
     std::string State() const {
         std::lock_guard lock(mutex);
