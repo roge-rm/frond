@@ -58,7 +58,7 @@ struct Be300Camera {
         return true;
     }
 
-    uint16_t access(unsigned a, bool write, uint16_t value) {
+    uint64_t access(unsigned a, bool write, uint16_t value, unsigned n) {
         if (a < 0xe000) {
             // Synthetic manufacturer tuple gives the B27B CIS checksum in CE camera registry key.
             static constexpr uint8_t cis[] = {
@@ -73,8 +73,11 @@ struct Be300Camera {
         }
         if (a < 0xe400) {
             unsigned index = unsigned(reg[0])*width*2 + (a-0xe000);
-            if (write || a>=0xe000+width*2 || index+1>=pixels.size()) return 0;
-            return pixels[index] | (pixels[index+1]<<8);
+            // The preview loop reads halfwords and the still loop reads pairs.
+            if (write || n>8 || a+n>0xe000+width*2 || index+n>pixels.size()) return 0;
+            uint64_t data=0;
+            while (n) data=(data<<8)|pixels[index+--n];
+            return data;
         }
         unsigned i = (a-0xe400)/2;
         if (i>=23) return 0xffff;
