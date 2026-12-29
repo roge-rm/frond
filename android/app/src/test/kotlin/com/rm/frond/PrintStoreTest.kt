@@ -35,6 +35,34 @@ class PrintStoreTest {
     private fun store(core: Core) = PrintStore(tmp.newFolder()) { core.reply(it) }
     private val none: (Long, Int) -> Unit = { _, _ -> }
 
+    @Test fun sharedSourceSelection() {
+        for (device in Device.entries) {
+            assertEquals(if (device.usbPrinter) "printer" else null, Printing.command(device, Printing.Source.Usb))
+            assertEquals(if (device.infraredPrinter) "irprinter" else null, Printing.command(device, Printing.Source.Infrared))
+            assertEquals(if (device.epoc && device.serialPort) "wprt-printer" else null, Printing.command(device, Printing.Source.ViaPc))
+            assertEquals(if (device.serialPrinter) "serialprinter" else null, Printing.command(device, Printing.Source.Serial))
+            assertNull(Printing.command(device, Printing.Source.Infrared, infraredOn = false))
+        }
+    }
+
+    @Test fun printHistoryTracksCompletedVersionsOnly() = runBlocking {
+        val core = Core("abc")
+        val s = store(core)
+        s.poll(none)
+        core.data = "def"
+        s.poll(none)
+        assertFalse(s.dropIfVersion(1, none))
+        assertEquals("The print job changed. Choose Save raw again.", s.saveRaw(none, 1) { throw AssertionError("stale export") })
+        assertEquals(6L, s.heldSize())
+        assertEquals(2, s.history().size)
+        assertNull(s.saveRaw(none) { assertEquals("abcdef", it.readText()) })
+        assertEquals(Printing.Event(2, 6, Printing.Outcome.Raw), s.history().last())
+        val ledger = Printing.Ledger()
+        for (n in 1L..40L) ledger.received(n)
+        assertEquals(32, ledger.history().size)
+        assertEquals(9L, ledger.history().first().bytes)
+    }
+
     @Test fun pollAppendsJobsToTheHeldFile() = runBlocking {
         val core = Core("abc"); val s = store(core)
         assertTrue(s.poll(none) is PrintStore.Poll.Added)

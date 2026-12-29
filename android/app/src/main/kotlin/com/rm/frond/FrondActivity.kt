@@ -534,7 +534,8 @@ open class FrondActivity : SDLActivity() {
             arguments += listOf("--microdrive", File(machineFolder, ZaurusImages.CF).path, "--microdrive-writable")
         }
         if (device.coreDefaultsFast && machineSettings.engine == Engine.EXACT) arguments += listOf("--engine", "exact")
-        if (device.hasSlider) arguments += listOf("--slider", if (machineSettings.showKeyboard) "open" else "closed")
+        val slider = MachineControl.request(device, MachineControl.Action.Slider, machineSettings.showKeyboard)
+        if (slider != null) arguments += listOf(slider.name, slider.argument)
         arguments += machineSettings.arguments(
             soundSupported = device.sound, tg50Controls = device.keyboardChoice && !device.hasSlider, jogControls = device.jogControls,
             gamepadSupported = device.clieGamepad, m68k = device.runs68k, colourLcd = device.colourLcd,
@@ -1862,7 +1863,7 @@ open class FrondActivity : SDLActivity() {
             val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
             val name = RunningMenu.screenshotName(bar.name, stamp)
             Thread({
-                val saved = try { savePicture(bitmap, name); true } catch (e: Exception) { Log.w(TAG, "screenshot: ${e.message}"); false }
+                val saved = name.isNotEmpty() && try { savePicture(bitmap, name); true } catch (e: Exception) { Log.w(TAG, "screenshot: ${e.message}"); false }
                 runOnUiThread {
                     android.widget.Toast.makeText(this, if (saved) "Screenshot saved" else "Couldn't save the screenshot", android.widget.Toast.LENGTH_SHORT).show()
                 }
@@ -2008,16 +2009,11 @@ open class FrondActivity : SDLActivity() {
             // A file of its own per press, so two quick presses never share one.
             val file = File.createTempFile("power", ".replay", cacheDir)
             try {
-                val device = launchDevice()
-                val holdMs = when {
-                    device.zaurus -> 2750
-                    device.hp360lx -> 250
-                    else -> 80
-                }
-                file.writeText("0 key-down power\n$holdMs key-up power\n")
+                val power = MachineControl.request(launchDevice(), MachineControl.Action.Power) ?: return@Thread
+                file.writeText(power.argument)
                 // The core drops the microphone for input-replay; arm it again if it was on.
                 val wasOn = link.request("microphone-state", timeoutSeconds = 10).message == "on"
-                val reply = link.request("input-replay", file.path, timeoutSeconds = 30)
+                val reply = link.request(power.name, file.path, timeoutSeconds = 30)
                 if (!reply.ok) Log.w(TAG, "power: ${reply.code} ${reply.message}")
                 if (wasOn) link.request("microphone-mode", "on", timeoutSeconds = 10)
             } finally {

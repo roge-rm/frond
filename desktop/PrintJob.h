@@ -3,7 +3,7 @@
 // received, and drawing PrintText pages on a printer or PDF.
 #include <QString>
 #include <QtGlobal>
-#include "PrintText.h"
+#include "Printing.h"
 
 class QPrinter;
 
@@ -17,6 +17,7 @@ struct Status {
     qint64 bytes{0}, receiving{0}, idleMs{-1};
 };
 Status parseStatus(const QString& message);
+QString jobChangeNotice(const Ledger& job, int64_t snapshot, bool completed);
 
 // "off", "printer STATUS" or "wifi powered|unpowered link=up|down ip=ADDRESS ..." from usb-port-state.
 struct UsbPort {
@@ -31,8 +32,7 @@ QString wifiReadout(const UsbPort& state);
 QString moduleReadout(const QString& state, bool radioOn);
 
 // A job counts as received when bytes have come in and then stopped for this long.
-constexpr qint64 pauseMs = 3000;
-inline bool received(const Status& s) { return s.valid && s.attached && s.bytes > 0 && s.idleMs >= pauseMs; }
+inline bool received(const Status& s) { return s.valid && ready(s.attached, s.bytes, s.idleMs); }
 
 // One PrintText page per paper page, in a monospaced font sized so 80 columns by 66 lines fit
 // the page. Returns the number of pages drawn, 0 if the printer couldn't be painted on.

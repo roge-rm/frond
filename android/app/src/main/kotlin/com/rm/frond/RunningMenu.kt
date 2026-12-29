@@ -101,8 +101,10 @@ object RunningMenu {
     }
 
     // The file name of a screenshot, from the machine's name and the time as yyyyMMdd-HHmmss.
-    fun screenshotName(machine: String, stamp: String) =
-        "Frond ${machine.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifEmpty { "Palm" }} $stamp.png"
+    fun screenshotName(machine: String, stamp: String): String {
+        val safe = machine.replace(Regex("""[\\/:*?"<>|]|[.]{2,}"""), "_").trim().ifEmpty { "Palm" }
+        return MachineControl.screenshotName(safe, stamp).orEmpty()
+    }
 
     // The core's gamepad-state reply as a menu state: "attached", "detached", "busy", or null when the device has no pad.
     fun gamepadState(reply: String): String? = when {

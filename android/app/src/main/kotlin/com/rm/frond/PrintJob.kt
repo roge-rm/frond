@@ -38,7 +38,7 @@ object PrintJob {
         val valid: Boolean = false, val attached: Boolean = false, val state: String = "", val last: String = "",
         val error: String = "", val bytes: Long = 0, val idleMs: Long = -1, val receiving: Long = 0,
     ) {
-        val received get() = valid && attached && bytes > 0 && idleMs >= PAUSE_MS
+        val received get() = valid && Printing.ready(attached, bytes, idleMs)
     }
 
     private val pattern = Regex("""(attached|off) (\S+) bytes=(\d+)(?: receiving=(\d+))? last=(\S+) idle=(-?\d+)\s*$""")
@@ -68,71 +68,7 @@ object PrintJob {
     class Pages(val renderable: Boolean, val reason: String, val pages: List<List<String>>,
         val positioned: List<PositionedPage> = emptyList())
 
-    private val high = intArrayOf(
-        0x20ac, 0xfffd, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021, 0x02c6, 0x2030, 0x0160, 0x2039, 0x0152, 0x2666, 0x2663, 0x2665,
-        0x2660, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0xfffd, 0x017e, 0x0178)
-
-    // CR, LF and CRLF end a line, form feed a page, tab goes to the next multiple of 8, lines wrap at 80
-    // columns and pages hold 66 lines. A line ending exactly at a limit adds nothing until more text comes.
-    // Any other control byte means the job isn't plain text. 0x80-0xff read as Windows-1252
-    // apart from 0x8d-0x90, the card suits Palm's fonts draw there, and 0xa0 as a space.
-    fun render(data: ByteArray, size: Int = data.size): Pages {
-        val pages = ArrayList<List<String>>()
-        var page = ArrayList<String>()
-        val line = StringBuilder()
-        var col = 0
-        var lineOpen = false
-        var pageUsed = false
-        fun endLine() {
-            if (page.size >= LINES_PER_PAGE) { pages.add(page); page = ArrayList() }
-            page.add(line.toString())
-            line.setLength(0)
-            col = 0
-            lineOpen = false
-        }
-        var i = 0
-        while (i < size) {
-            val b = data[i].toInt() and 0xff
-            when {
-                b == 13 || b == 10 -> {
-                    if (b == 13 && i + 1 < size && data[i + 1].toInt() == 10) i++
-                    endLine()
-                    pageUsed = true
-                }
-                b == 12 -> {
-                    if (lineOpen) endLine()
-                    pages.add(page)
-                    page = ArrayList()
-                    pageUsed = false
-                }
-                b == 9 -> {
-                    if (col >= COLUMNS) endLine()
-                    val next = (col / 8 + 1) * 8
-                    repeat(next - col) { line.append(' ') }
-                    col = next
-                    lineOpen = true
-                    pageUsed = true
-                }
-                b < 0x20 || b == 0x7f -> return Pages(false, NOT_TEXT, emptyList())
-                else -> {
-                    if (col >= COLUMNS) endLine()
-                    when {
-                        b < 0x7f -> line.append(b.toChar())
-                        b < 0xa0 -> line.appendCodePoint(high[b - 0x80])
-                        b == 0xa0 -> line.append(' ')
-                        else -> line.append(b.toChar())
-                    }
-                    col++
-                    lineOpen = true
-                    pageUsed = true
-                }
-            }
-            i++
-        }
-        if (lineOpen) endLine()
-        if (pageUsed && page.isNotEmpty()) pages.add(page)
-        return Pages(true, "", pages)
-    }
+    fun render(data: ByteArray, size: Int = data.size): Pages = Printing.preview(data, size)
 
     // The monospaced text size that fits 80 columns by 66 lines on a page of the given size in points,
     // for a font whose advance is `advance` and line spacing `spacing` times its size.
@@ -155,7 +91,7 @@ object UsbPort {
     // The choices a device offers, Off first.
     fun choices(device: Device): List<String> = buildList {
         add(OFF)
-        if (device.usbPrinter) add(PRINTER)
+        if (Printing.command(device, Printing.Source.Usb) != null) add(PRINTER)
         if (device.usbWifi) add(WIFI)
     }
 
