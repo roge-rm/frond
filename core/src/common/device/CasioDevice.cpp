@@ -160,6 +160,7 @@ class Casio : public Session {
         if (err.ok()) err = wil.call(0x301, {}, b);
         if (!err.ok()) return err;
         if (get32(b,10) != 0x10000) return {Code::unsupported};
+        info.family = Family::casio;
         info.maker = "Casio";
         capabilities.files = true;
         return {};

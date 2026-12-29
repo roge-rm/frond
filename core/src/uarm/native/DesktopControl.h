@@ -2,6 +2,7 @@
 #define FROND_DESKTOP_CONTROL_H
 
 #include "Be300Soc.h"
+#include "CasioFiles.h"
 #include <algorithm>
 #include <charconv>
 #include <chrono>
@@ -510,8 +511,115 @@ class DesktopControl {
         if (state == DesktopChannel::Cancel::gone) throw GuestFiles::Cancelled();
         return state == DesktopChannel::Cancel::cancelled;
     }
+    std::shared_ptr<CasioFiles> casioLink;
+    std::unique_ptr<frondDevice::Session> casioSession;
+
+    void closeCasio() {
+        casioSession.reset();
+        casioLink.reset();
+    }
+
+    Reply casioFiles(Be300Soc& soc, const std::string& command, const std::string& argument,
+                     const std::string& job) {
+        if (command == "pc-files-close") {
+            closeCasio();
+            return {true, "closed", {}};
+        }
+        const bool list = command == "pc-files-list", download = command == "pc-files-get";
+        const bool replace = command == "pc-files-put-replace";
+        const bool upload = replace || command == "pc-files-put";
+        if (!list && !upload && !download && command != "pc-files-delete")
+            return {false, "unsupported", "PC Connect cannot do that."};
+        if (argument.empty() && list) return {true, "files", "d\t0\t" + encode("C:") + "\n"};
+
+        std::string path, host;
+        const auto split = argument.find('\n');
+        if ((download || upload) != (split != std::string::npos) ||
+            !decode(argument.substr(0, split), path) ||
+            ((download || upload) && (!decode(argument.substr(split + 1), host) ||
+                                      host.find(char(0)) != std::string::npos ||
+                                      !frondPosix::IsAbsolutePath(host))))
+            return {false, "argument", "Invalid file paths."};
+        if (path.rfind("C:/", 0) != 0 || (!list && path.back() == '/'))
+            return {false, "argument", "Choose an absolute Casio path."};
+        if (path.size() > 3 && path.back() == '/') path.pop_back();
+        frondDevice::Path remote{"root", path.substr(2)};
+        std::ifstream input;
+        if (upload) {
+            input.open(std::filesystem::u8path(host), std::ios::binary);
+            if (!input) return {false, "read", "Could not open the host file."};
+        }
+        auto next = std::chrono::steady_clock::time_point{};
+        auto cancelled = [&] {
+            auto now = std::chrono::steady_clock::now();
+            if (now >= next) {
+                event("file-progress", "");
+                flush();
+                next = now + std::chrono::seconds(1);
+            }
+            return cancelFiles(job);
+        };
+        try {
+            if (!casioLink) casioLink = std::make_shared<CasioFiles>(soc);
+            casioLink->poll = [&] { GuestFiles::CheckCancel(cancelled); return true; };
+            struct Clear {
+                std::shared_ptr<CasioFiles> link;
+                ~Clear() { link->poll = {}; }
+            } clear{casioLink};
+            if (!casioSession) {
+                if (casioLink->Connect()) {
+                    auto opened = frondDevice::OpenCasio(casioLink, frondDevice::Access::readWrite);
+                    casioSession = std::move(opened.value);
+                }
+                if (!casioSession) {
+                    closeCasio();
+                    return {false, "connect", "Could not open PC Connect over USB."};
+                }
+            }
+            auto check = [&](const frondDevice::Error& error) {
+                if (error.ok()) return;
+                if (!casioSession->Usable()) closeCasio();
+                throw std::runtime_error(std::string("PC Connect: ") + frondDevice::ErrorCodeName(error.code));
+            };
+            if (list) {
+                auto listing = casioSession->List(remote);
+                check(listing.error);
+                std::string result;
+                for (const auto& entry : listing.value) {
+                    result += std::string(entry.folder ? "d\t" : "f\t") + std::to_string(entry.size.value_or(0)) +
+                              '\t' + encode(entry.name) + '\n';
+                    if (result.size() > 500000) return {false, "size", "This folder listing is too large."};
+                }
+                return {true, "files", result};
+            }
+            if (download) {
+                writeAtomicFile(host, cancelled, [&](auto writer) {
+                    check(casioSession->Read(remote, [&](const uint8_t* data, size_t n) {
+                        writer(data, n);
+                        return true;
+                    }).error);
+                });
+            } else if (upload) {
+                using frondDevice::WriteMode;
+                auto mode = replace ? WriteMode::replace : WriteMode::create;
+                auto result = casioSession->Write(remote, mode, [&](uint8_t* data, size_t n) {
+                    input.read(reinterpret_cast<char*>(data), n);
+                    return input.bad() || (input.fail() && !input.eof()) ? -1L : long(input.gcount());
+                });
+                if (result.error.code == frondDevice::ErrorCode::alreadyExists)
+                    return {false, "exists", "A file with that name already exists."};
+                check(result.error);
+            } else check(casioSession->Remove(remote));
+            return {true, "changed", "Casio files updated."};
+        } catch (...) {
+            closeCasio();
+            throw;
+        }
+    }
+
     Reply pcFiles(commands::Context& ctx, const std::string& command, const std::string& argument,
                   const std::string& job) {
+        if (auto* be = dynamic_cast<Be300Soc*>(ctx.soc)) return casioFiles(*be, command, argument, job);
         auto* rita = dynamic_cast<RitaSoc*>(ctx.soc);
         if (!rita) return {false, "unsupported", "This device has no mRouter PC link."};
         auto* network = rita->PcLink();

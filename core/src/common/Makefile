@@ -93,6 +93,7 @@ SOURCE_CXX = 						\
 	sync/PsionSync.cpp \
 	device/DeviceSession.cpp \
 	device/PsionDevice.cpp \
+	device/CasioDevice.cpp \
 	device/WindowsMobileDevice.cpp \
 	device/WindowsMobilePim.cpp \
 	device/PalmDevice.cpp \
