@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "device_profile5.h"
+#include "Peripherals.h"
 #include "spitz_nand.h"
 #include "storage/CardFile.h"
 #include "storage/FatImage.h"
@@ -555,4 +556,41 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_ZaurusImages_nativeValid
                 return frondStorage::readAllAt(static_cast<const frondStorage::Fd*>(context)->fd, data, length, offset);
             }, &file));
     });
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_Peripherals_change(
+    JNIEnv* env, jclass, jstring device, jstring port, jstring choice, jstring current, jboolean occupied) {
+    const frondPeripheral::Peripherals parts(deviceTypeNamed5(utf8(env, device).c_str()));
+    const auto name = utf8(env, port);
+    const auto value = utf8(env, choice);
+    frondPeripheral::Change result{frondPeripheral::Availability::Absent};
+    if (name == "usb-host")
+        result = parts.usbHost(value, utf8(env, current), occupied);
+    else if ((name == "infrared-keyboard" || name == "serial-keyboard") && (value == "on" || value == "off"))
+        result = parts.keyboard(name == "infrared-keyboard", value == "on", occupied);
+    else if (value.empty()) {
+        for (const auto part : deviceHardwareAll5)
+            if (name == deviceHardwareName5(part)) result = parts.port(part, occupied);
+    }
+    return result ? env->NewStringUTF(result.command) : nullptr;
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_Peripherals_usbChoices(
+    JNIEnv* env, jclass, jstring device, jstring current, jboolean cable) {
+    const frondPeripheral::Peripherals parts(deviceTypeNamed5(utf8(env, device).c_str()));
+    std::string result;
+    for (const char* name : parts.usbChoices(utf8(env, current), cable)) {
+        if (!result.empty()) result += ' ';
+        result += name;
+    }
+    return env->NewStringUTF(result.c_str());
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_Peripherals_card(
+    JNIEnv* env, jclass, jstring device, jstring name, jboolean insert, jstring modem, jstring ethernet,
+    jstring waveLan, jstring gsm, jboolean storageBusy) {
+    const frondPeripheral::Peripherals parts(deviceTypeNamed5(utf8(env, device).c_str()));
+    const auto result = parts.card(utf8(env, name),
+        {utf8(env, modem), utf8(env, ethernet), utf8(env, waveLan), utf8(env, gsm), bool(storageBusy)}, insert);
+    return result ? env->NewStringUTF(result.command) : nullptr;
 }

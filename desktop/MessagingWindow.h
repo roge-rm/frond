@@ -5,7 +5,7 @@
 #include <functional>
 #include <vector>
 
-#include "radio/MessagingStore.h"
+#include "radio/MessagingCentre.h"
 
 class QComboBox;
 class QLabel;
@@ -22,7 +22,7 @@ public:
     struct FaxMachine {
         QString name, folder;
     };
-    MessagingWindow(std::shared_ptr<frondRadio::MessagingStore> store, std::vector<Recipient> recipients,
+    MessagingWindow(std::shared_ptr<frondRadio::MessagingCentre> store, std::vector<Recipient> recipients,
                     const QString& selected, std::function<std::vector<FaxMachine>()> faxMachines,
                     bool showFaxes, QWidget* parent);
 
@@ -39,10 +39,10 @@ private:
     void saveFax();
     QString nameFor(std::string_view number) const;
 
-    std::shared_ptr<frondRadio::MessagingStore> store;
+    std::shared_ptr<frondRadio::MessagingCentre> store;
     std::vector<Recipient> recipients;
     std::function<std::vector<FaxMachine>()> faxMachines;
-    std::vector<frondRadio::MessagingStore::Message> shown;
+    std::vector<frondRadio::MessagingCentre::Message> shown;
     QByteArray picture;
     QComboBox* to = nullptr;
     QLabel* error = nullptr;

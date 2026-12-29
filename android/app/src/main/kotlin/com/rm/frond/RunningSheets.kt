@@ -205,5 +205,6 @@ object RunningSheets {
         "${machine.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifEmpty { "Psion" }} backup $stamp"
 
     // Beaming needs the infrared port and the keyboard off it.
-    fun beamUsable(device: Device, keyboard: Boolean?) = device.infrared && (!device.infraredKeyboard || keyboard == false)
+    fun beamUsable(device: Device, keyboard: Boolean?) =
+        Peripherals.port(device, Device.INFRARED, device.infraredKeyboard && keyboard != false) != null
 }

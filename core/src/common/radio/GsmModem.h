@@ -7,7 +7,8 @@
 #include <string_view>
 
 #include "CaifFrame.h"
-#include "CellularLink.h"
+#include "MessagingCalls.h"
+#include "MessagingCentre.h"
 #include "Cmux.h"
 #include "MessagingRouter.h"
 
@@ -49,7 +50,7 @@ public:
     bool Muted() const { return muted; }
     void SendVoice(int16_t sample);
     int16_t ReceiveVoice();
-    static constexpr uint32_t voiceRate = 8000;
+    static constexpr uint32_t voiceRate = MessagingCentre::Calls::voiceRate;
     bool PacketDataConnected() const;
     bool Pending() const { return !out.empty(); }
     size_t BytesPending() const { return out.size(); }
@@ -182,10 +183,8 @@ private:
         return protocol == Protocol::netPad ? netPadPayload : maxPayload;
     }
     std::unique_ptr<frondNet::IpNetwork> network;
-    std::unique_ptr<CellularLink> link;
-    std::shared_ptr<MessagingRouter> messaging;
-    std::string messagingNumber;
-    MessagingCapabilities messagingCapabilities;
+    MessagingCentre::Calls calls;
+    MessagingCentre::Radio messaging;
     std::unique_ptr<frondModem::PppServer> ppp;
     const Protocol protocol;
     Cmux mux{PayloadLimit()};
@@ -253,8 +252,6 @@ private:
     unsigned pcmMode = 0;
     // +CMUT, not saved: a call doesn't outlive a session load.
     bool muted = false;
-    std::vector<uint8_t> voiceTransmit;
-    std::deque<int16_t> voiceReceive;
 };
 
 }
