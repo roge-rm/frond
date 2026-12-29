@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "GuestClock.h"
+#include "PimRules.h"
 #include "SyncStore.h"
 #include "SyncStream.h"
 
@@ -60,11 +61,60 @@ struct AirSyncCounts {
     unsigned toDevice{0}, fromDevice{0}, deleted{0}, conflicts{0};
 };
 
+// What was asked and answered in one connection, for all its folders. With someone to ask, a request is worked
+// through with its questions left open, undone, and done again once they're answered: the profile isn't locked while a
+// question waits, and a record edited meanwhile is a new question.
+struct AirSyncReview {
+    SyncJudge* judge{nullptr};
+    std::map<std::string, SyncDecision> answers;  // by change id, a line end, and what it was asked about
+    std::set<std::string> agreed;                 // records on their way to the device by an earlier answer
+    std::map<std::string, std::string> batches;   // the deletions last asked about, by kind and side
+    struct Waiting {
+        PimKind kind;
+        SyncChange::Why why;
+    };
+    std::map<std::string, Waiting> waiting;  // the changes last answered with defer, by id
+    std::set<std::pair<PimKind, int64_t>> unfit;  // records the device can't hold
+    struct Question {
+        std::string key;
+        SyncChange change;
+        SyncDecision usual;
+    };
+    struct Batch {
+        std::string name, ids;
+        PimKind kind;
+        SyncSide from;
+        unsigned count, linked;
+        bool complete;
+    };
+    std::vector<Question> questions;
+    std::vector<Batch> removals;
+
+    SyncDecision Ask(SyncChange change, SyncDecision usual, const std::string& key);
+    void Removals(PimKind kind, SyncSide from, unsigned count, unsigned linked, bool complete, const std::string& ids);
+    bool Open() const { return !questions.empty() || !removals.empty(); }
+    // Asks what is open. Not in a transaction.
+    void AskOpen();
+
+   private:
+    bool Later() const { return !judge->planOnly && (judge->decide || judge->decideRemovals); }
+    SyncDecision AskNow(SyncChange change, SyncDecision usual, const std::string& key);
+};
+
 // Thread-safe: each guest connection calls Handle or Serve from its own thread.
 class AirSyncServer {
    public:
     // deviceKey scopes the links and sync keys; kinds are the folders offered.
     AirSyncServer(SyncProfile& profile, std::string deviceKey, std::vector<PimKind> kinds, const GuestClock* clock = nullptr);
+
+    // Asks about every change, both ways. Set before the first request, and it has to outlive the server. Without one
+    // the profile's actions apply. Its questions come on the thread of the request, one at a time.
+    void SetJudge(SyncJudge& judge);
+    // What would go to the device and what waits from before, into a judge that only plans. The device's own new
+    // changes aren't known until it sends them. The profile stays as it is.
+    void Plan(SyncJudge& plan);
+    // Fills in the judge's receipts. Call once after the guest finished or went away.
+    void FinishReceipts();
 
     AirSyncResponse Handle(const AirSyncRequest& request);
     // Answers requests on one keep-alive connection until it closes or Stop is called.
@@ -118,7 +168,14 @@ class AirSyncServer {
     SyncProfile& profile;
     const std::string deviceKey;
     std::vector<PimKind> kinds;
-    mutable std::mutex mutex;
+    std::mutex handling;        // one request at a time
+    mutable std::mutex mutex;   // what's below; not held while a question waits
+    SyncJudge ownJudge;
+    AirSyncReview review;
+    bool asking{false};
+    bool durable{false};  // a request can put changes off, so each is on the disk before its answer
+    std::map<PimKind, std::vector<SyncReceipt::Touched>> given;  // in each folder's last answer
+    void Give(PimKind kind);
     const GuestClock* clock;
     std::chrono::steady_clock::time_point Now() const { return clock ? clock->Now() : std::chrono::steady_clock::now(); }
     std::chrono::steady_clock::time_point last;
