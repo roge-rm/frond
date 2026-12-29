@@ -27,7 +27,10 @@ data class HostBattery(val percent: Int = 100, val charging: Boolean = true)
 data class BatteryInfo(val known: Boolean = false, val supported: Boolean = false, val chargingSupported: Boolean = true) {
     companion object {
         // "unavailable" means no battery setting at all; a trailing " no-charging" means it can't charge.
-        fun parse(reply: String) = BatteryInfo(true, reply != "unavailable", !reply.endsWith(" no-charging"))
+        fun parse(reply: String): BatteryInfo {
+            val flags = MachineControl.batteryFlags(reply)
+            return BatteryInfo(true, flags and 1 != 0, flags and 2 != 0)
+        }
     }
 }
 
@@ -36,12 +39,7 @@ object BatteryText {
     // "max [charging|battery]", "level N [...]" or "host N [...]". Host mode takes the phone's level and charging
     // state. Where the machine can't charge it always says battery.
     fun spec(mode: BatteryMode, level: Int, charging: Boolean, host: HostBattery, chargingSupported: Boolean = true): String {
-        fun word(on: Boolean) = if (on && chargingSupported) "charging" else "battery"
-        return when (mode) {
-            BatteryMode.HOST -> "host ${host.percent.coerceIn(0, 100)} ${word(host.charging)}"
-            BatteryMode.LEVEL -> "level ${level.coerceIn(0, 100)} ${word(charging)}"
-            BatteryMode.MAX -> "max ${word(charging)}"
-        }
+        return MachineControl.battery(mode.arg, level, charging, host.percent, host.charging, chargingSupported)
     }
 
     // The ACTION_BATTERY_CHANGED extras as a host state. A missing level or scale reads as full; plugged (any

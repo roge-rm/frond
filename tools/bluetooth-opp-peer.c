@@ -205,46 +205,13 @@ static uint64_t gps_next;
 static uint64_t monotonic_ns(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000000000u+(uint64_t)t.tv_nsec;}
 static void dun_report(void){const char* now=frond_dun_state(dun);if(strcmp(now,dun_state)){snprintf(dun_state,sizeof(dun_state),"%s",now);printf("DUN_STATE %s\n",dun_state);fflush(stdout);}}
 
-static bool gps_sentence(const char* sentence, size_t size) {
- if (size < 5 || sentence[0] != '$' || sentence[size - 3] != '*' ||
-     !isxdigit((unsigned char)sentence[size - 2]) || !isxdigit((unsigned char)sentence[size - 1]))
-  return false;
- unsigned checksum = 0;
- for (size_t i = 1; i < size - 3; ++i) {
-  const unsigned char byte = sentence[i];
-  if (byte < 32 || byte > 126 || byte == '*') return false;
-  checksum ^= byte;
- }
- const char hex[] = {sentence[size - 2], sentence[size - 1], 0};
- return checksum == strtoul(hex, NULL, 16);
-}
+#include "../core/src/common/LocationReplay.h"
 
-// Blank lines separate one-second epochs. The serial wire always uses CRLF.
 static bool gps_read_epoch(void) {
- char line[128];
  gps_sent = gps_size = 0;
- while (fgets(line, sizeof(line), gps_route)) {
-  ++gps_line;
-  const size_t size = strcspn(line, "\r\n");
-  if (!size && (line[0] == '\n' || !strcmp(line, "\r\n"))) {
-   if (gps_size) break;
-   continue;
-  }
-  const char* ending = line + size;
-  if ((*ending ? strcmp(ending, "\n") && strcmp(ending, "\r\n") : !feof(gps_route)) ||
-      !gps_sentence(line, size) || size + 2 > sizeof(gps_epoch) - gps_size) {
-   fprintf(stderr, "Invalid GPS replay sentence or oversized epoch at line %zu\n", gps_line);
-   return false;
-  }
-  memcpy(gps_epoch + gps_size, line, size);
-  memcpy(gps_epoch + gps_size + size, "\r\n", 2);
-  gps_size += size + 2;
- }
- if (ferror(gps_route)) {
-  perror("Read GPS replay");
-  return false;
- }
- return true;
+ if (frondGpsReadEpoch(gps_route, gps_epoch, sizeof(gps_epoch), &gps_size, &gps_line)) return true;
+ fprintf(stderr, "Could not read GPS replay at line %zu\n", gps_line);
+ return false;
 }
 
 static bool gps_test_epoch(const char* text, const char* first, const char* second) {

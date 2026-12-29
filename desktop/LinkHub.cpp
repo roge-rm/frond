@@ -1,4 +1,5 @@
 #include "LinkHub.h"
+#include "Location.h"
 #include "LinkLines.h"
 #include <QCoreApplication>
 #include <QDateTime>
@@ -1502,7 +1503,7 @@ void Hub::ownTick(Attach* a) {
     if (a->gpsReplay.isEmpty())
         process->setArguments({socket, "--dun", "--sync-folder", a->syncFolder, "--sync-machine", a->syncMachine});
     else
-        process->setArguments({socket, "--spp-gps", a->gpsReplay});
+        process->setArguments({socket, QString::fromLatin1(frondLocation::command(frondLocation::Receiver::Bluetooth)), a->gpsReplay});
     process->setStandardErrorFile(QProcess::nullDevice());
     connect(process, &QProcess::readyReadStandardOutput, this, [this, a, process] {
         if (!attaches.contains(a) || process != a->ownPeer) return;

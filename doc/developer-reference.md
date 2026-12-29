@@ -344,6 +344,22 @@ Start a PIC-2000 or Envoy 1.0 with its ROM file or a saved session. Envoy pt4 ta
 
 Use `magiccap-card` with `insert`, `package`, `export` or `eject` to manage the two SRAM slots. Use `magiccap-link` to connect the serial helper, list or install packages, make a full backup or sync the assigned profile. The PIC-2000 also supports deleting packages and restoring backups. Suspend before swapping the staging card. Disconnect Frond Link before using raw serial.
 
+## Location API
+
+Use `frondLocation` in `core/src/common/Location.h` after checking the receiver on the device. `listen` needs a foreground host source and permission. `remaining` takes monotonic times in milliseconds. A stale or invalid sample has no time left. Send `unavailable` for no fix, or an empty argument on `springboard-host-fix`. Keep positions in private command arguments and the live location display.
+
+Manual settings survive a save. A host receiver waits for a fresh fix after reload. Bluetooth GPS reads only a chosen NMEA file, one epoch per second, through `frondGpsReadEpoch` in `LocationReplay.h`. Losing a host fix never starts replay.
+
+## Machine control API
+
+Use `frondControl::MachineControl(type)` in `core/src/common/MachineControl.h`. Android’s `MachineControl.request` uses the same device profile by ID. These functions only prepare commands. The caller owns the link, checks live state and sends a request only when the control is available.
+
+- `supports(action)` checks the profile. `request(action, on, value)` returns a command and argument or `Unsupported` or `Invalid`. Android’s `decide` returns the status and `request` returns null for a refused command. Confirm a destructive hard reset first. If the user chose to save, wait for the save to succeed.
+- Power holds the key for 2,750 ms on the NAND Zaurus models, 250 ms on the HP 360LX and 80 ms elsewhere. The caller writes the replay to a private file and passes its path to `input-replay`. Both apps release a Zaurus remote button 400 ms after a successful press. Desktop retries a busy release after 100 ms.
+- Switches send the requested position. Read the core’s reply before updating the display. Slider selects the startup argument. The board handles key wiring and live display changes.
+- `batteryState` reads charging support. `battery` formats a fixed level, maximum or the last host reading. Both apps use 0 to 100 percent in whole numbers. Desktop pages by 10, Android rounds the slider value on release. Host readings and the saved charging choice stay with the app.
+- Both apps replace file name punctuation in the machine label before calling `screenshotName`. It rejects unsafe name components. Desktop quotes the destination in a snapshot replay. Android captures the surface with PixelCopy. Neither app accepts replay line breaks or directory traversal.
+
 ## Control socket
 
 The desktop app listens on a Unix socket and the core connects to it with `--desktop-socket`. Only the emulation thread serves requests, one at a time.
@@ -1021,6 +1037,16 @@ Desktop uses `SessionStore.h` and Android uses `Sessions.kt` with the shared rul
 
 Use `faxLimit` for a portable `cards/fax-XXXXXX.tif` path. For the Nokia 9000, 9000i, 9110 and 9110i, call `geosLimit(device, relative, unsavedDuplicate)` before extraction. Zero rejects the path. Call `geosFile(folder, device, relative, unsavedDuplicate)` in the locked source or private staging folder to check the file. Only pass true when duplicating an unsaved machine. This allows the raw startup `nokia-geos-mmc.img` on the 9110 and 9110i. Saved cards use the usual SD files.
 
+## Printing API
+
+Use `frondPrint::Printers` in `print/Printing.h` with the machine’s USB printer, infrared printer, Printer via PC and serial printer capabilities. `available` lists the choices, `command` gives the control socket name and `poll` checks the current selection. Serial and Printer via PC may still have output after disconnecting.
+
+- Call `ready` with the attachment, completed byte count and idle time in milliseconds. Collect after three seconds of quiet. Keep incoming infrared bytes separate until the job finishes.
+- Append each saved job to the held bytes under the spool lock or on the desktop UI thread. Call `Ledger::received` with the new total and keep the returned state’s version with the preview.
+- `preview` gives pages for the system printer or PDF adapter. Printer via PC uses WPRT. The other printers use Generic text. Offer raw export even when the data cannot be drawn.
+- Save the original bytes unchanged. Call `finish` with the captured version and outcome after a successful export, print or discard. If the version changed, keep the held data.
+- Each printer keeps up to 32 events for the current run in `Ledger::history`. Android reads them through `PrintJobs.history()`. Events store only the version, held byte count and outcome. They contain no document data.
+
 ## Firmware API
 
 Use `frondImages` in `core/src/common/Firmware.h`. The desktop picker and Android’s `FirmwareStore`, `TungstenRom` and `PalmUpdater` use the same routines.
@@ -1032,6 +1058,14 @@ Use `frondImages` in `core/src/common/Firmware.h`. The desktop picker and Androi
 For three-part firmware, use `frondImages::RitaSet` in `core/src/common/RitaSet.h`. Choose `Family::PSeries` (32 MiB per file) or `Family::S80` (40 MiB). Android uses `RitaFirmware` with `s80 = true` for Series 80. Only P-series sets can carry the `any-firmware` marker.
 
 Under `active-set.lock`, write and flush `core.bin`, `language.bin` and `c-drive.bin` in a fresh `set-` directory with a six-character ASCII letter or digit suffix. Call `activate` after validation. It replaces the ten-byte `active-set` file atomically and removes old sets only after flushing the directory. Use `active` to read the selected directory name and `remove` under the lock to clear the selection and sets.
+
+## Connections API
+
+Use `frondConnection::Connections(deviceType).route(port, scheme, occupied)` in `core/src/common/Connections.h`. Pass the part of the saved choice before the first colon. Keep addresses and credentials inside the transport. The result gives the endpoint kind, the mode command and a status. The platform resolves peer IDs, keeps its existing socket arguments and checks device-specific services. Only a transport that supplies an infrared board may opt in to the `board` scheme with `boardAvailable`. The route decision uses `Peripherals::port` and has no side effects.
+
+Give each exclusive port one `PortOwner`. Any control thread may call `claim(baud)`. A successful claim returns a generation. Check every new guest rate with `changeBaud` and decline unsupported rates. A transport thread can call `revoke` or `linkLost` without waiting for the emulator or calling the UI. On close call `release`. Pass the original generation to each operation and stop producers before destroying the owner.
+
+Tag received bytes (including loss indications) and send completions with the claim generation. The emulator thread calls `receive` or `complete` when it takes an event from the transport queue and drops it unless the result is `Ready`. A timed completion marks the last byte leaving the wire or a transmission cut short, in nanoseconds on the transport clock. TCP and PTY give `Unknown` with time zero. Android also checks the generation on link engine callbacks. None of these checks advance the guest clock.
 
 ## Peripherals API
 

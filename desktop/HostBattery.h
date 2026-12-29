@@ -1,4 +1,5 @@
 #pragma once
+#include "MachineControl.h"
 #include <QDir>
 #include <QFile>
 #include <QString>
@@ -18,10 +19,8 @@ inline bool validMode(const QString& mode) { return mode == "max" || mode == "le
 // "max [charging|battery]", "level N [...]" or "host N [...]". Host mode takes the host's level and
 // charging state. Where the machine can't charge (chargingSupported false) it always says battery.
 inline QString spec(const QString& mode, int level, bool charging, const HostState& host, bool chargingSupported = true) {
-    const auto word = [&](bool on) { return on && chargingSupported ? QStringLiteral("charging") : QStringLiteral("battery"); };
-    if (mode == "host") return QString("host %1 %2").arg(std::clamp(host.percent, 0, 100)).arg(word(host.charging));
-    if (mode == "level") return QString("level %1 %2").arg(std::clamp(level, 0, 100)).arg(word(charging));
-    return "max " + word(charging);
+    return QString::fromStdString(frondControl::MachineControl::battery(
+        mode.toStdString(), level, charging, host.percent, host.charging, chargingSupported));
 }
 
 inline QString readLine(const QString& path) {

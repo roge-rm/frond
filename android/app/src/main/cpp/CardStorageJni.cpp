@@ -17,6 +17,9 @@
 
 #include "device_profile5.h"
 #include "Peripherals.h"
+#include "MachineControl.h"
+#include "Location.h"
+#include "Connections.h"
 #include "Firmware.h"
 #include "RitaSet.h"
 #include "session/MachineStore.h"
@@ -752,4 +755,100 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_FirmwareStore_ritaRemove
     return guarded(env, jboolean(false), [&] {
         return jboolean(RitaSet::remove(std::filesystem::u8path(utf8(env, folder))));
     });
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_MachineControl_nativeRequest(
+    JNIEnv* env, jobject, jstring device, jint action, jboolean on, jstring value) {
+    using namespace frondControl;
+    if (action < 0 || action > int(Action::Screenshot)) return nullptr;
+    const auto id = utf8(env, device);
+    if (id.find('\0') != id.npos) return nullptr;
+    const auto control = MachineControl(deviceTypeNamed5(id.c_str()));
+    const auto request = control.request(Action(action), on, utf8(env, value));
+    if (request.result == Result::Invalid) return env->NewStringUTF("");
+    if (!request) return nullptr;
+    // The argument may itself contain replay lines. Split only after the command.
+    return java(env, std::string(request.destructive ? "!" : "+") + request.command + "\n" + request.argument);
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_MachineControl_battery(
+    JNIEnv* env, jobject, jstring mode, jint level, jboolean charging, jint host, jboolean plugged, jboolean canCharge) {
+    return java(env, frondControl::MachineControl::battery(utf8(env, mode), level, charging, host, plugged, canCharge));
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_com_rm_frond_MachineControl_batteryFlags(
+    JNIEnv* env, jobject, jstring reply) {
+    const auto state = frondControl::MachineControl::batteryState(utf8(env, reply));
+    return (state.supported ? 1 : 0) | (state.charging ? 2 : 0);
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_MachineControl_screenshotName(
+    JNIEnv* env, jobject, jstring machine, jstring stamp) {
+    const auto name = frondControl::MachineControl::screenshotName(utf8(env, machine), utf8(env, stamp));
+    return name.empty() ? nullptr : java(env, name);
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_ConnectionRoute_command(
+    JNIEnv* env, jclass, jstring device, jstring port, jstring scheme, jboolean occupied) {
+    using namespace frondConnection;
+    const Connections connections(deviceTypeNamed5(utf8(env, device).c_str()));
+    const auto name = utf8(env, port);
+    for (auto part : deviceHardwareAll5) {
+        if (name != deviceHardwareName5(part)) continue;
+        const auto route = connections.route(part, utf8(env, scheme), occupied);
+        if (route.result == Result::Ready) return env->NewStringUTF(route.command);
+        break;
+    }
+    return nullptr;
+}
+
+// One link engine attachment per port in the emulator process.
+static frondConnection::PortOwner* hubPort(JNIEnv* env, jstring key) {
+    static frondConnection::PortOwner serial, infrared, bluetooth;
+    const auto port = utf8(env, key);
+    if (port == "ir") return &infrared;
+    if (port == "serial") return &serial;
+    if (port == "bt") return &bluetooth;
+    return nullptr;
+}
+
+extern "C" JNIEXPORT jlong JNICALL Java_com_rm_frond_ConnectionRoute_claim(JNIEnv* env, jclass, jstring key) {
+    auto* owner = hubPort(env, key);
+    return owner ? owner->claim(0).generation : 0;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_ConnectionRoute_current(
+    JNIEnv* env, jclass, jstring key, jlong generation) {
+    auto* owner = hubPort(env, key);
+    return owner && owner->check(generation) == frondConnection::Result::Ready;
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_rm_frond_ConnectionRoute_release(
+    JNIEnv* env, jclass, jstring key, jlong generation) {
+    if (auto* owner = hubPort(env, key)) owner->release(generation);
+}
+
+extern "C" JNIEXPORT jlong JNICALL Java_com_rm_frond_LocationSource_remaining(
+    JNIEnv*, jobject, jdouble latitude, jdouble longitude, jlong sample, jlong now) {
+    return frondLocation::remaining(latitude, longitude, sample, now, 15000);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_LocationSource_listen(
+    JNIEnv*, jobject, jboolean host, jboolean foreground, jboolean permitted) {
+    using namespace frondLocation;
+    return listen(host ? Source::Host : Source::Off, foreground, permitted);
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_LocationSource_argument(
+    JNIEnv* env, jobject, jboolean host, jstring value) {
+    using namespace frondLocation;
+    const auto result = argument(host ? Source::Host : Source::Manual, utf8(env, value));
+    return result.empty() ? nullptr : java(env, result);
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_LocationSource_command(
+    JNIEnv* env, jobject, jint receiver) {
+    using namespace frondLocation;
+    if (receiver < 0 || receiver > int(Receiver::Serial)) return nullptr;
+    return java(env, command(Receiver(receiver)));
 }

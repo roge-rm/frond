@@ -1,4 +1,5 @@
 #include "Peripherals.h"
+#include "ConnectionRoute.h"
 #include "HostBattery.h"
 #include "GpsdPosition.h"
 #include <QFutureWatcher>
@@ -21,7 +22,6 @@
 #include "ZaurusPcLinkDialog.h"
 #include "RunningRules.h"
 #include "RunningPanels.h"
-#include "PrintWprt.h"
 #include <QCursor>
 #include <QCoreApplication>
 #include <QFileSystemWatcher>
@@ -122,6 +122,15 @@ static QString siblingCore68k(const QString& core) {
     const auto base = name.left(name.size() - suffix.size());
     const auto sibling = base == QLatin1String("frond-core") ? QStringLiteral("frond-68k-core") : base + QStringLiteral("-68k") + suffix;
     return info.absolutePath() + '/' + sibling;
+}
+
+static QString locationCommand(frondLocation::Receiver receiver) {
+    return QString::fromLatin1(frondLocation::command(receiver));
+}
+
+static QString manualFix(const QStringList& coordinates) {
+    return QString::fromStdString(frondLocation::argument(frondLocation::Source::Manual,
+                                                        coordinates.join(',').toStdString()));
 }
 
 MainWindow::MainWindow(const QString& core, const QString& core68k)
@@ -499,18 +508,18 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         printerPanel->setModuleReadout(frondPrint::moduleReadout("off", on));
         savePeripherals();
     });
-    usbPrint = PrintSource{"printer", printerPanel};
+    usbPrint = PrintSource{frondPrint::command(frondPrint::Source::Usb), printerPanel};
     // The infrared printer has only the received-job choices; its mode is the Infrared beaming picker.
-    irPrint = PrintSource{"irprinter", new PrinterPanel(root, true)};
+    irPrint = PrintSource{frondPrint::command(frondPrint::Source::Infrared), new PrinterPanel(root, true)};
     connectionsLayout->addWidget(irPrint.panel);
-    pcPrint = PrintSource{"wprt-printer", new PrinterPanel(root, true)};
+    pcPrint = PrintSource{frondPrint::command(frondPrint::Source::ViaPc), new PrinterPanel(root, true)};
     pcPrint.panel->setObjectName("pcPrinterPanel");
     for (auto* widget : pcPrint.panel->findChildren<QWidget*>())
         if (widget->objectName().startsWith("irPrinter")) widget->setObjectName("pc" + widget->objectName().mid(2));
     pcPrint.panel->setRawOnlyNote(tr("This Printer via PC job can be saved as raw data"));
     pcPrint.panel->hide();
     connectionsLayout->addWidget(pcPrint.panel);
-    serialPrint = PrintSource{"serialprinter", new PrinterPanel(root, true)};
+    serialPrint = PrintSource{frondPrint::command(frondPrint::Source::Serial), new PrinterPanel(root, true)};
     serialPrint.panel->setObjectName("serialPrinterPanel");
     for (auto* widget : serialPrint.panel->findChildren<QWidget*>())
         if (widget->objectName().startsWith("irPrinter")) widget->setObjectName("serial" + widget->objectName().mid(2));
@@ -542,6 +551,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         bool miniJam{false};
         bool gps{false}, gpsHost{false};
         QString manualPosition, sentFix;
+        bool retryFix = false;
     };
     auto sb = std::make_shared<SpringboardView>();
     const auto sbButton = [this](const QString& text, const char* name) {
@@ -616,7 +626,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             gpsManual->setChecked(!sb->gpsHost);
         }
         const auto fix = gpsd->fix();
-        gpsHostState->setText(!fix.isEmpty() && fix == sb->sentFix ? tr("Using computer location")
+        gpsHostState->setText(!sb->retryFix && !fix.isEmpty() && fix == sb->sentFix ? tr("Using computer location")
                               : gpsd->connected() ? tr("Waiting for computer location") : tr("Computer location is off"));
         gpsHostState->setVisible(gps && sb->gpsHost);
         gpsManualState->setText(QString(sb->manualPosition).replace(',', ", "));
@@ -651,11 +661,13 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (accepted) {
             auto coordinates = position.split(',');
             for (auto& coordinate : coordinates) coordinate = coordinate.trimmed();
-            send("springboard-location", "manual " + coordinates.join(','));
+            const auto argument = manualFix(coordinates);
+            if (argument.isEmpty()) failure(tr("Enter latitude, longitude as decimal degrees."));
+            else send(locationCommand(frondLocation::Receiver::Springboard), argument);
         }
         showSpringboard();
     });
-    connect(gpsHost, &QRadioButton::clicked, this, [this] { send("springboard-location", "host"); });
+    connect(gpsHost, &QRadioButton::clicked, this, [this] { send(locationCommand(frondLocation::Receiver::Springboard), "host"); });
     // Polls the slot once a second while a Visor runs: the slot, MMC and GPS state in turn while
     // Storage is open, else only the GPS state, and passes new host fixes on.
     auto* sbTimer = new QTimer(this);
@@ -679,7 +691,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (sb->gpsHost) {
             gpsd->poll();
             const auto fix = gpsd->fix();
-            if (fix != sb->sentFix && client.requestBackground("springboard-host-fix", fix)) {
+            if ((sb->retryFix || fix != sb->sentFix) && client.requestBackground("springboard-host-fix", fix)) {
+                sb->retryFix = false;
                 sb->sentFix = fix;
                 showSpringboard();
                 return;
@@ -708,10 +721,16 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             const auto separator = message.indexOf(' ');
             sb->gpsHost = ok && separator >= 0;
             if (ok) sb->manualPosition = sb->gpsHost ? message.mid(separator + 1) : message;
+            if (sb->gpsHost && message.startsWith("fix ") && sb->sentFix.isEmpty())
+                sb->retryFix = true;
             if (!sb->gpsHost) {
                 gpsd->stop();
                 sb->sentFix.clear();
             }
+        } else if (command == "springboard-host-fix" && !ok) {
+            sb->gpsHost = false;
+            sb->retryFix = true;
+            gpsd->stop();
         } else {
             return;
         }
@@ -720,7 +739,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(&client, &DesktopClient::result, this,
             [this, sb, gpsd, showSpringboard](const QString& command, bool ok, const QString& code, const QString& message) {
         if (!ok || !command.startsWith("springboard-")) return;
-        if (command == "springboard-location") {
+        if (command == locationCommand(frondLocation::Receiver::Springboard)) {
             sb->gpsHost = code == "host";
             sb->sentFix.clear();
             if (!sb->gpsHost) gpsd->stop();
@@ -755,7 +774,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             }
             return;
         }
-        if (command == "gps-location") {
+        if (command == locationCommand(frondLocation::Receiver::BuiltIn)) {
             if (ok && !stopping && message != locationSource + ' ' + locationPosition) showLocation(message);
             return;
         }
@@ -794,8 +813,9 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             if (command == "battery" && !ok) { batterySent.clear(); failure(message); return; }
             if (!ok) return;
             batteryKnown = true;
-            batterySupported = message != "unavailable";
-            batteryChargingSupported = !message.endsWith(" no-charging");
+            const auto state = frondControl::MachineControl::batteryState(message.toStdString());
+            batterySupported = state.supported;
+            batteryChargingSupported = state.charging;
             batteryTimer->start(60000);
             showBattery();
             if (runningPreferences.batteryMode == "host") readHostBattery();
@@ -1355,8 +1375,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     zaurusRemoteRelease = new QTimer(this);
     zaurusRemoteRelease->setSingleShot(true);
     connect(zaurusRemoteRelease, &QTimer::timeout, this, [this] {
-        if (client.running() && !send("zaurus-remote-key", zaurusRemoteKey + " up")) {
-            zaurusRemoteRelease->start(100);
+        if (client.running() && !sendControl(frondControl::Action::Remote, false, zaurusRemoteKey)) {
+            if (!zaurusRemoteKey.isEmpty()) zaurusRemoteRelease->start(100);
             return;
         }
         zaurusRemoteKey.clear();
@@ -1370,7 +1390,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         connect(control, &QPushButton::clicked, this, [this, key = item.first] {
             if (!zaurusRemoteKey.isEmpty()) return;
             zaurusRemoteKey = key;
-            if (!send("zaurus-remote-key", zaurusRemoteKey + " down")) {
+            if (!sendControl(frondControl::Action::Remote, true, zaurusRemoteKey)) {
                 zaurusRemoteKey.clear();
                 refresh();
             }
@@ -1540,7 +1560,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     holdToggle->setObjectName("hold");
     connect(holdToggle, &QCheckBox::clicked, this, [this](bool on) {
         if (frondFirmware::profile(runningDevice).frontend.holdSupported && holdKnown)
-            send("hold", on ? "on" : "off");
+            sendControl(frondControl::Action::Hold, on);
     });
     // 68k devices: LCD contrast, sent live and kept in the machine settings and the session.
     contrastLabel = label(tr("Contrast"), 5, displayGrid);
@@ -1595,7 +1615,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     netPadPower = new QPushButton(tr("On/Off"), siboKeys);
     netPadPower->setObjectName("netPadPower");
     siboKeyLayout->addWidget(netPadPower);
-    connect(netPadPower, &QPushButton::clicked, this, [this] { send("psion-power"); });
+    connect(netPadPower, &QPushButton::clicked, this, [this] { sendControl(frondControl::Action::NetPadPower); });
     keysGrid->addWidget(siboKeys, 0, 0);
     // Settings the core changes while it runs. Each is kept in the machine settings first.
     sizeLabel = label(tr("Size"), 2, displayGrid);
@@ -1703,7 +1723,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     h4350BatteryDoor->setObjectName("h4350BatteryDoor");
     batteryGrid->addWidget(h4350BatteryDoor, 3, 0, 1, 3);
     connect(h4350BatteryDoor, &QCheckBox::clicked, this, [this](bool open) {
-        if (!send("ipaq-battery-door", open ? "open" : "closed")) refresh();
+        if (!sendControl(frondControl::Action::BatteryDoor, open)) refresh();
     });
     connect(batteryBox, qOverload<int>(&QComboBox::activated), this, [this] { batteryChanged(); });
     connect(batteryLevel, &QSlider::valueChanged, this, [this] { batteryChanged(); });
@@ -1735,7 +1755,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     cradleToggle->setObjectName("cradleAttached");
     connectionsLayout->addWidget(cradleToggle, 0, Qt::AlignLeft);
     connect(cradleToggle, &QCheckBox::clicked, this, [this](bool attached) {
-        if (!send("cradle", attached ? "attached" : "detached")) refresh();
+        if (!sendControl(frondControl::Action::Cradle, attached)) refresh();
     });
     hotSyncButton = button(tr("HotSync"), "hotsync");
     zaurusLidLabel = new QLabel(tr("Lid"), root);
@@ -1755,25 +1775,25 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     ritaFlipButton = button(tr("Flip"), "ritaFlip");
     displayGrid->addWidget(ritaFlipButton, 18, 0, 1, 3);
     connect(ritaFlipButton, &QPushButton::clicked, this, [this] {
-        send("rita-flip", ritaFlip == "open" ? "closed" : "open");
+        sendControl(frondControl::Action::Flip, ritaFlip != "open");
     });
     swivelButton = button(tr("Swivel screen"), "redwoodSwivel");
     displayGrid->addWidget(swivelButton, 17, 0, 1, 3);
     connect(swivelButton, &QPushButton::clicked, this, [this] { send("swivel", "toggle"); });
     connect(treoLidButton, &QPushButton::clicked, this, [this] {
-        send("treo-lid", treoLid == "open" ? "closed" : "open");
+        sendControl(frondControl::Action::Lid, treoLid != "open");
     });
     connect(psionCaseButton, &QPushButton::clicked, this, [this] {
-        send("psion-case", psionCase == "open" ? "closed" : "open");
+        sendControl(frondControl::Action::Case, psionCase != "open");
     });
     zaurusBatteryDoor = new QCheckBox(tr("Battery door locked"), root);
     zaurusBatteryDoor->setObjectName("zaurusBatteryDoor");
     batteryGrid->addWidget(zaurusBatteryDoor, 3, 0, 1, 3);
     connect(zaurusLid, qOverload<int>(&QComboBox::activated), this, [this](int i) {
-        send("zaurus-lid", zaurusLid->itemData(i).toString());
+        sendControl(frondControl::Action::ZaurusLid, false, zaurusLid->itemData(i).toString());
     });
     connect(zaurusBatteryDoor, &QCheckBox::clicked, this, [this](bool locked) {
-        send("zaurus-battery-door", locked ? "locked" : "unlocked");
+        sendControl(frondControl::Action::ZaurusDoor, locked);
     });
     auto maemoSwitch = [this, root, displayGrid](const QString& label, const char* command, int row) {
         auto* box = new QCheckBox(label, root);
@@ -1820,8 +1840,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     maemoGpsTimer->setInterval(1000);
     connect(maemoGpsTimer, &QTimer::timeout, this, [this, maemoGpsd] {
         maemoGpsd->poll();
-        const auto fix = maemoGpsd->fix();
-        client.requestBackground("maemo-location", fix.isEmpty() ? QString("unavailable") : QString("fix ") + fix);
+        client.requestBackground(locationCommand(frondLocation::Receiver::Serial), maemoGpsd->argument());
     });
     connect(&client, &DesktopClient::finished, this, [maemoGpsTimer, maemoGpsd] {
         maemoGpsTimer->stop();
@@ -1834,16 +1853,18 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (!accepted) return;
         auto coordinates = position.split(',');
         for (auto& coordinate : coordinates) coordinate = coordinate.trimmed();
-        if (send("maemo-location", "manual " + coordinates.join(','))) {
+        const auto argument = manualFix(coordinates);
+        if (argument.isEmpty()) return failure(tr("Enter latitude, longitude as decimal degrees."));
+        if (send(locationCommand(frondLocation::Receiver::Serial), argument)) {
             maemoGpsTimer->stop();
             maemoGpsd->stop();
         }
     });
     connect(maemoGpsHost, &QPushButton::clicked, this, [this, maemoGpsTimer] {
-        if (send("maemo-location", "host")) maemoGpsTimer->start();
+        if (send(locationCommand(frondLocation::Receiver::Serial), "host")) maemoGpsTimer->start();
     });
     connect(maemoGpsOff, &QPushButton::clicked, this, [this, maemoGpsTimer, maemoGpsd] {
-        if (send("maemo-location", "off")) {
+        if (send(locationCommand(frondLocation::Receiver::Serial), "off")) {
             maemoGpsTimer->stop();
             maemoGpsd->stop();
         }
@@ -1868,9 +1889,9 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     }
     for (auto* readout : {microphoneState, serialState, usbState, irdaState, danaPending}) readout->setWordWrap(true);
     connect(pair, &QPushButton::clicked, this, &MainWindow::showConnections);
-    connect(hotSyncButton, &QPushButton::clicked, this, [this] { send("hotsync"); });
+    connect(hotSyncButton, &QPushButton::clicked, this, [this] { sendControl(frondControl::Action::HotSync); });
     connect(reset, &QPushButton::clicked, this, [this] {
-        if (confirmVerb(this, tr("Reset"), tr("Reset the %1 now?").arg(deviceLabel()), tr("Reset"))) send("reset");
+        if (confirmVerb(this, tr("Reset"), tr("Reset the %1 now?").arg(deviceLabel()), tr("Reset"))) sendControl(frondControl::Action::Reset);
     });
     connect(soundToggle, &QCheckBox::clicked, this, [this](bool enabled) {
         if (!frondFirmware::capabilities(runningDevice).sound) return;
@@ -1912,7 +1933,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         auto* saveFirst = box.addButton(tr("Save first"), QMessageBox::AcceptRole);
         box.setDefaultButton(box.addButton(QMessageBox::Cancel));
         box.exec();
-        if (box.clickedButton() == erase) send("hard-reset");
+        if (box.clickedButton() == erase) sendControl(frondControl::Action::HardReset);
         else if (box.clickedButton() == saveFirst) {
             // Erases once the working copy saves; a failed save leaves the Palm as it is.
             save();
@@ -2455,13 +2476,13 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             }
             return;
         }
-        if (command == "gps-location") {
+        if (command == locationCommand(frondLocation::Receiver::BuiltIn)) {
             if (!ok) failure(message);
             showLocation(ok ? message : locationSource + ' ' + locationPosition);
             if (stopping) save();
             return;
         }
-        if (command == "maemo-location" || command == "maemo-fm") {
+        if (command == locationCommand(frondLocation::Receiver::Serial) || command == "maemo-fm") {
             if (!ok) failure(message);
             return;
         }
@@ -3138,7 +3159,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         }
         if (command == "save" && hardResetAfterSave && !stopping) {
             hardResetAfterSave = false;
-            if (savedWorkingCopy) { send("hard-reset"); return; }
+            if (savedWorkingCopy) { sendControl(frondControl::Action::HardReset); return; }
         }
         if (stopping && command != "quit") {
             if (savedWorkingCopy) send("quit");
@@ -4543,13 +4564,13 @@ void MainWindow::addLocation(QWidget* root, QGridLayout* grid) {
     });
     connect(timer, &QTimer::timeout, this, [this, gpsd] {
         if (stopping || !client.available()) return;
-        if (locationSource.isEmpty()) { client.requestBackground("gps-location"); return; }
+        if (locationSource.isEmpty()) { client.requestBackground(locationCommand(frondLocation::Receiver::BuiltIn)); return; }
         if (locationSource != "host") { gpsd->stop(); return; }
         gpsd->poll();
         const auto fix = gpsd->fix();
         locationState->setText(!fix.isEmpty() ? tr("Using computer location")
                                : gpsd->connected() ? tr("Waiting for computer location") : tr("Computer location is off"));
-        client.requestBackground("gps-location", fix.isEmpty() ? QString("unavailable") : "fix " + fix);
+        client.requestBackground(locationCommand(frondLocation::Receiver::BuiltIn), gpsd->argument());
     });
     connect(location, qOverload<int>(&QComboBox::activated), this, [this](int index) {
         const auto source = location->itemData(index).toString();
@@ -4560,9 +4581,10 @@ void MainWindow::addLocation(QWidget* root, QGridLayout* grid) {
                                                        QLineEdit::Normal, locationPosition, &accepted);
             auto coordinates = position.split(',');
             for (auto& coordinate : coordinates) coordinate = coordinate.trimmed();
-            argument = accepted ? "manual " + coordinates.join(',') : QString();
+            argument = accepted ? manualFix(coordinates) : QString();
+            if (accepted && argument.isEmpty()) failure(tr("Enter latitude, longitude as decimal degrees."));
         }
-        if (argument.isEmpty() || !send("gps-location", argument)) showLocation(locationSource + ' ' + locationPosition);
+        if (argument.isEmpty() || !send(locationCommand(frondLocation::Receiver::BuiltIn), argument)) showLocation(locationSource + ' ' + locationPosition);
     });
 }
 
@@ -4703,7 +4725,7 @@ void MainWindow::barPressed(RunningBar::Button button) {
 // Writes the replay file and hands it to the core. The core drops the microphone for a replay,
 // so it is turned back on when the replay is loaded.
 bool MainWindow::replay(const QString& lines, const QString& kind) {
-    if (!client.available() || busy || stopping) return false;
+    if (lines.isEmpty() || !client.available() || busy || stopping) return false;
     replayFiles = std::make_unique<QTemporaryDir>();
     QFile file(replayFiles->filePath("input.replay"));
     if (!replayFiles->isValid() || !file.open(QIODevice::WriteOnly) || file.write(lines.toUtf8()) < 0) {
@@ -4721,8 +4743,10 @@ void MainWindow::screenshot() {
     if (!QDir().mkpath(folder)) return failure(tr("Couldn't make the folder %1.").arg(folder));
     const auto name = runningRules::screenshotName(QFileInfo(sessionPath).completeBaseName(),
                                                    QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss"));
+    const auto lines = runningRules::snapshotReplay(folder + "/" + name);
+    if (name.isEmpty() || lines.isEmpty()) return failure(tr("Couldn't make the screenshot file name."));
     replayShot = name;
-    replay(runningRules::snapshotReplay(folder + "/" + name), "screenshot");
+    replay(lines, "screenshot");
 }
 QString MainWindow::sessionFolder() const {
     return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/frond/sessions";
@@ -5768,8 +5792,9 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
         const QSignalBlocker blocked(contrast);
         contrast->setValue(runningPreferences.contrast);
     }
-    if (frondFirmware::hasSlider(startDevice))
-        arguments << "--slider" << (runningPreferences.showKeyboard ? "open" : "closed");
+    if (const auto slider = frondControl::MachineControl(int(startDevice)).request(
+            frondControl::Action::Slider, runningPreferences.showKeyboard))
+        arguments << QString::fromLatin1(slider.command) << QString::fromStdString(slider.argument);
     else if (runningRules::traitsFor(startDevice).keyboardChoice && !runningPreferences.showKeyboard)
         arguments << "--hide-keyboard";
     if (startDevice == frondFirmware::deviceFromId("psion-revo-plus"))
@@ -5901,11 +5926,11 @@ bool MainWindow::bluetoothViaHub() const {
 // The core's endpoint: the socket path, or the hub's socket for this window.
 QString MainWindow::bluetoothArgument() const {
     const auto choice = bluetoothChoice();
-    if (choice.startsWith("socket:")) return choice.size() > 7 ? choice.mid(7) : QStringLiteral("off");
-    if (!bluetoothViaHub()) return QStringLiteral("off");
-    const auto tag = QString::number(QCoreApplication::applicationPid());
-    const auto path = frondLink::coreSocketPath("bt", choice == "gps" ? tag + "-gps" + QString::number(bluetoothGpsRun) : tag);
-    return path.isEmpty() ? QStringLiteral("off") : path;
+    return frondLink::connectionArgument(int(runningDevice), DeviceHardware5::bluetooth, choice, [&] {
+        if (!bluetoothViaHub()) return QString();
+        const auto tag = QString::number(QCoreApplication::applicationPid());
+        return frondLink::coreSocketPath("bt", choice == "gps" ? tag + "-gps" + QString::number(bluetoothGpsRun) : tag);
+    });
 }
 void MainWindow::loadBluetoothSettings() {
     bluetoothGpsReplay.clear();
@@ -6026,11 +6051,10 @@ QString MainWindow::irdaChoice() const {
 // A connection runs the core's IR on a Unix socket the hub joins to the link; one per window.
 QString MainWindow::irdaArgument() const {
     const auto choice = irdaChoice();
-    if (choice.startsWith("unix:") && !QDir::isAbsolutePath(choice.mid(5))) return QStringLiteral("off");
-    if (!choice.startsWith("link:")) return choice;
-    if (!frondLink::knownLink(choice)) return QStringLiteral("off");
-    const auto path = frondLink::coreSocketPath("ir", QString::number(QCoreApplication::applicationPid()));
-    return path.isEmpty() ? QStringLiteral("off") : "unix:" + path;
+    return frondLink::connectionArgument(int(runningDevice), DeviceHardware5::infrared, choice, [&] {
+        if (!frondLink::knownLink(choice)) return QString();
+        return frondLink::coreSocketPath("ir", QString::number(QCoreApplication::applicationPid()));
+    });
 }
 // Leaving printer mode throws away output that is still held or arriving.
 bool MainWindow::leavePrinterOk() {
@@ -6414,10 +6438,10 @@ QString MainWindow::serialChoice() const {
 // A connection runs the core's serial port on a Unix socket the hub opens once the channel joins.
 QString MainWindow::serialArgument() const {
     const auto choice = serialChoice();
-    if (!choice.startsWith("link:")) return choice;
-    if (!frondLink::knownLink(choice)) return QStringLiteral("off");
-    const auto path = frondLink::coreSocketPath("serial", QString::number(QCoreApplication::applicationPid()));
-    return path.isEmpty() ? QStringLiteral("off") : "unix:" + path;
+    return frondLink::connectionArgument(int(runningDevice), DeviceHardware5::serial, choice, [&] {
+        if (!frondLink::knownLink(choice)) return QString();
+        return frondLink::coreSocketPath("serial", QString::number(QCoreApplication::applicationPid()));
+    });
 }
 void MainWindow::attachSerial() {
     const auto choice = serialChoice();
@@ -6509,7 +6533,8 @@ void MainWindow::loadSerialSettings() {
 }
 QString MainWindow::usbArgument() const {
     const auto mode = usb->currentData().toString();
-    return mode == "tcp" ? "tcp:" + QString::number(usbPort->value()) : mode;
+    const auto choice = mode == "tcp" ? "tcp:" + QString::number(usbPort->value()) : mode;
+    return frondLink::connectionArgument(int(runningDevice), DeviceHardware5::usb, choice, [] { return QString(); });
 }
 // The core's usb-state reply: "off", "off <error>", "<pty|tcp> <endpoint> <connected|waiting> <bus phase>"
 // or, for a network link, "on <bus phase>[ rndis up| rndis starting]".
@@ -6541,7 +6566,7 @@ void MainWindow::loadUsbSettings() {
     const auto value = frondFirmware::zaurusPcLink(runningDevice) ? QStringLiteral("off") : runningPreferences.usb;
     usb->setCurrentIndex(std::max(0, usb->findData(value.startsWith("tcp:") ? QString("tcp") : value)));
     usbPort->setValue(value.startsWith("tcp:") ? value.mid(4).toInt() : 5024);
-    for (auto* source : {&usbPrint, &irPrint, &pcPrint, &serialPrint}) { source->held.clear(); source->status = {}; source->stage = PrinterStage::None; source->dir.reset(); }
+    for (auto* source : {&usbPrint, &irPrint, &pcPrint, &serialPrint}) { source->ledger = {}; source->held.clear(); source->status = {}; source->stage = PrinterStage::None; source->dir.reset(); }
     irPrint.panel->hideReceived();
     pcPrint.panel->hideReceived();
     pcPrint.panel->hide();
@@ -6566,11 +6591,16 @@ void MainWindow::printerPoll() {
     QList<Poll> wanted;
     if (caps.builtInWifi && moduleStartSent) wanted << Poll::Module;
     if (port == "wifi" && caps.usbWifi) wanted << Poll::UsbWifi;
-    if (port == "printer" && caps.usbPrinter) wanted << Poll::UsbPrinter;
-    if (runningPreferences.infrared == "printer" &&
-        deviceProfileInfraredPrinter5(frondFirmware::profile(runningDevice))) wanted << Poll::IrPrinter;
-    if (frondFirmware::psionLink(runningDevice)) wanted << Poll::PcPrinter;
-    if (frondFirmware::serialPrinter(runningDevice)) wanted << Poll::SerialPrinter;
+    const frondPrint::Printers printers{caps.usbPrinter,
+        deviceProfileInfraredPrinter5(frondFirmware::profile(runningDevice)),
+        frondFirmware::psionLink(runningDevice), frondFirmware::serialPrinter(runningDevice)};
+    const auto poll = [&](frondPrint::Source source) {
+        return printers.poll(source, port == "printer", runningPreferences.infrared == "printer");
+    };
+    if (poll(frondPrint::Source::Usb)) wanted << Poll::UsbPrinter;
+    if (poll(frondPrint::Source::Infrared)) wanted << Poll::IrPrinter;
+    if (poll(frondPrint::Source::ViaPc)) wanted << Poll::PcPrinter;
+    if (poll(frondPrint::Source::Serial)) wanted << Poll::SerialPrinter;
     if ((int(runningDevice) == deviceTypePsionNetBook || int(runningDevice) == deviceTypePsionNetPad) &&
         waveLanState != "off") wanted << Poll::WaveLan;
     if (frondFirmware::isNetPad(runningDevice)) {
@@ -6583,10 +6613,10 @@ void MainWindow::printerPoll() {
     switch (wanted[pollTurn++ % unsigned(wanted.size())]) {
         case Poll::Module: client.request("wifi-module-state"); break;
         case Poll::UsbWifi: client.request("usb-port-state"); break;
-        case Poll::UsbPrinter: usbPrint.stage = PrinterStage::None; client.request("printer", "status"); break;
-        case Poll::IrPrinter: irPrint.stage = PrinterStage::None; client.request("irprinter", "status"); break;
-        case Poll::SerialPrinter: serialPrint.stage = PrinterStage::None; client.request("serialprinter", "status"); break;
-        case Poll::PcPrinter: pcPrint.stage = PrinterStage::None; client.request("wprt-printer", "status"); break;
+        case Poll::UsbPrinter: usbPrint.stage = PrinterStage::None; client.request(usbPrint.command, "status"); break;
+        case Poll::IrPrinter: irPrint.stage = PrinterStage::None; client.request(irPrint.command, "status"); break;
+        case Poll::SerialPrinter: serialPrint.stage = PrinterStage::None; client.request(serialPrint.command, "status"); break;
+        case Poll::PcPrinter: pcPrint.stage = PrinterStage::None; client.request(pcPrint.command, "status"); break;
         case Poll::WaveLan: client.request("wavelan-card-state"); break;
         case Poll::NetPadGsm: client.request("netpad-gsm-card-state"); break;
         case Poll::NetPadDisplay: client.request("netpad-display"); break;
@@ -6610,8 +6640,10 @@ void MainWindow::usbPortReply(bool switched, const QString& message) {
 }
 frond::PrintText MainWindow::printerText(const PrintSource& src) const {
     const auto* bytes = reinterpret_cast<const uint8_t*>(src.held.constData());
-    return &src == &pcPrint ? frond::renderWprtText(bytes, size_t(src.held.size()))
-                            : frond::renderPrintText(bytes, size_t(src.held.size()));
+    const auto source = &src == &pcPrint ? frondPrint::Source::ViaPc :
+                        &src == &irPrint ? frondPrint::Source::Infrared :
+                        &src == &serialPrint ? frondPrint::Source::Serial : frondPrint::Source::Usb;
+    return frondPrint::preview(source, bytes, size_t(src.held.size()));
 }
 void MainWindow::printerShow(PrintSource& src) {
     const qint64 total = src.held.size() + (src.status.valid ? src.status.bytes : 0);
@@ -6641,7 +6673,8 @@ void MainWindow::printerShow(PrintSource& src) {
 }
 // The held job also lives in src.dir/held.raw, which Save raw publishes from; it goes with the
 // held bytes, and with src.dir when the machine stops or the app exits.
-void MainWindow::printerClearHeld(PrintSource& src) {
+void MainWindow::printerClearHeld(PrintSource& src, frondPrint::Outcome outcome) {
+    src.ledger.finish(src.ledger.version, outcome);
     src.held.clear();
     if (src.dir) QFile::remove(src.dir->filePath("held.raw"));
     printerShow(src);
@@ -6673,7 +6706,10 @@ bool MainWindow::printerResult(PrintSource& src, bool ok, const QString& message
             if (kept) held.close();
             else { held.close(); QFile::remove(held.fileName()); }
         }
-        if (kept) src.held += bytes;
+        if (kept) {
+            src.held += bytes;
+            src.ledger.received(src.held.size());
+        }
         else if (read) failure(tr("The print couldn't be kept in the temporary folder."));
         else {
             const auto text = status.error.isEmpty() ? message : status.error;
@@ -6695,27 +6731,38 @@ bool MainWindow::printerResult(PrintSource& src, bool ok, const QString& message
     if (stage == PrinterStage::None && !stopping && frondPrint::received(status)) printerCollect(src);
     return stage == PrinterStage::Chain;
 }
+bool MainWindow::printerJobCurrent(const PrintSource& src, int64_t snapshot) {
+    const auto notice = frondPrint::jobChangeNotice(src.ledger, snapshot, false);
+    if (!notice.isEmpty()) notify(notice);
+    return notice.isEmpty();
+}
+void MainWindow::printerFinished(PrintSource& src, int64_t snapshot, frondPrint::Outcome outcome, const QString& message) {
+    const auto notice = frondPrint::jobChangeNotice(src.ledger, snapshot, true);
+    if (src.ledger.canFinish(snapshot)) printerClearHeld(src, outcome);
+    notify(notice.isEmpty() ? message : message + " " + notice);
+}
 void MainWindow::printerSavePdf(PrintSource& src) {
+    const auto snapshot = src.ledger.version;
     const auto path = outputFile(tr("Save as PDF"), tr("PDF files (*.pdf)"), "Print.pdf");
-    if (path.isEmpty()) return;
+    if (path.isEmpty() || !printerJobCurrent(src, snapshot)) return;
     QPrinter printer(QPrinter::HighResolution);
     frondPrint::pdfOutput(&printer, path);
     if (frondPrint::drawPages(&printer, printerText(src)) == 0) { failure(tr("Couldn't write %1.").arg(path)); return; }
-    printerClearHeld(src);
-    notify(tr("Saved %1.").arg(path));
+    printerFinished(src, snapshot, frondPrint::Outcome::Pdf, tr("Saved %1.").arg(path));
 }
 void MainWindow::printerPrint(PrintSource& src) {
+    const auto snapshot = src.ledger.version;
     QPrinter printer(QPrinter::HighResolution);
     QPrintDialog dialog(&printer, this);
-    if (dialog.exec() != QDialog::Accepted) return;
+    if (dialog.exec() != QDialog::Accepted || !printerJobCurrent(src, snapshot)) return;
     if (frondPrint::drawPages(&printer, printerText(src)) == 0) { failure(tr("Couldn't print.")); return; }
-    printerClearHeld(src);
-    notify(tr("Sent to the printer."));
+    printerFinished(src, snapshot, frondPrint::Outcome::Printed, tr("Sent to the printer."));
 }
 void MainWindow::printerSaveRaw(PrintSource& src) {
+    const auto snapshot = src.ledger.version;
     // The dialog has already asked about replacing an existing file.
     const auto path = QFileDialog::getSaveFileName(this, tr("Save raw file"), QDir::homePath() + "/Print.raw");
-    if (path.isEmpty()) return;
+    if (path.isEmpty() || !printerJobCurrent(src, snapshot)) return;
     // QSaveFile writes a temporary file in the target folder and renames it over the target on
     // commit, so a failed or interrupted save leaves no partial file.
     QFile source(src.dir ? src.dir->filePath("held.raw") : QString());
@@ -6730,8 +6777,7 @@ void MainWindow::printerSaveRaw(PrintSource& src) {
         failure(tr("Couldn't write %1.").arg(path));
         return;
     }
-    printerClearHeld(src);
-    notify(tr("Saved %1.").arg(path));
+    printerFinished(src, snapshot, frondPrint::Outcome::Raw, tr("Saved %1.").arg(path));
 }
 QString MainWindow::outputFile(const QString& title, const QString& filter, const QString& defaultName) {
     QFileDialog dialog(this, title, QDir::homePath() + '/' + defaultName, filter);
@@ -7567,6 +7613,20 @@ void MainWindow::askMagicCapPackage() {
     if (!magicCap || magicCapPackageAsked || !client.running() || stopping || !client.available()) return;
     // Not through send(), so the line that says the machine runs stays.
     if (client.request("magiccap-package")) { magicCapPackageAsked = busy = true; refresh(); }
+}
+bool MainWindow::sendControl(frondControl::Action action, bool on, const QString& value) {
+    const auto request = frondControl::MachineControl(int(runningDevice)).request(action, on, value.toStdString());
+    if (!request) {
+        if (action == frondControl::Action::Remote && !on) {
+            zaurusRemoteKey.clear();
+            refresh();
+        }
+        failure(request.result == frondControl::Result::Unsupported
+                    ? tr("This control is unavailable on this machine.")
+                    : tr("This control setting is invalid."));
+        return false;
+    }
+    return send(QString::fromLatin1(request.command), QString::fromStdString(request.argument));
 }
 bool MainWindow::send(const QString& command, const QString& argument) {
     if (!client.request(command, argument)) return false;

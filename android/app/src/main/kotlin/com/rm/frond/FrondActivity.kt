@@ -404,8 +404,8 @@ open class FrondActivity : SDLActivity() {
                     Thread({
                         val device = launchDevice()
                         val name = Sessions.forPath(applicationContext, sessionPath)?.name ?: device.label
-                        SerialLink.apply(applicationContext, link, InfraredChoice.LOCAL_TALK, name, device.label)
-                            ?.let { Log.w(TAG, "serial: $it") }
+                        SerialLink.apply(applicationContext, link, InfraredChoice.LOCAL_TALK, name, device)
+                            ?.let { Log.w(TAG, "serial: connection failed") }
                     }, "FrondLocalTalk").apply { isDaemon = true }.start()
                 }
             }
@@ -419,16 +419,16 @@ open class FrondActivity : SDLActivity() {
                     val session = Sessions.forPath(applicationContext, sessionPath)
                     val name = session?.name ?: launchDevice().label
                     if (infraredSync && launchDevice().runs68k && !checkIrSync()) Log.w(TAG, "infrared: IR HotSync needs Palm OS 3.3 or later")
-                    else if (infraredLink) IrLink.apply(applicationContext, link, machineSettings.infrared, name, launchDevice().label)
-                        ?.let { Log.w(TAG, "infrared: $it") }
+                    else if (infraredLink) IrLink.apply(applicationContext, link, machineSettings.infrared, name, launchDevice())
+                        ?.let { Log.w(TAG, "infrared: connection failed") }
                     if (serialLink && (!launchDevice().threeFax || !SiboAccessories.faxFitted(sessionPath?.let { File(it).parentFile })))
-                        SerialLink.apply(applicationContext, link, machineSettings.serial, name, launchDevice().label,
+                        SerialLink.apply(applicationContext, link, machineSettings.serial, name, launchDevice(),
                         modemSync = session != null && launchDevice().runs68k)
-                        ?.let { Log.w(TAG, "serial: $it") }
+                        ?.let { Log.w(TAG, "serial: connection failed") }
                     if (serialKeyboard) runOnUiThread { if (!leaving) readKeyboard() }
                     if (bluetoothLink && (!launchDevice().clieHhe ||
-                            link.readBluetoothState()?.message != "unavailable")) BluetoothLink.apply(applicationContext, link, machineSettings.bluetooth, name, launchDevice().label, session?.id)
-                        ?.let { Log.w(TAG, "bluetooth: $it") }
+                            link.readBluetoothState()?.message != "unavailable")) BluetoothLink.apply(applicationContext, link, machineSettings.bluetooth, name, launchDevice(), session?.id)
+                        ?.let { Log.w(TAG, "bluetooth: connection failed") }
                 }, "FrondLinks").apply { isDaemon = true }.start()
             }
         }
@@ -534,7 +534,8 @@ open class FrondActivity : SDLActivity() {
             arguments += listOf("--microdrive", File(machineFolder, ZaurusImages.CF).path, "--microdrive-writable")
         }
         if (device.coreDefaultsFast && machineSettings.engine == Engine.EXACT) arguments += listOf("--engine", "exact")
-        if (device.hasSlider) arguments += listOf("--slider", if (machineSettings.showKeyboard) "open" else "closed")
+        val slider = MachineControl.request(device, MachineControl.Action.Slider, machineSettings.showKeyboard)
+        if (slider != null) arguments += listOf(slider.name, slider.argument)
         arguments += machineSettings.arguments(
             soundSupported = device.sound, tg50Controls = device.keyboardChoice && !device.hasSlider, jogControls = device.jogControls,
             gamepadSupported = device.clieGamepad, m68k = device.runs68k, colourLcd = device.colourLcd,
@@ -1862,7 +1863,7 @@ open class FrondActivity : SDLActivity() {
             val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
             val name = RunningMenu.screenshotName(bar.name, stamp)
             Thread({
-                val saved = try { savePicture(bitmap, name); true } catch (e: Exception) { Log.w(TAG, "screenshot: ${e.message}"); false }
+                val saved = name.isNotEmpty() && try { savePicture(bitmap, name); true } catch (e: Exception) { Log.w(TAG, "screenshot: ${e.message}"); false }
                 runOnUiThread {
                     android.widget.Toast.makeText(this, if (saved) "Screenshot saved" else "Couldn't save the screenshot", android.widget.Toast.LENGTH_SHORT).show()
                 }
@@ -2008,16 +2009,11 @@ open class FrondActivity : SDLActivity() {
             // A file of its own per press, so two quick presses never share one.
             val file = File.createTempFile("power", ".replay", cacheDir)
             try {
-                val device = launchDevice()
-                val holdMs = when {
-                    device.zaurus -> 2750
-                    device.hp360lx -> 250
-                    else -> 80
-                }
-                file.writeText("0 key-down power\n$holdMs key-up power\n")
+                val power = MachineControl.request(launchDevice(), MachineControl.Action.Power) ?: return@Thread
+                file.writeText(power.argument)
                 // The core drops the microphone for input-replay; arm it again if it was on.
                 val wasOn = link.request("microphone-state", timeoutSeconds = 10).message == "on"
-                val reply = link.request("input-replay", file.path, timeoutSeconds = 30)
+                val reply = link.request(power.name, file.path, timeoutSeconds = 30)
                 if (!reply.ok) Log.w(TAG, "power: ${reply.code} ${reply.message}")
                 if (wasOn) link.request("microphone-mode", "on", timeoutSeconds = 10)
             } finally {

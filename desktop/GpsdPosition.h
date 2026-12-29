@@ -1,11 +1,12 @@
 #pragma once
 
 #include <QElapsedTimer>
+#include <QDateTime>
 #include <QHostAddress>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTcpSocket>
-#include <cmath>
+#include "Location.h"
 
 class GpsdPosition : public QObject {
 public:
@@ -37,11 +38,11 @@ public:
         });
     }
 
-    void poll() {
+    void poll(quint16 port = 2947) {
         if (socket.state() == QAbstractSocket::UnconnectedState &&
             (!retry.isValid() || retry.elapsed() >= 5000)) {
             retry.start();
-            socket.connectToHost(QHostAddress::LocalHost, 2947);
+            socket.connectToHost(QHostAddress::LocalHost, port);
         }
     }
 
@@ -55,7 +56,11 @@ public:
     bool connected() const { return protocolSupported; }
 
     QString fix() const {
-        return lastFix.isValid() && lastFix.elapsed() < 10000 ? position : QString();
+        return lastFix.isValid() && lastFix.elapsed() < lifetimeMs ? position : QString();
+    }
+
+    QString argument() const {
+        return QString::fromStdString(frondLocation::argument(frondLocation::Source::Host, fix().toStdString()));
     }
 
 private:
@@ -67,14 +72,21 @@ private:
         const auto lat = report.value("lat"), lon = report.value("lon");
         // Some receivers report a TPV in several parts.
         if (!lat.isDouble() || !lon.isDouble()) return;
-        if (!std::isfinite(lat.toDouble()) || !std::isfinite(lon.toDouble()) ||
-            std::abs(lat.toDouble()) > 90 || std::abs(lon.toDouble()) > 180) return;
+        // A receiver clock can be far off. Age each distinct sample from its first arrival.
+        const auto stamp = report.value("time").toString();
+        if ((report.contains("time") && !QDateTime::fromString(stamp, Qt::ISODateWithMs).isValid()) ||
+            !frondLocation::remaining(lat.toDouble(), lon.toDouble(), 0, 0, lifetimeMs)) {
+            position.clear();
+            return;
+        }
+        if (stamp.isEmpty() || stamp != lastStamp) lastFix.start();
+        lastStamp = stamp;
         position = QString::number(lat.toDouble(), 'f', 7) + "," + QString::number(lon.toDouble(), 'f', 7);
-        lastFix.start();
     }
 
+    static constexpr int64_t lifetimeMs = 10000;
     QTcpSocket socket;
     QElapsedTimer retry, lastFix;
-    QString position;
+    QString position, lastStamp;
     bool protocolSupported = false;
 };
