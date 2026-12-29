@@ -608,6 +608,8 @@ struct Be300Board : MipsBus {
                 v = (v & ~0x10000u) | (load(&asic[a], 4) & ~v & 0x10000u);
             if (a == 0x1cf4) asic[a] &= ~v;
             else store(&asic[a], n, v);
+            // usb.dll clears the EP1 event after the cable has been removed.
+            if (a >= 0x147c && a <= 0x1484) asic[a-24] &= v;
             if (dock && asic[0x8010] == 12 && a >= 0x1300 && a < 0x1500) {
                 if (a == 0x1490) {
                     if (v & 1) asic[0x146c] |= 8;
@@ -615,7 +617,6 @@ struct Be300Board : MipsBus {
                     if (v & 16) asic[0x1324] |= 8;
                     asic[a] = 0;
                 }
-                if (a >= 0x147c && a <= 0x1484) asic[a-24] &= v;
                 if (a == 0x1328) asic[0x1324] &= ~v;
                 if (a == 0x132c) asic[0x1324] &= v;
                 if (a == 0x130c && (v & 1) && (asic[0x1310]&1)) {

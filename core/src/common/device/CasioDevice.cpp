@@ -210,7 +210,10 @@ class Casio : public Session {
         if (!e.ok()) return {e};
         uint32_t h = get32(b, 10);
         if (h == UINT32_MAX || !h) {
-            if (!exact && get32(b, 14) == 2) return {};
+            // CE reports NO_MORE_FILES for a missing object in RAM and FILE_NOT_FOUND on CF.
+            auto code = get32(b, 14);
+            if (code == 18 && exact) return {{Code::notFound, p.path, 18}};
+            if (!exact && (code == 2 || code == 18)) return {};
             return {failure(b)};
         }
         std::vector<Entry> entries;

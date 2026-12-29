@@ -517,6 +517,16 @@ Start the native core with `--pc-link-cable`, or attach the cable through the co
 
 When reopening a connected save, pass `--pc-link-cable` to attach the cable and let the phone register again. The `pc-link` event reports changes to the link state. File commands take paths such as `C:/Documents/example.jpg`. The `file-progress` event keeps the control request open during a transfer.
 
+### Casio BE-300 PC Connect
+
+Use the file commands above with hex UTF-8 paths. An empty `pc-files-list` returns the single drive `C:`. Listing `C:/` opens the USB dock and shows the CE root, including `C:/Storage Card` when mounted. Another dock user gets `busy`. The dock disconnects after four idle guest seconds and reconnects on the next file operation.
+
+The BE-300 supports list, get, put, put-replace and file deletion. Folder creation and deletion are unavailable.
+
+| Command | Argument | Reply |
+| --- | --- | --- |
+| `pc-files-close` | None | Release the BE-300 dock and return `closed`. |
+
 ### Psion PLP
 
 The Revo and Series 5mx families, Series 5, Osaris, Geofox One, Series 7, netBook and netPad run these commands over PLP. Set Remote link to Cable at 115200 in EPOC System and Frond's Serial setting to Off. Each job takes the serial port as it runs and answers `busy` if another endpoint holds it. The guest has 15 s of guest time to answer, and the job limit starts at 600 s and grows with the bytes moved. A failed write job restores its checkpoint. Use absolute paths on C:, like `/Documents/Notes`, without `\ : * ? " < > |`, and absolute host paths. Files can be up to 16 MB.

@@ -208,6 +208,8 @@ class DesktopControl {
     // The save when the launcher went away failed; the core exits non-zero.
     bool SaveFailed() const { return saveFailed; }
     bool poll(commands::Context& ctx) {
+        // PCLASRV times out after idle. Let CE observe unplug before the next request.
+        if (casioLink && casioLink->NowNs() - casioLastUse >= 4000000000ULL) closeCasio();
         if (psionIrLink && psionIrLink->WasReplaced()) psionIrLink.reset();
         if (ctx.soc->GetDeviceType() == deviceTypeGeofoxOne && !psionIrLink &&
             (!ctx.infrared || !ctx.infrared->Active())) {
@@ -312,6 +314,7 @@ class DesktopControl {
     }
 
     bool lost(commands::Context& ctx) {
+        closeCasio();
         finishPendingSave(ctx);
         zaurusPcLink.Close();
         if (GuestDatabaseOps::FinishWaiting() && !saveOnLoss.empty() && !quit && channel.Lost() && !channel.QuitPending())
@@ -514,7 +517,9 @@ class DesktopControl {
     std::shared_ptr<CasioFiles> casioLink;
     std::unique_ptr<frondDevice::Session> casioSession;
 
+    uint64_t casioLastUse{}, casioDetached{};
     void closeCasio() {
+        if (casioLink && casioLink->Acquired()) casioDetached = casioLink->NowNs();
         casioSession.reset();
         casioLink.reset();
     }
@@ -543,6 +548,16 @@ class DesktopControl {
         if (path.rfind("C:/", 0) != 0 || (!list && path.back() == '/'))
             return {false, "argument", "Choose an absolute Casio path."};
         if (path.size() > 3 && path.back() == '/') path.pop_back();
+        if (path.find(char(0)) != std::string::npos || path.find("//") != std::string::npos ||
+            path.find_first_of("\\:*?\"<>|", 3) != std::string::npos)
+            return {false, "argument", "Invalid Casio path."};
+        for (size_t pos = 3; pos < path.size();) {
+            const auto end = path.find('/', pos);
+            auto part = path.substr(pos, end - pos);
+            if (part == "." || part == "..") return {false, "argument", "Invalid Casio path."};
+            if (end == std::string::npos) break;
+            pos = end + 1;
+        }
         frondDevice::Path remote{"root", path.substr(2)};
         std::ifstream input;
         if (upload) {
@@ -560,12 +575,26 @@ class DesktopControl {
             return cancelFiles(job);
         };
         try {
-            if (!casioLink) casioLink = std::make_shared<CasioFiles>(soc);
+            if (!casioLink) {
+                // Allow a socket-change interrupt between a close and an immediate reopen.
+                while (casioDetached && soc.GetTime() - casioDetached < 500000000) {
+                    GuestFiles::CheckCancel(cancelled);
+                    auto then = soc.GetTime();
+                    soc.Run(soc.CoreHz() / 1000, 0);
+                    if (soc.GetTime() == then) break;
+                }
+                casioLink = std::make_shared<CasioFiles>(soc);
+                if (!casioLink->Acquired()) {
+                    closeCasio();
+                    return {false, "busy", "The Casio dock is in use."};
+                }
+            }
             casioLink->poll = [&] { GuestFiles::CheckCancel(cancelled); return true; };
             struct Clear {
                 std::shared_ptr<CasioFiles> link;
-                ~Clear() { link->poll = {}; }
-            } clear{casioLink};
+                uint64_t& last;
+                ~Clear() { last = link->NowNs(); link->poll = {}; }
+            } clear{casioLink, casioLastUse};
             if (!casioSession) {
                 if (casioLink->Connect()) {
                     auto opened = frondDevice::OpenCasio(casioLink, frondDevice::Access::readWrite);
@@ -3099,6 +3128,7 @@ class DesktopControl {
             return {true, "sound", state};
         }
         if (command == "reset" || command == "hard-reset") {
+            closeCasio();
             if (auto* rita = dynamic_cast<RitaSoc*>(ctx.soc)) {
                 std::string error;
                 if (!rita->Restart(command == "hard-reset", error)) return {false, "reset", error};

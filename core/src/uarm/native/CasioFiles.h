@@ -23,6 +23,7 @@ class CasioFiles final : public frondDevice::ByteLink {
    public:
     std::function<bool()> poll;
     explicit CasioFiles(Be300Soc& soc) : soc(soc), dock(soc.OpenDock(true)) {}
+    bool Acquired() const { return bool(dock); }
     bool Connect() {
         if (!dock) return false;
         const auto start = NowNs();

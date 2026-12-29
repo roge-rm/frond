@@ -155,6 +155,7 @@ bool Be300Soc::SetBattery(const BatteryPower& value) {
     return true;
 }
 void Be300Soc::Reset() {
+    UnplugDock();
     SoC::Reset();
     Board().key(Be300Board::Power, false);
     releasePower = 0;
