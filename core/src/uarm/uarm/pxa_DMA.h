@@ -131,6 +131,11 @@ struct PxaDmaPeripheral {
 };
 void pxaDmaSetPeripheral(struct PxaDma* dma, uint_fast8_t chNum, const struct PxaDmaPeripheral* peripheral);
 
+// The DMA task is only required while a running channel has work, and a request, a start or a register write that
+// gives one work asks for it again. PXA3xx always does this.
+void pxaDmaSetWaitForRequest(struct PxaDma* dma);
+// Called before each guest register write, for a peripheral whose requests come in batches.
+void pxaDmaSetBeforeWrite(struct PxaDma* dma, void (*beforeWrite)(void* context), void* context);
 bool pxaDmaTaskRequired(struct PxaDma* dma);
 // Bursts to RAM so far, not saved.
 uint64_t pxaDmaMemoryWrites(const struct PxaDma* dma);

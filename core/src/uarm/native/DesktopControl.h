@@ -47,6 +47,7 @@
 #include "../../common/sync/SyncStore.h"
 #include "clie_nx_cf.h"
 #include "soc_PXA.h"
+#include "soc_TungstenT.h"
 #include "x51v_board.h"
 #include "soc_HpLx.h"
 #include "soc_Ipaq210.h"
@@ -54,6 +55,7 @@
 #include "soc_S3C2442.h"
 #include "rx5915_board.h"
 #include "pxa_UART.h"
+#include "PalmOrientation.h"
 #include "native_boundary.h"
 #include "CPU.h"
 #include "SdImage.h"
@@ -371,30 +373,6 @@ class DesktopControl {
         if (ctx.soc->GetDeviceType() == deviceTypeNokia770 && state.rfind("storage-probe ", 0) == 0)
             state.replace(0, sizeof("storage-probe") - 1, "on");
         return state == "off" && !ctx.usbError.empty() ? "off " + ctx.usbError : state;
-    }
-    // Reads the TX display driver's rotation in degrees, the value SysGetOrientation converts, without
-    // running guest code. The driver's globals are at [[0x1ff00ffc + 0x248] + 0x3c] on the TX 5.4 ROM; the
-    // getter's code is checked first so another ROM gives "" (unknown).
-    static std::string TxOrientation(ArmCpu* cpu) {
-        const auto word = [cpu](uint32_t address, uint32_t& value) {
-            return cpuMemOpExternal(cpu, &value, address, 4, false);
-        };
-        static const uint32_t getter[] = {0xe5999000, 0xe5999248, 0xe59f05a8, 0xe0800009, 0xe1d000b0};
-        uint32_t value = 0;
-        for (unsigned i = 0; i < 5; ++i)
-            if (!word(0x2033a4a4 + 4 * i, value) || value != getter[i]) return "";
-        uint32_t offset = 0, base = 0;
-        if (!word(0x2033aa5c, offset) || offset != 0x3c || !word(0x1ff00ffc + 0x248, base) || !base || (base & 3))
-            return "";
-        uint16_t degrees = 0;
-        if (!cpuMemOpExternal(cpu, &degrees, base + offset, 2, false)) return "";
-        switch (degrees) {
-            case 0: return "portrait";
-            case 90: return "landscape";
-            case 180: return "reverse-portrait";
-            case 270: return "reverse-landscape";
-            default: return "";
-        }
     }
     // on: playing, muted: playing silence, off: no device open or paused by audio-off.
     std::string SoundState(commands::Context& ctx) const {
@@ -2235,19 +2213,27 @@ class DesktopControl {
         }
         if (command == "phone-state" || command == "phone-power" ||
             command == "phone-sim" || command == "phone-signal") {
-            if (ctx.soc->GetDeviceType() != deviceTypeTreo650)
-                return {false, "unavailable", "Phone controls are unavailable."};
-            auto* soc = static_cast<SocPXA*>(ctx.soc);
-            bool ok = true;
-            if (command == "phone-power") ok = (path == "on" || path == "off") && soc->SetPhonePower(path == "on");
-            if (command == "phone-sim") ok = (path == "in" || path == "out") && soc->SetPhoneSim(path == "in");
-            if (command == "phone-signal") {
-                unsigned signal = 32;
-                const auto parsed = std::from_chars(path.data(), path.data() + path.size(), signal);
-                ok = parsed.ec == std::errc{} && parsed.ptr == path.data() + path.size() && soc->SetPhoneSignal(signal);
+            const auto phone = [&](auto* soc) -> Reply {
+                bool ok = true;
+                if (command == "phone-power") ok = (path == "on" || path == "off") && soc->SetPhonePower(path == "on");
+                if (command == "phone-sim") ok = (path == "in" || path == "out") && soc->SetPhoneSim(path == "in");
+                if (command == "phone-signal") {
+                    unsigned signal = 32;
+                    const auto parsed = std::from_chars(path.data(), path.data() + path.size(), signal);
+                    ok = parsed.ec == std::errc{} && parsed.ptr == path.data() + path.size() && soc->SetPhoneSignal(signal);
+                }
+                if (!ok) return {false, "phone", "Phone setting unavailable."};
+                return {true, "phone", soc->PhoneState()};
+            };
+            switch (ctx.soc->GetDeviceType()) {
+                case deviceTypePalmTreo600: return phone(static_cast<SocTungstenT*>(ctx.soc));
+                case deviceTypePalmTreo700p:
+                case deviceTypePalmTreo755p:
+                case deviceTypePalmCentro:
+                case deviceTypePalmTreo680:
+                case deviceTypeTreo650: return phone(static_cast<SocPXA*>(ctx.soc));
+                default: return {false, "unavailable", "Phone controls are unavailable."};
             }
-            if (!ok) return {false, "phone", "Phone setting unavailable."};
-            return {true, "phone", soc->PhoneState()};
         }
         if (command == "hold-state")
             return {true, "hold", !ctx.soc->HoldSwitchSupported() ? "unavailable" :
@@ -2791,9 +2777,10 @@ class DesktopControl {
                 if (!*orientation) return {false, "unknown", "The screen orientation can't be read right now."};
                 return {true, "orientation", orientation};
             }
-            if (ctx.soc->GetDeviceType() != DeviceType5::deviceTypeTX)
+            const auto device = ctx.soc->GetDeviceType();
+            if (!deviceTypeIsPalmTxBoard5(device))
                 return {false, "unsupported", "This device has no screen rotation."};
-            const auto orientation = TxOrientation(ctx.soc->GetCpu());
+            const auto orientation = frondNative::palmOrientation(device, ctx.soc->GetCpu());
             if (orientation.empty()) return {false, "unknown", "The screen orientation can't be read right now."};
             return {true, "orientation", orientation};
         }

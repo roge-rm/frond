@@ -58,7 +58,7 @@ enum class PalmKey : int {
     up, down, left, right, centre, app1, app2, app3, app4, home, power, voice,
     jogUp, jogDown, jogPress, back, function, triggerLeft, triggerRight, stickPress,
     padUp, padDown, padLeft, padRight, padA, padB, padX, padY, padHome, padMenu, padHold,
-    psionEnter, psionRecord, psionPlay, psionStop,
+    psionEnter, psionRecord, psionPlay, psionStop, rotate,
     count
 };
 inline const char* palmKeyId(PalmKey key) {
@@ -66,7 +66,7 @@ inline const char* palmKeyId(PalmKey key) {
         "up", "down", "left", "right", "centre", "app1", "app2", "app3", "app4", "home", "power", "voice",
         "jog-up", "jog-down", "jog-press", "back", "function", "trigger-left", "trigger-right", "stick-press",
         "pad-up", "pad-down", "pad-left", "pad-right", "pad-a", "pad-b", "pad-x", "pad-y", "pad-home", "pad-menu",
-        "pad-hold", "psion-enter", "psion-record", "psion-play", "psion-stop"};
+        "pad-hold", "psion-enter", "psion-record", "psion-play", "psion-stop", "rotate"};
     static_assert(sizeof(ids) / sizeof(ids[0]) == size_t(PalmKey::count), "a name per Palm button");
     return int(key) >= 0 && key < PalmKey::count ? ids[int(key)] : "";
 }
@@ -169,6 +169,7 @@ inline std::string palmKeyLabel(PalmKey key, const DeviceProfile5& profile) {
         case K::psionRecord: return "Record";
         case K::psionPlay: return "Play";
         case K::psionStop: return "Stop";
+        case K::rotate: return "Rotate screen";
         default: return palmKeyId(key);
     }
 }

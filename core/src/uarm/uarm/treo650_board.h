@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "AttentionState.h"
+#include "CdmaUsb.h"
 #include "cputil.h"
 #include "device_type5.h"
 #include "get_emu_time.h"
@@ -71,6 +72,7 @@ public:
 
     bool Attach(ArmMem* mem, PxaGpio* gpioPins, GetEmuTime guestTime, GetEmuTime batteryTime, Reschedule schedule) {
         gpio = gpioPins;
+        if (!pins.asic) RefreshCableInput();
         clock = guestTime;
         wireClock = batteryTime;
         reschedule = schedule;
@@ -120,7 +122,7 @@ public:
 
     void SetUsbAttached(bool connected) {
         asic.SetUsbAttached(connected);
-        RefreshCpldIrq();
+        RefreshCableInput();
     }
     bool UsbAttached() const { return asic.UsbAttached(); }
 
@@ -177,6 +179,24 @@ public:
         }
     }
 
+    void ConnectUsbRadio(PxaUart* control, std::unique_ptr<frondRadio::CdmaModem> modem, bool trace,
+                         std::function<void()> changed) {
+        cdma = std::move(modem);
+        usbRadio = std::make_unique<CdmaUsb>(*cdma, [this] { return RadioTime(); });
+        usbChanged = std::move(changed);
+        if (control) {
+            ConnectRadioUart(control, trace);
+        } else {
+            cdma->SetTrace(trace);
+            WatchRadioPower();
+        }
+    }
+
+    CdmaUsb* UsbRadio() { return usbRadio.get(); }
+    void ServiceUsbRadio() {
+        if (usbRadio && cdma->Powered() && !cdma->IoPaused()) cdma->Service(RadioTime());
+    }
+
     void BeginRadioCheckpoint() {
         if (HasRadio()) WithRadio([](auto& baseband) { baseband.BeginIoCheckpoint(); });
     }
@@ -186,7 +206,9 @@ public:
         WithRadio([](auto& baseband) { baseband.EndIoCheckpoint(); });
         if (RadioIoPaused()) return;
         const bool powered = pxaGpioGetState(gpio, radioPowerPin) == PxaGpioStateHigh;
-        if (powered != RadioPowered()) SetRadioPower(powered);
+        // Older sessions can have the power pin high with no saved radio. Only
+        // a guest power edge can start that radio, never a host checkpoint.
+        if (powered != RadioPowered() && (!powered || (pins.asic && !usbRadio))) SetRadioPower(powered);
     }
 
     void CommitRadioLoad() {
@@ -194,7 +216,7 @@ public:
         WithRadio([](auto& baseband) { baseband.RestoreLinks(); });
         if (!loadedRadioState) {
             SetRadioPower(false);
-            SetRadioPower(pxaGpioGetState(gpio, radioPowerPin) == PxaGpioStateHigh);
+            if (pins.asic && !usbRadio) SetRadioPower(pxaGpioGetState(gpio, radioPowerPin) == PxaGpioStateHigh);
         } else {
             RefreshRadioModemInputs();
         }
@@ -231,7 +253,7 @@ public:
         asic.Reset();
         pxaGpioSetState(gpio, pins.bluetoothWake, false);
         RefreshBluetoothIrq();
-        RefreshCpldIrq();
+        RefreshCableInput();
         failedAddress = 0;
         if (pins.hotSyncStrap) pxaGpioSetState(gpio, 93, false);
     }
@@ -245,7 +267,7 @@ public:
 
     template <typename T>
     void Save(T& state) {
-        auto chunk = state.GetChunk(ChunkType::treo650Board, 7);
+        auto chunk = state.GetChunk(ChunkType::treo650Board, usbRadio ? 9 : 7);
         if (!chunk) ERR("cannot allocate Treo 650 board state");
         SaveChunkHelper helper(*chunk);
         if (flash) flash->State(helper);
@@ -259,11 +281,12 @@ public:
         if (HasRadio() && !WithRadio([&](auto& baseband) { return baseband.SettingsState(helper, true); }))
             ERR("invalid Treo 650 radio settings");
         if (flashG4) G4State(helper);
+        if (usbRadio && (!usbRadio->State(helper) || !cdma->UsbCallState(helper, true))) ERR("invalid USB radio state");
     }
 
     void Load(SavestateLoader<ChunkType>& loader) {
         uint32_t version = 0;
-        auto chunk = loader.GetChunkOrFail(ChunkType::treo650Board, 7, "Treo 650 board", version);
+        auto chunk = loader.GetChunkOrFail(ChunkType::treo650Board, 9, "Treo 650 board", version);
         if (!chunk) return;
         LoadChunkHelper helper(*chunk);
         if (flash) flash->State(helper);
@@ -288,7 +311,7 @@ public:
             loader.NotifyError();
             return;
         }
-        const bool settingsPresent = cdma ? version >= 7 : version >= 6;
+        const bool settingsPresent = savedRadio && (cdma ? version >= 7 : version >= 6);
         if (HasRadio() && (!WithRadio([&](auto& baseband) { return baseband.SettingsState(helper, settingsPresent); }) ||
             chunk->HasError())) {
             loader.NotifyError();
@@ -303,15 +326,26 @@ public:
             }
             flashG4->InvalidateReads();
         }
+        if (version >= 8 && (!usbRadio || !usbRadio->State(helper) || chunk->HasError())) {
+            loader.NotifyError();
+            return;
+        }
+        if (usbRadio && (!cdma->UsbCallState(helper, version >= 9) || chunk->HasError())) {
+            loader.NotifyError();
+            return;
+        }
+        if (version < 8 && usbRadio) usbRadio->Reset();
         loadedRadioState = savedRadio;
         RefreshBluetoothIrq();
-        RefreshCpldIrq();
+        RefreshCableInput();
         if (flash) flash->InvalidateReads();
         if (pins.hotSyncStrap) pxaGpioSetState(gpio, 93, false);
         failedAddress = 0;
     }
 
     bool PhonePowered() const { return RadioPowered(); }
+    // The Centro keeps the modem powered when the user turns off the radio.
+    bool PhoneRadioOn() const { return usbRadio && cdma ? cdma->Online() : RadioPowered(); }
     bool PhoneHasSim() const { return radio != nullptr; }
     bool PhoneSimInserted() const { return radio && radio->SimInserted(); }
     bool PhoneSetSim(bool in) { return radio && radio->SetSim(in); }
@@ -384,6 +418,10 @@ private:
                 auto& board = *static_cast<Treo650BootBoard*>(context);
                 if (board.radio) board.radio->Service(board.RadioTime());
             }, this);
+        WatchRadioPower();
+    }
+
+    void WatchRadioPower() {
         pxaGpioSetNotif(gpio, radioPowerPin, [](void* context, uint32_t, bool, bool enabled) {
             auto& board = *static_cast<Treo650BootBoard*>(context);
             if (!board.RadioIoPaused()) board.SetRadioPower(enabled);
@@ -395,10 +433,17 @@ private:
         const bool changed = RadioPowered() != enabled;
         WithRadio([&](auto& baseband) { baseband.SetPower(enabled, RadioTime()); });
         RefreshRadioModemInputs();
-        if (changed) SetRadioIrq(enabled);
+        if (changed) {
+            SetRadioIrq(enabled);
+            if (usbRadio) {
+                if (!enabled) usbRadio->Reset();
+                usbChanged();
+            }
+        }
     }
 
     void RefreshRadioModemInputs() {
+        if (!radioUart) return;
         // Sprint uses BTUART for control and FFUART for data.
         const uint8_t pins = cdma ? PXA_UART_CTS : PXA_UART_CTS | PXA_UART_DSR | PXA_UART_DCD;
         pxaUartSetModemInputs(radioUart, RadioPowered() ? pins : 0);
@@ -406,12 +451,17 @@ private:
     }
 
     void RefreshCdmaDataInputs() {
+        if (!cdmaDataUart) return;
         uint8_t pins = cdma->Powered() ? PXA_UART_CTS | PXA_UART_DSR : 0;
         if (cdma->DataConnected()) pins |= PXA_UART_DCD;
         pxaUartSetModemInputs(cdmaDataUart, pins);
     }
 
-    void RefreshCpldIrq() { pxaGpioSetState(gpio, pins.cpldIrq, asic.CpldInterrupt()); }
+    void RefreshCableInput() {
+        if (pins.asic) pxaGpioSetState(gpio, pins.cpldIrq, asic.CpldInterrupt());
+        // The 680 and Centro wire the active-low cable input straight to GPIO1.
+        else pxaGpioSetState(gpio, 1, !UsbAttached());
+    }
 
     void RefreshBluetoothIrq() {
         pxaGpioSetState(gpio, pins.bluetoothIrq, BluetoothPowered() && asic.UartInterrupt());
@@ -446,7 +496,12 @@ private:
         }
         const bool bluetoothPower = write && board.BluetoothPowered();
         if (board.asic.Access(offset, size, write, data, board.clock.getTimeF(board.clock.userdata))) {
-            if (write && (offset & ~1u) == 0x30) board.RefreshCpldIrq();
+            // The 700p and 755p poll ASIC6 input R2 after pulsing GPIO57 to wake the modem.
+            if (!write && board.usbRadio && offset <= 0x6a && offset + size > 0x6a) {
+                auto& input = static_cast<uint8_t*>(data)[0x6a - offset];
+                input = (input & ~4u) | (board.RadioPowered() ? 4u : 0u);
+            }
+            if (write && (offset & ~1u) == 0x30) board.RefreshCableInput();
             if (offset < 0x10 || (write && bluetoothPower != board.BluetoothPowered())) {
                 board.RefreshBluetoothIrq();
                 if (write && board.BluetoothPending())
@@ -472,6 +527,8 @@ private:
     PxaUart* cdmaDataUart = nullptr;
     std::unique_ptr<frondRadio::GsmModem> radio;
     std::unique_ptr<frondRadio::CdmaModem> cdma;
+    std::unique_ptr<CdmaUsb> usbRadio;
+    std::function<void()> usbChanged;
     bool loadedRadioState = false;
     GetEmuTime clock{};
     GetEmuTime wireClock{};  // with the cycles already run in this batch

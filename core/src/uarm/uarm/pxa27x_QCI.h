@@ -27,6 +27,7 @@ struct PxaQci *pxaQciInit(struct ArmMem *physMem, struct PxaIc *ic, struct PxaDm
 void pxaQciDestroy(struct PxaQci *);
 // Moves the frame on to the current guest time; run from the board's tier 0 task.
 void pxaQciPeriodic(struct PxaQci *);
+bool pxaQciSensorClocked(const struct PxaQci *q);
 bool pxaQciTaskRequired(struct PxaQci *);
 // Cold register values, as after a reset or the PXA27x sleep reset.
 void pxaQciReset(struct PxaQci *);

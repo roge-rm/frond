@@ -2434,10 +2434,11 @@ void paintZire71Controls(Canvas& canvas, const DeviceControlProfile& profile, in
                              Rgb{30,32,38},Rgb{24,26,30},1.5f,0.72f,0.1f};
     for(size_t i=0;i<profile.count;++i) {
         const auto& b=profile.buttons[i];
-        if(deviceNavigatorButton(profile,b))continue;
+        if(deviceNavigatorButton(profile,b) || !deviceControlShown(b,view))continue;
         SDL_Rect r=b.bounds;
         r.x+=ox+1;r.y+=1;r.w-=2;r.h-=2;
-        paintSilverKey(canvas,r,deviceButtonCorner(profile,r),down(b.key),b.icon,1.05f,keys);
+        const bool shutter=b.key==keyIdCapture;
+        paintSilverKey(canvas,r,shutter ? r.h*0.5f : deviceButtonCorner(profile,r),down(b.key),b.icon,1.05f,keys,!shutter);
     }
     // The five-way: a round dish in the band, the small silver knob with a dimple in its middle.
     SDL_Rect nav=profile.navigator;nav.x+=ox;
@@ -9402,8 +9403,9 @@ const TreoLegend treo700Legends[36]={
 };
 
 // One Treo keyboard key's legend centred at kx, ky: the face, the Alt character at its upper
-// right (upper left with altLeft) and its mark, all in ink.
-void paintTreoLegend(Canvas& canvas, const TreoLegend& legend, float kx, float ky, Rgb ink, bool altLeft=false) {
+// right (upper left with altLeft) and its mark, all in ink. With bigDigits a number key's digit is
+// the big one, over a small letter.
+void paintTreoLegend(Canvas& canvas, const TreoLegend& legend, float kx, float ky, Rgb ink, bool altLeft=false, bool bigDigits=false) {
     auto text=[&](const char* t,float gx,float gy,float size,float weight) {
         const float hw=tg50TextWidth(t,size)*0.5f+2,ty=gy-3*size;
         canvas.paint(gx-hw,ty-2*size-1,gx+hw,ty+8*size+1,[&](float x,float y) {
@@ -9420,6 +9422,12 @@ void paintTreoLegend(Canvas& canvas, const TreoLegend& legend, float kx, float k
         const std::array<std::array<float,2>,7> a{{{0,-5},{4.6f,-0.4f},{1.8f,-0.4f},{1.8f,4},{-1.8f,4},{-1.8f,-0.4f},{-4.6f,-0.4f}}};
         return std::fabs(polygon(u,v,a))-0.55f;
     };
+    if(bigDigits && legend.dark && *legend.face) {
+        const bool zero=!*legend.alt;
+        text(zero ? "Alt" : legend.face,kx-5.5f,zero ? ky+2 : ky+5,zero ? 0.62f : 1.15f,zero ? 0.4f : 0.65f);
+        text(zero ? legend.face : legend.alt,zero ? kx+5.5f : kx+4,zero ? ky : ky-2,1.7f,0.95f);
+        return;
+    }
     const bool word=std::strlen(legend.face)>1;
     if(word)text(legend.face,kx,ky+0.5f,1.05f,0.6f);
     else if(!std::strcmp(legend.face,"."))mark(kx,ky+4,3,[](float u,float v) {return std::hypot(u,v)-1.6f;});
@@ -9526,6 +9534,10 @@ struct Treo650Look {
     Rgb tick{46,92,196};
     // Alt characters at the keys' upper left.
     bool altLeft{false};
+    // The number keys' digits are bigger than their letters, and the light is behind the letter keys.
+    bool bigDigits{false}, litLetters{false};
+    // How strong the bright sweep across the band is.
+    float sweep{1};
 };
 // The silver GSM unit: silver-grey metal, pearl letter keys and navy number keys.
 const Treo650Look treo650Look{
@@ -9558,7 +9570,7 @@ const Treo650Look treo600Look=[] {
     Treo650Look l=treo650Look;
     l.bodyTop=Rgb{70,72,76};l.bodyBottom=Rgb{44,46,50};l.rail=l.bodyBottom;l.railWidth=0;
     l.surroundTop=Rgb{214,214,212};l.surroundBottom=Rgb{204,204,202};
-    l.bandTop=Rgb{226,226,223};l.bandBottom=Rgb{150,150,146};l.bandDark=0.2f;l.seam=Rgb{26,27,30};
+    l.bandTop=Rgb{226,226,223};l.bandBottom=Rgb{186,186,183};l.bandDark=0;l.sweep=0;l.seam=Rgb{26,27,30};
     l.barKey={Rgb{40,42,46},Rgb{246,246,244},Rgb{184,186,186},Rgb{14,14,14},Rgb{236,236,234},
               Rgb{34,36,40},Rgb{30,32,36},1.4f,0.7f,0.14f};
     l.navigator={Rgb{40,42,46},Rgb{250,250,249},Rgb{170,172,172},Rgb{222,222,220},Rgb{186,188,188},Rgb{255,255,255},
@@ -9568,8 +9580,8 @@ const Treo650Look treo600Look=[] {
               Rgb{240,240,240},Rgb{200,200,200},1.1f,0.65f,0.22f};
     l.number={Rgb{18,19,22},Rgb{232,232,230},Rgb{180,182,182},Rgb{10,10,10},Rgb{108,110,116},
               Rgb{24,26,30},Rgb{24,26,30},1.1f,0.72f,0.22f};
-    l.legends=treo600Legends;l.legendCount=36;
-    l.bandBase=81;l.bandDip=20;l.bandSpread=70;l.lipSeam=0;
+    l.legends=treo600Legends;l.legendCount=36;l.bigDigits=true;l.litLetters=true;
+    l.bandBase=69;l.bandDip=20;l.bandSpread=70;l.lipSeam=0;
     l.plainIcons=true;l.filledArrows=true;
     l.corner=28;l.bow=8;
     return l;
@@ -9591,7 +9603,7 @@ const Treo650Look treo700pLook=[] {
     l.letter=treo650Look.letter;
     l.number={Rgb{18,19,22},Rgb{86,88,94},Rgb{42,44,50},Rgb{12,12,14},Rgb{108,110,116},
               Rgb{244,244,244},Rgb{200,200,200},1.1f,0.65f,0.22f};
-    l.legends=treo700Legends;l.legendCount=36;
+    l.legends=treo700Legends;l.legendCount=36;l.bigDigits=false;l.litLetters=false;l.sweep=1;
     l.bandBase=95;l.bandDip=9;l.bandSpread=70;l.lipSeam=0;l.bandEnd=110;
     l.plainIcons=true;l.filledArrows=false;l.tickArrows=true;l.callBars=true;l.altLeft=true;
     l.corner=26;l.bow=8;
@@ -9668,7 +9680,7 @@ void paintTreo650Controls(Canvas& canvas, const DeviceControlProfile& profile, i
         c=c+Rgb{24,24,26}*std::exp(-std::pow((t-0.86f)/0.07f,2.f));
         // A bright sweep from the five-way out under the pills, as the raised chrome catches the light.
         const float sweep=y-(30+0.0016f*(x-cx)*(x-cx));
-        c=c+Rgb{30,30,32}*std::exp(-sweep*sweep/6)*clamp01((std::fabs(x-cx)-50)/20);
+        c=c+Rgb{30,30,32}*std::exp(-sweep*sweep/6)*clamp01((std::fabs(x-cx)-50)/20)*look.sweep;
         return c+Rgb{3,3,3}*std::sin(x*0.9f+y*0.2f);
     });
     // Dark seams above and below the band.
@@ -9733,6 +9745,7 @@ void paintTreo650Controls(Canvas& canvas, const DeviceControlProfile& profile, i
     const TreoLegend* legends=look.legends;
     const int legendCount=look.legendCount;
     const bool altLeft=look.altLeft;
+    const auto& finish=look;
     for(size_t i=0;i<profile.count;++i) {
         const auto& b=profile.buttons[i];
         if(b.section==DeviceControlSection::keyboard && b.key==keyIdHome) {
@@ -9743,7 +9756,9 @@ void paintTreo650Controls(Canvas& canvas, const DeviceControlProfile& profile, i
             auto dk=[&](float x,float y) {return deviceRoundedDistance(r,kc,x,y);};
             canvas.paint(r.x-4,r.y-2,r.x+r.w+4,r.y+r.h+6,[&](float x,float y) {return clamp01((3-dk(x,y-2.2f))/5)*0.45f;},
                          [](float,float,Rgb) {return Rgb{0,0,0};});
-            paintSilverKey(canvas,r,kc,held,b.icon,0.75f,pearl);
+            SilverKeyLook home=pearl;
+            if(keyboardLit)home.ink=home.inkHeld=Rgb{210,229,249};
+            paintSilverKey(canvas,r,kc,held,b.icon,0.75f,home);
             continue;
         }
         const int index=b.key-keyIdKeyboard;
@@ -9758,9 +9773,9 @@ void paintTreo650Controls(Canvas& canvas, const DeviceControlProfile& profile, i
                      [](float,float,Rgb) {return Rgb{0,0,0};});
         paintSilverKey(canvas,r,kc,held,b.icon,1,look,false);
         const float sink=held ? 0.7f : 0,kx=r.x+r.w*0.5f,ky=r.y+r.h*0.5f+sink;
-        const Rgb ink = keyboardLit && legend.dark ? Rgb{210, 229, 249} :
+        const Rgb ink = keyboardLit && legend.dark != finish.litLetters ? Rgb{210, 229, 249} :
                         held ? look.ink*0.8f+look.faceBottom*0.2f : look.ink;
-        paintTreoLegend(canvas,legend,kx,ky,ink,altLeft);
+        paintTreoLegend(canvas,legend,kx,ky,ink,altLeft,finish.bigDigits);
     }
 }
 
@@ -14179,7 +14194,7 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::tungstenE: paintTungstenEControls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::zire21: paintZire21Controls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::zire71: paintZire71Controls(canvas,profile,width*u,pressed,view);break;
-        case DeviceControlStyle::treo600: paintTreo650Controls(canvas,profile,width*u,pressed,view,treo600Look,false);break;
+        case DeviceControlStyle::treo600: paintTreo650Controls(canvas,profile,width*u,pressed,view,treo600Look,stick.keyboardLit);break;
         case DeviceControlStyle::tungstenC: paintTungstenCControls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::tungstenT3: paintTungstenT3Controls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::tungstenT5: paintTungstenT5Controls(canvas,profile,width*u,pressed);break;

@@ -32,6 +32,13 @@ void pxaAC97clientAdd(struct PxaAC97 *ac97, enum Ac97Codec which, Ac97CodecRegR 
 bool pxaAC97clientClientWantData(struct PxaAC97 *ac97, enum Ac97Codec which, uint32_t *dataPtr);
 void pxaAC97clientClientHaveData(struct PxaAC97 *ac97, enum Ac97Codec which, uint32_t data);
 
+// Called before each guest or DMA access, for a codec whose periods run in batches.
+void pxaAC97SetBeforeAccess(struct PxaAC97 *ac97, void (*beforeAccess)(void *context), void *context);
+// Periods until one can change a status bit, a request or an interrupt, that one included, while the codec only takes
+// samples to play and sends silence. At most pxaAC97QuietPeriodsMax, with nothing left to play.
+constexpr uint32_t pxaAC97QuietPeriodsMax = 64;
+uint32_t pxaAC97QuietPeriods(const struct PxaAC97 *ac97);
+
 template <typename T>
 void pxaAC97Save(struct PxaAC97 *ac97, T &savestate);
 

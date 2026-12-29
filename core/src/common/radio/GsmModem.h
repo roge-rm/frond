@@ -19,7 +19,7 @@ namespace frondRadio {
 // A local baseband. UART and radio time are provided by the board.
 class GsmModem {
 public:
-    enum class Protocol { broadcom, deviceEmulator, netPad, wavecom, tiPmux };
+    enum class Protocol { broadcom, deviceEmulator, netPad, wavecom, tiPmux, treo680 };
     explicit GsmModem(std::unique_ptr<frondNet::IpNetwork> network,
                       std::unique_ptr<CellularLink> link = {},
                       Protocol protocol = Protocol::broadcom);

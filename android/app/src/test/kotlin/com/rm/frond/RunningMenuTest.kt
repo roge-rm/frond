@@ -17,6 +17,14 @@ class RunningMenuTest {
         assertEquals("Silent", rows.first { it.id == RunningMenu.Id.HOLD }.label)
         assertFalse(rows.first { it.id == RunningMenu.Id.KEYBOARD }.enabled)
         assertTrue(treo.sdWriteProtection)
+        for (id in listOf("palm-treo680", "palm-treo700p", "palm-treo755p", "palm-centro")) {
+            val menu = rows(Device.byId(id)!!, RunningMenu.State(phonePowered = true))
+            assertEquals("On", menu.first { it.id == RunningMenu.Id.PHONE }.value)
+        }
+        val treo600 = rows(Device.byId("palm-treo-600")!!, RunningMenu.State(phonePowered = false))
+        assertEquals("Silent", treo600.first { it.id == RunningMenu.Id.HOLD }.label)
+        assertEquals("Off", treo600.first { it.id == RunningMenu.Id.PHONE }.value)
+        assertFalse(treo600.any { it.id == RunningMenu.Id.KEYBOARD })
         assertEquals(RunningSheets.Sheet.CONNECTIONS, RunningSheets.menuSheet(RunningMenu.Id.PHONE))
         assertEquals(PhoneRadio(false, false, 17), PhoneRadio.parse("off out 17"))
         assertEquals(PhoneRadio(true, null, 0), PhoneRadio.parse("on - 0"))

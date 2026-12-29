@@ -339,6 +339,7 @@ object Sessions {
             val lock = Cards.tryRunLock(s.folder) ?: return "Stop ${s.name} first."
             lock.use {
                 if (device.separateCompactFlash) prepareCompactFlashCopy(s)?.let { return it }
+                if (device.lifeDrive && s.saved) ZaurusImages.lifeDriveError(s.folder)?.let { return it }
                 val error = duplicateMachine(folder(context), s.folder, dest, cancelled, choice)
                 if (error != null) return error
                 return try {
@@ -429,6 +430,14 @@ object Sessions {
             if (lock == null) return refuseOutput(context, to, "Stop ${s.name} first.")
             lock.use { return exportPackable(s.folder, open, delete) }
         }
+        if (s.device?.lifeDrive == true) {
+            if (lock == null) return refuseOutput(context, to, "Stop ${s.name} first.")
+            lock.use {
+                ZaurusImages.lifeDriveError(s.folder)?.let { return refuseOutput(context, to, it) }
+                Cards.reconcile(sessions, s.folder)?.let { return refuseOutput(context, to, it) }
+                return exportPackable(s.folder, open, delete)
+            }
+        }
         if (s.device?.separateCompactFlash == true) {
             if (lock == null) return refuseOutput(context, to, "Stop ${s.name} first.")
             lock.use {
@@ -478,6 +487,7 @@ object Sessions {
     fun saveCopy(context: Context, link: ControlLink, to: Uri, session: String? = null): String? {
         val machine = forPath(context, session)
         if (machine?.device?.zaurus == true) return refuseOutput(context, to, "Close the Zaurus and export it from the Machines list.")
+        if (machine?.device?.internalDisk == true) return refuseOutput(context, to, "Stop the machine and export it from the Machines list.")
         machine?.device?.takeIf { it.linkedCards }?.let { device ->
             val cards = device.storageSlots.map { link.request(it.commandPrefix + "state") }
             LinkedCards.sessionCopyError(cards.map { if (it.ok) it.message else null }, device.storageSlots.size)
@@ -634,13 +644,7 @@ object Sessions {
                 converted
             } else staged
             device ?: return "That machine is for a device Frond can't run here yet."
-            if (device.zaurus) {
-                ZaurusImages.portableError(files, saved = true, device = device)?.let { return it }
-            } else if (ZaurusImages.companions.any { name ->
-                    File(files, name).exists() && !(device.separateCompactFlash && name in ZaurusImages.removableCfFiles)
-                }) {
-                return "That machine contains storage images for another device."
-            }
+            ZaurusImages.importError(files, device)?.let { return it }
             val ssds = File(files, "cards")
             if (ssds.exists() && (!device.sibo || !siboSlotsValid(ssds) ||
                     !device.threeLinkRom && File(ssds, SiboAccessories.LINK_FILE).exists() ||
@@ -971,9 +975,9 @@ private fun siboSsdFiles(dir: File): List<File> {
     } ?: throw IOException("Couldn't read SSD directory.")
 }
 
-internal fun packableSize(dir: File): Long =
+internal fun packableSize(dir: File, allocated: (File) -> Long = ::allocatedSize): Long =
     (dir.listFiles()?.filter { it.isFile && packableName(it.name) }
-        ?.sumOf { if (it.name == NAND_FILE) allocatedSize(it) else it.length() } ?: 0L) +
+        ?.sumOf { if (it.name == NAND_FILE || it.name == ZaurusImages.CF) allocated(it) else it.length() } ?: 0L) +
         (runCatching { siboSsdFiles(dir).sumOf { it.length() } }.getOrNull() ?: 0L)
 
 // The machine folder's session file, as frondMachine::sessionFile in the core finds it:
@@ -1253,7 +1257,8 @@ private class HoledOutput(target: File, private val check: () -> Unit) : java.io
 // Copies a machine folder's session, settings, cards and NAND file into `dest`, which must not exist,
 // settling an unfinished card or NAND save on the way. The session file is named session.frond. Returns an error
 // message, or null; `dest` is removed on any failure or cancel (COPY_CANCELLED). `free` is the room left on the disk.
-internal fun copyMachine(from: File, dest: File, free: Long, copyCard: Boolean = true, cancelled: () -> Boolean = { false }): String? {
+internal fun copyMachine(from: File, dest: File, free: Long, copyCard: Boolean = true,
+                         allocated: (File) -> Long = ::allocatedSize, cancelled: () -> Boolean = { false }): String? {
     if (dest.exists()) return "Couldn't duplicate the session."
     val copySecond = copyCard || Cards.internalSlot(from, 1)
     val settles = listOfNotNull(if (copyCard) sdSettleOf(from) else null, sdSettleOf(from, nand = true),
@@ -1278,8 +1283,8 @@ internal fun copyMachine(from: File, dest: File, free: Long, copyCard: Boolean =
     // The rx5915's 2 GB flash is mostly holes, and the copy keeps them.
     val sparseNand = frond != null && frondDevice(frond) == "hp-ipaq-rx5915"
     val nandJournal = settles.firstOrNull { it.sibling == NAND_FILE }?.journal
-    val needed = entries.filter { it.first != ZaurusImages.CF }
-        .sumOf { if (sparseNand && it.first == NAND_FILE) allocatedSize(it.second) + (nandJournal?.length() ?: 0L)
+    val needed = entries
+        .sumOf { if (it.first == ZaurusImages.CF) allocated(it.second) else if (sparseNand && it.first == NAND_FILE) allocatedSize(it.second) + (nandJournal?.length() ?: 0L)
             else it.second.length() } + ssds.sumOf { it.length() }
     if (free < needed + (16L shl 20)) return "Not enough free space to duplicate this machine. It needs ${needed / 1_000_000 + 1} MB."
     return try {
@@ -1296,10 +1301,13 @@ internal fun copyMachine(from: File, dest: File, free: Long, copyCard: Boolean =
         for ((name, source) in entries) {
             if (cancelled()) throw CancellationException()
             val target = File(dest, name)
-            if (name == ZaurusImages.CF || name == PsionProImages.Source.BOOT_CARD.file) {
+            if (name == ZaurusImages.CF) {
+                copyHoled(source, target) { if (cancelled()) throw CancellationException() }
+                continue
+            }
+            if (name == PsionProImages.Source.BOOT_CARD.file) {
                 source.inputStream().use {
-                    val limit = if (name == ZaurusImages.CF) ZaurusImages.limit(name) else ZaurusImages.MAX_EXTERNAL_CF_BYTES
-                    ZaurusImages.copyImage(it, target, limit, length = source.length(), cancelled = {
+                    ZaurusImages.copyImage(it, target, ZaurusImages.MAX_EXTERNAL_CF_BYTES, length = source.length(), cancelled = {
                         if (cancelled()) throw CancellationException()
                         false
                     })

@@ -21,8 +21,8 @@ inline UpstreamDFitSize upstreamDWindowFit(UpstreamDModel model, bool sliderOpen
         case UpstreamDModel::zire21: return {160, 160 + 60 + 64};
         // 120 silkscreen rows, 100 strip rows, 48 more with the slider out.
         case UpstreamDModel::zire71: return {320, 320 + 120 + 100 + (sliderOpen ? 48 : 0)};
-        // No silkscreen; 250 strip units at 2 a pixel, 104 with the keyboard hidden.
-        case UpstreamDModel::treo600: return {160, 160 + (keyboard ? 125 : 52)};
+        // No silkscreen; 232 strip units at 2 a pixel, 92 with the keyboard hidden.
+        case UpstreamDModel::treo600: return {160, 160 + (keyboard ? 116 : 46)};
         // No silkscreen; 194 strip rows.
         case UpstreamDModel::tungstenC: return {320, 320 + 194};
         // 320x480 LCD with the slider open; closed, the slider covers the 130 Graffiti rows and the

@@ -4483,8 +4483,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     cerr << "The updater makes its own drive; --microdrive goes with a boot flash image" << endl;
                     return false;
                 }
-                if (!frondNative::prepareLifeDriveDisk(folder, lifeDriveDisk, temporaryDisk.path)) {
-                    cerr << "Could not make the Palm LifeDrive's drive" << endl;
+                string why;
+                if (!frondNative::prepareLifeDriveDisk(folder, lifeDriveDisk, temporaryDisk.path, why)) {
+                    cerr << why << endl;
                     return false;
                 }
                 lifeDriveDisk = {};
@@ -4703,6 +4704,11 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 cerr << "Could not recover the matching Microdrive generation" << endl;
                 return false;
             }
+            // A stop between a first save and its ID leaves the ID pending. A Zaurus save with no generation can be
+            // older than the ID, so that one still needs a save.
+            if (!managed.empty() && sessionDevice != deviceTypeInvalid && (lifeDrive || !generation.empty()) &&
+                !frondNative::publishMicrodriveId(managed))
+                cerr << "The Microdrive identity couldn't be recorded; the next save tries again" << endl;
         }
         if (soc->HasCompactFlashSlot()) {
             soc->SetCompactFlashSwapOnLoad(false);
@@ -5113,7 +5119,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         if (psion) commandContext.wprtPrinter = &pcPrinter;
         const auto& capabilities = deviceProfile5(deviceType)->capabilities;
         if (deviceTypeIsPalmTxBoard5(soc->GetDeviceType()) || deviceProfileIsE2Board5(soc->GetDeviceType()) ||
-            soc->GetDeviceType() == DeviceType5::deviceTypeTreo650 || deviceTypeIsClieTg5(soc->GetDeviceType()) ||
+            deviceTypeIsPxaTreo5(soc->GetDeviceType()) || deviceTypeIsClieTg5(soc->GetDeviceType()) ||
             deviceTypeIsPxaTungsten5(soc->GetDeviceType()) ||
             soc->GetDeviceType() == DeviceType5::deviceTypeH4350 || x51v) {
             commandContext.serialUart = static_cast<SocPXA*>(soc)->GetSerialUart();
@@ -5569,6 +5575,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 stick.lampShown = ledColours != 0;
                 if (deviceTypeIsPxaTreo5(deviceType))
                     stick.keyboardLit = static_cast<SocPXA*>(soc)->TreoKeyboardLight();
+                if (deviceType == deviceTypePalmTreo600)
+                    stick.keyboardLit = static_cast<SocTungstenT*>(soc)->TreoKeyboardLight();
                 if (spitz) {
                     SpitzPowerState power{};
                     static_cast<SocPXA*>(soc)->GetSpitzPower(power);

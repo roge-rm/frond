@@ -1625,7 +1625,7 @@ static bool cpuPrvDelayCodeAt(ArmCpu *cpu, uint32_t va, const DelayLoop &l) {
 
 // Whether the instruction at pc (in word, as cpuJitPlain has it) is a delay loop's first.
 static FORCE_INLINE bool cpuPrvDelayFirst(const ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
-    const bool treo = cpu->delayProfile == CpuDelayProfile::treo650;
+    const bool treo = delayProfileIsTreo(cpu->delayProfile);
     const bool t5 = cpu->delayProfile == CpuDelayProfile::t5;
     if (thumb) {
         const uint32_t first = (pc & 2) ? word >> 16 : word & 0xffff;
@@ -1642,7 +1642,8 @@ static FORCE_INLINE bool cpuPrvDelayFirst(const ArmCpu *cpu, uint32_t pc, uint32
            (cpu->delayProfile == CpuDelayProfile::tungstenT3 &&
             (word == kDelayLoopT3Sync[0] || word == kDelayLoopT3Delay[0] || word == kDelayLoopT3Driver[0] ||
              word == kDelayLoopT3Long[0])) ||
-           (t5 && (word == kDelayLoopT5Dal[0] || word == kDelayLoopLifeDriveDal[0])) ||
+           ((t5 || cpu->delayProfile == CpuDelayProfile::treo680) && word == kDelayLoopT5Dal[0]) ||
+           (t5 && word == kDelayLoopLifeDriveDal[0]) ||
            ((treo || t5) && (word == kDelayLoopTreoIpl[0] || word == kDelayLoopTreoTpl[0]));
 }
 
@@ -1681,7 +1682,7 @@ static const DelayLoop *cpuPrvDelayLoopAt(ArmCpu *cpu, uint32_t pc, bool thumb, 
         if (l.thumb != thumb) continue;
         if (l.only != CpuDelayProfile::common && l.only != cpu->delayProfile) continue;
         if (!delayProfileIsWinCe(l.only) && l.only != CpuDelayProfile::tungstenT3 && l.start != kNoLow &&
-            ((cpu->delayProfile != CpuDelayProfile::treo650 && cpu->delayProfile != CpuDelayProfile::t5) ||
+            ((!delayProfileIsTreo(cpu->delayProfile) && cpu->delayProfile != CpuDelayProfile::t5) ||
              !cpuPrvPollSkipOn))
             continue;
         if (!cpuPrvDelayCodeAt(cpu, pc, l)) continue;

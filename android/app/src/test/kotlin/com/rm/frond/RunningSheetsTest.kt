@@ -369,7 +369,7 @@ class RunningSheetsTest {
     }
 
     @Test fun headphoneAndWriteProtectControlsFollowTheBoard() {
-        val armPalms = setOf("palm-tx", "palm-e2", "palm-e2-franken", "palm-zire-31", "palm-zire-72", "palm-treo650", "palm-tungsten-c", "palm-tungsten-t3")
+        val armPalms = setOf("palm-tx", "palm-e2", "palm-e2-franken", "palm-zire-31", "palm-zire-72", "palm-treo650", "palm-tungsten-c", "palm-tungsten-t3", "palm-tungsten-t5", "palm-lifedrive", "palm-treo700p", "palm-treo680", "palm-treo755p", "palm-centro", "palm-tungsten-e", "palm-zire-71", "palm-treo-600")
         for (device in Device.entries) {
             val supported = device.id in armPalms || device.h4350 || device.ipaq210 || device.rx5915
             assertEquals(device.id, supported || device.zaurus || device.jornada720 ||
@@ -484,7 +484,7 @@ class RunningSheetsTest {
         val visors = Device.entries.filter { it.springboard }.map { it.id }.toSet()
         assertEquals(setOf("visor", "visor-deluxe", "visor-solo", "visor-platinum", "visor-edge", "visor-prism",
             "visor-neo", "visor-pro"), visors)
-        assertEquals(setOf("palm-zire-71", "palm-zire-72", "palm-treo650", "sony-clie-ux50", "sony-clie-ux40", "sony-clie-th55",
+        assertEquals(setOf("palm-zire-71", "palm-zire-72", "palm-treo-600", "palm-treo650", "palm-treo680", "palm-centro", "palm-treo700p", "palm-treo755p", "sony-clie-ux50", "sony-clie-ux40", "sony-clie-th55",
             "sony-clie-tj27", "sony-clie-tj37",
             "sony-clie-nr70v", "sony-clie-nx70v", "sony-clie-nx73v", "sony-clie-nx80v", "sony-clie-nz90",
             "nokia-n800", "nokia-n810", "nokia-n900") + visors, cameras)
@@ -509,10 +509,10 @@ class RunningSheetsTest {
     @Test fun audioRowsFollowTheHardware() {
         val vibrating = setOf("palm-tungsten-w", "palm-tungsten-c", "palm-tungsten-t3", "palm-i705", "palm-m500", "palm-m505", "palm-m515", "palm-m520", "ibm-workpad-c500",
             "sony-clie-t415", "sony-clie-t600c", "sony-clie-t615c", "sony-clie-t625c",
-            "tapwave-zodiac-1", "tapwave-zodiac-2", "palm-treo650", "microsoft-device-emulator",
+            "tapwave-zodiac-1", "tapwave-zodiac-2", "palm-treo650", "palm-treo680", "palm-treo700p", "palm-treo755p", "palm-centro", "microsoft-device-emulator",
             "visor", "visor-deluxe", "visor-solo", "visor-platinum", "visor-edge", "visor-prism", "visor-neo", "visor-pro",
             "treo-180", "treo-180g", "treo-270", "treo-300")
-        for (id in listOf("palm-tungsten-t", "palm-tungsten-t2"))
+        for (id in listOf("palm-tungsten-t", "palm-tungsten-t2", "palm-tungsten-e", "palm-zire-21", "palm-zire-71", "palm-treo-600"))
             assertFalse(id, AudioRow.AUDIO_PREVIEW in RunningSheets.audioRows(Device.entries.first { it.id == id }))
         // Visors have no motor; the row is for a vibrating Springboard card.
         for (device in Device.entries.filter { it.springboard }) assertFalse(device.id, device.vibrate)

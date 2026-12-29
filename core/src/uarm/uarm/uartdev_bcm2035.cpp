@@ -381,10 +381,12 @@ void bcm2035ConnectAsicUart(Bcm2035* controller, bool (*powered)(const void*), c
     controller->asicContext = context;
 }
 
-void bcm2035SetPowerCheck(Bcm2035* controller, bool (*powered)(const void*), const void* context) {
+void bcm2035SetPowerCheck(Bcm2035* controller, bool (*powered)(const void*), const void* context,
+                          BcmDownload download) {
     controller->boardPowered = powered;
     controller->boardContext = context;
-    controller->bootstrap.SetShortDownload();
+    if (download == BcmDownload::shortCommand) controller->bootstrap.SetShortDownload();
+    if (download == BcmDownload::binary) controller->bootstrap.SetBinaryDownload();
 }
 
 uint_fast16_t bcm2035AsicRead(Bcm2035* controller, bool& wake) {

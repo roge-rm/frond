@@ -1008,7 +1008,7 @@ static bool cp15prvCoprocRegXferFunc(struct ArmCpu* cpu, void* userData, bool tw
                 // dcacheAllocAddr(cp15->dc, val);
             } else if (CRm == 5 && op2 == 6) {  /* flush btb = nothing */
             } else if (CRm == 0 && op2 == 4) {  /* idle = nothing */
-            } else if (cp15->cpuid == pxa310CpuId && !read && CRm == 14 && op2 == 1) {
+            } else if ((cp15->cpuid == pxa310CpuId || cp15->cpuid == arm925tCpuId) && !read && CRm == 14 && op2 == 1) {
                 // Exact writes through to RAM and cpuCostCacheOp has invalidated the tracked line.
             } else if (CRm == 14 && op2 == 2) { /* clean and inval d-cache line */
             } else if (CRm == 10 && op2 == 0) { /* clean entire d-cache - omap can do this */

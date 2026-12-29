@@ -530,8 +530,8 @@ struct Pxa270Ohci::UsbAccessory {
 };
 
 Pxa270Ohci::Pxa270Ohci(ArmMem* memory, std::function<void(bool)> irq,
-                       std::function<void()> reschedule)
-    : memory(memory), irq(std::move(irq)), reschedule(std::move(reschedule)) {
+                       std::function<void()> reschedule, bool firstPort)
+    : memory(memory), attachedPort(firstPort ? port2 - 1 : port2), irq(std::move(irq)), reschedule(std::move(reschedule)) {
     if (memory && !memRegionAdd(memory, base, registers.size() * sizeof(uint32_t), Access, this))
         std::abort();
     Reset();

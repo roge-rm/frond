@@ -20,6 +20,7 @@
 #include "device_type5.h"
 #include "device_profile5.h"
 #include "pxa_battery.h"
+#include "pxa_UART.h"
 #include "mmiodev_DirectNAND.h"
 #include "savestate/savestateAll.h"
 #include "uartdev_bcm2035.h"
@@ -155,6 +156,7 @@ struct Device {
     TungstenT3Board* tungstenT3;
     struct DirectNAND *nand;
     struct Bcm2035 *bcm2035;
+    PxaUart* treoBluetoothUart;
     TiH4Bluetooth* tiBluetooth;
     struct PxaGpio *gpio;
     struct Ov9640 *ov9640;
@@ -571,12 +573,27 @@ struct Device *deviceSetup(enum DeviceType5 type, struct SocPeriphs *sp,
 
     if (treoBoot) {
         dev->treoBoot = true;
+        if (deviceTypeIsTreo700p5(type) || type == deviceTypePalmCentro) {
+            // Use the BTUART enable as the power signal until the controller's supply pin is known.
+            sp->btUart = dev->treoBluetoothUart = sp->uarts[3];
+            dev->bcm2035 = bcm2035Init(getTime, nullptr, true);
+            bcm2035SetPowerCheck(dev->bcm2035, [](const void* context) {
+                return pxaUartRunning(static_cast<const PxaUart*>(context));
+            }, sp->btUart, type == deviceTypePalmCentro ? BcmDownload::binary : BcmDownload::shortCommand);
+            bcm2035RegisterWithUart(dev->bcm2035, sp->btUart);
+            pxaUartSetModeObserver(sp->btUart, [](void* context) {
+                bcm2035PowerChanged(static_cast<Bcm2035*>(context));
+            }, dev->bcm2035);
+        }
         dev->kpc = static_cast<PxaKpc*>(sp->kpc);
         dev->wm9712L = wm9712LInit(sp->ac97, sp->gpio, -1, -1);
         if (!dev->wm9712L || !dev->kpc) ERR("cannot initialise Treo boot peripherals");
         pxaKpcSetDirectKeysActiveHigh(dev->kpc, true);
         wm9712LEnableTreoAudio(dev->wm9712L, getTime);
-        dev->mt9v111 = mt9v111Init(sp->i2c, sp->gpio, 82, 83);
+        const auto sensor = type == deviceTypePalmCentro ? MicronSensor::mt9m112
+                            : deviceTypeIsTreo700p5(type) ? MicronSensor::mt9m111
+                                                         : MicronSensor::mt9v111;
+        dev->mt9v111 = mt9v111Init(sp->i2c, sp->gpio, 82, 83, sensor);
         dev->qci = pxaQciInit(sp->mem, sp->ic, sp->dma, dev->mt9v111, getTime, reschedule);
         pxaGpioSetState(dev->gpio, treoPins(type).ringerSwitch, true);
         if (deviceTypeIsTreo700p5(type)) {
@@ -883,6 +900,8 @@ if(dev->qci)pxaQciPeriodic(dev->qci);
 if(dev->wifi)dev->wifi->Tick();
 }
 }
+
+uint32_t devicePcmQuietPeriods(struct Device *dev) { return dev->wm9712L ? wm9712LQuietPeriods(dev->wm9712L) : 1; }
 
 void devicePcmPeriodic(struct Device *dev) {
     if (dev->wm9712L) wm9712Lperiodic(dev->wm9712L);
@@ -1376,6 +1395,10 @@ void deviceAttachTreoRadio(Device* dev, frondRadio::GsmModem* radio) {
     wm9712LSetTreoRadio(dev->wm9712L, radio);
 }
 
+void deviceAttachTreoRadio(Device* dev, frondRadio::CdmaModem* radio) {
+    wm9712LSetTreoRadio(dev->wm9712L, radio);
+}
+
 void deviceAttachH4350Bluetooth(Device* dev, H4350Board& board, PxaUart* uart, GetEmuTime clock) {
     dev->tiBluetooth = new TiH4Bluetooth(uart, clock, TiH4Bluetooth::Chip::brf6100);
     board.AttachBluetooth(*dev->tiBluetooth);
@@ -1433,7 +1456,8 @@ void deviceStopBluetooth(Device* dev){
     dev->tiBluetooth = nullptr;
     if(dev->tg50){tg50BoardBluetooth(dev->tg50)->Reset();return;}
     if(!dev->bcm2035)return;
-    if (dev->tungstenT3) dev->tungstenT3->SetPowerObserver(nullptr);
+    if (dev->treoBluetoothUart) pxaUartSetModeObserver(dev->treoBluetoothUart, nullptr, nullptr);
+    else if (dev->tungstenT3) dev->tungstenT3->SetPowerObserver(nullptr);
     else if (!dev->treoBoot) {
         const bool tx = deviceTypeIsPalmTxBoard5(dev->type) || dev->type == deviceTypeZire72;
         for (unsigned pin : {tx ? 17u : 32u, tx ? 83u : 80u}) pxaGpioSetNotif(dev->gpio, pin, nullptr, nullptr);
@@ -1557,6 +1581,11 @@ void deviceDisarmInput(Device *d) {
 void deviceSetCameraSource(Device *d, const CameraSource *s) {
     if (d->qci) pxaQciSetSource(d->qci, s);
     else if (d->tg50) tg50BoardSetCameraSource(d->tg50, s);
+}
+bool deviceCameraNeedsFullRate(const Device *d) {
+    // During JPEG encoding QCI stops collecting frames but still clocks the sensor.
+    return d && d->qci && (deviceTypeIsTreo700p5(d->type) || d->type == deviceTypePalmCentro) &&
+           (pxaQciTaskRequired(d->qci) || pxaQciSensorClocked(d->qci));
 }
 bool deviceHasCamera(Device *d) { return d && (d->qci || (d->tg50 && tg50BoardHasCamera(d->tg50))); }
 void deviceCameraSleepReset(Device *d) {

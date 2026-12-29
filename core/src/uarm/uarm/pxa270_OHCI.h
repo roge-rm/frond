@@ -16,7 +16,7 @@ struct ArmMem;
 class Pxa270Ohci {
    public:
     Pxa270Ohci(ArmMem* memory, std::function<void(bool)> irq,
-               std::function<void()> reschedule);
+               std::function<void()> reschedule, bool firstPort = false);
     struct ExternalDma {
         std::function<bool(uint32_t, unsigned)> range;
         std::function<bool(uint32_t, void*, unsigned, bool)> access;

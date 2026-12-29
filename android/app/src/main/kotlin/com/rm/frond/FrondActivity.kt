@@ -502,7 +502,7 @@ open class FrondActivity : SDLActivity() {
             arguments += machineSettings.strongArmArguments(device)
             if (device.osaris) arguments += listOf("--ram-size", machineSettings.osarisRamMib.toString())
             if (device.geofox) arguments += listOf("--ram-size", machineSettings.geofoxRamMib.toString())
-            if (!device.rita && !device.singleNand && !device.ipaq210 && !device.clieSplit && File(nand).isFile) arguments += listOf("--nand", nand)
+            if (!device.rita && !device.singleNand && !device.ipaq210 && !device.clieSplit && !device.palmUpdater && File(nand).isFile) arguments += listOf("--nand", nand)
             if (device.psionBootFiles && machineFolder != null) arguments += PsionProImages.arguments(machineFolder, device.netBook)
             // The stored firmware, which Home passes as EXTRA_NOR too, takes the machine's any-firmware mark.
             if (!device.rita && File(nor).absoluteFile == Firmware.primaryFirmware(this, device).absoluteFile && Firmware.storedAnyFirmware(this, device))
@@ -1648,6 +1648,7 @@ open class FrondActivity : SDLActivity() {
         if (leaving) return
         when (id) {
             RunningMenu.Id.HOLD -> model.changeHold(model.hold != true)
+            RunningMenu.Id.ROTATE_BUTTON -> pressRotate()
             RunningMenu.Id.KEYBOARD -> model.attachKeyboard(model.keyboard != true)
             RunningMenu.Id.GAMEPAD -> model.changeGamepad(model.gamepad != "attached")
             RunningMenu.Id.MICROPHONE -> toggleMicrophone(model)
@@ -1991,6 +1992,13 @@ open class FrondActivity : SDLActivity() {
             val reply = link.request("voice-key", if (down) "d" else "u", timeoutSeconds = 10)
             if (!reply.ok) Log.w(TAG, "record: ${reply.code} ${reply.message}")
         }
+    }
+
+    // A short press of the LifeDrive's rotate button.
+    private fun pressRotate() {
+        val key = PalmButtons.sdlKey(PalmButton.ROTATE)
+        PalmButtons.push(key, true)
+        window.decorView.postDelayed({ PalmButtons.push(key, false) }, 100)
     }
 
     // Presses and releases the device's power key over the control link.

@@ -78,10 +78,15 @@ struct OmapUart {
         modemDelta |= (previous ^ modemLines()) >> 4;
     }
 
+    // The infrared keyboard's packets are the only frames of one data byte, and theirs isn't a real FCS.
+    bool badFrame() const {
+        return irRxCount == 3 && uint16_t(~frondIr::Fcs16(irRx.data(), 1)) != (irRx[1] | irRx[2] << 8);
+    }
+
     uint8_t lineStatus() const {
         if (sir())
-            return (irRxPos == irRxCount ? 1 : 0) | (!irEof ? 2 : 0) |
-                   (irLastRead ? 0x20 : 0) | (!txAt ? 0x80 : 0);
+            return (irRxPos == irRxCount ? 1 : 0) | (!irEof ? 2 : 0) | (badFrame() ? 4 : 0) |
+                   ((endByBit() ? irRxPos + 1 == irRxCount : irLastRead) ? 0x20 : 0) | (!txAt ? 0x80 : 0);
         return (!rx.empty() ? 1 : 0) | (tx.empty() ? 0x20 : 0) |
                (!txAt && tx.empty() ? 0x40 : 0);
     }
@@ -130,8 +135,12 @@ struct OmapUart {
         return byte;
     }
 
+    // The Treo 600's driver sets a bit ahead of a frame's last byte in place of writing its length, and reads
+    // the status before each byte, where the other drivers read it after the last one.
+    bool endByBit() const { return registers[8] & 0x80; }
+
     void startSir(uint64_t now, unsigned speed) {
-        const size_t length = registers[10] | unsigned(registers[11] & 0x1f) << 8;
+        const size_t length = endByBit() ? irTxCount : registers[10] | unsigned(registers[11] & 0x1f) << 8;
         if (!speed || length < 2 || length > maxFrame || irTxCount != length || txAt) return;
         frameBofs = registers[18] - 1;
         irWirePos = 0;
@@ -203,6 +212,14 @@ struct OmapUart {
         }
     }
 
+    // One of the infrared keyboard's packets: FF C0, the key code and its two checks, C1.
+    void receiveKeyboard(const uint8_t* packet) {
+        std::copy_n(packet + 2, 3, irRx.begin());
+        irRxPos = 0;
+        irRxCount = 3;
+        irEof = irEofPending = true;
+    }
+
     bool access(unsigned offset, unsigned size, bool write, uint32_t& value, uint64_t now, bool fastClock) {
         if ((offset & 3) || (size != 1 && size != 2 && size != 4) || offset >= 0x60) return false;
         const auto lcr = registers[3];
@@ -214,7 +231,10 @@ struct OmapUart {
                 if (!write) value = readRx();
                 else if (sir()) {
                     if (irTxCount < maxFrame && !txAt) irTx[irTxCount++] = byte;
-                    if (sirStarted || !(registers[8] & 0x20)) startSir(now, baud(fastClock));
+                    if (endByBit()) {
+                        if (registers[15] & 1) startSir(now, baud(fastClock));
+                        registers[15] &= ~1;
+                    } else if (sirStarted || !(registers[8] & 0x20)) startSir(now, baud(fastClock));
                 } else if (baud(fastClock) && tx.count < capacity()) tx.push(byte);
                 return true;
             case 4:
@@ -271,7 +291,7 @@ struct OmapUart {
                 if (sir() && !write) { irEof = irEofPending = irLastRead = false; value = 0; return true; }
                 break;
             case 0x3c:
-                if (sir() && write && (byte & 4)) {
+                if (sir() && write && (byte & 4) && !endByBit()) {
                     sirStarted = true;
                     startSir(now, baud(fastClock));
                 }

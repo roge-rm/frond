@@ -10,6 +10,8 @@ struct Tsc2102 {
     std::array<uint16_t, pages * pageSize> registers{};
     uint16_t command = 0;
     bool addressed = false, batteryRead = false;
+    // BAT1, 4.1 V at 7.5 V full scale. The host sets it, so it isn't saved.
+    uint16_t battery = 2239;
 
     Tsc2102() { reset(); }
 
@@ -54,7 +56,7 @@ struct Tsc2102 {
             case 1: return penDown ? y : 0;
             case 2: return penDown ? 400 : 0;
             case 3: return penDown ? 600 : 0;
-            case 5: return 2239;   // BAT1, 4.1 V at 7.5 V full scale
+            case 5: return battery;
             case pageSize + adcControl:
                 return (value & 0x3fff) | (penDown ? continuous : 0) | (batteryRead || !scanning(value) ? stopped : 0);
             case pageSize + adcStatus: {

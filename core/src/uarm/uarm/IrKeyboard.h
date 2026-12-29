@@ -35,6 +35,7 @@ class IrKeyboard {
     }
     template<class S> void Save(S& state) {
         auto* chunk=state.GetChunk(ChunkType::irKeyboard,0);
+        if (!chunk) return;
         SaveChunkHelper helper(*chunk); Transfer(helper);
     }
     void Load(SavestateLoader<ChunkType>& loader) {

@@ -10,7 +10,7 @@
 // and compares it or its elapsed ticks with a target. The TG50's also checks a low bound (r4).
 // Matched by these instructions, from the head (the load) to the branch back.
 
-enum class DelayLoopKind : uint8_t { e2, tg50, zire72, zire31, treoIpl, treoTpl, treoDal, h4350Oem, h4350Driver, x51vOem, x51vOal, tungstenC, t3Sync, t3Delay, t3Driver, t3Long, t5Dal, lifeDriveDal };
+enum class DelayLoopKind : uint8_t { e2, tg50, zire72, zire31, treoIpl, treoTpl, treoDal, h4350Oem, h4350Driver, x51vOem, x51vOal, tungstenC, t3Sync, t3Delay, t3Driver, t3Long, t5Dal, lifeDriveDal, treo680Dal };
 constexpr uint8_t kNoLow = 0xff;
 
 struct DelayLoop {
@@ -88,6 +88,7 @@ constexpr DelayLoop kDelayLoops[] = {
     {DelayLoopKind::t3Driver, false, kDelayLoopT3Driver, 4, 2, 3, 0, kNoLow, kNoLow, 1, false, CpuDelayProfile::tungstenT3},
     {DelayLoopKind::t3Long, false, kDelayLoopT3Long, 4, 1, 2, kNoLow, kNoLow, kNoLow, 0, true, CpuDelayProfile::tungstenT3, 16, kNoLow, 0x9000},
     {DelayLoopKind::t5Dal, false, kDelayLoopT5Dal, 4, 1, 5, 0, kNoLow, kNoLow, 4, false, CpuDelayProfile::t5},
+    {DelayLoopKind::treo680Dal, false, kDelayLoopT5Dal, 4, 1, 5, 0, kNoLow, kNoLow, 4, false, CpuDelayProfile::treo680},
     {DelayLoopKind::lifeDriveDal, false, kDelayLoopLifeDriveDal, 8, 6, 0, 4, kNoLow, kNoLow, 7, false, CpuDelayProfile::t5, 16, 0, 0, 2, 1, 6},
 };
 

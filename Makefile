@@ -47,7 +47,7 @@ export FROND_OBJ = $(abspath $(OBJ_ROOT))
 # libcommon-net.a: the core's .o files include HostInfrared's phone (SlirpIp).
 include core/src/Makefile.host
 
-CPU_TEST_LDLIBS ?= $(COMMON_NET_LIB) $(COMMON_LIB) -lpthread $(shell pkg-config --libs slirp) $(PLATFORM_LIBS)
+CPU_TEST_LDLIBS ?= $(COMMON_NET_LIB) $(COMMON_LIB) -lz -lpthread $(shell pkg-config --libs slirp) $(PLATFORM_LIBS)
 
 # The Fast engine (Dynarmic JIT) is built in on x86-64 and arm64 hosts; FROND_FAST=0 leaves it out.
 # Its source is in vendor/dynarmic and it's built in build/out/dynarmic.
