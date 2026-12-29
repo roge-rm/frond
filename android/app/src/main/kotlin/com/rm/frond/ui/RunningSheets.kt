@@ -585,8 +585,6 @@ private fun StorageRows(model: RunningModel, actions: RunningBarActions) {
     }
     if (model.device.zaurusCorgi) {
         UnavailableRow("CF camera", "The CE-AG06 camera card is unavailable.")
-        if (model.device.id == "sharp-zaurus-sl-c860")
-            UnavailableRow("USB Drive", "The stock USB Drive reports no medium.")
         UnavailableRow("Intellisync", "Contacts and calendar sync are unavailable.")
         UnavailableRow("Back up…", "Use Backup/Restore in Qtopia.")
         UnavailableRow("Restore…", "Use Backup/Restore in Qtopia.")

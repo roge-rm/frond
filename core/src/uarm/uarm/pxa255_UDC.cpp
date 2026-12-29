@@ -282,7 +282,12 @@ uint8_t pxa255UdcHostAddress(const Pxa255Udc* u){return u->address;}
 void pxa255UdcHostSetNotify(Pxa255Udc* u,void(*notify)(void*),void* context){u->notify=notify;u->notifyContext=context;}
 bool pxa255UdcHostReset(Pxa255Udc* u){
     if(!pxa255UdcHostEnabled(u))return false;
-    clearPackets(u);u->frame=0;u->ccr|=0x42;irq(u);return true;
+    clearPackets(u);
+    u->frame = 0;
+    // RSTIR signals both edges. UDA stays low until the bus carries frames again.
+    u->ccr = (u->ccr & ~2) | 0x40;
+    irq(u);
+    return true;
 }
 void pxa255UdcHostSuspend(Pxa255Udc* u) {
     if (!pxa255UdcHostEnabled(u)) return;
@@ -291,6 +296,7 @@ void pxa255UdcHostSuspend(Pxa255Udc* u) {
 }
 bool pxa255UdcHostFrame(Pxa255Udc* u){
     if(!pxa255UdcHostEnabled(u))return false;
+    if (!(u->ccr & 2)) u->ccr |= 0x42;
     u->frame=(u->frame+1)&2047;u->fnHigh|=0x80;irq(u);return true;
 }
 R pxa255UdcHostPeekIn(Pxa255Udc* u,uint8_t ep,unsigned* size){return peek(u,ep,size);}
