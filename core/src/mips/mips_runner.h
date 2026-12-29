@@ -31,6 +31,28 @@ class MipsRunner {
     };
     std::vector<Lite> lite;
 
+    // VR4130 two-way cache. A miss still goes through the normal replacement policy.
+    template<MipsBus::Access kind>
+    static void touch(MipsCpu& c, uint32_t va, uint32_t pa, unsigned size) {
+        constexpr bool data = kind != MipsBus::Fetch;
+        unsigned shift = c.cp0.reg[16] & (data ? 16 : 32) ? 5 : 4;
+        unsigned span = (data ? c.config.dataKiB : c.config.instructionKiB) * 512;
+        auto ways = (data ? c.cost.data : c.cost.instruction) + ((va & (span - 1)) >> shift);
+        auto& a = ways[0];
+        auto& b = ways[span >> shift];
+        constexpr unsigned valid = 512, dirty = 128, lru = 16, mask = ~1023u;
+        unsigned expected = (pa & mask) | valid;
+        if ((b & (mask | valid)) == expected) {
+            a &= ~lru;
+            b &= ~lru;
+            if (kind == MipsBus::Write) b |= dirty;
+        } else if ((a & (mask | valid)) == expected) {
+            a |= lru;
+            b |= lru;
+            if (kind == MipsBus::Write) a |= dirty;
+        } else c.access(kind, va, pa, size);
+    }
+
     // Link branches inside one translated page. Recheck each word after stores.
     template<bool direct>
     unsigned runPage(MipsCpu& c, MipsBus::FlatRam ram, uint32_t pa, unsigned left, uint32_t& last) {
@@ -64,40 +86,55 @@ class MipsRunner {
                 unsigned m = op >> 26, f = op & 63, rt = op >> 16 & 31;
                 bool store = m == 40 || m == 41 || m == 43;
                 bool mem = store || m == 32 || m == 33 || (m >= 35 && m <= 37);
-                bool branch = m == 4 || m == 5 || m == 20 || m == 21;
+                bool branch = (m >= 2 && m <= 7) || (m >= 20 && m <= 23) ||
+                    (m == 1 && !(rt & 12)) || (!m && (f == 8 || f == 9));
                 bool alu = (m >= 8 && m <= 15) || m == 25 ||
                     (!m && (f == 0 || f == 2 || f == 3 || f == 4 || f == 6 || f == 7 ||
                     f == 33 || (f >= 35 && f <= 39) || f == 42 || f == 43));
                 if (!(mem || branch || alu)) break;
-                unsigned inputs = m == 15 ? 0 : 1u << (op >> 21 & 31);
-                if (!m || store || branch) inputs |= 1u << rt;
+                unsigned inputs = m == 15 || m == 2 || m == 3 ? 0 : 1u << (op >> 21 & 31);
+                if ((!m && !branch) || store || m == 4 || m == 5 || m == 20 || m == 21) inputs |= 1u << rt;
                 unsigned bytes = mem ? 1u << std::min(2u, m & 3) : 0;
                 a = {op, inputs & ~1u, uint8_t(m ? rt : op >> 11 & 31), uint8_t(bytes), alu, branch, store};
             }
             if (a.branch && c.delay) break;
             unsigned major = op >> 26;
-            if (!direct && (major == 8 || major == 20 || major == 21)) break;
+            if (!direct && (major == 8 || (a.branch && major != 4 && major != 5))) break;
             if (major == 8) {
                 int64_t sum = int64_t(int32_t(c.r[op >> 21 & 31])) + int16_t(op);
                 if (sum != int32_t(sum)) break;
             }
             unsigned va = 0, addr = 0;
             uint8_t* ptr = nullptr;
+            bool uncached = false;
             if (a.bytes) {
                 va = c.r[op >> 21 & 31] + int16_t(op);
                 if constexpr (direct) {
-                    if (!mapped(c, va, addr, a.bytes, a.store) ||
-                        uint64_t(addr) + a.bytes > ram.size) break;
+                    // The instruction mapping already excluded extended addressing.
+                    if (va & (a.bytes - 1)) break;
+                    if (va >> 30 == 2 && c.kernel()) {
+                        addr = va & 0x1fffffff;
+                        uncached = (va & 0x20000000) || (c.cp0.reg[16] & 7) == 2;
+                    } else if (!(va >> 31) && !(c.cp0.reg[12] & 4)) {
+                        unsigned i = (va >> 10) & 63;
+                        auto& entry = c.soft[i];
+                        if (!(c.softPresent >> i & 1) || entry.page != va >> 10 ||
+                            entry.asid != uint8_t(c.cp0.reg[10]) || (a.store && !entry.dirty)) break;
+                        addr = entry.frame | (va & 1023);
+                        uncached = entry.uncached;
+                    } else break;
+                    if (uint64_t(addr) + a.bytes > ram.size) break;
                     ptr = ram.base + addr;
                 } else if (!guard(c, va, addr, a.bytes, true, a.store)) break;
             }
+            if (!wholePage && count && (c.pc != last + 4 || line != (off & ~lineMask)) &&
+                !canBatch(c.pc, limit * 6)) break;
             if (line != (off & ~lineMask)) {
                 unsigned phys = (pa & ~1023u) | off;
                 if (!direct && !hit(c, c.pc, phys, false)) break;
-                if (!wholePage && count && !canBatch(c.pc, limit * 6)) break;
                 c.cop = 0;
                 c.uncached = c.refill = false;
-                c.access(MipsBus::Fetch, c.pc, phys, 4);
+                touch<MipsBus::Fetch>(c, c.pc, phys, 4);
                 line = off & ~lineMask;
             }
             // Count pairing and data dependencies using the cached input mask.
@@ -122,10 +159,23 @@ class MipsRunner {
                 uint64_t x = c.r[op >> 21 & 31], y = c.r[op >> 16 & 31];
                 unsigned m = major;
                 if (a.branch) {
-                    bool taken = (x == y) == !(m & 1);
-                    unsigned target = c.pc + 4 + uint32_t(int16_t(op)) * 4;
+                    bool taken = true, likely = m >= 20;
+                    uint32_t target = c.pc + 4 + uint32_t(int16_t(op)) * 4;
+                    if (m == 4 || m == 5 || m == 20 || m == 21) taken = (x == y) == !(m & 1);
+                    else if (!m) {
+                        target = x;
+                        if (op & 1) c.r[a.dest] = int32_t(c.pc + 8);
+                    } else if (m == 1) {
+                        unsigned rt = op >> 16 & 31;
+                        taken = (int64_t(x) >= 0) == bool(rt & 1);
+                        likely = rt & 2;
+                        if (rt & 16) c.r[31] = int32_t(c.pc + 8);
+                    } else if (m == 2 || m == 3) {
+                        target = ((c.pc + 4) & 0xf0000000) | ((op & 0x3ffffff) << 2);
+                        if (m == 3) c.r[31] = int32_t(c.pc + 8);
+                    } else taken = (int64_t(x) > 0) == bool(m & 1);
                     c.predict(taken, target);
-                    if (m >= 20 && !taken) {
+                    if (likely && !taken) {
                         c.delay = false;
                         next += 4;
                     } else {
@@ -180,7 +230,11 @@ class MipsRunner {
                 c.r[0] = 0;
                 c.pc = next;
             }
-            if (a.bytes) c.access(a.store ? MipsBus::Write : MipsBus::Read, va, addr, a.bytes);
+            c.uncached = uncached;
+            if (a.bytes && !uncached) {
+                if (a.store) touch<MipsBus::Write>(c, va, addr, a.bytes);
+                else touch<MipsBus::Read>(c, va, addr, a.bytes);
+            }
             ++count;
             if (!direct && a.bytes) {
                 // A bus operation can invalidate the previous instruction pointer.
