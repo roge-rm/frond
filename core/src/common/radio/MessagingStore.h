@@ -31,6 +31,8 @@ public:
     static std::shared_ptr<MessagingStore> Open(const std::string& root);
     ~MessagingStore() override;
     std::string Register(std::string_view machine, MessagingCapabilities capabilities);
+    enum class Registration { Force, Discover, Attach };
+    std::string Register(std::string_view machine, MessagingCapabilities capabilities, Registration mode);
     bool Acquire(std::string_view number);
     std::vector<Address> Addresses() const;
     std::vector<Message> Messages(std::string_view number) const;
@@ -54,6 +56,8 @@ public:
 private:
     explicit MessagingStore(std::string root);
     bool Init();
+    int LockNumber(const std::string& canonical) const;
+    bool AcquireLocked(const std::string& canonical);
     Result SubmitSms(std::string_view destination, std::string_view sender, std::string_view text,
                      const std::vector<uint8_t>& pdu);
     void Expire() const;

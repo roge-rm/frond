@@ -6126,7 +6126,7 @@ QString MainWindow::messagingRoot() const {
 }
 
 void MainWindow::showMessages(const QString& selected, bool showFaxes) {
-    auto store = frondRadio::MessagingStore::Open(messagingRoot().toStdString());
+    auto store = frondRadio::MessagingCentre::Open(messagingRoot().toStdString());
     if (!store) return failure(tr("Couldn't open Messaging Centre."));
     std::vector<MessagingWindow::Recipient> recipients;
     for (const auto& info : frondSessions::list(sessionFolder())) {
