@@ -611,6 +611,7 @@ struct Be300Board : MipsBus {
                     unsigned size = asic[0x131c];
                     if (size <= 64 && offset <= ram.size()-size) {
                         for (unsigned i=0;i<size;++i) dock->byte(ram[offset+i],true);
+                        asic[0x1454] |= 16;  // EP1 packet sent, let usb.dll queue the next one.
                         asic[0x1324] |= 2;
                     }
                     asic[0x130c] = 0;
