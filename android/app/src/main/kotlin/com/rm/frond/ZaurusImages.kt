@@ -26,6 +26,7 @@ object ZaurusImages {
     private const val DBK_BYTES = RAW_NAND_BYTES + 1025 * 16
     private const val LARGE_RAW_NAND_BYTES = 1024L * 64 * 2112
     private const val LARGE_DBK_BYTES = LARGE_RAW_NAND_BYTES + 1025 * 16
+    private const val POODLE_DBK_BYTES = RAW_NAND_BYTES * 4 + 4097 * 16
     private const val CLAMSHELL_DBK_BYTES = 8192L * 32 * 528 + 8193 * 16
     private const val PROM_BYTES = 8L shl 20
     private const val MAX_CF_BYTES = (1L shl 28) * 512
@@ -103,6 +104,7 @@ object ZaurusImages {
         val nand = File(dir, NAND)
         val nandError = nandError(device)
         val maxNand = when {
+            device.zaurusPoodle -> POODLE_DBK_BYTES
             device.zaurusCorgi -> CLAMSHELL_DBK_BYTES
             device.id == Device.ZAURUS_ID -> DBK_BYTES
             else -> LARGE_DBK_BYTES
@@ -111,7 +113,7 @@ object ZaurusImages {
         if (!validNand(nand, device)) throw IOException(nandError)
 
         val fontOnly = device.id == Device.ZAURUS_ID && picks.create
-        val prom = picks.prom?.takeUnless { device.zaurusCorgi }?.let { uri ->
+        val prom = picks.prom?.takeUnless { device.zaurusCorgi || device.zaurusPoodle }?.let { uri ->
             val error = if (fontOnly) FONT_ERROR else PROM_ERROR
             File(dir, if (fontOnly) ".font-rom" else PROM).also { file ->
                 copy(resolver, Uri.parse(uri), file, PROM_BYTES, error, cancelled)

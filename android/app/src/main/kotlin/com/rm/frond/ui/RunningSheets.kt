@@ -583,7 +583,7 @@ private fun StorageRows(model: RunningModel, actions: RunningBarActions) {
         }
         SheetAction("Export portable folder…", enabled = model.busy == null) { savePortable.launch("${model.device.label}.zip") }
     }
-    if (model.device.zaurusCorgi) {
+    if (model.device.zaurusCorgi || model.device.zaurusPoodle) {
         UnavailableRow("CF camera", "The CE-AG06 camera card is unavailable.")
         if (model.device.id == "sharp-zaurus-sl-c860")
             UnavailableRow("USB Drive", "The stock USB Drive reports no medium.")
@@ -1307,7 +1307,7 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
                 SheetAction(if (closed) "Open case" else "Close case",
                     enabled = model.psionCase != null && model.busy == null) { model.changePsionCase(closed) }
             }
-            if (device.zaurus) {
+            if (device.zaurus && !device.zaurusPoodle) {
                 for ((mode, title) in listOf("open" to "Open lid", "closed" to "Close lid", "folded" to "Fold to portrait")) {
                     SheetAction(title, enabled = model.zaurusLid != null && model.zaurusLid != mode && model.busy == null) {
                         model.changeZaurusLid(mode)
@@ -1318,7 +1318,7 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
         RunningSheets.Group.AUDIO -> {
             for (row in RunningSheets.audioRows(device)) when (row) {
                 AudioRow.SOUND -> MachineSwitchRow("Sound", device.sound && state.sound, true, enabled = device.sound) { actions.toggleSound() }
-                AudioRow.HEADPHONES -> if (device.zaurus) ZaurusAudioJack(model) else {
+                AudioRow.HEADPHONES -> if (device.zaurus && !device.zaurusPoodle) ZaurusAudioJack(model) else {
                     MachineHeadphonesRow(model.settings, true) { model.changeSettings(it) }
                     if (device.collie) MachineSwitchRow("Wired remote in", false, true, enabled = false,
                         reason = Device.HARDWARE_REASON) {}

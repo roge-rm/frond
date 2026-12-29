@@ -2406,7 +2406,8 @@ class DesktopControl {
                 return {false, "unsupported", "Use a serial endpoint with plptools for Remote Link."};
             if ((dynamic_cast<SocS3C2442*>(ctx.soc) || X51v(ctx.soc)) && config.kind == HostSerial::Kind::syncManager)
                 return {false, "argument", "Use activesync-start serial."};
-            if (deviceTypeIsCorgi5(ctx.soc->GetDeviceType()) && config.kind == HostSerial::Kind::syncManager)
+            if ((deviceTypeIsCorgi5(ctx.soc->GetDeviceType()) || deviceTypeIsPoodle5(ctx.soc->GetDeviceType())) &&
+                config.kind == HostSerial::Kind::syncManager)
                 return {false, "argument", "Use a PTY, TCP or Unix endpoint for the Zaurus serial port."};
             if (ctx.soc->GetDeviceType() == deviceTypeH4350 && config.kind == HostSerial::Kind::syncManager)
                 return {false, "argument", "Use a PTY, TCP or Unix endpoint for the h4350's serial ActiveSync."};

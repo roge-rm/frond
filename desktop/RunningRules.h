@@ -97,7 +97,7 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.palmOs = frondFirmware::palmOs(device);
     t.guestServices = t.palmOs && frondFirmware::guestServices(device);
     t.cardInstall = frondFirmware::installsToCard(device);
-    t.hardReset = deviceTypeIsCorgi5(int(device)) || frondFirmware::isCollie(device) || t.palmOs || frondFirmware::isRita(device) || frondFirmware::ceHardReset(device) || frondFirmware::isPsion(device) || frondFirmware::isMaemo(device) || deviceTypeIsNewton5(int(device));
+    t.hardReset = deviceTypeIsCorgi5(int(device)) || deviceTypeIsPoodle5(int(device)) || frondFirmware::isCollie(device) || t.palmOs || frondFirmware::isRita(device) || frondFirmware::ceHardReset(device) || frondFirmware::isPsion(device) || frondFirmware::isMaemo(device) || deviceTypeIsNewton5(int(device));
     t.saveCopy = !frondFirmware::isZaurus(device);
     t.cardSlot = profile.frontend.sdSlot || profile.frontend.memoryStick ||
                  frondFirmware::isMaemo(device);

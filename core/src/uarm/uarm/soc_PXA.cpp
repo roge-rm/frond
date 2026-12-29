@@ -51,6 +51,7 @@
 #include "pxa270_WMMX.h"
 #include "pxa_AC97.h"
 #include "pxa_DMA.h"
+#include "poodle_peripherals.h"
 #include "pxa_GPIO.h"
 #include "pxa_I2C.h"
 #include "pxa_I2S.h"
@@ -389,6 +390,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
 
     const bool spitz = deviceTypeIsZaurus5(deviceType);
     const bool corgi = deviceTypeIsCorgi5(deviceType);
+    const bool poodle = deviceTypeIsPoodle5(deviceType);
     const bool zire31 = deviceType == deviceTypeZire31;
     const bool tungstenC = deviceType == deviceTypePalmTungstenC;
     const bool tungstenT3 = deviceType == deviceTypePalmTungstenT3;
@@ -402,12 +404,12 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     if (deviceTypeIsClieNx73Board5(deviceType)) socRev = 1;
     const bool x51v = deviceType == deviceTypeAximX51v;
     const bool winCe = h4350 || x51v;
-    if ((spitz && !corgi) || treo || latePalm || x51v) socRev = 2;
-    if (corgi) socRev = 0;
+    if ((spitz && !corgi && !poodle) || treo || latePalm || x51v) socRev = 2;
+    if (corgi || poodle) socRev = 0;
     if (tungstenT3) socRev = 1;
     this->socRev = socRev;
 
-    if (!ramSize && deviceType == deviceTypeZaurusC700) ramSize = 32u << 20;
+    if (!ramSize && (deviceType == deviceTypeZaurusC700 || poodle)) ramSize = 32u << 20;
     if (ramSize == 0) ramSize = spitz || winCe || lifeDrive || deviceTypeIsTreo6805(deviceType) ? 64 << 20 : treo || latePalm ? 32 << 20 : 16 << 20;
     if (!deviceConfigurationSupportsRamSize(deviceType, ramSize))
         ERR("unsupported RAM size %u\n", ramSize);
@@ -435,7 +437,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
                               : x51v   ? CpuDelayProfile::x51v
                               : latePalm ? CpuDelayProfile::t5 : CpuDelayProfile::common;
     cpu = cpuInit(ROM_BASE, mem, ARM_MEMORY_SYSTEM_MMU, true /* xscale */, false /* omap */,
-                  gdbPort, ((deviceTypeIsClieTg5(deviceType) && socRev == 0) || deviceType == deviceTypeZaurusC700) ? CPUID_PXA250
+                  gdbPort, ((deviceTypeIsClieTg5(deviceType) && socRev == 0) || deviceType == deviceTypeZaurusC700 || poodle) ? CPUID_PXA250
                       : socRev ? ((socRev == 1) ? CPUID_PXA260 : CPUID_PXA270) : CPUID_PXA255,
                   socRev == 2 ? 0x0B1AA1AAUL : 0x0B16A16AUL, patchDispatch, pacePatch, systemState,
                   ArmCpuModel::armv5te, false, delayProfile, !winCe);
@@ -629,7 +631,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
 
     gpio = pxaGpioInit(mem, ic, socRev);
     tmr = pxaTimrInit(mem, ic);
-    if (corgi) pxaTimrSetWatchdogReset(tmr, [](void* context) {
+    if (corgi || poodle) pxaTimrSetWatchdogReset(tmr, [](void* context) {
         auto& soc = *static_cast<SocPXA*>(context);
         soc.corgiWatchdogReset = soc.guestResetRequested = true;
         cpuSetSlowPath(soc.cpu, SLOW_PATH_REASON_RESCHEDULE);
@@ -676,7 +678,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
         }
     }
 
-    pwrClk = pxaPwrClkInit(cpu, mem, this, socRev == 2, corgi);
+    pwrClk = pxaPwrClkInit(cpu, mem, this, socRev == 2, corgi || poodle);
 
     if (socRev == 2) {
         pwrI2c = pxaI2cInit(mem, ic, dma, PXA_PWR_I2C_BASE, PXA_I_PWR_I2C);
@@ -761,8 +763,9 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     displayConfiguration =
         deviceConfigurationDisplayConfigForDevice(deviceType, deviceConfigurationDefaultDisplayMode(deviceType));
 
-    lcd = pxaLcdInit(mem, x51v ? nullptr : this, ic, &bufferLcd, displayConfiguration.width,
-                     displayConfiguration.height, socRev == 2, spitz);
+    lcd = pxaLcdInit(mem, x51v ? nullptr : this, ic, &bufferLcd,
+                     poodle ? displayConfiguration.height : displayConfiguration.width,
+                     poodle ? displayConfiguration.width : displayConfiguration.height, socRev == 2, spitz);
 
     kp = keypadInit(gpio, !spitz);
 
@@ -786,7 +789,8 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     // The virtual cable queues bytes before delivery. Leave SIR on the baud clock.
     if (treo) pxaUartSetBufferedSerialReceive(stUart);
     // The E2's FFUART is its serial port (the T|X's runs paced as a PXA27x); a host endpoint needs the paced model.
-    if (deviceProfileIsE2Board5(deviceType) || h4350 || corgi || deviceType == deviceTypePalmTungstenC) pxaUartSetPacing(ffUart, true);
+    if (deviceProfileIsE2Board5(deviceType) || h4350 || corgi || poodle ||
+        deviceType == deviceTypePalmTungstenC) pxaUartSetPacing(ffUart, true);
     if (deviceType == deviceTypePalmTungstenT3) {
         pxaUartSetPacing(hwUart, true);
         pxaUartEnableHostEndpoint(hwUart);
@@ -931,18 +935,20 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
         if (!palmDocBoard->Attach(mem)) ERR("cannot map Palm DiskOnChip");
     }
     deviceSetTransportObserver(dev, RefreshTransportPins, this);
-    if (corgi) {
+    if (corgi || poodle) {
         pxa255UdcUseEarlyOutAck(udc1);
         pxaPwrClkSetClockObserver(pwrClk, this, RefreshIrConfiguration);
-        pxaGpioSetNotif(gpio, corgiUsbPullup, [](void* context, uint32_t, bool, bool high) {
+        pxaGpioSetNotif(gpio, poodle ? zaurus::poodle::usbPullup : corgiUsbPullup, [](void* context, uint32_t, bool, bool high) {
             auto& soc = *static_cast<SocPXA*>(context);
             if (soc.restoringPowerState || soc.irReplacementDepth) return;
             if (!high && soc.spitzUsbCableAttached) pxa255UdcHostSuspend(soc.udc1);
             RefreshTransportPins(context);
         }, this);
-        pxaGpioSetNotif(gpio, corgiIrShutdown, [](void* context, uint32_t, bool, bool) {
+        pxaGpioSetNotif(gpio, poodle ? zaurus::poodle::irShutdown : corgiIrShutdown, [](void* context, uint32_t, bool, bool) {
             RefreshIrConfiguration(context);
         }, this);
+    }
+    if (corgi) {
         w100Display = std::make_unique<W100Display>([](void* context) {
             return static_cast<SocPXA*>(context)->GetTime();
         }, this);
@@ -954,7 +960,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
             return self->w100Display->Hsync(now);
         }, this);
     }
-    if (spitz && !corgi) {
+    if (deviceTypeIsSpitz5(deviceType)) {
         usbHost = std::make_unique<Pxa270Ohci>(mem, [this](bool active) { pxaIcInt(ic, PXA_I_USBH1, active); },
                                                    [this] { KickUsbHost(); });
         pxa270UdcUsePort2(udc2, [](void* context) {
@@ -1011,8 +1017,8 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     if (treo) deviceSetSdCardInserted(dev, false);
     if (spitz) {
         deviceSetSdCardInserted(dev, false);
-        if (corgi) {
-            pxaGpioSetNotif(gpio, corgiSdPower, [](void* context, uint32_t, bool, bool) {
+        if (corgi || poodle) {
+            pxaGpioSetNotif(gpio, poodle ? zaurus::poodle::sdPower : corgiSdPower, [](void* context, uint32_t, bool, bool) {
                 static_cast<SocPXA*>(context)->OnSpitzSdPowerChanged();
             }, this);
         } else {
@@ -1022,20 +1028,22 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
         }
         spitzDirectBoot = deviceType != deviceTypeSpitz ||
                           *static_cast<const uint32_t*>(romData) == UINT32_MAX;
-        if (!corgi) {
+        if (deviceTypeIsSpitz5(deviceType)) {
             pxaGpioSetPolledInput(gpio, 22, [](void* context) {
                 auto* self = static_cast<SocPXA*>(context);
                 const uint64_t now = self->GetTime() + self->scheduler->ElapsedNsec(
                     cpuCyclesInProgress(self->cpu), self->runningCyclesPerSecond);
                 return pxaLcdSpitzHsync(self->lcd, now, pxaPwrClkLcdHz(self->pwrClk));
             }, this);
+            cpuSetVsyncWait(cpu, SpitzVsyncWaitCB, this);
+        }
+        if (deviceTypeIsSpitz5(deviceType) || poodle) {
             pxaGpioSetDrivenPin(gpio, 74, [](void* context) {
                 auto* self = static_cast<SocPXA*>(context);
                 const uint64_t now = self->GetTime() + self->scheduler->ElapsedNsec(
                     cpuCyclesInProgress(self->cpu), self->runningCyclesPerSecond);
                 return pxaLcdSpitzVsync(self->lcd, now, pxaPwrClkLcdHz(self->pwrClk));
             }, this);
-            cpuSetVsyncWait(cpu, SpitzVsyncWaitCB, this);
         }
         // Linux drops user code at every process switch; compiling only blocks reached 16 times
         // cut sync Fast time 17% on the busy replay.
@@ -1057,7 +1065,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     if (spitz && !resumeSession) {
         spitzUpdateModePending = spitzUpdateMode && SpitzUpdateModeAvailable();
         const bool updateMode = TakeSpitzUpdateMode();
-        if (spitzDirectBoot && !(updateMode && BootSpitzLoader())) BootSpitzKernel(true, spitzFactoryReset);
+        if (spitzDirectBoot && !(updateMode && BootSpitzLoader())) BootSpitzKernel(true, spitzFactoryReset, true);
     }
 }
 
@@ -1267,7 +1275,7 @@ bool SocPXA::ResumeH4350Kernel() {
 }
 
 void SocPXA::ConfigureSpitzMemoryAndClocks() {
-    if (deviceTypeIsCorgi5(GetDeviceType())) {
+    if (deviceTypeIsCorgi5(GetDeviceType()) || deviceTypeIsPoodle5(GetDeviceType())) {
         uint32_t cccr = 0x161, cken = (1u << 7) | (1u << 6);
         if (!memAccess(mem, 0x41300000, 4, true, &cccr) || !memAccess(mem, 0x41300004, 4, true, &cken))
             ERR("cannot set Corgi boot clocks");
@@ -1297,11 +1305,12 @@ void SocPXA::ConfigureSpitzMemoryAndClocks() {
     pxaPwrClkSetClockConfig(pwrClk, 0x9);
 }
 
-void SocPXA::BootSpitzKernel(bool rtcReset, bool factoryReset) {
+void SocPXA::BootSpitzKernel(bool rtcReset, bool factoryReset, bool coldNand) {
     constexpr uint32_t paramsOffset = 0x100;
     constexpr uint32_t imageOffset = 0x800000;
     const bool corgi = deviceTypeIsCorgi5(GetDeviceType());
-    const uint32_t stockMachineId = corgi ? 0xc4 : 0x135;
+    const bool poodle = deviceTypeIsPoodle5(GetDeviceType());
+    const uint32_t stockMachineId = poodle ? 0xc3 : corgi ? 0xc4 : 0x135;
     const auto image = nandGetData(nand);
     const auto* raw = static_cast<const uint8_t*>(image.data);
     SpitzNandInfo info;
@@ -1318,7 +1327,8 @@ void SocPXA::BootSpitzKernel(bool rtcReset, bool factoryReset) {
                           "k(root),-(home) jffs2_orphaned_inodes=delete RTC_RESET=";
     cmdline += rtcReset ? '1' : '0';
     cmdline += " EQUIPMENT=4 LOGOLANG=1 DEFYEAR=2005 LOGO=1 LAUNCH=q";
-    if (factoryReset) cmdline += " ZAURUS_RESET=HARD";
+    if (factoryReset || (poodle && coldNand && spitzPoodleHomeIsBlank(raw, image.size, info)))
+        cmdline += " ZAURUS_RESET=HARD";
     std::vector<uint8_t> kernel;
     if (!spitzExtractKernel(raw, image.size, kernel) ||
         kernel.size() > ramSize - imageOffset) {
@@ -1342,7 +1352,7 @@ void SocPXA::BootSpitzKernel(bool rtcReset, bool factoryReset) {
     memcpy(bytes + imageOffset, kernel.data(), kernel.size());
     memset(bytes + paramsOffset, 0, paramsSize);
     memcpy(bytes + paramsOffset, params, sizeof(params));
-    if (corgi) {
+    if (corgi || poodle) {
         const uint32_t pages = ramSize / 4096;
         memcpy(bytes + paramsOffset + sizeof(uint32_t), &pages, sizeof(pages));
     }
@@ -1514,7 +1524,17 @@ uint32_t *SocPXA::GetPendingFrame(uint32_t &firstDirtyLine, uint32_t &lastDirtyL
     if (w100Display) return w100Display->GetPendingFrame(firstDirtyLine, lastDirtyLine);
 
     auto* frame = x51vBoard ? x51vBoard->Graphics().GetPendingFrame() : pxaLcdGetPendingFrame(lcd);
-    if (!frame || !devicePanelUpsideDown(dev)) return frame;
+    if (!frame) return frame;
+    if (deviceTypeIsPoodle5(GetDeviceType())) {
+        // The LCD scans 320 pixels across the physical height of the portrait panel.
+        const unsigned width = displayConfiguration.width, height = displayConfiguration.height;
+        turnedFrame.resize(size_t(width) * height);
+        for (unsigned y = 0; y < height; ++y)
+            for (unsigned x = 0; x < width; ++x)
+                turnedFrame[y * width + x] = frame[x * height + (height - 1 - y)];
+        return turnedFrame.data();
+    }
+    if (!devicePanelUpsideDown(dev)) return frame;
     const size_t pixels = size_t(displayConfiguration.width) * displayConfiguration.height;
     turnedFrame.resize(pixels);
     std::reverse_copy(frame, frame + pixels, turnedFrame.begin());
@@ -1673,6 +1693,8 @@ void SocPXA::ApplyHeadphones() {
         deviceSetNxHeadphones(dev, headphones);
     } else if (deviceTypeIsCorgi5(GetDeviceType())) {
         deviceSetCorgiHeadphones(dev, headphones);
+    } else if (deviceTypeIsPoodle5(GetDeviceType())) {
+        zaurus::poodle::setHeadphones(gpio, headphones);
     } else if (pin >= 0) pxaGpioSetState(gpio, pin, HeadphonesIn());
     else if (deviceGetType(dev) == deviceTypeZire72 || deviceTypeIsPxaTungsten5(deviceGetType(dev))) deviceSetCodecHeadphones(dev, headphones);
 }
@@ -1688,7 +1710,8 @@ bool SocPXA::SetHeadphones(bool in) {
 bool SocPXA::SpitzRemoteInserted() const { return deviceSpitzRemoteInserted(dev); }
 
 void SocPXA::SetSpitzRemote(bool inserted) {
-    if (!deviceTypeIsZaurus5(GetDeviceType()) || SpitzRemoteInserted() == inserted) return;
+    const auto type = GetDeviceType();
+    if (!deviceTypeIsZaurus5(type) || deviceTypeIsPoodle5(type) || SpitzRemoteInserted() == inserted) return;
     deviceSetSpitzRemote(dev, inserted);
     headphones = false;
     ApplyHeadphones();
@@ -2131,6 +2154,10 @@ void SocPXA::ApplySdWriteProtect(bool inserted) {
         board->SetSdCard(inserted ? vSD : nullptr, locked);
         return;
     }
+    if (deviceTypeIsPoodle5(type)) {
+        pxaGpioSetState(gpio, zaurus::poodle::sdWriteProtect, locked);
+        return;
+    }
     // Sharp's stock pxa_sd_write_protected reads an active-high switch on GPIO81.
     // The Treo 650's bootloader checks write protect in GPLR0 bit 22.
     const unsigned pin = treoBoard ? treoPins(type).sdLock : deviceTypeIsCorgi5(type) ? 7 : deviceTypeIsSpitz5(type) ? 81 :
@@ -2176,7 +2203,9 @@ void SocPXA::OnSdRemount() {
 }
 
 bool SocPXA::ZaurusSdPowered() const {
-    if (deviceTypeIsCorgi5(deviceGetType(dev)))
+    const auto type = deviceGetType(dev);
+    if (deviceTypeIsPoodle5(type)) return zaurus::poodle::sdPowered(gpio);
+    if (deviceTypeIsCorgi5(type))
         return pxaGpioGetState(gpio, corgiSdPower) == PxaGpioStateHigh;
     return deviceSpitzSdPowered(dev);
 }
@@ -2270,7 +2299,7 @@ bool SocPXA::SetUsbTestCable(bool connected) {
         treoBoard->SetUsbAttached(connected);
         return true;
     }
-    if (deviceTypeIsCorgi5(GetDeviceType())) {
+    if (deviceTypeIsCorgi5(GetDeviceType()) || deviceTypeIsPoodle5(GetDeviceType())) {
         if (spitzUsbCableAttached && !connected) pxa255UdcHostSuspend(udc1);
         spitzUsbCableAttached = connected;
         return true;
@@ -2327,7 +2356,7 @@ void SocPXA::OnTouch(int x, int y) {
 
 bool SocPXA::HasSwivelLid() const {
     const auto type = deviceGetType(dev);
-    return deviceTypeIsZaurus5(type) || deviceTypeIsClieNx5(type);
+    return deviceTypeIsSpitz5(type) || deviceTypeIsCorgi5(type) || deviceTypeIsClieNx5(type);
 }
 
 bool SocPXA::SetSpitzLid(bool closed, bool swivelled) {
@@ -2444,7 +2473,7 @@ Buffer SocPXA::GetRomData() {
 }
 
 void SocPXA::HardReset() {
-    if (deviceTypeIsCorgi5(GetDeviceType())) {
+    if (deviceTypeIsCorgi5(GetDeviceType()) || deviceTypeIsPoodle5(GetDeviceType())) {
         corgiFactoryResetPending = true;
         RequestPowerOnReset();
         Reset();
@@ -3395,8 +3424,12 @@ bool SocPXA::IrPowerEnabled() {
         constexpr uint32_t stUartClock = 1u << 5;
         return !PowerSleeping() && (pxaPwrClkClockMask(pwrClk) & stUartClock);
     }
+    constexpr uint32_t stUartClock = 1u << 5;
+    if (deviceTypeIsPoodle5(type)) {
+        return !PowerSleeping() && (pxaPwrClkClockMask(pwrClk) & stUartClock) &&
+               zaurus::poodle::irEnabled(gpio);
+    }
     if (deviceTypeIsZaurus5(type)) {
-        constexpr uint32_t stUartClock = 1u << 5;
         const bool powered = deviceTypeIsCorgi5(type)
             ? pxaGpioGetState(gpio, corgiIrShutdown) == PxaGpioStateLow : deviceSpitzIrPowerEnabled(dev);
         return !PowerSleeping() && (pxaPwrClkClockMask(pwrClk) & stUartClock) && powered;
@@ -3594,6 +3627,8 @@ void SocPXA::RestoreFastAudioRoute() {
 UsbDevicePort SocPXA::LifeDriveUsbPort() { return lifeDriveBoard->UsbPort(); }
 
 bool SocPXA::UsbBoardListening() {
+    if (deviceTypeIsPoodle5(GetDeviceType()))
+        return zaurus::poodle::usbConnected(gpio, spitzUsbCableAttached);
     if (deviceTypeIsCorgi5(GetDeviceType()))
         return spitzUsbCableAttached && pxaGpioGetState(gpio, corgiUsbPullup) == PxaGpioStateHigh;
     if (x51vBoard) return x51vBoard->UsbPullupEnabled();

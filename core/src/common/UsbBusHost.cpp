@@ -389,9 +389,9 @@ bool UsbBusHost::FindRndis() {
     return SelectEndpoints();
 }
 
-// Sharp 04dd:9031 uses CDC SAFE MDLM with both bulk endpoints on the same interface.
+// Sharp CDC SAFE MDLM puts both bulk endpoints on the same interface.
 bool UsbBusHost::SelectZaurusNetwork() {
-    if (vendor != 0x04dd || product != 0x9031 || configDescriptor[4] != 1) return false;
+    if (vendor != 0x04dd || (product != 0x9031 && product != 0x8006) || configDescriptor[4] != 1) return false;
     constexpr uint8_t safeGuid[]{0x5d, 0x34, 0xcf, 0x66, 0x11, 0x18, 0x11, 0xd6,
                                  0xa2, 0x1a, 0x00, 0x01, 0x02, 0xca, 0x9a, 0x7f};
     bool mdlm = false, safe = false, crcPadBefore = false;
@@ -468,7 +468,7 @@ bool UsbBusHost::ZaurusNetworkSend(const uint8_t* frame, size_t size) {
     zaurusSend.assign(frame, frame + size);
     // PADBEFORE keeps the last OUT packet short and covers the pad with the FCS.
     const bool needsTerminator = (size + fcsBytes) % outMps == 0;
-    if (product == 0x9031 && needsTerminator) zaurusSend.push_back(0);
+    if (product != 0x8004 && needsTerminator) zaurusSend.push_back(0);
     const uint32_t fcs = crc::CRC32(zaurusSend.data(), zaurusSend.size());
     const size_t offset = zaurusSend.size();
     zaurusSend.resize(offset + fcsBytes);

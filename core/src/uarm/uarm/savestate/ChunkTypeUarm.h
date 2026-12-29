@@ -56,6 +56,7 @@ enum class ChunkType : uint32_t {
     w100Display = 0x02c8,
     wm8731 = 0x02c9,
     corgiMainte = 0x02ca,
+    poodleLocomo = 0x02cb,
     pxa27xPmuCycleCounter = 0x02d0,
     treo650Board = 0x02e0,
     mt9v111 = 0x02f0,

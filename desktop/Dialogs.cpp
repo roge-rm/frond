@@ -266,7 +266,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
             form->getWidgetPosition(zaurus ? static_cast<QWidget*>(cfWarning) : static_cast<QWidget*>(nandLabel), &at, &role);
             form->insertRow(zaurus ? at + 1 : at, norLabel, taken.fieldItem->layout());
         }
-        form->setRowVisible(norLabel, !deviceTypeIsCorgi5(int(selected)));
+        form->setRowVisible(norLabel, !deviceTypeIsCorgi5(int(selected)) && !deviceTypeIsPoodle5(int(selected)));
         const bool microdrive = frondFirmware::hasZaurusMicrodrive(selected);
         const bool create = microdrive && cfMode && cfMode->currentIndex() == 1;
         const bool c3000 = selected == Device::zaurus;
@@ -639,7 +639,7 @@ void FirmwareDialog::showCfWarning() {
 QString FirmwareDialog::prepareZaurus() {
     const auto nandPath = nand->text();
     const auto chosen = frondFirmware::deviceFromId(device->currentData().toString());
-    const auto promPath = deviceTypeIsCorgi5(int(chosen)) ? QString() : nor->text();
+    const auto promPath = (deviceTypeIsCorgi5(int(chosen)) || deviceTypeIsPoodle5(int(chosen))) ? QString() : nor->text();
     const auto& profile = frondFirmware::profile(chosen);
     const bool c3000 = chosen == Device::zaurus;
     const bool microdrive = frondFirmware::hasZaurusMicrodrive(chosen);
@@ -1612,8 +1612,8 @@ QSize deviceWindowSize(Device device, bool keyboard, frondSessions::JogControls 
         // Only the LCD and a Palm's silkscreen; the Zaurus clamshell shows its panel turned a quarter.
         width = display.width;
         height = display.height + display.silkscreenHeight;
-        if (frondFirmware::isZaurus(device)) std::swap(width, height);
-    } else if (frondFirmware::isZaurus(device)) {
+        if (frondFirmware::isZaurus(device) && !deviceTypeIsPoodle5(int(device))) std::swap(width, height);
+    } else if (frondFirmware::isZaurus(device) && !deviceTypeIsPoodle5(int(device))) {
         // The clamshell with its keyboard, as the core lays it out.
         const auto fit = zaurusWindowFit(keyboard);
         width = fit.width;

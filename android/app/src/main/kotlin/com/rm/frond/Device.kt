@@ -159,7 +159,7 @@ data class Device internal constructor(
     val installsToCard: Boolean get() = rx1950 || rx5915 || h4350 || ipaq210
     // The core refuses rotate on the Revo; the 68k Palms have no rotate either.
     val rotates: Boolean get() = !runs68k && !epoc && !sibo && os != "newton-os"
-    val hardResetWorks: Boolean get() = zaurusCorgi || collie || rita || palmOs || installsToCard || epoc || sibo || hp360lx || deviceEmulator || aximX51v || maemo || jornada || os == "newton-os"
+    val hardResetWorks: Boolean get() = zaurusCorgi || zaurusPoodle || collie || rita || palmOs || installsToCard || epoc || sibo || hp360lx || deviceEmulator || aximX51v || maemo || jornada || os == "newton-os"
     // Windows CE links to the infrared phone but its infrared dial-up isn't checked there: the choice is greyed with this.
     val irPhoneGreyed: String? get() = if (irPhone && (hp360lx || aximX51v || h4350 || rx1950 || jornada820)) HARDWARE_REASON else null
     val irPhoneUsable: Boolean get() = irPhone && irPhoneGreyed == null
@@ -363,7 +363,8 @@ data class Device internal constructor(
     val cfNetwork: Boolean get() = zaurus || ipaq210 || clieNx73
     val zaurusCorgi: Boolean get() = id == "sharp-zaurus-sl-c700" || id == "sharp-zaurus-sl-c750" ||
         id == "sharp-zaurus-sl-c760" || id == "sharp-zaurus-sl-c860"
-    val zaurusUsbHost: Boolean get() = zaurus && !zaurusCorgi
+    val zaurusPoodle: Boolean get() = id == "sharp-zaurus-sl-b500"
+    val zaurusUsbHost: Boolean get() = zaurus && !zaurusCorgi && !zaurusPoodle
     val zaurusHasInternalCf: Boolean get() = zaurusUsbHost && id != ZAURUS_C1000_ID
     val geofox: Boolean get() = id == GEOFOX_ID
     val psionContacts: Boolean get() = !(psionSeries5 || osaris || geofox)

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Build a raw SL-C3100 NAND image from the extracted Sharp 1.02 card updater."""
+"""Build a raw Zaurus NAND image from an extracted Sharp card updater."""
 
 import argparse
+from dataclasses import dataclass
 import os
 from pathlib import Path
 import struct
@@ -17,21 +18,47 @@ BLOCK_BYTES = PAGE_DATA * PAGES_PER_BLOCK
 TOTAL_BLOCKS = 1024
 LOGICAL_BYTES = 0x680000
 BOOT_BYTES = 0x700000
-HOME_OFFSET = 0x2700000
 KERNEL_OFFSET = 0xE0000
 KERNEL_CAPACITY = 0x13C000
-ROOT_CAPACITY = HOME_OFFSET - BOOT_BYTES
-VERSION = b"1.02"
 ERASED_STEP = b"\xff" * 256
 # The Sharp driver scatters two ECC triples across each 16-byte spare quarter.
 ECC_OFFSETS = (5, 1, 2, 3, 6, 7)
-ERASED_RAW_BLOCK = b"\xff" * ((PAGE_DATA + PAGE_SPARE) * PAGES_PER_BLOCK)
 ROW_PARITY = tuple(sum(1 << (2 * bit + ((position >> bit) & 1))
                        for bit in range(8)) for position in range(256))
 BYTE_PARITY = tuple(byte.bit_count() & 1 for byte in range(256))
 COLUMN_PARITY = tuple(sum(((columns & mask).bit_count() & 1) << bit
                           for bit, mask in enumerate((0x55, 0xAA, 0x33, 0xCC, 0x0F, 0xF0)))
                       for columns in range(256))
+
+
+@dataclass(frozen=True)
+class UpdaterLayout:
+    model: str
+    machine: bytes
+    version: bytes
+    locale: int
+    hardware_number: int
+    page_data: int
+    page_spare: int
+    pages_per_block: int
+    total_blocks: int
+    logical_bytes: int
+    home_offset: int
+    root_capacity: int
+
+    @property
+    def block_bytes(self):
+        return self.page_data * self.pages_per_block
+
+
+C3100 = UpdaterLayout("SL-C3100", b"SHARP Borzoi", b"1.02" + bytes(4),
+                      2, 8, PAGE_DATA, PAGE_SPARE, PAGES_PER_BLOCK, TOTAL_BLOCKS,
+                      LOGICAL_BYTES, 0x2700000, 0x2000000)
+B500 = UpdaterLayout("SL-B500", b"SHARP Poodle", b"1.50" + bytes(4),
+                     2, 4, 512, 16, 32, 4096, 0x6a0000, 0x2500000, 0x1680000)
+SL5600 = UpdaterLayout("SL-5600", b"SHARP Poodle", b"1.32 E\r\0",
+                       0, 4, 512, 16, 32, 4096, 0x6a0000, 0x2500000, 0x1680000)
+LAYOUTS = {layout.model: layout for layout in (C3100, B500, SL5600)}
 
 
 def read_bounded(path, maximum):
@@ -46,13 +73,13 @@ def checksum(data):
     return sum(data) & 0xffff
 
 
-def valid_version_record(record, payload):
-    return (record[:14] == b"SHARP!" + VERSION + b"\0" * 4 and
+def valid_version_record(record, payload, layout):
+    return (record[:14] == b"SHARP!" + layout.version and
             int.from_bytes(record[14:16], "little") == checksum(payload))
 
 
-def validate_kernel(kernel):
-    if len(kernel) != KERNEL_CAPACITY or not valid_version_record(kernel[-16:], kernel[:-16]):
+def validate_kernel(kernel, layout):
+    if len(kernel) != KERNEL_CAPACITY or not valid_version_record(kernel[-16:], kernel[:-16], layout):
         raise ValueError("invalid zImage.bin version, size or checksum")
     magic, start, end = struct.unpack_from("<III", kernel, 0x24)
     length = end - start
@@ -60,17 +87,17 @@ def validate_kernel(kernel):
         raise ValueError("invalid ARM zImage header")
     gzip_offset = kernel.find(b"\x1f\x8b\x08", 48, length)
     if gzip_offset < 0:
-        raise ValueError("missing compressed SL-C3100 kernel")
+        raise ValueError(f"missing compressed {layout.model} kernel")
     decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
     decoded = decoder.decompress(kernel[gzip_offset:length], 8 * 1024 * 1024)
-    if not decoder.eof or b"SHARP Borzoi\0" not in decoded:
-        raise ValueError("zImage.bin does not contain a complete SL-C3100 kernel")
+    if not decoder.eof or layout.machine + b"\0" not in decoded:
+        raise ValueError(f"zImage.bin does not contain a complete {layout.model} kernel")
 
 
-def validate_root(initrd):
+def validate_root(initrd, layout):
     root = initrd[16:]
-    if (not 12 <= len(root) <= ROOT_CAPACITY or len(root) % PAGE_DATA or
-            not valid_version_record(initrd[:16], root)):
+    if (not 12 <= len(root) <= layout.root_capacity or len(root) % layout.page_data or
+            not valid_version_record(initrd[:16], root, layout)):
         raise ValueError("invalid initrd.bin version, size or checksum")
     magic, _, length, crc = struct.unpack_from("<HHII", root)
     if magic != 0x1985 or not 12 <= length <= len(root) or crc != jffs2_crc(root[:8]):
@@ -82,27 +109,29 @@ def jffs2_crc(data):
     return zlib.crc32(data, 0xffffffff) ^ 0xffffffff
 
 
-def validate_master(master, kernel_record, root_record):
+def validate_master(master, kernel_record, root_record, layout):
     if (len(master) != 0x4000 or master[:16] != b"SHARP MASTER VER" or
-            master[0x16:0x1a] != VERSION or
+            master[0x16:0x1a] != layout.version[:4] or
             struct.unpack_from("<H", master, 0xffe)[0] != checksum(master[:0xffe]) or
             master[0x80:0x90] != kernel_record or master[0x90:0xa0] != root_record):
-        raise ValueError("mversion.bin does not match the 1.02 kernel and root")
+        raise ValueError(f"mversion.bin does not match the {layout.model} kernel and root")
 
 
-def boot_area(kernel, master):
-    boot = bytearray(b"\xff" * LOGICAL_BYTES)
+def boot_area(kernel, master, layout):
+    boot = bytearray(b"\xff" * layout.logical_bytes)
     table = b"".join(struct.pack("<II4sI", start, end, tag, 0) for start, end, tag in (
         (0, BOOT_BYTES, b"BOOT"),
-        (BOOT_BYTES, HOME_OFFSET, b"FSRO"),
-        (HOME_OFFSET, TOTAL_BLOCKS * BLOCK_BYTES, b"FSRW"),
+        (BOOT_BYTES, layout.home_offset, b"FSRO"),
+        (layout.home_offset, layout.total_blocks * layout.block_bytes, b"FSRW"),
     ))
     for address in (0x60000, 0x64000):
         boot[address:address + len(table)] = table
     params = bytearray(0x80)
     params[:16] = b"SHARP SL-series "
-    struct.pack_into("<II", params, 0x10, 2, 0x80000)
-    params[0x30:0x39] = b"SL-C3100\0"
+    # writerominfo reads the locale at 0x10 and the audio hardware index at 0x16.
+    struct.pack_into("<H4xH", params, 0x10, layout.locale, layout.hardware_number)
+    model = layout.model.encode("ascii") + b"\0"
+    params[0x30:0x30 + len(model)] = model
     boot[0x68000:0x68000 + len(params)] = params
     boot[0x70000:0x70000 + len(master)] = master
     boot[KERNEL_OFFSET:KERNEL_OFFSET + len(kernel)] = kernel
@@ -175,49 +204,55 @@ def ecc(data):
     return bytes(((lines >> 8) ^ 255, (lines & 255) ^ 255, (COLUMN_PARITY[columns] << 2) ^ 255))
 
 
-def write_block(stream, data, logical=None):
-    raw = bytearray(len(ERASED_RAW_BLOCK))
-    for page in range(PAGES_PER_BLOCK):
-        data_offset = page * PAGE_DATA
-        main = data[data_offset:data_offset + PAGE_DATA]
-        raw_offset = page * (PAGE_DATA + PAGE_SPARE)
-        raw[raw_offset:raw_offset + PAGE_DATA] = main
-        spare = bytearray(b"\xff" * PAGE_SPARE)
-        for quarter in range(4):
+def write_block(stream, data, layout, logical=None):
+    page_bytes = layout.page_data + layout.page_spare
+    offsets = ECC_OFFSETS if layout.page_data > 512 else (0, 1, 2, 3, 6, 7)
+    raw = bytearray(page_bytes * layout.pages_per_block)
+    for page in range(layout.pages_per_block):
+        data_offset = page * layout.page_data
+        main = data[data_offset:data_offset + layout.page_data]
+        raw_offset = page * page_bytes
+        raw[raw_offset:raw_offset + layout.page_data] = main
+        spare = bytearray(b"\xff" * layout.page_spare)
+        for quarter in range(layout.page_data // 512):
             row = quarter * 512
             codes = ecc(main[row:row + 256]) + ecc(main[row + 256:row + 512])
-            for offset, value in zip(ECC_OFFSETS, codes):
+            for offset, value in zip(offsets, codes):
                 spare[quarter * 16 + offset] = value
         if page == 0 and logical is not None:
             tag = 0x1000 | (logical << 1)
             spare[8:14] = struct.pack("<H", tag | (tag.bit_count() & 1)) * 3
-        raw[raw_offset + PAGE_DATA:raw_offset + PAGE_DATA + PAGE_SPARE] = spare
+        raw[raw_offset + layout.page_data:raw_offset + page_bytes] = spare
     stream.write(raw)
 
 
-def write_image(stream, boot, root):
-    logical_blocks = LOGICAL_BYTES // BLOCK_BYTES
-    boot_blocks = BOOT_BYTES // BLOCK_BYTES
+def write_image(stream, boot, root, layout):
+    block_bytes = layout.block_bytes
+    erased_block = b"\xff" * (layout.pages_per_block * (layout.page_data + layout.page_spare))
+    logical_blocks = layout.logical_bytes // block_bytes
+    boot_blocks = BOOT_BYTES // block_bytes
     for logical in range(logical_blocks):
-        start = logical * BLOCK_BYTES
-        write_block(stream, boot[start:start + BLOCK_BYTES], logical)
+        start = logical * block_bytes
+        write_block(stream, boot[start:start + block_bytes], layout, logical)
     for _ in range(boot_blocks - logical_blocks):
-        stream.write(ERASED_RAW_BLOCK)
-    for start in range(0, len(root), BLOCK_BYTES):
-        write_block(stream, root[start:start + BLOCK_BYTES].ljust(BLOCK_BYTES, b"\xff"))
-    root_blocks = (len(root) + BLOCK_BYTES - 1) // BLOCK_BYTES
-    for _ in range(TOTAL_BLOCKS - boot_blocks - root_blocks):
-        stream.write(ERASED_RAW_BLOCK)
+        stream.write(erased_block)
+    for start in range(0, len(root), block_bytes):
+        write_block(stream, root[start:start + block_bytes].ljust(block_bytes, b"\xff"), layout)
+    root_blocks = (len(root) + block_bytes - 1) // block_bytes
+    for _ in range(layout.total_blocks - boot_blocks - root_blocks):
+        stream.write(erased_block)
 
 
-def create_image(updater, output, maintenance_dbk=None):
+def create_image(updater, output, maintenance_dbk=None, layout=C3100):
+    if maintenance_dbk is not None and layout != C3100:
+        raise ValueError("the maintenance DBK option is only available for SL-C3100")
     kernel = read_bounded(updater / "zImage.bin", KERNEL_CAPACITY)
-    initrd = read_bounded(updater / "initrd.bin", ROOT_CAPACITY + 16)
+    initrd = read_bounded(updater / "initrd.bin", layout.root_capacity + 16)
     master = read_bounded(updater / "mversion.bin", 0x4000)
-    validate_kernel(kernel)
-    root = validate_root(initrd)
-    validate_master(master, kernel[-16:], initrd[:16])
-    boot = boot_area(kernel, master)
+    validate_kernel(kernel, layout)
+    root = validate_root(initrd, layout)
+    validate_master(master, kernel[-16:], initrd[:16], layout)
+    boot = boot_area(kernel, master, layout)
     if maintenance_dbk is not None:
         add_maintenance(boot, maintenance_dbk.read_bytes())
 
@@ -225,7 +260,7 @@ def create_image(updater, output, maintenance_dbk=None):
         image = Path(scratch) / "nand.bin"
         fd = os.open(image, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "wb") as stream:
-            write_image(stream, boot, root)
+            write_image(stream, boot, root, layout)
             stream.flush()
             os.fsync(stream.fileno())
         os.link(image, output)
@@ -234,9 +269,10 @@ def create_image(updater, output, maintenance_dbk=None):
 def main():
     parser = argparse.ArgumentParser(
         description=__doc__,
-        epilog="Extract the updater as an archive first. Use its matching hdimage1.tgz for the "
-               "Microdrive and start the new NAND with a factory boot to initialise /home.",
+        epilog="Extract the updater as an archive first. For an SL-C3100, use the matching hdimage1.tgz "
+               "for the Microdrive and start the new NAND with a factory boot to initialise /home.",
     )
+    parser.add_argument("--model", choices=LAYOUTS, default=C3100.model)
     parser.add_argument("--updater-dir", type=Path, required=True,
                         help="directory containing zImage.bin, initrd.bin and mversion.bin")
     parser.add_argument("--output", type=Path, required=True, help="new raw NAND image with spare bytes")
@@ -245,7 +281,7 @@ def main():
                              "zImage and INITRD.GZ) from; the updater has none")
     args = parser.parse_args()
     try:
-        create_image(args.updater_dir, args.output, args.maintenance_dbk)
+        create_image(args.updater_dir, args.output, args.maintenance_dbk, LAYOUTS[args.model])
     except (OSError, ValueError, zlib.error) as error:
         print(f"Could not create Zaurus NAND image: {error}", file=sys.stderr)
         return 1

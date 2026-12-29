@@ -14,6 +14,31 @@ import java.io.RandomAccessFile
 
 class FirmwareDetectTest {
 
+    @Test fun poodleSetupUsesOneNandAndNoUsbHost() {
+        val device = checkNotNull(Device.byId("sharp-zaurus-sl-b500"))
+        val picks = ZaurusImages.Picks(nand = "content://frond.test/poodle")
+        assertTrue(picks.ready(device))
+        assertFalse(picks.copy(nand = null).ready(device))
+        assertFalse(device.zaurusUsbHost)
+        assertFalse(device.zaurusHasInternalCf)
+        assertTrue(device.hardResetWorks)
+        assertEquals(Engine.FAST, device.defaultEngine)
+        val rows = RunningMenu.rows(device, RunningMenu.State(zaurusUpdateMode = true))
+        val update = rows.single { it.id == RunningMenu.Id.UPDATE_MODE }
+        assertFalse(update.enabled)
+        assertEquals(RunningMenu.NO_UPDATE_MODE, update.note)
+    }
+
+    @Test fun poodleAcceptsStockNand() {
+        val stock = System.getenv("FROND_TEST_POODLE_NAND")?.let(::File)
+        assumeTrue("Set FROND_TEST_POODLE_NAND to a private stock NAND image", stock != null)
+        assertTrue(checkNotNull(stock).isFile)
+        val device = checkNotNull(Device.byId("sharp-zaurus-sl-b500"))
+        val machine = tmp.newFolder()
+        stock.copyTo(File(machine, ZaurusImages.NAND))
+        assertNull(ZaurusImages.portableError(machine, saved = false, device))
+    }
+
     @Test fun collieTakesOneCompleteNorImage() {
         val device = checkNotNull(Device.byId(Device.COLLIE_ID)
             ?: stagedFirmwareDevices.firstOrNull { it.collie })
