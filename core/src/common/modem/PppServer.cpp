@@ -578,6 +578,7 @@ void PppServer::Send(uint16_t protocol, const std::vector<uint8_t>& packet) {
     raw.push_back(uint8_t(protocol));
     raw.insert(raw.end(), packet.begin(), packet.end());
     AppendFrame(out, raw, lcpFrame ? 0xffffffff : sendAccm);
+    if (options.wipe) Wipe(raw.data(), raw.size());
 }
 
 }  // namespace frondModem
