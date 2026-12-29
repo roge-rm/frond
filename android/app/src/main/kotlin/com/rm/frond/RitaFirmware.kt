@@ -13,6 +13,7 @@ import java.nio.file.Files
 
 internal object RitaFirmware {
     val LIMIT get() = FirmwareStore.ritaLimit(false)
+    fun limit(device: Device) = FirmwareStore.ritaLimit(device.nokiaS80)
     private const val SAVE_ERROR = "Couldn't save the firmware set."
     const val IN_USE = "The firmware set is in use. Try again."
     private val names = listOf("core.bin", "language.bin", "c-drive.bin")
@@ -62,11 +63,11 @@ internal object RitaFirmware {
         context: Context, device: Device, picks: List<Uri?>, any: Boolean,
         name: (Uri) -> String?, confirm: suspend () -> Boolean,
     ): String? = import(Firmware.folder(context, device), device, picks, any, name,
-        context.contentResolver::openInputStream, confirm)
+        context.contentResolver::openInputStream, confirm, s80 = device.nokiaS80)
 
     suspend fun <T : Any> import(
         target: File, device: Device, picks: List<T?>, any: Boolean,
-        name: (T) -> String?, open: (T) -> InputStream?, confirm: suspend () -> Boolean, s80: Boolean = false,
+        name: (T) -> String?, open: (T) -> InputStream?, confirm: suspend () -> Boolean, s80: Boolean = device.nokiaS80,
     ): String? {
         if (picks.size != names.size) return SAVE_ERROR
         val limit = FirmwareStore.ritaLimit(s80)

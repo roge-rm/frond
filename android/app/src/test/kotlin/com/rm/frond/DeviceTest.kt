@@ -63,6 +63,18 @@ class DeviceTest {
         assertEquals(listOf("--device", "palm-zire-72"), Device.ZIRE72.coreFlags)
     }
 
+    @Test fun nokia9300ControlsMatchTheStockDevice() {
+        val device = checkNotNull(Device.byId("nokia-9300"))
+        assertTrue(device in Device.shown)
+        assertTrue(device.coreDefaultsFast && device.folds && device.splitFirmware && device.hardResetWorks)
+        assertEquals("fold", device.lidCommand)
+        assertEquals("MMC", device.cardLabel)
+        assertTrue(device.usb && device.usbNetwork && device.microphone && device.infrared && device.bluetooth)
+        assertTrue(device.has(Device.HEADPHONES))
+        assertFalse(device.runs(Device.HEADPHONES) || device.palmGuestServices)
+        assertEquals(SyncProtocol.PC_LINK, SyncProtocol.forDevice(device))
+    }
+
     @Test fun e2DenvfsKeepsRetailDefaultsAndDeviceIdentity() {
         assertEquals(8L shl 20, Device.E2.norSize)
         assertEquals(34_603_008L, Device.E2.nandSize)

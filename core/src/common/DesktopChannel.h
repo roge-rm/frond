@@ -5,7 +5,7 @@
 // a private Unix socket and the core connects to it.
 // Requests: id<TAB>command<TAB>hex UTF-8 argument. Replies: id<TAB>ok/error<TAB>code<TAB>hex text.
 // Events from the core: 0<TAB>event<TAB>name<TAB>hex text. Id 0 requests from the launcher
-// (cancel-files, panel-visible) get no reply.
+// (cancel-files, job-answer, panel-visible) get no reply.
 // Not thread safe: only the emulation thread uses it.
 
 #include "PosixCompat.h"
@@ -108,7 +108,7 @@ class DesktopChannel {
         const auto first = line.find('\t'), second = line.find('\t', first == std::string::npos ? 0 : first + 1);
         if (first == std::string::npos || second == std::string::npos) return Poll::closed;
         const auto id = line.substr(0, first), command = line.substr(first + 1, second - first - 1);
-        if (id == "0" && command == "cancel-files") return Poll::handled;
+        if (id == "0" && (command == "cancel-files" || command == "job-answer")) return Poll::handled;
         if (id == "0" && command == "panel-visible") {
             std::string visible;
             if (!Decode(line.substr(second + 1), visible) || (visible != "on" && visible != "off")) return Poll::closed;
@@ -178,6 +178,21 @@ class DesktopChannel {
             } else start = end + 1;
         }
         return cancelled ? Cancel::cancelled : Cancel::none;
+    }
+
+    // Takes a job-answer from the lines CheckCancel has read: the job's id, a space and the answer to its question.
+    bool TakeAnswer(const std::string& job, std::string& answer) {
+        const std::string head = "0\tjob-answer\t";
+        for (size_t start = 0, end; (end = input.find('\n', start)) != std::string::npos; start = end + 1) {
+            std::string text;
+            if (input.compare(start, head.size(), head) != 0 ||
+                !Decode(input.substr(start + head.size(), end - start - head.size()), text) || text.compare(0, job.size() + 1, job + " ") != 0)
+                continue;
+            answer = text.substr(job.size() + 1);
+            input.erase(start, end - start + 1);
+            return true;
+        }
+        return false;
     }
 
     static std::string Encode(const std::string& value) {

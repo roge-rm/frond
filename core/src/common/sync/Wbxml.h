@@ -32,6 +32,7 @@ struct WbxmlNode {
 };
 
 std::vector<uint8_t> EncodeWbxml(const WbxmlNode& root);
+std::vector<uint8_t> EncodeWbxmlDocument(const WbxmlNode& root, uint32_t publicId, uint8_t version);
 // False on malformed input or anything outside the subset above.
 bool DecodeWbxml(const uint8_t* data, size_t size, WbxmlNode& root, std::string& error);
 // An indented text form with page:tag names, for logs and tests.

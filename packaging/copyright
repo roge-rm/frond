@@ -32,6 +32,9 @@ tinysoundfont-LICENSE and rtmidi-LICENSE in this directory.
 CLIÉ MP3 playback uses minimp3 under CC0 1.0. Its notice is in minimp3-LICENSE.
 Images on Blazer's web pages are decoded with stb_image by Sean Barrett, public
 domain or MIT. Its notice is in stb-LICENSE.
+AMR recording uses opencore-amr under Apache 2.0, copyright (c) 2009
+PacketVideo. Its licence and notices are in opencore-amr-LICENSE and
+opencore-amr-NOTICE in this directory.
 CLIÉ AAC recording uses the VisualOn AAC encoder under Apache 2.0, copyright
 (c) 2003-2010 VisualOn and (c) 2005-2008 the Android Open Source Project. Its
 licence and notices are in vo-aacenc-COPYING, vo-aacenc-NOTICE and

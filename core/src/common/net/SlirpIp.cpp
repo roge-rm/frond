@@ -3,7 +3,7 @@
 #include "ActiveSyncForward.h"
 #include "MmsForward.h"
 #include "MRouterForward.h"
-#include "MRouterFileStream.h"
+#include "MRouterStream.h"
 #include "NetSyncForward.h"
 #include "NetSyncWakeup.h"
 #include "PalmNetTcpForward.h"
@@ -51,6 +51,15 @@ bool IsMmsWapPacket(const uint8_t* packet, std::size_t size) {
     if (header < 20 || header + 8 > size || Get16(packet + 2) != size) return false;
     const auto* udp = packet + header;
     return Get16(udp + 2) == wapGatewayPort && Get16(udp + 4) == size - header;
+}
+
+// A piece of a guest UDP datagram for the WAP gateway that was too big for one packet.
+bool IsMmsWapFragment(const uint8_t* packet, std::size_t size) {
+    if (size <= 20 || (packet[0] >> 4) != 4 || packet[9] != 17 ||
+        Get32(packet + 12) != guestAddress || Get32(packet + 16) != MmsForward::address ||
+        !(Get16(packet + 6) & 0x3fff)) return false;
+    const auto header = std::size_t(packet[0] & 15) * 4;
+    return header >= 20 && header < size && Get16(packet + 2) == size;
 }
 
 std::vector<uint8_t> WapReply(uint16_t destination, const std::vector<uint8_t>& payload) {
@@ -129,7 +138,7 @@ std::vector<uint8_t> DhcpInformAck(const uint8_t* packet, std::size_t size) {
 }
 
 // An ARP packet in an Ethernet frame from the guest.
-std::vector<uint8_t> Arp(uint16_t op, const uint8_t* targetMac, uint32_t targetIp) {
+std::vector<uint8_t> Arp(uint16_t op, uint32_t senderIp, const uint8_t* targetMac, uint32_t targetIp) {
     std::vector<uint8_t> frame(42, 0);
     std::copy(targetMac, targetMac + 6, frame.begin());
     std::copy(guestMac, guestMac + 6, frame.begin() + 6);
@@ -140,7 +149,7 @@ std::vector<uint8_t> Arp(uint16_t op, const uint8_t* targetMac, uint32_t targetI
     frame[19] = 4;
     Put16(&frame[20], op);
     std::copy(guestMac, guestMac + 6, frame.begin() + 22);
-    Put32(&frame[28], guestAddress);
+    Put32(&frame[28], senderIp);
     if (op == 2) std::copy(targetMac, targetMac + 6, frame.begin() + 32);
     Put32(&frame[38], targetIp);
     return frame;
@@ -155,6 +164,7 @@ struct SlirpIp::Impl {
         int64_t deadline{-1};
     };
     uint64_t now{};
+    IpAddresses addresses;
     Slirp* slirp{};
     SlirpCb callbacks{};
     NetSyncForward netSync;
@@ -162,16 +172,26 @@ struct SlirpIp::Impl {
     MmsForward mms;
     SpinForward spin;
     std::unique_ptr<frondRadio::MmsWap> mmsWap;
+    // The WAP datagram being put together, from its IP header on. Its pieces come in order.
+    std::vector<uint8_t> wapDatagram;
     bool zodiacWakeup{false};
     ActiveSyncForward activeSync;
     std::unique_ptr<MRouterForward> mRouter;
-    std::shared_ptr<MRouterFileStream> mRouterFiles;
+    std::shared_ptr<MRouterStream> mRouterFiles, mRouterBackup, mRouterSync, mRouterSyncServer;
     bool announced{false};
     std::deque<std::vector<uint8_t>> incoming;
     // ARP replies for slirp, fed in from Poll rather than from inside slirp's callback.
     std::deque<std::vector<uint8_t>> arpReplies;
     std::vector<pollfd> descriptors;
     std::set<Timer*> timers;
+
+    void WapInput(const uint8_t* packet, size_t size) {
+        const auto header = std::size_t(packet[0] & 15) * 4;
+        const auto source = Get16(packet + header);
+        const auto data = header + 8;
+        for (const auto& reply : mmsWap->Receive(source, packet + data, size - data))
+            if (incoming.size() < queueLimit) incoming.push_back(WapReply(source, reply));
+    }
 
     Impl(const std::shared_ptr<frondSync::ActiveSyncSession>& active, size_t mtu, Mode mode) {
         callbacks.send_packet = [](const void* bytes, size_t size, void* context) -> slirp_ssize_t {
@@ -215,17 +235,23 @@ struct SlirpIp::Impl {
         config.in6_enabled = false;
         config.restricted = mode == Mode::mRouter;
         config.vhostname = "frond";
-        config.vnetwork.s_addr = htonl(0x0a000200);
+        addresses = mode == Mode::mRouter ? mRouterAddresses : IpAddresses{};
+        config.vnetwork.s_addr = htonl(addresses.host & 0xffffff00);
         config.vnetmask.s_addr = htonl(0xffffff00);
-        config.vhost.s_addr = htonl(hostAddress);
-        config.vdhcp_start.s_addr = htonl(guestAddress);
-        config.vnameserver.s_addr = htonl(dnsAddress);
+        // libslirp keeps two addresses to itself, and the mRouter peer can't be one of them.
+        const IpAddresses own = mode == Mode::mRouter ? IpAddresses{0, 0xa9fe0102, 0xa9fe0103} : addresses;
+        config.vhost.s_addr = htonl(own.host);
+        config.vdhcp_start.s_addr = htonl(addresses.guest);
+        config.vnameserver.s_addr = htonl(own.dns);
         config.if_mtu = mtu;
         config.if_mru = mtu;
         slirp = slirp_new(&config, &callbacks, this);
         if (mode == Mode::mRouter) {
             mRouter = std::make_unique<MRouterForward>();
-            mRouterFiles = std::make_shared<MRouterFileStream>();
+            mRouterFiles = std::make_shared<MRouterStream>(3000);
+            mRouterBackup = std::make_shared<MRouterStream>(3003);
+            mRouterSync = std::make_shared<MRouterStream>(20000);
+            mRouterSyncServer = std::make_shared<MRouterStream>(0);
             if (!mRouter->Configure(slirp) && slirp) {
                 slirp_cleanup(slirp);
                 slirp = nullptr;
@@ -250,8 +276,8 @@ struct SlirpIp::Impl {
             if (length >= 20 && 14 + length <= size && incoming.size() < queueLimit)
                 incoming.emplace_back(frame + 14, frame + 14 + length);
         } else if (type == 0x0806 && size >= 42 && Get16(frame + 20) == 1 &&
-                   Get32(frame + 38) == guestAddress && arpReplies.size() < 4) {
-            arpReplies.push_back(Arp(2, frame + 22, Get32(frame + 28)));
+                   Get32(frame + 38) == addresses.guest && arpReplies.size() < 4) {
+            arpReplies.push_back(Arp(2, addresses.guest, frame + 22, Get32(frame + 28)));
         }
     }
 
@@ -272,13 +298,17 @@ SlirpIp::SlirpIp(std::shared_ptr<frondSync::ActiveSyncSession> active, size_t mt
 SlirpIp::~SlirpIp() = default;
 
 bool SlirpIp::Valid() const { return impl->slirp; }
+IpAddresses SlirpIp::Addresses() const { return impl->addresses; }
 bool SlirpIp::MRouterRegistered() const { return impl->mRouter && impl->mRouter->Registered(); }
-std::weak_ptr<MRouterFileStream> SlirpIp::MRouterFiles() { return impl->mRouterFiles; }
+std::weak_ptr<MRouterStream> SlirpIp::MRouterFiles() { return impl->mRouterFiles; }
+std::weak_ptr<MRouterStream> SlirpIp::MRouterBackup() { return impl->mRouterBackup; }
+std::weak_ptr<MRouterStream> SlirpIp::MRouterSync() { return impl->mRouterSync; }
+std::weak_ptr<MRouterStream> SlirpIp::MRouterSyncServer() { return impl->mRouterSyncServer; }
 
 int SlirpIp::AddLoopbackTcpForward(uint16_t hostPort, uint16_t guestPort) {
     if (!Valid()) return EINVAL;
     const in_addr host{htonl(INADDR_LOOPBACK)};
-    const in_addr guest{htonl(guestAddress)};
+    const in_addr guest{htonl(impl->addresses.guest)};
     errno = 0;
     if (slirp_add_hostfwd(impl->slirp, false, host, hostPort, guest, guestPort) == 0) return 0;
     return errno ? errno : EIO;
@@ -302,7 +332,8 @@ void SlirpIp::SetSpinSession(std::shared_ptr<frondWeb::SpinSession> session) {
 }
 
 bool SlirpIp::IsMmsPacket(const uint8_t* packet, std::size_t size) const {
-    return impl->mms.Owns(packet, size) || (impl->mmsWap && IsMmsWapPacket(packet, size));
+    return impl->mms.Owns(packet, size) || (impl->mmsWap &&
+        (IsMmsWapPacket(packet, size) || IsMmsWapFragment(packet, size)));
 }
 
 void SlirpIp::AnswerDhcpInform() { dhcpInform = true; }
@@ -317,7 +348,31 @@ void SlirpIp::Input(const uint8_t* packet, size_t size, uint64_t now) {
             if (impl->incoming.size() < queueLimit) impl->incoming.push_back(std::move(answer));
             return;
         }
-        if (impl->mRouterFiles->Input(packet, size) || !impl->mRouter->Accept(packet, size)) return;
+        for (const auto& stream : {impl->mRouterFiles, impl->mRouterBackup, impl->mRouterSync, impl->mRouterSyncServer})
+            if (stream->Input(packet, size)) return;
+        if (!impl->mRouter->Accept(packet, size)) return;
+    }
+    if (impl->mmsWap && IsMmsWapFragment(packet, size)) {
+        auto& whole = impl->wapDatagram;
+        const auto header = std::size_t(packet[0] & 15) * 4;
+        const auto place = Get16(packet + 6), offset = uint16_t((place & 0x1fff) * 8);
+        if (!offset) {
+            whole.assign(packet, packet + size);
+        } else {
+            const auto first = whole.empty() ? 0 : std::size_t(whole[0] & 15) * 4;
+            if (!first || Get16(&whole[4]) != Get16(packet + 4) || whole.size() != first + offset ||
+                whole.size() + size - header > 0xffff) {
+                whole.clear();
+                return;
+            }
+            whole.insert(whole.end(), packet + header, packet + size);
+        }
+        if (place & 0x2000) return;
+        Put16(&whole[2], uint16_t(whole.size()));
+        Put16(&whole[6], 0);
+        if (IsMmsWapPacket(whole.data(), whole.size())) impl->WapInput(whole.data(), whole.size());
+        whole.clear();
+        return;
     }
     if (dhcpInform) {
         if (auto answer = DhcpInformAck(packet, size); !answer.empty()) {
@@ -326,11 +381,7 @@ void SlirpIp::Input(const uint8_t* packet, size_t size, uint64_t now) {
         }
     }
     if (impl->mmsWap && IsMmsWapPacket(packet, size)) {
-        const auto header = std::size_t(packet[0] & 15) * 4;
-        const auto source = Get16(packet + header);
-        const auto data = header + 8;
-        for (const auto& reply : impl->mmsWap->Receive(source, packet + data, size - data))
-            if (impl->incoming.size() < queueLimit) impl->incoming.push_back(WapReply(source, reply));
+        impl->WapInput(packet, size);
         return;
     }
     if (auto answer = impl->spin.DnsReply(packet, size); !answer.empty()) {
@@ -349,7 +400,7 @@ void SlirpIp::Input(const uint8_t* packet, size_t size, uint64_t now) {
     // An ARP request first puts the guest's MAC in slirp's table, so replies need no ARP round.
     if (!impl->announced) {
         impl->announced = true;
-        impl->Feed(Arp(1, hostMac, hostAddress));
+        impl->Feed(Arp(1, impl->addresses.guest, hostMac, impl->addresses.host));
     }
     std::vector<uint8_t> frame(14 + size);
     std::copy(hostMac, hostMac + 6, frame.begin());
@@ -389,8 +440,9 @@ void SlirpIp::Poll(uint64_t now) {
     PollSlirp(impl->slirp, impl->descriptors, Impl::Add, Impl::Events, impl.get());
     if (impl->mRouter) {
         impl->mRouter->Poll();
-        if (impl->incoming.size() < queueLimit) {
-            auto packet = impl->mRouterFiles->Poll(now);
+        for (const auto& stream : {impl->mRouterFiles, impl->mRouterBackup, impl->mRouterSync, impl->mRouterSyncServer}) {
+            if (impl->incoming.size() >= queueLimit) break;
+            auto packet = stream->Poll(now);
             if (!packet.empty()) impl->incoming.push_back(std::move(packet));
         }
         return;

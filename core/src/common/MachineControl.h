@@ -40,7 +40,7 @@ public:
                 return os == DeviceOs5::palmOs || os == DeviceOs5::windowsCe || os == DeviceOs5::epoc ||
                        os == DeviceOs5::newtonOs || profile->board == DeviceBoard5::rita || deviceTypeIsMaemo5(type) ||
                        deviceTypeIsCorgi5(type) || deviceTypeIsPoodle5(type) || type == deviceTypeA300 ||
-                       type == deviceTypeTosa || type == deviceTypeZaurusCollie;
+                       type == deviceTypeTosa || type == deviceTypeZaurusCollie || deviceTypeIsNokiaS80v25(type);
             }
             case Action::Hold: return profile->frontend.holdSupported;
             case Action::Cradle: return deviceTypeIsZodiac5(type);
@@ -74,7 +74,7 @@ public:
             case Action::Cradle: return {ready, "cradle", on ? "attached" : "detached"};
             case Action::Flip: return {ready, "rita-flip", on ? "open" : "closed"};
             case Action::Case: return {ready, "psion-case", on ? "open" : "closed"};
-            case Action::Lid: return {ready, "treo-lid", on ? "open" : "closed"};
+            case Action::Lid: return {ready, deviceTypeIsNokiaS80v25(type) ? "fold" : "treo-lid", on ? "open" : "closed"};
             case Action::BatteryDoor: return {ready, "ipaq-battery-door", on ? "open" : "closed"};
             case Action::Slider: return {ready, "--slider", on ? "open" : "closed"};
             case Action::ZaurusDoor: return {ready, "zaurus-battery-door", on ? "locked" : "unlocked"};

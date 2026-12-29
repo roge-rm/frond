@@ -38,6 +38,7 @@ static const char* cohortName(DeviceCohort5 cohort) {
         case DeviceCohort5::p900Flash: return "p900-flash";
         case DeviceCohort5::p800Flash: return "p800-flash";
         case DeviceCohort5::p910Flash: return "p910-flash";
+        case DeviceCohort5::nokiaS80Flash: return "nokia-s80-flash";
         case DeviceCohort5::spitzNand: return "spitz-nand";
         case DeviceCohort5::collieRom: return "collie-rom";
         case DeviceCohort5::a300Nor: return "a300-nor";
@@ -214,7 +215,7 @@ int main() {
                     if (csd) std::cout << ",\"csd_format\":" << std::quoted(csd);
                     std::cout << ",\"min_bytes\":" << minBytes << ",\"max_bytes\":" << maxBytes
                               << ",\"block_bytes\":512,\"size_rule\":"
-                              << std::quoted(ata ? "ata-aligned-512" : rule.legacyCsd ? "legacy-csd-fixed-512" : units ? "sdhc-aligned-512k" : "legacy-profile-aligned-512")
+                              << std::quoted(ata ? "ata-aligned-512" : rule.legacyCsdWide ? "legacy-csd-512-or-1024" : rule.legacyCsdFull ? "legacy-csd-full-512" : rule.legacyCsd ? "legacy-csd-fixed-512" : units ? "sdhc-aligned-512k" : "legacy-profile-aligned-512")
                               << ",\"runtime_sizes_bytes\":[";
                     for (unsigned i=0;i<rule.sizeCount;++i) std::cout << (i ? "," : "") << rule.sizes[i];
                     std::cout << "],\"guest_qualified_sizes_bytes\":[";

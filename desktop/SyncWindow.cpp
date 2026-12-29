@@ -311,7 +311,7 @@ Protocol protocol(frondFirmware::Device device) {
         return Protocol::activeSync;
     if (deviceTypeIsNewton5(int(device)) && frondFirmware::capabilities(device).serial) return Protocol::newton;
     if (frondFirmware::psionLink(device)) return Protocol::psion;
-    if (frondFirmware::isRita(device)) return Protocol::pcLink;
+    if (frondFirmware::isRita(device) || deviceTypeIsNokiaS80v25(int(device))) return Protocol::pcLink;
     if (int(device) == deviceTypeMagicLinkPic2000 || int(device) == deviceTypeMotorolaEnvoy) return Protocol::magicCap;
     const auto caps = frondFirmware::capabilities(device);
     const bool irHotSync = frondFirmware::palmOs(device) && caps.infrared;
@@ -336,7 +336,7 @@ bool usbHotSync(frondFirmware::Device device) {
 
 bool startsFromBar(frondFirmware::Device device) {
     const auto kind = protocol(device);
-    return kind == Protocol::activeSync || kind == Protocol::psion || kind == Protocol::magicCap || kind == Protocol::newton || cradleHotSync(device);
+    return kind == Protocol::activeSync || kind == Protocol::psion || kind == Protocol::magicCap || kind == Protocol::newton || kind == Protocol::pcLink || cradleHotSync(device);
 }
 
 bool available(Protocol protocol) {
@@ -400,12 +400,12 @@ bool editMachine(QWidget* parent, const QString& id, Protocol protocol, bool net
         profiles->setCurrentIndex(std::max(0, profiles->findData(QVariant::fromValue<qlonglong>(wanted))));
     };
     load(assignment ? assignment->profileId : 0);
-    // A Psion syncs Agenda through Calendar and Tasks. Its connection is set in the guest.
+    // A Psion and a Symbian phone sync their agenda through Calendar and Tasks. The connection is set in the guest.
     const bool psion = protocol == Protocol::psion;
     const bool newton = protocol == Protocol::newton;
     const bool phone = protocol == Protocol::pcLink;
     const bool palm = protocol != Protocol::activeSync;
-    auto* transport = !palm || (networkHotSync && !psion && !newton) ? new QComboBox(&dialog) : nullptr;
+    auto* transport = !palm || (networkHotSync && !psion && !newton && !phone) ? new QComboBox(&dialog) : nullptr;
     if (transport) {
         transport->setObjectName("syncConnection");
         if (palm) transport->addItems({QObject::tr("USB or serial"), QObject::tr("Network")});
@@ -414,8 +414,8 @@ bool editMachine(QWidget* parent, const QString& id, Protocol protocol, bool net
         else transport->hide();
     }
     std::array<QComboBox*, 4> actions{};
-    for (int i = 0; i < (psion ? 3 : int(actions.size())); ++i) {
-        if (!palm || phone) break;
+    for (int i = 0; i < (psion || phone ? 3 : int(actions.size())); ++i) {
+        if (!palm) break;
         if (i == int(PimKind::contacts) && !hasContacts) {
             auto* unavailable = new QLabel(QString::fromLatin1(deviceAbsentReason5), &dialog);
             unavailable->setEnabled(false);
@@ -715,12 +715,10 @@ void SyncWindow::setDeviceKind(const std::string& newKind) {
     tabs->setTabVisible(1, deviceKind != "winmo" && deviceKind != "psion" && deviceKind != "magiccap" && deviceKind != "newton");
     tabs->setTabVisible(2, deviceKind != "psion" && deviceKind != "magiccap" && deviceKind != "newton");
     const bool phone = deviceKind == "symbian";
-    tabs->setTabVisible(0, !phone);
     tabs->setTabVisible(1, !phone && tabs->isTabVisible(1));
     tabs->setTabVisible(2, !phone && tabs->isTabVisible(2));
     tabs->setTabVisible(tabs->indexOf(filesPage), phone);
-    if (phone) tabs->setCurrentWidget(filesPage);
-    else if (!tabs->isTabVisible(tabs->currentIndex())) tabs->setCurrentIndex(0);
+    if (!tabs->isTabVisible(tabs->currentIndex())) tabs->setCurrentIndex(0);
     if (library.Root().empty()) return;
     showPalmConduits();
     showQueue();
@@ -1033,7 +1031,7 @@ void SyncWindow::showQueue() {
 void SyncWindow::queueFiles() {
     if (!profile.IsOpen()) return;
     const auto paths = QFileDialog::getOpenFileNames(
-        this, tr("Queue files"), {}, tr("Applications and installers (*.prc *.pdb *.pqa *.cab *.zip *.exe *.msi *.7z *.rar)"));
+        this, tr("Queue files"), {}, tr("Applications and installers (*.prc *.pdb *.pqa *.cab *.sis *.zip *.exe *.msi *.7z *.rar)"));
     if (paths.isEmpty()) return;
     std::vector<InstallerFile> files;
     QStringList failed;
@@ -1176,7 +1174,7 @@ void SyncWindow::runWindowsInstaller() {
         std::vector<InstallerFile> unpacked;
         if (!frondInstallerRunner::unpack(this, path, syncRoot, unpacked, error)) return showError(this, error);
         unpacked.erase(std::remove_if(unpacked.begin(), unpacked.end(), [windowsMobile](const InstallerFile& file) {
-            return IsCabFileName(file.name) != windowsMobile;
+            return InstallTargetKind(InstallTarget(file.name)) != std::string(windowsMobile ? "winmo" : "palm");
         }), unpacked.end());
         if (unpacked.empty()) return showError(this, tr("The extracted files are for a different device type."));
         frondInstallerRunner::removeDuplicatePayloads(unpacked);
@@ -1228,19 +1226,20 @@ void SyncWindow::queuePayloads(const std::vector<InstallerFile>& files, QStringL
     dialog.setWindowTitle(tr("Queue files"));
     auto* layout = new QFormLayout(&dialog);
     const auto assignments = library.Assignments();
-    const auto targetFor = [&](bool cab, const QString& label) -> QComboBox* {
-        const auto matches = [cab](const InstallerFile& file) { return IsCabFileName(file.name) == cab; };
+    const auto targetFor = [&](const std::string& kind, const QString& label) -> QComboBox* {
+        const auto matches = [&](const InstallerFile& file) { return InstallTargetKind(InstallTarget(file.name)) == kind; };
         if (std::none_of(files.begin(), files.end(), matches)) return nullptr;
         auto* target = new QComboBox(&dialog);
         target->addItem(tr("Next device to sync"));
         for (const auto& assignment : assignments)
-            if (assignment.profileId == profileId && assignment.kind == (cab ? "winmo" : "palm"))
+            if (assignment.profileId == profileId && assignment.kind == kind)
                 target->addItem(deviceName(machineNames, assignments, assignment.deviceKey), text(assignment.deviceKey));
         layout->addRow(label, target);
         return target;
     };
-    auto* palmTarget = targetFor(false, tr("Install Palm files on"));
-    auto* cabTarget = targetFor(true, tr("Install CAB files on"));
+    auto* palmTarget = targetFor("palm", tr("Install Palm files on"));
+    auto* cabTarget = targetFor("winmo", tr("Install CAB files on"));
+    auto* sisTarget = targetFor("symbian", tr("Install SIS files on"));
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     buttons->button(QDialogButtonBox::Ok)->setText(tr("Queue files"));
     layout->addRow(buttons);
@@ -1253,9 +1252,9 @@ void SyncWindow::queuePayloads(const std::vector<InstallerFile>& files, QStringL
     for (const auto& file : files) {
         std::string problem;
         InstallItem item;
-        const auto cab = IsCabFileName(file.name);
-        auto* target = cab ? cabTarget : palmTarget;
-        if (!profile.QueueInstall(target->currentData().toString().toStdString(), file.name, file.bytes, item, problem, cab ? "cab" : "ram"))
+        const std::string kind = InstallTarget(file.name);
+        auto* target = kind == "cab" ? cabTarget : kind == "sis" ? sisTarget : palmTarget;
+        if (!profile.QueueInstall(target->currentData().toString().toStdString(), file.name, file.bytes, item, problem, kind))
             failed << tr("%1: %2").arg(text(file.name), text(problem));
     }
     showQueue();

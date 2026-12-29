@@ -28,6 +28,8 @@
     <file alias="vo-aacenc-COPYING">../licences/vo-aacenc-COPYING</file>
     <file alias="vo-aacenc-NOTICE">../licences/vo-aacenc-NOTICE</file>
     <file alias="vo-aacenc-NOTICE-Android">../licences/vo-aacenc-NOTICE-Android</file>
+    <file alias="opencore-amr-LICENSE">../licences/opencore-amr-LICENSE</file>
+    <file alias="opencore-amr-NOTICE">../licences/opencore-amr-NOTICE</file>
     <file alias="minimp3-LICENSE">../licences/minimp3-LICENSE</file>
     <file alias="shine-COPYING">../licences/shine-COPYING</file>
     <file alias="ecliptic-LICENSE">../licences/ecliptic-LICENSE</file>

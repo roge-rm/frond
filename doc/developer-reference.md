@@ -48,6 +48,7 @@ The core is in `core/` (based on CloudpilotEmu) and Dynarmic is in `vendor/dynar
 | `--battery SETTING` | Start with `max` (default), `level N` or `host N`, with N from 0 to 100. Quote settings with spaces. Add `charging` or `battery` for the charging state. |
 | `--headphones-in` | Start with headphones plugged in on the T\|X, Tungsten E2/E3, Zire 72, CLIÉ Handheld Engine models or Zaurus. |
 | `--slider open\|closed` | Set the Tungsten T or T2 slider at startup. Defaults to the saved position or open on a cold boot. |
+| `--fold open\|closed` | Start a machine that folds shut open or closed. Defaults to the saved position or open on a cold boot. |
 | `--run-for SECONDS` | Exit after this many wall-clock seconds and print execution diagnostics. Not with `--script` or `--desktop-socket`. |
 | `--framebuffer-output FILE` | Save the unrotated LCD as a PNG at the end of `--run-for`. Needs `--run-for`. |
 | `--input-replay FILE` | Replay timed pen and key events and snapshots, see [Input replay](#input-replay). |
@@ -119,7 +120,7 @@ The core is in `core/` (based on CloudpilotEmu) and Dynarmic is in `vendor/dynar
 | `--sync-machine KEY`, `--sync-profile NAME` | Use the key to remember the handheld's assigned profile, or name a profile for this run. |
 | `--sync-user NAME`, `--sync-network` | Set the name given to a new Palm on its first HotSync, or route Network HotSync to the built-in Sync Manager, respectively. |
 | `--desktop-socket PATH` | Connect to the desktop launcher's control socket, see [Control socket](#control-socket). Not with `--run-for` or `--script`. |
-| `--pc-link-cable` | Attach the virtual PC Suite cable for a Sony Ericsson P-series phone. |
+| `--pc-link-cable` | Attach the virtual PC link cable for a Sony Ericsson P-series phone or Nokia Communicator. |
 | `--test-palm-wifi` | Refuse session saves, for Palm Wi-Fi Card test runs. Needs `--desktop-socket`, not with `--save-on-disconnect`. |
 | `--save-on-disconnect FILE` | Save the session to this absolute path if the control socket closes without a `quit`, then exit, 1 if that save failed. Holds `FILE.core` locked for the run. Needs `--desktop-socket`. |
 | `--script FILE` | Run console commands from a file at start. One per line, `#` starts a comment. |
@@ -378,7 +379,7 @@ Lines are tab separated and end in a newline.
 
 `ID` is 1 to 20 digits and not 0. `HEX` is the UTF-8 argument or message as lowercase hex, empty for none. A zero byte is refused. The input queue is 32 KB. The next request is taken once the last reply is sent. Replies with several lines (`db-list`, `ms-files`) put them in the message. A path is always absolute. A command that takes no argument fails with `argument` if given one.
 
-Two requests with ID 0 get no reply: `cancel-files` (argument is the job ID of a running file job) and `panel-visible` (`on` or `off`).
+Three requests with ID 0 get no reply: `cancel-files` (argument is the job ID of a running file job), `job-answer` (see [Sony Ericsson PC link](#sony-ericsson-pc-link)) and `panel-visible` (`on` or `off`).
 
 Commands that touch files or the guest pause audio while they run and don't catch up the lost time.
 
@@ -531,8 +532,23 @@ Start the native core with `--pc-link-cable`, or attach the cable through the co
 | `pc-files-put-replace` | Hex phone path, newline, hex absolute host path | Send a file to the phone and replace the destination after the new file is complete. |
 | `pc-files-mkdir` | Hex phone path | Make a folder. |
 | `pc-files-delete` | Hex phone path with a trailing slash for a folder | Delete a file or empty folder. |
+| `phone-sync` | None | `synced`: Contacts, Calendar and Tasks with the Sync Manager profile. Attaches the cable for the sync if it's off. The message says what moved. Queued `.sis` files are installed after. |
+| `install` | Host `.sis` file | `installed`: queues the file in the profile and gives it to the phone's own installer. |
+| `phone-backup` | None | `done`: everything on C: and the Memory Stick, as a zip in the profile's `Phone backups` folder. Restarts the phone twice. |
+| `phone-backups` | None | `backups`: this model's backups in the profile, newest first, a hex name per line. |
+| `phone-restore` | A name from `phone-backups` | `done`: makes C: the same as the backup and puts its card files back. If it fails or is cancelled, the phone and card go back to how they were. |
+
+`install`, `phone-backup` and `phone-restore` use the profile as `phone-sync` does. While one runs, `job-progress` events have text to show, and the installer's questions come as `job-question` events: `notice`, `confirm`, `choose` or `options`, then the text and each item in hex, a line each, with `1` or `0` before an option for on or off. Answer with a `job-answer` request with ID 0: the job's ID, a space and `no`, or `yes` followed by a space and the chosen item's number or a `1` or `0` for each option.
+
+`phone-sync` needs `--sync-machine`, and uses the profile from `--sync-profile`, else the machine's assignment, else Default. It adds a Frond profile to the phone's Remote sync over ConSvr (TCP 20000) and starts it. The phone then posts SyncML 1.0 messages to `http://169.254.1.1:8080/sync`, one session for each database, and Frond answers as the server. Items are vCard 2.1 and vCalendar 1.0. A session's changes to the profile are kept together when the phone has reported on it, and dropped if it breaks off. `cancel-files` with the job ID stops it.
 
 When reopening a connected save, pass `--pc-link-cable` to attach the cable and let the phone register again. The `pc-link` event reports changes to the link state. File commands take paths such as `C:/Documents/example.jpg`. The `file-progress` event keeps the control request open during a transfer.
+
+### Nokia 9300
+
+Pass the stock `.c01` file with `--device nokia-9300` for 05.22, or `--device nokia-9300i` or `--device nokia-9500` with the model’s own 06.27 set. Supply the matching flash files with `--nokia-language FILE` and `--nokia-user FILE`. Saved machines include the firmware.
+
+Send `fold` with `open` or `closed` to change views. With no argument it reports the current view. The `fold` event reports a change. Use `pc-link-mode` and `pc-link-state` for the USB cable. `nokia-pc-files` returns the PC Suite root drive listing as XML. `phone-sync` uses the assigned Sync Manager profile and exchanges PIM data over USB OBEX.
 
 ### Psion PLP
 

@@ -42,6 +42,7 @@ enum : uint8_t {
     EchoRequest,
     EchoReply,
     DiscardRequest,
+    Identification,  // RFC 1570, which only tells who the guest is.
 };
 
 // FCS-16 from RFC 1662, low bit first.
@@ -54,6 +55,23 @@ uint16_t Fcs(uint16_t fcs, const uint8_t* data, size_t size) {
 }
 constexpr uint16_t fcsInit = 0xffff;
 constexpr uint16_t fcsGood = 0xf0b8;
+
+template <typename Output>
+void AppendFrame(Output& out, std::vector<uint8_t>& raw, uint32_t accm) {
+    const uint16_t fcs = Fcs(fcsInit, raw.data(), raw.size()) ^ 0xffff;
+    raw.push_back(uint8_t(fcs));
+    raw.push_back(uint8_t(fcs >> 8));
+    out.push_back(0x7e);
+    for (const uint8_t byte : raw) {
+        if (byte == 0x7e || byte == 0x7d || (byte < 32 && (accm >> byte) & 1)) {
+            out.push_back(0x7d);
+            out.push_back(byte ^ 0x20);
+        } else {
+            out.push_back(byte);
+        }
+    }
+    out.push_back(0x7e);
+}
 
 uint32_t Get32(const uint8_t* at) {
     return (uint32_t(at[0]) << 24) | (uint32_t(at[1]) << 16) | (uint32_t(at[2]) << 8) | at[3];
@@ -289,7 +307,7 @@ void PppServer::Packet(uint16_t protocol, const std::vector<uint8_t>& packet, ui
     } else if (protocol == protocolIp) {
         if (phase != Phase::Network || !IpcpOpen()) return;
         if (options.legacyActiveSyncUsb && !ipcp.peerTraffic && packet.size() >= 20 &&
-            packet[0] >> 4 == 4 && Get32(packet.data() + 12) == frondNet::guestAddress) {
+            packet[0] >> 4 == 4 && Get32(packet.data() + 12) == network.Addresses().guest) {
             const size_t header = 4 * (packet[0] & 15);
             const size_t length = (size_t(packet[2]) << 8) | packet[3];
             ipcp.peerTraffic = header >= 20 && length >= header && length <= packet.size();
@@ -315,7 +333,7 @@ void PppServer::LcpRequest(uint64_t now) {
 
 void PppServer::IpcpRequest(uint64_t now) {
     std::vector<uint8_t> data;
-    if (askAddress) Option(data, 3, frondNet::hostAddress);
+    if (askAddress) Option(data, 3, network.Addresses().host);
     ipcp.id = ++nextId;
     ++ipcp.tries;
     ipcp.retryAt = now + restartTime;
@@ -427,6 +445,7 @@ void PppServer::Lcp(const std::vector<uint8_t>& packet, uint64_t now) {
         case ProtocolReject:
         case EchoReply:
         case DiscardRequest:
+        case Identification:
             break;
         case EchoRequest:
             if (wasOpen && data.size() >= 4) {
@@ -482,7 +501,7 @@ void PppServer::Ipcp(const std::vector<uint8_t>& packet, uint64_t now) {
             const bool valid = EachOption(data, [&](uint8_t type, const uint8_t* option) {
                 const uint8_t size = option[1];
                 // The guest's address, then primary and secondary DNS, and NetBIOS name servers if given (RFC 1877).
-                const uint32_t want = type == 3 ? frondNet::guestAddress : frondNet::dnsAddress;
+                const uint32_t want = type == 3 ? network.Addresses().guest : network.Addresses().dns;
                 const bool netbios = options.netbiosServers && (type == 130 || type == 132);
                 if ((type == 3 || type == 129 || type == 131 || netbios) && size == 6) {
                     if (Get32(option + 2) != want) Option(nak, type, want);
@@ -541,6 +560,13 @@ void PppServer::Control(uint16_t protocol, uint8_t code, uint8_t id, const std::
     Send(protocol, packet);
 }
 
+std::vector<uint8_t> PppServer::TerminationFrame() {
+    std::vector<uint8_t> raw{0xff, 0x03, uint8_t(protocolLcp >> 8), uint8_t(protocolLcp), TerminateRequest, 1, 0, 4};
+    std::vector<uint8_t> frame;
+    AppendFrame(frame, raw, 0xffffffff);
+    return frame;
+}
+
 // Frames a packet. LCP always goes with the full header and every control character escaped
 // (RFC 1662 section 7.2); the rest use what the guest agreed to.
 void PppServer::Send(uint16_t protocol, const std::vector<uint8_t>& packet) {
@@ -551,21 +577,7 @@ void PppServer::Send(uint16_t protocol, const std::vector<uint8_t>& packet) {
     if (lcpFrame || !sendPfc || protocol > 0xff) raw.push_back(uint8_t(protocol >> 8));
     raw.push_back(uint8_t(protocol));
     raw.insert(raw.end(), packet.begin(), packet.end());
-    const uint16_t fcs = Fcs(fcsInit, raw.data(), raw.size()) ^ 0xffff;
-    raw.push_back(uint8_t(fcs));
-    raw.push_back(uint8_t(fcs >> 8));
-    const uint32_t accm = lcpFrame ? 0xffffffff : sendAccm;
-    out.push_back(0x7e);
-    for (const uint8_t byte : raw) {
-        if (byte == 0x7e || byte == 0x7d || (byte < 32 && (accm >> byte) & 1)) {
-            out.push_back(0x7d);
-            out.push_back(byte ^ 0x20);
-        } else {
-            out.push_back(byte);
-        }
-    }
-    out.push_back(0x7e);
-    if (options.wipe) Wipe(raw.data(), raw.size());
+    AppendFrame(out, raw, lcpFrame ? 0xffffffff : sendAccm);
 }
 
 }  // namespace frondModem
