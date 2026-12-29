@@ -256,6 +256,7 @@ bool Be300Soc::Save() {
 bool Be300Soc::Load(size_t size, void* bytes) {
     if (!bytes || !size) return false;
     auto next = std::make_unique<Machine>(fast);
+    const bool detachStorage = cfSwapOnLoad && !CompactFlashInserted();
     next->board.cf.bus = Board().cf.bus;
 
     uint64_t time{}, remainder{}, wakeCount{}, release{}, phase{};
@@ -268,7 +269,7 @@ bool Be300Soc::Load(size_t size, void* bytes) {
         uint8_t link{};
         std::string identity;
         reader.Do32(marker).Do8(link).DoString(identity, SD_CARD_ID_MAX_LEN);
-        if (identity != (CompactFlashInserted() ? sdCardStore(1).getId() : "") ||
+        if ((!detachStorage && identity != (CompactFlashInserted() ? sdCardStore(1).getId() : "")) ||
             link > Be300Communications::Modem) return false;
         if (link) {
             // Keep the restored guest card offline until an explicit host reconnect.
@@ -276,7 +277,7 @@ bool Be300Soc::Load(size_t size, void* bytes) {
             next->board.cf.link = &next->network->card;
         }
     } else if (CompactFlashInserted()) return false;
-    be300State(reader,next->board,next->cpu);
+    be300State(reader,next->board,next->cpu,detachStorage);
     if (!reader.complete() || phase >= CoreHz() || remainder >= next->board.units.hz ||
         std::memcmp(Board().rom,next->board.rom,sizeof Board().rom)) return false;
     CameraInput(nullptr);
@@ -285,6 +286,14 @@ bool Be300Soc::Load(size_t size, void* bytes) {
     UnplugDock();
     SyncAudio();
     redraw = true;
+    // Host input ends at restore. Only the timed hard reset holds Power across a save.
+    SoC::Reset();
+    jammedKey = keyInvalid;
+    releaseJammedKeyAt = 0;
+    auto& board = Board();
+    if (board.down) board.touch(0, 0, false);
+    board.store(&board.asic[0xa044], 2, 0);
+    board.key(Be300Board::Power, release > time);
     penUntil = 0;
     std::fill_n(keyUntil, std::size(keyUntil), 0);
     ns = time;

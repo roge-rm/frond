@@ -20,6 +20,7 @@ class Be300Soc final : public SoC {
     std::shared_ptr<frondDevice::SerialLink> OpenDock(bool usb);
     void UnplugDock();
     MipsCpu& Cpu();
+    void SetCompactFlashSwapOnLoad(bool allow) override { cfSwapOnLoad = allow; }
     bool HasCompactFlashSlot() const override { return true; }
     bool InsertCompactFlash(bool protect) override;
     void EjectCompactFlash() override;
@@ -78,5 +79,6 @@ class Be300Soc final : public SoC {
     std::unique_ptr<Machine> machine;
     Bytes saved;
     bool fast;
+    bool cfSwapOnLoad{};
     uint64_t ns{}, fraction{}, wakes{}, releasePower{}, rtcFraction{};
 };

@@ -4,7 +4,7 @@
 
 // Restore into a fresh board with its own CPU. Discard the runner after loading.
 template<class A>
-void be300State(A& a, Be300Board& b, MipsCpu& cpu) {
+void be300State(A& a, Be300Board& b, MipsCpu& cpu, bool detachStorage = false) {
     uint32_t version = 7;
     a.Do32(version).Require(version >= 1 && version <= 7, "BE-300 version");
     cpu.state(a);
@@ -31,7 +31,7 @@ void be300State(A& a, Be300Board& b, MipsCpu& cpu) {
     // The machine attaches the separately saved card before restoring its socket.
     uint32_t sectors = version >= 4 ? b.cf.bus.sectors : 0;
     if (version >= 4) a.Do32(sectors);
-    a.Require(sectors == b.cf.bus.sectors, "BE-300 CF size");
+    a.Require(detachStorage || sectors == b.cf.bus.sectors, "BE-300 CF size");
     if (version >= 5) b.cf.camera.state(a);
     uint8_t expected = b.cf.link ? uint8_t(b.cf.link->kind) : 0;
     uint8_t card = version >= 7 ? expected : 0;
@@ -43,6 +43,8 @@ void be300State(A& a, Be300Board& b, MipsCpu& cpu) {
         a.Do8(cfg.option).Do8(cfg.status).Do8(cfg.pins).Do8(cfg.copy);
         b.cf.ata.SaveLoad(a);
         a.Require(b.cf.ata.ValidTransfer(sectors), "BE-300 CF transfer");
+        // An offline card move leaves the saved controller with no medium to flush.
+        if (detachStorage) b.detachCf();
     }
     // The peer belongs to the host. Reopen an attached port with empty host queues.
     if (version >= 6) {

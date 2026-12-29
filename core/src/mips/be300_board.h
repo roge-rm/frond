@@ -129,11 +129,14 @@ struct Be300Board : MipsBus {
         if (!cf.occupied() || (cf.bus.sectors && !cf.bus.flush(cf.bus.context))) return false;
         if (cf.link && cf.link->disconnect) cf.link->disconnect(cf.link->context);
         cf.camera.disarm();
+        detachCf();
+        return true;
+    }
+    void detachCf() {
         cf = {};
         asic[0xa008] = 2;
         asic[0xa03c] = 2;
         interrupt(0,true);
-        return true;
     }
 
     Be300Board() {
@@ -267,7 +270,7 @@ struct Be300Board : MipsBus {
     void sound(unsigned clocks) {
         const bool wave = (asic[0x8a0] & asic[0x898] & 1) && (asic[0x880] & 8);
         const bool buzz = asic[0x9a0] & asic[0x1128] & 1;
-        if (!wave && !buzz && !pushFrame) return;
+        // The sample clock keeps running through silence, even with no host queue.
         audioClock += uint64_t(clocks) * 44100;
         while (audioClock >= units.hz) {
             audioClock -= units.hz;
@@ -471,7 +474,9 @@ struct Be300Board : MipsBus {
                     case 2: {
                         // The driver stages glyph rows in the padding after pixel 239.
                         unsigned bit = x + (reg(40) & 7);
-                        if (!(asic[frame + 512*y + 480 + bit/8] & (128 >> (bit&7)))) continue;
+                        unsigned offset = frame + 512*y + 480 + bit/8;
+                        if (bit >= 32*8 || offset >= asic.size()) continue;
+                        if (!(asic[offset] & (128 >> (bit&7)))) continue;
                         break;
                     }
                     default: return;
