@@ -82,6 +82,30 @@ inline Updater inspect(const uint8_t* data, size_t size, bool other) {
 
 namespace fs = std::filesystem;
 
+// A pending marker change follows the image backups through recovery.
+inline bool finishMarker(const fs::path& folder, bool restore) {
+    const auto marker = folder / "any-firmware";
+    const auto added = folder / "any-firmware.new";
+    const auto removed = folder / "any-firmware.old";
+    std::error_code ec;
+    for (const auto& path : {added, removed}) {
+        const auto status = fs::symlink_status(path, ec);
+        if (status.type() == fs::file_type::not_found) continue;
+        if (ec || !fs::is_regular_file(status)) return false;
+        if (restore && path == removed) {
+            fs::rename(removed, marker, ec);
+        } else {
+            if (restore) {
+                fs::remove(marker, ec);
+                if (ec) return false;
+            }
+            fs::remove(path, ec);
+        }
+        if (ec) return false;
+    }
+    return true;
+}
+
 // With the directory locked, finish a previous install or put the whole pair back.
 // Restore any replaced targets first. A missing target still signals rollback if interrupted again.
 inline bool recover(const std::vector<fs::path>& targets) {
@@ -101,6 +125,7 @@ inline bool recover(const std::vector<fs::path>& targets) {
         saved.push_back({target, backup, !missing});
         restore |= missing;
     }
+    if (!targets.empty() && !finishMarker(targets.front().parent_path(), restore)) return false;
     for (bool present : {true, false}) {
         for (const auto& image : saved) {
             if (image.present != present) continue;
@@ -112,16 +137,29 @@ inline bool recover(const std::vector<fs::path>& targets) {
     return true;
 }
 
+struct Image {
+    fs::path target, staged, backup;
+    bool replace, moved = false, placed = false;
+};
+
+// Deleting the omitted NAND backup commits the drop. Until then recovery needs the old NOR too.
+template <typename Remove>
+inline bool finishInstall(const fs::path& folder, const std::vector<Image>& images, Remove remove) {
+    for (const auto& image : images)
+        if (image.moved && !image.replace && !remove(image.backup)) return false;
+    // The new images are now complete. Recovery can finish the remaining cleanup.
+    if (finishMarker(folder, false))
+        for (const auto& image : images)
+            if (image.moved && image.replace) remove(image.backup);
+    return true;
+}
+
 // Call with the firmware directory locked and validated images staged alongside their targets.
 // The rx1950 can keep its existing boot loader. A missing optional NAND drops the old image.
 inline bool install(const fs::path& folder, const Layout& files, const char* suffix, bool keep,
                     bool hasNand, bool markerOn) {
     if ((!hasNand && (files.nand == Companion::Required || keep)) ||
         (hasNand && files.nand == Companion::None)) return false;
-    struct Image {
-        fs::path target, staged, backup;
-        bool replace, moved = false, placed = false;
-    };
     std::vector<Image> images;
     const auto add = [&](const char* name, bool replace) {
         const auto target = folder / name;
@@ -141,17 +179,12 @@ inline bool install(const fs::path& folder, const Layout& files, const char* suf
         const auto status = fs::symlink_status(image.target, ec);
         if (status.type() != fs::file_type::not_found && !fs::is_regular_file(status)) return false;
     }
-    auto mark = [&](bool on) {
-        if (on) return bool(std::ofstream(marker, std::ios::app));
-        return fs::remove(marker, ec) || !ec;
-    };
-    if (markerOn != hadMarker && !mark(markerOn)) return false;
     auto rollback = [&] {
+        if (!finishMarker(folder, true)) return false;
         for (auto& image : images) {
             if (image.placed) fs::remove(image.target, ec);
             if (image.moved) fs::rename(image.backup, image.target, ec);
         }
-        if (markerOn != hadMarker) mark(hadMarker);
         return false;
     };
     for (auto& image : images) {
@@ -163,15 +196,22 @@ inline bool install(const fs::path& folder, const Layout& files, const char* suf
         if (ec) return rollback();
         image.moved = true;
     }
+    // Only change the marker after saving the images, so a missing target signals rollback.
+    if (markerOn != hadMarker) {
+        if (markerOn) {
+            if (!std::ofstream(folder / "any-firmware.new") || !std::ofstream(marker)) return rollback();
+        } else {
+            fs::rename(marker, folder / "any-firmware.old", ec);
+            if (ec) return rollback();
+        }
+    }
     for (auto& image : images) {
         if (!image.replace) continue;
         fs::rename(image.staged, image.target, ec);
         if (ec) return rollback();
         image.placed = true;
     }
-    for (const auto& image : images)
-        if (image.moved) fs::remove(image.backup, ec);
-    return true;
+    return finishInstall(folder, images, [&](const fs::path& path) { return fs::remove(path, ec); }) || rollback();
 }
 
 }
