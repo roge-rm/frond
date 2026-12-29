@@ -127,6 +127,10 @@ struct SyncRequest {
     bool previewAll{false};  // as if every kind had a preview rule
     // Every batch of deletions is asked about, by kind and side, with or without a rule. Nothing else is.
     bool askAllRemovals{false};
+    // Palm only, for a profile that lost its links, as after a recovery. The first time all of a kind was read, records
+    // that say the same on both sides, category and privacy included, are linked one for one where neither has a link.
+    // Every batch of deletions is asked about in that sync.
+    bool linkIdentical{false};
     // What was decided on the preview, by the id of a change or of removals (apply or defer). Needs expected. These go
     // before JobControl's questions.
     std::map<std::string, SyncDecision> decisions{};

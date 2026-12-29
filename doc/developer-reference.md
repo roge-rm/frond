@@ -1056,6 +1056,17 @@ Use `frondRadio::MessagingCentre` in `core/src/common/radio/MessagingCentre.h`.
 - Use `Calls` for dialling, answering, hanging up and sending and receiving 8 kHz mono audio. Pass a cellular link for GSM. The default line echoes the CDMA test call.
 - Include `radio/MessagingFax.h` for `Fax`. Use `Publish` for each completed TIFF and `Pages` and `Read` with the machine’s cards folder. These operations also work when the machine is stopped.
 
+## Organiser sync on a Palm
+
+`frondDevice::PalmSession` (`core/src/common/device/PalmDevice.h`) previews and syncs contacts, calendar, tasks and memos.
+
+- Open a session with `OpenPalm`, or lend it the client of a HotSync that's running with `BorrowPalm`. The handheld needs a HotSync user, or the sync ends with `refused`.
+- Call `PreviewSync`, show the plan, then call `Sync` with the plan's token in `expected`. If either side changed since, it ends with `changed` and you start again from a new preview.
+- Set `JobControl::decide` for conflicts and kinds with a preview rule. Return nothing until there is an answer, the session keeps the handheld on the line meanwhile. What you defer comes up again on the next sync, and the handheld keeps its own marks for that kind.
+- After `uncertain` or `disconnected`, open a new session and sync again. What did arrive is found there.
+- Set `SyncRequest::linkIdentical` for the first sync of a profile that lost its links. Identical records are linked one for one, and each batch of deletions is asked about in `decideRemovals`.
+- With a borrowed session, write the handheld's last sync computer (`WriteUserInfo`) and end the HotSync yourself.
+
 ## Treo 650 phone
 
 `phone-state` reads radio, SIM and signal state. Send `phone-power` with `on` or `off`, `phone-sim` with `in` or `out` on GSM with the radio off, and `phone-signal` with a number from 0 to 31. The controls return the new phone state.

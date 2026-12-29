@@ -3,7 +3,8 @@
 
 // The merge of one kind between a device and a profile, for every family that can list all its records first.
 // A record changed on both sides keeps the device's version in the profile record and the profile's as a new copy
-// that goes to the device. A deletion on one side deletes on the other unless the other side changed it.
+// that goes to the device. A deletion on one side deletes on the other unless the other side changed it. A Palm record
+// deleted with a copy kept on the computer is a guest whose record is archived: that copy stays, archived too.
 
 #include <cstdint>
 #include <map>
@@ -31,6 +32,17 @@ class PimBook {
     virtual void Take(const PimRecord& from, PimRecord& to) const = 0;
     // Whether a linked record that isn't among the guests is still there: then both sides are left as they are.
     virtual bool Has(uint32_t) const { return false; }
+    // Whether the device already has the record just as it would be sent, maybe in another category, when that says
+    // more than comparing fields.
+    virtual bool Same(const PimRecord&, const PimGuest&, bool /*anyCategory*/) const { return false; }
+    // For a book that is the device itself: each step is then committed to the profile by itself, so the caller holds
+    // no transaction.
+    virtual bool Direct() const { return false; }
+    // Before each write, on either side: throws when the device's record (0 for none) or the profile's (id 0 for none)
+    // isn't as it was read.
+    virtual void Still(uint32_t, const PimRecord&) {}
+    // In the step that saves the link of a record the device was given.
+    virtual bool Linked(const PimRecord&, std::string&) { return true; }
 };
 
 // links are those of linkScope that still count. The caller holds the profile's transaction, if it wants one.
