@@ -261,6 +261,8 @@ class DesktopControl {
                     if (ctx.microphone) ctx.microphone->Suspend();
                     ctx.audioDriver.Pause();
                 }
+                if (ctx.stopMotor && (command == "save" || command == "reset" || command == "hard-reset"))
+                    ctx.stopMotor();
                 if (command == "save" && ctx.camera) ctx.camera->Disarm();
                 Reply result;
                 bool deferred = false;
