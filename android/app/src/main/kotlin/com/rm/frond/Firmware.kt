@@ -15,15 +15,12 @@ object Firmware {
         when {
             device.rita -> RitaFirmware.active(folder(context, device))?.core ?: File(folder(context, device), "core.bin")
             device.treo650 -> TreoFirmware.pair(context).first
-            device.ipaq210 -> File(folder(context, device), IPAQ210_IMAGE.name)
-            device.clieSplit -> File(folder(context, device), "firmware.zip")
-            device.palmUpdater -> File(folder(context, device), "updater.bin")
             device.deviceEmulator -> {
                 val directory = folder(context, device)
                 DeviceEmulator.installed(directory).firstOrNull()?.let { File(directory, "${it.id}.bin") }
                     ?: File(directory, "nor.bin")
             }
-            else -> File(folder(context, device), if (device.singleNand) "boot-nand.bin" else "nor.bin")
+            else -> File(folder(context, device), FirmwareStore.primary(device.id))
         }
     fun nand(context: Context, device: Device) = if (device.treo650) TreoFirmware.pair(context).second else File(folder(context, device), "nand.bin")
     // Present when the machine was added with "Allow unsupported ROMs" on and the ROM needed it (an rx1950 gets it whenever
@@ -74,7 +71,7 @@ object Firmware {
             }
         }
         val nand = secondary.takeIf { !device.singleNand && it.isFile }
-        return primary.isFile && (!device.hasSecondaryNand || !device.nandRequired || nand != null) &&
+        return primary.isFile && (!FirmwareStore.required(device.id) || nand != null) &&
             check(device, primary, nand, unsupported = Unsupported(anyFirmware), stored = true) == null
     }
 
@@ -1397,17 +1394,7 @@ object Firmware {
         for (device in Device.shown) recover(listOf(primaryFirmware(context, device), nand(context, device)))
     }
 
-    internal fun recover(targets: List<File>) {
-        val olds = targets.map { File(it.path + ".old") }.filter { it.isFile }
-        if (olds.isEmpty()) return
-        if (targets.all { t -> !File(t.path + ".old").isFile || t.exists() }) {
-            olds.forEach { it.delete() }
-            return
-        }
-        // A target with no .old yet is still the old file (the stop came during the first renames).
-        olds.forEach { File(it.path.removeSuffix(".old")).delete() }
-        olds.forEach { it.renameTo(File(it.path.removeSuffix(".old"))) }
-    }
+    internal fun recover(targets: List<File>) = FirmwareStore.recover(targets.map { it.path }.toTypedArray())
 
     // Held by import and recover so one can't run in the middle of the other.
     private val lock = Any()
@@ -1435,7 +1422,8 @@ object Firmware {
         val anyFirmware = setting && device.rx1950
         val folder = folder(context, device)
         folder.mkdirs()
-        recover(listOf(primaryFirmware(context, device), nand(context, device)))
+        if (!recover(listOf(primaryFirmware(context, device), nand(context, device))))
+            return "Couldn't restore the previous firmware."
         val newNor = File(primaryFirmware(context, device).path + ".new")
         val newNand = File(folder, "nand.bin.new")
         try {
@@ -1446,37 +1434,9 @@ object Firmware {
             if (!keepNor && !copyFile(pickedNor, newNor)) return "Couldn't read the ${device.firmwareLabel}."
             if (nandUri != null && !copy(context, nandUri, newNand)) return "Couldn't read the NAND image."
             check(device, if (keepNor) primaryFirmware(context, device) else newNor, if (nandUri != null) newNand else null, anyFirmware, unsupported)?.let { return it }
-            // The old pair moves to *.old first, so a failed rename puts it back and never leaves
-            // a NOR from one pair with the NAND from the other.
-            val pairs = listOfNotNull(if (keepNor) null else newNor to primaryFirmware(context, device), if (nandUri != null) newNand to nand(context, device) else null)
-            // A device whose NAND is optional loses the old one when the new firmware has none.
-            val dropped = if (nandUri == null && !device.nandRequired) nand(context, device).takeIf { it.exists() } else null
-            // The marker goes first, so a failed write stops the import before any file changes.
-            val marker = anyFirmwareMarker(context, device)
-            val hadMarker = marker.exists()
-            fun setMarker(on: Boolean) = if (on) (marker.exists() || runCatching { marker.createNewFile() }.getOrDefault(false)) else (marker.delete() || !marker.exists())
-            if (!setMarker(if (device.rx1950) anyFirmware else unsupported.used)) { setMarker(hadMarker); return "Couldn't save the firmware." }
-            val moved = mutableListOf<File>()
-            val placed = mutableListOf<File>()
-            fun undo(): String {
-                placed.forEach { it.delete() }
-                moved.forEach { File(it.path + ".old").renameTo(it) }
-                setMarker(hadMarker)
+            val marker = if (device.rx1950) anyFirmware else unsupported.used
+            if (!FirmwareStore.install(device.id, folder.path, keepNor, nandUri != null, marker))
                 return "Couldn't save the firmware."
-            }
-            for (target in pairs.map { it.second } + listOfNotNull(dropped)) {
-                val old = File(target.path + ".old")
-                old.delete()
-                if (target.exists()) {
-                    if (!target.renameTo(old)) return undo()
-                    moved += target
-                }
-            }
-            for ((from, target) in pairs) {
-                if (!from.renameTo(target)) return undo()
-                placed += target
-            }
-            (pairs.map { it.second } + listOfNotNull(dropped)).forEach { File(it.path + ".old").delete() }
             pickedNor.delete()
             return null
         } finally {

@@ -81,6 +81,28 @@ class RitaFirmwareTest {
         assertEquals(setOf(active.directory, other), tmp.root.listFiles().orEmpty().filter { it.isDirectory }.toSet())
     }
 
+    @Test fun selectorRejectsLinksAndChecksFamily() {
+        val target = tmp.root
+        val set = RitaFirmware.Set(tmp.newFolder("set-x1ABc2"))
+        for (image in listOf(set.core, set.language, set.drive)) image.writeText(image.name)
+        assertEquals(32L shl 20, RitaFirmware.LIMIT)
+        assertEquals(40L shl 20, FirmwareStore.ritaLimit(true))
+        assertTrue(FirmwareStore.ritaActivate(target.path, set.directory.name, true))
+        assertEquals(set.directory, RitaFirmware.active(target, true)?.directory)
+        val selection = File(target, "active-set")
+        selection.appendText("\n")
+        assertNull(RitaFirmware.active(target))
+        selection.writeText(set.directory.name)
+        val outside = tmp.newFile("outside")
+        outside.writeText("keep")
+        assertTrue(set.core.delete())
+        java.nio.file.Files.createSymbolicLink(set.core.toPath(), outside.toPath())
+        assertNull(RitaFirmware.active(target, true))
+        assertFalse(FirmwareStore.ritaActivate(target.path, set.directory.name, true))
+        assertNull(RitaFirmware.remove(target))
+        assertEquals("keep", outside.readText())
+    }
+
     @Test fun removalHonoursTheWriterLockAndRemovesTheActiveDirectory() {
         val root = tmp.root
         val set = RitaFirmware.Set(tmp.newFolder("set-abcdef"))
