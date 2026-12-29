@@ -4,6 +4,7 @@
 #include <utility>
 #include <string>
 #include <string_view>
+#include "BatteryPower.h"
 #include "device_profile5.h"
 
 namespace frondControl {
@@ -11,7 +12,7 @@ namespace frondControl {
 // Pure requests. The caller owns the link, confirms destructive operations and applies successful replies.
 enum class Action {
     Power, Reset, HardReset, HotSync, NetPadPower, Hold, Cradle, Flip, Case, Lid, BatteryDoor,
-    Remote, Slider, ZaurusLid, ZaurusDoor, Battery, Screenshot
+    Remote, Slider, ZaurusLid, ZaurusDoor, Battery, Screenshot, BatteryLaunch, BatterySet
 };
 enum class Result { Ready, Unsupported, Invalid };
 struct Request {
@@ -33,6 +34,7 @@ public:
     bool supports(Action action) const {
         if (!profile || type == deviceTypeInvalid) return false;
         switch (action) {
+            case Action::BatteryLaunch: case Action::BatterySet:
             case Action::Power: case Action::Reset: case Action::Battery: case Action::Screenshot:
                 return true;
             case Action::HardReset: {
@@ -55,6 +57,20 @@ public:
             case Action::ZaurusLid: case Action::Remote: return deviceTypeIsZaurusClamshell5(type);
         }
         return false;
+    }
+
+    bool externalPowerLabel() const {
+        return profile && (deviceTypeIsPsion5mxFamily5(type) || type == deviceTypePsionSeries5 ||
+                           type == deviceTypeOregonOsaris || type == deviceTypeGeofoxOne || type == deviceTypeHp360lx ||
+                           type == deviceTypeIpaq210 || deviceTypeIsSibo5(type) || deviceTypeIsJornada5(type) ||
+                           type == deviceTypeZaurusCollie);
+    }
+
+    bool chargingEmulated() const { return profile && deviceProfileChargingEmulated5(*profile); }
+
+    Result backupBattery(unsigned level) const {
+        if (!profile || !deviceTypeIsNewton5(type)) return Result::Unsupported;
+        return level <= 100 ? Result::Ready : Result::Invalid;
     }
 
     // Power and screenshot arguments are replay contents. Write them to a private file before sending.
@@ -87,6 +103,12 @@ public:
                     if (value == key) return {ready, "zaurus-remote-key", std::string(key) + (on ? " down" : " up")};
                 break;
             case Action::Battery: return {ready, "battery-state"};
+            case Action::BatteryLaunch: case Action::BatterySet: {
+                BatteryPower power;
+                if (value.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789 ") != value.npos ||
+                    !BatteryPower::Parse(std::string(value), power)) break;
+                return {ready, action == Action::BatteryLaunch ? "--battery" : "battery", std::string(value)};
+            }
             case Action::Screenshot: {
                 auto lines = snapshotReplay(value);
                 if (!lines.empty()) return {ready, "input-replay", std::move(lines)};
