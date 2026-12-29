@@ -22,7 +22,6 @@
 #include "ZaurusPcLinkDialog.h"
 #include "RunningRules.h"
 #include "RunningPanels.h"
-#include "PrintWprt.h"
 #include <QCursor>
 #include <QCoreApplication>
 #include <QFileSystemWatcher>
@@ -500,18 +499,18 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         printerPanel->setModuleReadout(frondPrint::moduleReadout("off", on));
         savePeripherals();
     });
-    usbPrint = PrintSource{"printer", printerPanel};
+    usbPrint = PrintSource{frondPrint::command(frondPrint::Source::Usb), printerPanel};
     // The infrared printer has only the received-job choices; its mode is the Infrared beaming picker.
-    irPrint = PrintSource{"irprinter", new PrinterPanel(root, true)};
+    irPrint = PrintSource{frondPrint::command(frondPrint::Source::Infrared), new PrinterPanel(root, true)};
     connectionsLayout->addWidget(irPrint.panel);
-    pcPrint = PrintSource{"wprt-printer", new PrinterPanel(root, true)};
+    pcPrint = PrintSource{frondPrint::command(frondPrint::Source::ViaPc), new PrinterPanel(root, true)};
     pcPrint.panel->setObjectName("pcPrinterPanel");
     for (auto* widget : pcPrint.panel->findChildren<QWidget*>())
         if (widget->objectName().startsWith("irPrinter")) widget->setObjectName("pc" + widget->objectName().mid(2));
     pcPrint.panel->setRawOnlyNote(tr("This Printer via PC job can be saved as raw data"));
     pcPrint.panel->hide();
     connectionsLayout->addWidget(pcPrint.panel);
-    serialPrint = PrintSource{"serialprinter", new PrinterPanel(root, true)};
+    serialPrint = PrintSource{frondPrint::command(frondPrint::Source::Serial), new PrinterPanel(root, true)};
     serialPrint.panel->setObjectName("serialPrinterPanel");
     for (auto* widget : serialPrint.panel->findChildren<QWidget*>())
         if (widget->objectName().startsWith("irPrinter")) widget->setObjectName("serial" + widget->objectName().mid(2));
@@ -6546,7 +6545,7 @@ void MainWindow::loadUsbSettings() {
     const auto value = frondFirmware::zaurusPcLink(runningDevice) ? QStringLiteral("off") : runningPreferences.usb;
     usb->setCurrentIndex(std::max(0, usb->findData(value.startsWith("tcp:") ? QString("tcp") : value)));
     usbPort->setValue(value.startsWith("tcp:") ? value.mid(4).toInt() : 5024);
-    for (auto* source : {&usbPrint, &irPrint, &pcPrint, &serialPrint}) { source->held.clear(); source->status = {}; source->stage = PrinterStage::None; source->dir.reset(); }
+    for (auto* source : {&usbPrint, &irPrint, &pcPrint, &serialPrint}) { source->ledger = {}; source->held.clear(); source->status = {}; source->stage = PrinterStage::None; source->dir.reset(); }
     irPrint.panel->hideReceived();
     pcPrint.panel->hideReceived();
     pcPrint.panel->hide();
@@ -6571,11 +6570,16 @@ void MainWindow::printerPoll() {
     QList<Poll> wanted;
     if (caps.builtInWifi && moduleStartSent) wanted << Poll::Module;
     if (port == "wifi" && caps.usbWifi) wanted << Poll::UsbWifi;
-    if (port == "printer" && caps.usbPrinter) wanted << Poll::UsbPrinter;
-    if (runningPreferences.infrared == "printer" &&
-        deviceProfileInfraredPrinter5(frondFirmware::profile(runningDevice))) wanted << Poll::IrPrinter;
-    if (frondFirmware::psionLink(runningDevice)) wanted << Poll::PcPrinter;
-    if (frondFirmware::serialPrinter(runningDevice)) wanted << Poll::SerialPrinter;
+    const frondPrint::Printers printers{caps.usbPrinter,
+        deviceProfileInfraredPrinter5(frondFirmware::profile(runningDevice)),
+        frondFirmware::psionLink(runningDevice), frondFirmware::serialPrinter(runningDevice)};
+    const auto poll = [&](frondPrint::Source source) {
+        return printers.poll(source, port == "printer", runningPreferences.infrared == "printer");
+    };
+    if (poll(frondPrint::Source::Usb)) wanted << Poll::UsbPrinter;
+    if (poll(frondPrint::Source::Infrared)) wanted << Poll::IrPrinter;
+    if (poll(frondPrint::Source::ViaPc)) wanted << Poll::PcPrinter;
+    if (poll(frondPrint::Source::Serial)) wanted << Poll::SerialPrinter;
     if ((int(runningDevice) == deviceTypePsionNetBook || int(runningDevice) == deviceTypePsionNetPad) &&
         waveLanState != "off") wanted << Poll::WaveLan;
     if (frondFirmware::isNetPad(runningDevice)) {
@@ -6588,10 +6592,10 @@ void MainWindow::printerPoll() {
     switch (wanted[pollTurn++ % unsigned(wanted.size())]) {
         case Poll::Module: client.request("wifi-module-state"); break;
         case Poll::UsbWifi: client.request("usb-port-state"); break;
-        case Poll::UsbPrinter: usbPrint.stage = PrinterStage::None; client.request("printer", "status"); break;
-        case Poll::IrPrinter: irPrint.stage = PrinterStage::None; client.request("irprinter", "status"); break;
-        case Poll::SerialPrinter: serialPrint.stage = PrinterStage::None; client.request("serialprinter", "status"); break;
-        case Poll::PcPrinter: pcPrint.stage = PrinterStage::None; client.request("wprt-printer", "status"); break;
+        case Poll::UsbPrinter: usbPrint.stage = PrinterStage::None; client.request(usbPrint.command, "status"); break;
+        case Poll::IrPrinter: irPrint.stage = PrinterStage::None; client.request(irPrint.command, "status"); break;
+        case Poll::SerialPrinter: serialPrint.stage = PrinterStage::None; client.request(serialPrint.command, "status"); break;
+        case Poll::PcPrinter: pcPrint.stage = PrinterStage::None; client.request(pcPrint.command, "status"); break;
         case Poll::WaveLan: client.request("wavelan-card-state"); break;
         case Poll::NetPadGsm: client.request("netpad-gsm-card-state"); break;
         case Poll::NetPadDisplay: client.request("netpad-display"); break;
@@ -6615,8 +6619,10 @@ void MainWindow::usbPortReply(bool switched, const QString& message) {
 }
 frond::PrintText MainWindow::printerText(const PrintSource& src) const {
     const auto* bytes = reinterpret_cast<const uint8_t*>(src.held.constData());
-    return &src == &pcPrint ? frond::renderWprtText(bytes, size_t(src.held.size()))
-                            : frond::renderPrintText(bytes, size_t(src.held.size()));
+    const auto source = &src == &pcPrint ? frondPrint::Source::ViaPc :
+                        &src == &irPrint ? frondPrint::Source::Infrared :
+                        &src == &serialPrint ? frondPrint::Source::Serial : frondPrint::Source::Usb;
+    return frondPrint::preview(source, bytes, size_t(src.held.size()));
 }
 void MainWindow::printerShow(PrintSource& src) {
     const qint64 total = src.held.size() + (src.status.valid ? src.status.bytes : 0);
@@ -6646,7 +6652,8 @@ void MainWindow::printerShow(PrintSource& src) {
 }
 // The held job also lives in src.dir/held.raw, which Save raw publishes from; it goes with the
 // held bytes, and with src.dir when the machine stops or the app exits.
-void MainWindow::printerClearHeld(PrintSource& src) {
+void MainWindow::printerClearHeld(PrintSource& src, frondPrint::Outcome outcome) {
+    src.ledger.finish(src.ledger.version, outcome);
     src.held.clear();
     if (src.dir) QFile::remove(src.dir->filePath("held.raw"));
     printerShow(src);
@@ -6678,7 +6685,10 @@ bool MainWindow::printerResult(PrintSource& src, bool ok, const QString& message
             if (kept) held.close();
             else { held.close(); QFile::remove(held.fileName()); }
         }
-        if (kept) src.held += bytes;
+        if (kept) {
+            src.held += bytes;
+            src.ledger.received(src.held.size());
+        }
         else if (read) failure(tr("The print couldn't be kept in the temporary folder."));
         else {
             const auto text = status.error.isEmpty() ? message : status.error;
@@ -6700,27 +6710,38 @@ bool MainWindow::printerResult(PrintSource& src, bool ok, const QString& message
     if (stage == PrinterStage::None && !stopping && frondPrint::received(status)) printerCollect(src);
     return stage == PrinterStage::Chain;
 }
+bool MainWindow::printerJobCurrent(const PrintSource& src, int64_t snapshot) {
+    const auto notice = frondPrint::jobChangeNotice(src.ledger, snapshot, false);
+    if (!notice.isEmpty()) notify(notice);
+    return notice.isEmpty();
+}
+void MainWindow::printerFinished(PrintSource& src, int64_t snapshot, frondPrint::Outcome outcome, const QString& message) {
+    const auto notice = frondPrint::jobChangeNotice(src.ledger, snapshot, true);
+    if (src.ledger.canFinish(snapshot)) printerClearHeld(src, outcome);
+    notify(notice.isEmpty() ? message : message + " " + notice);
+}
 void MainWindow::printerSavePdf(PrintSource& src) {
+    const auto snapshot = src.ledger.version;
     const auto path = outputFile(tr("Save as PDF"), tr("PDF files (*.pdf)"), "Print.pdf");
-    if (path.isEmpty()) return;
+    if (path.isEmpty() || !printerJobCurrent(src, snapshot)) return;
     QPrinter printer(QPrinter::HighResolution);
     frondPrint::pdfOutput(&printer, path);
     if (frondPrint::drawPages(&printer, printerText(src)) == 0) { failure(tr("Couldn't write %1.").arg(path)); return; }
-    printerClearHeld(src);
-    notify(tr("Saved %1.").arg(path));
+    printerFinished(src, snapshot, frondPrint::Outcome::Pdf, tr("Saved %1.").arg(path));
 }
 void MainWindow::printerPrint(PrintSource& src) {
+    const auto snapshot = src.ledger.version;
     QPrinter printer(QPrinter::HighResolution);
     QPrintDialog dialog(&printer, this);
-    if (dialog.exec() != QDialog::Accepted) return;
+    if (dialog.exec() != QDialog::Accepted || !printerJobCurrent(src, snapshot)) return;
     if (frondPrint::drawPages(&printer, printerText(src)) == 0) { failure(tr("Couldn't print.")); return; }
-    printerClearHeld(src);
-    notify(tr("Sent to the printer."));
+    printerFinished(src, snapshot, frondPrint::Outcome::Printed, tr("Sent to the printer."));
 }
 void MainWindow::printerSaveRaw(PrintSource& src) {
+    const auto snapshot = src.ledger.version;
     // The dialog has already asked about replacing an existing file.
     const auto path = QFileDialog::getSaveFileName(this, tr("Save raw file"), QDir::homePath() + "/Print.raw");
-    if (path.isEmpty()) return;
+    if (path.isEmpty() || !printerJobCurrent(src, snapshot)) return;
     // QSaveFile writes a temporary file in the target folder and renames it over the target on
     // commit, so a failed or interrupted save leaves no partial file.
     QFile source(src.dir ? src.dir->filePath("held.raw") : QString());
@@ -6735,8 +6756,7 @@ void MainWindow::printerSaveRaw(PrintSource& src) {
         failure(tr("Couldn't write %1.").arg(path));
         return;
     }
-    printerClearHeld(src);
-    notify(tr("Saved %1.").arg(path));
+    printerFinished(src, snapshot, frondPrint::Outcome::Raw, tr("Saved %1.").arg(path));
 }
 QString MainWindow::outputFile(const QString& title, const QString& filter, const QString& defaultName) {
     QFileDialog dialog(this, title, QDir::homePath() + '/' + defaultName, filter);

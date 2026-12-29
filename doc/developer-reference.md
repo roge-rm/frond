@@ -1031,6 +1031,16 @@ Desktop uses `SessionStore.h` and Android uses `Sessions.kt` with the shared rul
 
 Use `faxLimit` for a portable `cards/fax-XXXXXX.tif` path. For the Nokia 9000, 9000i, 9110 and 9110i, call `geosLimit(device, relative, unsavedDuplicate)` before extraction. Zero rejects the path. Call `geosFile(folder, device, relative, unsavedDuplicate)` in the locked source or private staging folder to check the file. Only pass true when duplicating an unsaved machine. This allows the raw startup `nokia-geos-mmc.img` on the 9110 and 9110i. Saved cards use the usual SD files.
 
+## Printing API
+
+Use `frondPrint::Printers` in `print/Printing.h` with the machine’s USB printer, infrared printer, Printer via PC and serial printer capabilities. `available` lists the choices, `command` gives the control socket name and `poll` checks the current selection. Serial and Printer via PC may still have output after disconnecting.
+
+- Call `ready` with the attachment, completed byte count and idle time in milliseconds. Collect after three seconds of quiet. Keep incoming infrared bytes separate until the job finishes.
+- Append each saved job to the held bytes under the spool lock or on the desktop UI thread. Call `Ledger::received` with the new total and keep the returned state’s version with the preview.
+- `preview` gives pages for the system printer or PDF adapter. Printer via PC uses WPRT. The other printers use Generic text. Offer raw export even when the data cannot be drawn.
+- Save the original bytes unchanged. Call `finish` with the captured version and outcome after a successful export, print or discard. If the version changed, keep the held data.
+- Each printer keeps up to 32 events for the current run in `Ledger::history`. Android reads them through `PrintJobs.history()`. Events store only the version, held byte count and outcome. They contain no document data.
+
 ## Firmware API
 
 Use `frondImages` in `core/src/common/Firmware.h`. The desktop picker and Android’s `FirmwareStore`, `TungstenRom` and `PalmUpdater` use the same routines.
