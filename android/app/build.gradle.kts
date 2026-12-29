@@ -408,6 +408,7 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
     inputs.file(File(uarm, "spitz_nand.h"))
     inputs.file(File(common, "device_type5.h"))
     inputs.file(File(common, "device_profile5.h"))
+    inputs.file(File(common, "Peripherals.h"))
     inputs.dir(File(common, "storage"))
     inputs.file(File(common, "zip/miniz.c"))
     outputs.file(File(hostStorage, "libfrondcard.so"))

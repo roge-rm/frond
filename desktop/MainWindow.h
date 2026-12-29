@@ -187,6 +187,8 @@ class MainWindow : public QMainWindow {
     void refreshIrdaChoices();
     void attachInfrared();
     void showIrdaLink(const QJsonObject& status);
+    QString cardChange(const char* name, bool insert) const;
+    void changeUsbHost(const QString& choice, const QString& image = {});
     QString serialChoice() const;  // off, pty, tcp:PORT, link:local or link:<id>
     void attachSerial();
     void showSerialLink(const QJsonObject& status);

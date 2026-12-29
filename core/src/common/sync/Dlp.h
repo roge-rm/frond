@@ -182,6 +182,8 @@ std::string EmptyResources(const PalmDb& db);
 enum class WriteProblem { none, tooLarge, emptyRecord, repeated };
 // largestRecord is what the handheld says, for the data alone. largestRequest counts what goes around it too.
 WriteProblem FindWriteProblem(const PalmDb& db, uint32_t largestRecord, uint32_t largestRequest);
+// Whether none of a program's resources would go.
+bool OnlyEmptyResources(const PalmDb& db);
 std::string WriteProblemText(WriteProblem problem, const std::string& name);
 
 // The desktop's DLP calls. Each returns the handheld's error code, or a negative value when

@@ -1,3 +1,4 @@
+#include "Peripherals.h"
 #include "HostBattery.h"
 #include "GpsdPosition.h"
 #include <QFutureWatcher>
@@ -818,11 +819,10 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         } else if (frondFirmware::isZaurus(runningDevice) && client.available() && !stopping)
             client.requestBackground(zaurusRemoteState.isEmpty() ? "zaurus-remote-state"
                                      : zaurusUpdateState.isEmpty() ? "zaurus-update-state" : "zaurus-hardware");
-        if ((int(runningDevice) == deviceTypeIpaq210 || int(runningDevice) == deviceTypeHpJornada820 ||
-             frondFirmware::isNokiaN8x0(runningDevice)) &&
-            client.available() && !stopping &&
+        const auto host = frondPeripheral::Peripherals(int(runningDevice)).usbHost({}, {}, false);
+        if (host && !frondFirmware::isZaurus(runningDevice) && client.available() && !stopping &&
             (ipaqUsbHostState.isEmpty() || ipaqUsbHostState.startsWith("printer ")))
-            client.requestBackground(frondFirmware::isNokiaN8x0(runningDevice) ? "maemo-usb-host" : "ipaq-usb-host");
+            client.requestBackground(QString::fromLatin1(host.command));
     });
     printerTimer->start(1000);
     phoneGroup = new QGroupBox(tr("Phone"), root);
@@ -863,7 +863,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     waveLanCard->setObjectName("waveLanCard");
     connectionsLayout->addWidget(waveLanCard);
     connect(waveLanCard, &QCheckBox::clicked, this, [this](bool inserted) {
-        if (!send("wavelan-card", inserted ? "on" : "off")) refresh();
+        const auto command = cardChange("wavelan", inserted);
+        if (command.isEmpty() || !send(command, inserted ? "on" : "off")) refresh();
     });
     netPadConnections = new QWidget(root);
     netPadConnections->setObjectName("netPadPendingConnections");
@@ -873,7 +874,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     netPadGsmCard->setObjectName("netPadGsmCard");
     netPadConnectionLayout->addWidget(netPadGsmCard);
     connect(netPadGsmCard, &QCheckBox::clicked, this, [this](bool inserted) {
-        if (!send("netpad-gsm-card", inserted ? "on" : "off")) refresh();
+        const auto command = cardChange("gsm", inserted);
+        if (command.isEmpty() || !send(command, inserted ? "on" : "off")) refresh();
     });
     auto* fastIrDock = new QLabel(greyedTitle(tr("Fast IR dock"), frondFirmware::imageReason()), netPadConnections);
     fastIrDock->setToolTip(tr("The stock ROM supports only SIR for the dock."));
@@ -1153,9 +1155,9 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(zaurusUsbDriveInsert, &QPushButton::clicked, this, [this] {
         const auto path = QFileDialog::getOpenFileName(this, tr("Insert a USB flash drive image"), {},
                                                        tr("Disk images (*.img);;All files (*)"));
-        if (!path.isEmpty()) send("zaurus-usb-host", path);
+        if (!path.isEmpty()) changeUsbHost("drive", path);
     });
-    connect(zaurusUsbDriveEject, &QPushButton::clicked, this, [this] { send("zaurus-usb-host", "off"); });
+    connect(zaurusUsbDriveEject, &QPushButton::clicked, this, [this] { changeUsbHost("off"); });
     connect(zaurusUsbDriveRetry, &QPushButton::clicked, this, [this] { send("zaurus-usb-host"); });
 
     ipaqUsbHostPanel = new QWidget(root);
@@ -1180,12 +1182,12 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         ipaqUsbHost->setCurrentIndex(ipaqUsbHost->findData(current));
         if (choice == current) return;
         if (choice == "drive") ipaqUsbHostImage->click();
-        else send(frondFirmware::isNokiaN8x0(runningDevice) ? "maemo-usb-host" : "ipaq-usb-host", choice);
+        else changeUsbHost(choice);
     });
     connect(ipaqUsbHostImage, &QPushButton::clicked, this, [this] {
         const auto path = QFileDialog::getOpenFileName(this, tr("Insert a USB flash drive image"), {},
                                                        tr("Disk images (*.img);;All files (*)"));
-        if (!path.isEmpty()) send(frondFirmware::isNokiaN8x0(runningDevice) ? "maemo-usb-host" : "ipaq-usb-host", path);
+        if (!path.isEmpty()) changeUsbHost("drive", path);
     });
     connect(ipaqUsbHostSave, &QPushButton::clicked, this, [this] {
         const auto path = QFileDialog::getSaveFileName(this, tr("Save print output"), "print.prn",
@@ -1314,13 +1316,15 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     psionPcModem->setObjectName("psionPcModem");
     connectionsLayout->addWidget(psionPcModem);
     connect(psionPcModem, &QCheckBox::clicked, this, [this](bool on) {
-        if (!send("series7-modem", on ? "modem" : "off")) refresh();
+        const auto command = cardChange("modem", on);
+        if (command.isEmpty() || !send(command, on ? "modem" : "off")) refresh();
     });
     netBookEthernet = new QCheckBox(tr("PC Card Ethernet"), root);
     netBookEthernet->setObjectName("netBookEthernet");
     connectionsLayout->addWidget(netBookEthernet);
     connect(netBookEthernet, &QCheckBox::clicked, this, [this](bool on) {
-        if (!send("netbook-ethernet", on ? "ethernet" : "off")) refresh();
+        const auto command = cardChange("ethernet", on);
+        if (command.isEmpty() || !send(command, on ? "ethernet" : "off")) refresh();
     });
     // One row per device: label, control, and the port beside it. Readout rows hide while empty.
     soundToggle = new QCheckBox(tr("Sound"), root);
@@ -1399,7 +1403,12 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     keyboard = new QCheckBox(tr("Attached"),root);
     keyboard->setObjectName("keyboardAttached");
     keyboard->setToolTip(tr("Needs Palm's Universal Wireless Keyboard driver 1.13 in the device, turned on in Keyboard."));
-    connect(keyboard,&QCheckBox::clicked,this,[this](bool attached) { send("keyboard-attach",attached?"on":"off"); });
+    connect(keyboard, &QCheckBox::clicked, this, [this](bool attached) {
+        const auto change = frondPeripheral::Peripherals(int(runningDevice)).keyboard(
+            true, attached, irda->currentData() != "off");
+        if (!change || !send(QString::fromLatin1(change.command), attached ? "on" : "off"))
+            keyboard->setChecked(!attached);
+    });
     keyboardLabel = label(tr("Infrared keyboard"), 3);
     serial = new QComboBox(root);
     serial->setObjectName("serialMode");
@@ -3256,19 +3265,17 @@ void MainWindow::refresh() {
                            (!netBook || (netBookEthernetState == "off" && waveLanState == "off"));
     psionPcModem->setVisible(pcCard);
     psionPcModem->setChecked(modemIn);
-    psionPcModem->setEnabled(useConnection && (modemIn || pcSlotFree));
+    psionPcModem->setEnabled(useConnection && !cardChange("modem", !modemIn).isEmpty());
     netBookEthernet->setVisible(netBook);
     netBookEthernet->setChecked(ethernetIn);
-    netBookEthernet->setEnabled(useConnection && (ethernetIn || pcSlotFree));
+    netBookEthernet->setEnabled(useConnection && !cardChange("ethernet", !ethernetIn).isEmpty());
     waveLanCard->setVisible(waveLanSupported || series7);
-    waveLanCard->setEnabled(waveLanSupported && useConnection && !waveLanState.isEmpty() &&
-                           (waveLanIn || (netPad && !netPadGsmState.isEmpty() && !gsmInserted) || (netBook && pcSlotFree)));
+    waveLanCard->setEnabled(useConnection && !cardChange("wavelan", !waveLanIn).isEmpty());
     waveLanCard->setChecked(waveLanIn);
     waveLanCard->setText(waveLanState == "connected" ? tr("WaveLAN Wi-Fi (connected)") : tr("WaveLAN Wi-Fi"));
     if (series7) waveLanCard->setText(greyedTitle(tr("WaveLAN Wi-Fi"), frondFirmware::imageReason()));
     waveLanCard->setToolTip(series7 ? frondFirmware::imageReason() : QString());
-    netPadGsmCard->setEnabled(useConnection && (gsmInserted ||
-                            (netPadGsmState == "off" && !waveLanState.isEmpty() && !waveLanIn)));
+    netPadGsmCard->setEnabled(useConnection && !cardChange("gsm", !gsmInserted).isEmpty());
     netPadGsmCard->setChecked(gsmInserted);
     netPadGsmCard->setText(netPadGsmState == "connected" ? tr("GSM/GPRS (connected)") : tr("GSM/GPRS"));
     if (netPadGsmState == "unsupported") netPadGsmCard->setText(greyedTitle(tr("GSM/GPRS"), frondFirmware::imageReason()));
@@ -3478,7 +3485,8 @@ void MainWindow::refresh() {
         w->setToolTip(frontend.holdSupported ? QString() : frondFirmware::hardwareReason());
     importAction->setEnabled(!running && !busy);
     network->setEnabled(enabled && supportsNetwork);
-    keyboard->setEnabled(enabled && infraredKeyboard && irda->currentData()=="off");
+    const frondPeripheral::Peripherals peripherals{int(currentDevice())};
+    keyboard->setEnabled(enabled && peripherals.keyboard(true, !keyboard->isChecked(), irda->currentData() != "off"));
     const bool editable = !busy && !stopping && (!running || enabled);
     const auto protocol = frondDesktopSync::protocol(currentDevice());
     const bool newton = deviceTypeIsNewton5(int(currentDevice()));
@@ -3501,7 +3509,7 @@ void MainWindow::refresh() {
     if (!hotSyncAvailable && serial->currentData() == "sync") serial->setCurrentIndex(serial->findData("off"));
     const bool faxFitted = sibo::supportsThreeFax(int(currentDevice())) && !sessionPath.isEmpty() &&
                            QFileInfo(runningMachineDir() + "/cards/" + sibo::threeFaxRomFile).isFile();
-    serial->setEnabled(editable && caps.serial && !faxFitted);
+    serial->setEnabled(editable && peripherals.port(DeviceHardware5::serial, faxFitted));
     serialPort->setEnabled(caps.serial && !faxFitted && serial->currentData() == "tcp"); serialPort->setReadOnly(!editable);
     if (!frondFirmware::serialAbsent(currentDevice())) serialPort->setVisible(serial->currentData() == "tcp");
     // Windows CE's USB is a network link (RNDIS): on or off, no endpoint.
@@ -3551,7 +3559,7 @@ void MainWindow::refresh() {
     irdaUnix->setReadOnly(!editable);
     part(irdaUnix, DeviceHardware5::infrared, {});
     if (!irSyncAvailable && irda->currentData() == "sync") irda->setCurrentIndex(irda->findData("off"));
-    irda->setEnabled(editable && caps.infrared && !keyboard->isChecked());
+    irda->setEnabled(editable && peripherals.port(DeviceHardware5::infrared, keyboard->isChecked()));
     irdaPort->setEnabled(caps.infrared && !keyboard->isChecked() && irda->currentData()=="tcp"); irdaPort->setReadOnly(!editable);
     if (has(DeviceHardware5::infrared)) irdaPort->setVisible(irda->currentData() == "tcp");
     {
@@ -3655,16 +3663,19 @@ void MainWindow::refresh() {
                                  zaurusUsbDriveAttached ? tr("Read-only") : tr("No drive"));
     zaurusUsbDriveRetry->setVisible(!zaurusUsbDriveKnown);
     zaurusUsbDriveInsert->setVisible(zaurusUsbDriveKnown && !zaurusUsbDriveAttached);
-    zaurusUsbDriveInsert->setEnabled(frondFirmware::isTosa(currentDevice()) || !zaurusUsbCableAttached);
+    zaurusUsbDriveInsert->setEnabled(bool(peripherals.usbHost("drive", "off", zaurusUsbCableAttached)));
     zaurusUsbDriveEject->setVisible(zaurusUsbDriveKnown && zaurusUsbDriveAttached);
     ipaqUsbHostPanel->setVisible(!zaurus && (ipaq210 || frondFirmware::runs(currentDevice(), DeviceHardware5::usbHost)));
     const auto dock = ipaqUsbHostState.section(' ', 0, 0);
     ipaqUsbHost->setCurrentIndex(ipaqUsbHost->findData(dock));
     ipaqUsbHost->setEnabled(enabled && !dock.isEmpty());
     const bool jornada820 = int(currentDevice()) == deviceTypeHpJornada820;
-    for (const auto* choice : {"drive", "keyboard", "mouse", "printer"})
-        offerMode(ipaqUsbHost, choice, (!jornada820 || QString::fromLatin1(choice) == "mouse") &&
-                                     (dock == "off" || dock == choice));
+    const auto choices = peripherals.usbChoices(dock.toStdString(), false);
+    for (int row = 1; row < ipaqUsbHost->count(); ++row) {
+        const auto name = ipaqUsbHost->itemData(row).toString().toStdString();
+        offerMode(ipaqUsbHost, name.c_str(), std::find(choices.begin(), choices.end(), name) != choices.end() ||
+                                              (diablo && name == "printer" && dock == "off"));
+    }
     if (auto* form = qobject_cast<QFormLayout*>(ipaqUsbHostPanel->layout()))
         if (auto* label = qobject_cast<QLabel*>(form->labelForField(ipaqUsbHost)))
             label->setText(diablo || jornada820 ? tr("USB host") : tr("USB dock"));
@@ -3673,7 +3684,7 @@ void MainWindow::refresh() {
         printer->setToolTip(diablo ? tr("The stock Diablo kernel has no USB printer driver.") : QString());
         if (diablo) printer->setEnabled(false);
     }
-    ipaqUsbHostImage->setVisible(!jornada820 && dock == "off");
+    ipaqUsbHostImage->setVisible(dock == "off" && peripherals.usbHost("drive", "off", false));
     ipaqUsbHostImage->setEnabled(enabled);
     ipaqUsbHostSave->setVisible(dock == "printer");
     ipaqUsbHostSave->setEnabled(enabled && ipaqUsbHostState.section("bytes=", 1).toULongLong() > 0);
@@ -5672,7 +5683,7 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     const bool faxFitted = sibo::supportsThreeFax(int(startDevice)) &&
                            QFileInfo(frondSessions::machineDirOf(target) + "/cards/" + sibo::threeFaxRomFile).isFile();
     if (caps.serial && !faxFitted && serialArgument() != "off" &&
-        (serialArgument() != "keyboard" || frondFirmware::runs(startDevice, DeviceHardware5::serialKeyboard)))
+        (serialArgument() != "keyboard" || frondPeripheral::Peripherals(int(startDevice)).keyboard(false, true, faxFitted)))
         arguments << "--serial" << serialArgument();
     // Calls to the HotSync number go to the machine's Sync Manager profile, or to a PTY without one.
     if (caps.modem && frondFirmware::runs68k(startDevice)) arguments << "--modem-sync" << modemSyncArgument();
@@ -6126,7 +6137,7 @@ QString MainWindow::messagingRoot() const {
 }
 
 void MainWindow::showMessages(const QString& selected, bool showFaxes) {
-    auto store = frondRadio::MessagingStore::Open(messagingRoot().toStdString());
+    auto store = frondRadio::MessagingCentre::Open(messagingRoot().toStdString());
     if (!store) return failure(tr("Couldn't open Messaging Centre."));
     std::vector<MessagingWindow::Recipient> recipients;
     for (const auto& info : frondSessions::list(sessionFolder())) {
@@ -6371,6 +6382,23 @@ void MainWindow::askPartnership(bool open) {
 void MainWindow::sendPartnershipAnswer() {
     if (partnershipUnsent.isEmpty() || !client.running() || stopping || !client.available()) return;
     if (client.requestBackground("activesync-answer", partnershipUnsent)) partnershipUnsent.clear();
+}
+
+QString MainWindow::cardChange(const char* name, bool insert) const {
+    const auto change = frondPeripheral::Peripherals(int(currentDevice())).card(name,
+        {psionPcModemState.toStdString(), netBookEthernetState.toStdString(), waveLanState.toStdString(),
+         netPadGsmState.toStdString(), !sdKnown || cardInserted}, insert);
+    return QString::fromLatin1(change.command);
+}
+
+void MainWindow::changeUsbHost(const QString& choice, const QString& image) {
+    const auto current = frondFirmware::isZaurus(runningDevice)
+        ? (zaurusUsbDriveKnown ? (zaurusUsbDriveAttached ? "drive" : "off") : "")
+        : ipaqUsbHostState.section(' ', 0, 0).toStdString();
+    const auto change = frondPeripheral::Peripherals(int(runningDevice)).usbHost(
+        choice.toStdString(), current, zaurusUsbCableAttached);
+    if (!change) return refresh();
+    send(QString::fromLatin1(change.command), choice == "drive" ? image : choice);
 }
 
 QString MainWindow::serialChoice() const {

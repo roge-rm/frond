@@ -1,11 +1,11 @@
 #include "RapiListener.h"
 
 #include <algorithm>
-#include <array>
 #include <codecvt>
 #include <locale>
 #include <vector>
 
+#include "device/WindowsMobileDevice.h"
 #include "sync/vendor/arduinojson/ArduinoJson.h"
 
 namespace frondSync {
@@ -145,62 +145,130 @@ struct Result {
     const char* message = nullptr;
     uint32_t code = 0;
     bool keepConnection = false;
+    std::string detail{};
 };
+
+constexpr uint32_t notFound = 2, accessDenied = 5, generalFailure = 31, diskFull = 112, alreadyExists = 183;
 
 Result GuestError(FrondRapi* client, uint32_t code) {
     if (!FrondRapiConnected(client)) return {"disconnected", "ActiveSync disconnected."};
-    if (!code) code = 31;  // ERROR_GEN_FAILURE
-    return {"guest", code == 2 ? "File not found." : "Windows Mobile call failed.", code};
+    if (!code) code = generalFailure;
+    return {"guest", code == notFound ? "File not found." : "Windows Mobile call failed.", code};
 }
 
-Result Transfer(FrondRapi* client, Operation operation, const Wide& path, Bytes& bytes) {
-    const bool reading = operation == Operation::get;
-    auto handle = reading ? FrondRapiOpenFile(client, path.data()) : FrondRapiReplace(client, path.data());
-    if (handle == UINT32_MAX) return GuestError(client, FrondRapiError(client));
-
-    Result result;
-    // Larger RAPI writes can stall on the DMA link.
-    constexpr uint32_t chunk = 1024;
-    if (reading) {
-        std::array<uint8_t, chunk> buffer;
-        for (;;) {
-            uint32_t count = 0;
-            const auto size = std::min<size_t>(chunk, rapiPayloadLimit + 1 - bytes.size());
-            if (!FrondRapiRead(client, handle, buffer.data(), size, &count)) {
-                result = GuestError(client, FrondRapiError(client));
-                break;
-            }
-            if (!count) break;
-            if (bytes.size() + count > rapiPayloadLimit) {
-                result = {"protocol", tooLarge, 0, true};
-                break;
-            }
-            bytes.insert(bytes.end(), buffer.begin(), buffer.begin() + count);
-        }
-    } else {
-        for (size_t offset = 0; offset < bytes.size(); offset += chunk) {
-            if (!FrondRapiWrite(client, handle, bytes.data() + offset, std::min<size_t>(chunk, bytes.size() - offset))) {
-                result = GuestError(client, FrondRapiError(client));
-                break;
-            }
-        }
+// The adapter's own refusals as the Win32 error the handheld would give.
+Result GuestError(FrondRapi* client, const frondDevice::Error& error) {
+    using frondDevice::ErrorCode;
+    if (error.ok()) return {};
+    uint32_t code = uint32_t(error.native);
+    if (!code) switch (error.code) {
+        case ErrorCode::notFound: code = notFound; break;
+        case ErrorCode::refused: code = accessDenied; break;
+        case ErrorCode::noSpace: code = diskFull; break;
+        case ErrorCode::alreadyExists: code = alreadyExists; break;
+        default: break;
     }
-    if (!FrondRapiCloseFile(client, handle) && !result.kind)
-        return GuestError(client, FrondRapiError(client));
+    Result result = GuestError(client, code);
+    // It names what a stopped change left on the handheld.
+    if (error.code == ErrorCode::uncertain || error.code == ErrorCode::incomplete) result.detail = error.message;
+    return result;
+}
+
+std::string Narrow(const Wide& text) {
+    std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t> convert;
+    return convert.to_bytes(std::u16string(text.begin(), text.end() - 1));
+}
+
+// The volume a Windows path is on, and the path there. The first folder can be a storage of its own.
+frondDevice::Path DevicePath(FrondRapi* client, const Wide& native) {
+    std::string path = Narrow(native);
+    std::replace(path.begin(), path.end(), '\\', '/');
+    if (path.front() != '/') path.insert(path.begin(), '/');
+    while (path.size() > 1 && path.back() == '/') path.pop_back();
+    const size_t end = std::min(path.find('/', 1), path.size());
+    std::u16string first = std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t>().from_bytes(path.substr(0, end));
+    first[0] = u'\\';
+    const Wide folder(first.c_str(), first.c_str() + first.size() + 1);
+    constexpr uint32_t storage = 0x110;
+    uint32_t attributes = 0;
+    if (end == 1 || !FrondRapiGetAttributes(client, folder.data(), &attributes) || (attributes & storage) != storage)
+        return {"\\", path, {}};
+    return {"\\" + path.substr(1, end - 1), end == path.size() ? "/" : path.substr(end), {}};
+}
+
+// Larger RAPI writes can stall on the DMA link.
+constexpr uint32_t partSize = 1024;
+
+// A file in ROM can't be moved aside. Where the handheld lets one be created over it, the new one covers it until it's
+// removed.
+Result CoverRom(FrondRapi* client, const Wide& path, const Bytes& bytes) {
+    const auto handle = FrondRapiReplace(client, path.data());
+    if (handle == UINT32_MAX) return GuestError(client, FrondRapiError(client));
+    Result result;
+    for (size_t at = 0; at < bytes.size() && !result.kind;) {
+        uint32_t count = 0;
+        if (!FrondRapiWritePart(client, handle, bytes.data() + at, uint32_t(std::min<size_t>(partSize, bytes.size() - at)), &count))
+            result = GuestError(client, FrondRapiError(client));
+        else if (!count) result = GuestError(client, diskFull);
+        at += count;
+    }
+    if (FrondRapiConnected(client) && !FrondRapiCloseFile(client, handle) && !result.kind)
+        result = GuestError(client, FrondRapiError(client));
+    if (result.kind && FrondRapiConnected(client)) FrondRapiRemove(client, path.data());
     return result;
 }
 
 Result Execute(FrondRapi* client, Operation operation, const Wide& path, const Wide& extra, Bytes& bytes) {
-    bool ok = false;
+    using frondDevice::ErrorCode;
+    if (operation == Operation::exec)
+        return FrondRapiRun(client, path.data(), extra.data()) ? Result{} : GuestError(client, FrondRapiError(client));
+    const auto device = frondDevice::BorrowWindowsMobile(client, partSize);
+    const auto at = DevicePath(client, path);
     switch (operation) {
-        case Operation::put:
-        case Operation::get: return Transfer(client, operation, path, bytes);
-        case Operation::exec: ok = FrondRapiRun(client, path.data(), extra.data()); break;
-        case Operation::remove: ok = FrondRapiRemove(client, path.data()); break;
-        case Operation::rename: ok = FrondRapiMove(client, path.data(), extra.data()); break;
-        case Operation::mkdir: ok = FrondRapiMakeDirectory(client, path.data()); break;
+        case Operation::get: {
+            bool full = false;
+            const auto read = device->Read(at, [&](const uint8_t* data, size_t size) {
+                if ((full = bytes.size() + size > rapiPayloadLimit)) return false;
+                bytes.insert(bytes.end(), data, data + size);
+                return true;
+            });
+            if (full) return {"protocol", tooLarge, 0, true};
+            return GuestError(client, read.error);
+        }
+        case Operation::put: {
+            size_t sent = 0;
+            const auto error = device->Write(at, frondDevice::WriteMode::replace, [&](uint8_t* out, size_t most) {
+                const size_t size = std::min(most, bytes.size() - sent);
+                std::copy_n(bytes.begin() + std::ptrdiff_t(sent), size, out);
+                sent += size;
+                return long(size);
+            }).error;
+            constexpr uint32_t inRom = 0x40;
+            uint32_t attributes = 0;
+            if (error.code == ErrorCode::refused && !sent && FrondRapiGetAttributes(client, path.data(), &attributes) &&
+                attributes & inRom)
+                return CoverRom(client, path, bytes);
+            return GuestError(client, error);
+        }
+        case Operation::remove: {
+            const auto there = device->Stat(at);
+            if (there.ok() && there.value.folder) return GuestError(client, accessDenied);
+            return GuestError(client, there.ok() ? device->Remove(at) : there.error);
+        }
+        case Operation::rename: {
+            const auto to = DevicePath(client, extra);
+            // The handheld copies a file that goes to another storage.
+            if (to.volume != at.volume)
+                return FrondRapiMove(client, path.data(), extra.data()) ? Result{} : GuestError(client, FrondRapiError(client));
+            return GuestError(client, device->Rename(at, to.path));
+        }
+        case Operation::mkdir: {
+            const auto error = device->MakeFolder(at);
+            return error.code == ErrorCode::alreadyExists ? Result{} : GuestError(client, error);
+        }
+        case Operation::exec: break;
     }
-    return ok ? Result{} : GuestError(client, FrondRapiError(client));
+    return {};
 }
 
 Result Dispatch(JsonDocument& request, std::string& data, bool& launched, RapiAccess& access) {
@@ -263,7 +331,7 @@ RapiResponse RapiReply(std::string& line, RapiAccess& access) {
     reply["ok"] = !result.kind;
     if (result.kind) {
         reply["kind"] = result.kind;
-        reply["message"] = result.message;
+        reply["message"] = result.detail.empty() ? result.message : result.detail.c_str();
         if (result.code) reply["code"] = result.code;
     }
     const auto fields = output.size();

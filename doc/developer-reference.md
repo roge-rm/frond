@@ -1008,6 +1008,27 @@ The replay is a text file with checksummed NMEA sentences, one per line. Put a b
 
 The control socket sends a `slider` event with `open` or `closed` when the slider moves.
 
+## Peripherals API
+
+Use `frondPeripheral::Peripherals` in `core/src/common/Peripherals.h` with the device type. Android uses `Peripherals.kt` with the device ID. The device profile lists present and working hardware. Use `hardware` to tell absent hardware from a pending driver. It includes the Spitz USB host on the shared cable connector.
+
+For a live change, pass the current attachment and any competing use of the connector. A successful result gives the control socket command. Wait for the reply before recording an attachment. The core checks the actual hardware again.
+
+- `port` checks a serial, infrared, Bluetooth or USB port. A fitted 3Fax occupies serial and the infrared keyboard uses the beam port.
+- `keyboard` checks the keyboard model and connector. Use `on` or `off` for infrared and `keyboard` or `off` for serial.
+- `card` checks the Series 7 and netBook PC Card slot and the netPad radio slot. Pass each accessory’s last reply, including whether storage occupies the slot. An inserted card can be ejected while another card’s state is unknown.
+- `usbChoices` lists the available dock choices. `usbHost` with an empty choice returns the command to read the dock. With the first word of its reply as the current attachment, request `drive`, `mouse`, `keyboard`, `printer` or `off`. Send the image path for a drive. Detach before changing accessories. On a Spitz board disconnect the USB cable before inserting a drive.
+
+## Messaging Centre API
+
+Use `frondRadio::MessagingCentre` in `core/src/common/radio/MessagingCentre.h`.
+
+- In a frontend, call `Open` on the messaging folder. Use `Register` with the saved machine ID and its SMS and MMS capabilities to get a stable number. Use `SendText`, `SendJpeg`, `Messages`, `AttachmentBytes`, `Retry` and `Discard` for the conversation.
+- In a running machine, call `Attach` once per mailbox. Pass the returned router, number and capabilities to the radio and the MMS service to the data connection. A second attachment fails while either service holds the number.
+- On the modem thread, use `Radio` to send SMS and poll for deliveries. Reserve space before acknowledging a delivery. Only an unknown number falls back to the paired line.
+- Use `Calls` for dialling, answering, hanging up and sending and receiving 8 kHz mono audio. Pass a cellular link for GSM. The default line echoes the CDMA test call.
+- Include `radio/MessagingFax.h` for `Fax`. Use `Publish` for each completed TIFF and `Pages` and `Read` with the machine’s cards folder. These operations also work when the machine is stopped.
+
 ## Treo 650 phone
 
 `phone-state` reads radio, SIM and signal state. Send `phone-power` with `on` or `off`, `phone-sim` with `in` or `out` on GSM with the radio off, and `phone-signal` with a number from 0 to 31. The controls return the new phone state.
@@ -1244,7 +1265,7 @@ Guest paths use Windows backslashes, escaped as required by JSON.
 
 | Operation | Other fields and result |
 | --- | --- |
-| `put` | `data` contains standard padded base64. Creates or replaces the file. An interrupted write can leave a partial file. |
+| `put` | `data` contains standard padded base64. Creates or replaces the file. The new copy is written as `.frond` beside the old file and then takes its place, so there has to be room for both (code 112 if not) and an error keeps the old file. A stopped write can leave the `.frond` or `.frond-old` copy, which the error names. A replaced file stays hidden and a read-only one is refused with code 5. A file in ROM is covered by the new one until you remove it, if the handheld allows it (Pocket PC 2003 does, Windows Mobile 5 answers code 5). |
 | `get` | The reply has the file as base64 in `data`. |
 | `exec` | Optional `args` is a Windows command line string. `launched:true` confirms the process started. |
 | `remove` | Deletes a file. |
