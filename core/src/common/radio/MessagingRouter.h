@@ -35,6 +35,8 @@ public:
     // Pending and Acknowledge are separate. Use one active consumer per number.
     virtual std::optional<Delivery> Pending(std::string_view destination) const;
     virtual uint64_t PollInterval() const { return 10'000'000; }
+    // Reject only a permanently unsupported delivery. Leave a busy inbox pending.
+    virtual bool Reject(std::string_view destination, uint64_t id);
     virtual bool Acknowledge(std::string_view destination, uint64_t id);
 
 private:

@@ -25,14 +25,18 @@ public:
         return Matches(number) && peer->Send(CellularSignal::Call);
     }
     bool Answer() { return peer && peer->Send(CellularSignal::Answer); }
-    void HangUp() {
+    void Reject() {
         if (peer) peer->Send(CellularSignal::HangUp);
+    }
+    void HangUp() {
+        Reject();
         ClearVoice();
     }
     bool SendSms(std::string_view number, const std::vector<uint8_t>& pdu) {
         return Matches(number) && peer->Send(CellularSignal::Sms, pdu);
     }
 
+    void ClearReceivedVoice() { samples.clear(); }
     void ClearVoice() {
         transmit.clear();
         samples.clear();
