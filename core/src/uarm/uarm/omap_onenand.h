@@ -68,6 +68,8 @@ private:
     std::array<std::array<uint8_t, spareBytes>, 2> dataSpare{};
     std::array<Protection, blocks> protection{};
     std::array<uint16_t, 8> addresses{};
+    // 0x95 queues up to 63 blocks before 0x94 supplies the last one.
+    std::array<uint16_t, 63> pendingErase{};
     uint16_t startBuffer = 0, lastCommand = 0, sysConfig1 = 0, sysConfig2 = 0;
     uint16_t status = 0, interrupt = 0, startBlock = 0;
     bool readId = false, otpMode = false, bootLoadPending = false;

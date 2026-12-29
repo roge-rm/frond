@@ -10,7 +10,7 @@
 #include "savestate/SavestateProbe.h"
 
 struct Omap2420SnapshotCodec {
-    static constexpr uint32_t version = 3;
+    static constexpr uint32_t version = 4;
     static constexpr uint32_t memoryVersion = 1;
     static constexpr uint32_t maxBoardBytes = 4u << 20;
 
@@ -268,6 +268,7 @@ struct Omap2420SnapshotCodec {
         board(check, live);
         value(check, live.fm.available);
         value(check, live.flash->bootLoadPending);
+        value(check, live.flash->pendingErase);
         return check.ok();
     }
 
@@ -279,6 +280,7 @@ struct Omap2420SnapshotCodec {
         board(writer, b);
         value(writer, b.fm.available);
         value(writer, b.flash->bootLoadPending);
+        value(writer, b.flash->pendingErase);
         if (bytes.size() > maxBoardBytes) { state.NotifyError(); return; }
         auto* boardChunk = state.GetChunk(ChunkType::omap2420, version);
         auto* memoryChunk = state.GetChunk(ChunkType::omap2420Memory, memoryVersion);
@@ -308,6 +310,10 @@ struct Omap2420SnapshotCodec {
         if (boardVersion >= 2) value(reader, b.fm.available);
         b.flash->bootLoadPending = false;
         if (boardVersion >= 3) value(reader, b.flash->bootLoadPending);
+        b.flash->pendingErase.fill(OmapOneNand::blocks);
+        if (boardVersion >= 4) value(reader, b.flash->pendingErase);
+        for (auto queued : b.flash->pendingErase)
+            if (queued > OmapOneNand::blocks) { loader.NotifyError(); return; }
         if (!reader.complete() || !boardChunk->IsAtEnd()) { loader.NotifyError(); return; }
         LoadChunkHelper memoryState(*memoryChunk);
         memory(memoryState, b);
