@@ -32,7 +32,12 @@ void SoC::SetEventClock(uint64_t (*clock)()) { eventClock = clock; }
 
 void SoC::SetFollowCoreClock(bool follow) {
     followCoreClock = follow;
-    if (cpu) cpuSetJitMemoryCost(cpu, follow);
+    if (cpu) {
+        const bool savedCache = cpuJitMemoryCost(cpu);
+        cpuSetJitMemoryCost(cpu, follow);
+        // The cost cache changes the session layout.
+        if (cpuJitMemoryCost(cpu) != savedCache) savestate->Reset();
+    }
 }
 
 void SoC::SetClockMultiplier(uint32_t num, uint32_t den) {
