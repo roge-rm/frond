@@ -421,7 +421,7 @@ struct Be300Board : MipsBus {
         else if (a - 0x1fc00000u <= sizeof rom - n) v = load(rom + (a - 0x1fc00000u), n);
         else if (a - 0xa000000 <= asic.size() - n) {
             a -= 0xa000000;
-            if (a >= 0xc000 && a < 0xe000 && cf.occupied()) {
+            if (a >= 0xc000 && (a < 0xe000 || (cf.camera.inserted && a < 0xe42e)) && cf.occupied()) {
                 v = cf.access(a,n,false,0,asic[0xa000] & 1);
                 cfIrq();
             } else if (a == 0xb000) {
@@ -441,7 +441,7 @@ struct Be300Board : MipsBus {
         if (a < ram.size() && n <= ram.size() - a) store(&ram[a], n, v);
         else if (a - 0xa000000 <= asic.size() - n) {
             a -= 0xa000000;
-            if (a >= 0xc000 && a < 0xe000 && cf.occupied()) {
+            if (a >= 0xc000 && (a < 0xe000 || (cf.camera.inserted && a < 0xe42e)) && cf.occupied()) {
                 cf.access(a,n,true,v,asic[0xa000] & 1);
                 cfIrq();
                 return true;
