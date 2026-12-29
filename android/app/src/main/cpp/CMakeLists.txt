@@ -92,9 +92,10 @@ set_source_files_properties(${vo_aac_c} PROPERTIES
     COMPILE_OPTIONS "-fwrapv;-fvisibility=hidden")
 core_sources("${UARM}" SOURCE_CXX_NATIVE uarm_cxx)
 core_sources("${UARM}" SOURCE_CXX_SH3 sh3_cxx)
+core_sources("${UARM}" SOURCE_CXX_MIPS mips_cxx)
 core_sources("${UARM}" SOURCE_CXX_V30 v30_cxx)
 core_sources("${UARM}" M68K32_SOURCES m68k32_cxx)
-list(APPEND uarm_cxx ${sh3_cxx} ${v30_cxx} ${m68k32_cxx})
+list(APPEND uarm_cxx ${mips_cxx} ${sh3_cxx} ${v30_cxx} ${m68k32_cxx})
 core_sources("${COMMON}" SOURCE_C common_c)
 core_sources("${COMMON}" SOURCE_CXX common_cxx)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS

@@ -1,0 +1,153 @@
+#include "Be300Soc.h"
+
+#include "device_profile5.h"
+#include "../../mips/be300_delay.h"
+#include "../../mips/be300_state.h"
+#include "../../mips/mips_runner.h"
+
+struct Be300Soc::Machine {
+    Be300Board board;
+    MipsCpu cpu{board, MipsChip::VR4131};
+    MipsRunner runner;
+    Be300Delay delay;
+    explicit Machine(bool fast) : runner(fast ? MipsRunner::Engine::Fast : MipsRunner::Engine::Exact) {
+        cpu.pclockHz = board.units.hz;
+    }
+};
+
+Be300Soc::Be300Soc(bool fast) : machine(new Machine(fast)), fast(fast) {
+    ramSize = deviceProfile5(GetDeviceType())->minRam;
+    displayConfiguration = deviceConfigurationDisplayConfigForDevice(GetDeviceType(), GetDisplayMode());
+    SetBattery(battery);
+}
+Be300Soc::~Be300Soc() = default;
+Be300Board& Be300Soc::Board() { return machine->board; }
+MipsCpu& Be300Soc::Cpu() { return machine->cpu; }
+uint64_t Be300Soc::CoreHz() const { return machine->board.units.hz; }
+DisplayMode Be300Soc::GetDisplayMode() { return deviceProfile5(GetDeviceType())->defaultDisplay; }
+Buffer Be300Soc::GetRomData() { return {sizeof Board().rom, Board().rom}; }
+
+std::unique_ptr<Be300Soc> Be300Soc::Create(const Bytes& rom, const Bytes& nand, bool fast) {
+    std::unique_ptr<Be300Soc> soc(new Be300Soc(fast));
+    auto& b = soc->Board();
+    if (rom.size() != sizeof b.rom || be300Image::import(rom,nand,b.raw) != be300Image::Image::ce3)
+        return {};
+    std::copy(rom.begin(), rom.end(), b.rom);
+    return soc;
+}
+
+bool Be300Soc::SetBattery(const BatteryPower& value) {
+    battery = value;
+    Board().battery(value.Percent(), value.ExternalPower());
+    return true;
+}
+void Be300Soc::Reset() {
+    SoC::Reset();
+    Board().key(Be300Board::Power, false);
+    releasePower = 0;
+    Board().resetSwitch(Cpu());
+    rtcFraction = 0;
+    machine->delay = {};
+}
+void Be300Soc::HardReset() {
+    Reset();
+    Board().key(Be300Board::Power, true);
+    releasePower = ns + 500000000;
+}
+void Be300Soc::ForwardClock(uint64_t seconds) {
+    auto& u = Board().units;
+    uint64_t ticks = seconds * 32768;
+    if (PowerSleeping() && u.alarmTicks() && u.alarmTicks() <= ticks) {
+        ticks -= u.alarmTicks();
+        if (u.wakeAlarm(Cpu())) ++wakes;
+    }
+    u.forwardTicks(ticks);
+}
+bool Be300Soc::PowerSleeping() const { return machine->cpu.cp0.power == MipsCpu::Hibernate; }
+void Be300Soc::OnWakeup() { if (Board().wakePower(Cpu())) ++wakes; }
+
+uint64_t Be300Soc::Run(uint64_t limit, uint64_t) {
+    auto& b = Board();
+    auto& c = Cpu();
+    auto& r = machine->runner;
+    uint64_t done = 0;
+    const auto hz = CoreHz();
+    r.canBatch = [&](uint32_t pc, unsigned count) {
+        unsigned span = count + 8;
+        return done + span < limit && 0x9fc00510u - pc > count*4 &&
+               0x80f027d4u - pc > count*4 && b.quiet(c, span);
+    };
+    auto after = [&](uint32_t, MipsCpu::Fault, uint64_t cycles) {
+        done += cycles;
+        auto before = c.cost.cycles;
+        b.advance(c, cycles);
+        if (c.cost.cycles > before) done += c.cost.cycles - before;
+        if (c.pc == 0x9fc00510 || c.pc == 0x80f027d4) {
+            before = c.cost.cycles;
+            if (limit > done) machine->delay.skip(b,c,std::min<uint64_t>((limit-done)/3, 65536));
+            done += c.cost.cycles - before;
+        }
+        return done < limit && !PowerSleeping() && !c.trace && CoreHz() == hz;
+    };
+    while (done < limit && CoreHz() == hz) {
+        if (PowerSleeping()) {
+            // The ROM uses a short alarm to latch the clock divider at first boot.
+            auto ticks = b.units.alarmTicks();
+            const auto available = std::min<uint64_t>(limit - done, hz);
+            auto wait = available * 32768 + rtcFraction;
+            if (!ticks || ticks > wait / hz) {
+                b.units.forwardTicks(wait / hz);
+                rtcFraction = wait % hz;
+                done += available;
+                continue;
+            }
+            done += (ticks * hz - rtcFraction + 32767) / 32768;
+            rtcFraction = 0;
+            if (b.units.wakeAlarm(c)) ++wakes;
+        } else if (c.cp0.power != MipsCpu::Running) {
+            auto pc = c.pc;
+            auto before = c.cost.cycles;
+            if (c.cp0.power == MipsCpu::Standby) c.cost.cycles += 16;
+            auto fault = c.stepSystem();
+            after(pc, fault, c.cost.cycles - before);
+        } else {
+            r.run(c, 32768, after);
+        }
+    }
+    r.canBatch = {};
+    fraction += done * 1000000000ull;
+    ns += fraction / hz;
+    fraction %= hz;
+    if (releasePower && ns >= releasePower) {
+        b.key(Be300Board::Power, false);
+        releasePower = 0;
+    }
+    return done;
+}
+
+bool Be300Soc::Save() {
+    saved.clear();
+    StateWriter w(saved);
+    w.Do64(ns).Do64(fraction).Do64(wakes).Do64(releasePower).Do64(rtcFraction);
+    be300State(w,Board(),Cpu());
+    return true;
+}
+
+bool Be300Soc::Load(size_t size, void* bytes) {
+    if (!bytes || !size) return false;
+    auto next = std::make_unique<Machine>(fast);
+    uint64_t time{}, remainder{}, wakeCount{}, release{}, phase{};
+    StateReader reader(static_cast<const uint8_t*>(bytes),size);
+    reader.Do64(time).Do64(remainder).Do64(wakeCount).Do64(release).Do64(phase);
+    be300State(reader,next->board,next->cpu);
+    if (!reader.complete() || phase >= CoreHz() || remainder >= next->board.units.hz ||
+        std::memcmp(Board().rom,next->board.rom,sizeof Board().rom)) return false;
+    machine = std::move(next);
+    ns = time;
+    fraction = remainder;
+    wakes = wakeCount;
+    rtcFraction = phase;
+    releasePower = release;
+    SetBattery(battery);
+    return true;
+}

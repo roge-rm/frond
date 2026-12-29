@@ -22,6 +22,8 @@ class Vr41xxUnits {
         unsigned div = regs[0x15] & 7;
         return get(0x124,4) > (master + clocks) / div - master / div;
     }
+    uint64_t alarmTicks() const { return (get(0x108,6) - elapsed()) & ((1ull << 48) - 1); }
+    void forwardTicks(uint64_t ticks) { tick(ticks); }
     bool wakeAlarm(MipsCpu& cpu);
     uint32_t hz;
     uint64_t elapsed() const { return get(0x100, 6); }

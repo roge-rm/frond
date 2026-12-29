@@ -310,6 +310,7 @@ SOURCE_CXX_NATIVE =						\
 	native/SdlRenderer.cpp				\
 	native/SdlEventHandler.cpp			\
 	native/JornadaSoc.cpp				\
+	native/Be300Soc.cpp \
 	native/SdlAudioDriver.cpp			\
 	native/ZodiacRtMidi.cpp				\
 	native/MagicCapLinkSession.cpp \
@@ -323,7 +324,7 @@ SOURCE_CXX_NATIVE =						\
 	native/main.cpp
 
 # The infrared phone's and Wi-Fi's slirp side (common/net), ahead of libcommon.a.
-SOURCE_CXX_MIPS = ../mips/MipsCpu.cpp ../mips/mips_cost.cpp ../mips/mips_cp0.cpp ../mips/mips_disasm.cpp
+SOURCE_CXX_MIPS = ../mips/vr41xx_units.cpp ../mips/MipsCpu.cpp ../mips/mips_cost.cpp ../mips/mips_cp0.cpp ../mips/mips_disasm.cpp
 MIPS_OBJECTS = $(SOURCE_CXX_MIPS:../mips/%.cpp=$(BUILDDIR_NATIVE)/mips/%.o)
 SOURCE_CXX_SH3 = ../sh3/sh3_cpu.cpp ../sh3/sh3_mmu.cpp
 SH3_OBJECTS = $(SOURCE_CXX_SH3:../sh3/%.cpp=$(BUILDDIR_NATIVE)/sh3/%.o)

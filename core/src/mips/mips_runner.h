@@ -299,6 +299,11 @@ class MipsRunner {
     } stats;
     bool profile = std::getenv("FROND_MIPS_STATS") != nullptr;
 
+    enum class Engine { Exact, Fast };
+    explicit MipsRunner(Engine engine) : single(false), fast(engine == Engine::Fast) {
+        if (fast) lite.resize(4096, Lite{0,0,0,0,true,false,false});
+    }
+
     explicit MipsRunner(bool reference = false) : single(reference) {
         const char* env = std::getenv("FROND_MIPS_SINGLE_STEP");
         single |= env && !std::strcmp(env, "1");
