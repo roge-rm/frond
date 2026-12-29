@@ -2,6 +2,7 @@ package com.rm.frond
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.util.Log
 import android.graphics.ImageFormat
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
@@ -46,8 +47,8 @@ class PhoneCamera(
         val handler = Handler(t.looper)
         val r = try {
             ImageReader.newInstance(width, height, ImageFormat.YUV_420_888, 2)
-        } catch (_: Exception) {
-            return fail("Couldn't start the camera")
+        } catch (e: Exception) {
+            return fail("Couldn't start the camera", e)
         }
         reader = r
         r.setOnImageAvailableListener({ source ->
@@ -83,17 +84,17 @@ class PhoneCamera(
                                 try {
                                     val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply { addTarget(r.surface) }.build()
                                     s.setRepeatingRequest(request, null, handler)
-                                } catch (_: Exception) { fail("Couldn't start the camera") }
+                                } catch (e: Exception) { fail("Couldn't start the camera", e) }
                             }
                             override fun onConfigureFailed(s: CameraCaptureSession) = fail("Couldn't start the camera")
                         }, handler)
-                    } catch (_: Exception) { fail("Couldn't start the camera") }
+                    } catch (e: Exception) { fail("Couldn't start the camera", e) }
                 }
                 override fun onDisconnected(camera: CameraDevice) { camera.close(); fail("The camera was taken by another app") }
                 override fun onError(camera: CameraDevice, error: Int) { camera.close(); fail("Camera error $error") }
             }, handler)
-        } catch (_: Exception) {
-            fail("Couldn't open the camera")
+        } catch (e: Exception) {
+            fail("Couldn't open the camera", e)
         }
     }
 
@@ -123,8 +124,9 @@ class PhoneCamera(
         } catch (_: Exception) { false }
     }
 
-    private fun fail(why: String) {
+    private fun fail(why: String, e: Exception? = null) {
         if (stopped) return
+        Log.w("Frond", "camera: $why", e)
         frames.close()
         failed(why)
     }
