@@ -63,6 +63,7 @@ internal class ZaurusPcLink(
     fun displayName(entry: Entry) = if (choosingCard) cardName(entry.name) else entry.name
 
     private fun cardName(name: String) = when (name) {
+        "Main_Memory" -> "Main Memory"
         "SD_Card" -> "SD card"
         "CF_Card" -> "CF card"
         else -> name

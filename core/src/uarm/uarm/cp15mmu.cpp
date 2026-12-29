@@ -1076,6 +1076,10 @@ static bool cp15prvCoprocRegXferFunc(struct ArmCpu* cpu, void* userData, bool tw
             break;
 
         case 15:
+            // Cotulla's cache sweep toggles the mini data cache, which has no separate backing here.
+            if (cp15->cpuid == 0x69052922u && !read && CRm == 15 && op2 == 3 &&
+                (val == 0 || val == 8))
+                goto success;
             if (cp15->xscale && op2 == 0 && (CRm == 1 || (read && CRm == 0 && cp15->xscaleCparReadAlias))) {
                 if (read)
                     val = cpuGetCPAR(cp15->cpu);

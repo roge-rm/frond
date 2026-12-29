@@ -56,14 +56,14 @@ object RunningMenu {
         rows += Row(Id.DISPLAY, "Settings…", group = 1)
         if (device.phoneRadio) rows += Row(Id.PHONE, "Phone…", onOff(s.phonePowered), enabled = !s.busy, group = 1)
         rows += Row(Id.CONNECTIONS, "Connections…", group = 1)
-        if (device.zaurus) {
+        if (device.zaurus || device.a300) {
             val portUse = when {
                 s.zaurusUsbDriveAttached == true -> "USB flash drive inserted"
                 s.zaurusUsbCable != null && s.zaurusUsbCable != ZaurusUsbMode.OFF -> "USB cable connected"
                 else -> null
             }
             rows += Row(Id.PC_LINK, "PC Link…", portUse,
-                enabled = !s.busy && ZaurusUsbMode.portFree(s.zaurusUsbCable, s.zaurusUsbDriveAttached), group = 1)
+                enabled = !s.busy && ZaurusUsbMode.portFree(s.zaurusUsbCable, if (device.a300) false else s.zaurusUsbDriveAttached), group = 1)
         }
         rows += Row(Id.SCREENSHOT, "Screenshot", group = 1)
         rows += Row(Id.TOUCH_CONTROLS, "Touch controls", if (s.touchHidden) "Hidden" else "Shown", group = 2)

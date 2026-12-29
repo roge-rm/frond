@@ -1838,6 +1838,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
                                  ? tr("Clear programs, settings and files in RAM? iPAQ File Store and the SD card are kept.")
                              : frondFirmware::isRx5915(currentDevice())
                                  ? tr("Erase programs, settings and files? iPAQ File Store and the SD card are kept.")
+                             : frondFirmware::isA300(currentDevice())
+                                 ? tr("Clear internal memory? SD and CF cards are kept.")
                                  : tr("Erase everything on the %1?").arg(deviceLabel());
         QMessageBox box(QMessageBox::Warning, tr("Hard reset"), message, QMessageBox::NoButton, this);
         auto* erase = box.addButton(maemo ? tr("Restart") : cleanBoot ? tr("Clean boot") : tr("Erase"), QMessageBox::DestructiveRole);
@@ -2672,7 +2674,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
                 attachSerial();
             }
             if (command == "usb-mode") {
-                if (frondFirmware::isZaurus(runningDevice) && !stopping) send("usb-state");
+                if ((frondFirmware::isZaurus(runningDevice) || frondFirmware::isA300(runningDevice)) && !stopping) send("usb-state");
                 else showUsb("off " + message);
             }
             if (command == "irda-mode") {
@@ -2933,7 +2935,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if ((command == "network-state" || (command == "network-mode" && networkStartReply)) && !stopping && !frondFirmware::isDana(runningDevice)) { send("keyboard-state"); return; }
         if (command == "keyboard-state" && !stopping && frondFirmware::capabilities(runningDevice).serial && serialArgument() != "off") { send("serial-state"); return; }
         if ((command == "keyboard-state" || command == "serial-state") && !stopping &&
-            (frondFirmware::isZaurus(runningDevice) ||
+            (frondFirmware::isZaurus(runningDevice) || frondFirmware::isA300(runningDevice) ||
              (frondFirmware::capabilities(runningDevice).usb && usbArgument() != "off"))) { send("usb-state"); return; }
         const bool m68k = frondFirmware::runs68k(runningDevice);
         // frond-68k: slot 1's card goes in by path now when the core left it out at start.
@@ -3433,15 +3435,16 @@ void MainWindow::refresh() {
     // Windows CE's USB is a network link (RNDIS): on or off, no endpoint.
     const bool usbNetwork = frondFirmware::usbNetwork(currentDevice());
     // Rows the device doesn't take are hidden in the list and disabled, so the wheel and arrow keys skip them too.
+    const bool a300 = frondFirmware::isA300(currentDevice());
     offerMode(usb, "on", usbNetwork && !zaurus);
-    offerMode(usb, "pty", !usbNetwork || ipaq210);
-    offerMode(usb, "tcp", !usbNetwork || ipaq210);
+    offerMode(usb, "pty", !a300 && (!usbNetwork || ipaq210));
+    offerMode(usb, "tcp", !a300 && (!usbNetwork || ipaq210));
     offerMode(usb, "sync", usbSyncAvailable);
     offerMode(usb, "storage-probe", zaurus);
-    offerMode(usb, "pc-link", zaurus);
+    offerMode(usb, "pc-link", zaurus || a300);
     const auto usbMode = usb->currentData().toString();
     if (usbMode != "off") {
-        const bool available = zaurus ? usbMode == "storage-probe" || usbMode == "pc-link"
+        const bool available = zaurus || a300 ? usbMode == "pc-link" || (zaurus && usbMode == "storage-probe")
             : (usbNetwork && usbMode == "on") ||
               ((!usbNetwork || ipaq210) && (usbMode == "pty" || usbMode == "tcp")) ||
               (usbMode == "sync" && usbSyncAvailable);
@@ -3454,7 +3457,7 @@ void MainWindow::refresh() {
     const bool usbJornada820 = int(currentDevice()) == deviceTypeHpJornada820;
     usbLabel->setText(deviceTypeIsJornada5(int(currentDevice())) && !usbJornada820 ? tr("USB serial")
                           : usbJornada820 ? tr("USB") : h4350 ? tr("USB ActiveSync") : frondFirmware::isMaemo(currentDevice()) ? tr("USB cable")
-                          : usbNetwork ? tr("USB") : tr("USB HotSync"));
+                          : a300 ? tr("USB cable") : usbNetwork ? tr("USB") : tr("USB HotSync"));
     part(usbLabel, DeviceHardware5::usb, {});
     usb->setItemText(usb->findData("on"), ipaq210 ? tr("ActiveSync cable") : tr("On"));
     // A port field shows only for the mode that uses it.
@@ -6387,7 +6390,7 @@ QString MainWindow::usbArgument() const {
 // or, for a network link, "on <bus phase>[ rndis up| rndis starting]".
 void MainWindow::showUsb(const QString& state) {
     const auto parts = state.split(' ');
-    zaurusUsbCableAttached = !state.isEmpty() && frondFirmware::isZaurus(runningDevice) && parts[0] != "off";
+    zaurusUsbCableAttached = !state.isEmpty() && (frondFirmware::isZaurus(runningDevice) || frondFirmware::isA300(runningDevice)) && parts[0] != "off";
     if (!state.isEmpty()) {
         usb->setCurrentIndex(std::max(0, usb->findData(parts[0])));
         if (parts[0] == "tcp" && parts.size() > 1) {
@@ -6410,7 +6413,8 @@ void MainWindow::showUsb(const QString& state) {
     if (!state.isEmpty()) refresh();
 }
 void MainWindow::loadUsbSettings() {
-    const auto value = frondFirmware::isZaurus(runningDevice) ? QStringLiteral("off") : runningPreferences.usb;
+    const auto value = frondFirmware::isZaurus(runningDevice) || frondFirmware::isA300(runningDevice)
+        ? QStringLiteral("off") : runningPreferences.usb;
     usb->setCurrentIndex(std::max(0, usb->findData(value.startsWith("tcp:") ? QString("tcp") : value)));
     usbPort->setValue(value.startsWith("tcp:") ? value.mid(4).toInt() : 5024);
     for (auto* source : {&usbPrint, &irPrint, &pcPrint, &serialPrint}) { source->held.clear(); source->status = {}; source->stage = PrinterStage::None; source->dir.reset(); }

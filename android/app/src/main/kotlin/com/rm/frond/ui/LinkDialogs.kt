@@ -366,9 +366,10 @@ fun LinkChoiceDialog(kind: LinkKind, model: RunningModel, onDismiss: () -> Unit)
                 )
             }
         }
-        LinkKind.USB -> if (model.device.zaurus) {
+        LinkKind.USB -> if (model.device.zaurus || model.device.a300) {
             val current = model.zaurusUsbCable ?: return
-            ConnectionChoiceDialog("USB cable", current.arg, onDismiss, ZaurusUsbMode.choices()) {
+            val choices = ZaurusUsbMode.choices().filterNot { model.device.a300 && it.first == ZaurusUsbMode.DRIVE_PROBE.arg }
+            ConnectionChoiceDialog("USB cable", current.arg, onDismiss, choices) {
                 onDismiss()
                 ZaurusUsbMode.fromState(it)?.let(model::changeZaurusUsbCable)
             }

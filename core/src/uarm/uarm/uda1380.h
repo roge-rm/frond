@@ -21,7 +21,7 @@
 class Uda1380 : public S3cIicDevice {
    public:
     static constexpr uint8_t address = 0x1a;
-    Uda1380() { reset(); }
+    explicit Uda1380(uint8_t busAddress = address) : busAddress(busAddress) { reset(); }
     void reset() {
         for (auto& r : regs) r = 0;
         regs[0x00] = 0x0502;
@@ -35,7 +35,7 @@ class Uda1380 : public S3cIicDevice {
     }
 
     void start(uint8_t addressByte) override {
-        if ((addressByte >> 1) != address) phase = idle;
+        if ((addressByte >> 1) != busAddress) phase = idle;
         else phase = (addressByte & 1) ? reading : pointerNext;
         readHigh = true;
     }
@@ -129,6 +129,7 @@ class Uda1380 : public S3cIicDevice {
     }
 
     enum : uint8_t { idle, pointerNext, valueHigh, valueLow, reading };
+    uint8_t busAddress;
     uint16_t regs[0x80];
     uint8_t pointer, phase, high;
     bool readHigh = true;

@@ -1522,7 +1522,7 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
                     if (device.usb) (if (model.usbSync) "Sync Manager" else relayText(model.usb)) else device.reasonFor(Device.USB)) { choosing = LinkKind.USB }
             ConnRow.ZAURUS_USB -> {
                 val cable = model.zaurusUsbCable
-                val drive = model.zaurusUsbDriveAttached
+                val drive = if (device.a300) false else model.zaurusUsbDriveAttached
                 val ready = model.busy == null && !model.waitingForGdb
                 when {
                     drive == true -> ConnItem("USB cable", false, "USB flash drive inserted") { }

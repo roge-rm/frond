@@ -243,9 +243,10 @@ void ZaurusPcLink::Close() {
 ZaurusPcLink::Reply ZaurusPcLink::Command(UsbHostBridge& bridge, SocPXA& soc, const std::string& command,
                                          const std::string& argument) {
     if (impl->bridge && bridge.RouteGeneration() != impl->generation) Close();
-    const bool removable = soc.GetDeviceType() == deviceTypeAkita;
+    const bool mainMemory = soc.GetDeviceType() == deviceTypeA300;
+    const bool volumes = mainMemory || soc.GetDeviceType() == deviceTypeAkita;
     if (command == "zaurus-pc-link-open") {
-        const Reply opened{true, "opened", removable ? "removable" : ""};
+        const Reply opened{true, "opened", volumes ? "removable" : ""};
         if (impl->bridge) return opened;
         if (bridge.Host()) return {false, "busy", "The virtual USB cable is already in use."};
         auto endpoint = std::make_shared<Endpoint>();
@@ -292,7 +293,7 @@ ZaurusPcLink::Reply ZaurusPcLink::Command(UsbHostBridge& bridge, SocPXA& soc, co
     impl->result.clear();
     impl->error.clear();
     std::optional<zaurusPcLink::RemovableVolumes> cards;
-    if (removable) cards = zaurusPcLink::RemovableVolumes{soc.SdInserted(), soc.CompactFlashInserted()};
+    if (volumes) cards = zaurusPcLink::RemovableVolumes{soc.SdInserted(), soc.CompactFlashInserted(), mainMemory};
     impl->job.Start([state = impl.get(), command, remote = std::move(remote), local = std::move(local), cards] {
         try {
             state->Run(command, remote, local, cards);

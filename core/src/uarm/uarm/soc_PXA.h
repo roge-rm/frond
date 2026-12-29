@@ -30,6 +30,7 @@ class LifeDriveBoard;
 class PalmDocBoard;
 struct MicrodriveDisk;
 class Treo650BootBoard;
+class A300Board;
 class H4350Board;
 class X51vBoard;
 struct PxaAC97;
@@ -124,7 +125,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     uint32_t ResetCount() const { return resetCount; }
     bool SpitzUpdateModeAvailable();
 
-    bool GuestServicesSupported() const override { return !h4350Board && !x51vBoard; }
+    bool GuestServicesSupported() const override { return !a300Board && !h4350Board && !x51vBoard; }
     // The Treo 650 runs guest calls through its own PACE in RAM (TreoPace); the others through SocGeneric.
     bool RunToPaceSyscall(uint16_t syscall, uint64_t maxCycles, uint64_t cyclesPerSecond) override;
     bool ExecuteInjected(uint64_t maxCycles, uint64_t cyclesPerSecond) override;
@@ -164,6 +165,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     std::string SpitzCfNetworkState() const;
     // Select the protocol of the next card in the SD/MMC slot.
     bool SetSpitzMmcCard(bool legacyMmc);
+    void AttachA300Backpack();
     bool SpitzMmcCard() const;
     uint64_t Run(uint64_t maxCycles, uint64_t cyclesPerSecond) override;
     uint64_t CoreHz() const override;
@@ -297,6 +299,9 @@ class SocPXA : public SocGeneric<SocPXA> {
             [](void* context) { return static_cast<SocPXA*>(context)->UsbBoardListening(); }, this);
         if (GetDeviceType() == deviceTypeH4350) return UsbDevicePort(udc1,
             [](void* context) { return static_cast<SocPXA*>(context)->UsbTestCableAttached(); }, this);
+        // Stock masks the reset interrupt after reset, while GPIO50 keeps the pull-up connected.
+        if (GetDeviceType() == deviceTypeA300) return UsbDevicePort(udc1,
+            [](void* context) { return static_cast<SocPXA*>(context)->UsbBoardListening(); }, this, true);
         if(GetDeviceType()==deviceTypeZire31 || deviceProfileIsE2Board5(GetDeviceType()))return UsbDevicePort(udc1);
         if (GetDeviceType() == deviceTypeClieNZ90) return deviceTg50UsbPort(dev);
         if(deviceTypeIsClieTg5(GetDeviceType()) || deviceTypeIsPxaTungsten5(GetDeviceType()))return UsbDevicePort(udc1,
@@ -416,6 +421,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     // The Tungsten T5 and LifeDrive.
     bool LatePalmBoard() const { return palmDocBoard || lifeDriveBoard; }
     class PxaSocketWifi* PcmciaWifi();
+    std::unique_ptr<A300Board> a300Board;
     std::unique_ptr<H4350Board> h4350Board;
     std::unique_ptr<X51vBoard> x51vBoard;
     std::vector<uint8_t> x51vFirmware;
@@ -453,6 +459,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     PxaUart *ffUart{nullptr}, *hwUart{nullptr}, *stUart{nullptr}, *btUart{nullptr};
     PxaUart *irUart{nullptr};  // Board wiring; not session state.
     bool h4350UsbCableAttached{};
+    bool a300UsbCableAttached{};
     PxaSsp *ssp[3]{nullptr, nullptr, nullptr};
     PxaGpio *gpio{nullptr};
     PxaAC97 *ac97{nullptr};

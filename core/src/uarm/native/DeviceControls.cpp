@@ -5516,6 +5516,21 @@ void paintIpaqH3600Controls(Canvas& canvas, const DeviceControlProfile& profile,
 
 // Compaq iPAQ H3800: the silver face to a shallow chin, the dark underside under it, small chrome
 // keys and the wide oval joypad in a chrome rim.
+void paintA300Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed) {
+    const float height = profile.height;
+    const int offset = (width - profile.width) / 2;
+    canvas.paint(0, 0, width, height, [](float, float) { return 1.f; },
+                 [height](float, float y, Rgb) {
+                     return mix(Rgb{225, 226, 229}, Rgb{182, 187, 195}, clamp01(y / height));
+                 });
+    for (size_t i = 0; i < profile.count; ++i) {
+        const auto& button = profile.buttons[i];
+        SDL_Rect rect = button.bounds;
+        rect.x += offset;
+        paintIpaqRoundKey(canvas, rect, (pressed & deviceKeyBit(button.key)) != 0, button.icon, 0.8f, true);
+    }
+}
+
 void paintIpaqH3800Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed) {
     const float W=width,H=profile.height;
     const int ox=(width-profile.width)/2;
@@ -14129,6 +14144,7 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::ipaqH3600: paintIpaqH3600Controls(canvas,profile,width*u,pressed,ipaqH3600Look);break;
         case DeviceControlStyle::ipaqH3700: paintIpaqH3600Controls(canvas,profile,width*u,pressed,ipaqH3700Look);break;
         case DeviceControlStyle::ipaqH3800: paintIpaqH3800Controls(canvas,profile,width*u,pressed);break;
+        case DeviceControlStyle::a300: paintA300Controls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::jornada545: paintJornada540Controls(canvas,profile,width*u,pressed,jornada545Look);break;
         case DeviceControlStyle::jornada548: paintJornada540Controls(canvas,profile,width*u,pressed,jornada548Look);break;
         case DeviceControlStyle::jornada720:

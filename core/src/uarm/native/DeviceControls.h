@@ -43,7 +43,7 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 ngage, ngageQd,
                                 nokia9000, nokia9000Closed, nokia9110, nokia9110Closed, nokia9210, nokia9210Closed,
                                 nokia9300, nokia9300i, nokia9300Closed, nokia9500, nokia9500Closed, nokiaE90, nokiaE90Closed,
-                                jornada820, newtonMp2x00 };
+                                jornada820, newtonMp2x00, a300 };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -1076,6 +1076,25 @@ inline const DeviceControlProfile& ipaqH3600Controls(DeviceControlStyle style) {
 // pad in a chrome rim with a faint cross. The silver face ends in a shallow curve at row 292 with
 // the dark underside below it; the dark side grips are outside the strip.
 constexpr int ipaqH3800FaceBottom=292;
+inline const DeviceControlProfile& a300Controls() {
+    using Icon = DeviceControlIcon;
+    static constexpr DeviceButton buttons[] = {
+        {keyIdHard1, {36, 25, 42, 35}, "Home", Icon::home},
+        {keyIdHard2, {187, 72, 42, 35}, "Menu", Icon::menu},
+        {keyIdHard3, {162, 25, 42, 35}, "OK", Icon::ok},
+        {keyIdHard4, {11, 72, 42, 35}, "Cancel", Icon::back},
+        {keyIdUp, {107, 16, 26, 29}, "Up", Icon::up},
+        {keyIdDown, {107, 86, 26, 29}, "Down", Icon::down},
+        {keyIdLeft, {78, 52, 25, 28}, "Left", Icon::left},
+        {keyIdRight, {137, 52, 25, 28}, "Right", Icon::right},
+        {keyIdSelect, {108, 53, 24, 26}, "Select", Icon::select},
+        {keyIdPower, {9, 121, 30, 21}, "Power", Icon::power},
+    };
+    static constexpr DeviceControlProfile profile{240, 150, buttons, std::size(buttons),
+        {}, 0, {}, DeviceControlStyle::a300};
+    return profile;
+}
+
 inline const DeviceControlProfile& ipaqH3800Controls() {
     static const DeviceButton keys[] = {
         {keyIdHard1, {12,122,44,44}, "Calendar", DeviceControlIcon::calendarGrid, 22},
@@ -4171,6 +4190,7 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::ipaqH3600: return ipaqH3600Controls(DeviceControlStyle::ipaqH3600);
         case DeviceArt::ipaqH3700: return ipaqH3600Controls(DeviceControlStyle::ipaqH3700);
         case DeviceArt::ipaqH3800: return ipaqH3800Controls();
+        case DeviceArt::a300: return a300Controls();
         case DeviceArt::jornada545: return jornada540Controls(DeviceControlStyle::jornada545);
         case DeviceArt::jornada548: return jornada540Controls(DeviceControlStyle::jornada548);
         case DeviceArt::jornada720: return jornada720Controls(DeviceControlStyle::jornada720);

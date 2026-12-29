@@ -190,6 +190,7 @@ QString ZaurusPcLinkDialog::pathFor(const QString& name) const {
 }
 
 QString ZaurusPcLinkDialog::cardName(const QString& name) const {
+    if (name == "Main_Memory") return tr("Main Memory");
     if (name == "SD_Card") return tr("SD card");
     if (name == "CF_Card") return tr("CF card");
     return name;

@@ -1755,13 +1755,13 @@ class RunningModel(
         private set
 
     fun acceptUsbCable(state: String) {
-        if (device.zaurus) zaurusUsbCable = ZaurusUsbMode.fromState(state)
+        if (device.zaurus || device.a300) zaurusUsbCable = ZaurusUsbMode.fromState(state)
         else if (device.usbNetwork) usbCable = state.startsWith("on")
     }
 
     fun loadUsbCable() {
         val l = link ?: return
-        if ((!device.usbNetwork && !device.zaurus) || waitingForGdb) return
+        if ((!device.usbNetwork && !device.zaurus && !device.a300) || waitingForGdb) return
         activity.lifecycleScope.launch {
             val reply = withContext(Dispatchers.IO) { runCatching { l.request("usb-state", timeoutSeconds = 5) }.getOrNull() }
             if (reply != null && reply.ok) acceptUsbCable(reply.message)
@@ -1769,7 +1769,7 @@ class RunningModel(
     }
 
     fun changeZaurusUsbCable(mode: ZaurusUsbMode) {
-        if (!device.zaurus || mode == zaurusUsbCable) return
+        if ((!device.zaurus && !device.a300) || mode == zaurusUsbCable) return
         device("Changing USB cable", "Couldn't change the USB cable", false) { l ->
             val reply = l.request("usb-mode", mode.arg, timeoutSeconds = 30)
             if (reply.ok) activity.runOnUiThread { acceptUsbCable(reply.message) }
@@ -1980,8 +1980,8 @@ class RunningModel(
     fun openPcLink(pauseAudio: Boolean, soundEnabled: () -> Boolean, profileFiles: File? = null,
                    onVisibilityChanged: () -> Unit) {
         val l = link ?: return
-        if (!(device.zaurus || device.rita && profileFiles != null) || pcLink != null || busy != null || waiting() ||
-            device.zaurus && !ZaurusUsbMode.portFree(zaurusUsbCable, zaurusUsbDriveAttached)) return
+        if (!(device.zaurus || device.a300 || device.rita && profileFiles != null) || pcLink != null || busy != null || waiting() ||
+            (device.zaurus || device.a300) && !ZaurusUsbMode.portFree(zaurusUsbCable, if (device.a300) false else zaurusUsbDriveAttached)) return
         val browser = ZaurusPcLink(activity, l, pauseAudio, soundEnabled, onClose = {
             pcLink = null
             onVisibilityChanged()
