@@ -38,23 +38,29 @@ class Be300Soc final : public SoC {
     uint64_t CoreHz() const override;
     uint64_t GetTime() override { return ns; }
 
-    void JamKey(KeyId, uint32_t) override {}
-    bool LcdEnabled() override { return !PowerSleeping(); }
-    uint32_t* GetPendingFrame(uint32_t&, uint32_t&) override { return nullptr; }
-    void ResetPendingFrame() override {}
+    void JamKey(KeyId, uint32_t) override;
+    bool LcdEnabled() override;
+    uint32_t* GetPendingFrame(uint32_t&, uint32_t&) override;
+    void ResetPendingFrame() override { dirtyFirst = 320; dirtyLast = 0; }
 
    protected:
-    void OnSetFramebufferDirty() override {}
+    void OnSetFramebufferDirty() override { redraw = true; }
     bool OnSleep() override { return false; }
     void OnWakeup() override;
-    void OnSetAudioQueue(AudioQueue*) override {}
-    void OnSetPcmOutputEnabled() override {}
-    void OnSetPcmSuspended() override {}
+    void OnSetAudioQueue(AudioQueue*) override { SyncAudio(); }
+    void OnSetPcmOutputEnabled() override { SyncAudio(); }
+    void OnSetPcmSuspended() override { SyncAudio(); }
     void OnSdInsert() override {}
     void OnSdRemount() override {}
     void OnSdEject() override {}
 
    private:
+    void PumpInput();
+    void SetKey(KeyId, bool);
+    void SyncAudio();
+    uint64_t keyUntil[keyIdKeyboard + 7]{}, penUntil{}, nextFrame{};
+    uint32_t pixels[240 * 320]{}, dirtyFirst{320}, dirtyLast{};
+    bool redraw{true}, panel{};
     explicit Be300Soc(bool fast);
     struct Machine;
     std::unique_ptr<Machine> machine;

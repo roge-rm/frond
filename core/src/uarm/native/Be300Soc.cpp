@@ -1,4 +1,5 @@
 #include "Be300Soc.h"
+#include "DeviceControls.h"
 
 #include "device_profile5.h"
 #include "../../mips/be300_delay.h"
@@ -76,6 +77,7 @@ void Be300Soc::OnWakeup() { if (Board().wakePower(Cpu())) ++wakes; }
 uint64_t Be300Soc::Run(uint64_t limit, uint64_t) {
     auto& b = Board();
     auto& c = Cpu();
+    PumpInput();
     auto& r = machine->runner;
     uint64_t done = 0;
     const auto hz = CoreHz();
@@ -152,6 +154,10 @@ bool Be300Soc::Load(size_t size, void* bytes) {
     if (!reader.complete() || phase >= CoreHz() || remainder >= next->board.units.hz ||
         std::memcmp(Board().rom,next->board.rom,sizeof Board().rom)) return false;
     machine = std::move(next);
+    SyncAudio();
+    redraw = true;
+    penUntil = 0;
+    std::fill_n(keyUntil, std::size(keyUntil), 0);
     ns = time;
     fraction = remainder;
     wakes = wakeCount;
@@ -159,4 +165,101 @@ bool Be300Soc::Load(size_t size, void* bytes) {
     releasePower = release;
     SetBattery(battery);
     return true;
+}
+
+bool Be300Soc::LcdEnabled() { return !PowerSleeping() && (Board().asic[0xc2c] & 1); }
+void Be300Soc::SyncAudio() { Board().setAudioQueue(pcmEnabled && !pcmSuspended ? audioQueue : nullptr); }
+
+void Be300Soc::SetKey(KeyId key, bool held) {
+    using B = Be300Board;
+    auto& b = Board();
+    const int icon = int(key) - int(casioBe300IconKey(0));
+    if (icon >= 0 && icon < casioBe300IconCount) {
+        b.touch((2 * icon + 1) * 240 / 14, 352, held);
+        return;
+    }
+    switch (key) {
+        case keyIdHome: b.key(B::Menu, held); break;
+        case keyIdSelect:
+        case keyIdHard1: b.key(B::Ok, held); break;
+        case keyIdBack: b.key(B::Escape, held); break;
+        case keyIdLeft: b.key(B::Left, held); break;
+        case keyIdRight: b.key(B::Right, held); break;
+        case keyIdUp: b.key(B::Up, held); break;
+        case keyIdDown: b.key(B::Down, held); break;
+        case keyIdPower:
+            b.key(B::Power, held);
+            if (held && PowerSleeping()) OnWakeup();
+            break;
+        default: break;
+    }
+}
+
+void Be300Soc::JamKey(KeyId key, uint32_t ms) {
+    SetKey(jammedKey, false);
+    jammedKey = key;
+    releaseJammedKeyAt = ns + uint64_t(ms) * 1000000;
+    SetKey(key, true);
+}
+
+void Be300Soc::PumpInput() {
+    if (jammedKey != keyInvalid && ns >= releaseJammedKeyAt) {
+        SetKey(jammedKey, false);
+        jammedKey = keyInvalid;
+    }
+    while (keyEventQueue->GetSize()) {
+        const auto event = keyEventQueue->Peek();
+        const auto id = unsigned(event.key);
+        if (id < std::size(keyUntil)) {
+            if (!event.keyDown && ns < keyUntil[id]) break;
+            keyUntil[id] = ns + (id >= keyIdKeyboard ? 150000000 : 50000000);
+        }
+        SetKey(event.key, event.keyDown);
+        keyEventQueue->Pop();
+    }
+    // Hold short taps across at least two 45 ms scans.
+    while (penEventQueue->GetSize()) {
+        const auto event = penEventQueue->Peek();
+        if (!event.penDown && ns < penUntil) break;
+        if (event.penDown && !Board().down) penUntil = ns + 150000000;
+        Board().touch(event.x, event.y, event.penDown);
+        penEventQueue->Pop();
+        if (!event.penDown) break;
+    }
+}
+
+uint32_t* Be300Soc::GetPendingFrame(uint32_t& first, uint32_t& last) {
+    auto& b = Board();
+    if (redraw || ns >= nextFrame || panel != LcdEnabled()) {
+        panel = LcdEnabled();
+        nextFrame = ns + 16666667;
+        // Reflective LCD remains visible with the backlight off.
+        const int light = 75 + 36 * b.brightness();
+        const int slope = 256 + 2 * std::clamp(int(b.contrast) - 0xc1, -64, 64);
+        auto channel = [&](int v) {
+            return unsigned(std::clamp(128 + (v - 128) * slope / 256, 0, 255) * light / 255);
+        };
+        for (unsigned y = 0; y < 320; ++y) {
+            bool changed = redraw;
+            for (unsigned x = 0; x < 240; ++x) {
+                unsigned p = b.pixel(x, y);
+                unsigned colour = panel ? 0xff000000u | channel((p >> 11) * 255 / 31) |
+                    (channel((p >> 5 & 63) * 255 / 63) << 8) |
+                    (channel((p & 31) * 255 / 31) << 16) : 0xff000000u;
+                auto& out = pixels[240*y + x];
+                changed |= out != colour;
+                out = colour;
+            }
+            if (changed) {
+                dirtyFirst = std::min(dirtyFirst, y);
+                dirtyLast = std::max(dirtyLast, y);
+            }
+        }
+        ClearFramebufferDirty();
+        redraw = false;
+    }
+    if (dirtyFirst > dirtyLast) return nullptr;
+    first = dirtyFirst;
+    last = dirtyLast;
+    return pixels;
 }
