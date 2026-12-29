@@ -1019,6 +1019,8 @@ Desktop uses `SessionStore.h` and Android uses `Sessions.kt` with the shared rul
 - Use `publish` only between private or locked folders. It moves the listed entries and reverses completed moves on failure. Keep the source folder until the move succeeds.
 - To delete a machine, hold its run lock, return its cards to the library and call `removeContents`. The caller removes the lock and empty folder last.
 
+Use `faxLimit` for a portable `cards/fax-XXXXXX.tif` path. For the Nokia 9000, 9000i, 9110 and 9110i, call `geosLimit(device, relative, unsavedDuplicate)` before extraction. Zero rejects the path. Call `geosFile(folder, device, relative, unsavedDuplicate)` in the locked source or private staging folder to check the file. Only pass true when duplicating an unsaved machine. This allows the raw startup `nokia-geos-mmc.img` on the 9110 and 9110i. Saved cards use the usual SD files.
+
 ## Firmware API
 
 Use `frondImages` in `core/src/common/Firmware.h`. The desktop picker and Android’s `FirmwareStore`, `TungstenRom` and `PalmUpdater` use the same routines.

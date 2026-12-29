@@ -409,7 +409,7 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
     inputs.file(File(common, "device_type5.h"))
     inputs.file(File(common, "device_profile5.h"))
     inputs.file(File(common, "Peripherals.h"))
-    inputs.file(File(common, "session/MachineStore.h"))
+    inputs.files(File(common, "session/MachineStore.h"), File(common, "NokiaGeosMmcImage.h"), File(common, "LegacyCardGeometry.h"))
     inputs.file(File(common, "Firmware.h"))
     inputs.file(File(common, "RitaSet.h"))
     inputs.dir(File(common, "storage"))

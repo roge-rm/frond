@@ -9,6 +9,35 @@ import org.junit.rules.TemporaryFolder
 class MachineStoreTest {
     @get:Rule val temp = TemporaryFolder()
 
+    @Test fun geosPagesStayUnderCardsAndStartupMmcStaysLocal() {
+        val root = temp.newFolder("machine")
+        val cards = File(root, "cards").apply { mkdir() }
+        val page = "cards/fax-Z9r8X1.tif"
+        val model = "nokia-9110"
+        val file = File(root, page)
+        file.writeBytes(byteArrayOf(73, 73, 42, 0, 8, 0, 0, 0))
+        assertTrue(MachineStore.geosFile(root.path, model, page, false))
+        assertEquals(0L, MachineStore.geosLimit(model, "cards/../$page", false))
+        java.io.RandomAccessFile(file, "rw").use { it.setLength(3L shl 20) }
+        assertFalse(MachineStore.geosFile(root.path, model, page, false))
+        val outside = temp.newFile("outside")
+        outside.writeBytes(byteArrayOf(73, 73, 42, 0, 8, 0, 0, 0))
+        file.delete()
+        java.nio.file.Files.createSymbolicLink(file.toPath(), outside.toPath())
+        assertFalse(MachineStore.geosFile(root.path, model, page, false))
+        file.delete()
+        cards.delete()
+        val elsewhere = temp.newFolder("elsewhere")
+        outside.copyTo(File(elsewhere, file.name))
+        java.nio.file.Files.createSymbolicLink(cards.toPath(), elsewhere.toPath())
+        assertFalse(MachineStore.geosFile(root.path, model, page, false))
+        val mmc = "nokia-geos-mmc.img"
+        File(root, mmc).writeBytes(ByteArray(16 shl 10))
+        assertTrue(MachineStore.geosFile(root.path, model, mmc, true))
+        assertFalse(MachineStore.geosFile(root.path, model, mmc, false))
+        assertEquals(0L, MachineStore.geosLimit("nokia-9000i", mmc, true))
+    }
+
     @Test fun acceptsKnownVersionsAndKeepsIdentityPrivate() {
         assertNull(MachineStore.importError(0x19800819, 9, true))
         assertNotNull(MachineStore.importError(0x19800819, 10, true))
