@@ -639,6 +639,13 @@ class PsionSession final : public Session {
             }
             return Settle(e, s);
         }
+        bool Stopped() {
+            if (stop == Stop::no && !psion.shielded) {
+                if (psion.Cancelled()) stop = Stop::cancelled;
+                else if (deadline && psion.link.NowNs() >= deadline) stop = Stop::deadline;
+            }
+            return stop != Stop::no;
+        }
         // The first change whose outcome isn't known, or that was left half done.
         Error trouble;
         bool changed{false}, writing{false};
@@ -667,13 +674,6 @@ class PsionSession final : public Session {
                 if (s == plp::errNone) s = Unsure(psion.AskStatus(start), path);
                 done(Note(s));
             });
-        }
-        bool Stopped() {
-            if (stop == Stop::no && !psion.shielded) {
-                if (psion.Cancelled()) stop = Stop::cancelled;
-                else if (deadline && psion.link.NowNs() >= deadline) stop = Stop::deadline;
-            }
-            return stop != Stop::no;
         }
         // Whether the next request may go, asking the caller before the first change.
         int32_t May(const std::string& path, bool changes, bool anyway = false) {
@@ -727,14 +727,22 @@ class PsionSession final : public Session {
         where.machineKey = request.deviceKey;
         if (where.machineKey.empty() && !hasContacts && info.stableId) where.machineKey = "psion-" + *info.stableId;
         using Alarms = plp::PsionPimSync::AgendaAlarms;
+        auto judge = JudgeFor(request, control);
+        judge.planOnly = preview;
         plp::PsionPimSync sync(hasContacts, false, options.agendaAlarmsOnOpen ? Alarms::onOpen : Alarms::refresh);
         sync.UseOptions(where);
         sync.previewOnly = preview;
+        sync.judge = &judge;
+        sync.expected = request.expected;
         std::optional<SyncPlan> plan;
         bool stale = false;
         Job job(*this, control);
         job.keepsReads = !preview;
         job.closesPrograms = !ReadOnly() && !preview;
+        judge.wait = [&](bool answered) {
+            if (!answered) PumpFor(Ms(20));
+            return !lost && !job.Stopped();
+        };
         sync.review = [&](const plp::PsionPimSync::Plan& p) {
             plan.emplace();
             auto part = [&](std::vector<PimKind> kinds, const frondSync::PimSyncCounts& c) {
@@ -742,6 +750,8 @@ class PsionSession final : public Session {
             };
             if (p.hasContacts) part({PimKind::contacts}, p.contacts);
             if (p.hasAgenda) part({PimKind::calendar, PimKind::tasks}, p.agenda);
+            plan->changes = judge.changes;
+            plan->removals = judge.removals;
             plan->writes = p.writes;
             plan->token = p.token;
             plan->note = p.note;
@@ -763,6 +773,7 @@ class PsionSession final : public Session {
         auto r = job.Run([&](plp::Remote& remote, Ended done) { sync.Start(remote, done); });
         std::string message = r.value.message;
         if (r.ok() && !plan && request.expected) stale = true;
+        if (sync.ChangedMeanwhile()) r.error.code = ErrorCode::changed;
         if (stale) r.error = {ErrorCode::changed, {}, 0, true, "The Psion or the profile changed since the preview."};
         if (preview && plan && r.error.code == ErrorCode::cancelled && job.stop == Job::Stop::no) {
             r.error = {};
@@ -774,6 +785,7 @@ class PsionSession final : public Session {
             if (sync.Settle(true, message)) {
                 shielded = false;
                 r.value.plan = plan;
+                r.value.receipts = judge.Receipts(SyncKinds(request));
                 return r;
             }
             r.error = {ErrorCode::failed, {}, 0, true, message};
@@ -788,7 +800,23 @@ class PsionSession final : public Session {
         if (!r.ok()) message = r.error.message;
         sync.Settle(false, message);
         r.value.plan = plan;
+        if (!preview) r.value.receipts = Undone(judge, request, r.error.code == ErrorCode::uncertain);
         return r;
+    }
+
+    // Receipts of a sync the profile forgot. The Psion was put back, or may have some of what was meant for it.
+    std::vector<SyncReceipt> Undone(const frondSync::SyncJudge& judge, const SyncRequest& request, bool unsure) const {
+        auto all = judge.Receipts(SyncKinds(request), false);
+        for (auto& r : all) {
+            const auto touched = std::move(r.touched);
+            r = SyncReceipt{r.kind};
+            if (!unsure) continue;
+            for (const auto& t : touched)
+                if (t.to == SyncSide::device) r.touched.push_back(t);
+            r.unconfirmed = unsigned(r.touched.size());
+            if (r.unconfirmed) r.state = SyncReceipt::State::partly;
+        }
+        return all;
     }
 
     // Writes back the files a failed sync had replaced, as the profile forgets that sync too.

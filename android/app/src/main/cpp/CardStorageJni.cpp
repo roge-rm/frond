@@ -17,6 +17,7 @@
 
 #include "device_profile5.h"
 #include "Peripherals.h"
+#include "Connections.h"
 #include "Firmware.h"
 #include "be300_image.h"
 #include "RitaSet.h"
@@ -761,4 +762,44 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_FirmwareStore_ritaRemove
     return guarded(env, jboolean(false), [&] {
         return jboolean(RitaSet::remove(std::filesystem::u8path(utf8(env, folder))));
     });
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_ConnectionRoute_command(
+    JNIEnv* env, jclass, jstring device, jstring port, jstring scheme, jboolean occupied) {
+    using namespace frondConnection;
+    const Connections connections(deviceTypeNamed5(utf8(env, device).c_str()));
+    const auto name = utf8(env, port);
+    for (auto part : deviceHardwareAll5) {
+        if (name != deviceHardwareName5(part)) continue;
+        const auto route = connections.route(part, utf8(env, scheme), occupied);
+        if (route.result == Result::Ready) return env->NewStringUTF(route.command);
+        break;
+    }
+    return nullptr;
+}
+
+// One link engine attachment per port in the emulator process.
+static frondConnection::PortOwner* hubPort(JNIEnv* env, jstring key) {
+    static frondConnection::PortOwner serial, infrared, bluetooth;
+    const auto port = utf8(env, key);
+    if (port == "ir") return &infrared;
+    if (port == "serial") return &serial;
+    if (port == "bt") return &bluetooth;
+    return nullptr;
+}
+
+extern "C" JNIEXPORT jlong JNICALL Java_com_rm_frond_ConnectionRoute_claim(JNIEnv* env, jclass, jstring key) {
+    auto* owner = hubPort(env, key);
+    return owner ? owner->claim(0).generation : 0;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_ConnectionRoute_current(
+    JNIEnv* env, jclass, jstring key, jlong generation) {
+    auto* owner = hubPort(env, key);
+    return owner && owner->check(generation) == frondConnection::Result::Ready;
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_rm_frond_ConnectionRoute_release(
+    JNIEnv* env, jclass, jstring key, jlong generation) {
+    if (auto* owner = hubPort(env, key)) owner->release(generation);
 }

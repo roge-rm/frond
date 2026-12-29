@@ -9,6 +9,7 @@
 #include <sys/file.h>
 #include <unistd.h>
 #include <random>
+#include <utility>
 
 #include "Sha256.h"
 #include "vendor/sqlite/sqlite3.h"
@@ -103,6 +104,101 @@ bool Migrate(sqlite3* db, int version, const char* sql, std::string& error) {
     std::string ignored;
     Exec(db, "ROLLBACK", ignored);
     return false;
+}
+
+// Copies a database as it is now, with what's still in its WAL. The caller keeps others from writing meanwhile.
+bool CopyDb(const fs::path& from, const fs::path& to, std::string& error) {
+    std::error_code ec;
+    const fs::path part = to.string() + ".part";
+    for (const char* tail : {"", "-journal", "-wal", "-shm"}) fs::remove(part.string() + tail, ec);
+    sqlite3 *source = nullptr, *copy = nullptr;
+    bool ok = sqlite3_open_v2(from.string().c_str(), &source, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK &&
+              sqlite3_open_v2(part.string().c_str(), &copy, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr) == SQLITE_OK;
+    if (ok) {
+        auto* backup = sqlite3_backup_init(copy, "main", source, "main");
+        ok = backup && sqlite3_backup_step(backup, -1) == SQLITE_DONE;
+        ok = sqlite3_backup_finish(backup) == SQLITE_OK && ok;
+    }
+    if (ok) {
+        Query check(copy, "PRAGMA quick_check(1)");
+        ok = check.Row() && check.Text(0) == "ok" && SchemaVersion(copy) == SchemaVersion(source);
+    }
+    // A copy of its own, with no WAL beside it.
+    std::string ignored;
+    ok = ok && Exec(copy, "PRAGMA journal_mode=DELETE", ignored);
+    ok = sqlite3_close(copy) == SQLITE_OK && ok;
+    sqlite3_close(source);
+    if (ok) fs::rename(part, to, ec), ok = !ec;
+    if (ok) return true;
+    for (const char* tail : {"", "-journal", "-wal", "-shm"}) fs::remove(part.string() + tail, ec);
+    error = "The sync profile couldn't be copied before its upgrade. Nothing was changed. Check the free space.";
+    return false;
+}
+
+constexpr char heldTable[] =
+    "CREATE TABLE pim_held(scope TEXT NOT NULL, kind INTEGER NOT NULL, op TEXT NOT NULL, guest_id INTEGER NOT NULL CHECK(guest_id>0),"
+    " client_id TEXT NOT NULL, record_id INTEGER NOT NULL, base_revision INTEGER NOT NULL, base_hash TEXT NOT NULL,"
+    " hash TEXT NOT NULL, payload BLOB NOT NULL, codec TEXT NOT NULL, sync_key TEXT NOT NULL, received INTEGER NOT NULL,"
+    " state TEXT NOT NULL, PRIMARY KEY(scope,guest_id));"
+    "PRAGMA user_version=4;";
+
+// To version 4, with a copy of an older profile first. Nobody else writes from the copy to the commit.
+bool UpgradeToHeld(sqlite3* db, const fs::path& folder, bool made, bool& upgraded, std::string& error) {
+    if (!Exec(db, "BEGIN IMMEDIATE", error)) return false;
+    fs::path copy;
+    const auto run = [&] {
+        if (SchemaVersion(db) >= 4) return Exec(db, "COMMIT", error);
+        if (!made) {
+            std::error_code ec;
+            copy = folder / "profile-v3.db";
+            for (int n = 2; fs::exists(copy, ec); ++n) copy = folder / ("profile-v3-" + std::to_string(n) + ".db");
+            if (!CopyDb(folder / "profile.db", copy, error)) return copy.clear(), false;
+        }
+        if (!Exec(db, heldTable, error)) return false;
+        if (!made) {
+            Query note(db, "INSERT INTO meta(key,value) VALUES('older_copy',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value");
+            note.Bind(1, copy.filename().string());
+            Query log(db, "INSERT INTO log(device_key,time,text) VALUES('',?,?)");
+            log.Bind(1, NowSeconds()).Bind(2, "This profile was upgraded. Earlier versions of Frond can't open it any more, the old one is kept as " +
+                                                  copy.filename().string() + ".");
+            if (!note.Run() || !log.Run()) return error = LastError(db), false;
+        }
+        return Exec(db, "COMMIT", error);
+    };
+    if (run()) return upgraded = !copy.empty(), true;
+    std::string ignored;
+    Exec(db, "ROLLBACK", ignored);
+    std::error_code ec;
+    if (!copy.empty()) fs::remove(copy, ec);
+    return false;
+}
+
+// What's held in the profile at this path, of one device or of all. Nothing for one that can't be read.
+std::vector<HeldCount> HeldAt(const fs::path& path, const std::string& deviceKey) {
+    std::vector<HeldCount> out;
+    std::error_code ec;
+    sqlite3* db = nullptr;
+    if (fs::exists(path, ec) && sqlite3_open_v2(path.string().c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK) {
+        sqlite3_busy_timeout(db, 5000);
+        Query q(db, "SELECT scope,kind,sum(op='add'),sum(op='edit'),sum(op='delete') FROM pim_held GROUP BY scope,kind ORDER BY scope,kind");
+        while (q.Row()) {
+            // The scope is "airsync:<device>/<folder>".
+            const auto scope = q.Text(0);
+            const auto from = scope.find(':') + 1;
+            const auto device = scope.substr(from, scope.rfind('/') - from);
+            if (deviceKey.empty() || device == deviceKey)
+                out.push_back({device, PimKind(q.Int(1)), unsigned(q.Int(2)), unsigned(q.Int(3)), unsigned(q.Int(4))});
+        }
+    }
+    sqlite3_close_v2(db);
+    return out;
+}
+
+std::string HeldText(const std::vector<HeldCount>& held, const char* what) {
+    unsigned count = 0;
+    for (const auto& h : held) count += h.adds + h.edits + h.removes;
+    return std::to_string(count) + (count == 1 ? " change from the handheld waits" : " changes from the handheld wait") +
+           " for a decision in " + what + ". Sync it and decide first.";
 }
 
 uint32_t RandomId() {
@@ -247,11 +343,13 @@ bool SyncLibrary::RenameProfile(int64_t id, const std::string& name, std::string
     return true;
 }
 
-bool SyncLibrary::DeleteProfile(int64_t id, std::string& error) {
+bool SyncLibrary::DeleteProfile(int64_t id, std::string& error, bool dropHeld) {
     ProfileSyncLock lock;
     if (!lock.Acquire(root, id, error)) return false;
     auto profile = FindProfile(id);
     if (!profile) return error = "No such profile.", false;
+    if (const auto held = HeldAt(fs::path(ProfilePath(*profile)) / "profile.db", {}); !held.empty() && !dropHeld)
+        return error = HeldText(held, "this profile"), false;
     Query q(db, "DELETE FROM profile WHERE id=?");
     q.Bind(1, id);
     if (!q.Run()) return error = LastError(db), false;
@@ -275,10 +373,18 @@ std::vector<Assignment> SyncLibrary::Assignments() {
     return out;
 }
 
-bool SyncLibrary::Assign(const std::string& deviceKey, int64_t profileId, std::string& error, const std::string& kind) {
+std::vector<HeldCount> SyncLibrary::Held(const std::string& deviceKey) {
+    const auto assigned = FindAssignment(deviceKey);
+    const auto profile = assigned ? FindProfile(assigned->profileId) : std::nullopt;
+    return profile ? HeldAt(fs::path(ProfilePath(*profile)) / "profile.db", deviceKey) : std::vector<HeldCount>();
+}
+
+bool SyncLibrary::Assign(const std::string& deviceKey, int64_t profileId, std::string& error, const std::string& kind, bool leaveHeld) {
     if (!FindProfile(profileId)) return error = "No such profile.", false;
     auto current = FindAssignment(deviceKey);
     if (current && current->profileId == profileId && (kind.empty() || current->kind == kind)) return true;
+    if (current && current->profileId != profileId && !leaveHeld)
+        if (const auto held = Held(deviceKey); !held.empty()) return error = HeldText(held, "its profile"), false;
     Assignment a = current.value_or(Assignment{});
     a.deviceKey = deviceKey;
     a.slowNext = current && (current->profileId != profileId || current->slowNext);
@@ -319,7 +425,9 @@ bool SyncLibrary::FinishAssignment(const Assignment& a, std::string& error) {
     return true;
 }
 
-bool SyncLibrary::Unassign(const std::string& deviceKey, std::string& error) {
+bool SyncLibrary::Unassign(const std::string& deviceKey, std::string& error, bool leaveHeld) {
+    if (!leaveHeld)
+        if (const auto held = Held(deviceKey); !held.empty()) return error = HeldText(held, "its profile"), false;
     Query q(db, "DELETE FROM assignment WHERE device_key=?");
     q.Bind(1, deviceKey);
     if (!q.Run()) return error = LastError(db), false;
@@ -333,6 +441,7 @@ void SyncProfile::Close() {
     if (db) sqlite3_close_v2(db);
     db = nullptr;
     pcId = 0;
+    upgraded = durable = false;
 }
 
 bool SyncProfile::Open(const std::string& folder, std::string& error) {
@@ -396,6 +505,10 @@ bool SyncProfile::Open(const std::string& folder, std::string& error) {
                   "INSERT INTO install_queue SELECT * FROM install_queue_old;"
                   "DROP TABLE install_queue_old;"
                   "PRAGMA user_version=3;", error)) {
+        Close();
+        return false;
+    }
+    if (version < 4 && !UpgradeToHeld(db, folder, version < 1, upgraded, error)) {
         Close();
         return false;
     }
@@ -734,6 +847,15 @@ std::string SyncProfile::DeviceValue(const std::string& deviceKey, const std::st
     return q.Row() ? q.Text(0) : std::string();
 }
 
+std::vector<std::string> SyncProfile::DeviceValueNames(const std::string& deviceKey, const std::string& prefix, std::string& error) {
+    Query q(db, "SELECT key FROM device_value WHERE device_key=? AND substr(key,1,length(?))=? AND value<>'' ORDER BY key");
+    q.Bind(1, deviceKey).Bind(2, prefix).Bind(3, prefix);
+    std::vector<std::string> names;
+    while (q.Row()) names.push_back(q.Text(0));
+    if (sqlite3_errcode(db) != SQLITE_DONE) error = LastError(db);
+    return names;
+}
+
 bool SyncProfile::HasDeviceValue(const std::string& deviceKey, const std::string& key) {
     Query q(db, "SELECT 1 FROM device_value WHERE device_key=? AND key=?");
     q.Bind(1, deviceKey).Bind(2, key);
@@ -979,11 +1101,80 @@ bool SyncProfile::AdvanceMagicCapCheckpoint(const std::string& scope, const std:
     return true;
 }
 
-bool SyncProfile::BeginPimChange(std::string& error) { return Exec(db, "BEGIN IMMEDIATE", error); }
-bool SyncProfile::CommitPimChange(std::string& error) { return Exec(db, "COMMIT", error); }
+std::string SyncProfile::OlderCopy() {
+    Query q(db, "SELECT value FROM meta WHERE key='older_copy'");
+    return q.Row() ? q.Text(0) : std::string();
+}
+
+std::string SyncProfile::UpgradeNote() {
+    return upgraded ? "The sync profile was upgraded. Earlier versions of Frond can't open it any more, the old one is kept as " +
+                          OlderCopy() + "." : std::string();
+}
+
+constexpr const char* heldOps[] = {"add", "edit", "delete"};
+
+std::vector<PimHeld> SyncProfile::HeldChanges(const std::string& scope, std::string& error) {
+    Query q(db, "SELECT kind,op,guest_id,client_id,record_id,base_revision,base_hash,hash,payload,codec,sync_key,received"
+                " FROM pim_held WHERE scope=? ORDER BY received,guest_id");
+    q.Bind(1, scope);
+    std::vector<PimHeld> out;
+    while (q.Row()) {
+        const auto op = q.Text(1);
+        const auto known = std::find(std::begin(heldOps), std::end(heldOps), op);
+        if (known == std::end(heldOps) || q.Int(0) < 0 || q.Int(0) > int(PimKind::memos)) return error = "Invalid held change in the sync profile", out;
+        out.push_back({PimKind(q.Int(0)), PimHeld::Op(known - heldOps), q.Int(2), q.Text(3), q.Int(4), q.Int(5), q.Text(6),
+                       q.Text(7), q.Blob(8), q.Text(9), q.Text(10), q.Int(11)});
+    }
+    if (sqlite3_errcode(db) != SQLITE_DONE) error = LastError(db);
+    return out;
+}
+
+bool SyncProfile::SaveHeldChange(const std::string& scope, const PimHeld& h, std::string& error) {
+    Query q(db, "INSERT INTO pim_held(scope,kind,op,guest_id,client_id,record_id,base_revision,base_hash,hash,payload,codec,"
+                "sync_key,received,state) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'held') ON CONFLICT(scope,guest_id) DO UPDATE SET"
+                " op=excluded.op,client_id=excluded.client_id,record_id=excluded.record_id,base_revision=excluded.base_revision,"
+                "base_hash=excluded.base_hash,hash=excluded.hash,payload=excluded.payload,codec=excluded.codec,"
+                "sync_key=excluded.sync_key,received=excluded.received,state=excluded.state");
+    q.Bind(1, scope).Bind(2, int(h.kind)).Bind(3, heldOps[int(h.op)]).Bind(4, h.guestId).Bind(5, h.clientId).Bind(6, h.recordId)
+        .Bind(7, h.baseRevision).Bind(8, h.baseHash).Bind(9, h.hash).BindBlob(10, h.payload).Bind(11, h.codec).Bind(12, h.syncKey)
+        .Bind(13, h.received);
+    if (!q.Run()) return error = LastError(db), false;
+    return true;
+}
+
+bool SyncProfile::RemoveHeldChange(const std::string& scope, int64_t guestId, std::string& error) {
+    Query q(db, "DELETE FROM pim_held WHERE scope=? AND guest_id=?");
+    q.Bind(1, scope).Bind(2, guestId);
+    if (!q.Run()) return error = LastError(db), false;
+    return true;
+}
+
+bool SyncProfile::ReservePimRecord(PimKind kind, PimRecord& record, std::string& error) {
+    record = {};
+    record.kind = kind;
+    record.deleted = true;
+    return SavePimRecord(record, error);
+}
+
+// The pragma does nothing inside a transaction.
+bool SyncProfile::BeginPimChange(std::string& error, bool onDisk) {
+    if (onDisk && !Exec(db, "PRAGMA synchronous=FULL", error)) return false;
+    durable = onDisk;
+    if (Exec(db, "BEGIN IMMEDIATE", error)) return true;
+    std::string ignored;
+    if (std::exchange(durable, false)) Exec(db, "PRAGMA synchronous=NORMAL", ignored);
+    return false;
+}
+bool SyncProfile::CommitPimChange(std::string& error) {
+    if (!Exec(db, "COMMIT", error)) return false;
+    std::string ignored;
+    if (std::exchange(durable, false)) Exec(db, "PRAGMA synchronous=NORMAL", ignored);
+    return true;
+}
 void SyncProfile::RollBackPimChange() {
     std::string ignored;
     Exec(db, "ROLLBACK", ignored);
+    if (std::exchange(durable, false)) Exec(db, "PRAGMA synchronous=NORMAL", ignored);
 }
 
 }  // namespace frondSync

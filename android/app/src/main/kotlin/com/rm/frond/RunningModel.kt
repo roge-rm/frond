@@ -1728,7 +1728,7 @@ class RunningModel(
         sessionId?.let { id -> Sessions.updateSettings(activity.applicationContext, id) { it.copy(infrared = choice) } }
         activity.runOnUiThread { settings = settings.copy(infrared = choice) }
         if (InfraredChoice.linkId(choice) != null) FrondActivity.running?.askLocalNetwork()
-        val error = IrLink.apply(activity.applicationContext, l, choice, name, device.label)
+        val error = IrLink.apply(activity.applicationContext, l, choice, name, device)
         // The core throws its printer output away when the mode changes, but only if it did change.
         if (leftPrinter && error == null) irPrinter?.dropAll()
         error
@@ -1800,7 +1800,7 @@ class RunningModel(
             val printerChange = before in setOf(InfraredChoice.PLP_PRINTER, InfraredChoice.PRINTER) || choice in setOf(InfraredChoice.PLP_PRINTER, InfraredChoice.PRINTER)
             val localTalkChange = before == InfraredChoice.LOCAL_TALK || choice == InfraredChoice.LOCAL_TALK
             if (!printerChange && !localTalkChange) remember()
-            val error = SerialLink.apply(activity.applicationContext, l, choice, name, device.label,
+            val error = SerialLink.apply(activity.applicationContext, l, choice, name, device,
                 attachedSync = attachedSync, modemSync = sessionId != null && device.runs68k)
             if ((printerChange || localTalkChange) && error == null) remember()
             if (device.serialKeyboard) activity.runOnUiThread { FrondActivity.running?.readKeyboard() }
@@ -1809,7 +1809,9 @@ class RunningModel(
     }
 
     fun changeUsbSync() = device("Changing USB HotSync", "Couldn't change USB HotSync", false) { l ->
-        val reply = l.request("usb-mode", "sync", timeoutSeconds = 30)
+        val choice = "sync"
+        val command = ConnectionRoute.mode(device, Device.USB, choice) ?: return@device "USB is unavailable."
+        val reply = l.request(command, choice, timeoutSeconds = 30)
         if (reply.ok) UsbLink.stop()
         if (reply.ok) null else reply.message
     }
@@ -1817,6 +1819,7 @@ class RunningModel(
     fun changeUsb(mode: BeamMode) {
         val label = if (device.ipaq210) "USB serial" else "USB HotSync"
         device("Changing $label", "Couldn't change $label", false) { l ->
+            if (ConnectionRoute.mode(device, Device.USB, mode.encode()) == null) return@device "USB is unavailable."
             UsbLink.set(activity.applicationContext, l, mode)
         }
     }
@@ -1845,14 +1848,18 @@ class RunningModel(
     fun changeZaurusUsbCable(mode: ZaurusUsbMode) {
         if (!device.zaurusPcLink || mode == zaurusUsbCable) return
         device("Changing USB cable", "Couldn't change the USB cable", false) { l ->
-            val reply = l.request("usb-mode", mode.arg, timeoutSeconds = 30)
+            val choice = mode.arg
+            val command = ConnectionRoute.mode(device, Device.USB, choice) ?: return@device "USB is unavailable."
+            val reply = l.request(command, choice, timeoutSeconds = 30)
             if (reply.ok) activity.runOnUiThread { acceptUsbCable(reply.message) }
             if (reply.ok) null else reply.message
         }
     }
 
     fun changeUsbCable(on: Boolean) = device("Changing USB", "Couldn't change USB", false) { l ->
-        val reply = l.request("usb-mode", if (on) "on" else "off", timeoutSeconds = 30)
+        val choice = if (on) "on" else "off"
+        val command = ConnectionRoute.mode(device, Device.USB, choice) ?: return@device "USB is unavailable."
+        val reply = l.request(command, choice, timeoutSeconds = 30)
         if (reply.ok) {
             if (device.ipaq210) UsbLink.stop()
             activity.runOnUiThread { usbCable = reply.message.startsWith("on") }
@@ -1937,7 +1944,7 @@ class RunningModel(
         sessionId?.let { id -> Sessions.updateSettings(activity.applicationContext, id) { it.copy(bluetooth = choice) } }
         activity.runOnUiThread { settings = settings.copy(bluetooth = choice) }
         if (InfraredChoice.linkId(choice) != null) FrondActivity.running?.askLocalNetwork()
-        BluetoothLink.apply(activity.applicationContext, l, choice, name, device.label, sessionId)
+        BluetoothLink.apply(activity.applicationContext, l, choice, name, device, sessionId)
             .also { activity.runOnUiThread { readRadio() } }
     }
 
