@@ -135,7 +135,7 @@ void SyncJudge::Removals(PimKind kind, SyncSide from, unsigned count, unsigned l
     const auto given = decisions.find(r.id);
     if (given != decisions.end()) batches[r.id] = given->second == SyncDecision::apply;
     else if (decideRemovals) batches[r.id] = Await(decideRemovals, r);
-    else if (rule || askAllRemovals) batches[r.id] = false;
+    else if (rule) batches[r.id] = false;
 }
 
 SyncDecision SyncJudge::Choose(const SyncChange& c, SyncDecision usual) {
@@ -152,7 +152,7 @@ SyncDecision SyncJudge::Choose(const SyncChange& c, SyncDecision usual) {
         const auto batch = batches.find(SyncRemovalsId(c.kind, c.to));
         if (batch != batches.end() && !batch->second) return SyncDecision::defer;
         agreed = batch != batches.end();
-        if (!agreed && askAllRemovals) return SyncDecision::defer;  // it wasn't counted
+        if (!agreed && askAllRemovals) return SyncDecision::defer;  // nobody said yes to it
     }
     const auto given = decisions.find(c.id);
     if (given != decisions.end()) return given->second;
