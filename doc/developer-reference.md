@@ -1008,6 +1008,28 @@ The replay is a text file with checksummed NMEA sentences, one per line. Put a b
 
 The control socket sends a `slider` event with `open` or `closed` when the slider moves.
 
+## Machine management API
+
+Desktop uses `SessionStore.h` and Android uses `Sessions.kt` with the shared rules in `core/src/common/session/MachineStore.h`. Android calls them through `MachineStore.kt` in the storage library.
+
+- Use `freeName` for a display name and `reserve` to claim a new folder. Android uses a UUID for the folder. Desktop uses the machine name.
+- A rename keeps the identity. Android updates the display name under its metadata lock. Desktop holds the old and new locks and uses `renamed` and `publish` to move the save and its sidecars together.
+- For a duplicate, hold the source lock and call `duplicateCards` with the card library state. Give the copy a new identity. A card in another machine can be linked or left out.
+- Check the header with `checkImport` and select portable files with `classify` and `packable`. Check device-specific media before accepting them. For export, `canExport` checks whether a settled save is enough when the machine is running.
+- Use `publish` only between private or locked folders. It moves the listed entries and reverses completed moves on failure. Keep the source folder until the move succeeds.
+- To delete a machine, hold its run lock, return its cards to the library and call `removeContents`. The caller removes the lock and empty folder last.
+
+## Peripherals API
+
+Use `frondPeripheral::Peripherals` in `core/src/common/Peripherals.h` with the device type. Android uses `Peripherals.kt` with the device ID. The device profile lists present and working hardware. Use `hardware` to tell absent hardware from a pending driver. It includes the Spitz USB host on the shared cable connector.
+
+For a live change, pass the current attachment and any competing use of the connector. A successful result gives the control socket command. Wait for the reply before recording an attachment. The core checks the actual hardware again.
+
+- `port` checks a serial, infrared, Bluetooth or USB port. A fitted 3Fax occupies serial and the infrared keyboard uses the beam port.
+- `keyboard` checks the keyboard model and connector. Use `on` or `off` for infrared and `keyboard` or `off` for serial.
+- `card` checks the Series 7 and netBook PC Card slot and the netPad radio slot. Pass each accessory’s last reply, including whether storage occupies the slot. An inserted card can be ejected while another card’s state is unknown.
+- `usbChoices` lists the available dock choices. `usbHost` with an empty choice returns the command to read the dock. With the first word of its reply as the current attachment, request `drive`, `mouse`, `keyboard`, `printer` or `off`. Send the image path for a drive. Detach before changing accessories. On a Spitz board disconnect the USB cable before inserting a drive.
+
 ## Messaging Centre API
 
 Use `frondRadio::MessagingCentre` in `core/src/common/radio/MessagingCentre.h`.
