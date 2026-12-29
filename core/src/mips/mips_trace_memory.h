@@ -47,7 +47,7 @@ struct TraceMemory {
         return true;
     }
 
-    bool valid(const MipsCpu& c, MipsBus::FlatRam ram, unsigned pa) const {
+    bool pagesValid(const MipsCpu& c, MipsBus::FlatRam ram, unsigned pa) const {
         if (!ram.zeroWait || !ram.base || (pa & 1023) || uint64_t(pa) + 1024 > ram.size ||
             required > ram.size || c.extended()) return false;
         for (const auto& o : pages) {
@@ -65,6 +65,15 @@ struct TraceMemory {
                     entry.uncached != o.uncached || (entry.frame | (va & 1023)) != o.addr) return false;
             }
         }
+        return true;
+    }
+
+    bool valid(const MipsCpu& c, MipsBus::FlatRam ram, unsigned pa) const {
+        return pagesValid(c, ram, pa) && codeMatches(ram, pa);
+    }
+
+    bool codeMatches(MipsBus::FlatRam ram, unsigned pa) const {
+        if (!ram.base || uint64_t(pa) + 1024 > ram.size) return false;
         // DMA or state restore may change physical code between linked runs.
         for (const auto& s : spans)
             if (memcmp(ram.base + pa + s.offset, words + s.first, s.count * 4)) return false;

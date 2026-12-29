@@ -11,14 +11,16 @@ struct Trace {
     TraceCost cost;
     TraceMemory memory;
     using Entry = unsigned (*)(uint64_t*, uint8_t*, unsigned, unsigned*);
-    Entry entry{};
+    Entry entry{}, linked{};
+    bool triedLink{};
     ~Trace() {
+        if (linked) munmap(reinterpret_cast<void*>(linked), sysconf(_SC_PAGESIZE));
         if (entry) munmap(reinterpret_cast<void*>(entry), sysconf(_SC_PAGESIZE));
     }
 
     // x0 and x1 point to registers and RAM. w2 is the remaining budget,
     // x3 holds memory addresses, w4 counts linked steps, x5..x15 and x19..x24 cache registers.
-    void compile() {
+    void compile(Trace* other = nullptr) {
         std::vector<unsigned> words, exits;
         auto emit = [&](unsigned op) { words.push_back(op); };
         auto constant = [&](unsigned r, unsigned value) {
@@ -74,6 +76,18 @@ struct Trace {
             if (o.a.branch && (o.taken || o.a.op >> 26 < 20)) tail.branch = i;
             tails[i] = tail;
         }
+        if (other) {
+            for (unsigned i = 0; i < other->count; ++i) {
+                auto& a = other->ops[i].a;
+                for (unsigned j = 1; j < 32; ++j)
+                    if (a.inputs >> j & 1) alloc(j);
+                if (!a.store && !a.branch && a.dest) {
+                    alloc(a.dest);
+                    dirty |= 1u << a.dest;
+                }
+            }
+            if (used > 22) return;
+        }
         emit(0xd503245f); // BTI c
         if (used > 16) {
             emit(0xa9bf53f3); // stp x19, x20, [sp, #-16]!
@@ -85,73 +99,92 @@ struct Trace {
         for (unsigned i = 1; i < 32; ++i)
             if (regs[i]) emit(0xf9400000 | i << 10 | regs[i]);
         unsigned loop = words.size();
-        for (unsigned i = 0; i < count; ++i) {
-            auto& o = ops[i];
-            unsigned op = o.a.op, m = op >> 26, sa = op >> 6 & 31;
-            unsigned x = regs[op >> 21 & 31], y = regs[op >> 16 & 31], d = regs[o.a.dest];
-            if (o.a.branch) {
-                emit(0xeb00001f | y << 16 | x << 5);
-                guard(i, o.taken ^ bool(m & 1) ? 1 : 0);
-                continue;
-            }
-            if (o.a.bytes) {
-                hasMemory = true;
-                // Guard the original page and alignment before accessing RAM.
-                constant(16, unsigned(int16_t(op)));
-                emit(0x0b100010 | x << 5);
-                emit(0xb9000070 | i << 10);
-                constant(17, o.va & ~1023u);
-                emit(0x4a110211);
-                if (o.a.bytes > 1)
-                    emit(0x13910231 | (o.a.bytes >> 1) << 10);
-                emit(0x7100023f | (1024 / o.a.bytes) << 10);
-                guard(i, 2);
-                constant(17, o.addr - o.va);
-                emit(0x0b110210);
-                unsigned base = m == 32 ? 0x38a06820 : m == 33 ? 0x78a06820 :
-                                m == 35 ? 0xb8a06820 : m == 36 ? 0x38606820 :
-                                m == 37 ? 0x78606820 : m == 40 ? 0x38206820 :
-                                m == 41 ? 0x78206820 : 0xb8206820;
-                emit(base | 16 << 16 | y);
-                continue;
-            }
-            if (d == 31) continue;
-            auto sx = [&](unsigned r) { emit(0x93407c00 | r << 5 | r); };
-            if (m) {
-                constant(16, m == 15 ? op << 16 : m >= 12 && m <= 14 ? uint16_t(op) : unsigned(int16_t(op)));
-                if (m == 10 || m == 11 || m == 25) sx(16);
-                y = 16;
-            }
-            auto binary = [&](unsigned code) { emit(code | y << 16 | x << 5 | d); };
-            switch (m ? m : 64 + (op & 63)) {
-                case 9: case 97: binary(0x0b000000); sx(d); break;
-                case 99: binary(0x4b000000); sx(d); break;
-                case 25: binary(0x8b000000); break;
-                case 10: case 11: case 106: case 107:
+        // The first branch selects either recorded path. Its log slot cannot
+        // contain a data address, so use it to select the matching timing prefix.
+        unsigned needed = other ? std::max(count, other->count) : count;
+        auto body = [&](TraceOp* ops, unsigned count) {
+            for (unsigned i = 0; i < count; ++i) {
+                auto& o = ops[i];
+                unsigned op = o.a.op, m = op >> 26, sa = op >> 6 & 31;
+                unsigned x = regs[op >> 21 & 31], y = regs[op >> 16 & 31], d = regs[o.a.dest];
+                if (o.a.branch) {
                     emit(0xeb00001f | y << 16 | x << 5);
-                    emit(0x9a9f07e0 | ((op & (m ? 1u << 26 : 1u)) ? 2u : 10u) << 12 | d);
-                    break;
-                case 12: case 100: binary(0x8a000000); break;
-                case 13: case 101: binary(0xaa000000); break;
-                case 14: case 102: binary(0xca000000); break;
-                case 15: emit(0x93407e00 | d); break;
-                case 103: binary(0xaa000000); emit(0xaa2003e0 | d << 16 | d); break;
-                case 64: case 66: case 67: case 68: case 70: case 71:
-                    if (!(op & 4)) { constant(16, sa); x = 16; }
-                    emit((op & 1 ? 0x1ac02800 : op & 2 ? 0x1ac02400 : 0x1ac02000) |
-                         x << 16 | y << 5 | d);
-                    sx(d);
-                    break;
-                default: return;
+                    guard(i, o.taken ^ bool(m & 1) ? 1 : 0);
+                    continue;
+                }
+                if (o.a.bytes) {
+                    hasMemory = true;
+                    // Guard the original page and alignment before accessing RAM.
+                    constant(16, unsigned(int16_t(op)));
+                    emit(0x0b100010 | x << 5);
+                    emit(0xb9000070 | i << 10);
+                    constant(17, o.va & ~1023u);
+                    emit(0x4a110211);
+                    if (o.a.bytes > 1)
+                        emit(0x13910231 | (o.a.bytes >> 1) << 10);
+                    emit(0x7100023f | (1024 / o.a.bytes) << 10);
+                    guard(i, 2);
+                    constant(17, o.addr - o.va);
+                    emit(0x0b110210);
+                    unsigned base = m == 32 ? 0x38a06820 : m == 33 ? 0x78a06820 :
+                                    m == 35 ? 0xb8a06820 : m == 36 ? 0x38606820 :
+                                    m == 37 ? 0x78606820 : m == 40 ? 0x38206820 :
+                                    m == 41 ? 0x78206820 : 0xb8206820;
+                    emit(base | 16 << 16 | y);
+                    continue;
+                }
+                if (d == 31) continue;
+                auto sx = [&](unsigned r) { emit(0x93407c00 | r << 5 | r); };
+                if (m) {
+                    constant(16, m == 15 ? op << 16 : m >= 12 && m <= 14 ? uint16_t(op) : unsigned(int16_t(op)));
+                    if (m == 10 || m == 11 || m == 25) sx(16);
+                    y = 16;
+                }
+                auto binary = [&](unsigned code) { emit(code | y << 16 | x << 5 | d); };
+                switch (m ? m : 64 + (op & 63)) {
+                    case 9: case 97: binary(0x0b000000); sx(d); break;
+                    case 99: binary(0x4b000000); sx(d); break;
+                    case 25: binary(0x8b000000); break;
+                    case 10: case 11: case 106: case 107:
+                        emit(0xeb00001f | y << 16 | x << 5);
+                        emit(0x9a9f07e0 | ((op & (m ? 1u << 26 : 1u)) ? 2u : 10u) << 12 | d);
+                        break;
+                    case 12: case 100: binary(0x8a000000); break;
+                    case 13: case 101: binary(0xaa000000); break;
+                    case 14: case 102: binary(0xca000000); break;
+                    case 15: emit(0x93407e00 | d); break;
+                    case 103: binary(0xaa000000); emit(0xaa2003e0 | d << 16 | d); break;
+                    case 64: case 66: case 67: case 68: case 70: case 71:
+                        if (!(op & 4)) { constant(16, sa); x = 16; }
+                        emit((op & 1 ? 0x1ac02800 : op & 2 ? 0x1ac02400 : 0x1ac02000) |
+                             x << 16 | y << 5 | d);
+                        sx(d);
+                        break;
+                    default: return false;
+                }
             }
-        }
-        {
-            if (hasMemory) emit(0x91000063 | count << 12); // Add four bytes per instruction.
-            emit(0x11000084 | count << 10);
-            emit(0x51000042 | count << 10);
-            emit(0x7100005f | count << 10);
-            emit(0x54000002 | ((loop - unsigned(words.size())) & 0x7ffff) << 5);
-            constant(17, 0);
+            {
+                if (hasMemory || other) emit(0x91000063 | count << 12); // Add four bytes per instruction.
+                emit(0x11000084 | count << 10);
+                emit(0x51000042 | count << 10);
+                emit(0x7100005f | needed << 10);
+                emit(0x54000002 | ((loop - unsigned(words.size())) & 0x7ffff) << 5);
+                constant(17, 0);
+            }
+            return true;
+        };
+        if (other) emit(0xb900007f);
+        if (!body(ops, count)) return;
+        if (other) {
+            unsigned end = words.size();
+            emit(0x14000000);
+            auto select = exits.front();
+            exits.erase(exits.begin());
+            words[select] |= (unsigned(words.size()) - select) << 5;
+            constant(16, 1);
+            emit(0xb9000070);
+            if (!body(other->ops, other->count)) return;
+            words[end] |= unsigned(words.size()) - end;
         }
         for (auto pos : exits) words[pos] |= (unsigned(words.size()) - pos) << 5;
         for (unsigned i = 1; i < 32; ++i)
@@ -176,7 +209,7 @@ struct Trace {
             return;
         }
         cost.prepare(ops, count, state, pairPc);
-        entry = reinterpret_cast<Entry>(p);
+        (other ? linked : entry) = reinterpret_cast<Entry>(p);
     }
 };
 
@@ -215,22 +248,54 @@ unsigned traceRun(MipsCpu& c, MipsBus::FlatRam ram, unsigned pa, unsigned limit,
         recording->pairPc = pairPc;
         return 0;
     }
-    if (!slot.code || !slot.code->entry || slot.code->entryDisabled) return 0;
+    if (!slot.code || !slot.code->entry) return 0;
+    auto& peer = traces[(key ^ 4096) & 8191];
+    bool paired = peer.pc == c.pc && peer.code && peer.code->entry;
+    if (slot.code->entryDisabled && !paired && (slot.visits & 255)) return 0;
     ++traceStats[1];
     auto& t = *slot.code;
     if (limit < t.count || t.state != state || (pairPc == c.pc) != (t.pairPc == c.pc)) return 0;
     ++traceStats[2];
-    if (!t.memory.valid(c, ram, pa)) return 0;
-    if (t.cost.prefix[t.count - 1].state != state ||
-        (t.ops[t.count - 1].pc + 4 == c.pc) != (pairPc == c.pc)) limit = t.count;
+    auto stale = [&](Trace& path) {
+        return !path.memory.codeMatches(ram, pa);
+    };
+    if (stale(t) || (paired && stale(*peer.code))) {
+        slot = {};
+        if (paired) peer = {};
+        ++traceInvalidations;
+        return 0;
+    }
+    if (!t.memory.pagesValid(c, ram, pa)) return 0;
+    auto stable = [&](Trace& path) {
+        return path.state == state && (path.pairPc == c.pc) == (pairPc == c.pc) &&
+               path.cost.prefix[path.count - 1].state == state &&
+               (path.ops[path.count - 1].pc + 4 == c.pc) == (pairPc == c.pc);
+    };
+    Trace* alt = nullptr;
+    if (!stable(t)) limit = t.count;
+    else if (paired && t.ops[0].a.branch && peer.code->ops[0].taken != t.ops[0].taken &&
+             stable(*peer.code) && limit >= peer.code->count && peer.code->memory.pagesValid(c, ram, pa)) {
+        if (!t.triedLink) {
+            t.triedLink = true;
+            t.compile(peer.code.get());
+        }
+        if (t.linked) alt = peer.code.get();
+    }
+    if (!alt && t.entryDisabled) return 0;
     ++traceStats[3];
     unsigned addresses[128];
-    unsigned done = t.entry(c.r, ram.base, limit, addresses);
+    unsigned done = (alt ? t.linked : t.entry)(c.r, ram.base, limit, addresses);
     t.retired += done;
     if (++t.calls == 64 && t.retired < 64 * 12) t.entryDisabled = true;
     if (!done) return 0;
     traceOps += done;
+    bool previous = false;
+    auto& first = t;
     for (unsigned left = done; left; ) {
+        bool selected = alt && addresses[done - left];
+        auto& t = selected ? *alt : first;
+        if (left < done && selected != previous) ++traceLinks;
+        previous = selected;
         unsigned n = std::min(t.count, left);
         for (auto bits = t.cost.data & (~uint64_t(0) >> (64 - n)); bits; bits &= bits - 1) {
             unsigned i = __builtin_ctzll(bits);
@@ -260,4 +325,3 @@ unsigned traceRun(MipsCpu& c, MipsBus::FlatRam ram, unsigned pa, unsigned limit,
     return done;
 }
 #endif
-

@@ -628,7 +628,7 @@ class MipsRunner {
     unsigned batchSize = 1;
     uint64_t batched{};
     unsigned traceStats[4]{};
-    uint64_t traceOps{};
+    uint64_t traceOps{}, traceLinks{}, traceInvalidations{};
     uint64_t nativeOps{}, nativeLinks{};
     struct Stats {
         uint64_t blocks{}, decoded{}, redirect{}, fetch{}, data{}, other{};
