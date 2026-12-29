@@ -225,10 +225,14 @@ MipsCpu::Fault MipsCpu::stepSystem() {
 
 MipsCpu::Fault MipsCpu::finishSystem(Fault f) {
     auto& v = cp0.reg;
-    if (f == Ok) ++retired;
     timed = false;
-    v[1] = v[1] <= v[6] ? 31 : v[1] - 1;
-    if (f == Ok) return Ok;
+    // A fault retries the instruction. Counting the failed attempt can make
+    // consecutive TLBWRs evict each other's code and data mappings forever.
+    if (f == Ok) {
+        ++retired;
+        v[1] = v[1] <= v[6] ? 31 : v[1] - 1;
+        return Ok;
+    }
     cost.pair = false;
     if (f == Modified || f == TlbLoad || f == TlbStore) {
         v[10] = (faultAddress & (extended() ? 0xc00000fffffff800ULL : 0xfffff800ULL)) | (v[10] & 255);
