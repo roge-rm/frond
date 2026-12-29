@@ -111,11 +111,11 @@ open class FrondActivity : SDLActivity() {
             runOnUiThread { menuModel?.settleMicrophone() }
         }.apply { isDaemon = true }.start()
     }
-    // The camera's feed into the core's frames file: the phone camera while it runs. UI thread.
+    // The current feed and phone camera belong to the UI thread.
     private var phoneCamera: PhoneCamera? = null
     private var pendingCameraPermission: CameraFrames.Choice? = null
     private var cameraPermissionGranted: Boolean? = null
-    private var frameFile: CameraFrames.FrameFile? = null
+    private var cameraFeed: CameraFrames.Feed? = null
     // Counts camera choices and sends their camera-mode requests in order, so a slow one that finishes
     // after a newer one or a pause is dropped before it reaches the core.
     private val cameraModes = CameraFrames.Modes(java.util.concurrent.Executors.newSingleThreadExecutor {
@@ -152,16 +152,21 @@ open class FrondActivity : SDLActivity() {
         if (request != cameraModes.current || leaving) return
         if (!reply.ok) { menuModel?.cameraFailed(reply.message.removePrefix("pattern ").ifEmpty { "Couldn't use the camera" }); return }
         if (choice == CameraFrames.Choice.PATTERN) { menuModel?.cameraChosen(choice); return }
-        val file = openFrameFile(reply.message)
-        if (file == null) { cameraOff("Couldn't use the camera"); return }
+        val id = reply.message.toLongOrNull()
+        if (id == null || id <= 0) { cameraOff("Couldn't use the camera"); return }
+        val feed = CameraFrames.Feed(id)
+        cameraFeed = feed
         if (pixels != null) {
             val (w, h, argb) = pixels
-            file.write(CameraFrames.FORMAT_RGBA, w, h, 0, 0) { CameraFrames.putRgba(argb, it) }
+            if (!feed.write(CameraFrames.FORMAT_RGBA, w, h, 0, 0) { CameraFrames.putRgba(argb, it) }) {
+                cameraOff("Couldn't use the picture")
+                return
+            }
         } else {
             val facing = if (choice == CameraFrames.Choice.FRONT)
                 CameraCharacteristics.LENS_FACING_FRONT
             else CameraCharacteristics.LENS_FACING_BACK
-            val camera = PhoneCamera(this, file, facing, ::displayDegrees) { why ->
+            val camera = PhoneCamera(this, feed, facing, ::displayDegrees) { why ->
                 runOnUiThread { if (request == cameraModes.current) cameraOff(why) }
             }
             phoneCamera = camera
@@ -170,7 +175,7 @@ open class FrondActivity : SDLActivity() {
         if (request == cameraModes.current) menuModel?.cameraChosen(choice)
     }
 
-    // The picture cut down to fit the frames file, as ARGB pixels.
+    // The picture cut down to fit the frame buffer, as ARGB pixels.
     private fun decodePicture(uri: android.net.Uri): Triple<Int, Int, IntArray>? = try {
         val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
         contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
@@ -184,21 +189,15 @@ open class FrondActivity : SDLActivity() {
             Triple(w, h, argb)
         }
     } catch (e: Exception) {
-        Log.w(TAG, "camera picture", e)
         null
-    }
-
-    private fun openFrameFile(path: String): CameraFrames.FrameFile? {
-        frameFile?.let { if (it.path == path) return it }
-        frameFile?.close()
-        frameFile = try { CameraFrames.FrameFile(path).takeIf { it.valid } } catch (e: Exception) { Log.w(TAG, "camera frames", e); null }
-        return frameFile
     }
 
     @Suppress("DEPRECATION")
     private fun displayDegrees() = windowManager.defaultDisplay.rotation * 90
 
     private fun stopCameraFeed() {
+        cameraFeed?.close()
+        cameraFeed = null
         phoneCamera?.stop()
         phoneCamera = null
     }
@@ -608,6 +607,7 @@ open class FrondActivity : SDLActivity() {
             Log.w(TAG, "couldn't take ${folder.name}/${Cards.RUN_LOCK}, not starting")
             startRefused = "Couldn't start ${Sessions.forPath(this, sessionPath)?.name ?: folder.name}: Frond is still using it. Try again in a moment."
         } else {
+            CameraFrames.removeLegacyFile(folder)
             launchCards = cardArguments(folder)
         }
         return if (startRefused == null) super.getMainFunction() else "frond_not_started"
