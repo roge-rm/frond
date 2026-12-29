@@ -73,6 +73,7 @@ import com.rm.frond.FrondActivity
 import com.rm.frond.InfraredChoice
 import com.rm.frond.MessagingCentre
 import com.rm.frond.NetRelay
+import com.rm.frond.Peripherals
 import com.rm.frond.PsionFiles
 import com.rm.frond.RunningModel
 import com.rm.frond.R
@@ -1563,7 +1564,7 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
                         RunningSheets.serialPrinterText(model.serialPrinterJobs.state)
                     else -> portText(model.serial, model.serialRelay)
                 }
-                ConnItem("Serial port", device.serialPort && !model.faxFitted,
+                ConnItem("Serial port", Peripherals.port(device, Device.SERIAL, model.faxFitted) != null,
                     if (model.faxFitted) "3Fax is fitted" else text) { choosing = LinkKind.SERIAL }
                 if (!device.serialPort)
                     device.localTalkReason?.let { UnavailableRow("LocalTalk over UDP", it) }
@@ -1632,12 +1633,11 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
         ConnItem(device.pendingUsb, false, Device.HARDWARE_REASON) { }
     }
     val psionCardIdle = model.busy == null && !model.waitingForGdb
-    val psionStorageIn = device.psionSeries7Family && model.stateOf(0) == SdCard.State.INSERTED
+    val gsmIn = model.netPadGsmState in listOf("inserted", "connected")
     val waveLan = model.waveLanState
     val waveLanIn = waveLan == "inserted" || waveLan == "connected"
     val modemIn = model.psionPcModem == "modem"
     val ethernetIn = model.netBookEthernet == "ethernet"
-    val gsmIn = model.netPadGsmState in listOf("inserted", "connected")
     if (device.psionSeries7Family || device.netPad) {
         LaunchedEffect(model) {
             if (device.psionSeries7Family) model.readCard()
@@ -1651,17 +1651,17 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
     }
     if (device.psionSeries7Family) {
         MachineSwitchRow("PC Card modem", modemIn, true,
-            enabled = psionCardIdle && model.psionPcModem != null && (modemIn || !(ethernetIn || waveLanIn || psionStorageIn)),
+            enabled = psionCardIdle && model.cardChange("modem", !modemIn) != null,
             onChange = model::changePsionPcModem)
     }
     if (device.netBook) {
         MachineSwitchRow("PC Card Ethernet", ethernetIn, true,
-            enabled = psionCardIdle && model.netBookEthernet != null && (ethernetIn || !(modemIn || waveLanIn || psionStorageIn)),
+            enabled = psionCardIdle && model.cardChange("ethernet", !ethernetIn) != null,
             onChange = model::changeNetBookEthernet)
     }
     if (device.psionWaveLan) {
         MachineSwitchRow("WaveLAN Wi-Fi", waveLanIn, true,
-            enabled = waveLan != null && psionCardIdle && (waveLanIn || !(gsmIn || modemIn || ethernetIn || psionStorageIn)),
+            enabled = psionCardIdle && model.cardChange("wavelan", !waveLanIn) != null,
             note = if (waveLan == "connected") "Connected" else null,
             reason = if (gsmIn) "Eject the GSM card first." else null,
             onChange = model::changeWaveLan)
@@ -1672,7 +1672,7 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
         val gsm = model.netPadGsmState
         val inserted = gsm == "inserted" || gsm == "connected"
         MachineSwitchRow("GSM/GPRS", inserted, true,
-            enabled = (inserted || gsm == "off" && !waveLanIn) && psionCardIdle,
+            enabled = psionCardIdle && model.cardChange("gsm", !inserted) != null,
             note = if (gsm == "connected") "Connected" else null,
             reason = when {
                 gsm == "unsupported" -> Device.IMAGE_REASON
@@ -1730,10 +1730,9 @@ private fun IpaqUsbDockRow(model: RunningModel) {
     val device = model.device
     val kind = model.ipaqUsbDock?.substringBefore(' ')
     val busy = model.busy != null || model.waitingForGdb
-    val options = listOf("off" to "Off", "drive" to "USB flash drive", "keyboard" to "Keyboard",
-        "mouse" to "Mouse", "printer" to "Printer").filterNot {
-        (device.nokiaN8x0 && it.first == "printer") || (device.jornada820 && it.first !in setOf("off", "mouse"))
-    }
+    val labels = mapOf("off" to "Off", "drive" to "USB flash drive", "keyboard" to "Keyboard",
+        "mouse" to "Mouse", "printer" to "Printer")
+    val options = Peripherals.dockChoices(device, kind).map { it to labels.getValue(it) }
     var picking by remember { mutableStateOf(false) }
     val image = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.insertUsbDrive(uri)
@@ -1757,7 +1756,7 @@ private fun IpaqUsbDockRow(model: RunningModel) {
         SheetAction("Save print output…", enabled = !busy) { print.launch("print.prn") }
     if (picking && kind != null) {
         ConnectionChoiceDialog(title, kind, { picking = false },
-            if (kind == "off") options else options.filter { it.first == "off" || it.first == kind }) {
+            options) {
             picking = false
             if (it != kind) {
                 if (it == "drive") image.launch(arrayOf("*/*"))

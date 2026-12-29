@@ -285,10 +285,16 @@ class RunningModel(
         if (l === link && busy == null && reply.ok) waveLanState = reply.message
     }
 
+    fun cardChange(name: String, insert: Boolean) =
+        Peripherals.card(device.id, name, insert, psionPcModem.orEmpty(), netBookEthernet.orEmpty(),
+            waveLanState.orEmpty(), netPadGsmState.orEmpty(),
+            stateOf(0) == SdCard.State.INSERTED || stateOf(0) == SdCard.State.UNKNOWN)
+
     fun changeWaveLan(insert: Boolean) {
         if (!device.psionWaveLan) return
         device("Changing WaveLAN card", "Couldn't change the WaveLAN card", false) { l ->
-            val reply = l.request("wavelan-card", if (insert) "on" else "off", timeoutSeconds = 10)
+            val command = cardChange("wavelan", insert) ?: return@device "Card slot unavailable."
+            val reply = l.request(command, if (insert) "on" else "off", timeoutSeconds = 10)
             if (!reply.ok) return@device reply.message
             activity.runOnUiThread { waveLanState = reply.message }
             null
@@ -308,7 +314,8 @@ class RunningModel(
     fun changeNetPadGsm(insert: Boolean) {
         if (!device.netPad) return
         device("Changing the GSM/GPRS card", "Couldn't change the GSM/GPRS card", false) { l ->
-            val reply = l.request("netpad-gsm-card", if (insert) "on" else "off", timeoutSeconds = 10)
+            val command = cardChange("gsm", insert) ?: return@device "Card slot unavailable."
+            val reply = l.request(command, if (insert) "on" else "off", timeoutSeconds = 10)
             if (!reply.ok) return@device reply.message
             activity.runOnUiThread { netPadGsmState = reply.message }
             null
@@ -336,13 +343,15 @@ class RunningModel(
     }
 
     fun changePsionPcModem(insert: Boolean) = device("Changing PC Card", "Couldn't change the PC Card", false) { l ->
-        val reply = l.request("series7-modem", if (insert) "modem" else "off", timeoutSeconds = 10)
+        val command = cardChange("modem", insert) ?: return@device "Card slot unavailable."
+        val reply = l.request(command, if (insert) "modem" else "off", timeoutSeconds = 10)
         if (reply.ok) activity.runOnUiThread { psionPcModem = reply.message.substringBefore(' ') }
         if (reply.ok) null else reply.message
     }
 
     fun changeNetBookEthernet(insert: Boolean) = device("Changing PC Card", "Couldn't change the PC Card", false) { l ->
-        val reply = l.request("netbook-ethernet", if (insert) "ethernet" else "off", timeoutSeconds = 10)
+        val command = cardChange("ethernet", insert) ?: return@device "Card slot unavailable."
+        val reply = l.request(command, if (insert) "ethernet" else "off", timeoutSeconds = 10)
         if (reply.ok) activity.runOnUiThread { netBookEthernet = reply.message }
         if (reply.ok) null else reply.message
     }
@@ -1596,9 +1605,9 @@ class RunningModel(
     fun cameraDenied() = cameraFailed("Permission denied")
 
     fun attachKeyboard(on: Boolean) {
-        if (!device.infraredKeyboard) return
+        val command = Peripherals.keyboard(device, true, on, settings.infrared != InfraredChoice.OFF) ?: return
         device(if (on) "Attaching" else "Detaching", if (on) "Couldn't attach the keyboard" else "Couldn't detach the keyboard", false) { l ->
-            val reply = l.request("keyboard-attach", if (on) "on" else "off", timeoutSeconds = 30)
+            val reply = l.request(command, if (on) "on" else "off", timeoutSeconds = 30)
             if (reply.ok) activity.runOnUiThread { keyboard = reply.message == "attached" }
             // Without Palm's driver the keys go nowhere, so say so once the keyboard is in.
             if (reply.ok && reply.message == "attached") {
@@ -1766,6 +1775,8 @@ class RunningModel(
 
     // The machine's serial setting, applied to the core and any external link.
     fun changeSerial(choice: String) {
+        if (Peripherals.port(device, Device.SERIAL, faxFitted) == null) return
+        if (choice == InfraredChoice.KEYBOARD && Peripherals.keyboard(device, false, true, false) == null) return
         if (choice == InfraredChoice.LOCAL_TALK) {
             if (!device.runs(Device.LOCAL_TALK)) return
             if (Links.needsPermission(activity.applicationContext)) {
@@ -2055,11 +2066,12 @@ class RunningModel(
 
     var ipaqUsbDock by mutableStateOf<String?>(null)
         private set
-    private val usbHostCommand get() = when {
-        device.ipaq210 || device.jornada820 -> "ipaq-usb-host"
-        device.nokiaN8x0 -> "maemo-usb-host"
-        else -> "zaurus-usb-host"
+    private fun usbChange(choice: String): String? {
+        val current = if (device.zaurus) zaurusUsbDriveAttached?.let { if (it) "drive" else "off" }
+                      else ipaqUsbDock?.substringBefore(' ')
+        return Peripherals.usbHost(device, choice, current, zaurusUsbCable != ZaurusUsbMode.OFF)
     }
+
     private var ipaqPrintFile by mutableStateOf<File?>(null)
     val ipaqPrintReady get() = ipaqPrintFile != null ||
         (ipaqUsbDock?.substringAfter(" bytes=", "0")?.toLongOrNull() ?: 0) > 0
@@ -2082,13 +2094,16 @@ class RunningModel(
 
     fun readUsbHost() {
         val l = link ?: return
-        if ((!device.zaurusUsbHost && !device.ipaq210 && !device.nokiaN8x0 && !device.jornada820) || waitingForGdb) return
+        if (waitingForGdb) return
+        val usbHostCommand = Peripherals.usbHost(device) ?: return
         activity.lifecycleScope.launch {
             showUsbHost(withContext(Dispatchers.IO) { l.request(usbHostCommand, timeoutSeconds = 5) })
         }
     }
 
     fun changeIpaqUsbDock(choice: String) {
+        if (choice == "drive") return
+        val usbHostCommand = usbChange(choice) ?: return
         val port = if (device.nokiaN8x0 || device.jornada820) "USB host" else "USB dock"
         device("Changing $port", "Couldn't change the $port", false) { l ->
             val reply = l.request(usbHostCommand, choice, timeoutSeconds = 5)
@@ -2176,6 +2191,8 @@ class RunningModel(
                 usbCopyInput = null
                 if (!copied) return@withContext fail("Couldn't copy the image into the available space.")
                 withContext(Dispatchers.Main.immediate) { canCancelFiles = false }
+                val usbHostCommand = withContext(Dispatchers.Main.immediate) { usbChange("drive") }
+                    ?: return@withContext fail("USB host unavailable.")
                 if (cancelled()) null else l.request(usbHostCommand, image.absolutePath, timeoutSeconds = 15)
             } catch (_: java.io.IOException) {
                 if (cancelled()) null else fail("Couldn't read that disk image.")
@@ -2189,6 +2206,7 @@ class RunningModel(
         }
 
     fun ejectUsbDrive() = device("Ejecting USB flash drive", "Couldn't eject the USB flash drive", false) { l ->
+        val usbHostCommand = usbChange("off") ?: return@device "USB host unavailable."
         val reply = l.request(usbHostCommand, "off", timeoutSeconds = 5)
         activity.runOnUiThread { showUsbHost(reply) }
         if (reply.ok) null else reply.message
