@@ -307,6 +307,18 @@ struct Be300Board : MipsBus {
                 (uint32_t(uint16_t(std::clamp(right,-32768,32767))) << 16));
         }
     }
+    unsigned clockBudget(const MipsCpu& cpu, uint64_t remaining) const {
+        if (cf.link || dock || cf.camera.running() || resetRequested || !remaining ||
+            audioClock >= units.hz) return 0;
+        auto end = std::min(remaining, (units.hz - audioClock - 1) / 44100 + 1);
+        if (watchdog) end = std::min(end, watchdog);
+        if (down) {
+            unsigned period = units.hz * 9 / 200;
+            if (scan >= period) return 0;
+            end = std::min<uint64_t>(end, period - scan);
+        }
+        return std::min(unsigned(end - 1), units.clockBudget(cpu));
+    }
     bool quiet(const MipsCpu& cpu, unsigned clocks) const {
         return !cf.link && !dock && !cf.camera.running() && !resetRequested && (!watchdog || watchdog > clocks) &&
                (!down || scan + clocks < units.hz * 9 / 200) &&

@@ -3,6 +3,7 @@
 #include "MipsCpu.h"
 #include "mips_native.h"
 #include "mips_cache_loop.h"
+#include <algorithm>
 #include <memory>
 #include <functional>
 #include "mips16_decode.h"
@@ -60,11 +61,11 @@ class MipsRunner {
 
     // Link branches inside one translated page. Recheck each word after stores.
     template<bool direct>
-    unsigned runPage(MipsCpu& c, MipsBus::FlatRam ram, uint32_t pa, unsigned left, uint32_t& last) {
+    unsigned runPage(MipsCpu& c, MipsBus::FlatRam ram, uint32_t pa, unsigned left, uint32_t& last, bool granted = false) {
         unsigned limit = std::min(left, direct ? 128u : 32u);
         if (c.cp0.reg[1] > 31 || c.cp0.reg[6] > c.cp0.reg[1]) return 0;
         if (c.cp0.reg[18] & 3) return 0;
-        while (!canBatch(c.pc, limit * 6)) {
+        while (!granted && !canBatch(c.pc, limit * 6)) {
             if (!direct || limit <= 2) return 0;
             limit = std::max(2u, limit / 4);
         }
@@ -156,7 +157,7 @@ class MipsRunner {
                     if (va >> 30 == 2 && c.kernel()) {
                         addr = va & 0x1fffffff;
                         uncached = (va & 0x20000000) || (c.cp0.reg[16] & 7) == 2;
-                    } else if (!(va >> 31) && !(c.cp0.reg[12] & 4)) {
+                    } else if (va >> 31 ? (va >> 30) == 3 && c.kernel() : !(c.cp0.reg[12] & 4)) {
                         unsigned i = (va >> 10) & 63;
                         auto& entry = c.soft[i];
                         if (!(c.softPresent >> i & 1) || entry.page != va >> 10 ||
@@ -461,6 +462,28 @@ class MipsRunner {
         return matches(*tags) || (two && matches(tags[span >> shift]));
     }
 
+    unsigned runBudget(MipsCpu& c, MipsBus::FlatRam ram, unsigned pa, unsigned left, uint32_t& last) {
+        const unsigned budget = clockBudget();
+        const auto start = c.cost.cycles;
+        unsigned count = 0;
+        for (;;) {
+            auto elapsed = c.cost.cycles - start;
+            if (elapsed >= budget) break;
+            // At most six clocks per guarded operation on zero-wait RAM.
+            unsigned room = std::min({left - count, (budget - unsigned(elapsed)) / 6, 128u});
+            if (!room) break;
+            unsigned pc = c.pc;
+            unsigned n = runPage<true>(c, ram, pa, room, last, true);
+            count += n;
+            if (!n || count == left || (c.pc & 3)) break;
+            if ((pc ^ c.pc) < 1024) {
+                if (n < room) break;
+                pa = (pa & ~1023u) | (c.pc & 1023);
+            } else if (!batchPage(c.pc & ~1023u) || !mapped(c, c.pc, pa, 4, false)) break;
+        }
+        return count;
+    }
+
     // No refill or register changes on a failed guard.
     static const uint8_t* guard(MipsCpu& c, uint32_t va, uint32_t& pa, unsigned size, bool data, bool store) {
         return mapped(c, va, pa, size, store) && hit(c, va, pa, data)
@@ -504,6 +527,9 @@ class MipsRunner {
     std::function<bool(uint32_t,unsigned)> canBatch;
     // After canBatch approves the full interval, allow all PCs in this 1 KiB page.
     std::function<bool(uint32_t)> batchPage;
+    // Opt in to combining runs across stop-free pages. Return safe PClocks
+    // from the last callback. No I/O or CP0 reads may precede the next callback.
+    std::function<unsigned()> clockBudget;
     unsigned batchSize = 1;
     uint64_t batched{};
     uint64_t nativeOps{}, nativeLinks{};
@@ -553,7 +579,9 @@ class MipsRunner {
                        : (fast || lineRuns) && p && !compact && canBatch && deadline == UINT64_MAX) {
                 MipsCpu::Fault fault = MipsCpu::Ok;
                 unsigned n;
-                if (direct) n = runPage<true>(c, ram, pa, limit - done, pc);
+                if (direct && clockBudget && batchPage && batchPage(pc & ~1023u))
+                    n = runBudget(c, ram, pa, limit - done, pc);
+                else if (direct) n = runPage<true>(c, ram, pa, limit - done, pc);
                 else if (fast && c.config.core == 4130) n = runPage<false>(c, ram, pa, limit - done, pc);
                 else n = runLine(c, pa, limit - done, pc, fault);
                 if (n) {

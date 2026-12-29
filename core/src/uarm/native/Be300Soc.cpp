@@ -191,6 +191,7 @@ uint64_t Be300Soc::Run(uint64_t limit, uint64_t) {
     r.batchPage = [](uint32_t page) {
         return page != (0x9fc00510u & ~1023u) && page != (0x80f027d4u & ~1023u);
     };
+    r.clockBudget = [&] { return b.clockBudget(c, done < limit ? limit - done : 0); };
     r.canBatch = [&](uint32_t pc, unsigned count) {
         unsigned span = count + 8;
         return done + span < limit && 0x9fc00510u - pc > count*4 &&
@@ -233,6 +234,7 @@ uint64_t Be300Soc::Run(uint64_t limit, uint64_t) {
             r.run(c, 32768, after);
         }
     }
+    r.clockBudget = {};
     r.canBatch = {};
     r.batchPage = {};
     fraction += done * 1000000000ull;

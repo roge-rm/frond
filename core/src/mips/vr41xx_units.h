@@ -14,6 +14,20 @@ class Vr41xxUnits {
     unsigned masterTicks(unsigned clocks) const {
         return (master + clocks) / ((regs[0x15] & 7) * (regs[0x15] & 16 ? 16 : 8));
     }
+    // PClocks strictly before the next RTC tick, Compare match or VTClock expiry.
+    unsigned clockBudget(const MipsCpu& cpu) const {
+        if (irqDirty) return 0;
+        unsigned div = regs[0x15] & 7;
+        auto compare = uint32_t(cpu.cp0.reg[11] - cpu.cp0.reg[9]);
+        uint64_t edge = uint64_t(compare) * div * (regs[0x15] & 16 ? 16 : 8);
+        if (get(0x120,4) & 0x1ffffff) {
+            uint64_t vt = (get(0x124,4) + master / div) * div;
+            if (vt < edge) edge = vt;
+        }
+        if (edge <= master) return 0;
+        auto clocks = edge - master - 1;
+        return clocks < beforeRtcTick() ? unsigned(clocks) : beforeRtcTick();
+    }
     bool quiet(const MipsCpu& cpu, unsigned clocks) const {
         if (irqDirty || clocks > beforeRtcTick()) return false;
         auto compare = uint32_t(cpu.cp0.reg[11] - cpu.cp0.reg[9]);
