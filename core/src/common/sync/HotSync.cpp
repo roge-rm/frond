@@ -150,12 +150,13 @@ struct Session {
         int index = 0;
         for (const auto& item : items) {
             Progress(index++, item.dbName);
-            std::string why;
-            if (InstallOne(item, why)) {
+            std::string why, left;
+            if (InstallOne(item, why, left)) {
                 ++result.installed;
-                if (!profile.FinishInstall(item.id, true, "Installed"))
+                if (!left.empty()) left = " without its empty resources: " + left;
+                if (!profile.FinishInstall(item.id, true, "Installed" + left))
                     throw Failure("Could not update the install queue");
-                Log("Installed " + item.dbName);
+                Log("Installed " + item.dbName + left);
             } else {
                 ++result.installFailed;
                 Log("Not installed " + item.dbName + ": " + why);
@@ -167,7 +168,8 @@ struct Session {
         Progress(index, "");
     }
 
-    bool InstallOne(const InstallItem& item, std::string& why) {
+    // left gets the resources it went without.
+    bool InstallOne(const InstallItem& item, std::string& why, std::string& left) {
         Bytes file;
         PalmDb db;
         if (!profile.LoadInstall(item.id, file) || !PalmDb::Read(file, db, why)) {
@@ -184,16 +186,17 @@ struct Session {
                 why = "Could not save a recovery copy: " + why;
                 return false;
             }
-            if (!Installable(original, why)) return false;
             const int removed = dlp.DeleteDB(0, db.name);
             if (removed)
-                return why = removed < 0 ? dlp.LinkError() : "Could not replace it: " + DlpErrorText(uint16_t(removed)), false;
+                return why = removed < 0 ? dlp.LinkError() + ". Recovery backup: " + recovery
+                                         : "Could not replace it: " + DlpErrorText(uint16_t(removed)), false;
         }
         if (!WriteDatabase(db, why)) {
             if (!recovery.empty()) {
                 if (link.error.empty()) {
                     std::string restoreError;
-                    if (WriteDatabase(original, restoreError)) why += ". Restored the previous copy";
+                    // One the handheld can't take back stays in the recovery backup.
+                    if (Installable(original, restoreError) && WriteDatabase(original, restoreError)) why += ". Restored the previous copy";
                     else why += ". Could not restore the previous copy: " + restoreError;
                 }
                 why += ". Recovery backup: " + recovery;
@@ -201,16 +204,17 @@ struct Session {
             return false;
         }
         if (db.attributes & dbResetAfterInstall) result.reset = true;
+        left = EmptyResources(db);
         return true;
     }
 
     bool Installable(const PalmDb& db, std::string& why) const {
-        const uint32_t told = sys.maxRecordSize ? sys.maxRecordSize : dlpLargestRequest;
-        const uint32_t most = dlp.LargeEntries() ? told : std::min(told, dlpLargestRequest);
-        bool fits = LongestWrite(db) <= most && db.appInfo.size() <= 0xffff && db.sortInfo.size() <= 0xffff;
-        for (const auto& r : db.records) fits = fits && r.data.size() <= 0xffff - 10;
-        if (!fits) why = db.name + " has a part that's too large for this handheld.";
-        return fits;
+        const uint32_t told = sys.maxRecordSize ? sys.maxRecordSize : UINT32_MAX;
+        const auto problem = FindWriteProblem(db, told, dlp.LargeEntries() ? UINT32_MAX : dlpLargestRequest);
+        // The handheld decides about repeated IDs.
+        if (problem == WriteProblem::none || problem == WriteProblem::repeated) return true;
+        why = WriteProblemText(problem, db.name);
+        return false;
     }
 
     bool WriteDatabase(const PalmDb& db, std::string& why) {
@@ -230,10 +234,10 @@ struct Session {
         if (!db.appInfo.empty() && (rc = dlp.WriteAppBlock(handle, db.appInfo))) return fail(rc, "App info");
         if (!db.sortInfo.empty() && (rc = dlp.WriteSortBlock(handle, db.sortInfo))) return fail(rc, "Sort info");
         for (const auto& r : db.records) {
+            if (!WritesEntry(db, r)) continue;
             if (db.Resource()) {
                 if ((rc = dlp.WriteResource(handle, r))) return fail(rc, "Writing a resource");
             } else {
-                if (r.attributes & recDeleted) continue;
                 uint32_t uid = 0;
                 if ((rc = dlp.WriteRecord(handle, 0, r, uid))) return fail(rc, "Writing a record");
             }

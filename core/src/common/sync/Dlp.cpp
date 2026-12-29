@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <set>
 
 namespace frondSync {
 
@@ -485,12 +486,46 @@ int DlpClient::ReadResourceEx(uint8_t handle, uint16_t index, PalmRecord& out) {
     }
 }
 
-size_t LongestWrite(const PalmDb& db) {
+bool WritesEntry(const PalmDb& db, const PalmRecord& entry) {
+    return db.Resource() ? !entry.data.empty() : !(entry.attributes & recDeleted);
+}
+
+std::string EmptyResources(const PalmDb& db) {
+    constexpr size_t most = 20;
+    std::string text;
+    size_t count = 0;
+    for (const auto& r : db.records)
+        if (db.Resource() && r.data.empty() && ++count <= most)
+            text += (text.empty() ? "" : ", ") + FourCc(r.type) + " " + std::to_string(r.id);
+    return count > most ? text + " and " + std::to_string(count - most) + " more" : text;
+}
+
+WriteProblem FindWriteProblem(const PalmDb& db, uint32_t largestRecord, uint32_t largestRequest) {
     constexpr size_t block = 10, record = 14, resource = 16;
     const size_t info = std::max(db.appInfo.size(), db.sortInfo.size());
-    size_t longest = info ? info + block : 0;
-    for (const auto& r : db.records) longest = std::max(longest, r.data.size() + (db.Resource() ? resource : record));
-    return longest;
+    if (info > 0xffff || (info && info + block > largestRequest)) return WriteProblem::tooLarge;
+    bool empty = false, repeated = false;
+    std::set<uint64_t> seen;
+    for (const auto& r : db.records) {
+        if (!WritesEntry(db, r)) continue;
+        const size_t size = r.data.size();
+        if (size > 0xffff - 10 || size > largestRecord || size + (db.Resource() ? resource : record) > largestRequest)
+            return WriteProblem::tooLarge;
+        empty = empty || !size;
+        // A record without an ID gets one from the handheld.
+        if (db.Resource() || r.uid) repeated = !seen.insert(db.Resource() ? uint64_t(r.type) << 16 | r.id : r.uid).second || repeated;
+    }
+    return empty ? WriteProblem::emptyRecord : repeated ? WriteProblem::repeated : WriteProblem::none;
+}
+
+std::string WriteProblemText(WriteProblem problem, const std::string& name) {
+    switch (problem) {
+        case WriteProblem::tooLarge: return name + " has a part that's too large for this handheld.";
+        case WriteProblem::emptyRecord: return name + " has an empty record, which the handheld doesn't take.";
+        case WriteProblem::repeated: return name + " has two records or resources with the same ID.";
+        case WriteProblem::none: break;
+    }
+    return {};
 }
 
 int DlpClient::WriteRecord(uint8_t handle, uint8_t flags, const PalmRecord& r, uint32_t& newUid) {
