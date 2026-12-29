@@ -5,7 +5,7 @@ struct Trace {
         int8_t branch = -1, address = -1;
         bool store = false;
     } tails[64];
-    unsigned calls{}, retired{};
+    unsigned calls{}, retired{}, ramBytes{}, codeBase{};
     bool entryDisabled{};
     unsigned count{}, state{}, pairPc{};
     TraceCost cost;
@@ -118,14 +118,28 @@ struct Trace {
                     constant(16, unsigned(int16_t(op)));
                     emit(0x0b100010 | x << 5);
                     emit(0xb9000070 | i << 10);
-                    constant(17, o.va & ~1023u);
-                    emit(0x4a110211);
-                    if (o.a.bytes > 1)
-                        emit(0x13910231 | (o.a.bytes >> 1) << 10);
-                    emit(0x7100023f | (1024 / o.a.bytes) << 10);
-                    guard(i, 2);
-                    constant(17, o.addr - o.va);
-                    emit(0x0b110210);
+                    if (o.va >> 30 == 2 && o.a.bytes == 1) {
+                        // Kernel byte streams can cross RAM pages within one segment.
+                        constant(17, o.va & 0xe0000000u);
+                        emit(0x4a110210); // eor w16, w16, w17
+                        constant(17, std::min(ramBytes, 0x20000000u));
+                        emit(0x6b11021f); // cmp w16, w17
+                        guard(i, 2);
+                        if (o.a.store) {
+                            constant(17, codeBase >> 10);
+                            emit(0x6b502a3f); // cmp w17, w16, lsr #10
+                            guard(i, 0);
+                        }
+                    } else {
+                        constant(17, o.va & ~1023u);
+                        emit(0x4a110211);
+                        if (o.a.bytes > 1)
+                            emit(0x13910231 | (o.a.bytes >> 1) << 10);
+                        emit(0x7100023f | (1024 / o.a.bytes) << 10);
+                        guard(i, 2);
+                        constant(17, o.addr - o.va);
+                        emit(0x0b110210);
+                    }
                     unsigned base = m == 32 ? 0x38a06820 : m == 33 ? 0x78a06820 :
                                     m == 35 ? 0xb8a06820 : m == 36 ? 0x38606820 :
                                     m == 37 ? 0x78606820 : m == 40 ? 0x38206820 :
@@ -240,10 +254,12 @@ unsigned traceRun(MipsCpu& c, MipsBus::FlatRam ram, unsigned pa, unsigned limit,
         slot.pc = c.pc;
         slot.visits = 0;
     }
-    if (limit >= 32 && ++slot.visits == 128) {
+    if (limit >= 32 && (++slot.visits & 1023) == 128 && (!slot.code || !slot.code->entry)) {
         slot.code = std::make_unique<Trace>();
         ++traceStats[0];
         recording = slot.code.get();
+        recording->ramBytes = ram.size;
+        recording->codeBase = pa;
         recording->state = state;
         recording->pairPc = pairPc;
         return 0;
@@ -257,7 +273,7 @@ unsigned traceRun(MipsCpu& c, MipsBus::FlatRam ram, unsigned pa, unsigned limit,
     if (limit < t.count || t.state != state || (pairPc == c.pc) != (t.pairPc == c.pc)) return 0;
     ++traceStats[2];
     auto stale = [&](Trace& path) {
-        return !path.memory.codeMatches(ram, pa);
+        return path.ramBytes != ram.size || path.codeBase != pa || !path.memory.codeMatches(ram, pa);
     };
     if (stale(t) || (paired && stale(*peer.code))) {
         slot = {};
@@ -301,7 +317,7 @@ unsigned traceRun(MipsCpu& c, MipsBus::FlatRam ram, unsigned pa, unsigned limit,
             unsigned i = __builtin_ctzll(bits);
             auto& o = t.ops[i];
             o.va = addresses[done - left + i];
-            o.addr = (o.addr & ~1023u) | (o.va & 1023);
+            o.addr = o.va >> 30 == 2 ? o.va & 0x1fffffffu : (o.addr & ~1023u) | (o.va & 1023);
         }
         t.cost.apply(c, t.ops, n, pa, state, pairPc, clocks);
         auto& tail = t.ops[n - 1];

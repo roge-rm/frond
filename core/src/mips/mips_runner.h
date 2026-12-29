@@ -68,12 +68,13 @@ class MipsRunner {
 #endif
 #include "mips_trace_cost.h"
 #include "mips_trace_memory.h"
+    struct Trace;
 #include "mips_trace.h"
 #include "mips_copy.h"
 
     // Link branches inside one translated page. Recheck each word after stores.
-    template<bool direct, bool tracing = false>
-    unsigned runPage(MipsCpu& c, MipsBus::FlatRam ram, uint32_t pa, unsigned left, uint32_t& last, bool granted = false) {
+    template<bool direct, bool tracing = false, bool capture = false>
+    unsigned runPage(MipsCpu& c, MipsBus::FlatRam ram, uint32_t pa, unsigned left, uint32_t& last, bool granted = false, [[maybe_unused]] Trace* incoming = nullptr) {
         unsigned limit = std::min(left, direct ? 128u : 32u);
         if (c.cp0.reg[1] > 31 || c.cp0.reg[6] > c.cp0.reg[1]) return 0;
         if (c.cp0.reg[18] & 3) return 0;
@@ -110,21 +111,10 @@ class MipsRunner {
         };
         unsigned state = pack(), pairPc = t.pairPc;
 #if defined(FROND_MIPS_EXPERIMENT) && defined(__linux__) && defined(__aarch64__)
-        Trace* recording = nullptr;
+        Trace* recording = capture ? incoming : nullptr;
+        Trace* pending = nullptr;
 #endif
         while (count < limit && ((c.pc ^ start) < 1024) && !(c.pc & 3)) {
-#if defined(FROND_MIPS_EXPERIMENT) && defined(__linux__) && defined(__aarch64__)
-            if constexpr (tracing) {
-                if (granted && wholePage && count && !recording && !c.delay && c.pc < last && limit - count >= 5) {
-                    unsigned n = traceRun(c, ram, pa & ~1023u, limit - count, last, state, pairPc, clocks, recording);
-                    if (n) {
-                        count += n;
-                        line = ~0u;
-                        continue;
-                    }
-                }
-            }
-#endif
             unsigned off = c.pc & 1023;
             uint32_t op;
             memcpy(&op, page + off, 4);
@@ -349,6 +339,19 @@ class MipsRunner {
                     (last - c.pc == 20 || last - c.pc == 44))
                     copyLoop(c, ram, pa, page, limit, count, clocks, last, state, pairPc, line);
             }
+#if defined(FROND_MIPS_EXPERIMENT) && defined(__linux__) && defined(__aarch64__)
+            if constexpr (tracing) {
+                if (c.pc < last && granted && wholePage && !c.delay && limit - count >= 5 &&
+                    !((c.pc ^ start) & ~1023u) && !(c.pc & 3)) {
+                    unsigned n = traceRun(c, ram, pa & ~1023u, limit - count, last, state, pairPc, clocks, pending);
+                    if (pending) break;
+                    if (n) {
+                        count += n;
+                        line = ~0u;
+                    }
+                }
+            }
+#endif
             if (!direct && a.bytes) {
                 // A bus operation can invalidate the previous instruction pointer.
                 page = c.bus.direct(pa & ~1023u, 1024);
@@ -369,6 +372,13 @@ class MipsRunner {
             v[1] = 31 - (31 - unsigned(v[1]) + count) % n;
             t.cycles += clocks;
         }
+#if defined(FROND_MIPS_EXPERIMENT) && defined(__linux__) && defined(__aarch64__)
+        // Retire the prefix before recording in a separate loop.
+        if constexpr (tracing) {
+            if (pending) count += runPage<true, false, true>(c, ram, (pa & ~1023u) | (c.pc & 1023),
+                                                            limit - count, last, true, pending);
+        }
+#endif
         return count;
     }
 
