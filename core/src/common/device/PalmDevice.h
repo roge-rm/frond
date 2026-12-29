@@ -20,6 +20,10 @@
 #include "DeviceLink.h"
 #include "DeviceSession.h"
 
+namespace frondSync {
+class DlpClient;
+}
+
 namespace frondDevice {
 
 struct PalmOptions {
@@ -72,6 +76,15 @@ Result<std::unique_ptr<PalmSession>> OpenPalm(ByteLink& link, const PalmOptions&
 // Network HotSync, on TCP port 14238. The handheld first looks for this side with a UDP packet to port 14237, which the
 // caller answers.
 Result<std::unique_ptr<PalmSession>> OpenPalm(NetworkLink& network, const PalmOptions& options = {});
+
+// A session on a client that's open already, as in the middle of a HotSync. It reads who the handheld is, and neither
+// starts nor ends the HotSync: that stays the caller's, with the client usable and nothing the session opened left open.
+// Only the session may use the client meanwhile, and the client has to outlive it.
+// If the answer to an open makes no sense, its handle isn't known and stays open until the HotSync ends.
+//
+// Of the options, access, recoveryFolder and listDetails count. The client keeps its own time limit, and a cancel waits
+// for the answer in hand within it.
+Result<std::unique_ptr<PalmSession>> BorrowPalm(frondSync::DlpClient& client, const PalmOptions& options = {});
 
 // Whether a read-only session may send this DLP message.
 bool PalmOnlyReads(const std::vector<uint8_t>& message);
