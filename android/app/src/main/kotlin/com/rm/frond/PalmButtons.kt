@@ -37,7 +37,7 @@ class PalmButtons(private val device: Device, private val link: ControlLink, pri
             val file = File(dir, "controller-${button.id}.replay")
             file.writeText("0 pen-down $x $y\n$TAP_MS pen-up\n")
             val reply = link.request("input-replay", file.path, timeoutSeconds = 5)
-            if (!reply.ok) Log.w(FrondActivity.TAG, "Controller tap failed")
+            if (!reply.ok) Log.w(FrondActivity.TAG, "Controller tap failed: ${reply.code}")
         }
     }
 
@@ -47,7 +47,7 @@ class PalmButtons(private val device: Device, private val link: ControlLink, pri
         if (!device.rotatingStatusBar) return PORTRAIT
         val reply = link.request("guest-orientation", timeoutSeconds = 5)
         if (reply.ok) return reply.message
-        Log.w(FrondActivity.TAG, "Guest orientation unavailable")
+        Log.w(FrondActivity.TAG, "Guest orientation unavailable: ${reply.code}")
         return null
     }
 
