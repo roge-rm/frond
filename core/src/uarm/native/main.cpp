@@ -4879,17 +4879,19 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             n8x0Machine->SetSlideOpen(display.keyboard);
         }
         // The Tungstens' sliders cover the writing area, the Zire 71's shows the base under its face.
+        const bool cameraSlider = deviceType == deviceTypePalmZire71;
         const auto setSliderView = [&] {
-            const bool lifts = deviceType == deviceTypePalmZire71;
-            controlView.sliderClosed = !lifts && !display.keyboard;
-            controlView.sliderOpen = lifts && display.keyboard;
+            controlView.sliderClosed = !cameraSlider && !display.keyboard;
+            controlView.sliderOpen = cameraSlider && display.keyboard;
             // The Tungsten T3 has no silkscreen: its slider covers the bottom of the LCD.
             if (pxaTungsten) controlView.flipCoveredRows = display.keyboard ? 0 : tungstenT3CoveredRows;
         };
         if (hasSlider) {
-            display.keyboard = options.sliderOpen.value_or(!options.hideKeyboard && soc->SliderOpen());
+            const bool open = options.sliderOpen.value_or(
+                (cameraSlider || !options.hideKeyboard) && soc->SliderOpen());
+            soc->SetSliderOpen(open);
+            display.keyboard = cameraSlider ? soc->SliderOpen() : open;
             setSliderView();
-            soc->SetSliderOpen(display.keyboard);
         }
         controlView.gamepad = display.gamepad;
         display.buttons = !options.hideButtons;
@@ -5395,13 +5397,17 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         mutex displayMutex;
         optional<DisplayChange> displayRequest;
         commandContext.changeDisplay = [&](const DisplayChange& change) {
-            if (hasSlider && change.keyboard) soc->SetSliderOpen(*change.keyboard);
+            auto applied = change;
+            if (hasSlider && applied.keyboard) {
+                soc->SetSliderOpen(*applied.keyboard);
+                if (cameraSlider) applied.keyboard = soc->SliderOpen();
+            }
             if (n8x0Machine && change.keyboard) n8x0Machine->SetSlideOpen(*change.keyboard);
             if (n900Machine && change.keyboard) n900Machine->SetSlideOpen(*change.keyboard);
             {
                 lock_guard<mutex> lock(displayMutex);
-                if (displayRequest) displayRequest->Merge(change);
-                else displayRequest = change;
+                if (displayRequest) displayRequest->Merge(applied);
+                else displayRequest = applied;
             }
             link.Wake();
         };
@@ -5555,6 +5561,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             ZaurusSwivel swivel(spitzSwivelled, displayConfiguration.width, displayConfiguration.height);
             const uint32_t* lastSpitzFrame = nullptr;
             optional<RevoVariant> revoShown = controlView.revo;
+            StickPacing stickPacing;
             auto handOff = [&](bool headless) {
                 if (rita) {
                     const auto flip = ritaSoc->Flip();
@@ -5588,7 +5595,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 DeviceKeyMask buttons = sdlEventHandler.PressedButtons();
                 // The pad's Hold slide stays over while it's on.
                 if (soc->GamepadHold()) buttons |= deviceKeyBit(keyIdPadHold);
-                DeviceStick stick = sdlEventHandler.Stick();
+                DeviceStick stick = stickPacing.Next(sdlEventHandler.Stick(), frame != nullptr, timestampUsec());
                 stick.lamp = attention.Shown().ledColour;
                 if ((h4350 || deviceType == deviceTypeRx5915) && attention.Shown().led) stick.lamp |= 4;
                 stick.lampShown = ledColours != 0;
@@ -6313,7 +6320,7 @@ int main(int argc, char** argv) {
     if (argc >= 2 && std::string(argv[1]) == "--zaurus-maintenance")
         return zaurusMaintenanceMain(std::vector<std::string>(argv + 2, argv + argc));
 
-    argparse::ArgumentParser program("frond-core", "0.24.0");
+    argparse::ArgumentParser program("frond-core", "0.25.0");
 
     program.add_description("Frond handheld emulator");
 

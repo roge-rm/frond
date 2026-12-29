@@ -76,6 +76,39 @@ class DrawGate {
     uint32_t flushPipelineCounter{0};
 };
 
+// Picks when a stick move is drawn, on the guest thread, so a pad that sends hundreds of moves a second
+// doesn't draw for each. A new frame always takes the newest place. Between frames it waits for the next
+// one while they keep coming, and over a still picture the knob moves about once a display refresh.
+class StickPacing {
+   public:
+    // The stick to draw now: as given, or with the place already drawn while a move waits.
+    DeviceStick Next(DeviceStick stick, bool frame, uint64_t nowUsec) {
+        if (frame) {
+            playing = seen && nowUsec - lastFrame < FRAME_WAIT;
+            seen = true;
+            lastFrame = nowUsec;
+        }
+        const bool waits = playing && nowUsec - lastFrame < FRAME_WAIT;
+        const bool moved = stick.x != x || stick.y != y || stick.held != held;
+        if (frame || (moved && !waits && nowUsec - lastDraw >= REFRESH)) {
+            x = stick.x;
+            y = stick.y;
+            held = stick.held;
+            lastDraw = nowUsec;
+        }
+        stick.x = x;
+        stick.y = y;
+        stick.held = held;
+        return stick;
+    }
+
+   private:
+    static constexpr uint64_t FRAME_WAIT = 60000, REFRESH = 15000;  // microseconds
+    float x{0}, y{0};
+    bool held{false}, playing{false}, seen{false};
+    uint64_t lastFrame{0}, lastDraw{0};
+};
+
 // What the render thread draws next. Draws the guest thread published since the last
 // take are merged: the newest pixels, LCD state and buttons, and every row any of them
 // changed.

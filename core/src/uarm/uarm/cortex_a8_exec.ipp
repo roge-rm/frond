@@ -1025,6 +1025,7 @@ bool cpuCortexA8FoldDelay(ArmCpu* cpu, uint32_t& elapsed, uint32_t budget) {
 }
 
 uint32_t cpuCycleCortexA8(ArmCpu* cpu, uint32_t cycles, bool singleStep) {
+    FROND_COST_GRANT();
     if (!cycles) return 0;
     const uint32_t debt = !singleStep ? std::min(cycles, cpu->a8Timing.debt) : 0;
     cpu->a8Timing.debt -= debt;

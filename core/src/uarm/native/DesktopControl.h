@@ -977,6 +977,7 @@ class DesktopControl {
             // Closing the Geofox's temporary Agenda process through RPCS raises WSERV 49.
             frondPlp::PsionPimSync sync(hasContacts, overInfrared,
                                       device == deviceTypeGeofoxOne ? AgendaAlarms::onOpen : AgendaAlarms::refresh);
+            sync.checkpointed = true;
             return run([&sync](Remote& remote, std::function<void(JobResult)> done) { sync.Start(remote, std::move(done)); },
                        true, 0, [&sync](bool ok, std::string& message) { return sync.Settle(ok, message); });
         }

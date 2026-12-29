@@ -61,6 +61,35 @@ bool FrondRapiCloseFile(FrondRapi* client, uint32_t handle);
 bool FrondRapiRemove(FrondRapi* client, const uint16_t* path);
 bool FrondRapiRun(FrondRapi* client, const uint16_t* path, const uint16_t* args);
 
+// From here on a call that could change the handheld isn't sent and fails with error 5.
+void FrondRapiSetReadOnly(FrondRapi* client);
+// Whether a request, from its command on, is one of those that still go.
+bool FrondRapiOnlyReads(bool legacy, const uint8_t* request, size_t size);
+typedef struct {
+    uint32_t major, minor, build;
+} FrondRapiVersion;
+bool FrondRapiGetVersion(FrondRapi* client, FrondRapiVersion* version);
+// FrondRapiList with each file's last write time. Times are FILETIMEs, 100 ns since 1601 in UTC, 0 for none.
+typedef bool (*FrondRapiTimedEntry)(void* context, const uint16_t* name, size_t length, uint32_t attributes,
+                                    uint64_t size, uint64_t written);
+bool FrondRapiListTimes(FrondRapi* client, const uint16_t* pattern, FrondRapiTimedEntry entry, void* context);
+typedef struct {
+    uint64_t created, accessed, written;
+} FrondRapiTimes;
+bool FrondRapiGetFileTimes(FrondRapi* client, uint32_t handle, FrondRapiTimes* times);
+// Opens a file that's there for FrondRapiGetFileTimes and FrondRapiSetWriteTime.
+uint32_t FrondRapiOpenForTimes(FrondRapi* client, const uint16_t* path);
+bool FrondRapiSetWriteTime(FrondRapi* client, uint32_t handle, uint64_t written);
+// The internal storage, in bytes.
+bool FrondRapiGetStore(FrondRapi* client, uint32_t* total, uint32_t* available);
+// The storage a folder is on, such as a card. RAPI 1 can't tell: error 50.
+bool FrondRapiGetDiskSpace(FrondRapi* client, const uint16_t* folder, uint64_t* total, uint64_t* available);
+bool FrondRapiGetAttributes(FrondRapi* client, const uint16_t* path, uint32_t* attributes);
+bool FrondRapiSetAttributes(FrondRapi* client, const uint16_t* path, uint32_t attributes);
+bool FrondRapiRemoveDirectory(FrondRapi* client, const uint16_t* path);
+// One write, which may take less than size when the storage is full.
+bool FrondRapiWritePart(FrondRapi* client, uint32_t handle, const void* data, uint32_t size, uint32_t* written);
+
 #ifdef __cplusplus
 }
 #endif

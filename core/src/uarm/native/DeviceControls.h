@@ -286,6 +286,11 @@ struct DeviceStick {
                revoIcon==o.revoIcon && keyboardLit==o.keyboardLit;
     }
     bool operator!=(const DeviceStick& o) const {return !(*this==o);}
+    // The same but for where the stick is held.
+    bool movedFrom(const DeviceStick& o) const {
+        DeviceStick at=o;at.x=x;at.y=y;at.held=held;
+        return *this!=o && *this==at;
+    }
 };
 inline DeviceKeyMask deviceKeyBit(KeyId key) {return DeviceKeyMask::key(key);}
 // Button bar and silkscreen art from the device table. Reserved names have art for tests and renders.
@@ -337,6 +342,11 @@ constexpr int p910ThumbKeyCount=33;
 // maps them.
 constexpr KeyId ngageKey(int n) { return KeyId(keyIdKeyboard + n); }
 constexpr int ngageKeyCount=26;
+// Casio BE-300 printed icon n under the screen, left to right: Calendar, Contacts, Tasks, Notes, Mail,
+// Internet, Control Panel (guest virtual keys 0x70 to 0x76, sent by its touch driver). In the
+// keyboard id range until a board maps them.
+constexpr KeyId casioBe300IconKey(int n) { return KeyId(keyIdKeyboard + n); }
+constexpr int casioBe300IconCount=7;
 // Nokia Communicator keyboard and lid key n (open) and phone keypad key n (closed), in profile
 // order, in the Geofox's and the keyboard's id ranges until a board maps them.
 constexpr KeyId communicatorKey(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
@@ -2212,23 +2222,36 @@ inline const DeviceControlProfile& casioPalmControls(DeviceControlStyle style) {
     static const DeviceControlProfile e55p=profile(e55,std::size(e55),DeviceControlStyle::casioE55);
     return style==DeviceControlStyle::casioE55 ? e55p : style==DeviceControlStyle::casioE700 ? e700 : em500;
 }
-// Casio Cassiopeia BE-300 under its 240x320 screen, 2 units per pixel, from the user's guide's front
-// figure and a small colour photo: the four-way cursor diamond in the middle, Top Menu and OK
-// left of it, power and Esc right, the outer ones higher. The fixed icons on the touch panel above
-// aren't drawn. Top Menu is keyIdHome, OK keyIdHard1 and Esc keyIdBack until a board maps them.
-constexpr int casioBe300ChinBottom=214;
+// Casio Cassiopeia BE-300 under its 240x320 screen, 2 units per pixel, measured from straight-on
+// photos. First the strip of the touch panel's glass with seven printed icons, at the screen's own
+// scale: their cells are where the touch driver has them, panel rows 327 to 376. Then the front of
+// the case, its whole width scaled to the strip's: the rounded cursor diamond in the middle with no
+// centre press, Top Menu and OK left of it, power and Esc right. The icons are keys with placeholder
+// ids (casioBe300IconKey) until a board turns them into pen taps at the middle of their cell.
+constexpr int casioBe300GlassBottom=116;
+constexpr int casioBe300ChinBottom=303;
 inline const DeviceControlProfile& casioBe300Controls() {
+#define BE300_ICON(n,label,icon) \
+        {casioBe300IconKey(n), {480*(n)/7,14,480*((n)+1)/7-480*(n)/7,100}, label, DeviceControlIcon::icon, 2}
     static const DeviceButton keys[] = {
-        {keyIdHome, {34,34,112,48}, "Top Menu", DeviceControlIcon::menu, 24},
-        {keyIdHard1, {62,116,104,48}, "OK", DeviceControlIcon::ok, 24},
-        {keyIdPower, {334,34,112,48}, "Power", DeviceControlIcon::power, 24},
-        {keyIdBack, {314,116,104,48}, "Esc", DeviceControlIcon::close, 24},
-        {keyIdUp, {176,36,128,64}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {176,100,128,64}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {176,36,64,128}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {240,36,64,128}, "Right", DeviceControlIcon::right},
+        {keyIdHome, {23,142,69,62}, "Top Menu", DeviceControlIcon::menu, 12},
+        {keyIdHard1, {103,216,71,64}, "OK", DeviceControlIcon::ok, 12},
+        {keyIdPower, {388,142,69,62}, "Power", DeviceControlIcon::power, 12},
+        {keyIdBack, {306,216,71,64}, "Esc", DeviceControlIcon::close, 12},
+        {keyIdUp, {174,138,132,50}, "Up", DeviceControlIcon::up},
+        {keyIdDown, {174,188,132,50}, "Down", DeviceControlIcon::down},
+        {keyIdLeft, {174,138,66,100}, "Left", DeviceControlIcon::left},
+        {keyIdRight, {240,138,66,100}, "Right", DeviceControlIcon::right},
+        BE300_ICON(0,"Calendar",calendarGrid),
+        BE300_ICON(1,"Contacts",contacts),
+        BE300_ICON(2,"Tasks",tasks),
+        BE300_ICON(3,"Notes",notes),
+        BE300_ICON(4,"Mail",legend),
+        BE300_ICON(5,"Internet",legend),
+        BE300_ICON(6,"Control Panel",legend),
     };
-    static const DeviceControlProfile profile{480,220,keys,std::size(keys),{176,36,128,128},40,{0,0,0,0},
+#undef BE300_ICON
+    static const DeviceControlProfile profile{480,306,keys,std::size(keys),{174,138,132,100},34,{0,0,0,0},
                                               DeviceControlStyle::casioBe300,0.5f,2,0};
     return profile;
 }
@@ -4954,6 +4977,13 @@ inline SDL_Rect deviceStickRect(const DeviceControlProfile& profile, int screenW
     }
     return {0,0,0,0};
 }
+// True when this view draws the analogue stick.
+inline bool deviceStickDrawn(const DeviceControlProfile& profile, const DeviceControlView& view) {
+    if(view.bare)return false;
+    for(size_t i=0;i<profile.count;++i)
+        if(profile.buttons[i].icon==DeviceControlIcon::stick && deviceControlShown(profile.buttons[i],view))return true;
+    return false;
+}
 // The stick's knob travels this fraction of the well's width from its centre either way; its
 // radius is deviceStickKnob of the well's width.
 constexpr float deviceStickTravel=0.25f;
@@ -5043,15 +5073,16 @@ inline DeviceControlView deviceControlViewForWindow(const DeviceControlProfile& 
     return view;
 }
 void drawDeviceLamp(SDL_Renderer* renderer, int x, int y, uint8_t colour);
-// Draws the strip at deviceStripOrigin; a turned case's canvas is turned once it's painted.
+// Draws the strip at deviceStripOrigin; a turned case's canvas is turned once it's painted. stickOnly
+// paints just the patch round the analogue stick, over art already drawn with the same keys held.
 void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& profile,
                         int screenWidth, int screenHeight, float scale, DeviceKeyMask pressed,
-                        const DeviceControlView& view={}, DeviceStick stick={});
+                        const DeviceControlView& view={}, DeviceStick stick={}, bool stickOnly=false);
 
 // Panels beside the screen: the TG50's side tab, or the Zodiac's two panels when around.
 void drawDeviceSidebar(SDL_Renderer* renderer, const DeviceControlProfile& profile,
                        int screenWidth, int screenHeight, float scale, DeviceKeyMask pressed,
-                       const DeviceControlView& view={}, DeviceStick stick={});
+                       const DeviceControlView& view={}, DeviceStick stick={}, bool stickOnly=false);
 
 // AlphaSmart Dana keyboard art, drawn below the 560x160 LCD at its width. Keys carry the
 // physical names of dana_keyboard5.h; they have no KeyId and no bit in DeviceKeyMask.

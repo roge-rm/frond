@@ -10,6 +10,7 @@
 #include "arm926_jit_fetch.h"
 #include "arm926_jit_lines.h"
 #include "arm926_jit_resume.h"
+#include "cost_split.h"
 
 #include <algorithm>
 #include <array>
@@ -4771,12 +4772,14 @@ struct Env final : public A32::UserCallbacks {
     }
     template <typename T>
     T MemoryRead(A32::VAddr va) {
+        FROND_COST_CALL(kCostMemCall, kCountMemCalls);
         const T value = Read<T, true>(va);
         FinishFastmemFault(va, false);
         return value;
     }
     template <typename T>
     void MemoryWrite(A32::VAddr va, T value) {
+        FROND_COST_CALL(kCostMemCall, kCountMemCalls);
         Write<T, true>(va, value);
         FinishFastmemFault(va, true);
     }
@@ -5795,6 +5798,7 @@ struct Env final : public A32::UserCallbacks {
     uint32_t psrInterpret = 0, psrValue = 0;
     uint32_t arm1136InterpretedClocks = 0;
     void InterpreterFallback(A32::VAddr pc, size_t) override {
+        FROND_COST_CALL(kCostJitCall, kCountJitCalls);
         if (arm926RunExits && !psrInterpret && !(pc & 3) && !(jit->Cpsr() & 32) &&
             pc == jit->Regs()[15] && TicksLeft() > 0 &&
             cpuArm926JitResume(cpu, pc, jit->Regs().data(), jit->Cpsr())) {
@@ -5877,6 +5881,7 @@ struct Env final : public A32::UserCallbacks {
     // to the dispatcher, which takes the new PC and ARM state, with what is left of the
     // budget (AddTicks has the cycles so far, GetTicksRemaining gives the rest).
     void CallSVC(std::uint32_t) override {
+        FROND_COST_CALL(kCostJitCall, kCountJitCalls);
         stats.swi++;
         jit->SetCpsr(cpuJitSwi(cpu, jit->Regs().data(), jit->Cpsr()));
         // The board looks at the state at the vector (cpuArm920SetJitSwiHalt); regs[14] is the return address.
@@ -5898,6 +5903,7 @@ struct Env final : public A32::UserCallbacks {
     // Undefined, unpredictable and no-execute: PC is past the instruction and its tick
     // is counted, so step back and let the interpreter run it.
     void ExceptionRaised(A32::VAddr pc, A32::Exception exception) override {
+        FROND_COST_CALL(kCostJitCall, kCountJitCalls);
         jit->Regs()[15] = pc;
         // A fetch that failed counted 1 (dynarmic's default).
         undo = exception == A32::Exception::NoExecuteFault ? 1 : TicksAt(pc, jit->Cpsr() & 0x20);
@@ -7657,12 +7663,16 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
 unsigned jitQueuedBranches(const FrondJit *j) { return j->queuedBranches; }
 
 uint32_t jitRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t cycles, int &stop) {
+    FROND_COST_CALL(kCostJit, kCountJitRuns);
     bool retry;
     uint32_t clocks;
     do {
         retry = false;
         clocks = jitPrvRun(j, regs, cpsr, cycles, stop, retry);
     } while (retry);
+#ifdef FROND_COST_SPLIT
+    if (!clocks) FROND_COST_COUNT(kCountJitZero);
+#endif
     return clocks;
 }
 

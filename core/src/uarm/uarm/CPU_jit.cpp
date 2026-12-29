@@ -112,7 +112,10 @@ static FORCE_INLINE int cpuPrvJitIo(ArmCpu *cpu, uint32_t va, unsigned size, voi
         cpuPrvCostAccess(cpu, mva, info, write);
         if (size == 8) cpuPrvCostAccess(cpu, mva + 4, info, write);
     }
-    *ok = e.aF(e.uD, pa, size, write, buf);
+    {
+        FROND_COST_CALL(kCostDevice, kCountDevice);
+        *ok = e.aF(e.uD, pa, size, write, buf);
+    }
     return cpuPrvJitPageGen(cpu) == gen ? 1 : 2;
 }
 
@@ -2754,6 +2757,7 @@ static bool cpuArm1136StartBlock(ArmCpu* cpu, uint32_t pc) {
 }
 
 uint32_t cpuPrvCycleArm1136Jit(ArmCpu* cpu, uint32_t cycles) {
+    FROND_COST_GRANT();
     uint32_t acc = 0;
     CycleProgress progress(cpu, &acc);
     while (acc < cycles && !cpu->slowPath) {
@@ -2856,6 +2860,7 @@ static uint32_t cpuPrvArm926RunBlocks(ArmCpu* cpu, uint32_t budget) {
 }
 
 uint32_t cpuArm926RunBlocks(ArmCpu* cpu, uint32_t budget) {
+    FROND_COST_GRANT();
     if (!cpuPrvArm926BlocksReady(cpu)) return 0;
     const uint32_t pc = cpu->regs[REG_NO_PC];
     uint32_t word;
@@ -2866,6 +2871,7 @@ uint32_t cpuArm926RunBlocks(ArmCpu* cpu, uint32_t budget) {
 }
 
 uint32_t cpuArm926RunOpenedBlocks(ArmCpu* cpu, uint32_t budget) {
+    FROND_COST_GRANT();
     // Entry code was just fetched by the mixed runner. The JIT still checks its own instruction guards.
     return cpuPrvArm926BlocksReady(cpu) ? cpuPrvArm926RunBlocks(cpu, budget) : 0;
 }
@@ -3140,6 +3146,7 @@ uint32_t cpuJitDataAbortInRun(ArmCpu *cpu, uint32_t *regs, uint32_t *cpsr, uint3
 
 static uint32_t cpuPrvArm920RunJit(ArmCpu* cpu, uint32_t budget, int* stop, uint32_t span,
                                   uint32_t* instructions, bool allowCachedRam) {
+    FROND_COST_GRANT();
     *stop = arm920JitExit;
     if (instructions) *instructions = 0;
     if (!cpu->jitBlocks || !budget) return 0;
@@ -3271,6 +3278,7 @@ uint32_t cpuSa1100RunCachedRamJit(ArmCpu* cpu, uint32_t budget, int* stop, uint3
 
 
 uint32_t cpuArm7100RunJit(ArmCpu *cpu, uint32_t budget, uint32_t *instructions) {
+    FROND_COST_GRANT();
     *instructions = 0;
     // One block can run past its JIT budget. Leave room for its fetch misses and the outstanding writes.
     constexpr auto charges = cost::kArm710Charges;

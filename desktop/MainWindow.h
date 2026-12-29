@@ -385,6 +385,8 @@ class MainWindow : public QMainWindow {
     QString bluetoothCore{"off"};  // what the core's Bluetooth is set to now
     QString bluetoothCoreChoice{"off"};  // the choice that gave it
     QString bluetoothSent;  // the bluetooth-mode argument waiting for its reply
+    QString bluetoothGpsReplay;  // attached for this run
+    int bluetoothGpsRun{0};      // each picked replay gets its own socket, so the core connects again
     bool irdaQueued = false;  // an infrared choice waiting for the core to finish a request
     bool serialQueued = false;  // the same for a serial choice
     QSettings settings;

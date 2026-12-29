@@ -159,6 +159,14 @@ class FdFile final : public DocFile {
         size = uint64_t(info.st_size);
         return ok;
     }
+    Status listed(uint64_t& size, uint64_t& modified) override {
+        struct stat info {};
+        if (fstat(fd_, &info) != 0) return errnoStatus(errno);
+        if (info.st_nlink == 0) return genFailure;  // Deleted, so its name may be another file.
+        size = uint64_t(info.st_size);
+        modified = ticks(jlong(info.st_mtim.tv_sec) * 1000 + info.st_mtim.tv_nsec / 1000000);
+        return ok;
+    }
     Status setModified(uint64_t modified) override {
         if (modified < epochTicks) return genFailure;
         const uint64_t since = modified - epochTicks;
