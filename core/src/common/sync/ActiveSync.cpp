@@ -14,6 +14,7 @@
 #include <stdexcept>
 
 #include "../Wipe.h"
+#include "../device/WindowsMobileDevice.h"
 #include "SyncStore.h"
 #include "SynceRapi.h"
 
@@ -301,39 +302,27 @@ std::string Utf8(const uint16_t* text) {
     return out;
 }
 
-bool StageCab(FrondRapi* client, const Bytes& cab, const InstallItem& item, std::string& error) {
-    const auto name = "\\Temp\\Frond-" + item.sha256.substr(0, 24) + ".cab";
-    const auto path = WideAscii(name);
-    const auto installer = WideAscii("\\Windows\\wceload.exe");
-    auto handle = FrondRapiCreate(client, path.data());
-    if (handle == UINT32_MAX && (FrondRapiError(client) == 80 || FrondRapiError(client) == 183)) {
-        // Retry a staged copy left by this file's earlier attempt.
-        if (FrondRapiRemove(client, path.data())) handle = FrondRapiCreate(client, path.data());
-    }
-    if (handle == UINT32_MAX) {
-        error = "Couldn't create a CAB file on the device (RAPI " + std::to_string(FrondRapiError(client)) + ").";
+// Copies it to the handheld and starts the installer there.
+bool StageCab(FrondRapi* client, const Bytes& cab, const InstallItem&, std::string& error) {
+    using namespace frondDevice;
+    std::optional<Progress> last;
+    JobControl control;
+    control.progress = [&](const Progress& now) { last = now; };
+    // The queue takes a CAB by what's in it, whatever its name.
+    const auto result = BorrowWindowsMobile(client)->Install({"install.cab", cab, {}}, control);
+    if (result.ok()) return true;
+    const bool uncertain = result.error.code == ErrorCode::uncertain;
+    if (uncertain && last && last->stage == Progress::Stage::finishing) {
+        error = "The device's answer was lost, so the CAB may be installing.";
         return false;
     }
-    constexpr size_t chunk = 16384;
-    size_t offset = 0;
-    for (; offset < cab.size();) {
-        const auto size = uint32_t(std::min(chunk, cab.size() - offset));
-        if (!FrondRapiWrite(client, handle, cab.data() + offset, size)) break;
-        offset += size;
-    }
-    const auto writeError = FrondRapiError(client);
-    const bool closed = FrondRapiCloseFile(client, handle);
-    const auto args = WideAscii("\"" + name + "\"");
-    if (offset == cab.size() && closed && FrondRapiRun(client, installer.data(), args.data())) return true;
-    if (offset != cab.size()) {
-        error = "The CAB transfer stopped after " + std::to_string(offset) + " of " + std::to_string(cab.size()) + " bytes";
-        if (writeError) error += " (RAPI " + std::to_string(writeError) + ")";
-        error += ".";
-    } else {
-        const auto action = closed ? "Couldn't open the CAB on the device" : "Couldn't finish writing the CAB on the device";
-        error = action + std::string(" (RAPI ") + std::to_string(FrondRapiError(client)) + ").";
-    }
-    FrondRapiRemove(client, path.data());
+    if (!last) error = "Couldn't create a CAB file on the device";
+    else if (last->stage == Progress::Stage::finishing) error = "Couldn't open the CAB on the device";
+    else if (last->done == cab.size()) error = "Couldn't finish writing the CAB on the device";
+    else error = "The CAB transfer stopped after " + std::to_string(last->done) + " of " + std::to_string(cab.size()) + " bytes";
+    if (result.error.native) error += " (RAPI " + std::to_string(result.error.native) + ")";
+    error += ".";
+    if (uncertain || result.error.code == ErrorCode::incomplete) error += " A copy may still be in the device's Temp folder.";
     return false;
 }
 }  // namespace
