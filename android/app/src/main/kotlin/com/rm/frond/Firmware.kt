@@ -13,7 +13,7 @@ object Firmware {
     fun folder(context: Context, device: Device) = File(File(context.filesDir, "firmware"), device.id)
     fun primaryFirmware(context: Context, device: Device) =
         when {
-            device.rita -> RitaFirmware.active(folder(context, device))?.core ?: File(folder(context, device), "core.bin")
+            device.splitFirmware -> RitaFirmware.active(folder(context, device), device.nokiaS80)?.core ?: File(folder(context, device), "core.bin")
             device.treo650 -> TreoFirmware.pair(context).first
             device.deviceEmulator -> {
                 val directory = folder(context, device)
@@ -28,7 +28,7 @@ object Firmware {
     fun anyFirmwareMarker(context: Context, device: Device) = File(folder(context, device), "any-firmware")
     fun storedAnyFirmware(context: Context, device: Device): Boolean = when {
         device.treo650 -> TreoFirmware.current(context) == TreoFirmware.other
-        device.rita -> RitaFirmware.active(folder(context, device))?.any == true
+        device.splitFirmware -> RitaFirmware.active(folder(context, device), device.nokiaS80)?.any == true
         else -> anyFirmwareMarker(context, device).isFile
     }
 
@@ -46,7 +46,7 @@ object Firmware {
     // here by size, and the core checks their CRC-32 at start.
     fun ready(context: Context, device: Device): Boolean =
         if (device.treo650) TreoFirmware.ready(context)
-        else if (device.rita) RitaFirmware.active(folder(context, device))?.complete == true
+        else if (device.splitFirmware) RitaFirmware.active(folder(context, device), device.nokiaS80)?.complete == true
         else if (device.deviceEmulator) DeviceEmulator.installed(folder(context, device)).isNotEmpty()
         else ready(device, primaryFirmware(context, device), nand(context, device), storedAnyFirmware(context, device))
 
@@ -498,6 +498,7 @@ object Firmware {
         if (collieImage(nor)) return Device.byId(Device.COLLIE_ID)
         if (a300Stock(nor)) return Device.byId(Device.A300_ID)
         P900FirmwareNative.detect(nor.path)?.let { return Device.byId(it) }
+        P900FirmwareNative.detectNokia(nor.path)?.let { return Device.byId(it) }
         NewtonFirmwareNative.device(nor)?.let { return it }
         magicCapDevice(nor)?.let { return it }
         nokiaModel(nor)?.let { return Device.byId(it) }
@@ -962,7 +963,7 @@ object Firmware {
     // A Z22 NAND of another size is taken with the unsupported setting on, up to twice the chip.
     internal fun pickLimit(device: Device?, anyFirmware: Boolean = false) =
         when {
-            device?.rita == true -> RitaFirmware.LIMIT
+            device?.splitFirmware == true -> RitaFirmware.limit(device)
             device?.nokiaN8x0 == true -> NOKIA_N8X0_NAND_BYTES
             device?.nokia770 == true -> NOKIA_770_NAND_BYTES
             device?.ipaq210 == true -> IPAQ210_IMAGE.bytes
@@ -979,7 +980,7 @@ object Firmware {
         }
     // The message for a picked file over pickLimit: the rx1950's NOR is CEBL.nbf, other devices can't be told.
     internal fun tooBig(device: Device?, anyFirmware: Boolean = false) =
-        if (device?.rita == true) "Couldn't read the core firmware image."
+        if (device?.splitFirmware == true) "Couldn't read the core firmware image."
         else if (device?.nokiaN900 == true) NOKIA_N900_CHOOSE
         else if (device?.nokiaN8x0 == true) NOKIA_N8X0_CHOOSE
         else if (device?.nokia770 == true) NOKIA_770_CHOOSE
@@ -1044,8 +1045,9 @@ object Firmware {
                 to.delete()
                 return it
             }
-            if (device?.rita == true) return null
-            if (device == null && P900FirmwareNative.detect(to.path) != null) return null
+            if (device?.splitFirmware == true) return null
+            if (device == null && (P900FirmwareNative.detect(to.path) != null ||
+                    P900FirmwareNative.detectNokia(to.path) != null)) return null
             NewtonFirmwareNative.error(to, device?.os == "newton-os", anyFirmware)?.let {
                 to.delete()
                 return it

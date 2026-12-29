@@ -44,6 +44,7 @@
 // its control socket.
 
 #include <SDL.h>
+#include "SdlInput.h"
 #include <SDL_image.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -1489,6 +1490,10 @@ class Runner {
             while (!quit && !desktop && !guestCall && console.Next(line)) Command(line);
             if (window) PollWindow();
             ServiceMicrophone();
+            if (profile->capabilities.microphone) {
+                const double beforeCapture = wallMs();
+                if (microphone.PumpCapture()) emulatedMs += wallMs() - beforeCapture;
+            }
             ServiceLid();
             if (desktop) PollDesktop();
             ExpireGuestCall();
@@ -4639,8 +4644,9 @@ class Runner {
         return -1;
     }
     bool DanaPointerEvent(const SDL_Event& event) {
-        const bool finger=event.type==SDL_FINGERDOWN||event.type==SDL_FINGERUP||event.type==SDL_FINGERMOTION;
-        const bool mouse=event.type==SDL_MOUSEBUTTONDOWN||event.type==SDL_MOUSEBUTTONUP||event.type==SDL_MOUSEMOTION;
+        const frondInput::Pointer pointer(event);
+        const bool finger = pointer.finger;
+        const bool mouse = pointer.mouse;
         if(event.type==SDL_MOUSEWHEEL) {
             if(danaView.pointer=="pan"||(SDL_GetMouseState(nullptr,nullptr)&SDL_BUTTON_MMASK)) {
                 static const double zooms[]={1,1.5,2,3};
@@ -4652,10 +4658,10 @@ class Runner {
             return true;
         }
         if(!finger&&!mouse)return false;
-        if(mouse&&(event.type==SDL_MOUSEMOTION?event.motion.which:event.button.which)==SDL_TOUCH_MOUSEID)return true;
+        if(pointer.duplicate)return true;
         if(finger&&SDL_GetTouchDeviceType(event.tfinger.touchId)!=SDL_TOUCH_DEVICE_DIRECT)return true;
-        const bool down=event.type==SDL_FINGERDOWN||event.type==SDL_MOUSEBUTTONDOWN;
-        const bool up=event.type==SDL_FINGERUP||event.type==SDL_MOUSEBUTTONUP;
+        const bool down=pointer.down;
+        const bool up=pointer.up;
         const auto touch=finger?int64_t(event.tfinger.touchId):std::numeric_limits<int64_t>::min();
         const auto id=finger?int64_t(event.tfinger.fingerId):int64_t(event.type==SDL_MOUSEMOTION?0:event.button.button);
         int ww=0,wh=0;SDL_GetWindowSize(window,&ww,&wh);
@@ -4948,6 +4954,7 @@ class Runner {
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             microphone.AppEventOnDeviceThread(event.type);
+            if (event.type == SDL_APP_WILLENTERBACKGROUND) microphone.PumpCapture();
 #ifndef __ANDROID__
             if (event.type == SDL_WINDOWEVENT) {
                 if (event.window.event == SDL_WINDOWEVENT_MINIMIZED || event.window.event == SDL_WINDOWEVENT_HIDDEN)
@@ -5069,7 +5076,7 @@ class Runner {
                     if (event.type == SDL_MOUSEBUTTONDOWN && options.windowHidden) focusEmbeddedWindow(window);
 #endif
                     // SDL's touch-to-mouse copies of the fingers above.
-                    if ((event.type == SDL_MOUSEMOTION ? event.motion.which : event.button.which) == SDL_TOUCH_MOUSEID) break;
+                    if (frondInput::Pointer(event).duplicate) break;
                     const bool down = event.type == SDL_MOUSEBUTTONDOWN;
                     if (event.type != SDL_MOUSEMOTION && event.button.button != SDL_BUTTON_LEFT) break;
                     const int mx = event.type == SDL_MOUSEMOTION ? event.motion.x : event.button.x;

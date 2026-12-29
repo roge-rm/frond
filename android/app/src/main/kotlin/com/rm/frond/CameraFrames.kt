@@ -1,12 +1,12 @@
 package com.rm.frond
 
-import java.io.RandomAccessFile
+import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 
-// The camera's host sources on Android and the frames file the core reads them from
-// (native/HostCamera.h). The core scales, crops and converts; the app only hands over pixels.
+// Host sources for the SDL core. The core scales, crops and converts.
 object CameraFrames {
     enum class Choice(val label: String) { PATTERN("Test pattern"), PICTURE("Picture"), PHONE("Back camera"), FRONT("Front camera") }
 
@@ -24,7 +24,7 @@ object CameraFrames {
     // The core went back to the pattern (a save, sleep, reset or leaving the app): the app's feed stops.
     fun stillFeeding(coreState: String) = coreState == "frames"
 
-    // The file's layout: 64 header bytes, little-endian, then the pixels.
+    // Legacy frames file and the shared pixel formats.
     const val HEADER_BYTES = 64
     const val CAPACITY = 1280 * 960 * 4
     const val FORMAT_RGBA = 2
@@ -32,46 +32,45 @@ object CameraFrames {
     const val FLAG_MIRROR = 1
     private val MAGIC = "FrondCam".toByteArray(Charsets.US_ASCII)
 
-    // Bytes a frame takes in the file.
+    // Bytes per packed frame.
     fun frameBytes(format: Int, width: Int, height: Int) = when (format) {
         FORMAT_RGBA -> width * height * 4
         FORMAT_I420 -> width * height * 3 / 2
         else -> 0
     }
 
-    // True when the buffer holds the core's header.
-    fun valid(buffer: ByteBuffer): Boolean {
-        val b = buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
-        if (b.capacity() < HEADER_BYTES + CAPACITY) return false
-        for (i in MAGIC.indices) if (b.get(i) != MAGIC[i]) return false
-        return b.getInt(8) == 1 && b.getInt(12) == CAPACITY
+    // Called with the lock held on the app's own machine folder.
+    fun removeLegacyFile(folder: File) {
+        val path = File(folder, ".camera-frames").toPath()
+        try {
+            if (Files.isSymbolicLink(folder.toPath()) || !Files.isRegularFile(path, NOFOLLOW_LINKS) ||
+                Files.size(path) != (HEADER_BYTES + CAPACITY).toLong()) return
+            val header = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
+            Files.newByteChannel(path, NOFOLLOW_LINKS).use {
+                while (header.hasRemaining()) if (it.read(header) <= 0) return
+            }
+            if (MAGIC.indices.all { header.get(it) == MAGIC[it] } &&
+                header.getInt(8) == 1 && header.getInt(12) == CAPACITY) Files.deleteIfExists(path)
+        } catch (_: java.io.IOException) {}
     }
 
-    // Writes one frame: the sequence goes odd, then the fields and pixels, then even again. fill writes the
-    // pixels from the buffer's position. False when the frame doesn't fit.
-    fun write(buffer: ByteBuffer, format: Int, width: Int, height: Int, rotation: Int, flags: Int, fill: (ByteBuffer) -> Unit): Boolean {
-        val bytes = frameBytes(format, width, height)
-        if (bytes <= 0 || bytes > CAPACITY || width <= 0 || height <= 0) return false
-        val b = buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
-        val sequence = b.getInt(16)
-        b.putInt(16, sequence or 1)
-        fence()
-        b.putInt(20, format).putInt(24, width).putInt(28, height).putInt(32, rotation).putInt(36, flags)
-        b.position(HEADER_BYTES)
-        fill(b)
-        fence()
-        b.putInt(16, (sequence or 1) + 1)
-        return true
-    }
+    private external fun publish(id: Long, buffer: ByteBuffer, format: Int, width: Int, height: Int,
+                                 rotation: Int, flags: Int, size: Int): Boolean
+    private external fun stop(id: Long)
 
-    // A full barrier between the sequence and the pixels, for the core's thread, which reads the mapping
-    // natively. VarHandle.fullFence from API 33. Before that a volatile write then a volatile read: the
-    // write keeps the stores before it ahead (release), the read keeps the ones after it behind (acquire)
-    // and the two stay in order (ART emits stlr then ldar on ARM64, a locked or fenced store on x86).
-    @Volatile private var barrier = 0
-    private fun fence() {
-        if (android.os.Build.VERSION.SDK_INT >= 33) java.lang.invoke.VarHandle.fullFence()
-        else { barrier = 0; if (barrier != 0) barrier = 0 }
+    // One producer thread per feed. A late write after close is refused by the core.
+    class Feed(private val id: Long) : AutoCloseable {
+        private val buffer = ByteBuffer.allocateDirect(CAPACITY)
+        fun write(format: Int, width: Int, height: Int, rotation: Int, flags: Int, fill: (ByteBuffer) -> Unit): Boolean {
+            if (width !in 1..1280 || height !in 1..960) return false
+            val size = frameBytes(format, width, height)
+            if (size <= 0) return false
+            buffer.clear()
+            buffer.limit(size)
+            fill(buffer)
+            return buffer.position() == size && publish(id, buffer, format, width, height, rotation, flags, size)
+        }
+        override fun close() = stop(id)
     }
 
     // ARGB pixels (Bitmap.getPixels) as R, G, B, A bytes.
@@ -130,15 +129,5 @@ object CameraFrames {
         fun send(choice: Int, mode: String, timeoutSeconds: Long, done: (ControlLink.Reply?) -> Unit = {}) {
             executor.execute { done(if (choice == current) request(mode, timeoutSeconds) else null) }
         }
-    }
-
-    // The core's frames file, mapped for writing.
-    class FrameFile(val path: String) : AutoCloseable {
-        private val file = RandomAccessFile(java.io.File(path), "rw")
-        val buffer: ByteBuffer = file.channel.map(FileChannel.MapMode.READ_WRITE, 0, (HEADER_BYTES + CAPACITY).toLong())
-        val valid = valid(buffer)
-        fun write(format: Int, width: Int, height: Int, rotation: Int, flags: Int, fill: (ByteBuffer) -> Unit) =
-            valid && write(buffer, format, width, height, rotation, flags, fill)
-        override fun close() = file.close()
     }
 }

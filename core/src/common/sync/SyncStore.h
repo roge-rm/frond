@@ -127,7 +127,7 @@ struct InstallItem {
     std::string deviceKey;  // empty: the next device in this profile to sync
     std::string fileName;   // as given, for showing
     std::string dbName;
-    std::string target{"ram"};  // ram for Palm databases, cab for Windows Mobile
+    std::string target{"ram"};  // ram for Palm databases, cab for Windows Mobile, sis for Symbian phones
     std::string state{"queued"};  // queued, done, failed
     std::string message;
     std::string sha256;
@@ -135,10 +135,15 @@ struct InstallItem {
     int64_t queuedAt{0}, doneAt{0};
 };
 
-// Whether a queued item applies to a device of this assignment kind (palm or winmo). An empty kind keeps every item.
+// The assignment kind a target installs on: palm, winmo or symbian.
+inline const char* InstallTargetKind(const std::string& target) {
+    return target == "cab" ? "winmo" : target == "sis" ? "symbian" : "palm";
+}
+// Whether a queued item applies to a device of this assignment kind. An empty kind keeps every item.
 inline bool InstallItemFitsKind(const InstallItem& item, const std::string& kind) {
     if (kind.empty()) return true;
-    return (item.target == "cab") == (kind == "winmo");
+    const std::string wanted = InstallTargetKind(item.target);
+    return wanted == "palm" ? kind != "winmo" && kind != "symbian" : kind == wanted;
 }
 
 struct SyncLogEntry {
@@ -217,7 +222,7 @@ class SyncProfile {
     bool LoadBackup(const std::string& deviceKey, const std::string& name, Bytes& file);
     bool DeleteBackup(const std::string& deviceKey, const std::string& name, std::string& error);
 
-    // Validates and queues a Palm database or, with target "cab", a Windows Mobile CAB.
+    // Validates and queues a Palm database or, with target "cab" or "sis", a Windows Mobile CAB or a Symbian .sis.
     bool QueueInstall(const std::string& deviceKey, const std::string& fileName, const Bytes& file, InstallItem& out,
                       std::string& error, const std::string& target = "ram");
     // Queues every backup from fromDevice for installing on toDevice, as after a hard reset.
@@ -306,6 +311,11 @@ int64_t NowSeconds();
 // The platform data folder used when a sync root was not specified.
 std::string DefaultSyncRoot();
 bool IsCabFileName(const std::string& name);
+bool IsSisFileName(const std::string& name);
+// Why a Symbian OS 6 to 8 phone can't be given this .sis, or empty.
+std::string SisProblem(const Bytes& file);
+// The install queue's target for a file: cab, sis or ram.
+std::string InstallTarget(const std::string& name);
 std::string ActiveSyncFilesFolder(const std::string& profileFolder, bool create = false);
 
 inline std::string MachineDeviceKey(const std::string& id) { return "machine:" + id; }

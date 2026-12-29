@@ -19,6 +19,15 @@
  	struct btconn *conn;
  	bthost_rfcomm_connect_cb cb;
  	void *user_data;
+@@ -1429,7 +1434,7 @@
+ 	if (addr_type == BDADDR_BREDR) {
+ 		struct bt_l2cap_pdu_info_req req;
+ 		req.type = L2CAP_IT_FIXED_CHAN;
+-		l2cap_sig_send(bthost, conn, BT_L2CAP_PDU_INFO_REQ, 1,
++		l2cap_sig_send(bthost, conn, BT_L2CAP_PDU_INFO_REQ, 0,
+ 							&req, sizeof(req));
+ 	}
+ }
 @@ -2164,6 +2169,21 @@
  	send_acl(bthost, conn->handle, l2conn->dcid, 0, &cmd, sizeof(cmd));
  }
@@ -108,7 +117,22 @@
  
  	cb_data = bthost_find_l2cap_cb_by_psm(bthost, l2conn->psm);
  
-@@ -4212,7 +4258,8 @@
+@@ -2376,6 +2422,14 @@
+ {
+ 	struct l2cap_pending_req **curr;
+ 
++	/* A pending connection gets its final response with the same ID. */
++	if (code == BT_L2CAP_PDU_CONN_RSP &&
++				len >= sizeof(struct bt_l2cap_pdu_conn_rsp)) {
++		const struct bt_l2cap_pdu_conn_rsp *rsp = data;
++		if (le16_to_cpu(rsp->result) == 1)
++			return;
++	}
++
+ 	for (curr = &bthost->l2reqs; *curr != NULL;) {
+ 		struct l2cap_pending_req *req = *curr;
+ 
+@@ -4212,7 +4266,8 @@
  	bthost->rfcomm_conn_data = data;
  
  	req.psm = cpu_to_le16(0x0003);

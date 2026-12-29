@@ -141,6 +141,7 @@ internal fun SyncDeviceDialog(
     val palm = protocol == SyncProtocol.HOT_SYNC
     val winmo = protocol == SyncProtocol.ACTIVE_SYNC
     val magicCap = protocol == SyncProtocol.MAGIC_CAP
+    val phone = protocol == SyncProtocol.PC_LINK
     val deviceKind = SyncProtocol.deviceKind(protocol)
     val scope = rememberCoroutineScope()
     val work = remember(scope) { SyncWork(scope) }
@@ -272,8 +273,8 @@ internal fun SyncDeviceDialog(
                         }) { Text("Enable file exchange") }
                     }
                 }
-                // A Psion syncs Agenda through Calendar and Tasks.
-                if ((palm || psion || magicCap || newton) && assigned != 0L && start == null) SyncKind.entries.filter { !psion || it != SyncKind.MEMOS }.forEach { kind ->
+                // A Psion and a Symbian phone sync their agenda through Calendar and Tasks.
+                if ((palm || psion || magicCap || newton || phone) && assigned != 0L && start == null) SyncKind.entries.filter { !(psion || phone) || it != SyncKind.MEMOS }.forEach { kind ->
                     if (kind == SyncKind.CONTACTS && !hasContacts) {
                         Text("Contacts · ${com.rm.frond.Device.ABSENT_REASON}")
                         return@forEach
@@ -322,7 +323,11 @@ internal fun SyncManagerScreen(
     val deviceKind = SyncProtocol.deviceKind(protocol)
     // Backups are HotSync's; a Psion has no install queue either.
     val phone = protocol == SyncProtocol.PC_LINK
-    val sections = if (phone) listOf(SyncSection.FILES, SyncSection.LOG) else SyncSection.entries.filter {
+    val phoneFiles = phoneMachine != null && onBrowsePhone != null
+    val sections = if (phone) {
+        listOf(SyncSection.CONTACTS, SyncSection.CALENDAR, SyncSection.TASKS, SyncSection.FILES, SyncSection.LOG)
+            .filter { it != SyncSection.FILES || phoneFiles }
+    } else SyncSection.entries.filter {
         it != SyncSection.FILES &&
         (protocol !in listOf(SyncProtocol.ACTIVE_SYNC, SyncProtocol.PSION, SyncProtocol.NEWTON, SyncProtocol.MAGIC_CAP) || it != SyncSection.BACKUPS) &&
             (protocol !in listOf(SyncProtocol.PSION, SyncProtocol.NEWTON, SyncProtocol.MAGIC_CAP) || it != SyncSection.INSTALLS)
@@ -332,7 +337,7 @@ internal fun SyncManagerScreen(
     val work = remember(scope) { SyncWork(scope) }
     var profiles by remember { mutableStateOf(emptyList<ProfileChoice>()) }
     var profileId by rememberSaveable { mutableStateOf(0L) }
-    var section by rememberSaveable(protocol) { mutableStateOf(if (phone) SyncSection.FILES else SyncSection.CONTACTS) }
+    var section by rememberSaveable(protocol, phoneFiles) { mutableStateOf(SyncSection.CONTACTS) }
     var rows by remember { mutableStateOf(emptyList<JSONObject>()) }
     var assignments by remember { mutableStateOf(JSONObject()) }
     var assignment by rememberSaveable { mutableStateOf<String?>(null) }

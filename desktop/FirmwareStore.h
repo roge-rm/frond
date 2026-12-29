@@ -177,6 +177,10 @@ inline QString mdeImageLabel(const QString& root, const QString& id) {
 
 using frondImages::RitaSet;
 
+inline RitaSet::Family ritaFamily(Device device) {
+    return folds(device) ? RitaSet::Family::S80 : RitaSet::Family::PSeries;
+}
+
 inline bool syncRitaFile(QFileDevice& file) {
     if (!file.flush()) return false;
 #ifdef Q_OS_WIN
@@ -207,6 +211,7 @@ struct RitaFirmwareSet {
 
 inline QString readRitaSet(Device device, const QStringList& files, bool any, RitaFirmwareSet& result) {
     if (files.size() != 3) return QStringLiteral("Choose the core, language pack and C: drive image.");
+    const auto limit = RitaSet::limit(ritaFamily(device));
     QList<QByteArray> images;
     for (const auto& path : files) {
         QFile file(path);
@@ -214,15 +219,26 @@ inline QString readRitaSet(Device device, const QStringList& files, bool any, Ri
             images.append(QByteArray{});
             continue;
         }
-        if (!file.open(QIODevice::ReadOnly) || file.size() <= 0 || file.size() > qint64(p900Image::norBytes))
+        if (!file.open(QIODevice::ReadOnly) || file.size() <= 0 || file.size() > qint64(limit))
             return QStringLiteral("Couldn't read %1.").arg(path);
         images.append(file.readAll());
         if (images.last().size() != file.size()) return QStringLiteral("Couldn't read %1.").arg(path);
     }
+    const auto bytes = [&](int i) { return std::string_view(images[i].constData(), images[i].size()); };
+    if (folds(device)) {
+        nokiaS80Image::Firmware firmware;
+        using Model = nokiaS80Image::Model;
+        const auto model = int(device) == deviceTypeNokia9500 ? Model::nokia9500
+                         : int(device) == deviceTypeNokia9300i ? Model::nokia9300i
+                                                              : Model::nokia9300;
+        const auto status = nokiaS80Image::Import(bytes(0), bytes(1), bytes(2), model, firmware);
+        if (status != nokiaS80Image::Status::accepted) return QString::fromUtf8(nokiaS80Image::Error(status));
+        result = {std::move(images), false};
+        return {};
+    }
     p900Image::Firmware firmware;
     const bool p800 = int(device) == deviceTypeSonyEricssonP800;
     const bool p910 = int(device) == deviceTypeSonyEricssonP910;
-    const auto bytes = [&](int i) { return std::string_view(images[i].constData(), images[i].size()); };
     const auto status = p800 ? p900Image::ImportP800(bytes(0), bytes(1), bytes(2), firmware)
                       : p910 ? p900Image::ImportP910(bytes(0), bytes(1), bytes(2), firmware)
                              : p900Image::Import(bytes(0), bytes(1), bytes(2), any, firmware);
@@ -274,7 +290,7 @@ inline QString removeRitaSet(const QString& root, Device device) {
 }
 
 inline QString storedPrimaryFirmware(const QString& root, Device device) {
-    if (isRita(device)) return ritaSet(root, device).value(0);
+    if (splitFirmware(device)) return ritaSet(root, device, ritaFamily(device)).value(0);
     if (isTreo(device)) return storedTreoPair(root).first;
     if (isMde(device)) return mdeImagePath(root, mdeImages(root).value(0));
     return folder(root, device) + '/' + QLatin1String(frondImages::layout(int(device)).primary);
@@ -284,7 +300,7 @@ inline QString storedPrimaryFirmware(const QString& root, Device device) {
 inline QString anyFirmwareMarker(const QString& root, Device device) { return folder(root, device) + "/any-firmware"; }
 inline bool storedAnyFirmware(const QString& root, Device device) {
     if (isRita(device)) {
-        const auto set = ritaSetFolder(root, device);
+        const auto set = ritaSetFolder(root, device, ritaFamily(device));
         return !set.isEmpty() && QFileInfo(set + "/any-firmware").isFile();
     }
     if (isTreo(device)) return treoSelected(root) == "other";
@@ -375,7 +391,7 @@ inline Device detectPicked(const QString& path) {
 // The stored images pass the same checks as an import.
 inline bool ready(const QString& root, Device device) {
     if (device == Device::automatic) return false;
-    if (isRita(device)) return !ritaSet(root, device).isEmpty();
+    if (splitFirmware(device)) return !ritaSet(root, device, ritaFamily(device)).isEmpty();
     if (isTreo(device)) return treoVariantInstalled(root, treoSelected(root));
     if (isMde(device)) return !mdeImages(root).isEmpty();
     const bool any = storedAnyFirmware(root, device);

@@ -107,9 +107,9 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 | **Windows CE, SH-3** | | | | | | | | |
 | HP 360LX | Windows CE 2.0 | 640×240 grey | CompactFlash, PC Card | yes | yes | | serial or PC Card modem | PC Link transport |
 | **Sony Ericsson, ARM** | | | | | | | | |
-| Sony Ericsson P800 | Symbian UIQ | 208×320 colour | Memory Stick | app audio | yes | greyed out | | PC Link files over cable |
-| Sony Ericsson P900 | Symbian UIQ | 208×320 colour | Memory Stick | app audio | yes | greyed out | | PC Link files over cable |
-| Sony Ericsson P910i | Symbian UIQ | 208×320 colour | Memory Stick, Pro | app audio | yes | yes | | PC Link files over cable |
+| Sony Ericsson P800 | Symbian UIQ | 208×320 colour | Memory Stick | app audio | yes | yes | GPRS on Frond's own network | PC Link sync, files, install and backup over cable |
+| Sony Ericsson P900 | Symbian UIQ | 208×320 colour | Memory Stick | app audio | yes | yes | GPRS on Frond's own network | PC Link sync, files, install and backup over cable |
+| Sony Ericsson P910i | Symbian UIQ | 208×320 colour | Memory Stick, Pro | app audio | yes | yes | GPRS on Frond's own network | PC Link sync, files, install and backup over cable |
 | **Psion SIBO, V30** | | | | | | | | |
 | Psion Series 3, Acorn Pocket Book | SIBO | 240×80 monochrome | two SSD slots | buzzer and dial tones | | | | 3-Link |
 | Psion Series 3a, Acorn Pocket Book II | SIBO | 480×160 grey | two SSD slots | yes | | | | 3-Link |
@@ -149,6 +149,9 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 | Sharp Zaurus SL-C3100 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
 | Sharp Zaurus SL-C3200 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
 | [Sharp Zaurus SL-6000L](#sharp-zaurus-sl-6000l) | Sharp Qtopia (Linux) | 480×640 colour | SD and CF, second CF in jacket | yes | SIR | | Virtual Wi-Fi | USB PC Link, serial |
+| Nokia 9300 | Symbian Series 80 | 640×200 inner, 128×128 cover | MMC | yes | yes | yes | GPRS on Frond’s virtual network | USB PC Link sync |
+| Nokia 9300i | Symbian Series 80 | 640×200 inner, 128×128 cover | MMC | yes | yes | yes | GPRS and Wi-Fi on Frond’s virtual network | USB PC Link sync |
+| Nokia 9500 | Symbian Series 80 | 640×200 inner, 128×128 cover | MMC | yes | yes | yes | GPRS and Wi-Fi on Frond’s virtual network | USB PC Link sync |
 | Nokia 770 | Maemo 2.2 | 800×480 colour | RS-MMC | yes | | yes | Wi-Fi | |
 | Nokia N800 | Maemo 4.1 | 800×480 colour | two SD slots | yes | | yes | Wi-Fi, FM | USB |
 | Nokia N810 | Maemo 4.1 | 800×480 colour | miniSD, 2 GB internal | yes | | yes | Wi-Fi, serial GPS | USB |
@@ -236,6 +239,8 @@ Each device you run is a machine on the Devices list (Home on Android). For devi
 - **Reset…** (a soft reset) is in the Machine menu on Linux and the ⋮ menu on Android.
 
 On Linux each machine is a folder, `~/.local/share/frond/sessions/<name>/`, with the session (`<name>.frond`), its settings (`<name>.frond.settings.json`), a lock file, the card files (`sd.frondsd`, `ms.frondms` or `ms.frondmsp`) and, on a device with NAND, its internal NAND (`nand.frondnand`). A machine that was never saved has a `<name>.frond.new` marker instead of the session. Export writes the same folder with the NAND packed as `nand.frondnand.gz`, so keep the settings with it when you move it. A T|X exports at about 43 MB though its folder is about 160 MB, and an E2 at about 9 MB against 40 MB. Android exports the folder as a zip, and both apps import either. Android keeps the same folders in the app's storage. A machine is locked while it's open, so two windows can't overwrite it. SIBO machines keep their SSD packs, the slot assignments and accessory images under `cards/`. Keep that folder with the session when moving it by hand.
+
+Nokia Communicator sessions keep the imported firmware, the live C: drive and the lid position. **Reset** keeps C:. **Hard reset** restores the factory C: drive. Export the machine with its MMC to carry the card along.
 
 Sony Ericsson P800, P900 and P910i sessions keep the matched firmware, the live C: drive and the flip position. **Reset** keeps C:. **Hard reset** restores the C: drive from the imported factory image. Export the machine with its Memory Stick, or keep `ms.frondms` or `ms.frondmsp` beside the session when moving it by hand.
 
@@ -364,6 +369,9 @@ Which file each device takes. The sections below cover the ones that need more.
 | Apple MessagePad 130, 2000 and 2100, eMate 300 | 8 MiB stock ROM for the chosen model | none |
 | Sony Magic Link PIC-2000 | 4 MiB ROM, see [Magic Cap](#magic-cap) | none |
 | Motorola Envoy | 4 MiB Envoy 1.0 ROM, see [Magic Cap](#magic-cap) | none |
+| Nokia 9300 | Stock 05.22 core (`.c01`) and matching language pack (`.l18` or similar) | User disk (`.u18` or similar) |
+| Nokia 9300i | Stock 06.27 core (`.c01`) and matching language pack (`.l18` or similar) | User disk (`.u18` or similar) |
+| Nokia 9500 | Stock 06.27 core (`.c01`) and matching language pack (`.l18` or similar) | User disk (`.u18` or similar) |
 | Nokia 770 | | `nand.bin` from the [Maemo 2.2 firmware import](#nokia-770) |
 | Nokia N800 | | `onenand.bin` from the [Diablo firmware import](#nokia-n800-and-n810) |
 | Nokia N810 | | `onenand.bin` from the [Diablo firmware import](#nokia-n800-and-n810) |
@@ -525,15 +533,30 @@ The UX50, UX40 and VZ90 have built-in Internal Media. These four models take cla
 
 In the firmware picker, choose **Sony Ericsson P800**, **Sony Ericsson P900** or **Sony Ericsson P910**, or use **Detect** with the stock core. Add the other two files under **Language pack** and **C: drive image** from the same set. The language pack is also called ROLF. On the P800 and P900 the three files are usually named with `.pd1`, `.pd2` and `.pd3` extensions in that order.
 
-Complete the phone's first-run setup and choose **Flight mode** from its Power menu. If it warns that drive D: is missing, dismiss the warning. Open **Applications** to use Contacts, Calendar and the other organiser apps.
+Complete the phone's first-run setup and choose **Flight mode** from its Power menu. Open **Applications** to use Contacts, Calendar and the other organiser apps.
 
 Use **Open flip** or **Close flip** in Frond to change the visible screen and keypad. On the P910i you can use the thumb keyboard with the flip open. Create a Memory Stick in the card panel and use the phone's apps to copy files between C: and external storage.
 
+With **Phone on** the phone joins Frond's own network, with its own virtual number. **Phone…** in the running menu has **Signal** and **SIM inserted**. The card can only go in or out while the phone's radio is off, so choose **Flight mode** or **Reset…** first. **Radio on** shows the state, as the Power menu switches the radio. The PIN is `1234`. Contacts keeps up to 100 names on the card under **SIM**. Use stock Messages to send to another machine's virtual number. See [Messaging Centre](#messaging-centre).
+
+For data, make an internet account of the GPRS type with `frond` as its address under **Control panel → Connections → Internet accounts** and make it the preferred one. Services on the host are at `10.0.2.2`. For picture messages, add a WAP account with **Use Proxy** on, `10.0.2.5` as the address and `9201` as the port. Then open **Messaging accounts → MMS**, enter `http://10.0.2.5:8080/mms/` as the service centre address and pick that WAP account.
+
+To sync Contacts, Calendar and Tasks, choose **Phone on** and set **Control panel → Connections → Cable** to **PC connect**, then click **Sync** in the top bar. Frond asks for a Sync Manager profile the first time. Pick a direction for each in **Sync settings**. The phone runs its own Remote sync and lists Frond there as a profile, which you can leave as it is.
+
+- The result line says how many went each way. A change made on both sides is kept as a copy. If a sync stops halfway, run it again and it carries on without making copies. After the cable came off during a sync, the phone can take up to five minutes to answer again.
+- Contacts map names, company, department, job title, web page, birthday, note, work and home addresses and up to seven phone numbers and e-mail addresses. Pictures, ring tones and further numbers stay on the phone. A birthday you clear in Sync Manager stays on the phone.
+- Calendar maps timed and all-day entries, alarms, notes, locations, private entries and repeats a Palm can hold, with their exceptions. Entries over several days and other repeats stay on the phone, and the result line counts them. A reminder edited in Sync Manager turns into an appointment with no length on the phone. To-dos become tasks, with the to-do list as the category.
+- Times are the same clock time on both sides, whatever time zone the phone is set to.
+
 For PC Link files, choose **Phone on** and set **Control panel → Connections → Cable** to **PC connect**. Assign the machine a profile in **Sync settings**, then open **Sync Manager → Files → Browse phone** for that profile. Open C: for phone memory, D: for an inserted Memory Stick or Z: for ROM. Use **Send file**, **Save file**, **New folder** and **Delete**. If a name is already in use, choose **Replace**, **Keep both** or **Cancel**. Closing Files disconnects a cable that Files attached.
 
-For infrared, select an infrared connection in Frond for each phone. Choose **Phone on** from the Power menu, then set **Control panel → Connections → Infrared** to **On**. On the sending phone, open a contact and choose **Contacts → Send as → Infrared**. Bluetooth is greyed out on the P800 and P900.
+To install a program, set the Cable as for PC Link files and choose **Install…** in **Applications** with a `.sis` file for Symbian OS 6 or 7, UIQ ones above all. Frond shows the questions of the phone's own installer. Start the program from the phone's **Applications**, and remove it with **Applications → Uninstall** there. Files queued in Sync Manager are installed after the next sync.
 
-For Bluetooth on the P910i, choose **Phone on** in the Power menu. In Frond, use **This Frond** for two machines on the same install or use a paired connection between installs. In the phone's **Control panel → Connections → Bluetooth**, turn Bluetooth on and select **Visible to other devices**. Open **Devices** and tap **Add** to look for devices on the same virtual radio. To beam a contact, open it and choose **Contacts → Send as → Bluetooth**, then accept the connection on the receiving phone. After changing the virtual radio, turn Bluetooth off and on again in the phone. See [Connections between Fronds](#connections-between-fronds).
+**Back up…** in **Storage** keeps everything on C: and the Memory Stick in the machine's sync profile. The phone restarts for it and again after, so choose from its Power menu when it's done. **Restore…** makes C: the same as a backup and puts its card files back, leaving newer files on the card. A backup only goes back on the same model. If a restore stops, the phone goes back to how it was before. The list of internet accounts and some settings stay in use, so they aren't in the backup, and the message names the files.
+
+For infrared, select an infrared connection in Frond for each phone. Choose **Phone on** from the Power menu, then set **Control panel → Connections → Infrared** to **On**. On the sending phone, open a contact and choose **Contacts → Send as → Infrared**.
+
+For Bluetooth, choose **Phone on** in the Power menu. In Frond, use **This Frond** for two machines on the same install or use a paired connection between installs. In the phone's **Control panel → Connections → Bluetooth**, turn Bluetooth on and select **Visible to other devices**. On the P800, set **Operation mode** to **Discoverable** on the **Settings** tab instead. Open **Devices** and tap **Add** to look for devices on the same virtual radio. To pair, tap one and enter the same passkey on both devices. To beam a contact, open it and choose **Contacts → Send as → Bluetooth**, then accept the connection on the receiving phone. After changing the virtual radio, turn Bluetooth off and on again in the phone. See [Connections between Fronds](#connections-between-fronds).
 
 ### Dell Axim X51v
 
@@ -654,6 +677,16 @@ out/frond --prepare-n900 "$PWD/Nokia N900" graphics-n900/onenand.bin
 With the Debian package, use `/usr/lib/frond/frond-core` in place of `out/frond`. On desktop, use **Import machine** on the prepared machine folder. For Android, make a ZIP containing the prepared machine’s `.frond` file named `session.frond`, `nand.frondnand` and `sd2.frondsd`. Import the ZIP from the machine list. Keep it private, like the original firmware.
 
 The N900 starts in Exact. Use **Show keyboard** to move the slide. A hardware keyboard uses F4 and F5 for volume, F6 for half-press focus, F7 for the full press and F10 for power. Open the lens cover in the machine controls. Choose a Frond camera source or use the test pattern. Maemo apps can receive camera frames through V4L2. The stock Camera app currently fails to save photos. Find applications, backups and files in Maemo’s Application manager, Backup and File Manager. After a long graphics session fills the saved graphics history, a save keeps the storage but not the running state, so the N900 starts again when you open it. Save open work in Maemo first. **Hard reset** starts a fresh graphics session with the same storage. Maemo runs without a SIM. Cellular calls and SMS, internal GPS, TV-out and DSP video are greyed out. The virtual USB cable runs at full speed. Supply a WAV file for FM reception. FM transmission and consumer infrared have no host connection.
+
+### Nokia 9300
+
+In **Import firmware**, choose **Nokia 9300**, **Nokia 9300i** or **Nokia 9500**, or use **Detect** with the stock core. The 9300 uses version 05.22. The 9300i and 9500 use 06.27, with a different flash set for each model. Choose the **Language pack** and **User disk** from the same flash set and import it. On first start, follow the phone’s city, date and contact prompts.
+
+Use **Close lid** and **Open lid** to switch between the cover keypad and the inner keyboard. The MMC slot takes cards from 32 MiB to 2 GiB. Use the phone’s File manager to browse its storage and its own installer to open a compatible SIS file.
+
+Assign a Sync Manager profile to the machine, attach the **USB cable** and choose **Sync** to exchange contacts, appointments and tasks. The phone can send and receive contacts over infrared and files over Bluetooth.
+
+On the 9300i and 9500, use the phone’s wireless LAN settings to find and join **Frond**. In the 9300i browser, choose **Easy WLAN** and then **Frond**. On the 9500, close the lid and open **Camera** from the phone’s menu to take a photo. Frond’s **Camera** setting picks the picture source. Preview and JPEG photos work, and video recording remains unavailable because it needs the phone’s separate DSP path.
 
 ### Nokia 770
 
@@ -1607,9 +1640,13 @@ The Psion Revo family is the Revo, Revo Plus and 618c. The Psion 5mx family is t
 | Card | Memory Stick | Memory Stick | Memory Stick and Pro |
 | App audio | MP3, MIDI and ring tones | MP3, MIDI and ring tones | MP3, MIDI and ring tones |
 | Infrared beaming | contacts | contacts | contacts |
-| Bluetooth | greyed out | greyed out | discovery and contact beaming |
+| Bluetooth | discovery, pairing and contact beaming | discovery, pairing and contact beaming | discovery, pairing and contact beaming |
 | PC Link files | cable | cable | cable |
-| Printer, calls and mobile data | unavailable | unavailable | unavailable |
+| Install, backup and restore | cable | cable | cable |
+| Sync Manager | Contacts, Calendar and Tasks | Contacts, Calendar and Tasks | Contacts, Calendar and Tasks |
+| Calls, texts and picture messages | on Frond's own network | on Frond's own network | on Frond's own network |
+| Mobile data | GPRS on Frond's own network | GPRS on Frond's own network | GPRS on Frond's own network |
+| Printer | unavailable | unavailable | unavailable |
 | Camera capture and Java | unavailable | unavailable | unavailable |
 
 ### Device notes
@@ -1692,6 +1729,19 @@ For your own serial peer, choose a connection in **Serial port**. On Linux, the 
 Add a Series 3a with at least 512 KiB of RAM and choose the raw 1 MiB **3Fax ROM** in Add machine. Leave the 3-Link ROM field empty. In the guest's System screen press Psion+I, choose disk C and install `Fax3.app`. Open Fax, make a message and queue it for sending.
 
 Frond answers the call locally and saves each transmitted page as a TIFF. Open **Messaging Centre → Faxes** on desktop or Android to find and export the pages, including when the machine is stopped. On desktop, you can also open a page in your image viewer. The pages and ROM stay with a portable session. With the native runner, `--3fax-rom` attaches an image for that launch.
+
+### Nokia 9300
+
+| Feature | Availability |
+|---|---|
+| Inner and cover screens | Keyboard and cover keypad with lid switching. Backlight levels are unavailable |
+| Battery and charging | Maximum, set level or host battery |
+| Phone and mobile data | Calls, SMS, MMS and GPRS on Frond’s virtual network |
+| 9300i and 9500 Wi-Fi | Connect to Frond from the phone’s wireless LAN settings |
+| 9500 camera | Take still photos in Camera on the cover screen |
+| Audio | Speaker and microphone. Headset and earpiece routing are unavailable |
+| USB PC Link | Contacts, appointments and tasks in Sync Manager |
+| Apps, phone storage and backup | The phone’s own installer and File manager. Frond’s application, file and backup controls are unavailable |
 
 ### Psion Revo
 

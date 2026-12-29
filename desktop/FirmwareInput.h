@@ -1,6 +1,8 @@
 #ifndef FROND_FIRMWARE_INPUT_H
 #define FROND_FIRMWARE_INPUT_H
 
+#include "../core/src/common/HostAudio.h"
+#include "../core/src/common/HostInput.h"
 #include "../core/src/common/device_emulator_firmware.h"
 #include "../core/src/uarm/uarm/ipaq210_nand_image.h"
 #include "../core/src/common/Nokia770Firmware.h"
@@ -36,6 +38,7 @@
 #include "rx5915_image.h"
 #include "lifedrive_import.h"
 #include "tungsten_t5_import.h"
+#include "nokia_s80_image.h"
 
 namespace frondFirmware {
 // The devices the desktop starts. Settings and the core get the device's fixed name from
@@ -367,11 +370,14 @@ inline bool runs(Device device, DeviceHardware5 part) {
     if (isRita(device) && part == DeviceHardware5::battery) return true;
     return deviceProfileRuns5(profile(device), part);
 }
+// A machine that folds shut to a cover screen, which the core's fold command opens and closes.
+inline bool folds(Device device) { return device != Device::automatic && deviceTypeIsNokiaS80v25(int(device)); }
+inline bool splitFirmware(Device device) { return isRita(device) || folds(device); }
 // The Network modes a device offers, as the core's network-mode names: none when it has no emulated network,
 // Disabled and Virtual Wi-Fi when it is Wi-Fi only (the Palm modes do nothing there), else all of them.
 inline QStringList networkModes(Device device) {
-    // The Tungsten W's network is the guest's own, with no menu.
-    if (!runs(device, DeviceHardware5::network) || int(device) == deviceTypePalmTungstenW) return {};
+    // The Tungsten W and Nokia configure their mobile data in the guest.
+    if (!runs(device, DeviceHardware5::network) || int(device) == deviceTypePalmTungstenW || folds(device)) return {};
     const auto& caps = capabilities(device);
     const bool wifiOnly = caps.wifiOnlyNetwork || (deviceProfileHasPalmSdioWifi5(int(device)) && !caps.network);
     QStringList modes{"disabled", "wireless"};
@@ -407,7 +413,7 @@ inline QString hardwareTip(Device device, DeviceHardware5 part, const QString& t
 inline bool infraredKeyboard(Device device) { return runs(device, DeviceHardware5::infraredKeyboard); }
 // The Palm Portable Keyboard on the serial port.
 inline bool directPpp(Device device) { return device != Device::automatic && deviceProfileDirectPpp5(int(device)); }
-inline bool serialKeyboard(Device device) { return device != Device::automatic && deviceProfileSerialKeyboard5(int(device)); }
+inline bool serialKeyboard(Device device) { return frondInput::HostInput(int(device)).serialKeyboard; }
 
 // DragonBall devices run in frond-68k. Their capabilities list all the hardware they have, so
 // controls for anything else are hidden rather than greyed.
@@ -445,12 +451,7 @@ inline bool infraredPrinter(Device device) {
 }
 inline bool serialPrinter(Device device) { return psionLink(device) || ((isSibo(device) || isHp360lx(device)) && capabilities(device).serial); }
 inline bool headphonesSupported(Device device) {
-    return isA300(device) || isCollie(device) || int(device) == deviceTypeEmate300 || isH4350(device) || isIpaq210(device) || isRx5915(device) || isZaurus(device) || isClieHhe(device) || isMaemo(device) ||
-           int(device) == deviceTypePalmTungstenE || int(device) == deviceTypePalmZire71 ||
-           device == treo600Device ||
-           deviceTypeIsClieTjCodec5(int(device)) || deviceTypeIsClieNx5(DeviceType5(int(device))) || int(device) == deviceTypeAximX51v ||
-           int(device) == deviceTypeHpJornada720 ||
-           int(device) == deviceTypeHpJornada728 || deviceProfileHasPalmBoardInputs5(int(device));
+    return frondAudio::HostAudio(int(device)).headphones;
 }
 // Windows CE hard reset clears RAM or starts the stock clean boot.
 inline bool ceHardReset(Device device) {
@@ -472,7 +473,7 @@ inline bool usbNetwork(Device device) {
 }
 // These cores start on Fast and need an explicit Exact override.
 inline bool coreDefaultsFast(Device device) {
-    return isA300(device) || isCollie(device) || isRita(device) || isZaurus(device) || device == Device::zire31 || nandBootDevice(device) || deviceTypeIsPsionEpoc5(int(device)) ||
+    return isA300(device) || isCollie(device) || splitFirmware(device) || isZaurus(device) || device == Device::zire31 || nandBootDevice(device) || deviceTypeIsPsionEpoc5(int(device)) ||
            deviceTypeIsPsion5mxFamily5(int(device)) || deviceTypeIsPxaTreo5(int(device)) || isPalmUpdater(device) || int(device) == deviceTypePalmTungstenC || int(device) == deviceTypePalmTungstenT3 || isMde(device) || isH4350(device) || isIpaq210(device) || device == aximX51vDevice || deviceTypeIsPalmOmap15xx5(int(device)) || (isClieSplit(device) && !deviceTypeIsClieNx5(int(device))) || isNokiaN8x0(device) || isRx5915(device);
 }
 // A 68k device has no JIT to pick and the HP 360LX and Jornadas always run Exact.
@@ -844,6 +845,17 @@ inline Device detectDevice(const QString& norPath) {
         case p900Image::Model::p900: return Device(deviceTypeSonyEricssonP900);
         case p900Image::Model::p910: return Device(deviceTypeSonyEricssonP910);
         case p900Image::Model::unknown: break;
+    }
+    if (nor.size() <= qint64(nokiaS80Image::maxFlashFileBytes) &&
+        nor.seek(0) && nor.peek(1) == QByteArray(1, char(0xa2))) {
+        const auto bytes = nor.readAll();
+        const auto model = nokiaS80Image::DetectCore(std::string_view(bytes.constData(), bytes.size()));
+        if (model == nokiaS80Image::Model::nokia9300 && pickerOffers(deviceTypeNokia9300))
+            return Device(deviceTypeNokia9300);
+        if (model == nokiaS80Image::Model::nokia9500 && pickerOffers(deviceTypeNokia9500))
+            return Device(deviceTypeNokia9500);
+        if (model == nokiaS80Image::Model::nokia9300i && pickerOffers(deviceTypeNokia9300i))
+            return Device(deviceTypeNokia9300i);
     }
     if (nokiaN900Nand(nor)) return static_cast<Device>(deviceTypeNokiaN900);
     if (const auto n8x0 = nokiaN8x0Nand(nor); n8x0 != Device::automatic) return n8x0;

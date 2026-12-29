@@ -14,7 +14,12 @@ class Omap2420Display {
     static constexpr uint32_t base = 0x48050000;
     static constexpr unsigned aperture = 0xc00;
 
+    enum class Panel { n800, n810, e90Inner };
+    enum class RfbiCycle { command, parameter, data, read };
+    using RfbiTarget = uint16_t (*)(void*, RfbiCycle, uint16_t, unsigned busBits);
+
     explicit Omap2420Display(bool n810 = false);
+    explicit Omap2420Display(Panel panel);
 
     bool access(uint32_t addr, unsigned size, bool write, uint32_t& value, uint64_t now,
                 ArmMem* mem);
@@ -22,8 +27,15 @@ class Omap2420Display {
     uint64_t deadline() const { return transferDeadline; }
     bool irq() const;
     const uint16_t* pixels() const { return screen.data(); }
+    unsigned panelHeight() const { return rows; }
     unsigned frames() const { return completedFrames; }
     bool panelVisible() const;
+
+    // The board owns the device on chip select 1.
+    void connectRfbiCs1(RfbiTarget target, void* context) {
+        rfbiCs1 = target;
+        rfbiCs1Context = context;
+    }
 
     void resetPanel();
     void selectPanel(bool selected);
@@ -44,6 +56,8 @@ class Omap2420Display {
     void writeDispc(unsigned offset, uint32_t value, uint64_t now);
     uint32_t readRfbi(unsigned offset) const;
     void writeRfbi(unsigned offset, uint32_t value);
+    unsigned rfbiChipSelect() const;
+    void accessRfbiCs1(unsigned offset, uint32_t value);
     uint8_t readBlizzard();
     void writeBlizzard(uint8_t value);
     void writePixel(uint16_t value);
@@ -57,6 +71,8 @@ class Omap2420Display {
     std::array<uint32_t, 128> dispc{};
     std::array<uint32_t, 64> rfbi{};
     std::array<uint8_t, 128> blizzard{};
+    const Panel panel;
+    const unsigned rows;
     std::vector<uint16_t> screen;
     std::vector<uint16_t> transferPixels;
     ArmMem* transferMem = nullptr;
@@ -65,11 +81,12 @@ class Omap2420Display {
     bool transferPending = false;
     bool transferActive = false;
 
+    RfbiTarget rfbiCs1 = nullptr;
+    void* rfbiCs1Context = nullptr;
     uint8_t blizzardIndex = 0;
     uint16_t rfbiReadData = 0;
     unsigned directPixel = 0;
 
-    const bool n810;
     bool panelSelected = false;
     bool panelAwake = true;
     bool panelOn = true;

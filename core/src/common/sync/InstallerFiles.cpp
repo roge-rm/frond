@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 
+#include "SyncStore.h"
 #include "zip/miniz.h"
 
 namespace frondSync {
@@ -142,6 +143,7 @@ bool Unpack(const std::string& name, const Bytes& bytes, UnpackedFiles& found, u
 
 bool IsInstallPayload(const InstallerFile& file) {
     if (Extension(file.name) == ".cab") return IsCabinet(file.bytes.data(), file.bytes.size());
+    if (Extension(file.name) == ".sis") return SisProblem(file.bytes).empty();
     PalmDb db;
     std::string ignored;
     return PalmDb::Read(file.bytes, db, ignored);
@@ -149,7 +151,8 @@ bool IsInstallPayload(const InstallerFile& file) {
 
 bool IsInstallFileName(const std::string& name) {
     const auto extension = Extension(name);
-    return extension == ".prc" || extension == ".pdb" || extension == ".pqa" || extension == ".cab";
+    return extension == ".prc" || extension == ".pdb" || extension == ".pqa" || extension == ".cab" ||
+           extension == ".sis";
 }
 
 bool IsInstallerFileName(const std::string& name) {

@@ -37,6 +37,7 @@ void cp15MMUConfigureArm920Bootstrap(struct ArmCP15MMU* cp15);
 void cp15MMUEnableXscaleCparReadAlias(struct ArmCP15MMU* cp15);
 // ARM710A and ARM710T: their CP15 registers, low vectors, no FCSE, caches and MMU off. Unknown operations raise undefined.
 void cp15MMUConfigureArm710(struct ArmCP15MMU* cp15);
+void cp15MMUDropCodeWithTlb(struct ArmCP15MMU* cp15);
 void cp15MMUConfigureSa1100(struct ArmCP15MMU* cp15);
 bool cp15MmuSa1100ReadBuffer(const ArmCP15MMU*, uint32_t mva, unsigned size, void* out, uint_fast8_t& fsr);
 void cp15MMUResetPxa310(struct ArmCP15MMU* cp15);

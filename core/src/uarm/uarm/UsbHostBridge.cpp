@@ -9,6 +9,7 @@
 #include "soc_PalmZ22.h"
 #include "soc_TungstenT.h"
 #include "net/ActiveSyncSerial.h"
+#include "../native/HelenSoc.h"
 #include "net/DesktopLink.h"
 #include "sync/ActiveSync.h"
 #include <cstdio>
@@ -164,6 +165,20 @@ bool UsbHostBridge::StartZaurusNetworkProbe(Backend backend, std::string& error,
 
 bool UsbHostBridge::Start(SoC* soc, const Config& config, std::string& error) {
     if (auto* pxa = dynamic_cast<SocPXA*>(soc)) return Start(pxa, config, error);
+    if (auto* helen = dynamic_cast<HelenSoc*>(soc)) {
+        Backend backend{};
+        backend.port = [helen] { return helen->GetUsbPort(); };
+        backend.cable = [helen](bool on) { helen->SetUsbCable(on); };
+        backend.attached = [helen] { return helen->UsbCableAttached(); };
+        backend.defaultCable = [] { return false; };
+        backend.paused = [helen] { return helen->Halted(); };
+        backend.time = [helen] { return helen->GetTime(); };
+        backend.kick = [] {};
+        backend.hooks = [helen](const UsbHostHooks* hooks) { helen->SetUsbHostHooks(hooks); };
+        if (config.kind != HostSerial::Kind::off) backend.mode = UsbBusHost::Mode::enumerationOnly;
+        return Start(std::move(backend), config, error);
+    }
+
     if (auto* rx = dynamic_cast<SocS3C2442*>(soc)) {
         // The S3C2442's USB device controller on the rx1950 and rx5915.
         Backend backend{
@@ -311,7 +326,7 @@ bool UsbHostBridge::Start(SoC* soc, const Config& config, std::string& error) {
 }
 bool UsbHostBridge::NetworkLink(SoC* soc) {
     return (soc && soc->GetDeviceType() == deviceTypeAximX51v) ||
-           dynamic_cast<SocS3C2442*>(soc) || dynamic_cast<SocIpaq210*>(soc);
+           dynamic_cast<SocS3C2442*>(soc) || dynamic_cast<SocIpaq210*>(soc) || dynamic_cast<HelenSoc*>(soc);
 }
 bool UsbHostBridge::StartCable(SoC* soc, std::string& error) {
     if (!NetworkLink(soc)) {

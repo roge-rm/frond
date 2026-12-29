@@ -650,12 +650,36 @@ bool SyncProfile::DeleteBackup(const std::string& deviceKey, const std::string& 
     return true;
 }
 
-bool IsCabFileName(const std::string& name) {
-    if (name.size() <= 4 || name[name.size() - 4] != '.') return false;
-    const auto end = name.size();
-    return (name[end - 3] == 'c' || name[end - 3] == 'C') &&
-           (name[end - 2] == 'a' || name[end - 2] == 'A') &&
-           (name[end - 1] == 'b' || name[end - 1] == 'B');
+static bool HasExtension(const std::string& name, const char* extension) {
+    if (name.size() <= 4) return false;
+    for (size_t i = 0; i < 4; ++i) {
+        const char c = name[name.size() - 4 + i];
+        if ((c >= 'A' && c <= 'Z' ? char(c + 32) : c) != extension[i]) return false;
+    }
+    return true;
+}
+bool IsCabFileName(const std::string& name) { return HasExtension(name, ".cab"); }
+bool IsSisFileName(const std::string& name) { return HasExtension(name, ".sis"); }
+std::string InstallTarget(const std::string& name) { return IsCabFileName(name) ? "cab" : IsSisFileName(name) ? "sis" : "ram"; }
+
+std::string SisProblem(const Bytes& file) {
+    const auto word = [&](size_t at) {
+        return uint32_t(file[at]) | uint32_t(file[at + 1]) << 8 | uint32_t(file[at + 2]) << 16 | uint32_t(file[at + 3]) << 24;
+    };
+    if (file.size() >= 16 && word(0) == 0x10201a7a) return "This .sis is for Symbian OS 9 and doesn't go on this phone.";
+    if (file.size() >= 16 && word(4) == 0x1000006d && word(8) == 0x10000419) return "This .sis is for EPOC Release 5 and doesn't go on this phone.";
+    if (file.size() < 100 || file.size() >= 64u << 20 || word(4) != 0x10003a12 || word(8) != 0x10000419) return "This isn't a Symbian .sis file.";
+    // Bytes 16 and 17 are a CRC-16 of the rest. A signed file, with its signature's place in byte 68, is left to the phone.
+    uint16_t crc = 0;
+    for (size_t i = 0; i < file.size(); ++i) {
+        if (i == 16 || i == 17) continue;
+        crc = uint16_t(crc >> 8 | crc << 8) ^ file[i];
+        crc ^= (crc & 0xff) >> 4;
+        crc ^= uint16_t(crc << 12);
+        crc ^= uint16_t((crc & 0xff) << 5);
+    }
+    if (!word(68) && crc != (word(16) & 0xffff)) return "This .sis file is damaged. Get another copy of it.";
+    return {};
 }
 
 bool SyncProfile::QueueInstall(const std::string& deviceKey, const std::string& fileName, const Bytes& file, InstallItem& out,
@@ -678,6 +702,12 @@ bool SyncProfile::AddInstall(const std::string& deviceKey, const std::string& fi
             file.size() < 36 || file.size() > 64 * 1024 * 1024 ||
             !std::equal(file.begin(), file.begin() + 4, "MSCF"))
             return error = "Choose a valid Windows Mobile CAB file.", false;
+        name = fileName;
+    } else if (target == "sis") {
+        if (!IsSisFileName(fileName) || fileName.size() > 200 || fileName.find_first_of("/\\:") != std::string::npos)
+            return error = "Choose a .sis file.", false;
+        error = SisProblem(file);
+        if (!error.empty()) return false;
         name = fileName;
     } else {
         if (target != "ram") return error = "Installing to a card isn't done yet.", false;

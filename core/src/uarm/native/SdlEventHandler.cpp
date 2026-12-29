@@ -2,10 +2,13 @@
 #include "JornadaKeyboardMapping.h"
 #include "zaurus_collie_keys.h"
 #include "TosaKeyboardMapping.h"
+#include "NokiaS80KeyboardMapping.h"
 #include "NokiaN8x0Soc.h"
 #include "DeviceEmulatorKeys.h"
 
 #include <SDL.h>
+#include "HostInput.h"
+#include "SdlInput.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -329,7 +332,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                 break;
 
             case SDL_MOUSEBUTTONDOWN:
-                if (event.button.which == SDL_TOUCH_MOUSEID) break;
+                if (frondInput::Pointer(event).duplicate) break;
                 if (soc->GetDeviceType() == deviceTypeHpJornada820 && RouteJornada820Button(event.button, true)) break;
                 if (Geofox() && event.button.button == SDL_BUTTON_RIGHT) {
                     MapPointer(event.button.x, event.button.y);
@@ -386,7 +389,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                 break;
 
             case SDL_MOUSEBUTTONUP:
-                if (event.button.which == SDL_TOUCH_MOUSEID) break;
+                if (frondInput::Pointer(event).duplicate) break;
                 if (soc->GetDeviceType() == deviceTypeHpJornada820 && RouteJornada820Button(event.button, false)) break;
                 if (Geofox() && event.button.button == SDL_BUTTON_RIGHT) {
                     if (pointerMenu) {
@@ -424,7 +427,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                 break;
 
             case SDL_MOUSEMOTION:
-                if (event.motion.which == SDL_TOUCH_MOUSEID) break;
+                if (frondInput::Pointer(event).duplicate) break;
                 if (soc->GetDeviceType() == deviceTypeHpJornada820 && !pointerKey && !padPointer) {
                     soc->PointerMoveBy(event.motion.xrel, event.motion.yrel);
                     break;
@@ -466,6 +469,11 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                 const bool sibo = deviceTypeIsSibo5(soc->GetDeviceType());
                 const bool h4350 = soc->GetDeviceType() == deviceTypeH4350;
                 const auto* profile = deviceProfile5(soc->GetDeviceType());
+                const bool nokiaS80 = deviceTypeIsNokiaS80v25(soc->GetDeviceType());
+                if (!shortcutSink && controlView.fold && event.key.keysym.scancode == SDL_SCANCODE_F11) {
+                    if (!event.key.repeat) soc->SetFoldOpen(!controlView.fold->open);
+                    break;
+                }
                 if (!shortcutSink && profile && profile->board == DeviceBoard5::rita &&
                     event.key.keysym.scancode == SDL_SCANCODE_F11) {
                     if (!event.key.repeat) {
@@ -486,7 +494,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                 if (shortcutSink && !(sibo && event.key.keysym.scancode == SDL_SCANCODE_F11)) {
                     if (const auto name = shortcutName(event.key.keysym.sym, event.key.keysym.mod, soc->KeyboardAttached(),
                                                        controlView.zaurus.has_value() || controlView.deviceEmulator.has_value() || revo || hp360lx || sibo ||
-                                                       h4350 || jornada || collie || deviceTypeIsClieUx5(soc->GetDeviceType()))) {
+                                                       h4350 || jornada || collie || nokiaS80 || deviceTypeIsClieUx5(soc->GetDeviceType()))) {
                         if (!event.key.repeat) shortcutSink(*name);
                         break;
                     }
@@ -531,6 +539,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                     else if (sibo) builtIn = siboHostKey(scan, soc->GetDeviceType(),
                                                         controlView.sibo == SiboVariant::workaboutLaser);
                     else if (hp360lx) builtIn = hp360lxHostKey(event.key.keysym);
+                    else if (nokiaS80) builtIn = nokiaS80HostKey(scan, !controlView.fold || controlView.fold->open);
                     else if (jornada) builtIn = jornadaHostKey(scan, jornada820);
                     else if (collie) builtIn = collieHostKey(scan);
                     else if (controlView.deviceEmulator) builtIn = FallbackKey(event.key.keysym);
@@ -717,7 +726,7 @@ bool SdlEventHandler::RouteIpaqUsbInput(const SDL_Event& event) {
         !(event.key.keysym.mod & KMOD_RESERVED)) {
         const auto scan = event.key.keysym.scancode;
         // SDL scancodes for the boot keyboard's supported keys are the USB HID usages.
-        if (scan < 4 || (scan > 0x65 && (scan < 0xe0 || scan > 0xe7))) return false;
+        if (!frondInput::HostInput::bootKeyboard(scan)) return false;
         if (!event.key.repeat) dock.KeyboardKey(uint8_t(scan), event.type == SDL_KEYDOWN);
         return true;
     }
@@ -725,13 +734,13 @@ bool SdlEventHandler::RouteIpaqUsbInput(const SDL_Event& event) {
         usbMouseButtons = 0;
         return false;
     }
-    if (event.type == SDL_MOUSEMOTION && event.motion.which != SDL_TOUCH_MOUSEID) {
+    if (event.type == SDL_MOUSEMOTION && !frondInput::Pointer(event).duplicate) {
         dock.Mouse(usbMouseButtons, std::clamp(event.motion.xrel, -127, 127),
                    std::clamp(event.motion.yrel, -127, 127));
         return true;
     }
     if ((event.type != SDL_MOUSEBUTTONDOWN && event.type != SDL_MOUSEBUTTONUP) ||
-        event.button.which == SDL_TOUCH_MOUSEID) return false;
+        frondInput::Pointer(event).duplicate) return false;
     const uint8_t bit = event.button.button == SDL_BUTTON_LEFT ? 1
         : event.button.button == SDL_BUTTON_RIGHT ? 2
         : event.button.button == SDL_BUTTON_MIDDLE ? 4 : 0;
@@ -756,6 +765,10 @@ void SdlEventHandler::SetView(DeviceControlView controlView, float scale) {
     if (controlView.deviceEmulator) {
         width = controlView.deviceEmulator->screenWidth;
         height = controlView.deviceEmulator->screenHeight;
+    }
+    if (controlView.fold) {
+        width = controlView.fold->width;
+        height = controlView.fold->height;
     }
     if (followsDevice) {
         shownControls = &deviceControls(soc->GetDeviceType(), controlView);
