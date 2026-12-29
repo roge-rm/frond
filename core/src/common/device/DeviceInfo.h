@@ -33,9 +33,18 @@ struct PimCapability {
     std::string store{};
 };
 
+// The databases in the device's own memory, see DeviceDatabases.h.
+struct DatabaseCapability {
+    bool list{false}, read{false}, install{false}, remove{false};
+    // Where the device can rename a database, a replace needs room for both copies and always leaves a whole one there.
+    // Elsewhere it's deleted first with a copy kept in a host folder, and this is false without that folder.
+    bool replace{false};
+};
+
 struct Capabilities {
     bool readOnly{true};  // the session's own rule; changing capabilities below are then off
     bool files{false};
+    DatabaseCapability databases{};
     // A real backup and restore of the family's own, never one made from file copies.
     bool backup{false}, restore{false};
     // Putting a package where the device's own installer finds it, and installing it, are two things.
