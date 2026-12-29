@@ -1039,6 +1039,21 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     zaurusCfState = new QLabel(zaurusCfPanel);
     zaurusCfState->setObjectName("cfState");
     cfLayout->addWidget(zaurusCfState);
+    auto casioButton = [&](const char* name, const char* id) {
+        auto* row = button(QString(), id, true);
+        cfLayout->addWidget(row);
+        connect(row, &QPushButton::clicked, this, [this, name] {
+            const bool insert = cardChange(name, false).isEmpty();
+            const auto command = cardChange(name, insert);
+            if (command.isEmpty()) return;
+            const bool lan = command == "cf-network";
+            send(command, insert ? (lan ? "ne2000" : "in") : (lan ? "off" : "out"));
+        });
+        return row;
+    };
+    casioLan = casioButton("ethernet", "casioLan");
+    casioCamera = casioButton("camera", "casioCamera");
+    casioModem = casioButton("modem", "casioModem");
     zaurusEthernet = button(tr("Insert Billionton BIL-10BT Ethernet"), "zaurusEthernet", true);
     zaurusWifi = button(tr("Insert D-Link DCF-660W Wi-Fi"), "zaurusWifi", true);
     zaurusCfReconnect = button(tr("Reconnect CF network card"), "zaurusCfReconnect", true);
@@ -1085,9 +1100,14 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
                 QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return;
         send("cf-insert", path);
     });
-    connect(zaurusCfReinsert, &QPushButton::clicked, this, [this] { send("cf-reinsert"); });
+    connect(zaurusCfReinsert, &QPushButton::clicked, this, [this] {
+        if (int(runningDevice) != deviceTypeCasioBe300) send("cf-reinsert");
+        else if (!cardChange("storage", true).isEmpty()) send("cf-card", "in");
+    });
     connect(zaurusCfEject, &QPushButton::clicked, this, [this] {
-        if (confirmEject(frondFirmware::isZaurus(runningDevice))) send("cf-eject");
+        if (!confirmEject(frondFirmware::isZaurus(runningDevice))) return;
+        if (int(runningDevice) != deviceTypeCasioBe300) send("cf-eject");
+        else if (!cardChange("storage", false).isEmpty()) send("cf-card", "out");
     });
     connect(zaurusCfFiles, &QPushButton::clicked, this, [this] { beginExchange(compactFlashSlot); });
     connect(zaurusCfExport, &QPushButton::clicked, this, [this] {
@@ -1101,6 +1121,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             send("geofox-modem-state");
             return;
         }
+        if (int(runningDevice) == deviceTypeCasioBe300) { send("cf-network"); return; }
         const bool networkSlot = frondFirmware::hasCfNetworkSlot(runningDevice);
         send(networkSlot && zaurusCfNetwork.isEmpty() ? cfNetworkCommand() : "cf-state");
     });
@@ -2161,6 +2182,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         tosaJacketCfState.clear();
         zaurusInstallSlot.clear();
         zaurusSdFamilyState.clear();
+        casioCameraState.clear();
+        casioModemState.clear();
         zaurusCfNetwork.clear();
         zaurusCfNetworkStatus.clear();
         siboSsd.clear();
@@ -2377,6 +2400,28 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             if (stopping) { save(); return; }
             if (command == "hp-cf-socket" && send("hp-pc-card")) return;
             if (!zaurusCfKnown) send("cf-state");
+            return;
+        }
+        if (int(runningDevice) == deviceTypeCasioBe300 &&
+            (command == "cf-modem" || command == "cf-camera" || command == "cf-network" || command == "cf-card")) {
+            if (!ok && !stopping) failure(message);
+            if (command == "cf-card") {
+                if (ok) {
+                    zaurusCfKnown = zaurusCfPresent = true;
+                    zaurusCfInserted = code == "inserted";
+                } else zaurusCfKnown = false;
+            } else {
+                auto& state = command == "cf-network" ? zaurusCfNetwork :
+                              command == "cf-camera" ? casioCameraState : casioModemState;
+                state = ok ? message.section(' ', 0, 0) : QString();
+                if (command == "cf-camera" && state != "in") showCamera("unavailable");
+            }
+            refresh();
+            if (stopping) { save(); return; }
+            if (command == "cf-card" && ok) send("cf-protection");
+            else if (command == "cf-network") send("cf-modem");
+            else if (command == "cf-modem") send("cf-camera");
+            else send("cf-state");
             return;
         }
         if (command == "zaurus-cf-network") {
@@ -2884,6 +2929,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (command == "jacket-cf-insert" || command == "jacket-cf-eject" || command == "jacket-cf-reinsert")
             tosaJacketCfState = code;
         if (command.startsWith("jacket-cf-") || command == "tosa-jacket") refresh();
+        const bool firstCfState = !zaurusCfKnown;
         if (command == "cf-state") {
             zaurusCfKnown = word == "none" || word == "inserted" || word == "ejected";
             zaurusCfPresent = zaurusCfKnown && word != "none";
@@ -2904,7 +2950,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (exchangeStage != ExchangeStage::None) { exchangeResult(true, message); return; }
         if (command.startsWith("cf-")) refresh();
         const bool cfNetworkSlot = frondFirmware::hasCfNetworkSlot(runningDevice);
-        if (command == "cf-state" && !stopping && (!cfNetworkSlot || zaurusCfNetwork == "off")) {
+        if (command == "cf-state" && !stopping && (!cfNetworkSlot || zaurusCfNetwork == "off") &&
+            (int(runningDevice) != deviceTypeCasioBe300 || (firstCfState && !cardChange("storage", true).isEmpty()))) {
             const auto dir = runningMachineDir();
             if (const auto slot = frondSessions::zaurusCfSwapOf(dir)) {
                 const bool insert = slot->inserted && geofoxModemState != "modem";
@@ -3397,7 +3444,8 @@ void MainWindow::refresh() {
     shown(has(DeviceHardware5::bluetooth), {bluetoothLabel, bluetooth, bluetoothSocket});
     shown(has(DeviceHardware5::microphone), {microphoneToggle});
     part(microphoneToggle, DeviceHardware5::microphone, {});
-    const bool cameraPresent = has(DeviceHardware5::camera) || (running && springboardCameraFitted);
+    const bool cameraPresent = (has(DeviceHardware5::camera) &&
+        (int(currentDevice()) != deviceTypeCasioBe300 || casioCameraState == "in")) || (running && springboardCameraFitted);
     shown(cameraPresent, {cameraLabel, cameraBox});
     if (!cameraPresent) cameraState->setVisible(false);
     if (!has(DeviceHardware5::usb) && !zaurus) usbState->setVisible(false);
@@ -3776,21 +3824,34 @@ void MainWindow::refresh() {
     const bool cfNetworkSlot = frondFirmware::hasCfNetworkSlot(currentDevice());
     const bool clieNx73 = frondFirmware::isClieNx73(currentDevice());
     const bool cfNetworkAttached = !zaurusCfNetwork.isEmpty() && zaurusCfNetwork != "off";
-    const bool cfSlotFree = zaurusCfKnown && !zaurusCfInserted && (!cfNetworkSlot || zaurusCfNetwork == "off") &&
+    const bool casioCf = int(currentDevice()) == deviceTypeCasioBe300;
+    auto showCard = [&](QPushButton* row, const char* name, const QString& attach, const QString& eject) {
+        const bool present = casioCf && !cardChange(name, false).isEmpty();
+        row->setVisible(casioCf && (present || !cardChange(name, true).isEmpty()));
+        row->setText(present ? eject : attach);
+    };
+    showCard(casioLan, "ethernet", tr("Insert NE2000 Ethernet"), tr("Eject NE2000 Ethernet"));
+    showCard(casioModem, "modem", tr("Insert modem"), tr("Eject modem"));
+    showCard(casioCamera, "camera", tr("Insert camera"), tr("Eject camera"));
+    const bool cfSlotFree = casioCf ? !cardChange("storage", true).isEmpty() : zaurusCfKnown && !zaurusCfInserted && (!cfNetworkSlot || zaurusCfNetwork == "off") &&
                             (!geofox || geofoxModemState == "off");
     zaurusEthernet->setVisible(cfNetworkSlot && !clieNx73 && cfSlotFree);
     zaurusEthernet->setText(ipaq210 ? tr("Insert Socket Low Power Ethernet") : tr("Insert Billionton BIL-10BT Ethernet"));
     zaurusWifi->setVisible(cfNetworkSlot && (zaurus || clieNx73) && cfSlotFree);
     zaurusWifi->setText(clieNx73 ? tr("Insert Sony PEGA-WL110 Wi-Fi") : tr("Insert D-Link DCF-660W Wi-Fi"));
-    zaurusCfNetworkEject->setVisible(cfNetworkAttached);
+    zaurusCfNetworkEject->setVisible(cfNetworkAttached && !casioCf);
     zaurusCfReconnect->setVisible(cfNetworkAttached && zaurusCfNetworkStatus == "offline");
-    zaurusCfState->setText(geofoxModemIn ? tr("Modem inserted") :
+    zaurusCfState->setText(casioCf && casioCameraState == "in" ? tr("Camera inserted") :
+                           casioCf && casioModemState == "in" ? tr("Modem inserted") :
+                           casioCf && cfNetworkAttached ? tr("NE2000 Ethernet") :
+                           geofoxModemIn ? tr("Modem inserted") :
                            zaurusCfNetwork == "ne2000" ? tr("Socket Low Power Ethernet") :
                            zaurusCfNetwork == "ethernet" ? ipaq210 ? tr("CF Ethernet") : tr("Billionton BIL-10BT Ethernet") :
                            zaurusCfNetwork == "wifi" ? clieNx73 ? tr("Sony PEGA-WL110 Wi-Fi") : tr("D-Link DCF-660W Wi-Fi") :
                            !zaurusCfKnown ? tr("Not known") : !zaurusCfPresent ? tr("No card")
                            : zaurusCfInserted ? tr("Inserted") : tr("Ejected"));
-    zaurusCfRetry->setVisible(!zaurusCfKnown || (geofox && geofoxModemState.isEmpty()) ||
+    zaurusCfRetry->setVisible(!zaurusCfKnown ||
+                             (casioCf && (casioCameraState.isEmpty() || casioModemState.isEmpty() || zaurusCfNetwork.isEmpty())) || (geofox && geofoxModemState.isEmpty()) ||
                              (cfNetworkSlot && zaurusCfNetwork.isEmpty()) ||
                              (zaurusCfPresent && !zaurusCfProtectKnown));
     zaurusCfAttach->setText(zaurusCfPresent ? tr("Replace image…") : tr("Import image…"));
@@ -3800,7 +3861,8 @@ void MainWindow::refresh() {
     zaurusCfEject->setVisible(zaurusCfInserted);
     zaurusCfFiles->setVisible(zaurusCfPresent && (cfSlotFree || (!zaurus && zaurusCfInserted)));
     zaurusCfExport->setVisible(zaurusCfPresent && cfSlotFree);
-    zaurusCfProtect->setVisible(zaurusCfPresent && !cfNetworkAttached && !geofoxModemIn);
+    zaurusCfProtect->setVisible(zaurusCfPresent && !cfNetworkAttached && !geofoxModemIn &&
+                                (!casioCf || cfSlotFree || zaurusCfInserted));
     zaurusCfProtect->setEnabled(zaurusCfProtectKnown && !zaurusCfInserted);
     installBenchAction->setEnabled(enabled && guest);
     hardResetButton->setEnabled(runningRules::hardResetEnabled(enabled, traits));
@@ -4448,6 +4510,7 @@ void MainWindow::afterIrSync() {
     afterCradle();
 }
 void MainWindow::afterCradle() {
+    if (int(runningDevice) == deviceTypeCasioBe300 && send("cf-network")) return;
     if (deviceTypeIsNewton5(int(runningDevice)) && send("newton-card-state")) return;
     if (frondFirmware::isSibo(runningDevice) && send("sibo-ssd-state")) return;
     if (frondFirmware::isHp360lx(runningDevice) && send("hp-cf-socket")) return;
@@ -6391,6 +6454,12 @@ void MainWindow::sendPartnershipAnswer() {
 }
 
 QString MainWindow::cardChange(const char* name, bool insert) const {
+    if (int(currentDevice()) == deviceTypeCasioBe300) {
+        const auto change = frondPeripheral::Peripherals(deviceTypeCasioBe300).card(name,
+            {casioModemState.toStdString(), zaurusCfNetwork.toStdString(), {}, {}, zaurusCfInserted,
+             casioCameraState.toStdString(), zaurusCfKnown}, insert);
+        return change ? QString::fromLatin1(change.command) : QString();
+    }
     const auto change = frondPeripheral::Peripherals(int(currentDevice())).card(name,
         {psionPcModemState.toStdString(), netBookEthernetState.toStdString(), waveLanState.toStdString(),
          netPadGsmState.toStdString(), !sdKnown || cardInserted}, insert);

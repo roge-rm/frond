@@ -529,6 +529,8 @@ class MainWindow : public QMainWindow {
     QPushButton *cfCreate{}, *zaurusCfAttach{}, *zaurusCfReinsert{}, *zaurusCfEject{}, *zaurusCfFiles{}, *zaurusCfExport{}, *zaurusCfRetry{};
     QCheckBox* zaurusCfProtect{};
     QPushButton *zaurusEthernet{}, *zaurusWifi{}, *zaurusCfNetworkEject{}, *zaurusCfReconnect{};
+    QPushButton *casioLan{}, *casioCamera{}, *casioModem{};
+    QString casioCameraState, casioModemState;
     QString zaurusCfNetwork, zaurusCfNetworkStatus;
     QWidget* zaurusUsbDrivePanel{};
     ZaurusPcLinkDialog* zaurusPcLink{};

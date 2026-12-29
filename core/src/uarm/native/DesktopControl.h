@@ -1486,6 +1486,7 @@ class DesktopControl {
         if (auto* casio = dynamic_cast<Be300Soc*>(ctx.soc); casio) {
             if (command == "cf-modem" || command == "cf-camera" || command == "cf-network") {
                 std::string result;
+                if (command == "cf-camera" && path == "out" && ctx.camera) ctx.camera->Disarm();
                 const bool ok = casio->CardCommand(command,path,result);
                 return {ok, ok ? command : "card", result};
             }

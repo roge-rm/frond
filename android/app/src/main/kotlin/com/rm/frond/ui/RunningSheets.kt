@@ -562,6 +562,10 @@ private fun StorageRows(model: RunningModel, actions: RunningBarActions) {
         if (model.device.compactFlash) CardSlotRows(model, 1)
         return
     }
+    if (model.device.id == "casio-be300") {
+        CardSlotRows(model, 1)
+        return
+    }
     for (n in 0 until if (model.twoSlots) 2 else 1) key(n) { CardSlotRows(model, n) }
     if (model.device.zaurusTosa) TosaJacketRows(model)
     if (model.device.nokiaN8x0 || model.device.nokiaN900) {
@@ -1102,6 +1106,30 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
             model.changeGeofoxModem(false)
         }
         return
+    }
+    if (cf && device.id == "casio-be300") {
+        val choices = listOf("ethernet" to "NE2000 Ethernet", "modem" to "modem", "camera" to "camera")
+        val active = choices.firstOrNull { model.casioCommand(it.first, false) != null }
+        if (active != null || model.casioCommand("storage", true) == null &&
+            model.casioCommand("storage", false) == null) {
+            Header(heading, Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
+            if (active != null) {
+                SheetAction("Eject ${active.second}", R.drawable.ic_card_ejected, enabled = model.busy == null) {
+                    model.changeCasioCard(active.first, false)
+                }
+            } else {
+                SheetAction("Refresh CF card", icon = Icons.Default.Refresh, enabled = model.busy == null) {
+                    model.readCard()
+                    model.readCfNetworkCard()
+                }
+            }
+            return
+        }
+        for ((name, label) in choices) if (model.casioCommand(name, true) != null) {
+            SheetAction("Insert $label", R.drawable.ic_card_in, enabled = model.busy == null) {
+                model.changeCasioCard(name, true)
+            }
+        }
     }
     if (cfNetworkSlot) {
         val network = model.cfNetworkCard
