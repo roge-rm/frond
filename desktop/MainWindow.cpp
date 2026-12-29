@@ -124,6 +124,15 @@ static QString siblingCore68k(const QString& core) {
     return info.absolutePath() + '/' + sibling;
 }
 
+static QString locationCommand(frondLocation::Receiver receiver) {
+    return QString::fromLatin1(frondLocation::command(receiver));
+}
+
+static QString manualFix(const QStringList& coordinates) {
+    return QString::fromStdString(frondLocation::argument(frondLocation::Source::Manual,
+                                                        coordinates.join(',').toStdString()));
+}
+
 MainWindow::MainWindow(const QString& core, const QString& core68k)
     : core(core), core68k(core68k.isEmpty() ? siblingCore68k(core) : core68k) {
     frondCards::defaultCore() = core;
@@ -542,6 +551,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         bool miniJam{false};
         bool gps{false}, gpsHost{false};
         QString manualPosition, sentFix;
+        bool retryFix = false;
     };
     auto sb = std::make_shared<SpringboardView>();
     const auto sbButton = [this](const QString& text, const char* name) {
@@ -616,7 +626,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             gpsManual->setChecked(!sb->gpsHost);
         }
         const auto fix = gpsd->fix();
-        gpsHostState->setText(!fix.isEmpty() && fix == sb->sentFix ? tr("Using computer location")
+        gpsHostState->setText(!sb->retryFix && !fix.isEmpty() && fix == sb->sentFix ? tr("Using computer location")
                               : gpsd->connected() ? tr("Waiting for computer location") : tr("Computer location is off"));
         gpsHostState->setVisible(gps && sb->gpsHost);
         gpsManualState->setText(QString(sb->manualPosition).replace(',', ", "));
@@ -651,11 +661,13 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (accepted) {
             auto coordinates = position.split(',');
             for (auto& coordinate : coordinates) coordinate = coordinate.trimmed();
-            send("springboard-location", "manual " + coordinates.join(','));
+            const auto argument = manualFix(coordinates);
+            if (argument.isEmpty()) failure(tr("Enter latitude, longitude as decimal degrees."));
+            else send(locationCommand(frondLocation::Receiver::Springboard), argument);
         }
         showSpringboard();
     });
-    connect(gpsHost, &QRadioButton::clicked, this, [this] { send("springboard-location", "host"); });
+    connect(gpsHost, &QRadioButton::clicked, this, [this] { send(locationCommand(frondLocation::Receiver::Springboard), "host"); });
     // Polls the slot once a second while a Visor runs: the slot, MMC and GPS state in turn while
     // Storage is open, else only the GPS state, and passes new host fixes on.
     auto* sbTimer = new QTimer(this);
@@ -679,7 +691,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (sb->gpsHost) {
             gpsd->poll();
             const auto fix = gpsd->fix();
-            if (fix != sb->sentFix && client.requestBackground("springboard-host-fix", fix)) {
+            if ((sb->retryFix || fix != sb->sentFix) && client.requestBackground("springboard-host-fix", fix)) {
+                sb->retryFix = false;
                 sb->sentFix = fix;
                 showSpringboard();
                 return;
@@ -708,10 +721,16 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             const auto separator = message.indexOf(' ');
             sb->gpsHost = ok && separator >= 0;
             if (ok) sb->manualPosition = sb->gpsHost ? message.mid(separator + 1) : message;
+            if (sb->gpsHost && message.startsWith("fix ") && sb->sentFix.isEmpty())
+                sb->retryFix = true;
             if (!sb->gpsHost) {
                 gpsd->stop();
                 sb->sentFix.clear();
             }
+        } else if (command == "springboard-host-fix" && !ok) {
+            sb->gpsHost = false;
+            sb->retryFix = true;
+            gpsd->stop();
         } else {
             return;
         }
@@ -720,7 +739,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(&client, &DesktopClient::result, this,
             [this, sb, gpsd, showSpringboard](const QString& command, bool ok, const QString& code, const QString& message) {
         if (!ok || !command.startsWith("springboard-")) return;
-        if (command == "springboard-location") {
+        if (command == locationCommand(frondLocation::Receiver::Springboard)) {
             sb->gpsHost = code == "host";
             sb->sentFix.clear();
             if (!sb->gpsHost) gpsd->stop();
@@ -755,7 +774,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             }
             return;
         }
-        if (command == "gps-location") {
+        if (command == locationCommand(frondLocation::Receiver::BuiltIn)) {
             if (ok && !stopping && message != locationSource + ' ' + locationPosition) showLocation(message);
             return;
         }
@@ -1821,8 +1840,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     maemoGpsTimer->setInterval(1000);
     connect(maemoGpsTimer, &QTimer::timeout, this, [this, maemoGpsd] {
         maemoGpsd->poll();
-        const auto fix = maemoGpsd->fix();
-        client.requestBackground("maemo-location", fix.isEmpty() ? QString("unavailable") : QString("fix ") + fix);
+        client.requestBackground(locationCommand(frondLocation::Receiver::Serial), maemoGpsd->argument());
     });
     connect(&client, &DesktopClient::finished, this, [maemoGpsTimer, maemoGpsd] {
         maemoGpsTimer->stop();
@@ -1835,16 +1853,18 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (!accepted) return;
         auto coordinates = position.split(',');
         for (auto& coordinate : coordinates) coordinate = coordinate.trimmed();
-        if (send("maemo-location", "manual " + coordinates.join(','))) {
+        const auto argument = manualFix(coordinates);
+        if (argument.isEmpty()) return failure(tr("Enter latitude, longitude as decimal degrees."));
+        if (send(locationCommand(frondLocation::Receiver::Serial), argument)) {
             maemoGpsTimer->stop();
             maemoGpsd->stop();
         }
     });
     connect(maemoGpsHost, &QPushButton::clicked, this, [this, maemoGpsTimer] {
-        if (send("maemo-location", "host")) maemoGpsTimer->start();
+        if (send(locationCommand(frondLocation::Receiver::Serial), "host")) maemoGpsTimer->start();
     });
     connect(maemoGpsOff, &QPushButton::clicked, this, [this, maemoGpsTimer, maemoGpsd] {
-        if (send("maemo-location", "off")) {
+        if (send(locationCommand(frondLocation::Receiver::Serial), "off")) {
             maemoGpsTimer->stop();
             maemoGpsd->stop();
         }
@@ -2456,13 +2476,13 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             }
             return;
         }
-        if (command == "gps-location") {
+        if (command == locationCommand(frondLocation::Receiver::BuiltIn)) {
             if (!ok) failure(message);
             showLocation(ok ? message : locationSource + ' ' + locationPosition);
             if (stopping) save();
             return;
         }
-        if (command == "maemo-location" || command == "maemo-fm") {
+        if (command == locationCommand(frondLocation::Receiver::Serial) || command == "maemo-fm") {
             if (!ok) failure(message);
             return;
         }
@@ -4544,13 +4564,13 @@ void MainWindow::addLocation(QWidget* root, QGridLayout* grid) {
     });
     connect(timer, &QTimer::timeout, this, [this, gpsd] {
         if (stopping || !client.available()) return;
-        if (locationSource.isEmpty()) { client.requestBackground("gps-location"); return; }
+        if (locationSource.isEmpty()) { client.requestBackground(locationCommand(frondLocation::Receiver::BuiltIn)); return; }
         if (locationSource != "host") { gpsd->stop(); return; }
         gpsd->poll();
         const auto fix = gpsd->fix();
         locationState->setText(!fix.isEmpty() ? tr("Using computer location")
                                : gpsd->connected() ? tr("Waiting for computer location") : tr("Computer location is off"));
-        client.requestBackground("gps-location", fix.isEmpty() ? QString("unavailable") : "fix " + fix);
+        client.requestBackground(locationCommand(frondLocation::Receiver::BuiltIn), gpsd->argument());
     });
     connect(location, qOverload<int>(&QComboBox::activated), this, [this](int index) {
         const auto source = location->itemData(index).toString();
@@ -4561,9 +4581,10 @@ void MainWindow::addLocation(QWidget* root, QGridLayout* grid) {
                                                        QLineEdit::Normal, locationPosition, &accepted);
             auto coordinates = position.split(',');
             for (auto& coordinate : coordinates) coordinate = coordinate.trimmed();
-            argument = accepted ? "manual " + coordinates.join(',') : QString();
+            argument = accepted ? manualFix(coordinates) : QString();
+            if (accepted && argument.isEmpty()) failure(tr("Enter latitude, longitude as decimal degrees."));
         }
-        if (argument.isEmpty() || !send("gps-location", argument)) showLocation(locationSource + ' ' + locationPosition);
+        if (argument.isEmpty() || !send(locationCommand(frondLocation::Receiver::BuiltIn), argument)) showLocation(locationSource + ' ' + locationPosition);
     });
 }
 

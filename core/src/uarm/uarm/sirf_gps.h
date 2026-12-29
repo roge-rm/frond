@@ -71,6 +71,24 @@ class SirfGps {
 
     // motion is false for a state from before it kept speed and course.
     template <class A> void state(A& a, bool motion = true) {
+        if constexpr (!A::loading) {
+            // Host fixes and pending reports belong to this run. Keep the live UART intact.
+            if (from == Source::host || hostOutput) {
+                auto saved = *this;
+                if (from == Source::host) {
+                    saved.position.reset();
+                    saved.track(0);
+                }
+                saved.output.clear();
+                saved.next = 0;
+                saved.archive(a, motion);
+                return;
+            }
+        }
+        archive(a, motion);
+    }
+   private:
+    template <class A> void archive(A& a, bool motion) {
         uint8_t kind = uint8_t(from), given = position.has_value();
         auto at = position.value_or(frondGps::Coordinates{});
         a.Do8(kind).Do8(given).Do32(reinterpret_cast<uint32_t&>(at.latitude)).Do32(reinterpret_cast<uint32_t&>(at.longitude));
@@ -89,6 +107,7 @@ class SirfGps {
             a.Do64(movedAt).Do64(holdNs).Do32(moveSpeed).Do32(moveCourse);
         } else track(0);
     }
+   public:
     bool stateValid() const;
     // After a load: a host's fix isn't kept, so the receiver waits for a new one.
     void loaded(uint64_t now);
@@ -134,6 +153,7 @@ class SirfGps {
     int64_t time = 0;
     std::vector<uint8_t> output, input;
     size_t next = 0;
+    bool hostOutput = false;
 };
 
 #endif

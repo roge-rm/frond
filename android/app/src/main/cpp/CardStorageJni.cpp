@@ -18,6 +18,7 @@
 #include "device_profile5.h"
 #include "Peripherals.h"
 #include "MachineControl.h"
+#include "Location.h"
 #include "Connections.h"
 #include "Firmware.h"
 #include "RitaSet.h"
@@ -825,4 +826,29 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_ConnectionRoute_current(
 extern "C" JNIEXPORT void JNICALL Java_com_rm_frond_ConnectionRoute_release(
     JNIEnv* env, jclass, jstring key, jlong generation) {
     if (auto* owner = hubPort(env, key)) owner->release(generation);
+}
+
+extern "C" JNIEXPORT jlong JNICALL Java_com_rm_frond_LocationSource_remaining(
+    JNIEnv*, jobject, jdouble latitude, jdouble longitude, jlong sample, jlong now) {
+    return frondLocation::remaining(latitude, longitude, sample, now, 15000);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_LocationSource_listen(
+    JNIEnv*, jobject, jboolean host, jboolean foreground, jboolean permitted) {
+    using namespace frondLocation;
+    return listen(host ? Source::Host : Source::Off, foreground, permitted);
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_LocationSource_argument(
+    JNIEnv* env, jobject, jboolean host, jstring value) {
+    using namespace frondLocation;
+    const auto result = argument(host ? Source::Host : Source::Manual, utf8(env, value));
+    return result.empty() ? nullptr : java(env, result);
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_LocationSource_command(
+    JNIEnv* env, jobject, jint receiver) {
+    using namespace frondLocation;
+    if (receiver < 0 || receiver > int(Receiver::Serial)) return nullptr;
+    return java(env, command(Receiver(receiver)));
 }

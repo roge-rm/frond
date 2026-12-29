@@ -344,6 +344,12 @@ Start a PIC-2000 or Envoy 1.0 with its ROM file or a saved session. Envoy pt4 ta
 
 Use `magiccap-card` with `insert`, `package`, `export` or `eject` to manage the two SRAM slots. Use `magiccap-link` to connect the serial helper, list or install packages, make a full backup or sync the assigned profile. The PIC-2000 also supports deleting packages and restoring backups. Suspend before swapping the staging card. Disconnect Frond Link before using raw serial.
 
+## Location API
+
+Use `frondLocation` in `core/src/common/Location.h` after checking the receiver on the device. `listen` needs a foreground host source and permission. `remaining` takes monotonic times in milliseconds. A stale or invalid sample has no time left. Send `unavailable` for no fix, or an empty argument on `springboard-host-fix`. Keep positions in private command arguments and the live location display.
+
+Manual settings survive a save. A host receiver waits for a fresh fix after reload. Bluetooth GPS reads only a chosen NMEA file, one epoch per second, through `frondGpsReadEpoch` in `LocationReplay.h`. Losing a host fix never starts replay.
+
 ## Machine control API
 
 Use `frondControl::MachineControl(type)` in `core/src/common/MachineControl.h`. Android’s `MachineControl.request` uses the same device profile by ID. These functions only prepare commands. The caller owns the link, checks live state and sends a request only when the control is available.
