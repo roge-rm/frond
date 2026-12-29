@@ -731,7 +731,9 @@ EpocContactSync::~EpocContactSync() {
 bool EpocContactSync::Commit(std::string& error) {
     if (!open) return true;
     // The action is marked done inside the transaction, so a failure rolls both back.
-    if (!profile.FinishPimAction(deviceKey, PimKind::contacts, action, error)) return false;
+    // An overwrite isn't done while part of it waits.
+    const bool waits = judge && judge->Receipt(PimKind::contacts).deferred;
+    if (!waits && !profile.FinishPimAction(deviceKey, PimKind::contacts, action, error)) return false;
     if (!shared && !profile.CommitPimChange(error)) return false;
     open = false;
     return true;

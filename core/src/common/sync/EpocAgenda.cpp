@@ -1322,7 +1322,8 @@ bool EpocAgendaSync::Finish(std::string& error) {
     ran = false;
     const PimKind kinds[2] = {PimKind::calendar, PimKind::tasks};
     for (int k = 0; k < 2; ++k)
-        if (actions[k] != PimAction::skip && !profile.FinishPimAction(deviceKey, kinds[k], actions[k], error)) return false;
+        // An overwrite isn't done while part of it waits.
+        if (actions[k] != PimAction::skip && !(judge && judge->Receipt(kinds[k]).deferred) && !profile.FinishPimAction(deviceKey, kinds[k], actions[k], error)) return false;
     return true;
 }
 

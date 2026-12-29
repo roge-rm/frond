@@ -124,12 +124,12 @@ Answer SyncJudge::Await(const std::function<std::optional<Answer>(const Question
     }
 }
 
-void SyncJudge::Removals(PimKind kind, SyncSide from, unsigned count, unsigned linked, bool complete) {
+void SyncJudge::Removals(PimKind kind, SyncSide from, unsigned count, unsigned linked, bool complete, bool held) {
     const SyncRule* rule = Rule(kind);
     if (!count || again || (rule && (!rule->deletes || !rule->To(from)))) return;
-    SyncRemovals r{SyncRemovalsId(kind, from), kind, from, count, linked, complete};
+    SyncRemovals r{SyncRemovalsId(kind, from), kind, from, count, linked, complete, held};
     batches.erase(r.id);
-    if (!r.Large() && !askAllRemovals) return;
+    if (!r.Large() && !held && !askAllRemovals) return;
     removals.push_back(r);
     if (planOnly) return;
     const auto given = decisions.find(r.id);
@@ -152,7 +152,7 @@ SyncDecision SyncJudge::Choose(const SyncChange& c, SyncDecision usual) {
         const auto batch = batches.find(SyncRemovalsId(c.kind, c.to));
         if (batch != batches.end() && !batch->second) return SyncDecision::defer;
         agreed = batch != batches.end();
-        if (!agreed && askAllRemovals) return SyncDecision::defer;  // nobody said yes to it
+        if (!agreed && (askAllRemovals || c.held)) return SyncDecision::defer;  // nobody said yes to it
     }
     const auto given = decisions.find(c.id);
     if (given != decisions.end()) return given->second;

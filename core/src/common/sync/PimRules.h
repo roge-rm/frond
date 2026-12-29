@@ -48,6 +48,7 @@ struct SyncChange {
     // revision and flags in what callers are given.
     std::optional<PimRecord> computer{}, device{};
     bool overwrites{false};  // an overwrite that loses what only the other side has
+    bool held{false};        // waits since an earlier sync. A deletion that does needs a yes
     std::vector<SyncDecision> allowed{};  // defer always is
     Why why{Why::none};                   // why it can't be done, or why less is allowed
     bool Allows(SyncDecision decision) const;
@@ -63,6 +64,7 @@ struct SyncRemovals {
     SyncSide from{SyncSide::computer};  // the side that would lose them
     unsigned count{0}, linked{0};       // linked: how many records both sides know
     bool complete{true};                // false while more may follow
+    bool held{false};                   // some wait since an earlier sync, so it's asked about however small
     // All of them, 20 or more, or 3 or more that are at least a quarter; and any with more to follow.
     bool Large() const {
         return count && (!complete || count >= linked || count >= 20 || (count >= 3 && count * 4 >= linked));
@@ -103,7 +105,7 @@ class SyncJudge {
     // Not set, a conflict goes by the usual merge and what a preview rule wants to ask is deferred. No answer yet
     // is asked again after wait.
     std::function<std::optional<SyncDecision>(const SyncChange&)> decide;
-    // Not set, a batch is deferred under a rule or askAllRemovals and goes ahead otherwise.
+    // Not set, a batch is deferred under a rule or askAllRemovals, and so are deletions held before. Others go ahead.
     std::function<std::optional<bool>(const SyncRemovals&)> decideRemovals;
     // After each question: without an answer it keeps the link alive for a moment. False stops the sync.
     std::function<bool(bool answered)> wait;
@@ -116,7 +118,7 @@ class SyncJudge {
     // one that was only made private on the device comes in like a new one, and is protected from then on.
     bool Protects(const PimRecord& computer) const;
     // The deletions to come in a kind, before the first of them. More than once while complete is false.
-    void Removals(PimKind kind, SyncSide from, unsigned count, unsigned linked, bool complete = true);
+    void Removals(PimKind kind, SyncSide from, unsigned count, unsigned linked, bool complete = true, bool held = false);
     // usual is what the merge does with nobody to ask. For a conflict, a side that doesn't have the record is empty
     // or deleted. Throws std::runtime_error once wait said to stop.
     SyncDecision Ask(SyncChange change, SyncDecision usual);

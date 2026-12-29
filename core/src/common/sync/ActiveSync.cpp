@@ -486,6 +486,7 @@ std::string ActiveSyncSession::SyncPocketOutlook(FrondRapi* client, SyncProfile&
     for (auto& pipe : open) pipe->Close();
     for (auto& thread : threads) thread.join();
     if (!server.LastError().empty()) profile.Log(key, "ActiveSync: Pocket Outlook: " + server.LastError());
+    server.FinishReceipts();
     if (!failure.empty()) throw std::runtime_error(failure);
     std::string error;
     if (!server.FinishActions(error)) throw std::runtime_error(error);
@@ -497,6 +498,8 @@ std::string ActiveSyncSession::SyncPocketOutlook(FrondRapi* client, SyncProfile&
     if (const auto left = waiting.toDevice + waiting.deleted)
         summary += ". The device didn't confirm " + std::to_string(left) + (left == 1 ? " change" : " changes") +
                    ", sync again to finish";
+    if (const auto held = server.Waiting())
+        summary += ". " + std::to_string(held) + (held == 1 ? " change waits" : " changes wait") + " for an answer";
     return summary + ".";
 }
 

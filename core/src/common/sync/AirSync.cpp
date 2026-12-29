@@ -1535,14 +1535,6 @@ Fuller Compare(const WbxmlNode& data, const PimRecord& record, const Zone& zone,
     return profile ? device ? Fuller::both : Fuller::profile : device ? Fuller::device : Fuller::neither;
 }
 
-// What an item is called in the log.
-std::string Called(const PimRecord& r) {
-    if (r.kind != PimKind::contacts) return Field(r, "summary").empty() ? "An item" : Field(r, "summary");
-    const auto first = Field(r, "firstName"), last = Field(r, "lastName");
-    const auto name = first + (first.empty() || last.empty() ? "" : " ") + last;
-    return !name.empty() ? name : Field(r, "company").empty() ? "A contact" : Field(r, "company");
-}
-
 std::string ItemId(const FolderInfo& folder, int64_t recordId) { return std::string(folder.id) + ":" + std::to_string(recordId); }
 int64_t RecordIdOf(const FolderInfo& folder, const std::string& serverId) {
     const std::string prefix = std::string(folder.id) + ":";
@@ -1768,11 +1760,7 @@ class CollectionSync {
         if (!adds && current > std::max(unconfirmedKey, lostKey)) {
             unconfirmed.clear();
             // The device can start its upload with either of the first two keys.
-            if (current > 2) {
-                ClearLinks("/former", former);
-                found.clear();
-                Must(profile.SetDeviceValue(scope, "airsync-older", "", &error), error);
-            }
+            if (current > 2) Must(profile.SetDeviceValue(scope, "airsync-older", "", &error), error);
         }
         // The same for commands the device could still send again.
         if (!commands && current > lostKey) ClearLost();
@@ -1787,7 +1775,12 @@ class CollectionSync {
             }
         if (uploaded) CheckMarks();
         ReviewHeld(uploaded);
-        if (uploaded) ClearMarks();
+        if (uploaded) {
+            ClearMarks();
+            // Held changes were still read with these.
+            ClearLinks("/former", former);
+            found.clear();
+        }
 
         bool more = false;
         WbxmlNode out(pageAirSync, as::Commands);
@@ -2606,7 +2599,10 @@ class CollectionSync {
         if (const auto row = held.find(id); row != held.end() && command.tag != as::Fetch)
             return Again(PimHeld(row->second), command.tag, data, serverId, replies);
         if (command.tag == as::Fetch) {
-            const auto item = local && !local->deleted ? ItemView(*local, zone) : std::nullopt;
+            // Not what waits, may not go out or hasn't been asked about.
+            const bool open = local && !held.count(id) && !(ruled && local->revision != link->second.revision) &&
+                              !KeptBack(*local, false, link->second.revision);
+            const auto item = open && !local->deleted ? ItemView(*local, zone) : std::nullopt;
             if (!item) return Reply(replies, as::Fetch, {}, serverId, "8");
             auto& reply = replies.Add(pageAirSync, as::Fetch);
             reply.Add(pageAirSync, as::ServerId, serverId);
@@ -2750,6 +2746,9 @@ class CollectionSync {
             item = ViewRecord(link->second).value_or(item);
         else if (const auto was = former.find(row.guestId); row.op == PimHeld::Op::edit && was != former.end())
             item = ViewRecord(was->second).value_or(item);
+        else if (row.op == PimHeld::Op::edit)
+            // The device's own version isn't known any more.
+            if (const auto local = profile.FindPimRecord(row.guestId)) item = *local;
         WbxmlNode data;
         std::string error;
         if (!DecodeWbxml(row.payload.data(), row.payload.size(), data, error)) return std::nullopt;
@@ -2780,6 +2779,8 @@ class CollectionSync {
         c.what = what;
         c.to = to;
         c.overwrites = overwrites;
+        // Whoever chose to overwrite has said yes already.
+        c.held = held.count(row.guestId) && action == PimAction::synchronize;
         if (local && row.op != PimHeld::Op::add) c.computer = *local;
         if (item) {
             c.device = *item;
@@ -2822,7 +2823,13 @@ class CollectionSync {
         PimRecord local;
         if (!row.guestId) {
             Must(profile.ReservePimRecord(folder.kind, local, error), error);
+            const auto asked = NameOf(row);
             row.guestId = local.id;
+            // It goes by its id from now on.
+            if (const auto it = review.waiting.find(asked); it != review.waiting.end()) {
+                review.waiting[NameOf(row)] = it->second;
+                review.waiting.erase(it);
+            }
         } else if (const auto found = profile.FindPimRecord(row.guestId)) {
             local = *found;
         }
@@ -3012,7 +3019,7 @@ class CollectionSync {
         const auto id = row.guestId;
         const bool add = row.op == PimHeld::Op::add, remove = row.op == PimHeld::Op::remove;
         const auto item = remove ? std::nullopt : ItemOf(row);
-        if (!remove && !item) return;
+        if (!remove && !item) return Unread(row);
         const auto view = item ? ItemView(*item, zone) : std::nullopt;
         // For a record that goes to the device next: it has another version, or none.
         const auto theirs = [&](int64_t revision) {
@@ -3051,7 +3058,7 @@ class CollectionSync {
             record.revision = local.revision;
             Must(profile.SavePimRecord(record, error), error);
             Took(0, record);
-            if (lacks) Agree(id, record.revision);
+            if (lacks) Return(record);
             else Link(row, LinkTo(record));
             WbxmlNode data;
             if (DecodeWbxml(row.payload.data(), row.payload.size(), data, error)) TellCut(data, record);
@@ -3060,7 +3067,7 @@ class CollectionSync {
         PimRecord base = local;
         if (const auto link = links.find(id); link != links.end()) RecoverPhones(base, link->second);
         const auto applied = ItemOf(row, &base);
-        if (!applied) return;
+        if (!applied) return Unread(row);
         if (!Dead(local) && !review.judge->Protects(local) && ItemHash(*applied, zone) == ItemHash(local, zone)) {
             // Both sides say the same by now.
             if (!lacks) Link(row, LinkTo(local));
@@ -3085,12 +3092,14 @@ class CollectionSync {
                 next.deleted = next.archived = false;
                 Must(profile.SavePimRecord(next, error), error);
                 Took(local.revision, next);
-                if (lacks) Agree(id, next.revision);
+                if (lacks) Return(next);
                 else Link(row, LinkTo(next));
             }
         }
         DropHeld(id);
     }
+    // A held change that can't be read stays, and the receipt counts it.
+    void Unread(const PimHeld& row) { review.waiting[NameOf(row)] = {folder.kind, SyncChange::Why::unsupported}; }
     // The link of a held item that was settled. One the device named in this request it only knows once it has the
     // answer, and it can send that Add again.
     void Link(const PimHeld& row, const PimLink& link) {
@@ -3103,7 +3112,7 @@ class CollectionSync {
     void AskRemovals(const WbxmlNode* commands, bool uploaded) {
         unsigned here = 0, there = 0;
         std::string hereIds, thereIds;
-        bool sentNow = false;
+        bool sentNow = false, waited = false;
         const auto shown = [&](const PimRecord& r) { return !review.judge->Protects(r); };
         const auto count = [&](int64_t id, int64_t base) {
             const auto local = profile.FindPimRecord(id);
@@ -3124,7 +3133,7 @@ class CollectionSync {
             for (const auto& [id, row] : held)
                 if (const auto local = profile.FindPimRecord(id); row.op == PimHeld::Op::remove && (uploaded || !away.count(id)) &&
                                                                   local && !review.answers.count(KeyOf(row, *local)))
-                    count(id, row.baseRevision);
+                    waited |= count(id, row.baseRevision);
         } else if (commands) {
             for (const auto& command : commands->children)
                 if (command.tag == as::Add) ++there, thereIds += "+" + command.Text(pageAirSync, as::ClientId);
@@ -3143,8 +3152,8 @@ class CollectionSync {
             }
         }
         // The device sends its deletions a request at a time and doesn't say whether more follow.
-        review.Removals(folder.kind, SyncSide::computer, here, unsigned(links.size()), !sentNow, hereIds);
-        review.Removals(folder.kind, SyncSide::device, there, unsigned(links.size()), true, thereIds);
+        review.Removals(folder.kind, SyncSide::computer, here, unsigned(links.size()), !sentNow, waited, hereIds);
+        review.Removals(folder.kind, SyncSide::device, there, unsigned(links.size()), true, false, thereIds);
     }
 
     // The items Frondly put changes off for that the device didn't send with the rest: it deleted them.
@@ -3197,11 +3206,16 @@ class CollectionSync {
     std::string AgreedKey(int64_t id, int64_t revision) const { return ItemId(folder, id) + "@" + std::to_string(revision); }
     void Agree(int64_t id, int64_t revision) { review.agreed.insert(AgreedKey(id, revision)); }
 
+    // One the device lacks goes back to it, if its rule lets it.
+    void Return(const PimRecord& r) {
+        if (!KeptBack(r, false, -1)) Agree(r.id, r.revision);
+    }
+
     // The start of a note isn't stored, as an edit here would then replace the whole one there.
     void TellCut(const WbxmlNode& data, const PimRecord& record) {
         if (!NoteCut(data, LegacyBody(folder.kind))) return;
-        profile.Log(scope.substr(8, scope.rfind('/') - 8), "ActiveSync: Pocket Outlook: " + (record.secret ? "An item" : Called(record)) +
-                                                               " came without its note, as only part of it was sent. The note is still on the handheld.");
+        profile.Log(scope.substr(8, scope.rfind('/') - 8), "ActiveSync: Pocket Outlook: " + std::string(PimKindName(folder.kind)) + " item " +
+                                                               std::to_string(record.id) + " came without its note, as only part of it was sent. The note is still on the handheld.");
     }
 
     std::string OutKey(const PimRecord& record, int64_t linked) const {
@@ -3478,10 +3492,11 @@ SyncDecision AirSyncReview::Ask(SyncChange change, SyncDecision usual, const std
     return SyncDecision::defer;
 }
 
-void AirSyncReview::Removals(PimKind kind, SyncSide from, unsigned count, unsigned linked, bool complete, const std::string& ids) {
+void AirSyncReview::Removals(PimKind kind, SyncSide from, unsigned count, unsigned linked, bool complete, bool held,
+                            const std::string& ids) {
     const auto name = std::string(PimKindName(kind)) + (from == SyncSide::device ? ":device" : ":computer");
     if (!count || batches[name] == ids) return;
-    const Batch batch{name, ids, kind, from, count, linked, complete};
+    const Batch batch{name, ids, kind, from, count, linked, complete, held};
     if (Later()) removals.push_back(batch);
     else DecideBatch(batch);
 }
@@ -3490,7 +3505,7 @@ void AirSyncReview::DecideBatch(const Batch& b) {
     if (seen)
         if (const auto same = seen->batches.find(b.name); same == seen->batches.end() || same->second != b.ids)
             judge->decisions.erase(SyncRemovalsId(b.kind, b.from));
-    judge->Removals(b.kind, b.from, b.count, b.linked, b.complete);
+    judge->Removals(b.kind, b.from, b.count, b.linked, b.complete, b.held);
     batches[b.name] = b.ids;
 }
 
@@ -3577,6 +3592,10 @@ void AirSyncServer::FinishReceipts() {
             if (taken.count(kind)) Give(kind);
             else receipt.unconfirmed += unsigned(given[kind].size());
         }
+        // Held ones that didn't come up, as the device may still send them again.
+        std::string ignored;
+        for (const auto& row : profile.HeldChanges("airsync:" + deviceKey + "/" + FindFolder(AirSyncFolderId(kind), {})->className, ignored))
+            review.waiting.insert({std::string(PimKindName(kind)) + (row.op == PimHeld::Op::add ? ":d" : ":c") + std::to_string(row.guestId), {kind, Why::none}});
         receipt.deferred = receipt.privates = receipt.skipped = 0;
         for (const auto& [id, waits] : review.waiting) {
             if (waits.kind != kind) continue;
@@ -3585,6 +3604,8 @@ void AirSyncServer::FinishReceipts() {
             else ++receipt.deferred;
         }
         for (const auto& unfit : review.unfit) receipt.unsupported += unfit.first == kind;
+        // The device went on after the folder's last answer, also when the sync didn't finish.
+        if (const auto done = settled.find(kind); done != settled.end() && done->second && taken.count(kind)) ForgetOver(kind, ignored);
     }
     given.clear();
 }
@@ -3603,18 +3624,25 @@ PimAction AirSyncServer::Action(PimKind kind) {
     return it->second;
 }
 
+// Edits sent in a folder that is done. A later change from the device was made with them.
+bool AirSyncServer::ForgetOver(PimKind kind, std::string& error) {
+    const auto scope = "airsync:" + deviceKey + "/" + FindFolder(AirSyncFolderId(kind), {})->className + "/over";
+    for (const auto& link : profile.PimLinks(scope, error))
+        if (!profile.RemovePimLink(scope, link.guestId, error)) return false;
+    return error.empty();
+}
+
 bool AirSyncServer::FinishActions(std::string& error) {
     std::lock_guard lock(mutex);
     for (const auto& folder : folderInfo) {
         const auto done = settled.find(folder.kind);
         if (done == settled.end() || !done->second) continue;
-        const auto scope = "airsync:" + deviceKey + "/" + folder.className + "/over";
-        for (const auto& link : profile.PimLinks(scope, error))
-            if (!profile.RemovePimLink(scope, link.guestId, error)) return false;
-        if (!error.empty()) return false;
+        if (!ForgetOver(folder.kind, error)) return false;
     }
     for (const auto& [kind, action] : actions) {
         if (review.judge->Rule(kind)) continue;
+        // An overwrite isn't done while part of it waits.
+        if (std::any_of(review.waiting.begin(), review.waiting.end(), [k = kind](const auto& w) { return w.second.kind == k; })) continue;
         auto done = settled.find(kind);
         if (done != settled.end() && done->second && !profile.FinishPimAction(deviceKey, kind, action, error)) return false;
     }
@@ -3777,7 +3805,7 @@ Bytes AirSyncServer::Sync(const AirSyncRequest& frame, int& status) {
     review.removals.clear();
     const auto reviewed = review;
     std::map<PimKind, SyncReceipt> done;
-    std::vector<PimKind> confirmed;
+    std::vector<PimKind> confirmed, refused;
     std::map<PimKind, std::set<int64_t>> crossed;
     std::map<PimKind, std::pair<AirSyncCounts, std::vector<SyncReceipt::Touched>>> latest;
     Bytes response;
@@ -3832,9 +3860,8 @@ Bytes AirSyncServer::Sync(const AirSyncRequest& frame, int& status) {
                 if (sync.Before() == CollectionSync::Outcome::confirmed) {
                     Count(sent[folder->kind]);
                     confirmed.push_back(folder->kind);
-                    refusals.erase(folder->kind);
                 } else if (sync.Before() == CollectionSync::Outcome::lost) {
-                    Refused(folder->kind);
+                    refused.push_back(folder->kind);
                 }
                 if (sync.Before() == CollectionSync::Outcome::stale) stale.insert(folder->kind);
                 else stale.erase(folder->kind);
@@ -3869,7 +3896,9 @@ Bytes AirSyncServer::Sync(const AirSyncRequest& frame, int& status) {
         review.removals = removals;
         throw;
     }
-    for (const auto kind : confirmed) Give(kind);
+    for (const auto kind : confirmed) Give(kind), refusals.erase(kind);
+    // Not for a request that is worked through again.
+    for (const auto kind : refused) Refused(kind);
     // The device kept its own version of these over the edit it was sent.
     for (const auto& [kind, ids] : crossed) {
         auto& receipt = review.judge->Receipt(kind);
@@ -4099,6 +4128,11 @@ AirSyncCounts AirSyncServer::Counts() const {
     auto total = counts;
     for (const auto& [kind, more] : sent) total.toDevice += more.toDevice, total.deleted += more.deleted;
     return total;
+}
+
+unsigned AirSyncServer::Waiting() const {
+    std::lock_guard lock(mutex);
+    return unsigned(review.waiting.size());
 }
 
 AirSyncCounts AirSyncServer::Unconfirmed() const {

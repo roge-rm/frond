@@ -92,13 +92,13 @@ struct AirSyncReview {
         PimKind kind;
         SyncSide from;
         unsigned count, linked;
-        bool complete;
+        bool complete, held;
     };
     std::vector<Question> questions;
     std::vector<Batch> removals;
 
     SyncDecision Ask(SyncChange change, SyncDecision usual, const std::string& key);
-    void Removals(PimKind kind, SyncSide from, unsigned count, unsigned linked, bool complete, const std::string& ids);
+    void Removals(PimKind kind, SyncSide from, unsigned count, unsigned linked, bool complete, bool held, const std::string& ids);
     bool Open() const { return !questions.empty() || !removals.empty(); }
     // Asks what is open. Not in a transaction.
     void AskOpen();
@@ -158,6 +158,8 @@ class AirSyncServer {
     // itself once it has one.
     AirSyncCounts Counts() const;
     AirSyncCounts Unconfirmed() const;
+    // Changes that wait for an answer or a rule.
+    unsigned Waiting() const;
     std::string LastError() const;
     // Set when the guest asks for the same answer again and again without taking it.
     std::string Failure() const;
@@ -169,6 +171,7 @@ class AirSyncServer {
     Bytes Estimate(const Bytes& body, int& status);
     void Count(const AirSyncCounts& more);
     void Refused(PimKind kind);
+    bool ForgetOver(PimKind kind, std::string& error);
     void Trace(const std::string& text);
     void Active();
     // The folder's PIM action, read once per connection.
