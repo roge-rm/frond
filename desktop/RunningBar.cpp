@@ -254,7 +254,9 @@ void RunningBar::apply(const runningRules::Traits& traits, const runningRules::S
         auto* action = actions[row.id];
         action->setVisible(true);
         // A greyed row shows its reason in place of the key.
-        const auto suffix = !row.enabled && !row.reason.isEmpty() ? row.reason : row.id == Id::Phone || row.id == Id::TouchControls ? row.value : keyText[row.id];
+        const bool showValue = row.id == Id::Phone || row.id == Id::TouchControls ||
+                               (row.id == Id::Microphone && !row.value.isEmpty());
+        const auto suffix = !row.enabled && !row.reason.isEmpty() ? row.reason : showValue ? row.value : keyText[row.id];
         action->setText(suffix.isEmpty() ? row.label : row.label + '\t' + suffix);
         action->setEnabled(row.enabled);
         if (row.on) action->setChecked(*row.on);

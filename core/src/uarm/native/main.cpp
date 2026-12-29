@@ -5603,7 +5603,6 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         });
         audioDriver.SetDeviceThread([&](const function<void()>& work) { link.Call(work); });
 
-        microphone.SetDeviceThread([&](const function<void()>& work) { link.Call(work); });
 
         // SDL thread state: what it drew last, whether the app is hidden, and whether the
         // window needs drawing again (redraw) or the whole frame uploaded again (redrawAll).
@@ -5994,7 +5993,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     if (!waitForPreviewAudio && pending > 6 * audioPeriod) waitForPreviewAudio = true;
                     if (waitForPreviewAudio && pending < 4 * audioPeriod) waitForPreviewAudio = false;
                 } else waitForPreviewAudio = false;
-                if (hasMicrophone) microphone.Service(soc->MicrophoneDemand());
+                if (hasMicrophone && microphone.Service(soc->MicrophoneDemand())) link.Wake();
                 if (hasCamera) camera.Service();
                 serial.Service();
                 if (h4350) static_cast<SocPXA*>(soc)->SetH4350SerialCableAttached(serial.Connected());
@@ -6249,6 +6248,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     link.DrainQueue();
                     notices |= link.TakeNotices(inBackground);
                 }
+                if (hasMicrophone) microphone.PumpCapture();
                 hostControllers.Service(timestampUsec());
                 appBackground = inBackground;
                 redraw = redraw || notices.redraw;
@@ -6324,8 +6324,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         guest.join();
         const bool ssdSaved = !sibo || sibo->Save();
         SDL_SetEventFilter(nullptr, nullptr);
-        microphone.SetDeviceThread({});
-        microphone.CloseOnDeviceThread();
+        microphone.Shutdown();
         if (hasMicrophone) soc->SetMicrophoneSource(nullptr);
         if (hasCamera) camera.detach();
         soc->SetPcmCapture(string());  // closes a pcm-capture file left open

@@ -345,6 +345,14 @@ Start a PIC-2000 or Envoy 1.0 with its ROM file or a saved session. Envoy pt4 ta
 
 Use `magiccap-card` with `insert`, `package`, `export` or `eject` to manage the two SRAM slots. Use `magiccap-link` to connect the serial helper, list or install packages, make a full backup or sync the assigned profile. The PIC-2000 also supports deleting packages and restoring backups. Suspend before swapping the staging card. Disconnect Frond Link before using raw serial.
 
+## Audio API
+
+`frondAudio::HostAudio(type)` in `core/src/common/HostAudio.h` gives the speaker, microphone and headphone choices, the jack command and the low-latency options. Android uses the same profile through `HostAudio.Profile`. Volume belongs to the guest. Send its volume keys through the usual controls or use the Zaurus remote through MachineControl.
+
+Boards send playback to AudioQueue. For recording, attach an AudioInputSource and report AudioInputDemand on the emulator thread with the codec route (internal mic, external mic or analogue input) and sample rate. Keep demand active through a call, including silence. The host returns silence until capture starts.
+
+`microphone-state` reports whether capture is armed. The SDL event thread opens the input on demand and closes it after 1.5 seconds idle. Samples are discarded as soon as demand ends. Backgrounding or turning the microphone off disarms it and drops queued samples.
+
 ## Location API
 
 Use `frondLocation` in `core/src/common/Location.h` after checking the receiver on the device. `listen` needs a foreground host source and permission. `remaining` takes monotonic times in milliseconds. A stale or invalid sample has no time left. Send `unavailable` for no fix, or an empty argument on `springboard-host-fix`. Keep positions in private command arguments and the live location display.

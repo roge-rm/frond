@@ -18,6 +18,7 @@
 #include "device_profile5.h"
 #include "Peripherals.h"
 #include "MachineControl.h"
+#include "HostAudio.h"
 #include "Location.h"
 #include "Connections.h"
 #include "Firmware.h"
@@ -851,4 +852,23 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_LocationSource_command(
     using namespace frondLocation;
     if (receiver < 0 || receiver > int(Receiver::Serial)) return nullptr;
     return java(env, command(Receiver(receiver)));
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_com_rm_frond_HostAudio_flags(JNIEnv* env, jobject, jstring device) {
+    const frondAudio::HostAudio audio(deviceTypeNamed5(utf8(env, device).c_str()));
+    return (audio.speaker ? 1 : 0) | (audio.microphone ? 2 : 0) | (audio.headphones ? 4 : 0) |
+           (audio.refused ? 8 : 0) | (audio.lowLatency(false) ? 16 : 0);
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_HostAudio_jack(JNIEnv* env, jobject, jstring device) {
+    const frondAudio::HostAudio audio(deviceTypeNamed5(utf8(env, device).c_str()));
+    return java(env, audio.jack(true));
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_HostAudio_option(JNIEnv* env, jobject, jboolean qualified) {
+    return java(env, frondAudio::HostAudio::option(qualified));
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_com_rm_frond_HostAudio_speakerphone(JNIEnv*, jobject) {
+    return frondAudio::HostAudio::speakerphone;
 }

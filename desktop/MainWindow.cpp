@@ -1359,7 +1359,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     headphonesToggle->setObjectName("headphonesIn");
     audioGrid->addWidget(headphonesToggle, 1, 0, 1, 3);
     connect(headphonesToggle, &QCheckBox::clicked, this, [this](bool in) {
-        if (!send("headphones", in ? "in" : "out")) refresh();
+        const auto audio = frondAudio::HostAudio(int(runningDevice));
+        if (!audio.headphones || !send(audio.jack(false), in ? "in" : "out")) refresh();
     });
     zaurusRemoteToggle = new QCheckBox(tr("CE-RH2 remote in"), root);
     zaurusRemoteToggle->setObjectName("zaurusRemote");
@@ -1406,7 +1407,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     audioGrid->addWidget(microphoneToggle, 4, 0, 1, 3);
     microphoneState = new QLabel(root); audioGrid->addWidget(microphoneState, 5, 0, 1, 3);
     connect(microphoneToggle, &QCheckBox::clicked, this, [this](bool on) {
-        send("microphone-mode", on ? "on" : "off");
+        send("microphone-mode", frondAudio::HostAudio::mode(on));
     });
     auto* camera = new CameraBox(root);
     camera->beforePopup = [this] { fillCamera(); };
@@ -1909,7 +1910,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             return failure(error);
         }
         runningPreferences = prefs;
-        send(enabled ? "audio-on" : "audio-off");
+        send(frondAudio::HostAudio::playback(enabled));
     });
 
     auto* saveButton = button(tr("Save"), "save");
