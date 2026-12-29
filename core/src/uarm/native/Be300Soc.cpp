@@ -188,6 +188,9 @@ uint64_t Be300Soc::Run(uint64_t limit, uint64_t) {
     auto& r = machine->runner;
     uint64_t done = 0;
     const auto hz = CoreHz();
+    r.batchPage = [](uint32_t page) {
+        return page != (0x9fc00510u & ~1023u) && page != (0x80f027d4u & ~1023u);
+    };
     r.canBatch = [&](uint32_t pc, unsigned count) {
         unsigned span = count + 8;
         return done + span < limit && 0x9fc00510u - pc > count*4 &&
@@ -231,6 +234,7 @@ uint64_t Be300Soc::Run(uint64_t limit, uint64_t) {
         }
     }
     r.canBatch = {};
+    r.batchPage = {};
     fraction += done * 1000000000ull;
     ns += fraction / hz;
     fraction %= hz;

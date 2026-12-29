@@ -32,16 +32,28 @@ class MipsRunner {
     std::vector<Lite> lite;
 
     // Link branches inside one translated page. Recheck each word after stores.
-    unsigned runFast(MipsCpu& c, uint32_t pa, unsigned left, uint32_t& last) {
+    unsigned runPage(MipsCpu& c, MipsBus::FlatRam ram, uint32_t pa, unsigned left, uint32_t& last) {
+        bool direct = ram.zeroWait && ram.base;
         unsigned limit = std::min(left, 32u);
         if (c.cp0.reg[1] > 31 || c.cp0.reg[6] > c.cp0.reg[1]) return 0;
-        if (!canBatch(c.pc, limit * 6) || (c.cp0.reg[18] & 3)) return 0;
-        auto page = c.bus.direct(pa & ~1023u, 1024);
+        if (c.cp0.reg[18] & 3) return 0;
+        if (!canBatch(c.pc, limit * 6)) {
+            if (!direct || limit <= 2 || !canBatch(c.pc, 12)) return 0;
+            limit = 2;
+        }
+        const uint8_t* page;
+        if (direct) {
+            unsigned base = pa & ~1023u;
+            if (uint64_t(base) + 1024 > ram.size) return 0;
+            page = ram.base + base;
+        } else page = c.bus.direct(pa & ~1023u, 1024);
         if (!page) return 0;
+        c.r[0] = 0;
         auto& t = c.cost;
         uint32_t start = c.pc;
         unsigned count = 0, clocks = 0;
         unsigned lineMask = (c.cp0.reg[16] & 32) ? 31 : 15;
+        bool wholePage = direct && batchPage && batchPage(start & ~1023u);
         unsigned line = ~0u;
         while (count < limit && ((c.pc ^ start) < 1024) && !(c.pc & 3)) {
             unsigned off = c.pc & 1023;
@@ -52,8 +64,8 @@ class MipsRunner {
                 unsigned m = op >> 26, f = op & 63, rt = op >> 16 & 31;
                 bool store = m == 40 || m == 41 || m == 43;
                 bool mem = store || m == 32 || m == 33 || (m >= 35 && m <= 37);
-                bool branch = m == 4 || m == 5;
-                bool alu = (m >= 9 && m <= 15) || m == 25 ||
+                bool branch = m == 4 || m == 5 || m == 20 || m == 21;
+                bool alu = (m >= 8 && m <= 15) || m == 25 ||
                     (!m && (f == 0 || f == 2 || f == 3 || f == 4 || f == 6 || f == 7 ||
                     f == 33 || (f >= 35 && f <= 39) || f == 42 || f == 43));
                 if (!(mem || branch || alu)) break;
@@ -63,14 +75,26 @@ class MipsRunner {
                 a = {op, inputs & ~1u, uint8_t(m ? rt : op >> 11 & 31), uint8_t(bytes), alu, branch, store};
             }
             if (a.branch && c.delay) break;
+            unsigned major = op >> 26;
+            if (!direct && (major == 8 || major == 20 || major == 21)) break;
+            if (major == 8) {
+                int64_t sum = int64_t(int32_t(c.r[op >> 21 & 31])) + int16_t(op);
+                if (sum != int32_t(sum)) break;
+            }
             unsigned va = 0, addr = 0;
+            uint8_t* ptr = nullptr;
             if (a.bytes) {
                 va = c.r[op >> 21 & 31] + int16_t(op);
-                if (!guard(c, va, addr, a.bytes, true, a.store)) break;
+                if (direct) {
+                    if (!mapped(c, va, addr, a.bytes, a.store) ||
+                        uint64_t(addr) + a.bytes > ram.size) break;
+                    ptr = ram.base + addr;
+                } else if (!guard(c, va, addr, a.bytes, true, a.store)) break;
             }
             if (line != (off & ~lineMask)) {
                 unsigned phys = (pa & ~1023u) | off;
-                if (!hit(c, c.pc, phys, false) || (count && !canBatch(c.pc, limit * 6))) break;
+                if (!direct && !hit(c, c.pc, phys, false)) break;
+                if (!wholePage && count && !canBatch(c.pc, limit * 6)) break;
                 c.cop = 0;
                 c.uncached = c.refill = false;
                 c.access(MipsBus::Fetch, c.pc, phys, 4);
@@ -89,14 +113,80 @@ class MipsRunner {
             t.previousLoad = pair || stall ? 0 : t.load;
             t.load = load ? a.dest : 0;
             t.store = a.store;
-            if (a.branch) {
-                bool eq = c.r[op >> 21 & 31] == c.r[op >> 16 & 31];
-                c.predict(eq == (op >> 26 == 4), c.pc + 4 + uint32_t(int16_t(op)) * 4);
-            }
             last = c.pc;
-            c.decodedStep(op, 4, op, mips16::Normal);
+            if (a.bytes && !direct) {
+                c.decodedStep(op, 4, op, mips16::Normal);
+            } else {
+                uint32_t next = c.delay ? c.target : c.pc + 4;
+                c.delay = a.branch;
+                uint64_t x = c.r[op >> 21 & 31], y = c.r[op >> 16 & 31];
+                unsigned m = major;
+                if (a.branch) {
+                    bool taken = (x == y) == !(m & 1);
+                    unsigned target = c.pc + 4 + uint32_t(int16_t(op)) * 4;
+                    c.predict(taken, target);
+                    if (m >= 20 && !taken) {
+                        c.delay = false;
+                        next += 4;
+                    } else {
+                        c.target = taken ? target : c.pc + 8;
+                        c.branchPc = c.pc;
+                    }
+                } else if (a.bytes) {
+                    c.faultAddress = int32_t(va);
+                    if (a.store) {
+                        ptr[0] = y;
+                        if (a.bytes >= 2) ptr[1] = y >> 8;
+                        if (a.bytes == 4) {
+                            ptr[2] = y >> 16;
+                            ptr[3] = y >> 24;
+                        }
+                        c.linked = false;
+                    } else {
+                        uint32_t value = ptr[0];
+                        if (a.bytes >= 2) value |= unsigned(ptr[1]) << 8;
+                        if (a.bytes == 4) value |= unsigned(ptr[2]) << 16 | unsigned(ptr[3]) << 24;
+                        c.r[a.dest] = m == 32 ? int8_t(value) : m == 33 ? int16_t(value) : int32_t(value);
+                    }
+                } else {
+                    unsigned sa = op >> 6 & 31;
+                    uint64_t imm = int16_t(op);
+                    auto& r = c.r[a.dest];
+                    switch (m ? m : 64 + (op & 63)) {
+                        case 8: case 9: r = int32_t(x + imm); break;
+                        case 10: r = int64_t(x) < int64_t(imm); break;
+                        case 11: r = x < imm; break;
+                        case 12: r = x & uint16_t(op); break;
+                        case 13: r = x | uint16_t(op); break;
+                        case 14: r = x ^ uint16_t(op); break;
+                        case 15: r = int32_t(op << 16); break;
+                        case 25: r = x + imm; break;
+                        case 64 + 0: r = int32_t(y << sa); break;
+                        case 64 + 2: r = int32_t(uint32_t(y) >> sa); break;
+                        case 64 + 3: r = int32_t(y) >> sa; break;
+                        case 64 + 4: r = int32_t(y << (x & 31)); break;
+                        case 64 + 6: r = int32_t(uint32_t(y) >> (x & 31)); break;
+                        case 64 + 7: r = int32_t(y) >> (x & 31); break;
+                        case 64 + 33: r = int32_t(x + y); break;
+                        case 64 + 35: r = int32_t(x - y); break;
+                        case 64 + 36: r = x & y; break;
+                        case 64 + 37: r = x | y; break;
+                        case 64 + 38: r = x ^ y; break;
+                        case 64 + 39: r = ~(x | y); break;
+                        case 64 + 42: r = int64_t(x) < int64_t(y); break;
+                        case 64 + 43: r = x < y; break;
+                    }
+                }
+                c.r[0] = 0;
+                c.pc = next;
+            }
             if (a.bytes) c.access(a.store ? MipsBus::Write : MipsBus::Read, va, addr, a.bytes);
             ++count;
+            if (!direct && a.bytes) {
+                // A bus operation can invalidate the previous instruction pointer.
+                page = c.bus.direct(pa & ~1023u, 1024);
+                if (!page) break;
+            }
         }
         if (count) {
             c.retired += count;
@@ -257,17 +347,22 @@ class MipsRunner {
 
     // No refill or register changes on a failed guard.
     static const uint8_t* guard(MipsCpu& c, uint32_t va, uint32_t& pa, unsigned size, bool data, bool store) {
-        if (c.extended() || (va & (size - 1))) return nullptr;
+        return mapped(c, va, pa, size, store) && hit(c, va, pa, data)
+            ? c.bus.direct(pa, size) : nullptr;
+    }
+
+    static bool mapped(MipsCpu& c, uint32_t va, uint32_t& pa, unsigned size, bool store) {
+        if (c.extended() || (va & (size - 1))) return false;
         if (va >> 29 == 4 && c.kernel() && (c.cp0.reg[16] & 7) != 2)
             pa = va & 0x1fffffff;
         else if (!(va >> 31) && !(c.cp0.reg[12] & 4)) {
             auto& page = c.soft[(va >> 10) & 63];
             if (!(c.softPresent & (uint64_t(1) << ((va >> 10) & 63))) ||
                 page.page != va >> 10 || page.asid != uint8_t(c.cp0.reg[10]) ||
-                page.uncached || (store && !page.dirty)) return nullptr;
+                page.uncached || (store && !page.dirty)) return false;
             pa = page.frame | (va & 1023);
-        } else return nullptr;
-        return hit(c, va, pa, data) ? c.bus.direct(pa, size) : nullptr;
+        } else return false;
+        return true;
     }
 
     static bool quiet(uint32_t op) {
@@ -291,6 +386,8 @@ class MipsRunner {
     // Opt-in clients guarantee no events for the run and consume one combined
     // callback at the final PC. All other clients keep per-step callbacks.
     std::function<bool(uint32_t,unsigned)> canBatch;
+    // After canBatch approves the full interval, allow all PCs in this 1 KiB page.
+    std::function<bool(uint32_t)> batchPage;
     unsigned batchSize = 1;
     uint64_t batched{};
     uint64_t nativeOps{}, nativeLinks{};
@@ -300,16 +397,13 @@ class MipsRunner {
     bool profile = std::getenv("FROND_MIPS_STATS") != nullptr;
 
     enum class Engine { Exact, Fast };
-    explicit MipsRunner(Engine engine) : single(false), fast(engine == Engine::Fast) {
-        if (fast) lite.resize(4096, Lite{0,0,0,0,true,false,false});
-    }
+    explicit MipsRunner(Engine engine) : single(false), fast(engine == Engine::Fast) {}
 
     explicit MipsRunner(bool reference = false) : single(reference) {
         const char* env = std::getenv("FROND_MIPS_SINGLE_STEP");
         single |= env && !std::strcmp(env, "1");
         env = std::getenv("FROND_MIPS_FAST");
         fast = !single && env && !std::strcmp(env, "1");
-        if (fast) lite.resize(4096, Lite{0,0,0,0,true,false,false});
         env = std::getenv("FROND_MIPS_LINES");
         lineRuns = !single && env && !std::strcmp(env, "1");
         env = std::getenv("FROND_MIPS_NATIVE");
@@ -321,6 +415,8 @@ class MipsRunner {
     unsigned run(MipsCpu& c, unsigned limit, After after, uint64_t deadline = UINT64_MAX) {
         unsigned done = 0;
         if (native) native->publish();
+        const bool pageRuns = !single && canBatch && c.config.core == 4130 && deadline == UINT64_MAX;
+        if (pageRuns && lite.empty()) lite.resize(4096, Lite{0,0,0,0,true,false,false});
         Block* block = nullptr;
         unsigned index = 0, branches = 0;
         uint32_t base = 0, firstLine = 0;
@@ -333,11 +429,16 @@ class MipsRunner {
             auto& v = c.cp0.reg;
             // Let stepSystem finish a pending slot and sample the IRQ before its target.
             bool irq = (v[12] & 7) == 1 && (v[12] & v[13] & 0xff00);
-            auto p = single || c.trace || irq || (compact && !(v[16] & (1 << 20))) ?
-                nullptr : guard(c, va, pa, size, false, false);
-            if ((fast || lineRuns) && p && !compact && canBatch && deadline == UINT64_MAX) {
+            bool eligible = !single && !c.trace && !irq && (!compact || (v[16] & (1 << 20)));
+            auto ram = pageRuns && eligible && !compact ? c.bus.flatRam() : MipsBus::FlatRam{};
+            bool direct = ram.zeroWait && ram.base;
+            auto p = !eligible || direct ? nullptr : guard(c, va, pa, size, false, false);
+            if (direct ? mapped(c, va, pa, size, false)
+                       : (fast || lineRuns) && p && !compact && canBatch && deadline == UINT64_MAX) {
                 MipsCpu::Fault fault = MipsCpu::Ok;
-                unsigned n = fast && c.config.core == 4130 ? runFast(c, pa, limit - done, pc) : runLine(c, pa, limit - done, pc, fault);
+                unsigned n = (direct || fast) && c.config.core == 4130
+                    ? runPage(c, ram, pa, limit - done, pc)
+                    : runLine(c, pa, limit - done, pc, fault);
                 if (n) {
                     done += n;
                     c.jitInstructions += n;
@@ -350,6 +451,7 @@ class MipsRunner {
                     continue;
                 }
             }
+            if (direct) p = guard(c, va, pa, size, false, false);
             Op* decoded = nullptr;
             bool dataMiss = false;
             if (p) {

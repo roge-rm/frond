@@ -17,6 +17,10 @@ struct MipsCoreConfig {
 struct MipsBus {
     // Side-effect-free physical memory, valid until the next bus operation.
     virtual const uint8_t* direct(uint32_t, unsigned) const { return nullptr; }
+    // Zero-based RAM with no bus side effects, stable for one quiet CPU batch.
+    // zeroWait covers cache refills and writebacks, including evicted lines outside RAM.
+    struct FlatRam { uint8_t* base; unsigned size; bool zeroWait; };
+    virtual FlatRam flatRam() { return {}; }
     virtual ~MipsBus() = default;
     enum Access { Fetch, Read, Write };
     // Additional PClock cycles for an uncached transfer, refill or writeback.

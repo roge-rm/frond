@@ -517,6 +517,7 @@ struct Be300Board : MipsBus {
         asic[0x1cf4] = valid ? 1 : 2;
     }
 
+    FlatRam flatRam() override { return {ram.data(), unsigned(ram.size()), true}; }
     const uint8_t* direct(uint32_t a, unsigned n) const override {
         return uint64_t(a) + n <= ram.size() ? ram.data() + a : nullptr;
     }
