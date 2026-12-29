@@ -4,13 +4,16 @@ struct TraceCost {
         uint32_t state;
         uint16_t clocks;
     } prefix[64];
-    uint64_t fetch[2], data, branches;
+    uint64_t fetch[2], data, branches, redundant;
 
-    void prepare(const TraceOp* ops, unsigned n, unsigned state, unsigned pairPc) {
+    void prepare(const TraceOp* ops, unsigned n, unsigned state, unsigned pairPc, uint64_t fixed = 0) {
         unsigned load = state & 31, previous = state >> 5 & 31, dest = state >> 11 & 31;
         bool store = state & 1024, pair = state & 65536;
         unsigned clocks = 0;
         uint64_t seen[2]{};
+        unsigned previousLine = ~0u;
+        bool written = false;
+        redundant = 0;
         fetch[0] = fetch[1] = data = branches = 0;
         for (unsigned i = 0; i < n; ++i) {
             const auto& a = ops[i].a;
@@ -37,13 +40,24 @@ struct TraceCost {
                 if (!(seen[j] & line)) fetch[j] |= bit;
                 seen[j] |= line;
             }
-            if (a.bytes) data |= bit;
+            if (a.bytes) {
+                data |= bit;
+                // Equal 16-byte lines also coincide with the larger cache line.
+                if (!(fixed & bit)) previousLine = ~0u;
+                else {
+                    unsigned line = ops[i].va >> 4;
+                    if (line != previousLine) written = false;
+                    else if (!a.store || written) redundant |= bit;
+                    written |= a.store;
+                    previousLine = line;
+                }
+            }
             if (a.branch) branches |= bit;
         }
     }
 
     void apply(MipsCpu& c, const TraceOp* ops, unsigned n, uint32_t pa,
-               unsigned& state, unsigned& pairPc, unsigned& clocks) const {
+               unsigned& state, unsigned& pairPc, unsigned& clocks, bool repeated = false) const {
         if (!n) return;
         state = prefix[n - 1].state;
         pairPc = ops[n - 1].pc + 4;
@@ -51,11 +65,11 @@ struct TraceCost {
         c.uncached = false;
         const uint64_t mask = ~uint64_t(0) >> (64 - n);
         // Separate I/D arrays, zero wait RAM and no system operations in the trace.
-        for (auto bits = fetch[bool(c.cp0.reg[16] & 32)] & mask; bits; bits &= bits - 1) {
+        for (auto bits = repeated ? 0 : fetch[bool(c.cp0.reg[16] & 32)] & mask; bits; bits &= bits - 1) {
             unsigned pc = ops[__builtin_ctzll(bits)].pc;
             touch<MipsBus::Fetch>(c, pc, (pa & ~1023u) | (pc & 1023), 4);
         }
-        for (auto bits = data & mask; bits; bits &= bits - 1) {
+        for (auto bits = data & ~redundant & mask; bits; bits &= bits - 1) {
             const auto& o = ops[__builtin_ctzll(bits)];
             if (o.uncached) continue;
             if (o.a.store) touch<MipsBus::Write>(c, o.va, o.addr, o.a.bytes);

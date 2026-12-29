@@ -6,8 +6,9 @@ struct Trace {
         bool store = false;
     } tails[64];
     unsigned calls{}, retired{}, ramBytes{}, codeBase{};
-    bool entryDisabled{};
+    unsigned cooldown{};
     unsigned count{}, state{}, pairPc{};
+    uint64_t fixed{};
     TraceCost cost;
     TraceMemory memory;
     using Entry = unsigned (*)(uint64_t*, uint8_t*, unsigned, unsigned*);
@@ -98,6 +99,21 @@ struct Trace {
         bool hasMemory = false;
         for (unsigned i = 1; i < 32; ++i)
             if (regs[i]) emit(0xf9400000 | i << 10 | regs[i]);
+        // A linked pair may change different registers on each path.
+        if (!other && !ops[0].a.branch) {
+            unsigned checked = 0;
+            for (unsigned i = 0; i < count; ++i) {
+                auto& o = ops[i];
+                unsigned r = o.a.op >> 21 & 31;
+                if (!o.a.bytes || (dirty >> r & 1)) continue;
+                fixed |= uint64_t(1) << i;
+                if (checked >> r & 1) continue;
+                constant(16, o.va - int16_t(o.a.op));
+                emit(0x6b10001f | regs[r] << 5);
+                guard(0, 1);
+                checked |= 1u << r;
+            }
+        }
         unsigned loop = words.size();
         // The first branch selects either recorded path. Its log slot cannot
         // contain a data address, so use it to select the matching timing prefix.
@@ -113,6 +129,15 @@ struct Trace {
                     continue;
                 }
                 if (o.a.bytes) {
+                    unsigned base = m == 32 ? 0x38a06820 : m == 33 ? 0x78a06820 :
+                                    m == 35 ? 0xb8a06820 : m == 36 ? 0x38606820 :
+                                    m == 37 ? 0x78606820 : m == 40 ? 0x38206820 :
+                                    m == 41 ? 0x78206820 : 0xb8206820;
+                    if (fixed >> i & 1) {
+                        constant(16, o.addr);
+                        emit(base | 16 << 16 | y);
+                        continue;
+                    }
                     hasMemory = true;
                     // Guard the original page and alignment before accessing RAM.
                     constant(16, unsigned(int16_t(op)));
@@ -140,10 +165,6 @@ struct Trace {
                         constant(17, o.addr - o.va);
                         emit(0x0b110210);
                     }
-                    unsigned base = m == 32 ? 0x38a06820 : m == 33 ? 0x78a06820 :
-                                    m == 35 ? 0xb8a06820 : m == 36 ? 0x38606820 :
-                                    m == 37 ? 0x78606820 : m == 40 ? 0x38206820 :
-                                    m == 41 ? 0x78206820 : 0xb8206820;
                     emit(base | 16 << 16 | y);
                     continue;
                 }
@@ -222,7 +243,7 @@ struct Trace {
             munmap(p, size);
             return;
         }
-        cost.prepare(ops, count, state, pairPc);
+        cost.prepare(ops, count, state, pairPc, fixed);
         (other ? linked : entry) = reinterpret_cast<Entry>(p);
     }
 };
@@ -267,7 +288,11 @@ unsigned traceRun(MipsCpu& c, MipsBus::FlatRam ram, unsigned pa, unsigned limit,
     if (!slot.code || !slot.code->entry) return 0;
     auto& peer = traces[(key ^ 4096) & 8191];
     bool paired = peer.pc == c.pc && peer.code && peer.code->entry;
-    if (slot.code->entryDisabled && !paired && (slot.visits & 255)) return 0;
+    auto& sample = paired && (key & 4096) ? *peer.code : *slot.code;
+    if (sample.cooldown) {
+        --sample.cooldown;
+        return 0;
+    }
     ++traceStats[1];
     auto& t = *slot.code;
     if (limit < t.count || t.state != state || (pairPc == c.pc) != (t.pairPc == c.pc)) return 0;
@@ -297,12 +322,14 @@ unsigned traceRun(MipsCpu& c, MipsBus::FlatRam ram, unsigned pa, unsigned limit,
         }
         if (t.linked) alt = peer.code.get();
     }
-    if (!alt && t.entryDisabled) return 0;
     ++traceStats[3];
     unsigned addresses[128];
     unsigned done = (alt ? t.linked : t.entry)(c.r, ram.base, limit, addresses);
-    t.retired += done;
-    if (++t.calls == 64 && t.retired < 64 * 12) t.entryDisabled = true;
+    sample.retired += done;
+    if (++sample.calls == 64) {
+        if (sample.retired < 64 * 12) sample.cooldown = 4096;
+        sample.calls = sample.retired = 0;
+    }
     if (!done) return 0;
     traceOps += done;
     bool previous = false;
@@ -313,13 +340,13 @@ unsigned traceRun(MipsCpu& c, MipsBus::FlatRam ram, unsigned pa, unsigned limit,
         if (left < done && selected != previous) ++traceLinks;
         previous = selected;
         unsigned n = std::min(t.count, left);
-        for (auto bits = t.cost.data & (~uint64_t(0) >> (64 - n)); bits; bits &= bits - 1) {
+        for (auto bits = t.cost.data & ~t.fixed & (~uint64_t(0) >> (64 - n)); bits; bits &= bits - 1) {
             unsigned i = __builtin_ctzll(bits);
             auto& o = t.ops[i];
             o.va = addresses[done - left + i];
             o.addr = o.va >> 30 == 2 ? o.va & 0x1fffffffu : (o.addr & ~1023u) | (o.va & 1023);
         }
-        t.cost.apply(c, t.ops, n, pa, state, pairPc, clocks);
+        t.cost.apply(c, t.ops, n, pa, state, pairPc, clocks, left != done && !alt);
         auto& tail = t.ops[n - 1];
         c.cop = 0;
         c.refill = false;
