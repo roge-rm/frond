@@ -26,6 +26,7 @@ class LindaMachine {
 
     bool init();
     bool loadDataFlash(const std::vector<uint8_t>& raw);
+    const std::vector<uint8_t>* dataFlashImage() const;
     static std::size_t diskOnChipImageSize();
     bool loadDiskOnChip(std::vector<uint8_t> raw);
     const std::vector<uint8_t>& diskOnChipImage() const;

@@ -642,6 +642,11 @@ bool LindaMachine::init() { return hardware->init(); }
 bool LindaMachine::loadDataFlash(const std::vector<uint8_t>& raw) {
     return !hardware->processor && hardware->dataFlash && hardware->dataFlash->loadRaw(raw);
 }
+const std::vector<uint8_t>* LindaMachine::dataFlashImage() const {
+    const auto& flash = hardware->dataFlash;
+    if (!flash || !flash->ready()) return nullptr;
+    return &flash->rawImage();
+}
 std::size_t LindaMachine::diskOnChipImageSize() {
     const auto& specs = millenniumNandSpecs;
     return (std::size_t(specs.bytesPerPage) * specs.blocksPerDevice) << specs.pagesPerBlockLg2;
