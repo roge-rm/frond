@@ -5,8 +5,8 @@
 // Restore into a fresh board with its own CPU. Discard the runner after loading.
 template<class A>
 void be300State(A& a, Be300Board& b, MipsCpu& cpu) {
-    uint32_t version = 6;
-    a.Do32(version).Require(version >= 1 && version <= 6, "BE-300 version");
+    uint32_t version = 7;
+    a.Do32(version).Require(version >= 1 && version <= 7, "BE-300 version");
     cpu.state(a);
     b.units.state(a);
     if constexpr (A::loading) b.raw.resize(528 * 32768);
@@ -33,7 +33,11 @@ void be300State(A& a, Be300Board& b, MipsCpu& cpu) {
     if (version >= 4) a.Do32(sectors);
     a.Require(sectors == b.cf.bus.sectors, "BE-300 CF size");
     if (version >= 5) b.cf.camera.state(a);
-    a.Require(!sectors || !b.cf.camera.inserted, "BE-300 CF slot");
+    uint8_t expected = b.cf.link ? uint8_t(b.cf.link->kind) : 0;
+    uint8_t card = version >= 7 ? expected : 0;
+    if (version >= 7) a.Do8(card);
+    a.Require(card == expected && (bool(sectors) + bool(card) + b.cf.camera.inserted <= 1), "BE-300 CF slot");
+    if (b.cf.link) b.cf.link->state(a);
     if (sectors) {
         auto& cfg = b.cf.config;
         a.Do8(cfg.option).Do8(cfg.status).Do8(cfg.pins).Do8(cfg.copy);

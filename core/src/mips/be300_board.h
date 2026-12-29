@@ -97,12 +97,20 @@ struct Be300Board : MipsBus {
     Be300Cf cf;
     // nk 800a9810 checks bit 1 for a card change and bit 0 for ATA.
     void cfIrq() {
-        asic[0xa03c] = (asic[0xa03c] & 2) | (cf.camera.inserted ? cf.camera.irq : cf.ata.Irq());
+        asic[0xa03c] = (asic[0xa03c] & 2) | (cf.link ? cf.link->irq() : cf.camera.inserted ? cf.camera.irq : cf.ata.Irq());
         interrupt(0, asic[0xa03c] != 0);
     }
     template<class Blocks>
     bool insertCf(Blocks& blocks, bool writable) {
         if (!cf.insert(blocks, writable)) return false;
+        asic[0xa008] = 1;
+        asic[0xa03c] = 2;
+        interrupt(0,true);
+        return true;
+    }
+    bool insertCommunications(Be300Communications& card) {
+        if (cf.occupied()) return false;
+        cf.link = &card;
         asic[0xa008] = 1;
         asic[0xa03c] = 2;
         interrupt(0,true);
@@ -119,6 +127,7 @@ struct Be300Board : MipsBus {
     }
     bool ejectCf() {
         if (!cf.occupied() || (cf.bus.sectors && !cf.bus.flush(cf.bus.context))) return false;
+        if (cf.link && cf.link->disconnect) cf.link->disconnect(cf.link->context);
         cf.camera.disarm();
         cf = {};
         asic[0xa008] = 2;
@@ -296,7 +305,7 @@ struct Be300Board : MipsBus {
         }
     }
     bool quiet(const MipsCpu& cpu, unsigned clocks) const {
-        return !dock && !cf.camera.running() && !resetRequested && (!watchdog || watchdog > clocks) &&
+        return !cf.link && !dock && !cf.camera.running() && !resetRequested && (!watchdog || watchdog > clocks) &&
                (!down || scan + clocks < units.hz * 9 / 200) &&
                audioClock + uint64_t(clocks) * 44100 < units.hz && units.quiet(cpu, clocks);
     }
@@ -319,6 +328,7 @@ struct Be300Board : MipsBus {
             clocks += wait;
             sample(wait);
         }
+        if (cf.link && (asic[0xa000]&1) && cf.link->advance(clocks,units.hz)) cfIrq();
         if (cf.camera.inserted && (asic[0xa000]&1) && cf.camera.advance(clocks,units.hz)) cfIrq();
         sound(clocks);
         if (watchdog) {
@@ -542,7 +552,7 @@ struct Be300Board : MipsBus {
             } else if (a == 0xa420 && command == 0x70) v = status;
             else v = load(&asic[a], n);
             if (a == 0x300) v = (v & ~0x3c00u) | (down ? 0x2000 : (v & 2) ? 0x1000 : 0x400);
-            if (a == 0xa008 && cf.camera.irq) v &= ~uint64_t(1);
+            if (a == 0xa008 && (cf.camera.irq || (cf.link && cf.link->irq()))) v &= ~uint64_t(1);
             if (a == 0x1b10) v |= 0x40;  // No PC Card jacket (nk 8007b134)
             if (a == 0xa1a4) v = eeprom.output;
         } else return units.read(a, n, v);
