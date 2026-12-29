@@ -43,6 +43,7 @@ SOURCE_CXX = 						\
 	newton_image.cpp \
 	x51v_image.cpp \
 	p900_image.cpp \
+	nokia_s80_image.cpp \
 	jornada720_image.cpp \
 	jornada820_image.cpp \
 	magiccap_image.cpp \
@@ -59,6 +60,7 @@ SOURCE_CXX = 						\
 	modem/MRouterCable.cpp \
 	modem/PppServer.cpp				\
 	radio/CellularLink.cpp \
+	radio/PhoneLine.cpp \
 	radio/Cmux.cpp \
 	radio/MessagingStore.cpp \
 	radio/MessagingRouter.cpp \
@@ -95,6 +97,12 @@ SOURCE_CXX = 						\
 	device/WindowsMobileDevice.cpp \
 	device/WindowsMobilePim.cpp \
 	device/PalmDevice.cpp \
+	sync/PhoneBackup.cpp \
+	sync/SyncMl.cpp \
+	sync/SyncMlDoc.cpp \
+	sync/SyncMlWbxml.cpp \
+	sync/NokiaSync.cpp \
+	sync/VObject.cpp \
 	sync/MagicCapSync.cpp \
 	sync/PimRecord.cpp			\
 	sync/PimRules.cpp				\

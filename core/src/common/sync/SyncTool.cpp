@@ -142,7 +142,7 @@ int main(int argc, char** argv) {
                 std::cerr << path << ": can't be read" << std::endl, ++failed;
                 continue;
             }
-            if (!profile.QueueInstall(device, name, file, item, error, IsCabFileName(name) ? "cab" : "ram")) {
+            if (!profile.QueueInstall(device, name, file, item, error, InstallTarget(name))) {
                 std::cerr << path << ": " << error << std::endl, ++failed;
                 continue;
             }

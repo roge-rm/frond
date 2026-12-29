@@ -78,6 +78,8 @@ struct Traits {
     bool phone{false};
     // Hold is the Treos' ringer switch.
     bool silentSwitch{false};
+    // The phone's radio has a switch here. A P-series phone has its own, and starts with the radio off.
+    bool phonePower{false};
     // A Zaurus can start Sharp's update mode.
     bool updateMode{false};
 };
@@ -94,14 +96,15 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.listsPresentOnly = t.runs68k || frondFirmware::isPsion(device);
     t.keyboard = frondFirmware::runs(device, DeviceHardware5::infraredKeyboard);
     t.hasKeyboard = frondFirmware::has(device, DeviceHardware5::infraredKeyboard);
-    t.phone = deviceTypeIsPxaTreo5(profile.deviceType) || profile.deviceType == deviceTypePalmTreo600;
+    t.phonePower = deviceTypeIsPxaTreo5(profile.deviceType) || profile.deviceType == deviceTypePalmTreo600;
+    t.phone = t.phonePower || frondFirmware::isRita(device);
     t.silentSwitch = deviceHoldIsSilent5(profile.deviceType);
     t.builtInKeyboard = !t.hasKeyboard;
     t.cardNetwork = deviceTypeIsZaurus5(int(device));
     t.microphone = frondFirmware::runs(device, DeviceHardware5::microphone);
     t.hasMicrophone = frondFirmware::has(device, DeviceHardware5::microphone);
-    t.network = frondFirmware::runs(device, DeviceHardware5::network);
-    t.hasNetwork = profile.deviceType != deviceTypePalmTungstenW &&
+    t.network = !frondFirmware::folds(device) && frondFirmware::runs(device, DeviceHardware5::network);
+    t.hasNetwork = profile.deviceType != deviceTypePalmTungstenW && !frondFirmware::folds(device) &&
         frondFirmware::has(device, DeviceHardware5::network);
     t.sound = caps.sound;
     t.palmOs = frondFirmware::palmOs(device);
@@ -110,7 +113,7 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.hardReset = device == frondFirmware::Device::automatic ||
                   frondControl::MachineControl(int(device)).supports(frondControl::Action::HardReset);
     t.saveCopy = !frondFirmware::hasInternalDisk(device);
-    t.cardSlot = profile.frontend.sdSlot || profile.frontend.memoryStick ||
+    t.cardSlot = profile.frontend.sdSlot || profile.frontend.memoryStick || frondFirmware::folds(device) ||
                  frondFirmware::isMaemo(device);
     t.powerKey = powerSupported;
     t.gamepad = profile.frontend.clieGamepad;
@@ -136,6 +139,9 @@ inline bool internalFiles(frondFirmware::Device device) {
 inline bool palmBackups(frondFirmware::Device device) {
     return frondFirmware::palmOs(device) && frondFirmware::guestServices(device) && internalFiles(device);
 }
+
+// A Sony Ericsson phone installs, backs up and restores over its PC link.
+inline bool phoneLink(frondFirmware::Device device) { return frondFirmware::isRita(device); }
 
 enum class Id { Hold, Keyboard, Gamepad, Microphone, Network, Phone, SyncManager, Applications, Storage, Display, Connections, PcLink, Screenshot, TouchControls, HideBar, FullScreen,
                 Save, SaveCopy, Log, Reset, UpdateMode, HardReset, SaveStop };

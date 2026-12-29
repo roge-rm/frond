@@ -259,6 +259,12 @@ class MainWindow : public QMainWindow {
     void psionFilesReply(bool ok, const QString& message);
     // Backs C: up to, or restores it from, a folder the user picks.
     void psionBackup(bool restore);
+    // A Sony Ericsson phone's backups, kept in its sync profile.
+    void phoneBackup(bool restore);
+    void phoneBackupsListed(const QString& message);
+    void askJobQuestion(const QString& question);
+    // Asks for the machine's sync profile when it has none. False when there still is none.
+    bool syncAssigned();
     void newtonDock(const QString& action);
     void internalNext();
     void internalReply(bool ok, const QString& message, bool cancelled = false);
@@ -276,6 +282,7 @@ class MainWindow : public QMainWindow {
     // The window scale in quarter steps of the Size choice in prefs; resolvedScale is what the running window uses.
     int sizeQuartersFor(const frondSessions::Preferences& prefs, frondFirmware::Device device) const;
     void followLayout(int oldQuarters, const frondSessions::Preferences& before);
+    void resizeToLayout();
     int resolvedScale{4};
     QString outputFile(const QString& title, const QString& filter, const QString& defaultName);
     DesktopClient client;
@@ -403,7 +410,7 @@ class MainWindow : public QMainWindow {
     GdbRelay gdbRelay;
     QString core, core68k, sessionPath, savingPath, pendingCopy, copyStaging;
     bool hardResetAfterSave{false};
-    std::unique_ptr<QLockFile> sessionLock, copyLock;
+    std::unique_ptr<QLockFile> sessionLock, copyLock, firmwareLaunchLock;
     QComboBox *network, *serial, *usb, *irda;
     QSpinBox* serialPort;
     QSpinBox* usbPort;
@@ -484,6 +491,9 @@ class MainWindow : public QMainWindow {
     QString treoLid;  // open or closed; empty until the core answers
     void showRitaFlip(const QString& state);
     void showTreoLid(const QString& state);
+    // The core's command that opens and closes this device.
+    QString lidCommand() const;
+    bool foldedShut() const;
     void showPsionCase(const QString& state);
     QLabel* zaurusLidLabel{nullptr};
     QComboBox* zaurusLid{nullptr};

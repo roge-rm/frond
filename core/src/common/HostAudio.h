@@ -25,7 +25,7 @@ struct HostAudio {
         // Other unsupported runners keep a grey row where the app lists all settings.
         androidQueue = !deviceProfileRuns68k5(type) && os != DeviceOs5::epoc && os != DeviceOs5::magiccap &&
                        board != DeviceBoard5::sh7707HpLx && board != DeviceBoard5::s3c2410DeviceEmulator &&
-                       board != DeviceBoard5::rita;
+                       os != DeviceOs5::symbian;
         desktopQueue = deviceProfileRunnerEligible5(type) || board == DeviceBoard5::s3c2442Rx1950 ||
                        board == DeviceBoard5::s3c2442Rx5915 || board == DeviceBoard5::pxa270Spitz ||
                        board == DeviceBoard5::pxa255H4350 || board == DeviceBoard5::pxa310Ipaq210;

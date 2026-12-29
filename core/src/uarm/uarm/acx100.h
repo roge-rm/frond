@@ -39,7 +39,7 @@ class Acx100 {
         irqScan = 0x2000, irqStarted = 0x4000,
     };
 
-    enum class Board { rx1950, h4350 };
+    enum class Board { rx1950, h4350, nokia9500 };
     explicit Acx100(Board board = Board::rx1950);
     // Power on or the reset line: registers to their reset values, the CPU halted, memory cleared.
     void reset();
@@ -130,6 +130,7 @@ class Acx100 {
     std::map<uint16_t, std::vector<uint8_t>> ies;
     std::vector<uint8_t> probeTemplate;
 
+    void advanceMemoryPort();
     uint32_t reg(uint32_t offset, uint64_t now);
     void setReg(uint32_t offset, uint32_t value, uint64_t now);
     uint32_t mem32(uint32_t address) const;

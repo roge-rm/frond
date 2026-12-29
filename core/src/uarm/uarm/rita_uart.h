@@ -12,7 +12,9 @@ class RitaUart {
 
     void connect(Transmit callback, void* context, unsigned channel);
     void setBaudBase(uint32_t rate) { baudBase = rate; }
+    void setRxLevel0(unsigned count) { rxLevel0 = count; }
     void setRxLevel1(unsigned count) { rxLevel1 = count; }
+    void setRxLevel2(unsigned count) { rxLevel2 = count; }
     void restartRxTimeoutOnDivisorChange() { restartRxTimeout = true; }
     bool receive(uint8_t value);
     size_t receiveSpace() const { return wireCapacity - rxWire.size(); }
@@ -70,7 +72,7 @@ class RitaUart {
     uint16_t divisor = 1;
     uint8_t ier = 0, lcr = 0, mcr = 0, fifoControl = 0, scratch = 0;
     uint8_t inputs = 0, modemStatus = 0;
-    unsigned rxLevel1 = 16;
+    unsigned rxLevel0 = 1, rxLevel1 = 16, rxLevel2 = 32;
     bool txIrq = true, overrun = false;
     bool restartRxTimeout = false;
     bool lineBreak = false;

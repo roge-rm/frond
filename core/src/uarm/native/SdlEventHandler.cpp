@@ -2,6 +2,7 @@
 #include "JornadaKeyboardMapping.h"
 #include "zaurus_collie_keys.h"
 #include "TosaKeyboardMapping.h"
+#include "NokiaS80KeyboardMapping.h"
 #include "NokiaN8x0Soc.h"
 #include "DeviceEmulatorKeys.h"
 
@@ -466,6 +467,11 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                 const bool sibo = deviceTypeIsSibo5(soc->GetDeviceType());
                 const bool h4350 = soc->GetDeviceType() == deviceTypeH4350;
                 const auto* profile = deviceProfile5(soc->GetDeviceType());
+                const bool nokiaS80 = deviceTypeIsNokiaS80v25(soc->GetDeviceType());
+                if (!shortcutSink && controlView.fold && event.key.keysym.scancode == SDL_SCANCODE_F11) {
+                    if (!event.key.repeat) soc->SetFoldOpen(!controlView.fold->open);
+                    break;
+                }
                 if (!shortcutSink && profile && profile->board == DeviceBoard5::rita &&
                     event.key.keysym.scancode == SDL_SCANCODE_F11) {
                     if (!event.key.repeat) {
@@ -486,7 +492,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                 if (shortcutSink && !(sibo && event.key.keysym.scancode == SDL_SCANCODE_F11)) {
                     if (const auto name = shortcutName(event.key.keysym.sym, event.key.keysym.mod, soc->KeyboardAttached(),
                                                        controlView.zaurus.has_value() || controlView.deviceEmulator.has_value() || revo || hp360lx || sibo ||
-                                                       h4350 || jornada || collie || deviceTypeIsClieUx5(soc->GetDeviceType()))) {
+                                                       h4350 || jornada || collie || nokiaS80 || deviceTypeIsClieUx5(soc->GetDeviceType()))) {
                         if (!event.key.repeat) shortcutSink(*name);
                         break;
                     }
@@ -531,6 +537,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                     else if (sibo) builtIn = siboHostKey(scan, soc->GetDeviceType(),
                                                         controlView.sibo == SiboVariant::workaboutLaser);
                     else if (hp360lx) builtIn = hp360lxHostKey(event.key.keysym);
+                    else if (nokiaS80) builtIn = nokiaS80HostKey(scan, !controlView.fold || controlView.fold->open);
                     else if (jornada) builtIn = jornadaHostKey(scan, jornada820);
                     else if (collie) builtIn = collieHostKey(scan);
                     else if (controlView.deviceEmulator) builtIn = FallbackKey(event.key.keysym);
@@ -756,6 +763,10 @@ void SdlEventHandler::SetView(DeviceControlView controlView, float scale) {
     if (controlView.deviceEmulator) {
         width = controlView.deviceEmulator->screenWidth;
         height = controlView.deviceEmulator->screenHeight;
+    }
+    if (controlView.fold) {
+        width = controlView.fold->width;
+        height = controlView.fold->height;
     }
     if (followsDevice) {
         shownControls = &deviceControls(soc->GetDeviceType(), controlView);

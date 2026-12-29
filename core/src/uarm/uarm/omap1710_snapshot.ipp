@@ -118,37 +118,6 @@ struct Omap1710SnapshotCodec {
     }
 
     template <class A>
-    static void mmc(A& a, Omap1710Mmc& mmc) {
-        bool present = mmc.present();
-        a.DoBool(present).DoBool(mmc.powered).DoBool(mmc.writing)
-            .Do32(mmc.remainingBlocks).Do32(mmc.blockLength).Do32(mmc.cursor);
-        registers(a, mmc.block);
-        registers(a, mmc.regs);
-        a.Require(mmc.remainingBlocks <= 2048 && mmc.blockLength <= mmc.block.size() &&
-                  mmc.cursor <= mmc.blockLength &&
-                  (!mmc.remainingBlocks || (present && mmc.blockLength && mmc.cursor < mmc.blockLength)),
-                  "OMAP1710 MMC transfer");
-
-        std::vector<uint8_t> card;
-        if constexpr (!A::loading) {
-            if (present) vsdMachineSave(mmc.card, card);
-        }
-        a.DoVector(card, 2048);
-        if constexpr (A::loading) {
-            if (!a.ok()) return;
-            if (!present) {
-                a.Require(card.empty(), "OMAP1710 absent MMC state");
-                return;
-            }
-            // Mount sets up callbacks and identifies the current backing without touching its bytes.
-            const auto remaining = mmc.remainingBlocks;
-            a.Require(mmc.mount(false), "OMAP1710 MMC backing");
-            mmc.remainingBlocks = remaining;
-            if (a.ok()) a.Require(vsdMachineLoad(mmc.card, card.data(), card.size()), "OMAP1710 MMC protocol");
-        }
-    }
-
-    template <class A>
     static void dsp(A& a, Omap1710Dsp& d) {
         for (auto& entry : d.entries) registers(a, entry);
         registers(a, d.registers);
@@ -190,7 +159,7 @@ struct Omap1710SnapshotCodec {
         b.usb.state(a);
         a.Do64(b.usbResetEnd).DoBool(b.usbCable).DoBool(b.charger);
         a.Require(b.usb.valid(), "OMAP1710 USB controller");
-        mmc(a, b.mmc);
+        b.mmc.archive(a);
         registers(a, b.otg);
         for (auto& port : b.mcbsp) registers(a, port);
         dsp(a, b.dsp);

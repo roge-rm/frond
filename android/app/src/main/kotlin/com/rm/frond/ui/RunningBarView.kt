@@ -391,6 +391,7 @@ private fun MenuDialogs(state: RunningBarState, actions: RunningBarActions) {
         }
     }
     LaunchedEffect(model.internal != null) { if (model.internal != null) actions.closeSheet() }
+    model.phoneJobs?.let { PhoneDialogs(it, model.busy != null, state) }
     model.psion?.let { files ->
         if (files.path != null) {
             val snackbar = remember { SnackbarHostState() }

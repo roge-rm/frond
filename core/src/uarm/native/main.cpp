@@ -1,3 +1,4 @@
+#include "SymbianConnections.h"
 #include "sibo_accessories.h"
 #include <stdexcept>
 #pragma GCC diagnostic ignored "-Wmultichar"
@@ -30,6 +31,7 @@
 #include "DesktopControl.h"
 #include "JornadaSoc.h"
 #include "RitaSoc.h"
+#include "HelenSoc.h"
 #include "WindowId.h"
 #include "CardSwap.h"
 #include "CardTool.h"
@@ -97,6 +99,7 @@ void frondGuestAttentionChanged(int ledColour, bool vibrate, bool lamp);
 #include "device_type5.h"
 #include "x51v_doc_image.h"
 #include "x51v_image.h"
+#include "nokia_s80_image.h"
 #include "p900_image.h"
 #include "jornada720_image.h"
 #include "jornada820_image.h"
@@ -160,6 +163,7 @@ using namespace std;
 struct Options {
     string norOrSession;
     optional<string> p900Rolf, p900CDrive;
+    optional<string> nokiaLanguage, nokiaUser;
     optional<string> nand;
     optional<string> sd;
     bool pcCard = false;
@@ -178,6 +182,7 @@ struct Options {
     bool smoothLcd;
     bool hideKeyboard;
     optional<bool> sliderOpen;
+    optional<bool> foldOpen;
     // The button bar art and its keys start left out (a host using a controller).
     bool hideButtons;
     // The CLIÉ game controller at start (the machine setting); unset keeps the session's.
@@ -504,6 +509,15 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "Sony Ericsson session requires its firmware and saved machine state" << endl;
             return false;
         }
+        const bool helen = profile->board == DeviceBoard5::omap1510Helen;
+        const bool helenOtherMedia = std::any_of(contents.media.begin(), contents.media.end(),
+            [](const auto& media) { return media.kind != frondMachine::kindSd; });
+        if (helen && (!HelenSoc::MatchesFirmware(contents.nor) || !contents.nand.empty() || !contents.memory.empty() ||
+                      helenOtherMedia || contents.savestate.empty() || contents.ramSize != profile->minRam ||
+                      contents.displayMode != int(profile->defaultDisplay))) {
+            cerr << "Nokia session requires its firmware and saved machine state" << endl;
+            return false;
+        }
         const bool collie = sessionDevice == deviceTypeZaurusCollie;
         const bool sa1110 = collie || deviceTypeIsJornada5(sessionDevice);
         if (sa1110) {
@@ -776,7 +790,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         sdSwapped = contents.sdSwapped;
         sd2Swapped = contents.sd2Swapped;
         msSwapped = contents.msSwapped;
-        if (rita || x51v || hplx || sa1110 || siboSession || ipaq210 || clieRom || sessionDevice == deviceTypeMicrosoftDeviceEmulator ||
+        if (rita || helen || x51v || hplx || sa1110 || siboSession || ipaq210 || clieRom || sessionDevice == deviceTypeMicrosoftDeviceEmulator ||
             sessionDevice == deviceTypeNokia770 || profile->cohort == DeviceCohort5::magiccapRom) return true;
         if (profile->board == DeviceBoard5::s3c2442Rx5915) {
             // The kernel region, the flash and, once saved, the machine state, which holds SDRAM.
@@ -998,6 +1012,46 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         const auto* image = norOrSessionData.get();
         const auto* requestedProfile = deviceProfile5(requestedDevice);
+        const std::string_view coreFile(reinterpret_cast<const char*>(image), norOrSessionLen);
+        const bool namedNokiaS80 = deviceTypeIsNokiaS80v25(requestedDevice);
+        if (namedNokiaS80 || options.nokiaLanguage || options.nokiaUser ||
+            (norOrSessionLen && image[0] == 0xa2 && nokiaS80Image::LooksLikeCore(coreFile))) {
+            if (options.nand || (requestedDevice != deviceTypeInvalid && !namedNokiaS80)) {
+                cerr << "Nokia Communicator firmware needs its core, language pack and user disk." << endl;
+                return false;
+            }
+            unique_ptr<uint8_t[]> language, user;
+            size_t languageSize{}, userSize{};
+            if (options.nokiaLanguage && !util::ReadFile(options.nokiaLanguage, language, languageSize)) return false;
+            if (options.nokiaUser && !util::ReadFile(options.nokiaUser, user, userSize)) return false;
+            nokiaS80Image::Firmware firmware;
+            auto wanted = nokiaS80Image::Model::unknown;
+            if (requestedDevice == deviceTypeNokia9300) wanted = nokiaS80Image::Model::nokia9300;
+            if (requestedDevice == deviceTypeNokia9500) wanted = nokiaS80Image::Model::nokia9500;
+            if (requestedDevice == deviceTypeNokia9300i) wanted = nokiaS80Image::Model::nokia9300i;
+            const auto status = nokiaS80Image::Import(
+                coreFile, std::string_view(reinterpret_cast<const char*>(language.get()), languageSize),
+                std::string_view(reinterpret_cast<const char*>(user.get()), userSize),
+                wanted, firmware);
+            if (status != nokiaS80Image::Status::accepted) {
+                cerr << nokiaS80Image::Error(status) << endl;
+                return false;
+            }
+            const auto packed = HelenSoc::PackFirmware(firmware);
+            if (packed.empty()) {
+                cerr << "The Nokia firmware doesn't fit its disk." << endl;
+                return false;
+            }
+            switch (firmware.model) {
+                case nokiaS80Image::Model::nokia9500: requestedDevice = deviceTypeNokia9500; break;
+                case nokiaS80Image::Model::nokia9300i: requestedDevice = deviceTypeNokia9300i; break;
+                default: requestedDevice = deviceTypeNokia9300; break;
+            }
+            auto firmwareBytes = std::make_unique<uint8_t[]>(packed.size());
+            std::copy(packed.begin(), packed.end(), firmwareBytes.get());
+            nor = {packed.size(), firmwareBytes.release()};
+            return true;
+        }
         // The rx5915 starts from its OS disk. Its root store is named and refused.
         rx5915Image::Info rx5915;
         const auto rx5915Status = rx5915Image::Inspect(image, norOrSessionLen, &rx5915);
@@ -3418,8 +3472,18 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool collie = deviceType == deviceTypeZaurusCollie;
         const bool sa1110 = jornada || collie;
         const bool rita = deviceProfile5(deviceType) && deviceProfile5(deviceType)->board == DeviceBoard5::rita;
-        if (options.pcLinkCable && !rita) {
-            cerr << "--pc-link-cable requires a Sony Ericsson P-series phone." << endl;
+        const bool helen = deviceProfile5(deviceType) && deviceProfile5(deviceType)->board == DeviceBoard5::omap1510Helen;
+        if (rita || helen) {
+            using Port = DeviceHardware5;
+            if ((options.infrared && !frond::symbian::routed(deviceType, Port::infrared, *options.infrared)) ||
+                (options.bluetooth && !frond::symbian::routed(deviceType, Port::bluetooth, *options.bluetooth)) ||
+                (options.usb && *options.usb != "off" && !frond::symbian::routed(deviceType, Port::usb, *options.usb))) {
+                cerr << "This connection is unavailable on this phone." << endl;
+                return false;
+            }
+        }
+        if (options.pcLinkCable && !rita && !helen) {
+            cerr << "--pc-link-cable requires a Sony Ericsson P-series phone or Nokia Communicator." << endl;
             return false;
         }
         const auto releaseX51vDisk = [fromSession = sessionDevice != deviceTypeInvalid](uint8_t* bytes) {
@@ -3547,11 +3611,13 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "--serial plp-printer needs a Psion with a serial port" << endl;
             return false;
         }
+        if (options.foldOpen && deviceClosedArt(deviceArt(deviceType)) == DeviceArt::none)
+            throw runtime_error("--fold is for a machine that folds shut");
         const bool tungstenT = deviceTypeIsPalmOmap15xx5(deviceType);
         const bool hasSlider = deviceTypeHasSlider5(deviceType);
         if (options.sliderOpen && !hasSlider) throw runtime_error("--slider requires a Tungsten T, T2, T3 or Zire 71");
         const bool pxaTungsten = deviceTypeIsPxaTungsten5(deviceType);
-        const bool fastByDefault = collie || a300 || rita || pxaTungsten || tungstenT || zaurus || revo || deviceType == deviceTypeZire31 || z22 || treo || treoStaged || t5 || lifeDrive || mde || h4350 || x51v || rx5915 || ipaq210 || clieHhe || n8x0;
+        const bool fastByDefault = collie || a300 || rita || helen || pxaTungsten || tungstenT || zaurus || revo || deviceType == deviceTypeZire31 || z22 || treo || treoStaged || t5 || lifeDrive || mde || h4350 || x51v || rx5915 || ipaq210 || clieHhe || n8x0;
         const bool fastEngine = options.engine.value_or(fastByDefault ? "fast" : "exact") == "fast";
         if (rx5915 && (options.gdbPort || options.experimentalFastAudio)) {
             cerr << "--gdb and --fast-audio are not available on the rx5915" << endl;
@@ -3595,7 +3661,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool unknownIdentity = romInfo.IsValid() && romInfo.GetDeviceType() == deviceTypeInvalid &&
             (romInfo.GetCompanyId() == 0x736f6e79 /* sony */ || !deviceProfile5(deviceType) ||
              (!treoStaged && deviceProfile5(deviceType)->detect != DeviceDetect5::norSize));
-        const bool identityFailed = !a300 && !rita && !magicCap && !maemo && !zaurus && !ipaq210 && !clieHhe && !sa1110 && (
+        const bool identityFailed = !a300 && !rita && !helen && !magicCap && !maemo && !zaurus && !ipaq210 && !clieHhe && !sa1110 && (
             (romInfo.IsValid() && deviceProfile5(romInfo.GetDeviceType()) && !deviceProfileTakesArmRom5(deviceType, romInfo.GetDeviceType())) ||
             unknownIdentity ||
             (!revo && !z22 && !treo && !treoStaged && !t5 && !lifeDrive && !hplx && !siboDevice && !(deviceProfile5(deviceType) && deviceProfile5(deviceType)->detect == DeviceDetect5::norSize) && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid)) ||
@@ -3666,6 +3732,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "device: hp-360lx (Windows CE ROM, " << nor.size << " bytes)" << endl;
         } else if (rita) {
             cerr << "device: " << deviceName5(deviceType) << " (Sony Ericsson flash set)" << endl;
+        } else if (helen) {
+            cerr << "device: " << deviceName5(deviceType) << " (Nokia flash set)" << endl;
         } else if (sa1110) {
             cerr << "device: " << deviceName5(deviceType) << " ("
                  << (collie ? "NOR" : "Windows CE ROM") << ", " << nor.size << " bytes)" << endl;
@@ -3677,7 +3745,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             romInfo.Print(cerr, deviceType);
         }
 
-        if (!rita && !magicCap && !anyRom && !zaurus && !a300 && !revo && !z22 && !treo && !treoStaged && !t5 && !lifeDrive && !h4350 && !x51v && !rx5915 && !hplx && !sa1110 && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
+        if (!rita && !helen && !magicCap && !anyRom && !zaurus && !a300 && !revo && !z22 && !treo && !treoStaged && !t5 && !lifeDrive && !h4350 && !x51v && !rx5915 && !hplx && !sa1110 && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
             return false;
 
         // A new rx1950 takes HP's CEBL.nbf as its NOR and an OS .nbf (HP's CEOS.nbf, or one that lays out the same) as --nand, made into the 64 MB flash here.
@@ -3742,7 +3810,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                                                                                            : romInfo.GetRecommendedRamSize();
         // The ROM header doesn't distinguish the Zodiac models or report their RAM sizes.
         if (!options.ramSize && sessionDevice == deviceTypeInvalid &&
-            (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || ipaq210 || zaurus || a300 || revo || z22 || treo || treoStaged || t5 || lifeDrive || h4350 || x51v || rx5915 || hplx || sa1110 || clieHhe || maemo || magicCap || rita))
+            (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || ipaq210 || zaurus || a300 || revo || z22 || treo || treoStaged || t5 || lifeDrive || h4350 || x51v || rx5915 || hplx || sa1110 || clieHhe || maemo || magicCap || rita || helen))
             ramSize = deviceType == deviceTypeGeofoxOne ? 16u << 20 :
                       deviceType == deviceTypePsionSeries5 || deviceType == deviceTypeOregonOsaris ? 8u << 20 :
                       deviceProfile5(deviceType)->minRam;
@@ -3763,7 +3831,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return false;
         }
 
-        auto firmwareError = clieHhe || x51v || rx5915 || sa1110 || rita ? DeviceFirmwareError5::none : deviceProfileValidateFirmware5(deviceType, nor.size, nand.size,
+        auto firmwareError = clieHhe || x51v || rx5915 || sa1110 || rita || helen ? DeviceFirmwareError5::none : deviceProfileValidateFirmware5(deviceType, nor.size, nand.size,
             sessionDevice != deviceTypeInvalid, options.nand.has_value() || zaurus || z22 || treoStaged || t5 || ipaq210 || maemo, romInfo.GetFirmwareVariant());
         if (firmwareError == DeviceFirmwareError5::none && romInfo.IsValid())
             firmwareError = deviceProfileValidateNorLayout5(deviceType, romInfo.GetHeaderOffset(),
@@ -3788,7 +3856,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
 
         // Windows CE, EPOC and Linux boards also run here.
-        if (!rita && !treoStaged && !pxaTungsten && !t5 && !lifeDrive && !deviceProfileRunnerEligible5(deviceType) && !magicCap && !rx1950 && !zaurus && !a300 && !revo && !h4350 && !x51v && !rx5915 && !hplx &&
+        if (!rita && !helen && !treoStaged && !pxaTungsten && !t5 && !lifeDrive && !deviceProfileRunnerEligible5(deviceType) && !magicCap && !rx1950 && !zaurus && !a300 && !revo && !h4350 && !x51v && !rx5915 && !hplx &&
             !sa1110 && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo && !deviceTypeIsClieNx5(deviceType)) {
             cerr << deviceName5(deviceType) << ": native board is not implemented" << endl;
             return false;
@@ -3898,7 +3966,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         const int gdbPort = options.gdbPort ? static_cast<int>(*options.gdbPort) : -1;
 
-        if (options.desktopSocket && !rita && !magicCap && !revo && !x51v && !sa1110 && !rx5915 && !deviceTypeIsClieNx5(deviceType) && !deviceProfileSupportsDesktop5(deviceType)) {
+        if (options.desktopSocket && !rita && !helen && !magicCap && !revo && !x51v && !sa1110 && !rx5915 && !deviceTypeIsClieNx5(deviceType) && !deviceProfileSupportsDesktop5(deviceType)) {
             cerr << deviceProfile5(deviceType)->displayName << " doesn't run in the desktop app yet" << endl;
             return false;
         }
@@ -3976,6 +4044,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         unique_ptr<deviceEmulator::Soc> mdeSoc;
         std::unique_ptr<RitaSoc> ritaSoc;
+        std::unique_ptr<HelenSoc> helenSoc;
         if (rita) {
             if (options.gdbPort || options.lowLatencyQueue) {
                 cerr << "GDB and low-latency audio are unavailable on Sony Ericsson phones" << endl;
@@ -3993,6 +4062,22 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 return false;
             }
             soc = ritaSoc.get();
+        } else if (helen) {
+            if (options.gdbPort || options.lowLatencyQueue) {
+                cerr << "GDB and low-latency audio are unavailable on Nokia Series 80 phones" << endl;
+                return false;
+            }
+            const auto* bytes = static_cast<const uint8_t*>(nor.data);
+            helenSoc = HelenSoc::Create(deviceType, {bytes, bytes + nor.size},
+                                        fastEngine ? HelenMachine::Engine::fast : HelenMachine::Engine::exact);
+            if (sessionDevice != deviceTypeInvalid) free(nor.data);
+            else delete[] bytes;
+            nor = {};
+            if (!helenSoc) {
+                cerr << "Could not initialise the Nokia phone" << endl;
+                return false;
+            }
+            soc = helenSoc.get();
         } else if (sa1110) {
             string why;
             const auto* bytes = static_cast<const uint8_t*>(nor.data);
@@ -4460,6 +4545,13 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 cerr << "Messaging Centre is unavailable for this session" << endl;
         }
 
+        if ((helen || rita) && options.messagingFolder && options.messagingMachine) {
+            const auto line = frondRadio::MessagingCentre::Attach(*options.messagingFolder,
+                                                                 *options.messagingMachine, {true, true});
+            if (!line || !(helen ? helenSoc->SetMessaging(line->router, line->mms, line->number)
+                                 : ritaSoc->SetMessaging(line->router, line->mms, line->number, line->capabilities)))
+                cerr << "Messaging Centre is unavailable for this session" << endl;
+        }
         if (board != DeviceBoard5::imx1Zodiac && (options.musicHooks || options.musicSoundFont || options.musicMidiOut))
             cerr << "--music-hooks, --music-soundfont and --music-midi-out are for the Tapwave Zodiac only; ignored" << endl;
 
@@ -4938,6 +5030,17 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             controlView.sibo = options.workaboutSerial == "laser" ?
                 SiboVariant::workaboutLaser : siboVariant(deviceType);
         if (mde) controlView.deviceEmulator = mdeSoc->Skin();
+        // A machine that folds shut shows the screen it was left at, or the one asked for.
+        const bool folds = soc->Fold().has_value();
+        auto applyFold = [&](const FoldView& fold) {
+            controlView.fold = fold;
+            displayConfiguration.width = fold.width;
+            displayConfiguration.height = fold.height;
+        };
+        if (folds) {
+            if (options.foldOpen) soc->SetFoldOpen(*options.foldOpen);
+            applyFold(*soc->Fold());
+        }
         auto applyFlip = [&](RitaBoard::Flip flip) {
             controlView.p910FlipOpen = deviceType == deviceTypeSonyEricssonP910 && flip == RitaBoard::Flip::open;
             controlView.keyboard = flip == RitaBoard::Flip::closed || controlView.p910FlipOpen;
@@ -4947,7 +5050,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         auto drawnFlip = rita ? ritaSoc->Flip() : RitaBoard::Flip::open;
         std::atomic<RitaBoard::Flip> publishedFlip{drawnFlip};
         if (rita) applyFlip(drawnFlip);
-        if (revo || treo || treoStaged || deviceType == deviceTypePalmTreo600 || h4350 || sa1110 || siboDevice || mde || deviceType == deviceTypeHp360lx)
+        if (revo || treo || treoStaged || deviceType == deviceTypePalmTreo600 || h4350 || sa1110 || siboDevice || mde || folds || deviceType == deviceTypeHp360lx)
             controlView.keyboard = display.keyboard;
         if (deviceType == deviceTypeNokiaN810 && n8x0Machine) {
             controlView.keyboard = display.keyboard;
@@ -5178,7 +5281,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             camera.attach = [&](const CameraSource* source) {
                 if (soc->PowerSleeping()) return false;
                 if (n8x0Machine) n8x0Machine->SetCameraSource(source);
-                if (n900Machine) n900Machine->SetCameraSource(source);
+                else if (n900Machine) n900Machine->SetCameraSource(source);
+                else if (helenSoc) helenSoc->SetCameraSource(source);
                 else if (clieMachine) clieMachine->SetCameraSource(source);
                 else if (tjSoc) tjSoc->SetCameraSource(source);
                 else if (tungstenSoc) tungstenSoc->SetCameraSource(source);
@@ -5187,7 +5291,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             };
             camera.detach = [&] {
                 if (n8x0Machine) n8x0Machine->SetCameraSource(nullptr);
-                if (n900Machine) n900Machine->SetCameraSource(nullptr);
+                else if (n900Machine) n900Machine->SetCameraSource(nullptr);
+                else if (helenSoc) helenSoc->SetCameraSource(nullptr);
                 else if (clieMachine) clieMachine->SetCameraSource(nullptr);
                 else if (tjSoc) tjSoc->SetCameraSource(nullptr);
                 else if (tungstenSoc) tungstenSoc->SetCameraSource(nullptr);
@@ -5379,7 +5484,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         unique_ptr<DesktopControl> desktop;
         if (options.pcLinkCable) {
             std::string why;
-            if (!ritaSoc->SetPcLink(true, why)) {
+            const bool attached = helenSoc ? (usbCable || usb.StartCable(soc, why)) : ritaSoc->SetPcLink(true, why);
+            if (!attached) {
                 cerr << "PC link: " << why << endl;
                 return false;
             }
@@ -5579,6 +5685,25 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                                     deviceControls(deviceType, controlView), controlView);
                 rebuild = !newRenderer(shownRotation);
             }
+            if (draw.fold && controlView.fold != draw.fold) {
+                applyFold(*draw.fold);
+                frameRows = displayConfiguration.height;
+                // Each position has its own size, so a scale picked for the display is picked again.
+                SDL_Rect usable{};
+                if (!fitted && !options.windowScale && !options.smallWindow &&
+                    SDL_GetDisplayUsableBounds(0, &usable) == 0) {
+                    const auto size = deviceWindowSize(displayConfiguration, frameRotation(shownRotation),
+                                                       deviceControls(deviceType, controlView), controlView);
+                    scale = fittingWindowScale(size.x, size.y, usable.w, usable.h);
+                }
+                if (!fitted)
+                    sdlResizeWindow(window, displayConfiguration, scale, frameRotation(shownRotation),
+                                    deviceControls(deviceType, controlView), controlView);
+                rebuild = !newRenderer(shownRotation);
+#ifdef __ANDROID__
+                frondGuestOrientationChanged(draw.fold->open ? 2 : 1);
+#endif
+            }
             if (draw.revo && controlView.revo != *draw.revo) {
                 controlView.revo = *draw.revo;
                 rebuild = !newRenderer(shownRotation);
@@ -5638,11 +5763,17 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             const uint32_t* lastSpitzFrame = nullptr;
             optional<RevoVariant> revoShown = controlView.revo;
             StickPacing stickPacing;
+            bool foldShown = folds && soc->Fold()->open;
             auto handOff = [&](bool headless) {
                 if (rita) {
                     const auto flip = ritaSoc->Flip();
                     if (publishedFlip.exchange(flip) != flip && desktop)
                         desktop->event("rita-flip", flip == RitaBoard::Flip::closed ? "closed" : "open");
+                }
+                const auto fold = soc->Fold();
+                if (fold && fold->open != foldShown) {
+                    foldShown = fold->open;
+                    if (desktop) desktop->event("fold", foldShown ? "open" : "closed");
                 }
                 if (headless) return;
                 const uint64_t handoffStart = zodiacSpeed ? timestampUsec() : 0;
@@ -5687,7 +5818,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 const bool redrawRequested = sdlEventHandler.RedrawRequested() || zaurus.has_value() || revoArt.has_value();
                 if (gate.Pass(frame != nullptr, redrawRequested, buttons, lcdEnabled, stick)) {
                     link.Publish(frame, firstDirtyLine, lastDirtyLine, lcdEnabled, buttons, redrawRequested, stick, zaurus, revoArt,
-                                 mde && frame ? optional(mdeSoc->Skin()) : nullopt);
+                                 mde && frame ? optional(mdeSoc->Skin()) : nullopt, fold);
                     if (revoArt) revoShown = revoArt;
                     if (frame) inputTrace::published();
                     if (frame && frameTrace)
@@ -5704,6 +5835,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             const bool handOffAtSliceEnd = zodiac != nullptr;
 #ifdef __ANDROID__
             if (zaurusClamshell) frondGuestOrientationChanged(spitzSwivelled ? 1 : 2);
+            if (folds) frondGuestOrientationChanged(foldShown ? 2 : 1);
             if (deviceType == deviceTypePsionNetPad) frondGuestOrientationChanged(netPadDisplay.portrait ? 1 : 2);
 #endif
             while (!link.Stopped()) {
@@ -5758,6 +5890,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     throw runtime_error("Palm Z22: the machine stopped: " + z22Soc->StopText());
                 if (rita && ritaSoc->Machine().hardware().fault())
                     throw runtime_error("Sony Ericsson phone stopped at an unmapped access");
+                if (helenSoc && helenSoc->Halted())
+                    throw runtime_error("The Nokia phone stopped at an unmapped access");
                 if (magicCapSoc && magicCapSoc->Halted())
                     throw runtime_error("Magic Cap stopped at " + magicCapSoc->StopText());
                 if (hplxSoc && hplxSoc->Halted())
@@ -6141,7 +6275,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                         controlView.gamepad = display.gamepad;
                         controlView.jogLandscape = display.jogLandscape;
                     }
-                    if (revo || treo || treoStaged || deviceType == deviceTypePalmTreo600 || h4350 || siboDevice || mde || deviceType == deviceTypeHp360lx)
+                    if (revo || treo || treoStaged || deviceType == deviceTypePalmTreo600 || h4350 || siboDevice || mde || folds || deviceType == deviceTypeHp360lx)
                         controlView.keyboard = display.keyboard;
                     if (deviceType == deviceTypeNokiaN810 || n900) controlView.keyboard = display.keyboard;
                     if (hasSlider) setSliderView();
@@ -6420,6 +6554,8 @@ int main(int argc, char** argv) {
     program.add_argument("--mde-screen").help("Device Emulator: screen size (240x320, 480x640...) for a new machine with an unrecognized image and --any-firmware");
     program.add_argument("--mde-bar").help("Device Emulator: Pocket PC button bar, phone, numbered or numbered-below");
     program.add_argument("--mde-edition").help("Device Emulator: pocketpc or smartphone keys for a new machine with an unrecognized image and --any-firmware");
+    program.add_argument("--nokia-language").help("Nokia Communicator language pack (.l18 or similar)").metavar("<file>");
+    program.add_argument("--nokia-user").help("Nokia Communicator user disk (.u18 or similar)").metavar("<file>");
     program.add_argument("--p900-rolf").help("Sony Ericsson P-series language pack (F11 opens or closes the flip)").metavar("<file>");
     program.add_argument("--p900-cdrive").help("Sony Ericsson P-series factory C: drive").metavar("<file>");
     program.add_argument("--nand", "-n").help("NAND rom file").metavar("<nand file>");
@@ -6675,6 +6811,12 @@ int main(int argc, char** argv) {
             if (value != "open" && value != "closed") throw runtime_error("invalid --slider: " + value);
             return value == "open";
         });
+    program.add_argument("--fold")
+        .help("start a machine that folds shut open or closed; default: the session's position")
+        .action([](const string& value) {
+            if (value != "open" && value != "closed") throw runtime_error("invalid --fold: " + value);
+            return value == "open";
+        });
     program.add_argument("--hide-buttons")
         .help("start without the device's button bar art and keys")
         .default_value(false).implicit_value(true);
@@ -6725,7 +6867,7 @@ int main(int argc, char** argv) {
         });
 
     program.add_argument("--desktop-socket").help("private desktop control socket");
-    program.add_argument("--pc-link-cable").help("attach the P-series PC link cable")
+    program.add_argument("--pc-link-cable").help("attach the P-series or Nokia Communicator PC link cable")
         .default_value(false).implicit_value(true);
 
     program.add_argument("--test-palm-wifi")
@@ -6905,6 +7047,8 @@ int main(int argc, char** argv) {
     Options options = {.norOrSession = program.get("nor_or_session"),
                        .p900Rolf = program.present("--p900-rolf"),
                        .p900CDrive = program.present("--p900-cdrive"),
+                       .nokiaLanguage = program.present("--nokia-language"),
+                       .nokiaUser = program.present("--nokia-user"),
                        .nand = program.present("--nand"),
                        .sd = pcCard ? pcCard : program.present("--sd"),
                        .pcCard = bool(pcCard),
@@ -6923,6 +7067,7 @@ int main(int argc, char** argv) {
                        .smoothLcd = program.get<bool>("--smooth-lcd"),
                        .hideKeyboard = program.get<bool>("--hide-keyboard"),
                        .sliderOpen = program.present<bool>("--slider"),
+                       .foldOpen = program.present<bool>("--fold"),
                        .hideButtons = program.get<bool>("--hide-buttons"),
                        .gamepad = program.present<bool>("--gamepad"),
                        .hideJogControls = program.get<bool>("--hide-jog-controls"),

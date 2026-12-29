@@ -17,7 +17,7 @@ bool RitaUart::receive(uint8_t value) {
 }
 
 unsigned RitaUart::threshold() const {
-    const unsigned levels[] = {1, rxLevel1, 32, 60};
+    const unsigned levels[] = {rxLevel0, rxLevel1, rxLevel2, 60};
     return fifoControl & 1 ? levels[fifoControl >> 6] : 1;
 }
 
@@ -131,9 +131,10 @@ void RitaUart::write(unsigned reg, uint8_t value) {
         case 2:
             if (((fifoControl ^ value) & 1) || (value & 2)) rx.clear();
             if (((fifoControl ^ value) & 1) || (value & 4)) {
+                // An empty FIFO has nothing to tell again.
+                if (!tx.empty()) txIrq = true;
                 tx.clear();
                 nextTx = 0;
-                txIrq = true;
             }
             fifoControl = value & 0xc1;
             break;

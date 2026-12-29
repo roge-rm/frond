@@ -110,6 +110,12 @@ static bool readSector(VSD* card, uint32_t sector, void* data) {
     return card->backing ? card->backing->Read(uint64_t(sector) * 512, 512, data) : card->secR(sector, data);
 }
 
+// An MMC card past 1 GiB has 1024-byte blocks. The driver picks 512 or 1024 with CMD16, and the
+// length stays in curBufLen until the next one.
+static bool wideBlocks(const VSD* card) { return card->legacyMmc && card->nSec > 2097152; }
+static uint16_t dataLength(const VSD* card) {
+    return wideBlocks(card) && card->bufIsData && card->curBufLen == 1024 ? 1024 : 512;
+}
 static bool writeSector(VSD* card, uint32_t sector, const void* data) {
     return card->backing ? card->backing->Write(uint64_t(sector) * 512, 512, data) : card->secW(sector, data);
 }
@@ -514,6 +520,10 @@ enum SdReplyType vsdCommand(struct VSD *vsd, uint8_t cmd, uint32_t param,
                 replTyp = vsdRejectCmd(vsd, cmd, param, reply, InvalidInCurrentState, wasAcmd);
             } else if (vsd->state != StateTran) {
                 replTyp = vsdRejectCmd(vsd, cmd, param, reply, InvalidInCurrentState, wasAcmd);
+            } else if (wideBlocks(vsd) && (param == 512 || param == 1024)) {
+                vsd->bufIsData = true;
+                vsd->curBufLen = param;
+                replTyp = vsdPrepareR1resp(vsd, cmd, reply, 0, 0);
             } else if (param != 512) {
                 fprintf(stderr, "WE ONLY SUPPORT 512-byte xfers for vSD\n");
                 replTyp = vsdRejectCmd(vsd, cmd, param, reply, UnacceptableParam, wasAcmd);
@@ -542,7 +552,7 @@ enum SdReplyType vsdCommand(struct VSD *vsd, uint8_t cmd, uint32_t param,
                 vsd->state = StateData;
                 vsd->bufIsData = true;
                 vsd->bufContinuous = (cmd == 18);
-                vsd->curBufLen = 512;
+                vsd->curBufLen = dataLength(vsd);
                 replTyp = vsdPrepareR1resp(vsd, cmd, reply, 0, 0);
             }
             break;
@@ -586,7 +596,7 @@ enum SdReplyType vsdCommand(struct VSD *vsd, uint8_t cmd, uint32_t param,
                 vsd->state = StateRcv;
                 vsd->bufIsData = true;
                 vsd->bufContinuous = (cmd == 25);
-                vsd->curBufLen = 512;
+                vsd->curBufLen = dataLength(vsd);
                 replTyp = vsdPrepareR1resp(vsd, cmd, reply, 0, 0);
             }
             break;
@@ -794,7 +804,10 @@ enum SdDataReplyType vsdDataXferBlockToCard(struct VSD *vsd, const void *data, u
     // fprintf(stderr, "host to card xfer: %u bytes for sec %u\n", blockSz, vsd->curSec);
 
     if (vsd->bufIsData) {
-        if (vsd->writeProtected || !writeSector(vsd, vsd->curSec, data)) {
+        bool written = !vsd->writeProtected;
+        for (uint32_t at = 0; written && at < blockSz; at += 512)
+            written = writeSector(vsd, vsd->curSec + at / 512, static_cast<const uint8_t*>(data) + at);
+        if (!written) {
             fprintf(stderr, "failed to write SD backing store sec %lu\n",
                     (unsigned long)vsd->curSec);
             // A failed single block ends the command; a multiple block one waits for CMD12.
@@ -805,7 +818,7 @@ enum SdDataReplyType vsdDataXferBlockToCard(struct VSD *vsd, const void *data, u
             vsd->bufContinuous = false;  // end it here
 
         if (vsd->bufContinuous)
-            vsd->curSec++;
+            vsd->curSec += blockSz / 512;
         else
             vsd->state = StateTran;
     } else {
@@ -829,7 +842,10 @@ enum SdDataReplyType vsdDataXferBlockFromCard(struct VSD *vsd, void *data, uint3
     }
 
     if (vsd->bufIsData) {
-        if (!readSector(vsd, vsd->curSec, data)) {
+        bool read = true;
+        for (uint32_t at = 0; read && at < blockSz; at += 512)
+            read = readSector(vsd, vsd->curSec + at / 512, static_cast<uint8_t*>(data) + at);
+        if (!read) {
             fprintf(stderr, "failed to read SD backing store sec %lu\n",
                     (unsigned long)vsd->curSec);
             // A failed single block ends the command; a multiple block one waits for CMD12.
@@ -841,7 +857,7 @@ enum SdDataReplyType vsdDataXferBlockFromCard(struct VSD *vsd, void *data, uint3
             vsd->bufContinuous = false;  // end it here
 
         if (vsd->bufContinuous)
-            vsd->curSec++;
+            vsd->curSec += blockSz / 512;
         else
             vsd->state = StateTran;
     } else {
@@ -931,7 +947,7 @@ bool vsdMachineLoad(struct VSD *vsd, const uint8_t *data, size_t size) {
     vsdMachineFields(v, reader);
     // The same checks as vsdLoad: restored lengths feed the backing callbacks or a copy from curBuf.
     if (!reader.complete() || v.nSec != vsd->nSec || v.hcCard != vsd->hcCard || v.state > StateDis ||
-        (v.bufIsData ? v.curBufLen != 512 : v.curBufLen > sizeof(v.curBuf)) ||
+        (v.bufIsData ? v.curBufLen != dataLength(&v) : v.curBufLen > sizeof(v.curBuf)) ||
         ((v.state == StateData || v.state == StateRcv) && !v.curBufLen) ||
         (v.state == StateRcv && !v.bufIsData))
         return false;
@@ -991,7 +1007,7 @@ void vsdLoad(struct VSD *vsd, T &loader) {
     // buffer. Reject corrupt state before it can be used by the controller.
     if (chunk->HasError() || vsd->state > StateDis ||
         (vsd->legacyMmc && (vsd->hcCard || vsd->nSec > 4194304)) ||
-        (vsd->bufIsData ? vsd->curBufLen != 512 : vsd->curBufLen > sizeof(vsd->curBuf)) ||
+        (vsd->bufIsData ? vsd->curBufLen != dataLength(vsd) : vsd->curBufLen > sizeof(vsd->curBuf)) ||
         ((vsd->state == StateData || vsd->state == StateRcv) && !vsd->curBufLen) ||
         (vsd->state == StateRcv && !vsd->bufIsData)) loader.NotifyError();
 }

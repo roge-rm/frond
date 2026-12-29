@@ -110,8 +110,13 @@ bool DesktopClient::requestBackground(const QString& command, const QString& arg
     return true;
 }
 bool DesktopClient::cancelFiles() {
-    if (!socket || (!pending.startsWith("pc-files-") && !pending.startsWith("newton-dock-") && !QStringList({"sd-create", "sd-insert", "sd-export", "sd2-create", "sd2-insert", "sd2-export", "ms-create", "ms-insert", "ms-export", "psion-sync", "psion-backup", "psion-restore", "psion-put", "psion-get"}).contains(pending))) return false;
+    if (!socket || (!pending.startsWith("pc-files-") && !pending.startsWith("newton-dock-") && !QStringList({"sd-create", "sd-insert", "sd-export", "sd2-create", "sd2-insert", "sd2-export", "ms-create", "ms-insert", "ms-export", "psion-sync", "phone-sync", "phone-backup", "phone-restore", "install", "psion-backup", "psion-restore", "psion-put", "psion-get"}).contains(pending))) return false;
     const auto line = QByteArray("0\tcancel-files\t") + QByteArray::number(pendingId).toHex() + '\n';
+    return socket->write(line) == line.size();
+}
+bool DesktopClient::answerJob(const QString& answer) {
+    if (!socket || pending.isEmpty()) return false;
+    const auto line = QByteArray("0\tjob-answer\t") + (QByteArray::number(pendingId) + ' ' + answer.toUtf8()).toHex() + '\n';
     return socket->write(line) == line.size();
 }
 void DesktopClient::receive() {
@@ -126,8 +131,8 @@ void DesktopClient::receive() {
         if (fields[0] == "0" && fields[1] == "event") {
             // An event name from a newer core is skipped; a known one that is malformed or out of order fails.
             static const QList<QByteArray> knownEvents{"ready", "close", "shortcut", "pointer-press", "slider", "microphone", "camera", "serial", "usb",
-                                                       "infrared", "bluetooth", "dana-view", "card", "rumble", "sd-progress", "file-progress", "attention", "sync",
-                                                       "winmo-apps", "winmo-apps-error", "controller", "treo-lid", "rita-flip", "newton-card", "palm-net-fetch", "palm-net-mail"};
+                                                       "infrared", "bluetooth", "dana-view", "card", "rumble", "sd-progress", "file-progress", "job-progress", "job-question", "attention", "sync",
+                                                       "winmo-apps", "winmo-apps-error", "controller", "treo-lid", "fold", "rita-flip", "newton-card", "palm-net-fetch", "palm-net-mail"};
             if (!knownEvents.contains(fields[2])) continue;
             if (fields[2] == "ready" && !ready) { ready = true; deadline.stop(); emit started(); }
             else if (fields[2] == "close" && ready) emit closeRequested();
@@ -188,7 +193,7 @@ void DesktopClient::receive() {
                 emit controllerState(QString::fromUtf8(QByteArray::fromHex(fields[3])) == "on");
             else if (fields[2] == "newton-card" && ready && QByteArray::fromHex(fields[3]).toHex() == fields[3])
                 emit newtonCardState(QString::fromUtf8(QByteArray::fromHex(fields[3])));
-            else if ((fields[2] == "treo-lid" || fields[2] == "rita-flip") && ready) {
+            else if ((fields[2] == "treo-lid" || fields[2] == "fold" || fields[2] == "rita-flip") && ready) {
                 const auto state = QByteArray::fromHex(fields[3]);
                 if ((state != "open" && state != "closed") || state.toHex() != fields[3])
                     return fail(tr("The emulator sent an invalid control event."));
@@ -202,7 +207,13 @@ void DesktopClient::receive() {
                      QByteArray::fromHex(fields[3]).toHex() == fields[3])
                 emit attentionState(QString::fromUtf8(QByteArray::fromHex(fields[3])));
             else if (fields[2] == "file-progress" && ready && fields[3].isEmpty()) {
-                if (pending.startsWith("pc-files-")) deadline.start();
+                if (pending.startsWith("pc-files-") || pending.startsWith("phone-") || pending == "install") deadline.start();
+            }
+            else if ((fields[2] == "job-progress" || fields[2] == "job-question") && ready && !pending.isEmpty() &&
+                     QByteArray::fromHex(fields[3]).toHex() == fields[3]) {
+                const auto text = QString::fromUtf8(QByteArray::fromHex(fields[3]));
+                if (fields[2] == "job-progress") emit jobProgress(text);
+                else emit jobQuestion(text);
             }
             else if (fields[2] == "sd-progress" && ready && fields[3].size() % 2 == 0 &&
                      QByteArray::fromHex(fields[3]).toHex() == fields[3]) {
