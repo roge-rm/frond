@@ -35,7 +35,10 @@ struct Be300Cf {
 
     uint64_t access(unsigned a, unsigned n, bool write, uint64_t value, bool powered) {
         if (!occupied() || !powered) return ~uint64_t(0);
-        if (camera.inserted) return camera.access(a,write,value);
+        if (camera.inserted) {
+            if (a < 0xd000) return 0xffff;
+            return camera.access(a,write,value);
+        }
         if (a >= 0xd000) {
             auto result = config.Attribute(a-0xd000, write, value, true, true, ata.PendingIrq(), false, true);
             if (config.ResetAsserted()) ata = {};

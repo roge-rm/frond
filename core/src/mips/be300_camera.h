@@ -22,32 +22,44 @@ struct Be300Camera {
         fenced = on;
         if (source.fence) source.fence(source.context,on);
     }
-    bool running() const { return (reg[5] & 8) && !irq; }
+    bool running() const { return (reg[5] & 16) && !irq; }
     bool advance(unsigned ticks, unsigned hz) {
+        if (irq) {
+            // CardGetStatus sees the pulse in the interrupt and waits for it to end before reading.
+            phase+=ticks;
+            if (phase < hz/1000) return false;
+            phase*=15;
+            irq=false;
+            return true;
+        }
         if (!running()) return false;
         uint64_t elapsed = phase + uint64_t(ticks)*15;
         phase = elapsed % hz;
         if (elapsed < hz) return false;
-        rgb.resize(width*height*3);
+        unsigned w=(reg[1]&0xc000)==0xc000 ? 160 : width;
+        unsigned h=w*3/4;
+        rgb.resize(w*h*3);
         pixels.resize(width*height*2);
-        if (fenced || !source.pull || !source.pull(source.context,width,height,frame,rgb.data()))
-            cameraTestPattern(width,height,frame,rgb.data());
-        for (unsigned i=0; i<width*height; i+=2) {
+        if (fenced || !source.pull || !source.pull(source.context,w,h,frame,rgb.data()))
+            cameraTestPattern(w,h,frame,rgb.data());
+        for (unsigned i=0; i<w*h; i+=2) {
+            unsigned dst=2*((i/w)*width+i%w);
             int y0,u0,v0,y1,u1,v1;
             cameraRgbToYcc(&rgb[3*i],y0,u0,v0);
             cameraRgbToYcc(&rgb[3*i+3],y1,u1,v1);
-            pixels[2*i]=y0;
-            pixels[2*i+1]=(u0+u1)/2;
-            pixels[2*i+2]=y1;
-            pixels[2*i+3]=(v0+v1)/2;
+            pixels[dst]=y0;
+            pixels[dst+1]=(u0+u1)/2;
+            pixels[dst+2]=y1;
+            pixels[dst+3]=(v0+v1)/2;
         }
         ++frame;
+        phase = 0;
         irq = true;
         return true;
     }
 
     uint16_t access(unsigned a, bool write, uint16_t value) {
-        if (a >= 0xd000) {
+        if (a < 0xe000) {
             // Synthetic manufacturer tuple gives the B27B CIS checksum in CE camera registry key.
             static constexpr uint8_t cis[] = {
                 1,3,0xdb,1,0xff, 0x18,2,0xdf,1,
@@ -59,18 +71,18 @@ struct Be300Camera {
             unsigned i = (a-0xd000)/2;
             return (a&1) || i>=sizeof cis ? 0xff : cis[i];
         }
-        if (a < 0xc400) {
-            unsigned index = unsigned(reg[0])*width*2 + (a-0xc000);
-            if (write || a>=0xc000+width*2 || index+1>=pixels.size()) return 0;
+        if (a < 0xe400) {
+            unsigned index = unsigned(reg[0])*width*2 + (a-0xe000);
+            if (write || a>=0xe000+width*2 || index+1>=pixels.size()) return 0;
             return pixels[index] | (pixels[index+1]<<8);
         }
-        unsigned i = (a-0xc400)/2;
+        unsigned i = (a-0xe400)/2;
         if (i>=23) return 0xffff;
         if (write) {
             reg[i]=value;
-            if (i==5 && (value&16)) {
+            if (i==5 && (value&8)) {
                 irq=false;
-                reg[i]&=~16u;
+                reg[i]&=~8u;
             }
             // Serial controller transfer completes synchronously.
             if (i==11 && (value&64)) {
