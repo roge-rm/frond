@@ -101,6 +101,8 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 | [HP iPAQ rx5915](#hp-ipaq-rx5915) | Windows Mobile 5 | 320×240 colour | SD, 2 GB internal | yes | | yes | virtual Wi-Fi, GPS | ActiveSync over USB |
 | [HP iPAQ 210](#hp-ipaq-210) | Windows Mobile 6 | 480×640 colour | SD, SDHC and CompactFlash | yes | | yes | virtual Wi-Fi, CF Ethernet | USB ActiveSync |
 | [Microsoft Device Emulator](#microsoft-device-emulator) | Pocket PC 2003 SE, Windows Mobile 5 to 6.5.3 | colour, by SDK image | shared folder | yes | yes | | Ethernet, GSM on supported images | ActiveSync over DMA or COM1 |
+| **Windows CE, MIPS** | | | | | | | | |
+| Casio Cassiopeia BE-300 | Windows CE 3.0 | 240×320 colour | CompactFlash | yes | | | CF Ethernet or modem | |
 | **Windows CE, ARM** | | | | | | | | |
 | [HP Jornada 720 and 728](#hp-jornada) | Windows CE 3.0 | 640×240 colour | CompactFlash | yes | | | serial or PC Card modem, PC Card Ethernet | USB serial, serial |
 | [HP Jornada 820](#hp-jornada) | Windows CE 2.11 | 640×480 colour | CompactFlash | yes | | | serial or PC Card modem, PC Card Ethernet | serial |
@@ -165,6 +167,7 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 - The iPAQ rx5915 runs Windows Mobile 5 from a dump of its ROM. It has a GPS receiver and installs CABs from its SD card. See [HP iPAQ rx5915](#hp-ipaq-rx5915).
 - The iPAQ 210 runs Windows Mobile 6 from HP's stock update. It installs CABs from its SD card and syncs over USB ActiveSync. See [HP iPAQ 210](#hp-ipaq-210).
 - The Microsoft Device Emulator runs Microsoft's SDK images, Pocket PC 2003 SE and Windows Mobile 5 to 6.5.3. A host folder is its Storage Card, it syncs with ActiveSync over DMA or COM1, and the phone images can call and text. See [Microsoft Device Emulator](#microsoft-device-emulator).
+- The Casio BE-300 needs `bootrom.bin` and `All_nand_300.bin` together. Hold each crosshair until it moves, then press **OK** to accept the clock settings. Press **Top Menu** to see the apps. Use one CompactFlash card at a time for storage, Ethernet, a modem or the camera. After setting up LAN, eject and reinsert the Ethernet card. Boot and app launches can be slow.
 - The HP 360LX runs Windows CE 2.0 for Handheld PC. It uses CompactFlash for files, beams over infrared and dials over COM1 or its PC Card modem. See [HP 360LX setup](#hp-360lx).
 - The SIBO machines use RAM and flash SSD packs and connect to a PC over serial. They have an Exact interpreter and a Fast engine that reuses decoded ROM blocks. See [Psion SIBO](#psion-sibo).
 - The ARM Psions install `.sis` files, back up and restore C: and sync Agenda over PLP. The Revo and Series 5mx families also sync Contacts. The Series 5 and 5mx families and the Osaris take CompactFlash. The Geofox One takes an ATA PC Card or a PC Card modem. See [Psion Revo](#psion-revo), [Series 5mx family](#psion-series-5mx-family) and [Series 5, Osaris and Geofox One](#psion-series-5-oregon-osaris-and-geofox-one).
@@ -341,6 +344,7 @@ Which file each device takes. The sections below cover the ones that need more.
 | HP iPAQ 210 | `HPImage.bin` extracted from HP's stock Windows Mobile 6 update (56,365,056 bytes) | included in `HPImage.bin` |
 | Microsoft Device Emulator | [stock Microsoft SDK image (.bin)](#microsoft-device-emulator) | built in the machine |
 | HP 360LX | 9,471,656-byte Windows CE 2.0 ROM, or 32 MiB flash dump with erased padding | none |
+| Casio Cassiopeia BE-300 | 16 KiB boot ROM | CE 3.0 NAND image (All_nand_300.bin) |
 | HP Jornada 720 and 728 | 32 MiB flash image, raw or MAME ZIP | none |
 | HP Jornada 820 | 15,680,824-byte stock English ROM dump | none |
 | Sony Ericsson P800 | Stock R1C02 core and language pack | matched R1B02 factory C: image |

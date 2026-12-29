@@ -310,6 +310,7 @@ The core reads these from the terminal and from `--script`. A command with no ar
 | `mount IMAGE` | Insert an SD card image. The built-in help says "Unmount SD card." |
 | `cf-card`, `save-cf` | Show the CompactFlash card or pass `in` or `out` to change the slot. Pass an output image path to `save-cf`. |
 | `cf-network` | Read the iPAQ 210 CF adapter or pass `off`, `ne2000` or `ethernet`. Eject CF storage first. |
+| `cf-camera`, `cf-modem` | Show the BE-300 card state or pass `in` or `out`. Use `cf-network ne2000` or `cf-network off` for Ethernet. All share the storage slot. |
 | `ipaq-wifi` | Read the iPAQ 210 virtual Wi-Fi state or pass `on` or `off`. |
 | `ipaq-usb-host` | Read the USB dock or pass `off`, `keyboard`, `mouse`, `printer` or a raw flash drive image path. Use `key MODIFIERS USAGE` or `move BUTTONS DX DY` to send HID input, or `save PATH` to write raw printer output. |
 | `usb-power` | Read iPAQ 210 USB cable power or pass `in` or `out`. |

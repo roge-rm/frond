@@ -1680,10 +1680,12 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      1u << int(DisplayMode::mode_240x320), false, DeviceNorLayout5::any, 0, 0,
      false, 512, 2ull << 30, {.available = true, .width = 240, .height = 320, .sdSlot = true}, 0, 0, 206438400},
     {deviceTypeCasioBe300, "casio-be300", "Casio Cassiopeia BE-300", DeviceGroup5::casio, 200109,
-     DeviceCohort5::be300Nand, DeviceSupport5::staged, DeviceDetect5::be300Nand, 0, 0,
-     DeviceBoard5::vr4131Be300, DeviceArt::casioBe300, {}, 16384, 528 * 32768,
+     DeviceCohort5::be300Nand, DeviceSupport5::desktop, DeviceDetect5::be300Nand, 0, 0,
+     DeviceBoard5::vr4131Be300, DeviceArt::casioBe300,
+     {.network = false, .keyboard = false, .serial = false, .usb = false, .fastAudio = false,
+      .infrared = false, .bluetooth = false, .sound = true}, 16384, 528 * 32768,
      16u << 20, 16u << 20, DisplayMode::mode_240x320, 1u << 4, true, DeviceNorLayout5::any,
-     0, 0, false, 0, 0, {.available = false, .width = 240, .height = 320}, 0, 0, 165888000},
+     0, 0, false, 0, 0, {.available = true, .width = 240, .height = 320, .camera = true}, 0, 0, 165888000},
     jornada720Profile5(deviceTypeHpJornada720, "hp-jornada-720", "HP Jornada 720", 200000, 32u << 20),
     jornada720Profile5(deviceTypeHpJornada728, "hp-jornada-728", "HP Jornada 728", 200200, 64u << 20),
     {deviceTypeHpJornada820, "hp-jornada-820", "HP Jornada 820", DeviceGroup5::hp, 199800,
@@ -2516,6 +2518,7 @@ inline DeviceArt deviceArtFor5(int32_t deviceType) {
 // replay). Native qualification can precede desktop/Android acceptance. Art reservations and inventory-only
 // profiles have no board and cannot enter a runner. HHE uses its own split-ROM boot harness.
 inline bool deviceProfileRunnerEligible5(int32_t deviceType) {
+    if (deviceType == deviceTypeCasioBe300) return false;
     const auto* profile = deviceProfile5(deviceType);
     return profile && (profile->support != DeviceSupport5::staged || deviceTypeIsPalmOmap15xx5(deviceType)) &&
            !deviceTypeIsJornada5(deviceType) && deviceType != deviceTypeZaurusCollie && !deviceTypeIsNewton5(deviceType) &&
@@ -2689,6 +2692,12 @@ inline constexpr const char* h4350UsbReason5 = deviceHardwareReason5;
 // What Frond runs, from the capabilities.
 inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
     const auto& caps = p.capabilities;
+    if (p.deviceType == deviceTypeCasioBe300)
+        return uint64_t(DeviceHardware5::display) | uint64_t(DeviceHardware5::touch) |
+               uint64_t(DeviceHardware5::backlight) | uint64_t(DeviceHardware5::buttons) |
+               uint64_t(DeviceHardware5::battery) | uint64_t(DeviceHardware5::speaker) |
+               uint64_t(DeviceHardware5::camera) | uint64_t(DeviceHardware5::compactFlash) |
+               uint64_t(DeviceHardware5::compactFlashModem);
     if (p.deviceType == deviceTypeA300)
         return uint64_t(DeviceHardware5::display) | uint64_t(DeviceHardware5::touch) |
                uint64_t(DeviceHardware5::backlight) | uint64_t(DeviceHardware5::buttons) |
@@ -2923,11 +2932,7 @@ inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
     }
     uint64_t pending = p.deviceType == deviceTypeH4350 ? uint64_t(DeviceHardware5::usb) : 0;
     if (p.board == DeviceBoard5::vr4131Be300)
-        pending |= uint64_t(DeviceHardware5::display) | uint64_t(DeviceHardware5::touch) |
-                   uint64_t(DeviceHardware5::backlight) | uint64_t(DeviceHardware5::buttons) |
-                   uint64_t(DeviceHardware5::battery) | uint64_t(DeviceHardware5::speaker) |
-                   uint64_t(DeviceHardware5::serial) | uint64_t(DeviceHardware5::usb) |
-                   uint64_t(DeviceHardware5::compactFlash);
+        pending |= uint64_t(DeviceHardware5::serial) | uint64_t(DeviceHardware5::usb);
     if (p.board == DeviceBoard5::sa1110Jornada720)
         pending |= uint64_t(DeviceHardware5::display) | uint64_t(DeviceHardware5::touch) |
                    uint64_t(DeviceHardware5::backlight) | uint64_t(DeviceHardware5::buttons) |
