@@ -761,7 +761,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_FirmwareStore_ritaRemove
 extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_MachineControl_nativeRequest(
     JNIEnv* env, jobject, jstring device, jint action, jboolean on, jstring value) {
     using namespace frondControl;
-    if (action < 0 || action > int(Action::Screenshot)) return nullptr;
+    if (action < 0 || action > int(Action::BatterySet)) return nullptr;
     const auto id = utf8(env, device);
     if (id.find('\0') != id.npos) return nullptr;
     const auto control = MachineControl(deviceTypeNamed5(id.c_str()));
@@ -775,6 +775,11 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_MachineControl_nativeRequ
 extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_MachineControl_battery(
     JNIEnv* env, jobject, jstring mode, jint level, jboolean charging, jint host, jboolean plugged, jboolean canCharge) {
     return java(env, frondControl::MachineControl::battery(utf8(env, mode), level, charging, host, plugged, canCharge));
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_MachineControl_externalPowerLabel(
+    JNIEnv* env, jobject, jstring device) {
+    return frondControl::MachineControl(deviceTypeNamed5(utf8(env, device).c_str())).externalPowerLabel();
 }
 
 extern "C" JNIEXPORT jint JNICALL Java_com_rm_frond_MachineControl_batteryFlags(
