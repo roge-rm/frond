@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "EpocStore.h"
+#include "PimRules.h"
 #include "PimSync.h"
 #include "SyncStore.h"
 
@@ -148,8 +149,8 @@ class EpocAgenda {
 // EpocContactSync). out is empty when the Psion's file needs no change.
 class EpocAgendaSync {
    public:
-    EpocAgendaSync(SyncProfile& profile, std::string deviceKey, std::string scope)
-        : profile(profile), deviceKey(std::move(deviceKey)), scope(std::move(scope)) {}
+    EpocAgendaSync(SyncProfile& profile, std::string deviceKey, std::string scope, SyncJudge* judge = nullptr)
+        : profile(profile), deviceKey(std::move(deviceKey)), scope(std::move(scope)), judge(judge) {}
     // False only when the profile couldn't be updated. A file Frond can't read is left alone: Skipped says why.
     bool Run(const Bytes& in, Bytes& out, PimSyncCounts& counts, std::string& error);
     const std::string& Skipped() const { return skipped; }
@@ -162,6 +163,7 @@ class EpocAgendaSync {
    private:
     SyncProfile& profile;
     std::string deviceKey, scope;
+    SyncJudge* const judge;  // null for the profile's PimAction and nobody to ask
     bool ran{false}, alarmsChanged{false};
     std::string skipped, note;
     PimAction actions[2]{PimAction::synchronize, PimAction::synchronize};

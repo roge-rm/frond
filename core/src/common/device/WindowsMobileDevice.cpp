@@ -12,6 +12,7 @@
 #include "../sync/ActiveSyncWire.h"
 #include "../sync/Sha256.h"
 #include "../sync/SynceRapi.h"
+#include "WindowsMobilePim.h"
 
 namespace frondDevice {
 
@@ -449,6 +450,9 @@ class MobileSession final : public Session {
         return Settle(r);
     }
 
+    Result<JobReport> DoPreviewSync(const SyncRequest& request, const JobControl& job) override { return RunSync(request, job, true); }
+    Result<JobReport> DoSync(const SyncRequest& request, const JobControl& job) override { return RunSync(request, job, false); }
+
    private:
     using Bytes = std::vector<uint8_t>;
 
@@ -458,6 +462,18 @@ class MobileSession final : public Session {
         // RAPI has no backup of its own, and copied files aren't one.
         capabilities.stagePackages = capabilities.installPackages = writes;
         if (writes) capabilities.packageTypes = {"cab"};
+        // Pocket Outlook connects over the network.
+        if (network && options.route == Route::modern)
+            for (const auto kind : {PimKind::contacts, PimKind::calendar, PimKind::tasks}) capabilities.pim.push_back({kind, writes, writes});
+    }
+
+    Result<JobReport> RunSync(const SyncRequest& request, const JobControl& job, bool preview) {
+        if (capabilities.pim.empty()) return {{ErrorCode::unsupported, {}, 0, true, "The handheld can't sync its organiser over this link."}, {}};
+        MobilePimSession session{*network, client, guid, [this](int ms) { return DoIdle(ms).ok(); }, [this] { return Cancelled(); },
+                                 meanwhile, SyncKinds(request)};
+        auto r = SyncMobilePim(session, request, job, JudgeFor(request, job), preview);
+        if (lost && !r.ok() && r.error.code != ErrorCode::uncertain) r.error = LostError({});
+        return r;
     }
     uint64_t NowNs() const { return network ? network->NowNs() : std::chrono::steady_clock::now().time_since_epoch() / std::chrono::nanoseconds(1); }
     // A borrowed client's link ends without a word.
@@ -798,7 +814,7 @@ class MobileSession final : public Session {
 
     // How long to wait before the control connection wants a look.
     int Slice(uint64_t now, uint64_t end) const {
-        uint64_t wait = std::min<uint64_t>(end > now ? end - now : 0, 250000000);
+        uint64_t wait = std::min<uint64_t>(end > now ? end - now : 0, meanwhile ? 10000000 : 250000000);
         if (options.route == Route::legacy) wait = std::min(wait, nextPing > now ? nextPing - now : 0);
         return int((wait + 999999) / 1000000);
     }
@@ -828,6 +844,7 @@ class MobileSession final : public Session {
     // The control connection's part between bytes of a call and in Idle. Asks an older handheld if it's there.
     bool Service() {
         if (lost || !TakeControl(0)) return false;
+        if (meanwhile) meanwhile();
         if (options.route != Route::legacy) return true;
         const uint64_t now = NowNs();
         // A caller that was away for long gives the answer its time again.
@@ -1023,6 +1040,7 @@ class MobileSession final : public Session {
     void Take(const frondSync::ActiveSyncInfo& found) {
         info.name = ToUtf8(found.name);
         info.model = ToUtf8(found.model);
+        guid = found.guid;
         if (!found.guid.empty() && found.guid.find_first_not_of('0') != std::string::npos) info.stableId = found.guid;
     }
 
@@ -1086,6 +1104,8 @@ class MobileSession final : public Session {
     std::unique_ptr<ByteLink> control, rapi;
     FrondRapi* client{nullptr};
     const bool borrowed{false};
+    std::string guid;
+    std::function<void()> meanwhile;  // what a sync does between bytes of a call and in Idle
     Wide cardRoot;  // the card the last checked path is on, empty for the internal storage
     bool lost{false};
     ErrorCode lostWhy{ErrorCode::disconnected};

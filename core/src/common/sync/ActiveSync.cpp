@@ -385,6 +385,73 @@ static std::string PocketOutlookSummary(const AirSyncCounts& counts) {
     return summary;
 }
 
+std::string RunDesktopSync(FrondRapi* client, AirSyncServer& server, uint32_t pcId, const std::string& guid,
+                           const std::vector<PimKind>& kinds, const ActiveSyncSession::Waits& waits, const DesktopSyncHost& host) {
+    std::string failure;
+    try {
+        // WM5 sends nothing at the end of a sync, but it can be asked whether one is running.
+        const auto running = [&] { return ActiveSyncDesktopSyncRunning(client, pcId, guid, kinds); };
+        const auto step = std::min<std::chrono::milliseconds>(waits.ask / 8, std::chrono::milliseconds(250));
+        for (const auto end = host.now() + waits.begin; running().value_or(false) && host.now() < end;)
+            for (const auto next = host.now() + waits.ask; !host.ended() && host.now() < next;)
+                host.rest(step);
+        if (host.ended()) return "Windows Mobile disconnected during Pocket Outlook sync.";
+        StartActiveSyncDesktopSync(client, pcId, guid, kinds);
+        // The guest connects about a second after the start and syncs each folder in turn.
+        const auto start = host.now();
+        std::chrono::steady_clock::time_point asked{}, told{}, fresh = start;
+        bool syncing = false, tells = false, heard = false;
+        server.SetEmptyEstimateQuiet(waits.silent);
+        bool again = false;
+        int tries = 0;
+        for (;;) {
+            host.rest(step);
+            if (!heard && server.Requests()) heard = true, fresh = host.now();
+            // Often around the start and the first request until it says so once, as a sync with
+            // nothing to do is over in a moment. Then less, as this takes much of a serial link.
+            if (host.now() - asked > (tells || host.now() - fresh > waits.often ? waits.ask : waits.ask / 8)) {
+                const auto now = host.now();
+                asked = now;
+                if (const auto state = running()) syncing = *state, told = now;
+                // Its word is enough, so an empty estimate doesn't need the long wait.
+                if (syncing && !tells) server.SetEmptyEstimateQuiet(waits.finish), tells = true;
+            }
+            const auto idle = server.Idle();
+            // Asked since the last request, and the device said nothing is running.
+            const bool ended = !syncing && host.now() - told < idle;
+            if (host.ended()) {
+                failure = "Windows Mobile disconnected during Pocket Outlook sync.";
+                break;
+            }
+            if (failure = server.Failure(); !failure.empty()) break;
+            // The device refuses while the sync it gave up is still ending.
+            if (idle > waits.ask && server.StartAgain()) again = true;
+            if (again && idle > waits.ask * (tries + 1)) {
+                again = !RepeatActiveSyncDesktopSync(client, pcId, guid);
+                tries = again ? tries + 1 : 0;
+            }
+            if (!server.Requests() && host.now() - start > waits.begin) {
+                failure = "Pocket Outlook didn't start syncing.";
+                break;
+            }
+            const auto waiting = server.Unconfirmed();
+            const bool confirmed = !waiting.toDevice && !waiting.deleted;
+            if (ended && server.Finished() && idle > (confirmed ? waits.finish : waits.confirm)) break;
+            if (server.Requests() && idle > (syncing ? waits.syncing : tells ? waits.stop : waits.silent + waits.stop)) {
+                failure = "Pocket Outlook stopped before every folder synced.";
+                break;
+            }
+            if (host.now() - start > std::chrono::hours(2)) {
+                failure = "Pocket Outlook sync took too long.";
+                break;
+            }
+        }
+    } catch (const std::exception& error) {
+        failure = error.what();
+    }
+    return failure;
+}
+
 std::string ActiveSyncSession::SyncPocketOutlook(FrondRapi* client, SyncProfile& profile, const std::string& key,
                                                  const std::string& guid, const std::vector<PimKind>& kinds) {
     AirSyncServer server(profile, key, kinds, &clock);
@@ -404,68 +471,9 @@ std::string ActiveSyncSession::SyncPocketOutlook(FrondRapi* client, SyncProfile&
         std::lock_guard lock(airMutex);
         air = &server;
     }
-    std::string failure;
-    try {
-        // WM5 sends nothing at the end of a sync, but it can be asked whether one is running.
-        const auto running = [&] { return ActiveSyncDesktopSyncRunning(client, profile.PcId(), guid, kinds); };
-        const auto step = std::min(waits.ask / 8, Waits::Time(250));
-        for (const auto end = clock.Now() + waits.begin; running().value_or(false) && clock.Now() < end;)
-            for (const auto next = clock.Now() + waits.ask; !pipes[1]->Closed() && clock.Now() < next;)
-                std::this_thread::sleep_for(step);
-        if (pipes[1]->Closed()) throw std::runtime_error("Windows Mobile disconnected during Pocket Outlook sync.");
-        StartActiveSyncDesktopSync(client, profile.PcId(), guid, kinds);
-        // The guest connects about a second after the start and syncs each folder in turn.
-        const auto start = clock.Now();
-        std::chrono::steady_clock::time_point asked{}, told{}, fresh = start;
-        bool syncing = false, tells = false, heard = false;
-        server.SetEmptyEstimateQuiet(waits.silent);
-        bool again = false;
-        int tries = 0;
-        for (;;) {
-            std::this_thread::sleep_for(step);
-            if (!heard && server.Requests()) heard = true, fresh = clock.Now();
-            // Often around the start and the first request until it says so once, as a sync with
-            // nothing to do is over in a moment. Then less, as this takes much of a serial link.
-            if (clock.Now() - asked > (tells || clock.Now() - fresh > waits.often ? waits.ask : waits.ask / 8)) {
-                const auto now = clock.Now();
-                asked = now;
-                if (const auto state = running()) syncing = *state, told = now;
-                // Its word is enough, so an empty estimate doesn't need the long wait.
-                if (syncing && !tells) server.SetEmptyEstimateQuiet(waits.finish), tells = true;
-            }
-            const auto idle = server.Idle();
-            // Asked since the last request, and the device said nothing is running.
-            const bool ended = !syncing && clock.Now() - told < idle;
-            if (pipes[1]->Closed()) {
-                failure = "Windows Mobile disconnected during Pocket Outlook sync.";
-                break;
-            }
-            if (failure = server.Failure(); !failure.empty()) break;
-            // The device refuses while the sync it gave up is still ending.
-            if (idle > waits.ask && server.StartAgain()) again = true;
-            if (again && idle > waits.ask * (tries + 1)) {
-                again = !RepeatActiveSyncDesktopSync(client, profile.PcId(), guid);
-                tries = again ? tries + 1 : 0;
-            }
-            if (!server.Requests() && clock.Now() - start > waits.begin) {
-                failure = "Pocket Outlook didn't start syncing.";
-                break;
-            }
-            const auto waiting = server.Unconfirmed();
-            const bool confirmed = !waiting.toDevice && !waiting.deleted;
-            if (ended && server.Finished() && idle > (confirmed ? waits.finish : waits.confirm)) break;
-            if (server.Requests() && idle > (syncing ? waits.syncing : tells ? waits.stop : waits.silent + waits.stop)) {
-                failure = "Pocket Outlook stopped before every folder synced.";
-                break;
-            }
-            if (clock.Now() - start > std::chrono::hours(2)) {
-                failure = "Pocket Outlook sync took too long.";
-                break;
-            }
-        }
-    } catch (const std::exception& error) {
-        failure = error.what();
-    }
+    const DesktopSyncHost host{[&] { return clock.Now(); }, [&] { return pipes[1]->Closed(); },
+                               [](std::chrono::milliseconds time) { std::this_thread::sleep_for(time); }};
+    const auto failure = RunDesktopSync(client, server, profile.PcId(), guid, kinds, waits, host);
     std::vector<std::shared_ptr<SyncPipe>> open;
     std::vector<std::thread> threads;
     {
@@ -478,6 +486,7 @@ std::string ActiveSyncSession::SyncPocketOutlook(FrondRapi* client, SyncProfile&
     for (auto& pipe : open) pipe->Close();
     for (auto& thread : threads) thread.join();
     if (!server.LastError().empty()) profile.Log(key, "ActiveSync: Pocket Outlook: " + server.LastError());
+    server.FinishReceipts();
     if (!failure.empty()) throw std::runtime_error(failure);
     std::string error;
     if (!server.FinishActions(error)) throw std::runtime_error(error);
@@ -489,6 +498,8 @@ std::string ActiveSyncSession::SyncPocketOutlook(FrondRapi* client, SyncProfile&
     if (const auto left = waiting.toDevice + waiting.deleted)
         summary += ". The device didn't confirm " + std::to_string(left) + (left == 1 ? " change" : " changes") +
                    ", sync again to finish";
+    if (const auto held = server.Waiting())
+        summary += ". " + std::to_string(held) + (held == 1 ? " change waits" : " changes wait") + " for an answer";
     return summary + ".";
 }
 
@@ -909,9 +920,14 @@ void ActiveSyncSession::Run() {
         if (!legacy) client = OpenRapi(rapi);
         if (rapiAccess) rapiAccess->Set(RapiAccess::State::busy);
 
-        const auto current = library.FindAssignment(key);
+        auto current = library.FindAssignment(key);
         if (assigned && (!current || current->profileId != assigned->profileId))
             throw std::runtime_error("The device's profile assignment changed.");
+        // Refused while changes from the handheld wait in the other profile.
+        if (current && current->profileId != confirmed->id) {
+            if (!library.Assign(key, confirmed->id, error, "winmo")) throw std::runtime_error(error);
+            current = library.FindAssignment(key);
+        }
         Assignment connected = current.value_or(Assignment{});
         connected.deviceKey = key;
         connected.profileId = confirmed->id;
@@ -1085,6 +1101,7 @@ void ActiveSyncSession::Run() {
         if (!pairingNote.empty()) message += " " + pairingNote;
         if (!files.empty()) message += " " + files;
         if (!outlook.empty()) message += " " + outlook;
+        if (const auto note = profile.UpgradeNote(); !note.empty()) message += " " + note;
         profile.Log(key, "ActiveSync: " + message);
         ok = true;
     } catch (const std::exception& error) {
