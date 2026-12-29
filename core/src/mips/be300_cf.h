@@ -1,12 +1,14 @@
 #pragma once
+#include "be300_camera.h"
 #include "../uarm/uarm/cf_ata.h"
 
 // The caller holds the Blocks open for the whole insertion.
 struct Be300Cf {
+    Be300Camera camera;
     CfAta ata;
     CfConfig config;
     CfAta::Bus bus{};
-    bool occupied() const { return bus.sectors != 0; }
+    bool occupied() const { return camera.inserted || bus.sectors != 0; }
 
     template<class Blocks>
     bool insert(Blocks& blocks, bool writable) {
@@ -33,6 +35,7 @@ struct Be300Cf {
 
     uint64_t access(unsigned a, unsigned n, bool write, uint64_t value, bool powered) {
         if (!occupied() || !powered) return ~uint64_t(0);
+        if (camera.inserted) return camera.access(a,write,value);
         if (a >= 0xd000) {
             auto result = config.Attribute(a-0xd000, write, value, true, true, ata.PendingIrq(), false, true);
             if (config.ResetAsserted()) ata = {};

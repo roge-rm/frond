@@ -17,7 +17,7 @@ struct Be300Board : MipsBus {
     Be300Cf cf;
     // nk 800a9810 checks bit 1 for a card change and bit 0 for ATA.
     void cfIrq() {
-        asic[0xa03c] = (asic[0xa03c] & 2) | cf.ata.Irq();
+        asic[0xa03c] = (asic[0xa03c] & 2) | (cf.camera.inserted ? cf.camera.irq : cf.ata.Irq());
         interrupt(0, asic[0xa03c] != 0);
     }
     template<class Blocks>
@@ -28,8 +28,18 @@ struct Be300Board : MipsBus {
         interrupt(0,true);
         return true;
     }
+    bool insertCamera(CameraSource source) {
+        if (cf.occupied()) return false;
+        cf.camera.source = source;
+        cf.camera.inserted = true;
+        asic[0xa008] = 1;
+        asic[0xa03c] = 2;
+        interrupt(0,true);
+        return true;
+    }
     bool ejectCf() {
-        if (!cf.occupied() || !cf.bus.flush(cf.bus.context)) return false;
+        if (!cf.occupied() || (cf.bus.sectors && !cf.bus.flush(cf.bus.context))) return false;
+        cf.camera.disarm();
         cf = {};
         asic[0xa008] = 2;
         asic[0xa03c] = 2;
@@ -206,7 +216,7 @@ struct Be300Board : MipsBus {
         }
     }
     bool quiet(const MipsCpu& cpu, unsigned clocks) const {
-        return !resetRequested && (!watchdog || watchdog > clocks) &&
+        return !cf.camera.running() && !resetRequested && (!watchdog || watchdog > clocks) &&
                (!down || scan + clocks < units.hz * 9 / 200) &&
                audioClock + uint64_t(clocks) * 44100 < units.hz && units.quiet(cpu, clocks);
     }
@@ -225,6 +235,7 @@ struct Be300Board : MipsBus {
             clocks += wait;
             sample(wait);
         }
+        if (cf.camera.inserted && (asic[0xa000]&1) && cf.camera.advance(clocks,units.hz)) cfIrq();
         sound(clocks);
         if (watchdog) {
             if (clocks < watchdog) watchdog -= clocks;
