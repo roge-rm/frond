@@ -140,6 +140,7 @@ inline PsionJobReply runPsionDeviceJob(PsionMachine& machine, frondDevice::Psion
         bool closed{false};
     } line(machine, cancelled, expectedBytes);
     options.openMs = psionAnswerMs;
+    options.checkpointed = changes;
     std::string detail;  // what the adapter says of a file it couldn't finish
     {
         auto session = frondDevice::OpenPsion(*host, line, options);

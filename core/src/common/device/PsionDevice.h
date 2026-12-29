@@ -37,6 +37,10 @@ struct PsionOptions {
     // Geofox One: closing Agenda over the link after a sync crashes its window server, so changed alarms are
     // registered when the user next opens it.
     bool agendaAlarmsOnOpen{false};
+    // Only for a caller that can put the whole Psion back as it was and does so after any failed change, as an
+    // emulator with a checkpoint. A replaced file with no room for a second copy is then written in place, and an
+    // error can leave it cut short. Off, it fails with noSpace and the old file stays.
+    bool checkpointed{false};
 };
 
 // Connects and reads who it is. Close the link from another thread to give up early.

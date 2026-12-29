@@ -654,12 +654,20 @@ class MobileSession final : public Session {
         r.error = Fill(handle, beside, made, name, source, r.value);
         if (r.ok()) {
             shielded = true;
+            Hide(beside, old.attributes & (attrHidden | attrSystem));
             r.error = SwapIn(beside, made, path, name);
             shielded = false;
         } else if (r.error.code == ErrorCode::uncertain || r.error.code == ErrorCode::incomplete) {
             r.error.message += " " + name + " is as it was before.";
         }
         return r;
+    }
+
+    // Gives a new file the old one's hidden and system attributes, as far as the handheld lets it. Windows Mobile 5
+    // refuses system.
+    void Hide(const Wide& path, uint32_t attributes) {
+        for (const uint32_t set : {attributes, attributes & attrHidden})
+            if (set && !Lost() && FrondRapiSetAttributes(client, path.data(), set | attrArchive)) return;
     }
 
     // The name next to name that wide is, in the caller's path.

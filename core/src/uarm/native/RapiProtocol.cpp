@@ -196,12 +196,33 @@ frondDevice::Path DevicePath(FrondRapi* client, const Wide& native) {
     return {"\\" + path.substr(1, end - 1), end == path.size() ? "/" : path.substr(end), {}};
 }
 
+// Larger RAPI writes can stall on the DMA link.
+constexpr uint32_t partSize = 1024;
+
+// A file in ROM can't be moved aside. Where the handheld lets one be created over it, the new one covers it until it's
+// removed.
+Result CoverRom(FrondRapi* client, const Wide& path, const Bytes& bytes) {
+    const auto handle = FrondRapiReplace(client, path.data());
+    if (handle == UINT32_MAX) return GuestError(client, FrondRapiError(client));
+    Result result;
+    for (size_t at = 0; at < bytes.size() && !result.kind;) {
+        uint32_t count = 0;
+        if (!FrondRapiWritePart(client, handle, bytes.data() + at, uint32_t(std::min<size_t>(partSize, bytes.size() - at)), &count))
+            result = GuestError(client, FrondRapiError(client));
+        else if (!count) result = GuestError(client, diskFull);
+        at += count;
+    }
+    if (FrondRapiConnected(client) && !FrondRapiCloseFile(client, handle) && !result.kind)
+        result = GuestError(client, FrondRapiError(client));
+    if (result.kind && FrondRapiConnected(client)) FrondRapiRemove(client, path.data());
+    return result;
+}
+
 Result Execute(FrondRapi* client, Operation operation, const Wide& path, const Wide& extra, Bytes& bytes) {
     using frondDevice::ErrorCode;
     if (operation == Operation::exec)
         return FrondRapiRun(client, path.data(), extra.data()) ? Result{} : GuestError(client, FrondRapiError(client));
-    // Larger RAPI writes can stall on the DMA link.
-    const auto device = frondDevice::BorrowWindowsMobile(client, 1024);
+    const auto device = frondDevice::BorrowWindowsMobile(client, partSize);
     const auto at = DevicePath(client, path);
     switch (operation) {
         case Operation::get: {
@@ -216,12 +237,18 @@ Result Execute(FrondRapi* client, Operation operation, const Wide& path, const W
         }
         case Operation::put: {
             size_t sent = 0;
-            return GuestError(client, device->Write(at, frondDevice::WriteMode::replace, [&](uint8_t* out, size_t most) {
+            const auto error = device->Write(at, frondDevice::WriteMode::replace, [&](uint8_t* out, size_t most) {
                 const size_t size = std::min(most, bytes.size() - sent);
                 std::copy_n(bytes.begin() + std::ptrdiff_t(sent), size, out);
                 sent += size;
                 return long(size);
-            }).error);
+            }).error;
+            constexpr uint32_t inRom = 0x40;
+            uint32_t attributes = 0;
+            if (error.code == ErrorCode::refused && !sent && FrondRapiGetAttributes(client, path.data(), &attributes) &&
+                attributes & inRom)
+                return CoverRom(client, path, bytes);
+            return GuestError(client, error);
         }
         case Operation::remove: {
             const auto there = device->Stat(at);

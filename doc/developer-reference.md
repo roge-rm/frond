@@ -1244,7 +1244,7 @@ Guest paths use Windows backslashes, escaped as required by JSON.
 
 | Operation | Other fields and result |
 | --- | --- |
-| `put` | `data` contains standard padded base64. Creates or replaces the file. An interrupted write can leave a partial file. |
+| `put` | `data` contains standard padded base64. Creates or replaces the file. The new copy is written as `.frond` beside the old file and then takes its place, so there has to be room for both (code 112 if not) and an error keeps the old file. A stopped write can leave the `.frond` or `.frond-old` copy, which the error names. A replaced file stays hidden and a read-only one is refused with code 5. A file in ROM is covered by the new one until you remove it, if the handheld allows it (Pocket PC 2003 does, Windows Mobile 5 answers code 5). |
 | `get` | The reply has the file as base64 in `data`. |
 | `exec` | Optional `args` is a Windows command line string. `launched:true` confirms the process started. |
 | `remove` | Deletes a file. |
