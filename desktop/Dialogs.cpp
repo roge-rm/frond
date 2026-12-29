@@ -44,6 +44,7 @@
 #include <QSignalBlocker>
 #include "WindowScale.h"
 #include "ClieHheWindowFit.h"
+#include "FoldWindowFit.h"
 #include "PsionWindowFit.h"
 #include "Rx5915WindowFit.h"
 #include "Tg50WindowFit.h"
@@ -138,7 +139,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
     connect(device, &QComboBox::currentIndexChanged, this, showChoice);
     showChoice();
     form->addRow(tr("Device"), deviceButton);
-    const auto images = tr("Firmware images (*.bin *.rom *.img *.zip *.exe *.prc *.nbf *.nb0 *.DBK *.dbk *.raw *.pd1 *.pd2 *.pd3);;All files (*)");
+    const auto images = tr("Firmware images (*.bin *.rom *.img *.zip *.exe *.prc *.nbf *.nb0 *.DBK *.dbk *.raw *.pd1 *.pd2 *.pd3 *.c01 *.l?? *.u??);;All files (*)");
     auto field = [&](const QString& label, const QString& key, QLabel** labelWidget, const QString& filter) {
         auto* row = new QHBoxLayout;
         auto* edit = new QLineEdit(this);
@@ -242,9 +243,10 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         const auto value = selectedVariant.isEmpty() ? frondFirmware::treoSelected(this->root) : selectedVariant;
         treoChoice->setCurrentIndex(std::max(0, treoChoice->findData(value)));
         form->setRowVisible(treoChoice, !variants.isEmpty());
-        const bool rita = frondFirmware::isRita(selected);
+        const bool rita = frondFirmware::splitFirmware(selected);
         form->setRowVisible(ritaLanguageLabel, rita);
         form->setRowVisible(ritaDriveLabel, rita);
+        ritaDriveLabel->setText(frondFirmware::folds(selected) ? tr("User disk") : tr("C: drive image"));
         const bool zaurus = frondFirmware::isZaurus(selected);
         const bool tosa = frondFirmware::isTosa(selected);
         const bool psionPro = frondFirmware::isPsionPro(selected);
@@ -477,7 +479,7 @@ void showStoredFirmware(QWidget* parent, const QString& root, const QString& ses
                         if (frondFirmware::treoSelected(root) == variant || frondFirmware::treoSelected(root).isEmpty())
                             if (const auto left = frondFirmware::treoInstalled(root); !left.isEmpty()) frondFirmware::selectTreo(root, left.first());
                     }});
-            } else if (frondFirmware::isRita(d) && QFileInfo::exists(frondFirmware::folder(root, d) + "/active-set")) {
+            } else if (frondFirmware::splitFirmware(d) && QFileInfo::exists(frondFirmware::folder(root, d) + "/active-set")) {
                 entries.push_back({frondFirmware::deviceName(d), [root, d, &dialog] {
                     const auto error = frondFirmware::removeRitaSet(root, d);
                     if (!error.isEmpty()) QMessageBox::warning(&dialog, QObject::tr("Frond"), error);
@@ -528,7 +530,7 @@ QString FirmwareDialog::importImages() {
         return error;
     }
     const auto detected = chosen == Device::automatic ? frondFirmware::detectPicked(nor->text()) : chosen;
-    const bool rita = frondFirmware::isRita(detected);
+    const bool rita = frondFirmware::splitFirmware(detected);
     frondFirmware::RitaFirmwareSet ritaSet;
     if (rita) {
         const QStringList ritaFiles{nor->text(), ritaLanguage->text(), ritaDrive->text()};
@@ -603,7 +605,7 @@ QString FirmwareDialog::importImages() {
         setEnabled(false);
         std::unique_ptr<QThread> worker(QThread::create([&] {
             if (rita) {
-                error = frondFirmware::storeRitaSet(root, chosen, ritaSet);
+                error = frondFirmware::storeRitaSet(root, chosen, ritaSet, frondFirmware::ritaFamily(chosen));
                 unsupported = ritaSet.unsupported;
             } else error = frondFirmware::importImages(root, chosen, norPath, nandPath, &chosen, any, &unsupported);
         }));
@@ -1042,6 +1044,7 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     jogLandscapeRow->addWidget(jogLandscapeLabel);
     jogLandscapeRow->addWidget(jogLandscape, 1);
     displayLayout->addLayout(jogLandscapeRow);
+    displayLayout->addWidget(cliePendingRow(display, "nokiaPendingDisplay"));
     layout->addWidget(display);
     auto* sound = new QGroupBox(tr("Audio"), this);
     auto* soundLayout = new QVBoxLayout(sound);
@@ -1291,7 +1294,7 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     });
     mdeForm = mdeMainForm;
     mdeSpeakerphone = new QCheckBox(tr("Speakerphone"), mdeSettings);
-    mdeSpeakerphone->setChecked(prefs.mdeAudioRoute & 4);
+    mdeSpeakerphone->setChecked(prefs.mdeAudioRoute & frondAudio::HostAudio::speakerphone);
     mdeForm->addRow(mdeSpeakerphone);
     for (const auto& item : {qMakePair(tr("Bluetooth"), QString::fromLatin1(deviceImageReason5)),
                              qMakePair(tr("MMS"), QString::fromLatin1(deviceImageReason5))}) {
@@ -1567,6 +1570,8 @@ void updateCliePendingRows(QWidget* parent, Device device) {
                                {Part::smaf, QT_TRANSLATE_NOOP("CliePeripherals", "SMF/SMAF")},
                                {Part::wiredRemote, QT_TRANSLATE_NOOP("CliePeripherals", "Headphone remote")},
                                {Part::callAudio, QT_TRANSLATE_NOOP("CliePeripherals", "Call audio")}});
+    update("nokiaPendingDisplay", {}, frondFirmware::folds(device) &&
+           !frondFirmware::runs(device, Part::backlight) ? QStringList{QObject::tr("Backlight")} : QStringList{});
     const auto more = frondFirmware::isClieHhe(device)
         ? QStringList{QCoreApplication::translate("CliePeripherals", "USB Data Import")}
         : deviceTypeIsClieNx5(DeviceType5(int(device))) && !frondFirmware::hasCompactFlash(device)
@@ -1593,8 +1598,14 @@ void fillJogPlacementBox(QComboBox* box, Device device) {
     }
 }
 
-QSize deviceWindowSize(Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly, bool portrait) {
+QSize deviceWindowSize(Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly, bool portrait, bool closed) {
     const auto& display = frondFirmware::profile(device).frontend;
+    if (frondFirmware::folds(device)) {
+        const auto fit = int(device) == deviceTypeNokia9500 ? nokia9500WindowFit(!closed, keyboard, screenOnly)
+                                                            : nokia9300WindowFit(!closed, keyboard, screenOnly);
+        // The small cover screen is drawn at twice its pixel size at 1×.
+        return QSize(fit.width, fit.height) * (closed ? 2 : 1);
+    }
     int width = display.width + display.sideTabWidth, height = display.height + display.silkscreenHeight + display.stripHeight;
     if (frondFirmware::isTungstenSlider(device)) {
         const auto model = device == frondFirmware::tungstenT2Device ? TungstenTFitModel::tungstenT2
@@ -1691,9 +1702,10 @@ int fittingScaleQuarters(Device device, bool keyboard, frondSessions::JogControl
     return int(4 * fittingWindowScale(size.width(), size.height(), available.width(), available.height()));
 }
 
-int sizeChoiceQuarters(int size, Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly, bool portrait) {
+int sizeChoiceQuarters(int size, Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly, bool portrait,
+                       bool closed) {
     if (size >= 4) return size;
-    const auto device_ = deviceWindowSize(device, keyboard, jog, screenOnly, portrait);
+    const auto device_ = deviceWindowSize(device, keyboard, jog, screenOnly, portrait, closed);
     const auto* screen = QGuiApplication::primaryScreen();
     const auto available = screen ? screen->availableGeometry().size() : QSize();
     // Room for the window's frame, the running bar and a panel opened at the right.
@@ -1732,7 +1744,7 @@ frondSessions::Preferences MachineSettings::values() const {
         const auto radio = mdeCellular->currentData().toString();
         prefs.mdeCellular = !mdeCellular->isEnabled() ? QString("off") : radio == "linked" ?
             QString("%1:%2").arg(mdeCellularLocal->value()).arg(mdeCellularPeer->value()) : radio;
-        prefs.mdeAudioRoute = mdeSpeakerphone->isChecked() ? 4 : 0;
+        prefs.mdeAudioRoute = mdeSpeakerphone->isChecked() ? frondAudio::HostAudio::speakerphone : 0;
     }
     prefs.batteryMode = batteryMode->currentData().toString();
     prefs.batteryLevel = batteryLevel->value();
@@ -2093,7 +2105,11 @@ void MachineSettings::setDevice(Device device) {
     fillJogPlacementBox(jogControls, device);
     const bool m68k = frondFirmware::runs68k(device);
     fastAudio->setVisible(!m68k);
-    headphonesIn->setVisible((peripheralsShown || frondFirmware::isClieHhe(device)) && frondFirmware::headphonesSupported(device));
+    const bool headphonesSupported = frondFirmware::headphonesSupported(device);
+    headphonesIn->setVisible((peripheralsShown || frondFirmware::isClieHhe(device)) &&
+                            (headphonesSupported || frondFirmware::folds(device)));
+    headphonesIn->setEnabled(headphonesSupported);
+    headphonesIn->setToolTip(headphonesSupported ? QString() : frondFirmware::hardwareReason());
     updateCliePendingRows(this, device);
     rumble->setText(frondFirmware::profile(device).board == DeviceBoard5::imx1Zodiac ? tr("Rumble") : tr("Vibrate"));
     rumble->setVisible(known && (frondFirmware::capabilities(device).vibrate ||

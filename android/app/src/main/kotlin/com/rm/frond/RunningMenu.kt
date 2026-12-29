@@ -51,7 +51,7 @@ object RunningMenu {
         if (device.has(Device.MICROPHONE)) rows += Row(Id.MICROPHONE, "Microphone", microphoneValue(s.microphone),
             enabled = device.microphone, note = device.reasonFor(Device.MICROPHONE))
         // The Tungsten W connects through its stock Network Preferences.
-        if (device.id != "palm-tungsten-w" && device.has(Device.NETWORK)) rows += Row(Id.NETWORK, "Network", s.network?.label,
+        if (device.id != "palm-tungsten-w" && !device.nokiaS80 && device.has(Device.NETWORK)) rows += Row(Id.NETWORK, "Network", s.network?.label,
             enabled = device.networkSupported && s.network != null, note = device.reasonFor(Device.NETWORK))
         if (SyncProtocol.forDevice(device) != null) rows += Row(Id.SYNC_MANAGER, "Sync Manager…", group = 1)
         rows += Row(Id.DISPLAY, "Settings…", group = 1)

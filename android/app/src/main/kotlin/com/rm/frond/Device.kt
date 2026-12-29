@@ -44,9 +44,15 @@ data class CardFamily(
         if (bytes <= 0 || bytes % 512 != 0L || bytes !in minBytes..maxBytes ||
             (runtimeSizes.isNotEmpty() && bytes !in runtimeSizes)) return false
         if (sizeRule == "sdhc-aligned-512k") return bytes % (512L shl 10) == 0L
-        if (sizeRule != "legacy-csd-fixed-512") return true
+        // Past 1 GiB these have 1024-byte blocks.
+        if (sizeRule == "legacy-csd-512-or-1024") return bytes % 512 == 0L && listOf(bytes / 512, bytes / 1024).withIndex().any { (wide, blocks) ->
+            bytes % (512L shl wide) == 0L && blocks >= 4 && (0..7).any { blocks shr (it + 2) in 1..0x1000 && ((blocks shr (it + 2)) shl (it + 2)) == blocks }
+        }
+        // The full rule also takes the largest size field, which some readers don't.
+        val full = sizeRule == "legacy-csd-full-512"
+        if (!full && sizeRule != "legacy-csd-fixed-512") return true
         val blocks = bytes / 512
-        val mult = (0..7).firstOrNull { (blocks shr (it + 2)) < 0x1000 } ?: return false
+        val mult = (0..7).firstOrNull { (blocks shr (it + 2)) < if (full) 0x1001 else 0x1000 } ?: return false
         return blocks >= 4 && ((blocks shr (mult + 2)) shl (mult + 2)) == blocks
     }
     val sizes: List<Int> get() = if (isStick) runtimeSizes.map { (it shr 20).toInt() }
@@ -159,7 +165,7 @@ data class Device internal constructor(
     val installsToCard: Boolean get() = rx1950 || rx5915 || h4350 || ipaq210
     // The core refuses rotate on the Revo; the 68k Palms have no rotate either.
     val rotates: Boolean get() = !runs68k && !epoc && !sibo && os != "newton-os"
-    val hardResetWorks: Boolean get() = a300 || zaurusCorgi || zaurusTosa || zaurusPoodle || collie || rita || palmOs || installsToCard || epoc || sibo || hp360lx || deviceEmulator || aximX51v || maemo || jornada || os == "newton-os"
+    val hardResetWorks: Boolean get() = a300 || zaurusCorgi || zaurusTosa || zaurusPoodle || collie || splitFirmware || palmOs || installsToCard || epoc || sibo || hp360lx || deviceEmulator || aximX51v || maemo || jornada || os == "newton-os"
     // Windows CE links to the infrared phone but its infrared dial-up isn't checked there: the choice is greyed with this.
     val irPhoneGreyed: String? get() = if (irPhone && (hp360lx || aximX51v || h4350 || rx1950 || jornada820)) HARDWARE_REASON else null
     val irPhoneUsable: Boolean get() = irPhone && irPhoneGreyed == null
@@ -218,7 +224,8 @@ data class Device internal constructor(
     val serialPrinter: Boolean get() = serialPort && (epoc || sibo || hp360lx)
     // Lists only the hardware it has; the others grey out what isn't done yet.
     val listsPresentOnly: Boolean get() = runs68k || epoc || sibo
-    val phoneRadio: Boolean get() = treo650 || id == TungstenRom.treo600DeviceId || treoSdUpdater || centro
+    val phoneRadioSwitch: Boolean get() = treo650 || id == TungstenRom.treo600DeviceId || treoSdUpdater || centro
+    val phoneRadio: Boolean get() = phoneRadioSwitch || rita
     // The name in the Add device and Import firmware lists.
     val listLabel: String get() = label
 
@@ -241,14 +248,14 @@ data class Device internal constructor(
     // Blazer 2 on these Treos reaches web pages through Frond's SPIN proxy (the Web pages setting).
     val webPages: Boolean get() = id == "treo-180" || id == "treo-180g" || id == "treo-270" || id == "treo-300"
     // The Network modes this device offers, none without an emulated network.
-    val networkModes: List<NetworkMode> get() = if (networkSupported && id != "palm-tungsten-w") NetworkMode.offered(networkWifiOnly) else emptyList()
+    val networkModes: List<NetworkMode> get() = if (networkSupported && id != "palm-tungsten-w" && !nokiaS80) NetworkMode.offered(networkWifiOnly) else emptyList()
     val networkWifiOnly: Boolean get() = wifiOnlyNetwork || (palmWifiCard && !network)
     private val zire31: Boolean get() = id == "palm-zire-31"
     private val tungstenC: Boolean get() = id == "palm-tungsten-c" || id == "palm-tungsten-t3"
     // The image covers the whole flash and the big card ends before it.
     val flashTail: Boolean get() = id == "palm-tungsten-t3"
-    val headphonesSupported: Boolean get() = a300 || pxaPalm || tungstenC || zaurus || collie || zire31 || treo650 || treoSdUpdater || centro || palmUpdater || h4350 || ipaq210 || rx5915 || jornada720 ||
-        ((clieHhe || cohort == "clie-tj" || clieNx || aximX51v || maemo || id == "apple-emate300" || palmOmap31x) && runs(HEADPHONES))
+    internal val hostAudio by lazy { HostAudio.Profile(id) }
+    val headphonesSupported: Boolean get() = hostAudio.headphones
     val sdWriteProtection: Boolean get() = a300 || pxaPalm || tungstenC || zaurus || collie || zodiac || zire31 || treo650 || treoSdUpdater || centro || palmUpdater || h4350 || ipaq210 || rx5915 || tungstenSlider || (palmOmap31x && storageSlots.isNotEmpty()) || aximX51v || maemo
     // A 68k device's slots take linked card files through frond-68k's sd-, sd2- and ms- commands (SdCard, Cards).
     val linkedCards: Boolean get() = runs68k && storageSlots.isNotEmpty()
@@ -312,7 +319,7 @@ data class Device internal constructor(
     val hasSecondaryNand: Boolean get() = hasNand && !singleNand && !treoSdUpdater && !treo650 && !ipaq210 && !clieSplit && !palmUpdater
     val firmwareLabel: String get() = when {
         a300 -> "NOR image (all.nb0)"
-        rita -> "Core firmware image"
+        splitFirmware -> "Core firmware image"
         os == "newton-os" -> "Newton ROM or MAME ZIP"
         clieSplit -> "Split ROM ZIP"
         ipaq210 -> "Firmware image (HPImage.bin)"
@@ -341,8 +348,14 @@ data class Device internal constructor(
     val fastAudio: Boolean get() = fastAudioNorMd5 != null || firmwareVariants.any { it.fastAudioNorMd5 != null }
     // ARM devices use the preview on qualified firmware, otherwise the queue limits only. The core refuses
     // both on the machines left out here.
-    val lowLatencyAudio: Boolean get() = sound && !runs68k && !zodiac && cohort != "clie-tj" && !tungstenSlider && !palmOmap31x &&
-        os != "magic-cap" && !epoc && !sibo && !nandBoot && !hp360lx && !deviceEmulator && !rita
+    val lowLatencyAudio: Boolean get() = hostAudio.lowLatency
+    val nokiaS80: Boolean get() = cohort == "nokia-s80-flash"
+    // Folds shut to a portrait cover screen, which the core's fold command opens and closes.
+    val folds: Boolean get() = nokiaS80
+    val splitFirmware: Boolean get() = rita || nokiaS80
+    val lidCommand: String get() = if (folds) "fold" else "treo-lid"
+    // The core says which way round its screen is.
+    val turnsScreen: Boolean get() = zodiac || zaurus || netPad || rx5915 || folds
     val rita: Boolean get() = cohort == "p800-flash" || cohort == "p900-flash" || cohort == "p910-flash"
 
     val coreFlags: List<String> get() = listOf("--device", id)
@@ -397,7 +410,7 @@ data class Device internal constructor(
     // A 68k device has no JIT to pick and the HP 360LX and Jornadas always run Exact.
     val engineChoice: Boolean get() = !runs68k && !hp360lx && !jornada && os != "newton-os" && cohort != "magic-cap-rom"
     // These cores need an explicit Exact override.
-    val coreDefaultsFast: Boolean get() = a300 || rita || tungstenC || zaurus || collie || epoc || zire31 || nandBoot || h4350 || deviceEmulator || ipaq210 || treo650 || treoSdUpdater || centro || palmUpdater || tungstenSlider || palmOmap31x || (clieSplit && !clieNx) || aximX51v || nokiaN8x0 || rx5915
+    val coreDefaultsFast: Boolean get() = a300 || splitFirmware || tungstenC || zaurus || collie || epoc || zire31 || nandBoot || h4350 || deviceEmulator || ipaq210 || treo650 || treoSdUpdater || centro || palmUpdater || tungstenSlider || palmOmap31x || (clieSplit && !clieNx) || aximX51v || nokiaN8x0 || rx5915
     val buttons: List<String> get() = buttonsText.split('|')
 
     internal fun unresolvedFirmware(): Device = withFirmware(firmwareVariants.firstOrNull { !it.powerSupported })
@@ -423,6 +436,7 @@ data class Device internal constructor(
         const val COMPACT_FLASH = "compact-flash"
         const val USB_HOST = "usb-host"
         const val HEADPHONES = "headphones"
+        const val BACKLIGHT = "backlight"
         const val ATRAC = "atrac"
         const val SMAF = "smaf"
         const val PHS = "phs"

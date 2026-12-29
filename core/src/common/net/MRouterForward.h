@@ -25,8 +25,8 @@ class MRouterForward {
         constexpr std::array<uint8_t, 19> name{
             9, 'w', 's', 'o', 'c', 'k', 'h', 'o', 's', 't', 7, 'm', 'r', 'o', 'u', 't', 'e', 'r', 0};
         constexpr size_t questionSize = name.size() + 4;
-        if (size < 20 || packet[9] != 17 || Get32(packet + 12) != guestAddress ||
-            Get32(packet + 16) != dnsAddress || (Get16(packet + 6) & 0x3fff))
+        if (size < 20 || packet[9] != 17 || Get32(packet + 12) != mRouterAddresses.guest ||
+            Get32(packet + 16) != mRouterAddresses.dns || (Get16(packet + 6) & 0x3fff))
             return {};
         const size_t header = (packet[0] & 15) * 4;
         if (header < 20 || size < header + 20 + questionSize || Get16(packet + 2) != size) return {};
@@ -47,8 +47,8 @@ class MRouterForward {
         Put16(response.data() + 2, response.size());
         response[8] = 64;
         response[9] = 17;
-        Put32(response.data() + 12, dnsAddress);
-        Put32(response.data() + 16, guestAddress);
+        Put32(response.data() + 12, mRouterAddresses.dns);
+        Put32(response.data() + 16, mRouterAddresses.guest);
         Put16(response.data() + 10, Checksum(response.data(), 20));
         auto* replyUdp = response.data() + 20;
         Put16(replyUdp, 53);
@@ -74,7 +74,7 @@ class MRouterForward {
 
     bool Accept(const uint8_t* packet, size_t size) {
         using namespace netSyncDetail;
-        if (size < 40 || packet[9] != 6 || Get32(packet + 12) != guestAddress ||
+        if (size < 40 || packet[9] != 6 || Get32(packet + 12) != mRouterAddresses.guest ||
             Get32(packet + 16) != address || (Get16(packet + 6) & 0x3fff))
             return false;
         const size_t header = (packet[0] & 15) * 4;
@@ -107,7 +107,7 @@ class MRouterForward {
     }
 
    private:
-    static constexpr uint32_t address = 0x0a000208;
+    static constexpr uint32_t address = mRouterAddresses.host;
     static constexpr uint16_t port = 3004;
     static constexpr std::array<uint8_t, 4> p800Hello{0x14, 0, 2, 0};
     static constexpr std::array<uint8_t, 4> p900Hello{0x16, 0, 2, 0};

@@ -398,6 +398,12 @@ void cpuJitSetDomain(ArmCpu *cpu, uint32_t value);
 // handler, as the interpreter runs it, privileged modes only. *value holds Rd for an MCR
 // and gets the result of an MRC. False where the interpreter would raise undefined.
 bool cpuJitCp15Xfer(ArmCpu *cpu, uint32_t word, uint32_t *value);
+// The ARM925T Nokias: page entries and code pages are kept over a whole TLB flush while the table words behind them
+// are as they were.
+bool cpuJitKeepsTables(const ArmCpu *cpu);
+// ARM925T: the host page of on-chip RAM at va, after an access cpuJitIoRead or cpuJitIoWrite took. As cpuJitReadPage
+// and cpuJitWritePage otherwise. Null for a device page.
+uint8_t *cpuJitSramPage(ArmCpu *cpu, uint32_t va, bool write);
 // MRC p7 (jitCpSlotWordXscaleCe) through the CPU's coprocessor 7 handler, as the interpreter runs it: false when
 // CPAR bit 7 is clear or the handler refuses the word, where the interpreter raises undefined.
 bool cpuJitCp7Xfer(ArmCpu *cpu, uint32_t word, uint32_t *value);
@@ -440,6 +446,14 @@ inline bool jitCp15SlotWord(uint32_t w) {
             return true;
     }
     return false;
+}
+
+// The cache cleans and the branch buffer flush the ARM925T's handler does nothing for (MCR p15 with cond and Rd not
+// checked). In privileged code they need no call and don't end their block.
+inline bool jitCp15QuietWord925(uint32_t w) {
+    if ((w & 0x0fff0f10) != 0x0e070f10) return false;
+    const uint32_t crm = w & 15, op2 = (w >> 5) & 7;
+    return (crm == 14 && op2 == 2) || (crm == 10 && (op2 <= 2 || op2 == 4)) || (crm == 5 && op2 == 6);
 }
 
 // WinCE's abort handler words on the XScale (cpuSetJitXscaleKernelOps): MRC p15 c5, c6 and c13 (fault status,

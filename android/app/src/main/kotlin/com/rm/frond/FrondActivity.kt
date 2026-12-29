@@ -95,18 +95,22 @@ open class FrondActivity : SDLActivity() {
     @Volatile private var microphoneResume = 0L
     // Over the Palm (the menu in the bar) the request starts at once; behind another screen it waits for the return.
     fun microphoneOnReturn(on: Boolean) {
+        if (!on) microphoneResume++
         pendingMicrophone = on
         if (on && foreground) runOnUiThread { startPendingMicrophone() }
     }
 
+    private fun mayArmMicrophone(resume: Long) = running === this && !leaving &&
+        HostAudio.mayArm(foreground, checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED, microphoneResume, resume)
+
     private fun startPendingMicrophone() {
         if (leaving || !pendingMicrophone) return
         pendingMicrophone = false
-        val owner = this
         val resume = microphoneResume
         Thread {
             val epoch = link.request("microphone-epoch", timeoutSeconds = 10)
-            if (epoch.ok && running === owner && foreground && !leaving && microphoneResume == resume)
+            if (epoch.ok && mayArmMicrophone(resume))
                 link.request("microphone-mode", "on-return:${epoch.message}", timeoutSeconds = 10)
             runOnUiThread { menuModel?.settleMicrophone() }
         }.apply { isDaemon = true }.start()
@@ -276,7 +280,7 @@ open class FrondActivity : SDLActivity() {
         val device = launchDevice()
         runningDevice = device.unresolvedFirmware()
         settings = machineSettings.applyTo(Settings.from(this, intent))
-        sound = launchDevice().sound && settings.sound
+        sound = launchDevice().hostAudio.speaker && settings.sound
         display = machineSettings.displayArgument(
             tg50Controls = device.keyboardChoice, jogControls = device.jogControls, gamepadSupported = device.clieGamepad,
             m68k = device.runs68k, colourLcd = device.colourLcd, touchHidden = launchTouchHidden(), lowRes = device.lowRes, density = wholeDensity(resources.displayMetrics.density),
@@ -312,8 +316,10 @@ open class FrondActivity : SDLActivity() {
             if (name == "infrared") IrLink.acceptNativeState(state)
             if (name == "psion-keyboard") psionKeyboardLayout = state
             if (name == "newton-card") runOnUiThread { menuModel?.acceptNewtonCards(state) }
+            if (name == "job-progress") runOnUiThread { menuModel?.phoneJobs?.progress(state) }
+            if (name == "job-question") runOnUiThread { menuModel?.phoneQuestion(state) }
             if (name == "rita-flip") runOnUiThread { menuModel?.ritaFlipChanged(state) }
-            if (name == "treo-lid" && state in listOf("open", "closed")) onTreoLid(state == "open")
+            if ((name == "treo-lid" || name == "fold") && state in listOf("open", "closed")) onTreoLid(state == "open")
             if (name == "microphone") {
                 Log.i(TAG, "microphone: $state")
                 // The core turns capture off and on by itself too, around a TG50 sleep.
@@ -468,7 +474,7 @@ open class FrondActivity : SDLActivity() {
             arguments += saved.path
             arguments += launchCards
             // A Treo session records the flag itself; the selected firmware variant may not be the session's.
-            if (!device.treo650 && !device.rita && Firmware.storedAnyFirmware(this, device)) arguments += "--any-firmware"
+            if (!device.treo650 && !device.splitFirmware && Firmware.storedAnyFirmware(this, device)) arguments += "--any-firmware"
         } else if (device.zaurus && machineFolder != null) {
             arguments += device.coreFlags
             arguments += File(machineFolder, ZaurusImages.NAND).path
@@ -479,14 +485,14 @@ open class FrondActivity : SDLActivity() {
             val nor = mdeRom?.path ?: extras?.getString(EXTRA_NOR) ?: treoPair?.first?.path ?: Firmware.primaryFirmware(this, device).path
             val nand = extras?.getString(EXTRA_NAND) ?: treoPair?.second?.path ?: Firmware.nand(this, device).path
             arguments += device.coreFlags
-            if (device.rita) {
+            if (device.splitFirmware) {
                 val target = Firmware.folder(this, device)
                 val held = try { RitaFirmware.tryLock(target) } catch (_: java.io.IOException) { null }
                 if (held == null) {
                     startRefused = RitaFirmware.IN_USE
                     return device.coreFlags.toTypedArray()
                 }
-                val set = RitaFirmware.active(target)?.takeIf { it.complete }
+                val set = RitaFirmware.active(target, device.nokiaS80)?.takeIf { it.complete }
                 if (set == null) {
                     held.close()
                     startRefused = "Import the ${device.label} firmware first."
@@ -501,10 +507,10 @@ open class FrondActivity : SDLActivity() {
             arguments += machineSettings.strongArmArguments(device)
             if (device.osaris) arguments += listOf("--ram-size", machineSettings.osarisRamMib.toString())
             if (device.geofox) arguments += listOf("--ram-size", machineSettings.geofoxRamMib.toString())
-            if (!device.rita && !device.singleNand && !device.ipaq210 && !device.clieSplit && !device.palmUpdater && File(nand).isFile) arguments += listOf("--nand", nand)
+            if (!device.splitFirmware && !device.singleNand && !device.ipaq210 && !device.clieSplit && !device.palmUpdater && File(nand).isFile) arguments += listOf("--nand", nand)
             if (device.psionBootFiles && machineFolder != null) arguments += PsionProImages.arguments(machineFolder, device.netBook)
             // The stored firmware, which Home passes as EXTRA_NOR too, takes the machine's any-firmware mark.
-            if (!device.rita && File(nor).absoluteFile == Firmware.primaryFirmware(this, device).absoluteFile && Firmware.storedAnyFirmware(this, device))
+            if (!device.splitFirmware && File(nor).absoluteFile == Firmware.primaryFirmware(this, device).absoluteFile && Firmware.storedAnyFirmware(this, device))
                 arguments += "--any-firmware"
             // A new machine runs in its own folder, where cards above 128 MB live until the first save.
             if (!device.runs68k) session?.let { File(it).parentFile }?.takeIf { (it.isDirectory || it.mkdirs()) && it.canonicalFile != Sessions.folder(this).canonicalFile }?.let {
@@ -550,7 +556,7 @@ open class FrondActivity : SDLActivity() {
         messagingCapable = device.treo650 && (saved != null || treoPair == null || TreoFirmware.current(this) != TreoFirmware.other) &&
             (if (saved != null) Sessions.treoVariant(saved)
             else TreoFirmware.variant(extras?.getString(EXTRA_NOR)?.let(::File) ?: treoPair!!.first)) == TreoFirmware.gsm ||
-            device.deviceEmulator && mde.radioEnabled(mdeImage?.cellular == true)
+            device.deviceEmulator && mde.radioEnabled(mdeImage?.cellular == true) || device.splitFirmware
         if (messagingCapable) machineId?.let {
             arguments += listOf("--messaging-folder", MessagingCentre.root(this).path, "--messaging-machine", it)
         }
@@ -825,7 +831,7 @@ open class FrondActivity : SDLActivity() {
     // up, target SDK 36+), so that shape never comes and the core never starts. The core takes any shape.
     override fun getRequestedOrientation(): Int = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
 
-    // Follow the program uses the orientation shown by the Zodiac, Zaurus or rx5915.
+    // Follow the program uses the orientation the core gives for the machine.
     private fun orientationRequest() =
         if (followsProgram()) Orientation.programRequest(guestOrientation)
             ?: if (launchDevice().netPad && machineSettings.netPadOrientation == "portrait") ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
@@ -833,7 +839,7 @@ open class FrondActivity : SDLActivity() {
         else settings.orientation.request
 
     private fun followsProgram() = settings.orientation == Orientation.PROGRAM &&
-        launchDevice().let { it.zodiac || it.zaurus || it.netPad || it.rx5915 }
+        launchDevice().turnsScreen
 
     // The guest OS's orientation, as SysGetOrientation numbers it; 0 until the core says. UI thread.
     private var guestOrientation = 0
@@ -858,7 +864,7 @@ open class FrondActivity : SDLActivity() {
         if (!leaving && foreground) rumble?.set(vibrate)
     }
 
-    // The core's guest thread: the Treo lid moved, from the drawn lid or a command.
+    // The core's guest thread: a Treo lid or a folding machine moved, from the drawn lid or a command.
     fun onTreoLid(open: Boolean) = runOnUiThread { menuModel?.treoLidChanged(open) }
 
     // The core's MIDI out thread: one MIDI message for the Zodiac's music, due at timestampNs (System.nanoTime).
@@ -1111,7 +1117,7 @@ open class FrondActivity : SDLActivity() {
         foreground = false
         microphoneResume++
         pendingMicrophone = false
-        if (launchDevice().microphone && link.connectedOnce) {
+        if (launchDevice().hostAudio.microphone && link.connectedOnce) {
             Thread { link.request("microphone-mode", "off", timeoutSeconds = 2) }
                 .apply { isDaemon = true }.start()
         }
@@ -1327,7 +1333,7 @@ open class FrondActivity : SDLActivity() {
     // Applies the running machine's sound preference. Off mutes the output and keeps the
     // guest's audio timing; on after a start with --no-sound opens the audio device.
     private fun applySound() {
-        val wanted = launchDevice().sound && (Sessions.forPath(this, sessionPath)?.settings?.sound ?: sound)
+        val wanted = launchDevice().hostAudio.speaker && (Sessions.forPath(this, sessionPath)?.settings?.sound ?: sound)
         if (wanted == sound) return
         sound = wanted
         link.whenConnected {
@@ -1349,7 +1355,7 @@ open class FrondActivity : SDLActivity() {
                 synchronized(link.audioJackLock) {
                     if (leaving || destroyed) return@execute
                     val saved = Sessions.forPath(this, sessionPath)?.settings ?: return@execute
-                    val command = if (launchDevice().zaurus) "headphones-preference" else "headphones"
+                    val command = HostAudio.jack(launchDevice().id)
                     val reply = link.request(command, if (saved.headphonesIn) "in" else "out", timeoutSeconds = 10)
                     if (!reply.ok) Log.w(TAG, "$command: ${reply.code} ${reply.message}")
                 }
@@ -1681,6 +1687,7 @@ open class FrondActivity : SDLActivity() {
         var linkJob = false
         val networkHotSync = protocol == SyncProtocol.HOT_SYNC && (menuModel?.device ?: launchDevice()).supportsNetworkHotSync()
         val dock = protocol == SyncProtocol.NEWTON
+        val job = protocol == SyncProtocol.PSION || protocol == SyncProtocol.PC_LINK || dock
         scope.launch {
             try {
                 val reply = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -1698,10 +1705,11 @@ open class FrondActivity : SDLActivity() {
                             bar.syncStatus = "Syncing Magic Cap"
                         }
                         link.request(protocol.startCommand, timeoutSeconds = 3600)
-                    } else if (protocol == SyncProtocol.PSION || dock) {
+                    } else if (job) {
                         // The reply comes when the sync is over; Cancel in the busy dialog stops it.
                         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                            val status = if (dock) "Tap Connect in Connection on the Newton." else "Syncing Contacts"
+                            val status = if (dock) "Tap Connect in Connection on the Newton."
+                                else if (protocol == SyncProtocol.PC_LINK) "Syncing the phone" else "Syncing Contacts"
                             bar.syncStatus = status
                             linkJob = model?.beginLinkJob(status, newtonDock = dock) { link.cancelFiles() } == true
                         }
@@ -1712,7 +1720,7 @@ open class FrondActivity : SDLActivity() {
                     } else link.request(protocol.startCommand, timeoutSeconds = 10)
                 }
                 if (reply == null) bar.syncAssignment = true
-                else if (protocol == SyncProtocol.PSION || protocol == SyncProtocol.MAGIC_CAP || dock) {
+                else if (job || protocol == SyncProtocol.MAGIC_CAP) {
                     bar.syncStatus = null
                     // No answer yet isn't a failure: the core may still finish, and its sync state says how it went.
                     menuModel?.note = when {
@@ -2007,6 +2015,7 @@ open class FrondActivity : SDLActivity() {
     // Presses and releases the device's power key over the control link.
     private fun pressPower() {
         if (leaving) return
+        val resume = microphoneResume
         Thread({
             // A file of its own per press, so two quick presses never share one.
             val file = File.createTempFile("power", ".replay", cacheDir)
@@ -2017,7 +2026,11 @@ open class FrondActivity : SDLActivity() {
                 val wasOn = link.request("microphone-state", timeoutSeconds = 10).message == "on"
                 val reply = link.request(power.name, file.path, timeoutSeconds = 30)
                 if (!reply.ok) Log.w(TAG, "power: ${reply.code} ${reply.message}")
-                if (wasOn) link.request("microphone-mode", "on", timeoutSeconds = 10)
+                if (wasOn && mayArmMicrophone(resume)) {
+                    val epoch = link.request("microphone-epoch", timeoutSeconds = 10)
+                    if (epoch.ok && mayArmMicrophone(resume))
+                        link.request("microphone-mode", "on-return:${epoch.message}", timeoutSeconds = 10)
+                }
             } finally {
                 file.delete()
             }

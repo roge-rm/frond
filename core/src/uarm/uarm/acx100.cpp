@@ -8,14 +8,14 @@
 namespace {
     // Registers (byte offsets in the chip's window).
     enum : uint32_t {
-        regSoftReset = 0x00, regRegAddress = 0x04, regRegData = 0x08, regMemAddress = 0x14, regMemData = 0x18,
+        regSoftReset = 0x00, regRegAddress = 0x04, regRegData = 0x08, regMemChain = 0x10, regMemAddress = 0x14, regMemData = 0x18,
         regMemControl = 0x1c, regEndianControl = 0x20, regIdentification = 0x24, regIntTrigger = 0x7c,
         regIrqMask = 0x98, regIrqStatus = 0xa4,
         regIrqAck = 0xac, regTime = 0x204, regEepromControl = 0x250, regEepromAddress = 0x254, regEepromData = 0x258,
         regPhyAddress = 0x268, regPhyData = 0x26c, regPhyControl = 0x270, regCommandMailbox = 0x2a4,
-        regInfoMailbox = 0x2a8, regEepromStart = 0x2d0, regEcpuControl = 0x2d8, regChipId = 0x900,
+        regInfoMailbox = 0x2a8, regEepromStart = 0x2d0, regEepromConfig = 0x2d4, regEcpuControl = 0x2d8, regChipId = 0x900,
     };
-    constexpr uint32_t memAutoIncrement = 0x10000;
+    constexpr uint32_t memAutoIncrement = 0x10000, memChained = 0x20000;
     // Host to chip triggers in regIntTrigger.
     constexpr uint32_t triggerCommand = 1, triggerTx = 4, triggerRxDone = 8;
     // Descriptor control bits (Ctl_8).
@@ -75,6 +75,7 @@ void Acx100::log(const char* format, ...) {
 
 void Acx100::reset() {
     std::memset(miscRegs, 0, sizeof miscRegs);
+    if (board == Board::nokia9500) miscRegs[regEepromConfig >> 2] = 0xe0;
     std::fill(memory.begin(), memory.end(), 0);
     std::memset(phy, 0, sizeof phy);
     started = booting = false;
@@ -126,7 +127,7 @@ uint32_t Acx100::read(uint32_t offset, unsigned size, uint64_t now) {
             // halfword helpers pick their part out of the word.
             const uint32_t v = mem32(memAddress & ~3u);
             if (size == 4) {
-                if (memControl & memAutoIncrement) memAddress += 4;
+                advanceMemoryPort();
                 return v;
             }
             halfLatch = v >> 16;
@@ -134,7 +135,7 @@ uint32_t Acx100::read(uint32_t offset, unsigned size, uint64_t now) {
         }
         // The high half of the word the low half's read fetched.
         const uint32_t v = halfLatch;
-        if (memControl & memAutoIncrement) memAddress += 4;
+        advanceMemoryPort();
         return v;
     }
     const uint32_t v = reg(offset & ~3u, now);
@@ -160,7 +161,7 @@ void Acx100::write(uint32_t offset, unsigned size, uint32_t value, uint64_t now)
             setMem32(memAddress & ~3u, halfLatch | (value & 0xffff) << 16);
         }
         ++memWrites;
-        if (memControl & memAutoIncrement) memAddress += 4;
+        advanceMemoryPort();
         return;
     }
     if (size != 4) {
@@ -169,6 +170,22 @@ void Acx100::write(uint32_t offset, unsigned size, uint32_t value, uint64_t now)
         value = (reg(offset & ~3u, now) & ~mask) | ((value << shift) & mask);
     }
     setReg(offset & ~3u, value, now);
+}
+
+void Acx100::advanceMemoryPort() {
+    if (memControl & memAutoIncrement) {
+        memAddress += 4;
+    } else if (board == Board::nokia9500 && (memControl & memChained)) {
+        auto& block = miscRegs[regMemChain >> 2];
+        memAddress = (memAddress & ~3u) + 4;
+        if (blockSize >= 8 && memAddress - block == blockSize) {
+            const uint32_t link = mem32(block);
+            if (!(link & linkLast)) {
+                block = (link & linkMask) << 5;
+                memAddress = block + 4;
+            }
+        }
+    }
 }
 
 uint32_t Acx100::reg(uint32_t offset, uint64_t now) {
@@ -376,7 +393,8 @@ void Acx100::command(uint64_t now) {
             break;
     }
     setMem16(m + 2, status);
-    irqStatus |= irqCommand;
+    // WlanPdd probes the command interface with command 0 and polls for firmware ready.
+    irqStatus |= board == Board::nokia9500 && cmd == 0 ? irqStarted : irqCommand;
 }
 
 std::vector<uint8_t> Acx100::interrogate(uint16_t type, uint16_t length) {
@@ -467,7 +485,9 @@ void Acx100::transmit(uint64_t now) {
         setMem8(d + 0x27, 0);
         setMem8(d + 0x28, 0);
         setMem8(d + 0x29, 0);
-        setMem8(d + 0x24, ctl | ctlAcxDone);
+        // The 9500 frees a sent descriptor once the ACX has also returned ownership.
+        const uint8_t completion = board == Board::nokia9500 ? ctlAcxDone | ctlHostOwn : ctlAcxDone;
+        setMem8(d + 0x24, ctl | completion);
         txNext = mem32(d);
         irqStatus |= irqTxComplete;
     }
@@ -488,7 +508,7 @@ void Acx100::reclaimRx() {
                 if (link & linkLast) break;
                 block = (link & linkMask) << 5;
             }
-            setMem8(d + 0x28, 0xc8);
+            setMem8(d + 0x28, board == Board::nokia9500 ? 0 : 0xc8);
         }
         d = mem32(d);
         if (d == rxRingStart) break;
@@ -524,6 +544,8 @@ bool Acx100::airReceive(const uint8_t* frame, size_t size, unsigned onChannel, u
     bytes[0] = uint8_t(counted);
     bytes[1] = uint8_t((counted >> 8) & 0x0f);
     bytes[2] = uint8_t(need);
+    // WlanPdd only accepts frames that the MAC receive filter matched.
+    if (board == Board::nokia9500) bytes[3] = 0x02;
     bytes[5] = 110;
     bytes[6] = 60;
     bytes[7] = 40;

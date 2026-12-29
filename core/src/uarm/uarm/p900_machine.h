@@ -51,6 +51,7 @@ class P900Machine {
     bool connectMRouter(frondNet::IpNetwork& network, bool pcConnect = false);
     void disconnectMRouter();
     bool mRouterIpOpen() const;
+    bool restartAsked();
     bool connectSerial(const std::string& spec, std::string& endpoint, std::string& why);
     void disconnectSerial();
     ArmCpu* cpu() const { return processor; }

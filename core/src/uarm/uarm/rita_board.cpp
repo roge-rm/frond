@@ -31,10 +31,13 @@ constexpr unsigned connectorUart = 1;
 constexpr unsigned pcConnectorUart = 4;
 constexpr unsigned pcConnectorDsrIrq = 36;
 constexpr uint32_t pcConnectorDsrPin = 1u << 21;
+// Low at start makes the P900 and P910i set their cable to Modem. High keeps PC connect.
+constexpr uint32_t pcConnectorSensePin = 1u << 19;
 constexpr uint32_t bluetoothPowerPin = 1u << 11;
 constexpr uint32_t connectorCtsPin = 1u << 3, connectorDsrPin = 1u << 5;
 constexpr unsigned connectorCtsIrq = 55;
 constexpr uint32_t connectorCtsPolarity = 1u << (connectorCtsIrq - 32);
+constexpr unsigned dataUart = 0; // The phone data port.
 constexpr unsigned oseUart = 2;
 constexpr uint32_t infraredEnable = 1u << 4;
 constexpr uint32_t flashBase = 0x90000000;
@@ -115,6 +118,7 @@ RitaBoard::RitaBoard(std::vector<uint8_t> bytes, const bool* powerWaiting)
     traceLcd = std::getenv("FROND_P900_TRACE_LCD");
     traceAudio = std::getenv("FROND_P900_TRACE_AUDIO");
     traceUart = std::getenv("FROND_P900_TRACE_UART");
+    baseband.setTrace(std::getenv("FROND_P900_TRACE_OSE"));
     traceMemoryStick = std::getenv("FROND_P900_TRACE_STICK");
     for (unsigned i = 0; i < uart.size(); ++i) uart[i].connect(uartTransmit, this, i);
     uart[oseUart].setInputs(0xb0);
@@ -129,6 +133,7 @@ void RitaBoard::uartTransmit(void* context, unsigned channel, uint8_t value) {
         board.connectorTransmit(board.connectorContext, value, board.clocks);
     if (channel == board.infraredUart() && board.infraredHooks.write && board.PowerEnabled())
         board.infraredHooks.write(value, board.infraredHooks.context);
+    if (channel == dataUart) board.baseband.dataPort().receive(value, board.clocks);
     if (channel != oseUart) return;
     using Protocol = P900Baseband::Protocol;
     auto protocol = Protocol::p900;
@@ -345,6 +350,16 @@ bool RitaBoard::completeBluetoothCommand() {
         case 0xfc01: // The baseband supplies the board's fixed address.
             parameters[0] = 0x0c; // Command Disallowed
             break;
+        case 0x0c37: // Write Link Supervision Timeout. The link keeps the host's own timeout.
+            if (!bluetooth.Connected()) {
+                parameters[0] = 1;
+            } else if (bluetoothPacket[3] != 4) {
+                parameters[0] = 0x12;
+            } else {
+                parameters = {0, bluetoothPacket[4], bluetoothPacket[5]};
+                size = 3;
+            }
+            break;
         default:
             if (bluetooth.Connected()) return false;
             switch (opcode) {
@@ -388,6 +403,16 @@ bool RitaBoard::completeBluetoothCommand() {
     return true;
 }
 
+// The P800 and P900 stack sends (buffers - 1) / links data packets at a time and never sends any with one
+// buffer. The virtual radio reports one but takes packets at once, so report enough for seven links.
+void RitaBoard::raiseBluetoothBuffers() {
+    constexpr uint8_t buffers = 8;
+    const auto& frame = bluetoothHostFrame;
+    if (frame.size() == 14 && frame[0] == 4 && frame[1] == 0x0e && frame[4] == 0x05 && frame[5] == 0x10 &&
+        !frame[6] && !frame[11] && frame[10] < buffers)
+        bluetoothHostFrame[10] = buffers;
+}
+
 void RitaBoard::fillBluetoothInput(bool fromHost) {
     auto& port = uart[connectorUart];
     if (port.internalLoopback()) return;
@@ -410,6 +435,7 @@ void RitaBoard::fillBluetoothInput(bool fromHost) {
             do {
                 bluetoothHostFrame.push_back(uint8_t(bluetooth.Read()));
             } while (bluetooth.FrameInProgress());
+            if (!p910Model) raiseBluetoothBuffers();
         }
     }
 }
@@ -551,6 +577,7 @@ uint32_t RitaBoard::clocksToEvent() const {
     if (nextDisplayScan) clocksUntil = std::min(clocksUntil, uint32_t(nextDisplayScan - clocks));
     if (nextDisplay) clocksUntil = std::min(clocksUntil, uint32_t(nextDisplay - clocks));
     if (nextDac) clocksUntil = std::min(clocksUntil, uint32_t(nextDac - clocks));
+    if (nextVoice) clocksUntil = std::min(clocksUntil, nextVoice > clocks ? uint32_t(nextVoice - clocks) : 1u);
     if (nextMemoryStickDma) clocksUntil = std::min(clocksUntil, uint32_t(nextMemoryStickDma - clocks));
     return clocksUntil;
 }
@@ -874,6 +901,9 @@ bool RitaBoard::map(ArmMem* mem, uint32_t dramBytes) {
     p910Model = dramBytes == (32u << 20);
     // Euart1 drains 32 bytes on the receive trigger at FCR 0x41.
     uart[connectorUart].setRxLevel1(32);
+    // The P900 and P910i drain 16 bytes on the trigger at FCR 0x01, the P800 48 at 0x81.
+    uart[dataUart].setRxLevel0(16);
+    uart[dataUart].setRxLevel2(48);
     uart[pcConnectorUart].setRxLevel1(32);
     uart[infraredUart()].setRxLevel1(32);
     // UART6 uses divisor 48 at 9600 baud and divisor 4 at 115200 baud.
@@ -953,11 +983,29 @@ void RitaBoard::advance(uint64_t now) {
         for (unsigned i = 0; i < reply.size; ++i) uart[oseUart].receive(reply.data[i]);
         scheduleUarts();
     }
+    auto& data = baseband.dataPort();
+    if (data.active() && now >= data.nextPoll()) {
+        const auto bytes = data.advance(now, uart[dataUart].receiveSpace());
+        for (const uint8_t value : bytes) {
+            if (traceUart) std::fprintf(stderr, "UART%u RX %02x\n", dataUart + 1, unsigned(value));
+            uart[dataUart].receive(value);
+        }
+        if (!bytes.empty()) scheduleUarts();
+    }
+    if (nextVoice || voiceActive()) pollVoice(now);
 }
 
 bool RitaBoard::access(void* context, uint32_t pa, uint_fast8_t size, bool write, void* data) {
     auto& board = *static_cast<RitaBoard*>(context);
-    if (board.activeRun) board.activeRun->stopAfter = true;
+    if (auto* run = board.activeRun) {
+        run->stopAfter = true;
+        if (const uint32_t passed = run->stretch) {
+            // UART times count from here in both engines. No event is due inside a run.
+            run->accBefore -= passed;
+            run->stretch = 0;
+            board.advance(board.clocks + passed);
+        }
+    }
     if (board.mmio(pa, size, write, data)) return true;
     if (!board.firstFault.size) board.firstFault = {pa, size, write};
     return false;
@@ -1041,17 +1089,19 @@ bool RitaBoard::mmio(uint32_t pa, unsigned size, bool write, void* data) {
             return inputAccess(keypadRegs, offset - 0x900, size, write, data, keypadResult, 26);
         if (offset >= 0x100 && offset < 0x10c) {
             const bool uart2Connector = connectorAttached() && !pcConnector;
-            const uint32_t inputMask = (memoryStickAttached() ? memoryStickSensePin : 0) | (1u << 18) | 5u |
+            const uint32_t inputMask = memoryStickSensePin | (1u << 18) | 5u |
                                        connectorCtsPin | (uart2Connector ? connectorDsrPin : 0) |
-                                       (pcConnector ? pcConnectorDsrPin : 0);
+                                       (pcConnector ? pcConnectorDsrPin | pcConnectorSensePin : 0);
             uint32_t inputs = ((flip == Flip::closed) ? (1u << 18) : 0) |
                                     (jogPressed ? 0 : 4u) | uint32_t(jogPhase);
-            if (memoryStickAttached() && !stickInserted) inputs |= memoryStickSensePin;
+            // Low with a card in the slot.
+            if (!stickInserted) inputs |= memoryStickSensePin;
             // Euart1 reads the connector's CTS and DSR as active-low GPIO inputs.
             if (uart2Connector && !(connectorInputs & hostUartCts)) inputs |= connectorCtsPin;
             if (uart2Connector && !(connectorInputs & hostUartDsr)) inputs |= connectorDsrPin;
             if (!uart2Connector && !bluetoothPowered()) inputs |= connectorCtsPin;
             if (pcConnector && (connectorInputs & hostUartDsr)) inputs |= pcConnectorDsrPin;
+            if (pcConnector) inputs |= pcConnectorSensePin;
             auto& reg = portRegs[(offset - 0x100) / 4];
             const uint32_t old = reg;
             if (!registerAccess(reg, offset, size, write, data,
@@ -1535,6 +1585,8 @@ void RitaBoard::fillDacFifo(unsigned output) {
         if (traceAudio)
             std::fprintf(stderr, "Rita audio %llu DMA %u complete, %u samples queued\n",
                          static_cast<unsigned long long>(nextDac), dacChannel(output), unsigned(fifo.count));
+        // The controller clears a channel's enable bit at the end of its transfer.
+        regs[4] &= ~1u;
         dmaGlobal[1] |= 1u << dacChannel(output);
         intc.set(0, true);
     }
@@ -1593,6 +1645,49 @@ void RitaBoard::scheduleDac() {
     }
 }
 
+void RitaBoard::setMicrophone(const AudioInputSource* source) {
+    if (microphone && microphone->disarm) microphone->disarm(microphone->context);
+    microphone = source;
+    if (microphone && microphoneFenced && microphone->fence) microphone->fence(microphone->context, true);
+}
+
+void RitaBoard::setMicrophoneFenced(bool fenced) {
+    if (microphoneFenced == fenced) return;
+    microphoneFenced = fenced;
+    if (microphone && microphone->fence) microphone->fence(microphone->context, fenced);
+}
+
+AudioInputDemand RitaBoard::microphoneDemand() const {
+    return {voiceActive(), microphoneFenced, AudioInputRoute::internalMic, frondRadio::PhoneLine::voiceRate, 1};
+}
+
+static uint32_t addVoice(uint32_t stereo, int voice) {
+    const auto add = [voice](uint32_t sample) {
+        return uint32_t(uint16_t(std::clamp(int16_t(uint16_t(sample)) + voice, -32768, 32767)));
+    };
+    return add(stereo) | add(stereo >> 16) << 16;
+}
+
+void RitaBoard::pollVoice(uint64_t now) {
+    if (!voiceActive()) {
+        nextVoice = 0;
+        voiceSample = 0;
+        voicePhase = 0;
+        return;
+    }
+    if (now < nextVoice) return;
+    auto& line = baseband.phoneLine();
+    nextVoice = now + audioClockHz / line.voiceRate;
+    line.SendVoice(microphone && microphone->pull && !microphoneFenced
+        ? microphone->pull(microphone->context, AudioInputRoute::internalMic, line.voiceRate, 1) : 0);
+    voiceSample = line.ReceiveVoice();
+    // The phone's own sound carries the voice while it plays.
+    if (nextDac) return;
+    voicePhase += hostAudioRate;
+    for (; voicePhase >= line.voiceRate; voicePhase -= line.voiceRate)
+        if (audioQueue) audioQueuePush(audioQueue, addVoice(0, voiceSample));
+}
+
 void RitaBoard::playDacSample() {
     const uint32_t dac = dacRate();
     const uint32_t rate = dac ? dac : 32'000;
@@ -1632,7 +1727,7 @@ void RitaBoard::playDacSample() {
         // The host queue takes 44,100-Hz stereo frames. Hold each guest sample for its frame.
         dacResamplePhase += hostAudioRate;
         while (dacResamplePhase >= rate) {
-            if (audioQueue) audioQueuePush(audioQueue, stereo);
+            if (audioQueue) audioQueuePush(audioQueue, voiceSample ? addVoice(stereo, voiceSample) : stereo);
             dacResamplePhase -= rate;
         }
     }
@@ -1759,6 +1854,7 @@ void RitaBoard::finishMemoryStickDma() {
     auto* const regs = dmaRegs.data() + memoryStickDmaReg;
     regs[read ? 1 : 0] = memoryStickDmaAddress + memoryStickPageBytes;
     regs[3] &= ~dmaLengthMask;
+    regs[4] &= ~1u;
     dmaGlobal[1] |= 1u << memoryStickDma;
     intc.set(0, true);
     if (traceMemoryStick)
@@ -1799,6 +1895,7 @@ void RitaBoard::finishDisplayTransfer() {
     if (bytes) std::memcpy(frame.data() + displayOffset, bytes, displayTransferBytes);
     nextDisplay = 0;
     displayFifo[4] &= ~1u;
+    dmaRegs[lcdDmaReg + 4] &= ~1u;
     dmaGlobal[1] |= lcdDmaBit;
     intc.set(0, true);
     intc.set(11, true);

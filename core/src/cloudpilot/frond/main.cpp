@@ -1489,6 +1489,10 @@ class Runner {
             while (!quit && !desktop && !guestCall && console.Next(line)) Command(line);
             if (window) PollWindow();
             ServiceMicrophone();
+            if (profile->capabilities.microphone) {
+                const double beforeCapture = wallMs();
+                if (microphone.PumpCapture()) emulatedMs += wallMs() - beforeCapture;
+            }
             ServiceLid();
             if (desktop) PollDesktop();
             ExpireGuestCall();
@@ -4948,6 +4952,7 @@ class Runner {
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             microphone.AppEventOnDeviceThread(event.type);
+            if (event.type == SDL_APP_WILLENTERBACKGROUND) microphone.PumpCapture();
 #ifndef __ANDROID__
             if (event.type == SDL_WINDOWEVENT) {
                 if (event.window.event == SDL_WINDOWEVENT_MINIMIZED || event.window.event == SDL_WINDOWEVENT_HIDDEN)

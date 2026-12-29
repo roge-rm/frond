@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdio>
+#include <cstdlib>
 #include <iostream>
 #include <memory>
 #include <vector>
@@ -14,6 +16,7 @@
 #include "mmiodev_MemoryStickController.h"
 #include "MemoryStickCard.h"
 #include "net/SlirpIp.h"
+#include "radio/MmsService.h"
 
 class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickSlot {
    public:
@@ -62,6 +65,7 @@ class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickS
             const auto start = machine->elapsed();
             if (!machine->run(std::min<uint64_t>(cycles - spent, 65536), UINT32_MAX)) return cycles;
             spent += machine->elapsed() - start;
+            if (machine->restartAsked()) RestartFromInput(false);
             if (HostInputPending() && spent >= CoreHz() / 1000) break;
         }
         return spent;
@@ -118,6 +122,33 @@ class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickS
         return machine->hardware().connectBluetooth(path, why);
     }
     std::string BluetoothState() override { return machine->hardware().bluetoothAttached() ? "on" : "off"; }
+
+    // The radio is switched with Flight mode on the phone itself.
+    std::string PhoneState() const {
+        const auto& phone = machine->hardware().phoneBaseband();
+        return std::string(phone.radioOn() ? "on " : "off ") + (machine->offlineSimPresent() ? "in " : "out ") +
+               std::to_string(phone.signalStrength());
+    }
+    // The card can only go in or out while the radio is off.
+    bool SetPhoneSim(bool in) {
+        if (machine->hardware().phoneBaseband().radioOn()) return false;
+        machine->setOfflineSim(in);
+        return true;
+    }
+    bool SetPhoneSignal(unsigned signal) {
+        if (signal > P900Phone::maxSignal) return false;
+        machine->hardware().phoneBaseband().setSignal(signal, machine->elapsed());
+        return true;
+    }
+
+    bool SetMessaging(std::shared_ptr<frondRadio::MessagingRouter> router, std::shared_ptr<frondRadio::MmsService> mms,
+                      std::string number, frondRadio::MessagingCapabilities capabilities) {
+        messaging = std::move(router);
+        messagingMms = std::move(mms);
+        messagingNumber = std::move(number);
+        messagingCapabilities = capabilities;
+        return ConnectPhoneLine();
+    }
 
     bool SetPcLink(bool enabled, std::string& why) {
         if (enabled == bool(pcLink)) return true;
@@ -196,7 +227,13 @@ class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickS
     }
     void SetAudioOutputFenced(bool fenced) override {
         audioFenced = fenced;
+        machine->hardware().setMicrophoneFenced(fenced);
         UpdateAudio();
+    }
+    AudioInputDemand MicrophoneDemand() override { return machine->hardware().microphoneDemand(); }
+    void SetMicrophoneSource(const AudioInputSource* source) override {
+        microphone = source;
+        machine->hardware().setMicrophone(source);
     }
 
     bool GuestServicesSupported() const override { return false; }
@@ -239,6 +276,7 @@ class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickS
         SoC::Reset();
         if (machine) next->hardware().moveBluetoothFrom(machine->hardware());
         machine = std::move(next);
+        ConnectPhoneLine();
         pcUploadsChecked.fill(false);
         if (pcLink) {
             pcLink->Reset();
@@ -249,7 +287,21 @@ class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickS
         jamEnd = keyRelease = 0;
         redraw = true;
         SetBattery(battery);
+        machine->hardware().setMicrophoneFenced(audioFenced);
+        machine->hardware().setMicrophone(microphone);
         UpdateAudio();
+    }
+    bool ConnectPhoneLine() {
+        // Another Frond on this computer to call, as ports MINE:THEIRS.
+        if (const auto ports = std::getenv("FROND_P900_GSM_LINK"); ports && machine) {
+            auto& line = machine->hardware().phoneBaseband().phoneLine();
+            line.SetLink({});
+            line.SetLink(frondRadio::CellularLink::Local(ports));
+            if (!line.Linked()) std::fprintf(stderr, "The phone could not open its local link\n");
+        }
+        if (machine && messagingMms) machine->hardware().phoneBaseband().dataPort().setMms(messagingMms, messagingNumber);
+        return machine && messaging &&
+               machine->hardware().phoneBaseband().phoneLine().SetMessaging(messaging, messagingNumber, messagingCapabilities);
     }
     // Host endpoints keep this port across resets and session loads.
     HostInfraredPort& Infrared() const { return *machine->hardware().infraredPort(); }
@@ -348,6 +400,10 @@ class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickS
     // The session's firmware field holds the merged core followed by the factory C: image.
     std::vector<uint8_t> firmware, saved;
     std::unique_ptr<frondNet::SlirpIp> pcLink;
+    std::shared_ptr<frondRadio::MessagingRouter> messaging;
+    std::shared_ptr<frondRadio::MmsService> messagingMms;
+    std::string messagingNumber;
+    frondRadio::MessagingCapabilities messagingCapabilities;
     std::array<bool, 26> pcUploadsChecked{};
     std::unique_ptr<P900Machine> machine;
     MemoryStickController* stick = msCtrlrInitForSlot(*this);
@@ -358,4 +414,5 @@ class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickS
     uint64_t jamEnd = 0, penRelease = 0, keyRelease = 0;
     int penX = 0, penY = 0;
     bool redraw = true, penHeld = false, audioFenced = false;
+    const AudioInputSource* microphone = nullptr;
 };

@@ -1539,17 +1539,20 @@ class RunningModel(
     var microphone by mutableStateOf("off")
         private set
     private val microphoneOwner = FrondActivity.running
+    private var microphoneRevision = 0L
 
     fun readMicrophone() {
         if (!device.microphone) return
+        val revision = ++microphoneRevision
         activity.lifecycleScope.launch {
             val state = withContext(Dispatchers.IO) { link?.request("microphone-state", timeoutSeconds = 10) }
-            if (state?.ok == true && microphone != "pending") microphone = state.message
+            if (state?.ok == true && revision == microphoneRevision && microphone != "pending") microphone = state.message
         }
     }
 
     fun changeMicrophone(on: Boolean) {
         if (!device.microphone || FrondActivity.running !== microphoneOwner) return
+        microphoneRevision++
         microphoneOwner?.microphoneOnReturn(on)
         val id = sessionId ?: return
         try { Sessions.updateSettings(activity.applicationContext, id) { it.copy(microphone = on) } }
@@ -1563,7 +1566,9 @@ class RunningModel(
 
     // The core's microphone state as it changed, unless a request of ours is waiting.
     fun acceptMicrophone(state: String) {
-        if (device.microphone && microphone != "pending") microphone = state
+        if (!device.microphone) return
+        microphoneRevision++
+        microphone = HostAudio.captureEvent(microphone, state)
     }
 
     // The request has gone to the core: reads what it says now.
@@ -2336,7 +2341,7 @@ class RunningModel(
         val l = link ?: return
         if (!device.runs(Device.LID) || waitingForGdb) return
         activity.lifecycleScope.launch {
-            val reply = withContext(Dispatchers.IO) { l.request("treo-lid", timeoutSeconds = 5) }
+            val reply = withContext(Dispatchers.IO) { l.request(device.lidCommand, timeoutSeconds = 5) }
             if (reply.ok && link === l) treoLid = reply.message
         }
     }
@@ -2745,12 +2750,20 @@ class RunningModel(
         }
     }
 
-    // A Psion's C: drive over the serial PLP link: Files…, Install, Back up and Restore.
-    val psion: PsionFiles? = if (device.epoc && device.serialPort && link != null) PsionFiles(activity, link, object : PsionFiles.Jobs {
+    private fun linkJobs() = object : PsionFiles.Jobs {
         override fun beginLinkJob(label: String, cancel: () -> Unit) = this@RunningModel.beginLinkJob(label, cancel = cancel)
         override fun relabelLinkJob(label: String) { if (linkCancel != null) busy = label }
         override fun endLinkJob() = this@RunningModel.endLinkJob()
-    }) {} else null
+    }
+
+    // A Sony Ericsson phone's Install, Back up and Restore over its PC link.
+    val phoneJobs: PhoneJobs? = if (device.rita && link != null) PhoneJobs(activity, link, linkJobs()) else null
+
+    // A question from the phone's installer, from an install or a sync.
+    fun phoneQuestion(event: String) { if (busy != null) phoneJobs?.ask(event) }
+
+    // A Psion's C: drive over the serial PLP link: Files…, Install, Back up and Restore.
+    val psion: PsionFiles? = if (device.epoc && device.serialPort && link != null) PsionFiles(activity, link, linkJobs()) {} else null
 
     fun openPsion() {
         val p = psion ?: return
