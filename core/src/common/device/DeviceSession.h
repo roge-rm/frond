@@ -14,6 +14,7 @@
 #include <atomic>
 #include <thread>
 
+#include "DeviceDatabases.h"
 #include "DeviceError.h"
 #include "DeviceFiles.h"
 #include "DeviceInfo.h"
@@ -63,6 +64,17 @@ class Session {
     // Microseconds since 1970, as in Entry.
     Error SetModified(const Path& path, int64_t modified);
 
+    // The device's own databases. rom picks between those built in and those in memory.
+    Result<std::vector<Database>> Databases();
+    // One of them, with its size and count.
+    Result<Database> FindDatabase(const std::string& name, bool rom = false);
+    // The whole database as a PDB or PRC file. sink only runs once all of it was read.
+    Result<uint64_t> ExportDatabase(const std::string& name, bool rom, const Sink& sink);
+    // The report says what was changed. A stopped install leaves the old database, or answers uncertain or incomplete
+    // and names what's there.
+    Result<JobReport> InstallDatabase(const DatabaseInstall& install, const JobControl& control = {});
+    Error RemoveDatabase(const std::string& name);
+
     Result<JobReport> Backup(const BackupRequest& request, const JobControl& control = {});
     Result<JobReport> Restore(const RestoreRequest& request, const JobControl& control = {});
     Result<StagedPackage> Stage(const Package& package, const JobControl& control = {});
@@ -87,6 +99,11 @@ class Session {
     virtual Error DoRemove(const Path& path);
     virtual Error DoSetAttributes(const Path& path, uint32_t set, uint32_t clear);
     virtual Error DoSetModified(const Path& path, int64_t modified);
+    virtual Result<std::vector<Database>> DoDatabases();
+    virtual Result<Database> DoFindDatabase(const std::string& name, bool rom);
+    virtual Result<uint64_t> DoExportDatabase(const std::string& name, bool rom, const Sink& sink);
+    virtual Result<JobReport> DoInstallDatabase(const DatabaseInstall& install, const JobControl& control);
+    virtual Error DoRemoveDatabase(const std::string& name);
     virtual Result<JobReport> DoBackup(const BackupRequest& request, const JobControl& control);
     virtual Result<JobReport> DoRestore(const RestoreRequest& request, const JobControl& control);
     virtual Result<StagedPackage> DoStage(const Package& package, const JobControl& control);

@@ -93,6 +93,7 @@ SOURCE_CXX = 						\
 	device/DeviceSession.cpp \
 	device/PsionDevice.cpp \
 	device/WindowsMobileDevice.cpp \
+	device/PalmDevice.cpp \
 	sync/MagicCapSync.cpp \
 	sync/PimRecord.cpp			\
 	sync/PimSync.cpp				\
@@ -100,6 +101,7 @@ SOURCE_CXX = 						\
 	sync/InstallerFiles.cpp \
 	sync/SyncStore.cpp			\
 	sync/Dlp.cpp				\
+	sync/DlpVfs.cpp			\
 	sync/HotSync.cpp			\
 	sync/PalmConduit.cpp \
 	sync/Link.cpp				\

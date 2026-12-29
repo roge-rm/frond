@@ -129,6 +129,21 @@ Error Session::SetAttributes(const Path& path, uint32_t set, uint32_t clear) {
 Error Session::SetModified(const Path& path, int64_t modified) {
     return Run<Error>(Kind::changes, {&path}, [&] { return DoSetModified(path, modified); });
 }
+Result<std::vector<Database>> Session::Databases() {
+    return Run<Result<std::vector<Database>>>(Kind::reads, {}, [&] { return DoDatabases(); });
+}
+Result<Database> Session::FindDatabase(const std::string& name, bool rom) {
+    return Run<Result<Database>>(Kind::reads, {}, [&] { return DoFindDatabase(name, rom); });
+}
+Result<uint64_t> Session::ExportDatabase(const std::string& name, bool rom, const Sink& sink) {
+    return Run<Result<uint64_t>>(Kind::reads, {}, [&] { return DoExportDatabase(name, rom, sink); });
+}
+Result<JobReport> Session::InstallDatabase(const DatabaseInstall& install, const JobControl& control) {
+    return Run<Result<JobReport>>(Kind::changes, {}, [&] { return DoInstallDatabase(install, control); });
+}
+Error Session::RemoveDatabase(const std::string& name) {
+    return Run<Error>(Kind::changes, {}, [&] { return DoRemoveDatabase(name); });
+}
 Result<JobReport> Session::Backup(const BackupRequest& request, const JobControl& control) {
     BackupRequest allowed = request;
     if (ReadOnly()) allowed.closePrograms = false;
@@ -160,6 +175,11 @@ Error Session::DoRename(const Path&, const Path&) { return Unsupported(); }
 Error Session::DoRemove(const Path&) { return Unsupported(); }
 Error Session::DoSetAttributes(const Path&, uint32_t, uint32_t) { return Unsupported(); }
 Error Session::DoSetModified(const Path&, int64_t) { return Unsupported(); }
+Result<std::vector<Database>> Session::DoDatabases() { return {Unsupported(), {}}; }
+Result<Database> Session::DoFindDatabase(const std::string&, bool) { return {Unsupported(), {}}; }
+Result<uint64_t> Session::DoExportDatabase(const std::string&, bool, const Sink&) { return {Unsupported(), {}}; }
+Result<JobReport> Session::DoInstallDatabase(const DatabaseInstall&, const JobControl&) { return {Unsupported(), {}}; }
+Error Session::DoRemoveDatabase(const std::string&) { return Unsupported(); }
 Result<JobReport> Session::DoBackup(const BackupRequest&, const JobControl&) { return {Unsupported(), {}}; }
 Result<JobReport> Session::DoRestore(const RestoreRequest&, const JobControl&) { return {Unsupported(), {}}; }
 Result<StagedPackage> Session::DoStage(const Package&, const JobControl&) { return {Unsupported(), {}}; }
