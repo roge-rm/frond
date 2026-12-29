@@ -55,6 +55,13 @@ class ProfileSyncLock {
     int fd{-1};
 };
 
+// How many changes wait in a profile, of one kind from one device.
+struct HeldCount {
+    std::string deviceKey;
+    PimKind kind{PimKind::contacts};
+    unsigned adds{0}, edits{0}, removes{0};
+};
+
 class SyncLibrary {
    public:
     SyncLibrary();
@@ -73,19 +80,23 @@ class SyncLibrary {
     // A new profile and its folder. Names are unique, compared without case.
     bool CreateProfile(const std::string& name, ProfileInfo& out, std::string& error);
     bool RenameProfile(int64_t id, const std::string& name, std::string& error);
-    // Deletes the profile, its folder and its assignments.
-    bool DeleteProfile(int64_t id, std::string& error);
+    // Deletes the profile, its folder and its assignments. Refused while it has held changes, unless dropHeld is set.
+    bool DeleteProfile(int64_t id, std::string& error, bool dropHeld = false);
     // The folder's full path.
     std::string ProfilePath(const ProfileInfo& profile) const;
 
     std::optional<Assignment> FindAssignment(const std::string& deviceKey);
     std::vector<Assignment> Assignments();
-    // Assigns or moves a device. Moving it to another profile makes its next sync slow.
-    bool Assign(const std::string& deviceKey, int64_t profileId, std::string& error, const std::string& kind = {});
+    // Changes from this device that wait in the profile it's assigned to, see PimHeld.
+    std::vector<HeldCount> Held(const std::string& deviceKey);
+    // Assigns or moves a device. Moving it to another profile makes its next sync slow. Moving it is refused while it
+    // has held changes, unless leaveHeld is set. They stay in the old profile then, and so does Unassign's.
+    bool Assign(const std::string& deviceKey, int64_t profileId, std::string& error, const std::string& kind = {},
+                bool leaveHeld = false);
     bool UpdateAssignment(const Assignment& assignment, std::string& error);
     bool RememberAssignmentUser(const Assignment& assignment, std::string& error);
     bool FinishAssignment(const Assignment& assignment, std::string& error);
-    bool Unassign(const std::string& deviceKey, std::string& error);
+    bool Unassign(const std::string& deviceKey, std::string& error, bool leaveHeld = false);
 
    private:
     std::string root;
@@ -149,17 +160,39 @@ struct PimPending {
     std::string guestHash;
 };
 
+// A change a handheld sent once that isn't in the profile yet, as it won't send it again.
+struct PimHeld {
+    enum class Op { add, edit, remove };
+    PimKind kind{PimKind::contacts};
+    Op op{Op::edit};
+    // The number in the item's id on the handheld. An add has the one it was given, which is kept free for its record.
+    int64_t guestId{0};
+    std::string clientId{};   // the handheld's own id for an add
+    int64_t recordId{0};      // 0 for an add
+    int64_t baseRevision{0};  // of the record the change was made to, 0 when that isn't known
+    std::string baseHash{}, hash{};  // of the link's view and of the payload
+    Bytes payload{};
+    std::string codec{};  // how to read the payload
+    std::string syncKey{};
+    int64_t received{0};  // seconds since 1970
+};
+
 class SyncProfile {
    public:
-    static constexpr int schemaVersion = 3;
+    static constexpr int schemaVersion = 4;
 
     SyncProfile();
     ~SyncProfile();
     SyncProfile(const SyncProfile&) = delete;
     SyncProfile& operator=(const SyncProfile&) = delete;
 
-    // Opens or makes folder/profile.db. A newer schema than this build knows is refused.
+    // Opens or makes folder/profile.db. A newer schema than this build knows is refused. An older one is copied first,
+    // then brought up to this one, which earlier versions of Frond can't open.
     bool Open(const std::string& folder, std::string& error);
+    // Once that happened, the name of the copy in the profile's folder. The profile's log says so too.
+    std::string OlderCopy();
+    // True when this Open did it.
+    bool Upgraded() const { return upgraded; }
     void Close();
     bool IsOpen() const { return db; }
     // This profile's HotSync PC ID, made once at random; a handheld whose last sync PC is this
@@ -214,7 +247,14 @@ class SyncProfile {
     bool ClearPendingPimWrite(const std::string& scope, int64_t recordId, std::string& error);
     bool AdvanceMagicCapCheckpoint(const std::string& scope, const std::string& previous,
                                    std::string& next, std::string& error);
-    bool BeginPimChange(std::string& error);
+    std::vector<PimHeld> HeldChanges(const std::string& scope, std::string& error);
+    bool SaveHeldChange(const std::string& scope, const PimHeld& held, std::string& error);
+    bool RemoveHeldChange(const std::string& scope, int64_t guestId, std::string& error);
+    // An id no record has or gets, for a held add. Its record is saved over the deleted one this makes.
+    bool ReservePimRecord(PimKind kind, PimRecord& record, std::string& error);
+
+    // durable: the commit is on the disk before it returns.
+    bool BeginPimChange(std::string& error, bool durable = false);
     bool CommitPimChange(std::string& error);
     void RollBackPimChange();
 
@@ -236,6 +276,8 @@ class SyncProfile {
 
     // Small per-device values kept between syncs (last backup time and the like).
     std::string DeviceValue(const std::string& deviceKey, const std::string& key);
+    // The names that start with prefix, for a device.
+    std::vector<std::string> DeviceValueNames(const std::string& deviceKey, const std::string& prefix, std::string& error);
     // Tells a value saved empty from one never saved.
     bool HasDeviceValue(const std::string& deviceKey, const std::string& key);
     // The value saved last under any device key that starts with prefix.
@@ -252,6 +294,7 @@ class SyncProfile {
 
     sqlite3* db{nullptr};
     uint32_t pcId{0};
+    bool upgraded{false}, durable{false};
 };
 
 int64_t NowSeconds();
