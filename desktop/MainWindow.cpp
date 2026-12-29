@@ -1,4 +1,5 @@
 #include "Peripherals.h"
+#include "ConnectionRoute.h"
 #include "HostBattery.h"
 #include "GpsdPosition.h"
 #include <QFutureWatcher>
@@ -5901,11 +5902,11 @@ bool MainWindow::bluetoothViaHub() const {
 // The core's endpoint: the socket path, or the hub's socket for this window.
 QString MainWindow::bluetoothArgument() const {
     const auto choice = bluetoothChoice();
-    if (choice.startsWith("socket:")) return choice.size() > 7 ? choice.mid(7) : QStringLiteral("off");
-    if (!bluetoothViaHub()) return QStringLiteral("off");
-    const auto tag = QString::number(QCoreApplication::applicationPid());
-    const auto path = frondLink::coreSocketPath("bt", choice == "gps" ? tag + "-gps" + QString::number(bluetoothGpsRun) : tag);
-    return path.isEmpty() ? QStringLiteral("off") : path;
+    return frondLink::connectionArgument(int(runningDevice), DeviceHardware5::bluetooth, choice, [&] {
+        if (!bluetoothViaHub()) return QString();
+        const auto tag = QString::number(QCoreApplication::applicationPid());
+        return frondLink::coreSocketPath("bt", choice == "gps" ? tag + "-gps" + QString::number(bluetoothGpsRun) : tag);
+    });
 }
 void MainWindow::loadBluetoothSettings() {
     bluetoothGpsReplay.clear();
@@ -6026,11 +6027,10 @@ QString MainWindow::irdaChoice() const {
 // A connection runs the core's IR on a Unix socket the hub joins to the link; one per window.
 QString MainWindow::irdaArgument() const {
     const auto choice = irdaChoice();
-    if (choice.startsWith("unix:") && !QDir::isAbsolutePath(choice.mid(5))) return QStringLiteral("off");
-    if (!choice.startsWith("link:")) return choice;
-    if (!frondLink::knownLink(choice)) return QStringLiteral("off");
-    const auto path = frondLink::coreSocketPath("ir", QString::number(QCoreApplication::applicationPid()));
-    return path.isEmpty() ? QStringLiteral("off") : "unix:" + path;
+    return frondLink::connectionArgument(int(runningDevice), DeviceHardware5::infrared, choice, [&] {
+        if (!frondLink::knownLink(choice)) return QString();
+        return frondLink::coreSocketPath("ir", QString::number(QCoreApplication::applicationPid()));
+    });
 }
 // Leaving printer mode throws away output that is still held or arriving.
 bool MainWindow::leavePrinterOk() {
@@ -6414,10 +6414,10 @@ QString MainWindow::serialChoice() const {
 // A connection runs the core's serial port on a Unix socket the hub opens once the channel joins.
 QString MainWindow::serialArgument() const {
     const auto choice = serialChoice();
-    if (!choice.startsWith("link:")) return choice;
-    if (!frondLink::knownLink(choice)) return QStringLiteral("off");
-    const auto path = frondLink::coreSocketPath("serial", QString::number(QCoreApplication::applicationPid()));
-    return path.isEmpty() ? QStringLiteral("off") : "unix:" + path;
+    return frondLink::connectionArgument(int(runningDevice), DeviceHardware5::serial, choice, [&] {
+        if (!frondLink::knownLink(choice)) return QString();
+        return frondLink::coreSocketPath("serial", QString::number(QCoreApplication::applicationPid()));
+    });
 }
 void MainWindow::attachSerial() {
     const auto choice = serialChoice();
@@ -6509,7 +6509,8 @@ void MainWindow::loadSerialSettings() {
 }
 QString MainWindow::usbArgument() const {
     const auto mode = usb->currentData().toString();
-    return mode == "tcp" ? "tcp:" + QString::number(usbPort->value()) : mode;
+    const auto choice = mode == "tcp" ? "tcp:" + QString::number(usbPort->value()) : mode;
+    return frondLink::connectionArgument(int(runningDevice), DeviceHardware5::usb, choice, [] { return QString(); });
 }
 // The core's usb-state reply: "off", "off <error>", "<pty|tcp> <endpoint> <connected|waiting> <bus phase>"
 // or, for a network link, "on <bus phase>[ rndis up| rndis starting]".
