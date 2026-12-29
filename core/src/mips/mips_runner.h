@@ -1,6 +1,8 @@
 #pragma once
 
 #include "MipsCpu.h"
+#include "mips_native.h"
+#include <memory>
 #include "mips16_decode.h"
 #include <cstdlib>
 #include <cstring>
@@ -19,6 +21,83 @@ class MipsRunner {
     };
     std::vector<Block> blocks{1024};
     bool single;
+    std::unique_ptr<MipsNative> native;
+
+    template<class After>
+    struct Chain : MipsNative::Frame {
+        MipsRunner& runner;
+        MipsCpu& c;
+        After& after;
+        unsigned& done;
+        unsigned limit;
+        uint32_t bits, nextPc;
+        uint64_t before;
+        bool stop{};
+
+        uint32_t dataVa{}, dataPa{}, dataSize{};
+        MipsNative::Entry lookup() {
+            auto entry = runner.native->lookup(bits);
+            dataSize = 0;
+            if (entry && bits >> 26 >= 32) {
+                if (c.cp0.reg[18] & 2) return nullptr;
+                dataSize = bits >> 26 == 35 ? 4 : 1;
+                dataVa = c.r[bits >> 21 & 31] + int16_t(bits);
+                ram = guard(c, dataVa, dataPa, dataSize, true, false);
+                if (!ram) return nullptr;
+            }
+            return entry;
+        }
+
+        void prepare() {
+            nextPc = c.delay ? c.target : c.pc + 4;
+            c.delay = false;
+            c.r[0] = 0;
+            c.issue(bits);
+        }
+
+        static void* boundary(MipsNative::Frame* frame, unsigned taken) {
+            auto& self = *static_cast<Chain*>(frame);
+            auto& c = self.c;
+            auto& runner = self.runner;
+            const unsigned m = self.bits >> 26;
+            uint32_t pc = c.pc;
+            if (m == 4 || m == 5) {
+                uint32_t target = pc + 4 + uint32_t(int16_t(self.bits)) * 4;
+                c.predict(taken, target);
+                c.delay = true;
+                c.branchPc = pc;
+                c.target = taken ? target : pc + 8;
+            }
+            if (self.dataSize)
+                c.access(MipsBus::Read, self.dataVa, self.dataPa, self.dataSize);
+            c.r[0] = 0;
+            c.pc = self.nextPc;
+            c.finishSystem(MipsCpu::Ok);
+            ++c.jitInstructions;
+            ++runner.nativeOps;
+            ++self.done;
+            self.stop = !self.after(pc, MipsCpu::Ok, c.cost.cycles - self.before);
+            auto& v = c.cp0.reg;
+            if (self.stop || self.done == self.limit || c.cp0.power != MipsCpu::Running ||
+                c.trace || (c.pc & 3) || (!c.delay && (v[12] & 7) == 1 && (v[12] & v[13] & 0xff00)))
+                return nullptr;
+            uint32_t pa;
+            auto p = guard(c, c.pc, pa, 4, false, false);
+            if (!p) return nullptr;
+            std::memcpy(&self.bits, p, 4);
+            auto entry = self.lookup();
+            if (!entry) return nullptr;
+            ++runner.nativeLinks;
+            self.before = c.cost.cycles;
+            c.refill = c.uncached = false;
+            c.cop = 0;
+            c.timed = true;
+            ++c.cost.cycles;
+            c.access(MipsBus::Fetch, c.pc, pa, 4);
+            self.prepare();
+            return reinterpret_cast<void*>(entry);
+        }
+    };
 
     static bool hit(const MipsCpu& c, uint32_t va, uint32_t pa, bool data) {
         const unsigned shift = c.cp0.reg[16] & (data ? 16 : 32) ? 5 : 4;
@@ -62,6 +141,7 @@ class MipsRunner {
     }
 
    public:
+    uint64_t nativeOps{}, nativeLinks{};
     struct Stats {
         uint64_t blocks{}, decoded{}, redirect{}, fetch{}, data{}, other{};
     } stats;
@@ -70,12 +150,15 @@ class MipsRunner {
     explicit MipsRunner(bool reference = false) : single(reference) {
         const char* env = std::getenv("FROND_MIPS_SINGLE_STEP");
         single |= env && !std::strcmp(env, "1");
+        env = std::getenv("FROND_MIPS_NATIVE");
+        if (!single && env && !std::strcmp(env, "1")) native.reset(new MipsNative);
     }
 
     // The callback advances devices and may stop at any instruction boundary.
     template<class After>
     unsigned run(MipsCpu& c, unsigned limit, After after, uint64_t deadline = UINT64_MAX) {
         unsigned done = 0;
+        if (native) native->publish();
         Block* block = nullptr;
         unsigned index = 0, branches = 0;
         uint32_t base = 0, firstLine = 0;
@@ -152,6 +235,17 @@ class MipsRunner {
                 ++c.cost.cycles;
                 c.access(MipsBus::Fetch, va, pa, compact ? 2 : 4);
                 if (compact && size == 4) c.access(MipsBus::Fetch, va + 2, pa + 2, 2);
+                if (native && !compact && deadline == UINT64_MAX) {
+                    Chain<After> chain{{c.r, Chain<After>::boundary, nullptr}, *this, c, after,
+                                       done, limit, decoded->bits, 0, before};
+                    if (auto entry = chain.lookup()) {
+                        chain.prepare();
+                        entry(&chain);
+                        if (chain.stop) break;
+                        block = nullptr;
+                        continue;
+                    }
+                }
                 f = c.finishSystem(c.decodedStep(decoded->bits, size, decoded->expanded, decoded->kind));
                 ++c.jitInstructions;
                 ++index;
