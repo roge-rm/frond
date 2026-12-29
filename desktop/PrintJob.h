@@ -17,6 +17,7 @@ struct Status {
     qint64 bytes{0}, receiving{0}, idleMs{-1};
 };
 Status parseStatus(const QString& message);
+QString jobChangeNotice(const Ledger& job, int64_t snapshot, bool completed);
 
 // "off", "printer STATUS" or "wifi powered|unpowered link=up|down ip=ADDRESS ..." from usb-port-state.
 struct UsbPort {

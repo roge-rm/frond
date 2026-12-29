@@ -6706,30 +6706,38 @@ bool MainWindow::printerResult(PrintSource& src, bool ok, const QString& message
     if (stage == PrinterStage::None && !stopping && frondPrint::received(status)) printerCollect(src);
     return stage == PrinterStage::Chain;
 }
+bool MainWindow::printerJobCurrent(const PrintSource& src, int64_t snapshot) {
+    const auto notice = frondPrint::jobChangeNotice(src.ledger, snapshot, false);
+    if (!notice.isEmpty()) notify(notice);
+    return notice.isEmpty();
+}
+void MainWindow::printerFinished(PrintSource& src, int64_t snapshot, frondPrint::Outcome outcome, const QString& message) {
+    const auto notice = frondPrint::jobChangeNotice(src.ledger, snapshot, true);
+    if (src.ledger.canFinish(snapshot)) printerClearHeld(src, outcome);
+    notify(notice.isEmpty() ? message : message + " " + notice);
+}
 void MainWindow::printerSavePdf(PrintSource& src) {
     const auto snapshot = src.ledger.version;
     const auto path = outputFile(tr("Save as PDF"), tr("PDF files (*.pdf)"), "Print.pdf");
-    if (path.isEmpty() || !src.ledger.canFinish(snapshot)) return;
+    if (path.isEmpty() || !printerJobCurrent(src, snapshot)) return;
     QPrinter printer(QPrinter::HighResolution);
     frondPrint::pdfOutput(&printer, path);
     if (frondPrint::drawPages(&printer, printerText(src)) == 0) { failure(tr("Couldn't write %1.").arg(path)); return; }
-    if (src.ledger.canFinish(snapshot)) printerClearHeld(src, frondPrint::Outcome::Pdf);
-    notify(tr("Saved %1.").arg(path));
+    printerFinished(src, snapshot, frondPrint::Outcome::Pdf, tr("Saved %1.").arg(path));
 }
 void MainWindow::printerPrint(PrintSource& src) {
     const auto snapshot = src.ledger.version;
     QPrinter printer(QPrinter::HighResolution);
     QPrintDialog dialog(&printer, this);
-    if (dialog.exec() != QDialog::Accepted || !src.ledger.canFinish(snapshot)) return;
+    if (dialog.exec() != QDialog::Accepted || !printerJobCurrent(src, snapshot)) return;
     if (frondPrint::drawPages(&printer, printerText(src)) == 0) { failure(tr("Couldn't print.")); return; }
-    if (src.ledger.canFinish(snapshot)) printerClearHeld(src, frondPrint::Outcome::Printed);
-    notify(tr("Sent to the printer."));
+    printerFinished(src, snapshot, frondPrint::Outcome::Printed, tr("Sent to the printer."));
 }
 void MainWindow::printerSaveRaw(PrintSource& src) {
     const auto snapshot = src.ledger.version;
     // The dialog has already asked about replacing an existing file.
     const auto path = QFileDialog::getSaveFileName(this, tr("Save raw file"), QDir::homePath() + "/Print.raw");
-    if (path.isEmpty() || !src.ledger.canFinish(snapshot)) return;
+    if (path.isEmpty() || !printerJobCurrent(src, snapshot)) return;
     // QSaveFile writes a temporary file in the target folder and renames it over the target on
     // commit, so a failed or interrupted save leaves no partial file.
     QFile source(src.dir ? src.dir->filePath("held.raw") : QString());
@@ -6744,8 +6752,7 @@ void MainWindow::printerSaveRaw(PrintSource& src) {
         failure(tr("Couldn't write %1.").arg(path));
         return;
     }
-    if (src.ledger.canFinish(snapshot)) printerClearHeld(src, frondPrint::Outcome::Raw);
-    notify(tr("Saved %1.").arg(path));
+    printerFinished(src, snapshot, frondPrint::Outcome::Raw, tr("Saved %1.").arg(path));
 }
 QString MainWindow::outputFile(const QString& title, const QString& filter, const QString& defaultName) {
     QFileDialog dialog(this, title, QDir::homePath() + '/' + defaultName, filter);
