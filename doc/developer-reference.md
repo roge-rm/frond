@@ -345,6 +345,10 @@ Start a PIC-2000 or Envoy 1.0 with its ROM file or a saved session. Envoy pt4 ta
 
 Use `magiccap-card` with `insert`, `package`, `export` or `eject` to manage the two SRAM slots. Use `magiccap-link` to connect the serial helper, list or install packages, make a full backup or sync the assigned profile. The PIC-2000 also supports deleting packages and restoring backups. Suspend before swapping the staging card. Disconnect Frond Link before using raw serial.
 
+## Input API
+
+`frondInput::HostInput(type)` in `core/src/common/HostInput.h` selects the keyboard, controller targets, analogue stick and wired remote from the profile. Android keeps key numbers and desktop keeps SDL names. `frondInput::Pointer` in `SdlInput.h` identifies touch and mouse events and their duplicates on the event thread. The existing handlers own held keys, hit testing and delivery to the guest.
+
 ## Audio API
 
 `frondAudio::HostAudio(type)` in `core/src/common/HostAudio.h` gives the speaker, microphone and headphone choices, the jack command and the low-latency options. Android uses the same profile through `HostAudio.Profile`. Volume belongs to the guest. Send its volume keys through the usual controls or use the Zaurus remote through MachineControl.

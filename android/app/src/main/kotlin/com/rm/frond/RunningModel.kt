@@ -2246,7 +2246,7 @@ class RunningModel(
 
     fun readZaurusRemote() {
         val l = link ?: return
-        if (!device.zaurus || device.zaurusTosa || waitingForGdb || busy != null) return
+        if (!device.hostInput.remote || waitingForGdb || busy != null) return
         zaurusRemoteAttached = null
         activity.lifecycleScope.launch {
             val reply = withContext(Dispatchers.IO) { l.request("zaurus-remote-state", timeoutSeconds = 5) }

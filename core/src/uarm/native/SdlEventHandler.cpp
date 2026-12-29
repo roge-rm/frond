@@ -7,6 +7,8 @@
 #include "DeviceEmulatorKeys.h"
 
 #include <SDL.h>
+#include "HostInput.h"
+#include "SdlInput.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -330,7 +332,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                 break;
 
             case SDL_MOUSEBUTTONDOWN:
-                if (event.button.which == SDL_TOUCH_MOUSEID) break;
+                if (frondInput::Pointer(event).duplicate) break;
                 if (soc->GetDeviceType() == deviceTypeHpJornada820 && RouteJornada820Button(event.button, true)) break;
                 if (Geofox() && event.button.button == SDL_BUTTON_RIGHT) {
                     MapPointer(event.button.x, event.button.y);
@@ -387,7 +389,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                 break;
 
             case SDL_MOUSEBUTTONUP:
-                if (event.button.which == SDL_TOUCH_MOUSEID) break;
+                if (frondInput::Pointer(event).duplicate) break;
                 if (soc->GetDeviceType() == deviceTypeHpJornada820 && RouteJornada820Button(event.button, false)) break;
                 if (Geofox() && event.button.button == SDL_BUTTON_RIGHT) {
                     if (pointerMenu) {
@@ -425,7 +427,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                 break;
 
             case SDL_MOUSEMOTION:
-                if (event.motion.which == SDL_TOUCH_MOUSEID) break;
+                if (frondInput::Pointer(event).duplicate) break;
                 if (soc->GetDeviceType() == deviceTypeHpJornada820 && !pointerKey && !padPointer) {
                     soc->PointerMoveBy(event.motion.xrel, event.motion.yrel);
                     break;
@@ -724,7 +726,7 @@ bool SdlEventHandler::RouteIpaqUsbInput(const SDL_Event& event) {
         !(event.key.keysym.mod & KMOD_RESERVED)) {
         const auto scan = event.key.keysym.scancode;
         // SDL scancodes for the boot keyboard's supported keys are the USB HID usages.
-        if (scan < 4 || (scan > 0x65 && (scan < 0xe0 || scan > 0xe7))) return false;
+        if (!frondInput::HostInput::bootKeyboard(scan)) return false;
         if (!event.key.repeat) dock.KeyboardKey(uint8_t(scan), event.type == SDL_KEYDOWN);
         return true;
     }
@@ -732,13 +734,13 @@ bool SdlEventHandler::RouteIpaqUsbInput(const SDL_Event& event) {
         usbMouseButtons = 0;
         return false;
     }
-    if (event.type == SDL_MOUSEMOTION && event.motion.which != SDL_TOUCH_MOUSEID) {
+    if (event.type == SDL_MOUSEMOTION && !frondInput::Pointer(event).duplicate) {
         dock.Mouse(usbMouseButtons, std::clamp(event.motion.xrel, -127, 127),
                    std::clamp(event.motion.yrel, -127, 127));
         return true;
     }
     if ((event.type != SDL_MOUSEBUTTONDOWN && event.type != SDL_MOUSEBUTTONUP) ||
-        event.button.which == SDL_TOUCH_MOUSEID) return false;
+        frondInput::Pointer(event).duplicate) return false;
     const uint8_t bit = event.button.button == SDL_BUTTON_LEFT ? 1
         : event.button.button == SDL_BUTTON_RIGHT ? 2
         : event.button.button == SDL_BUTTON_MIDDLE ? 4 : 0;

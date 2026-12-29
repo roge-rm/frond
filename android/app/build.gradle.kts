@@ -416,6 +416,7 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
     inputs.file(File(common, "Peripherals.h"))
     inputs.file(File(common, "MachineControl.h"))
     inputs.file(File(common, "HostAudio.h"))
+    inputs.file(File(common, "HostInput.h"))
     inputs.files(listOf("Location.h", "LocationReplay.h", "GpsPosition.h").map { File(common, it) })
     inputs.file(File(common, "Connections.h"))
     inputs.files(File(common, "session/MachineStore.h"), File(common, "NokiaGeosMmcImage.h"), File(common, "LegacyCardGeometry.h"))

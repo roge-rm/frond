@@ -3370,7 +3370,7 @@ void MainWindow::refresh() {
     soundToggle->setChecked(caps.sound && runningPreferences.audio);
     const bool headphonesSupported = frondFirmware::headphonesSupported(currentDevice());
     const bool poodle = deviceTypeIsPoodle5(int(currentDevice()));
-    const bool remoteSupported = !poodle && deviceTypeIsZaurus5(int(currentDevice()));
+    const bool remoteSupported = frondInput::HostInput(int(currentDevice())).remote;
     const bool remoteAttached = remoteSupported && zaurusRemoteState == "in";
     const bool remoteKnown = zaurusRemoteState == "in" || zaurusRemoteState == "out";
     const bool jackReady = enabled && zaurusRemoteKey.isEmpty();

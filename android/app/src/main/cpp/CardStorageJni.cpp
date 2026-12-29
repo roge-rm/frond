@@ -19,6 +19,7 @@
 #include "Peripherals.h"
 #include "MachineControl.h"
 #include "HostAudio.h"
+#include "HostInput.h"
 #include "Location.h"
 #include "Connections.h"
 #include "Firmware.h"
@@ -871,4 +872,19 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_HostAudio_option(JNIEnv* 
 
 extern "C" JNIEXPORT jint JNICALL Java_com_rm_frond_HostAudio_speakerphone(JNIEnv*, jobject) {
     return frondAudio::HostAudio::speakerphone;
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_com_rm_frond_HostInput_flags(JNIEnv* env, jobject, jstring id) {
+    const frondInput::HostInput input(deviceTypeNamed5(utf8(env, id).c_str()));
+    return input.keyboard | (input.serialKeyboard << 1) | (input.infraredKeyboard << 2) |
+           (input.gamepad << 3) | (input.analogue << 4) | (input.androidRemote << 5) | (input.menuKey << 6);
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_HostInput_buttons(JNIEnv* env, jobject, jstring id) {
+    const int type = deviceTypeNamed5(utf8(env, id).c_str());
+    const auto* p = deviceProfile5(type);
+    if (!p) return java(env, "");
+    const frondInput::HostInput input(*p);
+    // A null override keeps the frontend strip, including a customised layout.
+    return input.layout ? java(env, input.layout) : nullptr;
 }
