@@ -3,7 +3,6 @@ package com.rm.frond
 import android.content.Context
 import android.net.wifi.WifiManager
 import android.system.Os
-import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -17,7 +16,7 @@ import java.io.File
 // A listen choice (InfraredChoice.listen) instead runs the core on a loopback TCP port that `relay` joins
 // to peers on the chosen port, as USB HotSync's Wait for a peer does.
 open class CoreLink(
-    private val key: String, private val modeCommand: String, private val title: String, private val socketName: String,
+    private val key: String, private val title: String, private val socketName: String,
     private val relay: NetRelay? = null,
 ) {
     data class Status(
@@ -66,7 +65,7 @@ open class CoreLink(
     }
 
     // The serial port's Printer choice; the infrared port's is the core's own printer through irda-mode.
-    private val serialPrinter: String? = InfraredChoice.PRINTER.takeIf { modeCommand == "serial-mode" }
+    private val serialPrinter: String? = InfraredChoice.PRINTER.takeIf { key == "serial" }
 
     private val state = MutableStateFlow(Status(title = title))
     val status: StateFlow<Status> get() = state
@@ -80,6 +79,7 @@ open class CoreLink(
     private val lock = Any()
     private var connection: LinkConnection? = null
     private var paused = false
+    private val hub = HubPort(key)
     private var attach: JSONObject? = null
     private var localTalkMulticast: WifiManager.MulticastLock? = null
 
@@ -87,11 +87,13 @@ open class CoreLink(
 
     // Sets the core's port and the link for choice. Blocks on the control link, so never on the main
     // thread. Returns an error to show, or null.
-    fun apply(context: Context, control: ControlLink, choice: String, machine: String, device: String,
+    fun apply(context: Context, control: ControlLink, choice: String, machine: String, device: Device,
               attachedSync: Boolean = false, modemSync: Boolean = false): String? {
         synchronized(lock) {
+            val port = if (key == "ir") Device.INFRARED else Device.SERIAL
+            val command = ConnectionRoute.mode(device, port, choice) ?: return "$title is unavailable."
             val before = state.value
-            if (choice == InfraredChoice.LOCAL_TALK && modeCommand == "serial-mode") {
+            if (choice == InfraredChoice.LOCAL_TALK && key == "serial") {
                 if (Links.needsPermission(context)) return "Allow local network access to use LocalTalk over UDP."
                 if (before.choice == choice) return null
                 val multicast = try {
@@ -100,7 +102,7 @@ open class CoreLink(
                 } catch (e: SecurityException) {
                     return "Couldn't receive LocalTalk multicast traffic."
                 }
-                val reply = control.request(modeCommand, choice, timeoutSeconds = 30)
+                val reply = control.request(command, choice, timeoutSeconds = 30)
                 if (!reply.ok) {
                     multicast?.release()
                     return reply.message
@@ -115,7 +117,7 @@ open class CoreLink(
                 if (before.choice == InfraredChoice.LOCAL_TALK) {
                     val serial = control.request("serial-state", timeoutSeconds = 5)
                     if ((serial.ok && serial.message == InfraredChoice.LOCAL_TALK) ||
-                        control.request(modeCommand, InfraredChoice.LOCAL_TALK, timeoutSeconds = 5).ok) return before
+                        control.request(command, InfraredChoice.LOCAL_TALK, timeoutSeconds = 5).ok) return before
                     stopLocalTalkMulticast()
                 }
                 if (before.choice == InfraredChoice.PLP_PRINTER || before.choice == serialPrinter) {
@@ -128,7 +130,7 @@ open class CoreLink(
             val wasListening = InfraredChoice.listen(state.value.choice) != null
             // The relay lets go of its port; the mode command below moves the core.
             if (listen == null && relay != null) relay.stop()
-            if (modeCommand == "serial-mode") {
+            if (key == "serial") {
                 val syncMode = modemSyncMode(choice, state.value.choice, modemSync)
                 if (syncMode != null) {
                     val reply = control.request("modem-sync", syncMode, timeoutSeconds = 30)
@@ -136,18 +138,7 @@ open class CoreLink(
                 }
             }
             // The modem, the phone and the printer are the core's own: no link, no socket.
-            val own = when {
-                choice == InfraredChoice.MODEM && modeCommand == "serial-mode" -> "modem"
-                choice == InfraredChoice.PPP && modeCommand == "serial-mode" -> "ppp"
-                choice == InfraredChoice.SYNC_MANAGER -> "sync"
-                choice == InfraredChoice.KEYBOARD && modeCommand == "serial-mode" -> "keyboard"
-                choice == InfraredChoice.PLP_PRINTER && modeCommand == "serial-mode" -> InfraredChoice.PLP_PRINTER
-                choice == serialPrinter && modeCommand == "serial-mode" -> InfraredChoice.PRINTER
-                choice == InfraredChoice.PHONE && modeCommand == "irda-mode" -> "phone"
-                choice == InfraredChoice.PRINTER && modeCommand == "irda-mode" -> "printer"
-                modeCommand == "irda-mode" -> InfraredChoice.direct(choice)
-                else -> null
-            }
+            val own = ConnectionRoute.service(port, choice)
             if (listen != null && relay != null) {
                 detach()
                 val error = relay.set(context, control, listen)
@@ -157,7 +148,7 @@ open class CoreLink(
             }
             if (own != null) {
                 detach()
-                val reply = control.request(modeCommand, own, timeoutSeconds = 30)
+                val reply = control.request(command, own, timeoutSeconds = 30)
                 if (!reply.ok && own == "modem" && modemSync)
                     control.request("modem-sync", "off", timeoutSeconds = 30)
                 if (reply.ok) stopLocalTalkMulticast()
@@ -174,7 +165,7 @@ open class CoreLink(
                         InfraredChoice.KEYBOARD, InfraredChoice.PLP_PRINTER, InfraredChoice.LOCAL_TALK)
                 state.value = Status(choice, title = title)
                 if (wasOn) {
-                    val reply = control.request(modeCommand, "off", timeoutSeconds = 30)
+                    val reply = control.request(command, "off", timeoutSeconds = 30)
                     if (!reply.ok) {
                         if (before.choice == InfraredChoice.PLP_PRINTER || before.choice == serialPrinter ||
                             before.choice == InfraredChoice.LOCAL_TALK) state.value = modeFailure(reply.message)
@@ -186,7 +177,15 @@ open class CoreLink(
             }
             val path = socketPath(context)
                 ?: return "Couldn't make a folder for the ${title.lowercase()} socket.".also { state.value = modeFailure(it) }
-            val reply = control.request(modeCommand, "unix:$path", timeoutSeconds = 30)
+            detach()
+            val c = hub.open(context, ::onEvent) ?: return "The port is busy."
+            connection = c
+            val reply = try {
+                control.request(command, "unix:$path", timeoutSeconds = 30)
+            } catch (e: Exception) {
+                detach()
+                throw e
+            }
             if (!reply.ok) {
                 detach()
                 state.value = modeFailure(reply.message)
@@ -194,20 +193,18 @@ open class CoreLink(
             }
             stopLocalTalkMulticast()
             state.value = Status(choice, active = true, title = title)
-            val op = JSONObject().put("op", "$key-attach").put("machine", machine).put("device", device)
+            val op = JSONObject().put("op", "$key-attach").put("machine", machine).put("device", device.label)
                 .put("link", id).put("socket", path).put("paused", paused)
             attach = op
-            val c = connection ?: Links.open(context, preferHost = true) { event -> onEvent(event) }.also { connection = it }
             c.setSticky(key, op)
-            Log.i(TAG, "$key: link $id, core on $path")
             return null
         }
     }
 
-    private fun onEvent(event: JSONObject) {
+    private fun onEvent(generation: Long, event: JSONObject) {
         if (event.optString("type") != key) return
         synchronized(lock) {
-            if (connection == null) return
+            if (connection == null || !hub.current(generation)) return
             val ir = LinkWire.IrStatus(
                 state = event.optString("state"), peer = event.optString("peer"), machine = event.optString("machine"),
                 device = event.optString("device"), busyBy = event.optString("busyBy"), far = event.optString("far", "running"),
@@ -228,6 +225,7 @@ open class CoreLink(
     }
 
     private fun detach() {
+        hub.release()
         attach = null
         connection?.let {
             it.setSticky(key, null)
@@ -250,10 +248,6 @@ open class CoreLink(
             state.value = Status(title = title)
         }
     }
-
-    private companion object {
-        const val TAG = "Frond"
-    }
 }
 
 // The modem-sync argument for a serial change from current to choice, or null for none. modem-sync is the
@@ -274,7 +268,7 @@ internal fun linkRunSocket(context: Context, name: String): String? {
     return File(folder, "$name-${android.os.Process.myPid()}.sock").path
 }
 
-object IrLink : CoreLink("ir", "irda-mode", "Infrared", "ir", IrRelay) {
+object IrLink : CoreLink("ir", "Infrared", "ir", IrRelay) {
     // False once frond-68k says the running ROM can't take IR HotSync (irda-sync-support), so Infrared
     // beaming doesn't offer Sync Manager.
     @Volatile var syncWorks = true
@@ -289,7 +283,7 @@ object IrLink : CoreLink("ir", "irda-mode", "Infrared", "ir", IrRelay) {
 
 // Serial is lossless: the engine opens the core's socket only once the channel joins, so the Palm's DSR and DCD
 // mean the far port is open, and the far Palm's RTS low stops the link and drops this one's CTS.
-object SerialLink : CoreLink("serial", "serial-mode", "Serial", "serial", SerialRelay)
+object SerialLink : CoreLink("serial", "Serial", "serial", SerialRelay)
 
 // The running machine's Bluetooth: This Frond's radio or a connection, in the emulator's process. The link
 // engine listens on a socket in link-run and each connection the core makes there is a controller (bt-attach,
@@ -321,7 +315,6 @@ object BluetoothLink {
         }
     }
 
-    private const val TAG = "Frond"
     private const val LISTEN_MS = 5000L
 
     private val state = MutableStateFlow(Status())
@@ -330,15 +323,19 @@ object BluetoothLink {
     private val lock = Any()
     @Volatile private var connection: LinkConnection? = null
     private var attach: JSONObject? = null
+    private val hub = HubPort("bt")
     // The path the core's bluetooth-mode points at, or null while it's off.
     private var corePath: String? = null
-    @Volatile private var listening: java.util.concurrent.CountDownLatch? = null
+    // The control thread waits for the listener while holding lock. Callbacks only take eventLock.
+    private val eventLock = Any()
 
     // Sets the core's Bluetooth and the engine's attach for choice. Blocks on the control link and on the
     // engine listening, so never on the main thread. Returns an error to show, or null.
-    fun apply(context: Context, control: ControlLink, choice: String, machine: String, device: String,
+    fun apply(context: Context, control: ControlLink, choice: String, machine: String, device: Device,
               syncMachine: String? = null): String? {
         synchronized(lock) {
+            val command = ConnectionRoute.mode(device, Device.BLUETOOTH, choice)
+                ?: return "Bluetooth is unavailable."
             val link = BluetoothChoice.active(choice, LinkStore.choices(InfraredChoice.folder(context)))
             if (link == null) {
                 detach()
@@ -347,21 +344,29 @@ object BluetoothLink {
             }
             val path = linkRunSocket(context, "bt")
                 ?: return "Couldn't make a folder for the Bluetooth socket.".also { state.value = Status(choice, error = it) }
-            val op = JSONObject().put("op", "bt-attach").put("machine", machine).put("device", device)
+            val op = JSONObject().put("op", "bt-attach").put("machine", machine).put("device", device.label)
                 .put("link", link).put("socket", path)
             if (choice == BluetoothChoice.PHONE) op.put("phone", true).put("syncMachine", syncMachine.orEmpty())
             if (op.toString() == attach?.toString() && corePath == path) {
                 state.value = state.value.copy(choice = choice, error = null)
                 return null
             }
+            detach()
             val latch = java.util.concurrent.CountDownLatch(1)
-            listening = latch
+            val c = hub.open(context) { generation, event -> onEvent(generation, event, latch) }
+                ?: return "The port is busy."
+            connection = c
             attach = op
             state.value = Status(choice, active = corePath == path)
-            val c = connection ?: Links.open(context, preferHost = true) { event -> onEvent(event) }.also { connection = it }
             c.setSticky("bt", op)
             // The core connects as soon as it's pointed there, so the engine listens first.
-            if (!latch.await(LISTEN_MS, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+            val ready = try {
+                latch.await(LISTEN_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+            } catch (e: InterruptedException) {
+                detach()
+                throw e
+            }
+            if (!ready) {
                 detach()
                 val error = "Couldn't make the Bluetooth socket."
                 state.value = Status(choice, error = error)
@@ -369,7 +374,12 @@ object BluetoothLink {
                 return error
             }
             if (corePath != path) {
-                val reply = control.request("bluetooth-mode", path, timeoutSeconds = 30)
+                val reply = try {
+                    control.request(command, path, timeoutSeconds = 30)
+                } catch (e: Exception) {
+                    detach()
+                    throw e
+                }
                 if (!reply.ok) {
                     detach()
                     state.value = Status(choice, error = reply.message)
@@ -377,8 +387,7 @@ object BluetoothLink {
                 }
                 corePath = path
             }
-            state.value = state.value.copy(choice = choice, active = true, error = null)
-            Log.i(TAG, "bluetooth: ${if (link == BluetoothChoice.RADIO) "this Frond's radio" else "link $link"}, core on $path")
+            state.update { it.copy(choice = choice, active = true, error = null) }
             return null
         }
     }
@@ -390,19 +399,22 @@ object BluetoothLink {
         return if (reply.ok) null else reply.message
     }
 
-    private fun onEvent(event: JSONObject) {
-        if (event.optString("type") != "bt" || connection == null) return
+    private fun onEvent(generation: Long, event: JSONObject, latch: java.util.concurrent.CountDownLatch) {
+        if (event.optString("type") != "bt") return
         val bt = LinkWire.BtStatus(
             state = event.optString("state"), peer = event.optString("peer"), listening = event.optBoolean("listening"),
             controllers = event.optInt("controllers"),
         )
-        if (bt.listening) listening?.countDown()
-        state.value = state.value.copy(bt = bt, phone = event.optString("phone"), phoneSync = event.optString("phoneSync"))
+        synchronized(eventLock) {
+            if (connection == null || !hub.current(generation)) return
+            state.update { it.copy(bt = bt, phone = event.optString("phone"), phoneSync = event.optString("phoneSync")) }
+            if (bt.listening) latch.countDown()
+        }
     }
 
     private fun detach() {
+        synchronized(eventLock) { hub.release() }
         attach = null
-        listening = null
         connection?.let {
             it.setSticky("bt", null)
             it.close()
@@ -418,5 +430,29 @@ object BluetoothLink {
             state.value = Status()
         }
         BtLink.stop()
+    }
+}
+
+// Open and release on the control thread. Check the generation on the engine callback thread.
+private class HubPort(private val key: String) {
+    private var generation = 0L
+
+    fun open(context: Context, receive: (Long, JSONObject) -> Unit): LinkConnection? {
+        val claim = ConnectionRoute.claim(key)
+        if (claim == 0L) return null
+        generation = claim
+        return try {
+            Links.open(context, preferHost = true) { event -> receive(claim, event) }
+        } catch (e: Exception) {
+            release()
+            throw e
+        }
+    }
+
+    fun current(token: Long) = ConnectionRoute.current(key, token)
+
+    fun release() {
+        if (generation != 0L) ConnectionRoute.release(key, generation)
+        generation = 0L
     }
 }

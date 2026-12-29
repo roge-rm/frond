@@ -119,8 +119,10 @@ bool run(const std::string& root, JsonObjectConst in, JsonObject out, std::strin
         return true;
     }
     if (op == "rename") return library.RenameProfile(id, str("name"), error);
-    if (op == "delete") return library.DeleteProfile(id, error);
-    if (op == "assign") return id ? library.Assign(device, id, error, str("kind")) : library.Unassign(device, error);
+    // Refused while changes wait for a decision, unless "anyway" is set.
+    const bool anyway = in["anyway"] | false;
+    if (op == "delete") return library.DeleteProfile(id, error, anyway);
+    if (op == "assign") return id ? library.Assign(device, id, error, str("kind"), anyway) : library.Unassign(device, error, anyway);
 
     const auto info = library.FindProfile(id);
     if (!info) { error = "This profile is unavailable."; return false; }

@@ -1043,6 +1043,14 @@ For three-part firmware, use `frondImages::RitaSet` in `core/src/common/RitaSet.
 
 Under `active-set.lock`, write and flush `core.bin`, `language.bin` and `c-drive.bin` in a fresh `set-` directory with a six-character ASCII letter or digit suffix. Call `activate` after validation. It replaces the ten-byte `active-set` file atomically and removes old sets only after flushing the directory. Use `active` to read the selected directory name and `remove` under the lock to clear the selection and sets.
 
+## Connections API
+
+Use `frondConnection::Connections(deviceType).route(port, scheme, occupied)` in `core/src/common/Connections.h`. Pass the part of the saved choice before the first colon. Keep addresses and credentials inside the transport. The result gives the endpoint kind, the mode command and a status. The platform resolves peer IDs, keeps its existing socket arguments and checks device-specific services. Only a transport that supplies an infrared board may opt in to the `board` scheme with `boardAvailable`. The route decision uses `Peripherals::port` and has no side effects.
+
+Give each exclusive port one `PortOwner`. Any control thread may call `claim(baud)`. A successful claim returns a generation. Check every new guest rate with `changeBaud` and decline unsupported rates. A transport thread can call `revoke` or `linkLost` without waiting for the emulator or calling the UI. On close call `release`. Pass the original generation to each operation and stop producers before destroying the owner.
+
+Tag received bytes (including loss indications) and send completions with the claim generation. The emulator thread calls `receive` or `complete` when it takes an event from the transport queue and drops it unless the result is `Ready`. A timed completion marks the last byte leaving the wire or a transmission cut short, in nanoseconds on the transport clock. TCP and PTY give `Unknown` with time zero. Android also checks the generation on link engine callbacks. None of these checks advance the guest clock.
+
 ## Peripherals API
 
 Use `frondPeripheral::Peripherals` in `core/src/common/Peripherals.h` with the device type. Android uses `Peripherals.kt` with the device ID. The device profile lists present and working hardware. Use `hardware` to tell absent hardware from a pending driver. It includes the Spitz USB host on the shared cable connector.

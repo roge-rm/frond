@@ -16,8 +16,10 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
+#include "PimRules.h"
 #include "PimSync.h"
 #include "PsionBackup.h"
 
@@ -43,6 +45,11 @@ class PsionPimSync {
     };
     // Set before Start. Runs once after the merge; false ends the job with errCancelled and nothing written.
     std::function<bool(const Plan&)> review;
+    // The caller's rules and answers, kept until the job has ended; null for none. Set before Start.
+    frondSync::SyncJudge* judge{nullptr};
+    // A plan's token. When it isn't the one the merge starts from nobody is asked anything, and review still runs, to
+    // answer false. Before Start.
+    std::optional<std::string> expected;
     // Only looks: the device's profile assignment stays as it is. Set with a review that answers false. Before Start.
     bool previewOnly{false};
     // A failure loads the state from before the sync, so nothing it did stays on the Psion. Before Start.
@@ -53,6 +60,8 @@ class PsionPimSync {
     // For a caller that writes the old files back after a failure, around each one and before Settle: with false
     // when it starts, true once the file is as it was.
     void PuttingBack(const std::string& path, bool done);
+    // Whether it failed as a file changed on the Psion while the judge's questions were open. Before Settle.
+    bool ChangedMeanwhile() const;
     // False when the changes couldn't be kept (message says why): the caller then loads the checkpoint and
     // calls Settle(false).
     bool Settle(bool ok, std::string& message);
