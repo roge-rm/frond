@@ -5,8 +5,8 @@
 // Restore into a fresh board with its own CPU. Discard the runner after loading.
 template<class A>
 void be300State(A& a, Be300Board& b, MipsCpu& cpu) {
-    uint32_t version = 3;
-    a.Do32(version).Require(version >= 1 && version <= 3, "BE-300 version");
+    uint32_t version = 4;
+    a.Do32(version).Require(version >= 1 && version <= 4, "BE-300 version");
     cpu.state(a);
     b.units.state(a);
     if constexpr (A::loading) b.raw.resize(528 * 32768);
@@ -28,4 +28,14 @@ void be300State(A& a, Be300Board& b, MipsCpu& cpu) {
     a.DoBuffer(e.bytes, sizeof e.bytes).Do8(e.address).Do8(e.shift).Do8(e.bits)
         .DoEnum(e.phase, 5).DoBool(e.scl).DoBool(e.sda).DoBool(e.output)
         .Require(e.bits <= 8 && b.bank <= 1, "BE-300 input");
+    // The machine attaches the separately saved card before restoring its socket.
+    uint32_t sectors = version >= 4 ? b.cf.bus.sectors : 0;
+    if (version >= 4) a.Do32(sectors);
+    a.Require(sectors == b.cf.bus.sectors, "BE-300 CF size");
+    if (sectors) {
+        auto& cfg = b.cf.config;
+        a.Do8(cfg.option).Do8(cfg.status).Do8(cfg.pins).Do8(cfg.copy);
+        b.cf.ata.SaveLoad(a);
+        a.Require(b.cf.ata.ValidTransfer(sectors), "BE-300 CF transfer");
+    }
 }

@@ -1,4 +1,5 @@
 #pragma once
+#include "be300_cf.h"
 #include "../common/be300_image.h"
 #include "vr41xx_units.h"
 #include <cstring>
@@ -12,6 +13,29 @@ struct Be300Board : MipsBus {
     uint8_t rom[16384]{};
     unsigned command{}, address{}, addressBytes{}, column{}, page{};
     uint8_t buffer[528]{}, status = 0x40;
+
+    Be300Cf cf;
+    // nk 800a9810 checks bit 1 for a card change and bit 0 for ATA.
+    void cfIrq() {
+        asic[0xa03c] = (asic[0xa03c] & 2) | cf.ata.Irq();
+        interrupt(0, asic[0xa03c] != 0);
+    }
+    template<class Blocks>
+    bool insertCf(Blocks& blocks, bool writable) {
+        if (!cf.insert(blocks, writable)) return false;
+        asic[0xa008] = 1;
+        asic[0xa03c] = 2;
+        interrupt(0,true);
+        return true;
+    }
+    bool ejectCf() {
+        if (!cf.occupied() || !cf.bus.flush(cf.bus.context)) return false;
+        cf = {};
+        asic[0xa008] = 2;
+        asic[0xa03c] = 2;
+        interrupt(0,true);
+        return true;
+    }
 
     Be300Board() {
         units.gpio(10, false);
@@ -386,7 +410,10 @@ struct Be300Board : MipsBus {
         else if (a - 0x1fc00000u <= sizeof rom - n) v = load(rom + (a - 0x1fc00000u), n);
         else if (a - 0xa000000 <= asic.size() - n) {
             a -= 0xa000000;
-            if (a == 0xb000) {
+            if (a >= 0xc000 && a < 0xe000 && cf.occupied()) {
+                v = cf.access(a,n,false,0,asic[0xa000] & 1);
+                cfIrq();
+            } else if (a == 0xb000) {
                 uint8_t data[8]{};
                 transfer(data, n, false);
                 v = load(data, n);
@@ -403,6 +430,17 @@ struct Be300Board : MipsBus {
         if (a < ram.size() && n <= ram.size() - a) store(&ram[a], n, v);
         else if (a - 0xa000000 <= asic.size() - n) {
             a -= 0xa000000;
+            if (a >= 0xc000 && a < 0xe000 && cf.occupied()) {
+                cf.access(a,n,true,v,asic[0xa000] & 1);
+                cfIrq();
+                return true;
+            }
+            if (a == 0xa034 && bool(v & 4) == cf.occupied()) {
+                asic[0xa03c] &= ~2u;
+                cfIrq();
+                v &= ~4u;
+            }
+            if (a == 0xa03c || a == 0xa008) return true;
             if (a == 0x3c0 && (v & 0xf000) == 0xd000) doubleRate = v & 128;
             if (a == 0x8a0 && (!(v & 1) || !(asic[a] & 1)))
                 dmaBank = dmaOffset = audioPhase = 0;
