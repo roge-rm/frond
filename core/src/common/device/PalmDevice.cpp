@@ -557,6 +557,8 @@ class Palm final : public PalmSession {
         PalmDb db;
         std::string why;
         if (!PalmDb::Read(install.data, db, why)) return r.error = {ErrorCode::badData, {}, 0, true, why}, r;
+        if (const std::string name = Utf8(db.name); OnlyEmptyResources(db))
+            return r.error = {ErrorCode::unsupported, name, 0, true, name + " has only empty resources, which the handheld doesn't take."}, r;
         Job job(*this, control);
         std::vector<DbInfo> list;
         if ((r.error = ListDbs(false, list)).ok()) r.error = Install(db, list, install.mode, install.keepDates, job, r.value);
