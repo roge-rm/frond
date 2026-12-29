@@ -1,5 +1,7 @@
 #include "linda_cmt.h"
 
+#include <algorithm>
+
 namespace {
 constexpr uint64_t coreHz = 52'000'000;
 constexpr uint64_t slowClockHz = 32768;
@@ -67,7 +69,7 @@ void LindaCmt::write(uint32_t offset, uint32_t value, uint32_t mask, uint64_t cl
             if (value & 0x80) serialResetExpires = clocks + 4;
             break;
         case 0xb0:
-            if (chipSelect == 0x22) writeCcont(uint8_t(value));
+            if (chipSelect == 0x22) writeCcont(uint8_t(value), clocks);
             break;
         case 0xb4:
             ccontWriting = false;
@@ -82,13 +84,17 @@ void LindaCmt::write(uint32_t offset, uint32_t value, uint32_t mask, uint64_t cl
     }
 }
 
-void LindaCmt::writeCcont(uint8_t data) {
+void LindaCmt::writeCcont(uint8_t data, uint64_t clocks) {
+    const uint64_t seconds = clocks / coreHz;
     if (ccontWriting) {
         ccontWriting = false;
+        if (ccontRegister == 10) dayOffset = (data - seconds / 86400) & 0x3f;
         ccont[ccontRegister] = data;
         if (ccontRegister == 0 && (data & 8)) {
-            constexpr std::array<uint16_t, 8> adcByChannel{0, 0, 800, 250, 0, 0, 0, 0};
-            adc = adcByChannel[(data >> 4) & 7];
+            const std::array<uint16_t, 8> inputs{0, 0, power.battery, power.batteryType,
+                                                  power.temperature, power.chargerVoltage, 0,
+                                                  power.chargerCurrent};
+            adc = std::min<uint16_t>(inputs[(data >> 4) & 7], 1023);
             registers[0x24 / 4] |= 4;
         }
         return;
@@ -102,6 +108,12 @@ void LindaCmt::writeCcont(uint8_t data) {
     switch (ccontRegister) {
         case 2: ccontReply = uint8_t(adc); break;
         case 3: ccontReply = uint8_t(adc >> 8); break;
+        // Logical clock registers 9..12 read at wire addresses 7..10.
+        // Only the day counter has a corresponding clock write.
+        case 7: ccontReply = 0x80 | (seconds % 60); break;
+        case 8: ccontReply = (seconds / 60) % 60; break;
+        case 9: ccontReply = (seconds / 3600) % 24; break;
+        case 10: ccontReply = (dayOffset + seconds / 86400) & 0x3f; break;
         case 0x0e: ccontReply = 4; break;
         default: ccontReply = ccont[ccontRegister]; break;
     }

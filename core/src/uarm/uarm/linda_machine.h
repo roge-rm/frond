@@ -6,11 +6,13 @@
 #include <memory>
 #include <vector>
 
+#include "linda_cmt.h"
 #include "linda_cover_io.h"
 #include "linda_inner_io.h"
 
 struct ArmCpu;
 class HostUartPort;
+class HostInfraredPort;
 
 class LindaMachine {
    public:
@@ -36,6 +38,7 @@ class LindaMachine {
     bool dspDiagnosticChecksum(uint32_t& value) const;
     bool setInnerScanCode(uint8_t code, bool pressed);
     bool copyInnerFrame(LindaInnerIo::Frame& output) const;
+    void setPowerInputs(LindaCmt::PowerInputs inputs);
     bool setCoverKey(KeyId key, bool pressed);
     void setLidClosed(bool closed);
     bool lidClosed() const;
@@ -46,6 +49,7 @@ class LindaMachine {
     void unmountMmc();
     void setMmcDoorOpen(bool open);
     HostUartPort& cablePort();
+    HostInfraredPort& infraredPort();
 
    private:
     struct Hardware;

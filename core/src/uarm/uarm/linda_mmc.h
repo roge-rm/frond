@@ -25,9 +25,10 @@ class LindaMmc {
     void advance(uint64_t now);
     uint64_t nextEvent() const;
     bool dmaReady(bool write) const;
-    bool transferDma(bool write, uint32_t& value);
+    bool transferDma(bool write, uint8_t& byte);
 
    private:
+    void resetCard();
     void startCommand(uint32_t value);
     void finishCommand();
     void finishData(uint32_t error);
@@ -40,6 +41,7 @@ class LindaMmc {
     Interrupt interrupt;
     VSD* card = nullptr;
     uint64_t epoch = 0, clocks = 0, commandAt = UINT64_MAX, wordAt = UINT64_MAX;
+    uint64_t powerOffAt = UINT64_MAX;
     uint32_t control = 0, status = 0, number = 0, argument = 0;
     uint32_t sentNumber = 0, sentArgument = 0;
     bool startupOnly = false;

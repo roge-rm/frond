@@ -12,6 +12,7 @@
 
 #include "CPU.h"
 #include "linda_cable_uart.h"
+#include "linda_infrared.h"
 #include "linda_cmt.h"
 #include "linda_dsp_diag.h"
 #include "linda_mmc.h"
@@ -104,6 +105,7 @@ struct LindaMachine::Hardware {
           mobileDoc(docBoot == DocBoot::mobile),
           inner(coreHz, [this](unsigned source, bool asserted) { setInterrupt(source, asserted); }),
           mmc(coreHz, [this](unsigned source, bool asserted) { setInterrupt(source, asserted); }),
+          infrared(clocks, [this](unsigned source, bool asserted) { setInterrupt(source, asserted); }),
           cable([this](unsigned source, bool asserted) { setInterrupt(source, asserted); }) {
         if (!is9210i)
             dataFlash.emplace(coreHz, [this](bool ready) { setInterrupt(51, ready); });
@@ -111,6 +113,7 @@ struct LindaMachine::Hardware {
     ~Hardware();
 
     bool init();
+    uint32_t idleClocks(uint32_t budget) const;
     uint32_t run(uint32_t limit, uint32_t stopPc);
     static bool accessNor(void* opaque, uint32_t address, uint_fast8_t size, bool write, void* data);
     static bool accessDoc(void* opaque, uint32_t address, uint_fast8_t size, bool write, void* data);
@@ -137,6 +140,8 @@ struct LindaMachine::Hardware {
     LindaInnerIo inner;
     lindaCover::Lid lid;
     LindaMmc mmc;
+    uint64_t clocks = 0;
+    LindaInfrared infrared;
     LindaCableUart cable;
     std::array<NorBank, 3> banks;
     std::array<uint32_t, 0x1000 / 4> memoryRegisters{};
@@ -154,9 +159,9 @@ struct LindaMachine::Hardware {
     ArmCpu* processor = nullptr;
     PatchDispatch* patches = nullptr;
     SystemState* state = nullptr;
-    uint64_t clocks = 0;
     uint64_t nextTimer = noEvent;
     uint64_t nextSpiDma = noEvent;
+    bool halted = false;
     bool irq = false;
     bool fiq = false;
     std::optional<LindaDataFlash> dataFlash;
@@ -434,37 +439,18 @@ void LindaMachine::Hardware::updateDma() {
 
         const bool transmit = mmcTransmit || spiTransmit;
         auto& memoryAddress = regs[transmit ? 0x14 / 4 : 0x20 / 4];
-        const unsigned width = spi ? 1 : 4;
+        // EpBus splits a sector at page boundaries. DMA counts bytes minus one.
         const uint32_t physical = dramBase + memoryAddress;
-        if (memoryAddress > dram.size - width || (memoryAddress & (width - 1))) {
-            regs[0x08 / 4] = 0;
-            regs[0x10 / 4] = 2;
-            setInterrupt(5 + channel, true);
-            continue;
+        uint8_t byte = 0;
+        bool moved = memoryAddress < dram.size;
+        if (moved && transmit) moved = memAccess(mem, physical, 1, false, &byte);
+        if (moved) {
+            if (!spi) moved = mmc.transferDma(transmit, byte);
+            else if (transmit) dataFlash->spiWrite(byte, clocks);
+            else byte = dataFlash->spiRead(clocks);
         }
-
-        std::array<uint8_t, 4> bytes{};
-        bool moved;
-        if (transmit) {
-            moved = memAccess(mem, physical, width, false, bytes.data());
-            if (moved) {
-                if (spi) {
-                    dataFlash->spiWrite(bytes[0], clocks);
-                } else {
-                    uint32_t word = unpack(bytes.data(), width);
-                    moved = mmc.transferDma(true, word);
-                }
-            }
-        } else if (spi) {
-            bytes[0] = dataFlash->spiRead(clocks);
-            moved = memAccess(mem, physical, width, true, bytes.data());
-        } else {
-            uint32_t word = 0;
-            moved = mmc.transferDma(false, word);
-            pack(bytes.data(), width, word);
-            moved = moved && memAccess(mem, physical, width, true, bytes.data());
-        }
-        if (moved) memoryAddress += width;
+        if (moved && !transmit) moved = memAccess(mem, physical, 1, true, &byte);
+        if (moved) ++memoryAddress;
         auto& remaining = regs[0x2c / 4];
         if (moved && remaining) {
             --remaining;
@@ -492,6 +478,9 @@ uint32_t LindaMachine::Hardware::registerRead(uint32_t address) {
     if (offset >= 0xc044 && offset <= 0xc064) {
         cable.advance(clocks);
         return cable.read(offset);
+    }
+    if (offset >= 0xc004 && offset <= 0xc020) {
+        return infrared.read(offset);
     }
     if (offset >= 0x5000 && offset < 0x6040) {
         const unsigned bank = offset >= 0x6000;
@@ -573,6 +562,10 @@ void LindaMachine::Hardware::registerWrite(uint32_t address, uint32_t value, uin
         cable.write(offset, value, mask);
         return;
     }
+    if (offset >= 0xc004 && offset <= 0xc020) {
+        infrared.write(offset, value, mask);
+        return;
+    }
     if (offset >= 0x9000 && offset < 0x9100) {
         const unsigned channel = (offset - 0x9000) / 0x40;
         if ((offset & 0x3f) == 0x10) setInterrupt(5 + channel, false);
@@ -585,16 +578,23 @@ void LindaMachine::Hardware::registerWrite(uint32_t address, uint32_t value, uin
     if (offset >= 0x2000 && offset <= 0x2028) {
         const unsigned field = offset & 0xf;
         auto& latch = asicRegisters[(offset & ~0xfu) / 4];
+        // The power handler pulses Port B bit 0 to wait for an enabled interrupt.
+        if (offset == 0x2018 && (latch & value & 1)) halted = true;
         if (field == 0) latch = (latch & ~mask) | value;
         else if (field == 4) latch |= value;
         else if (field == 8) latch &= ~value;
-        if ((offset & ~0xfu) == 0x2010) mmc.power(latch & 0x40);
+        if ((offset & ~0xfu) == 0x2010 && (value & 0x40 || field == 0)) {
+            mmc.advance(clocks);
+            mmc.power(latch & 0x40);
+        }
+        if ((offset & ~0xfu) == 0x2020) infrared.pins(asicRegisters[0x8008 / 4], latch);
         return;
     }
     if (offset == 0x800c || offset == 0x8010) {
         auto& latch = asicRegisters[0x8008 / 4];
         if (offset == 0x800c) latch |= value;
         else latch &= ~value;
+        infrared.pins(latch, asicRegisters[0x2020 / 4]);
         return;
     }
     if (dataFlash) {
@@ -603,6 +603,18 @@ void LindaMachine::Hardware::registerWrite(uint32_t address, uint32_t value, uin
     }
     auto& entry = asicRegisters[offset / 4];
     entry = (entry & ~mask) | value;
+}
+
+uint32_t LindaMachine::Hardware::idleClocks(uint32_t budget) const {
+    if (dspDiagnostic.active() || (docNand && !nandIsReady(docNand))) return 1;
+
+    // The phone subsystem can raise a compare interrupt on any 32 kHz tick.
+    const auto phase = (clocks % coreHz) * rtcHz % coreHz;
+    const auto nextTick = clocks + (coreHz - phase + rtcHz - 1) / rtcHz;
+    const auto next = std::min({nextTick, nextTimer, inner.nextFrameClock(), mmc.nextEvent(),
+                                nextSpiDma, infrared.nextEvent(), cable.nextEvent(),
+                                dataFlash ? dataFlash->nextEvent() : noEvent});
+    return next <= clocks ? 1 : uint32_t(std::min<uint64_t>(budget, next - clocks));
 }
 
 uint32_t LindaMachine::Hardware::run(uint32_t limit, uint32_t stopPc) {
@@ -615,6 +627,7 @@ uint32_t LindaMachine::Hardware::run(uint32_t limit, uint32_t stopPc) {
         if (clocks >= mmc.nextEvent()) mmc.advance(clocks);
         if (dataFlash && clocks >= dataFlash->nextEvent()) dataFlash->advance(clocks);
         if (clocks >= nextSpiDma || mmc.dmaReady(true) || mmc.dmaReady(false)) updateDma();
+        if (clocks >= infrared.nextEvent()) infrared.advance();
         if (clocks >= cable.nextEvent() || cable.ReceiverEnabled()) cable.advance(clocks);
         cmt.advance(clocks);
         if (dspDiagnostic.active()) {
@@ -628,6 +641,13 @@ uint32_t LindaMachine::Hardware::run(uint32_t limit, uint32_t stopPc) {
         const bool newFiq = (masks[1][0] & requests[0]) || (masks[1][1] & requests[1]);
         if (newIrq != irq) cpuIrq(processor, false, irq = newIrq);
         if (newFiq != fiq) cpuIrq(processor, true, fiq = newFiq);
+        if (halted && !irq && !fiq) {
+            const auto idle = idleClocks(limit - steps);
+            clocks += idle;
+            steps += idle;
+            continue;
+        }
+        halted = false;
         clocks += cpuCycleAnyKind(processor, 1);
         ++steps;
     }
@@ -676,6 +696,8 @@ bool LindaMachine::copyInnerFrame(LindaInnerIo::Frame& output) const {
     return hardware->dram.buffer && hardware->inner.copyFrame(hardware->dram.buffer, hardware->dram.size, output);
 }
 
+void LindaMachine::setPowerInputs(LindaCmt::PowerInputs inputs) { hardware->cmt.setPowerInputs(inputs); }
+
 bool LindaMachine::setCoverKey(KeyId key, bool pressed) {
     lindaCover::Cell cell{};
     return lindaCover::matrixCell(key, cell) && hardware->inner.setKey(cell.column, cell.row, pressed);
@@ -693,3 +715,4 @@ bool LindaMachine::mountMmc(bool locked) { return hardware->mmc.mount(locked); }
 void LindaMachine::unmountMmc() { hardware->mmc.unmount(); }
 void LindaMachine::setMmcDoorOpen(bool open) { hardware->mmc.setDoorOpen(open); }
 HostUartPort& LindaMachine::cablePort() { return hardware->cable; }
+HostInfraredPort& LindaMachine::infraredPort() { return hardware->infrared; }

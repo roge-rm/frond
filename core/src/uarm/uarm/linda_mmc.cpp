@@ -39,29 +39,33 @@ bool LindaMmc::mount(bool locked) {
 }
 
 void LindaMmc::unmount() {
-    if (status & dataBusy) finishData(dataTimeout);
+    resetCard();
     std::free(card);
     card = nullptr;
     updateInterrupts();
 }
 
+void LindaMmc::resetCard() {
+    if ((status & dataBusy) || multi) finishData(dataTimeout);
+    if (status & commandBusy) status |= commandTimeout;
+    status &= ~(commandBusy | responseReady);
+    commandAt = powerOffAt = never;
+    responseSize = responseCursor = 0;
+    if (card) vsdPowerOff(card);
+}
+
 void LindaMmc::power(bool on) {
     if (powered == on) return;
     powered = on;
-    if (!on && card) {
-        if (status & dataBusy) finishData(dataTimeout);
-        vsdPowerOff(card);
-    }
+    // EpBus clears and sets the pin group two CPU cycles apart. Sample it on the card clock.
+    powerOffAt = on ? never : afterBits(1);
     updateInterrupts();
 }
 
 void LindaMmc::setDoorOpen(bool opened) {
     if (open == opened) return;
     open = opened;
-    if (open && card) {
-        if (status & dataBusy) finishData(dataTimeout);
-        vsdPowerOff(card);
-    }
+    if (open) resetCard();
     updateInterrupts();
 }
 
@@ -69,16 +73,19 @@ bool LindaMmc::present() const { return !open && card && epoch == sdCardEpoch();
 
 uint64_t LindaMmc::afterBits(uint32_t bits) const {
     // CPU at 52 MHz and the board's peripheral source at 13 MHz.
-    const uint64_t ticks = uint64_t(bits) * std::max(1u, divider & 0xffff);
+    const uint64_t ticks = uint64_t(bits) * std::max(1u, (divider & 0xffff) >> 4);
     const uint64_t delta = (ticks * cpuHz + 12'999'999) / 13'000'000;
     return delta < never - clocks ? clocks + delta : never;
 }
 
 void LindaMmc::startCommand(uint32_t value) {
-    if (commandAt != never) return;
+    if ((status & commandBusy) && !(value & stopClock)) return;
     control = value;
     if ((value & stopClock) && !(value & start)) {
-        if (status & dataBusy) finishData(0);
+        commandAt = never;
+        status &= ~(commandBusy | responseReady);
+        responseSize = responseCursor = 0;
+        if ((status & dataBusy) || multi) finishData(0);
         return;
     }
     if (!(value & (start | startupClocks))) return;
@@ -89,34 +96,62 @@ void LindaMmc::startCommand(uint32_t value) {
     // Stock sets the startup clock bit along with Start when first polling CMD1.
     startupOnly = !(value & start);
     control &= ~start;
-    const uint32_t replyBits = value & 0x0c ? 48 : 0;
+    // A long response starts with an 8-bit header and the first 32 bits of the register.
+    uint32_t replyBits = (value & 0x3c) ? 48 : 0;
+    if ((value & 0x3c) == 0x0c) replyBits = 40;
     commandAt = afterBits(startupOnly ? 80 : 48 + replyBits);
 }
 
 void LindaMmc::finishCommand() {
     commandAt = never;
+    // EpBus reads three words on MediaResponse, then waits for MediaCmdIdle for the last.
+    if (responseCursor < responseSize) {
+        status |= responseReady;
+        if (responseCursor + 4 == responseSize) status &= ~commandBusy;
+        return;
+    }
     status &= ~commandBusy;
     if (startupOnly) return;
     const unsigned opcode = sentNumber & 63;
-    if (opcode == 0 || opcode == 12) finishData(0);
-    const bool expectsReply = control & 0x0c;
+    const unsigned mode = control & 0x3c;
+    // EpBus starts each subsequent block separately and arms CMD12 with the last one.
+    if (multi && (mode == 0x24 || mode == 0x18 || mode == 0x28 || mode == 0x1c)) {
+        status |= dataBusy;
+        wordAt = afterBits(8);
+        return;
+    }
+    if (opcode == 0) finishData(0);
+    const bool expectsReply = control & 0x3c;
     if (!present() || !powered) {
         if (expectsReply) status |= commandTimeout;
         return;
     }
     std::array<uint8_t, 17> reply{};
     const auto responseType = vsdCommand(card, opcode, sentArgument, reply.data());
+    // CMD12 ends the card transfer itself, so only release the controller here.
+    if (opcode == 12) {
+        multi = false;
+        status &= ~dataBusy;
+        wordAt = never;
+        cursor = 0;
+    }
     if (responseType == SdReplyNone) {
         if (expectsReply) status |= commandTimeout;
         return;
     }
     if (expectsReply) {
         responseSize = responseType == SdReply136bits ? 16 : 4;
-        const auto first = responseType == SdReply136bits ? reply.begin() : reply.begin() + 1;
-        std::copy_n(first, responseSize, response.begin());
+        std::copy_n(reply.begin() + 1, responseSize, response.begin());
+        if (responseType == SdReply136bits) {
+            status |= commandBusy;
+            // The last word omits the stop bit. EpBus shifts it back in.
+            for (unsigned i = 15; i > 12; --i)
+                response[i] = uint8_t((response[i] >> 1) | (response[i - 1] << 7));
+            response[12] >>= 1;
+        }
         status |= responseReady;
     }
-    if (!(control & 0x10) || vsdWriteRejected(opcode, reply.data())) return;
+    if (!(control & 0x30) || vsdWriteRejected(opcode, reply.data())) return;
     if (opcode != 17 && opcode != 18 && opcode != 24 && opcode != 25) return;
     activeLength = blockLength;
     if (!activeLength || activeLength > block.size()) {
@@ -127,11 +162,12 @@ void LindaMmc::finishCommand() {
     writing = opcode == 24 || opcode == 25;
     cursor = 0;
     status |= dataBusy;
-    wordAt = afterBits(32);
+    wordAt = afterBits(8);
 }
 
 void LindaMmc::finishData(uint32_t error) {
-    if (status & dataBusy && card && present()) vsdStopTransfer(card);
+    if (((status & dataBusy) || multi) && card && present()) vsdStopTransfer(card);
+    multi = false;
     status = (status & ~dataBusy) | error;
     wordAt = never;
     cursor = 0;
@@ -160,22 +196,39 @@ bool LindaMmc::dataAccess(unsigned size, bool write, uint32_t& value) {
             return false;
         }
         cursor = 0;
-        if (!multi) {
+        if (multi) {
+            status &= ~dataBusy;
+            wordAt = never;
+            if ((control & 0x3c) == 0x28 || (control & 0x3c) == 0x1c) {
+                std::array<uint8_t, 17> reply{};
+                if (vsdCommand(card, 12, 0, reply.data()) == SdReplyNone) {
+                    status |= commandTimeout;
+                } else {
+                    std::copy_n(reply.begin() + 1, 4, response.begin());
+                    responseSize = 4;
+                    responseCursor = 0;
+                    status |= responseReady;
+                }
+                multi = false;
+            }
+        } else {
             finishData(0);
-            return true;
         }
+        return true;
     }
     wordAt = afterBits(size * 8);
     return true;
 }
 
 uint32_t LindaMmc::readResponse() {
+    if (!(status & responseReady)) return 0;
     uint32_t value = 0;
     for (unsigned i = 0; i < 4; ++i) {
         value <<= 8;
         if (responseCursor < responseSize) value |= response[responseCursor++];
     }
-    if (responseCursor == responseSize) status &= ~responseReady;
+    status &= ~responseReady;
+    if (responseCursor < responseSize) commandAt = afterBits(32);
     return value;
 }
 
@@ -227,13 +280,14 @@ bool LindaMmc::access(unsigned offset, unsigned size, bool write, uint32_t& valu
 
 void LindaMmc::advance(uint64_t now) {
     clocks = now;
+    if (powerOffAt != never && now >= powerOffAt) resetCard();
     if (commandAt != never && now >= commandAt) finishCommand();
     if ((status & dataBusy) && !present()) finishData(dataTimeout);
     updateInterrupts();
 }
 
 uint64_t LindaMmc::nextEvent() const {
-    return std::min(commandAt, wordAt > clocks ? wordAt : never);
+    return std::min({powerOffAt, commandAt, wordAt > clocks ? wordAt : never});
 }
 
 void LindaMmc::updateInterrupts() {
@@ -245,8 +299,10 @@ void LindaMmc::updateInterrupts() {
     interrupt(commandIdleIrq, !(status & commandBusy));
 }
 
-bool LindaMmc::transferDma(bool write, uint32_t& value) {
-    const bool moved = dataAccess(4, write, value);
+bool LindaMmc::transferDma(bool write, uint8_t& byte) {
+    uint32_t value = write ? byte : 0;
+    const bool moved = dataAccess(1, write, value);
+    if (moved && !write) byte = uint8_t(value);
     updateInterrupts();
     return moved;
 }

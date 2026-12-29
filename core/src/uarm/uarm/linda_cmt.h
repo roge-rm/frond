@@ -11,6 +11,16 @@ class LindaCmt {
     static constexpr unsigned coverWidth = 84;
     static constexpr unsigned coverHeight = 48;
 
+    // Raw 10-bit samples at the CCONT pins.
+    struct PowerInputs {
+        uint16_t battery = 800;
+        uint16_t batteryType = 250;
+        uint16_t temperature = 0;
+        uint16_t chargerVoltage = 0;
+        uint16_t chargerCurrent = 0;
+    };
+    void setPowerInputs(PowerInputs inputs) { power = inputs; }
+
     uint32_t read(uint32_t offset, uint64_t clocks);
     void write(uint32_t offset, uint32_t value, uint32_t mask, uint64_t clocks);
     void advance(uint64_t clocks);
@@ -25,7 +35,7 @@ class LindaCmt {
     bool coverNormal() const { return displayControl == 4; }
 
    private:
-    void writeCcont(uint8_t data);
+    void writeCcont(uint8_t data, uint64_t clocks);
     void writeCoverCommand(uint8_t command);
     void writeCoverData(uint8_t data);
 
@@ -34,6 +44,8 @@ class LindaCmt {
     std::array<uint8_t, coverWidth * coverHeight / 8> displayRam{};
     uint64_t lastCompareClocks = 0;
     uint64_t serialResetExpires = 0;
+    PowerInputs power;
+    uint8_t dayOffset = 0;
     uint16_t adc = 0;
     uint8_t ccontRegister = 0;
     uint8_t ccontReply = 0;
