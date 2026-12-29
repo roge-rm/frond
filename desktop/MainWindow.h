@@ -236,11 +236,12 @@ class MainWindow : public QMainWindow {
     void showBattery();
     QString batterySpec() const;
     void listApps();
+    void retryApps();
     void databasesReply(bool ok, const QString& code, const QString& message);
     void deleteApplication(const QString& name);
     void deleteLookup(bool ok, const QString& message, const std::vector<runningRules::Database>& all);
     void deleteNext();
-    void deleteReply(bool ok, const QString& message);
+    void deleteReply(bool ok, const QString& code, const QString& message);
     // Internal on the Storage panel: Files… on the running machine's RAM databases, each change one
     // queued run of install, export-db or delete-db.
     void openInternal();
@@ -333,10 +334,13 @@ class MainWindow : public QMainWindow {
     QByteArray listGeometry;    // the list window's geometry while a machine runs
     std::vector<runningRules::Database> knownDatabases;
     bool appsStale{false};      // the Applications list needs a fresh db-list
+    int appsRetries{};          // tries left to list again after a delete
+    quint64 deleteGeneration{};
     struct DeleteApp {
         bool active{false}, lookup{false}, first{false};
-        QString name;
+        QString name, current;
         QStringList queue, failed;
+        int retries{};
     } deleteApp;
     QPointer<CardFilesWindow> internalFiles;
     QLabel* internalHeading{nullptr};
@@ -407,7 +411,7 @@ class MainWindow : public QMainWindow {
     QPushButton *ipaqUsbHostImage, *ipaqUsbHostSave;
     QString ipaqUsbHostState;
     PrinterPanel* printerPanel;
-    QTimer* appsRetryTimer{nullptr};   // re-lists a sleeping Palm every 2 s while the Applications panel shows it
+    QTimer* appsRetryTimer{nullptr};   // lists again in 2 s while the Applications panel shows
     QTimer* printerTimer;
     QTimer* mipsTimer;
     // Battery: live in the Display panel; the host's battery is read about once a minute.

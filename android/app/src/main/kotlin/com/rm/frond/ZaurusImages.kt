@@ -14,6 +14,7 @@ object ZaurusImages {
     const val PROM = "zaurus-prom.bin"
     const val CF_ID = "microdrive.id"
     const val CF_COMMIT = "microdrive.commit"
+    const val CF_PENDING_ID = ".microdrive.id.pending"
     private const val CF_JOURNAL_PREFIX = "microdrive.journal-"
     private val cfToken = Regex("[0-9a-f]{32}")
     const val EXTERNAL_CF = "cf.frondcf"
@@ -69,6 +70,29 @@ object ZaurusImages {
         if (File(dir, CF_SLOT).exists() && ZaurusCfSlot.read(dir) == null)
             return "The removable CF card state is invalid."
         return null
+    }
+
+    // The LifeDrive's hard disk files, or why they can't be copied.
+    val diskFiles = listOf(CF, CF_ID, CF_COMMIT)
+    const val LIFEDRIVE_DISK_BYTES = 4_094_656_000L
+
+    fun lifeDriveError(dir: File): String? {
+        val commit = File(dir, CF_COMMIT)
+        // A save that stopped part way. Opening the machine finishes it.
+        if (dir.list()?.any(::journalName) == true || !File(dir, CF_ID).exists() && File(dir, CF_PENDING_ID).exists())
+            return "Open the LifeDrive once to finish saving its hard disk."
+        if (File(dir, CF).length() != LIFEDRIVE_DISK_BYTES || !validToken(File(dir, CF_ID)) || commit.exists() && !validToken(commit))
+            return "The LifeDrive's hard disk image is missing or invalid."
+        return null
+    }
+
+    // Why an imported machine's storage images can't be used, or null.
+    fun importError(dir: File, device: Device): String? {
+        if (device.zaurus) return portableError(dir, saved = true, device = device)
+        if (device.lifeDrive) lifeDriveError(dir)?.let { return it }
+        val own = (if (device.lifeDrive) diskFiles else emptyList()) + (if (device.separateCompactFlash) removableCfFiles else emptyList())
+        return if (companions.any { it !in own && File(dir, it).exists() })
+            "That machine contains storage images for another device." else null
     }
 
     private fun validToken(file: File) = file.isFile && file.length() == 32L && cfToken.matches(file.readText())

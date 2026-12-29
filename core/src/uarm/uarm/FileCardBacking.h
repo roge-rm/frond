@@ -64,6 +64,7 @@ struct FileCardIoHooks {
     FileCardIoCounter<uint64_t> bytesWritten{0};
     FileCardIoCounter<int> reads{0}, writes{0}, flushes{0}, closes{0}, renames{0};
     bool failCompact = false;
+    bool failIndexOpen = false;
     int failReadAfter = -1, failWriteAfter = -1, failFlushAfter = -1, failCloseAfter = -1,
         failRenameAfter = -1;
 };
@@ -646,6 +647,14 @@ class FileCardBacking : public CardBacking {
             return rc == 0;
         }
 
+        // Opens a generation's own index again if a failed replacement left it closed.
+        bool openIndex(Gen* g) {
+            if (g->idxFd >= 0) return true;
+            if (!g->ownedIndex || (hooks && hooks->failIndexOpen)) return false;
+            g->idxFd = ::open(g->idxFile.c_str(), O_RDWR | O_CLOEXEC);
+            return g->idxFd >= 0;
+        }
+
         bool ioRename(const std::filesystem::path& from, const std::filesystem::path& to) {
             if (failRename()) return false;
             std::error_code ec;
@@ -1019,7 +1028,7 @@ class FileCardBacking : public CardBacking {
                 return Probe::hit;
             }
             if (g->idxCount == 0) return Probe::miss;
-            if (g->idxFd < 0) return Probe::error;
+            if (!const_cast<Impl*>(this)->openIndex(const_cast<Gen*>(g))) return Probe::error;
             uint64_t lo = 0, hi = g->idxCount;
             while (lo < hi) {
                 const uint64_t mid = lo + (hi - lo) / 2;
@@ -1137,7 +1146,7 @@ class FileCardBacking : public CardBacking {
             auto nextDisk = [&]() {
                 haveDisk = false;
                 if (di >= g->idxCount) return true;
-                if (g->idxFd < 0) return false;
+                if (!openIndex(g)) return false;
                 if (!ioRead(g->idxFd, drec, kIndexRecBytes, g->idxBase + di * kIndexRecBytes)) return false;
                 dPage = frondSdFile::get64(drec);
                 dOff = frondSdFile::get64(drec + 8);
@@ -1205,7 +1214,7 @@ class FileCardBacking : public CardBacking {
                 std::error_code ec;
                 std::filesystem::remove(tmp, ec);
                 // The old index is still there and still wanted.
-                if (g->ownedIndex) g->idxFd = ::open(g->idxFile.c_str(), O_RDWR | O_CLOEXEC);
+                openIndex(g);
                 return false;
             }
             g->ownedIndex = true;
@@ -1388,6 +1397,7 @@ class FileCardBacking : public CardBacking {
 
         bool loadAllIndex(const Gen* g, std::vector<std::pair<uint64_t, uint64_t>>& out) const {
             out = g->memIndex;
+            if (g->idxCount > 0 && !const_cast<Impl*>(this)->openIndex(const_cast<Gen*>(g))) return false;
             for (uint64_t i = 0; i < g->idxCount; ++i) {
                 uint8_t rec[kIndexRecBytes];
                 if (!const_cast<Impl*>(this)->ioRead(g->idxFd, rec, kIndexRecBytes,

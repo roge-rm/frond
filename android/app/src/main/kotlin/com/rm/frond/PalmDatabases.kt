@@ -90,7 +90,13 @@ class PalmDatabases(private val context: Context, private val link: ControlLink)
         val app = all.firstOrNull { it.name == name && it.application } ?: throw Failed("There is no application named \"$name\".")
         delete(app.name)
         val failed = dataOf(all, app).mapNotNull { data ->
-            val reply = link.request("delete-db", data.name, timeoutSeconds = 120)
+            var reply = link.request("delete-db", data.name, timeoutSeconds = 120)
+            // The launcher starts again once the application is gone, so this can come too soon.
+            for (attempt in 1..5) {
+                if (reply.code != "not-ready") break
+                Thread.sleep(2000)
+                reply = link.request("delete-db", data.name, timeoutSeconds = 120)
+            }
             if (reply.ok) null else "${data.name}: ${message(reply)}"
         }
         if (failed.isNotEmpty()) throw Failed("${app.name} was deleted, but its data was not all: ${failed.joinToString("; ")}")

@@ -396,6 +396,39 @@ std::string Build(const uint8_t* bytes, size_t size, const std::map<Key, Databas
 
 }  // namespace
 
+bool IsVerizonCentro(const std::function<bool(size_t, uint8_t*)>& readRow) {
+    // The third BinFS entry points to the ROM archive. CentroArchive puts the DAL after boot.conf.
+    std::array<uint8_t, rowBytes> row{};
+    const auto sector = [&](size_t index) {
+        const auto perUnit = romVolume.SectorsPerUnit();
+        return index < romVolume.Sectors() && readRow(romVolume.Row(index / perUnit, index % perUnit), row.data());
+    };
+    const auto little = [](const uint8_t* p) {
+        return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
+    };
+    if (!sector(loaderTable / sectorBytes) || little(row.data()) != 0xacecafe0) return false;
+    const size_t offset = little(row.data() + 52);
+    if (offset >= romVolume.Sectors() - partition - 1) return false;
+    const size_t archive = partition + offset + 1;
+    if (!sector(archive) || little(row.data()) != 0x04034b50 ||
+        little(row.data() + 26) != 9 || std::memcmp(row.data() + 30, "boot.conf", 9)) return false;
+    const size_t compressed = little(row.data() + 18);
+    if (compressed > (romVolume.Sectors() - archive) * sectorBytes - 39) return false;
+    const size_t dal = compressed + 39;
+    const size_t first = archive + dal / sectorBytes, within = dal % sectorBytes;
+    if (!sector(first)) return false;
+    std::array<uint8_t, 26> header{};
+    const auto n = std::min(header.size(), sectorBytes - within);
+    std::copy_n(row.data() + within, n, header.data());
+    if (n < header.size()) {
+        if (!sector(first + 1)) return false;
+        std::copy_n(row.data(), header.size() - n, header.data() + n);
+    }
+    // The Verizon DAL's ZIP CRC and uncompressed length identify it even in older saves.
+    return little(header.data()) == 0x04034b50 && little(header.data() + 14) == 0xaa2f00fe &&
+           little(header.data() + 22) == 989555;
+}
+
 bool IsIpl(const uint8_t* bytes, size_t size) {
     return bytes && size == iplBytes && frondSync::Sha256Hex(bytes, size) == cvtIpl;
 }

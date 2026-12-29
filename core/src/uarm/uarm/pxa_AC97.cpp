@@ -65,6 +65,9 @@ struct PxaAC97 {
     // primary modem is modem
     struct Ac97CodecStruct primaryAudio, secondaryAudio, primaryModem, secondaryModem;
 
+    void (*beforeAccess)(void *context);  // not saved
+    void *beforeAccessContext;
+
     template <typename T>
     void DoSaveLoad(T &chunkHelper) {
         chunkHelper.Do(typename T::Pack8() << pocr << picr << mccr << posr)
@@ -191,6 +194,8 @@ static bool pxaAC97PrvMemAccessF(void *userData, uint32_t pa, uint_fast8_t size,
     struct PxaAC97 *ac97 = (struct PxaAC97 *)userData;
     struct Ac97CodecStruct *cd = NULL;
     uint32_t val = 0;
+
+    if (ac97->beforeAccess) ac97->beforeAccess(ac97->beforeAccessContext);
 
     pa -= PXA_AC97_BASE;
 
@@ -376,6 +381,21 @@ static bool pxaAC97PrvMemAccessF(void *userData, uint32_t pa, uint_fast8_t size,
     }
 
     return true;
+}
+
+void pxaAC97SetBeforeAccess(struct PxaAC97 *ac97, void (*beforeAccess)(void *context), void *context) {
+    ac97->beforeAccess = beforeAccess;
+    ac97->beforeAccessContext = context;
+}
+
+uint32_t pxaAC97QuietPeriods(const struct PxaAC97 *ac97) {
+    // A full receive FIFO with its request and overrun set takes more silence without a change.
+    const auto full = [](const AC97Fifo &fifo) { return fifo.numItems == 16 && (*fifo.isr & 0x14) == 0x14; };
+    if (!full(ac97->primaryAudio.rxFifo) || !full(ac97->secondaryAudio.rxFifo)) return 1;
+    const AC97Fifo &tx = ac97->primaryAudio.txFifo;
+    // The request comes when 7 are left. An empty FIFO with its request and underrun set repeats its last sample.
+    if (tx.numItems >= 8) return tx.numItems - 7;
+    return !tx.numItems && (*tx.isr & 0x14) == 0x14 ? pxaAC97QuietPeriodsMax : 1;
 }
 
 struct PxaAC97 *pxaAC97Init(struct ArmMem *physMem, struct PxaIc *ic, struct PxaDma *dma) {

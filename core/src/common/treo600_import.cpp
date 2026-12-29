@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
@@ -236,6 +237,31 @@ std::string ImportUpdater(const std::string& inputPath, const std::string& outpu
     } catch (const std::exception& error) {
         return error.what();
     }
+}
+
+std::vector<uint8_t> RomImage(const uint8_t* flash, size_t size) {
+    // The chunk table: "head", its size, the count and the unpacked bytes, then a kind, two sizes and an offset a chunk.
+    constexpr size_t table = 0x11000, entry = 16, maxRom = 16u << 20;
+    const auto word = [&](size_t at) {
+        return uint32_t(flash[at]) | uint32_t(flash[at + 1]) << 8 | uint32_t(flash[at + 2]) << 16 | uint32_t(flash[at + 3]) << 24;
+    };
+    if (size < table + entry || std::memcmp(flash + table, "head", 4)) return {};
+    const size_t count = word(table + 8);
+    if (count > (size - table) / entry - 1) return {};
+    Bytes rom;
+    for (size_t i = 1; i <= count; ++i) {
+        const size_t at = table + i * entry, stored = word(at + 4), full = word(at + 8), offset = word(at + 12);
+        if (offset > size - table || stored > size - table - offset || full > maxRom - rom.size()) return {};
+        const auto* data = flash + table + offset;
+        const size_t start = rom.size();
+        rom.resize(start + full);
+        if (!std::memcmp(flash + at, "zlib", 4)) {
+            uLongf made = uLongf(full);
+            if (uncompress(rom.data() + start, &made, data, uLong(stored)) != Z_OK || made != full) return {};
+        } else if (stored == full) std::copy_n(data, full, rom.begin() + start);
+        else return {};
+    }
+    return rom;
 }
 
 }  // namespace treo600Firmware

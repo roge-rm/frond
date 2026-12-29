@@ -50,6 +50,7 @@ struct VSD {
     bool supportsLegacyMmc;
     bool legacyMmc;
     bool switchStatus;
+    bool noLock;          // The card has no password lock (command class 7).
     bool writeProtected;  // The host card descriptor owns this switch.
     bool acmdShift;
     bool reportAcmdNext;
@@ -297,6 +298,7 @@ static void vsdGetCsd(struct VSD *vsd, uint8_t *reply) {
         reply[10] &= 0x80;  // Single-block erase groups
         reply[11] = 0;
     }
+    if (vsd->noLock) reply[4] &= ~0x08;
     if (vsd->writeProtected) reply[14] |= 0x10;  // TMP_WRITE_PROTECT
 }
 
@@ -888,6 +890,8 @@ void vsdReset(struct VSD *vsd, uint32_t nSec) {
 void vsdEnableSwitchStatus(VSD* vsd) { vsd->switchStatus = true; }
 
 void vsdSetWriteProtect(struct VSD *vsd, bool on) { vsd->writeProtected = on; }
+
+void vsdSetNoLock(struct VSD *vsd, bool on) { vsd->noLock = on; }
 
 void vsdSetInitializationPolls(VSD* vsd, uint8_t polls) {
     vsd->initializationPolls = polls;

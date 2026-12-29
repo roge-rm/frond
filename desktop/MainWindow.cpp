@@ -1985,6 +1985,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
                "On the Zire 72, F1 to F4 are Calendar, Contacts, Music and Camera, and F5 is the side voice button.\n"
                "On the Tungsten C, the host keyboard types, Alt is the blue key, Alt+Shift is Find, F1 to F4 are Date Book, Contacts, VersaMail and Web, F6 is Home, the Menu key is Menu, and the number pad's Enter is centre select.\n"
                "On the Tungsten T3, F1 to F4 are Calendar, Contacts, Tasks and Note Pad, and F5 is the voice button.\n"
+               "On the Tungsten T5, F1 to F4 are Home, Calendar, Contacts and Files.\n"
+               "On the LifeDrive, F1 to F4 are Home, Media, Files and Favorites, F5 is the voice button and F6 rotates the screen.\n"
                "On the Zire 31, F1 and F2 are Calendar and Contacts.\n"
                "On the Palm Z22, F1 and F2 are Calendar and Contacts.\n"
                "On the Pilots, F1 to F4 are Date Book, Address, To Do and Memo Pad, and the up and down arrows scroll.\n"
@@ -2554,7 +2556,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             else afterDevice();
             return;
         }
-        if (deleteApp.active && !stopping && command == "delete-db") { deleteReply(ok, message); return; }
+        if (deleteApp.active && !stopping && command == "delete-db") { deleteReply(ok, code, message); return; }
         if (command == "input-replay") {
             replayFiles.reset();
             const bool rearm = ok && replayMicrophone;
@@ -3226,7 +3228,7 @@ void MainWindow::refresh() {
     part(irdaPort, DeviceHardware5::infrared, {});
     const bool enabled = client.available() && !busy && !stopping && exchangeStage == ExchangeStage::None;
     for (auto* w : runningButtons) w->setEnabled(enabled);
-    saveCopyButton->setEnabled(enabled && !frondFirmware::isZaurus(currentDevice()));
+    saveCopyButton->setEnabled(enabled && !frondFirmware::hasInternalDisk(currentDevice()));
     microphoneToggle->setEnabled(enabled && frondFirmware::runs(currentDevice(), DeviceHardware5::microphone));
     microphoneToggle->setChecked(running && microphoneArmed);
     cameraBox->setEnabled(enabled && (springboardCameraFitted || frondFirmware::runs(currentDevice(), DeviceHardware5::camera)));
@@ -3394,7 +3396,7 @@ void MainWindow::refresh() {
     zaurusBatteryDoor->setEnabled(enabled && zaurusLid->currentIndex() >= 0);
     contrast->setEnabled(enabled);
     const auto& frontend = frondFirmware::profile(currentDevice()).frontend;
-    holdLabel->setText(deviceTypeIsPxaTreo5(int(currentDevice())) ? tr("Silent") : tr("Hold"));
+    holdLabel->setText(deviceHoldIsSilent5(int(currentDevice())) ? tr("Silent") : tr("Hold"));
     holdLabel->setVisible(frontend.holdPresent);
     holdToggle->setVisible(frontend.holdPresent);
     holdLabel->setEnabled(frontend.holdSupported);
@@ -4763,11 +4765,11 @@ QMenu* MainWindow::rowMenu(const QString& path, QWidget* parent) {
     rename->setObjectName("renameSession"); rename->setEnabled(!info.old);
     auto* duplicate = menu->addAction(tr("Duplicate"), this, [this, path] { QTimer::singleShot(0, this, [this, path] { duplicateSession(path); }); });
     duplicate->setObjectName("duplicateSession");
-    const bool zaurus = frondFirmware::isZaurus(frondFirmware::deviceFromId(info.device));
+    const bool internalDisk = frondFirmware::hasInternalDisk(frondFirmware::deviceFromId(info.device));
     duplicate->setEnabled(!info.old && !client.running() && !busy && !frondSessions::inUse(path));
     auto* exportAction = menu->addAction(tr("Export…"), this, [this, path] { QTimer::singleShot(0, this, [this, path] { exportSession(path); }); });
     exportAction->setObjectName("exportSession");
-    exportAction->setEnabled(info.saved && !info.old && (!zaurus || (!client.running() && !busy && !frondSessions::inUse(path))));
+    exportAction->setEnabled(info.saved && !info.old && (!internalDisk || (!client.running() && !busy && !frondSessions::inUse(path))));
     const bool settingsFree = !info.old && !client.running() && !busy && !frondSessions::inUse(path);
     auto* exportSettingsAction = menu->addAction(tr("Export settings…"), this, [this, path] { QTimer::singleShot(0, this, [this, path] { exportMachineSettings(path); }); });
     exportSettingsAction->setObjectName("exportMachineSettings");
@@ -4974,8 +4976,8 @@ void MainWindow::duplicateSession(const QString& path) {
 void MainWindow::exportSession(const QString& path) {
     const auto info = infoFor(path);
     if (!info.saved) return;
-    const bool zaurus = frondFirmware::isZaurus(frondFirmware::deviceFromId(info.device));
-    if (zaurus && (client.running() || busy)) return;
+    const bool internalDisk = frondFirmware::hasInternalDisk(frondFirmware::deviceFromId(info.device));
+    if (internalDisk && (client.running() || busy)) return;
     const auto target = outputFile(tr("Export"), tr("Frond machines (*.frond)"), info.name + ".frond");
     if (target.isEmpty()) return;
     if (!confirmReplace(frondSessions::exportDestDir(target))) return;
@@ -4984,7 +4986,7 @@ void MainWindow::exportSession(const QString& path) {
     // one locked already is running, and Cards greys it anyway.
     QLockFile hold(info.path + ".lock");
     hold.setStaleLockTime(0);
-    const bool held = !zaurus && frondSessions::tryLockSession(hold, info.path);
+    const bool held = !internalDisk && frondSessions::tryLockSession(hold, info.path);
     if (held && cardsWindow) cardsWindow->refresh();
     const auto error = runCardJob(this, tr("Exporting %1…").arg(info.name), [&](const frondSessions::CopyProgress& progress) {
         if (exportHook) exportHook();
@@ -5341,7 +5343,7 @@ void MainWindow::openSession(const QString& path, bool launchNow) {
     const auto load = QFileInfo(source).isDir() ? frondSessions::sessionFrondIn(source) : source;
     const auto header = frondSessions::readHeader(load);
     auto device = frondFirmware::deviceFromId(header.device);
-    if (frondFirmware::isZaurus(device) || frondFirmware::isSibo(device) || frondFirmware::isNokiaN900(device)) {
+    if (frondFirmware::hasInternalDisk(device) || frondFirmware::isSibo(device) || frondFirmware::isNokiaN900(device)) {
         if (!source.startsWith(managedRoot + '/')) {
             QString name;
             const auto error = runCardJob(this, tr("Importing the machine…"), [&](const frondSessions::CopyProgress& progress) {
@@ -6698,19 +6700,32 @@ void MainWindow::databasesReply(bool ok, const QString& code, const QString& mes
         knownDatabases.clear();
         appsPanel->setDatabases({}, tr("The device is asleep"));
         // A plain db-list never wakes it; ask again until the Palm is on, while the panel stays open.
-        if (!appsRetryTimer) {
-            appsRetryTimer = new QTimer(this);
-            appsRetryTimer->setSingleShot(true);
-            connect(appsRetryTimer, &QTimer::timeout, this, [this] { appsStale = true; listApps(); });
-        }
-        if (panels->current() == 0) appsRetryTimer->start(2000);
+        retryApps();
         return;
     }
     if (appsRetryTimer) appsRetryTimer->stop();
     // A list that can't be had (Palm OS still starting) is left as it was.
-    if (!ok) { log->appendPlainText("db-list: " + message); return; }
+    // After a delete the launcher starts again first, so it's asked for a few more times.
+    if (!ok) {
+        log->appendPlainText("db-list: " + message);
+        if (appsRetries > 0) { --appsRetries; retryApps(); }
+        return;
+    }
+    appsRetries = 0;
     knownDatabases = all;
     appsPanel->setDatabases(all);
+}
+void MainWindow::retryApps() {
+    if (!appsRetryTimer) {
+        appsRetryTimer = new QTimer(this);
+        appsRetryTimer->setSingleShot(true);
+        connect(appsRetryTimer, &QTimer::timeout, this, [this] {
+            appsStale = true;
+            listApps();
+            if (appsStale && client.available()) retryApps(); // busy with something else
+        });
+    }
+    if (panels->current() == 0) appsRetryTimer->start(2000);
 }
 void MainWindow::openInternal() {
     if (!client.running()) return;
@@ -7186,6 +7201,7 @@ void MainWindow::deleteApplication(const QString& name) {
     if (QMessageBox::question(this, tr("Delete"), tr("Delete %1 and its data?").arg(name),
                               QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
     deleteApp = {};
+    ++deleteGeneration;
     deleteApp.active = deleteApp.lookup = true;
     deleteApp.name = name;
     if (!send("db-list", "wake")) deleteApp = {};
@@ -7194,7 +7210,13 @@ void MainWindow::deleteLookup(bool ok, const QString& message, const std::vector
     if (!ok) { deleteApp = {}; failure(message); return; }
     const runningRules::Database* app = nullptr;
     for (const auto& d : all) if (d.name == deleteApp.name && d.application()) app = &d;
-    if (!app) { deleteApp = {}; appsStale = true; failure(tr("There is no application named \"%1\".").arg(deleteApp.name)); return; }
+    if (!app) {
+        const auto name = deleteApp.name;
+        deleteApp = {};
+        appsStale = true;
+        failure(tr("There is no application named \"%1\".").arg(name));
+        return;
+    }
     deleteApp.lookup = false;
     deleteApp.queue << app->name;
     for (const auto& d : runningRules::dataOf(all, *app)) deleteApp.queue << d.name;
@@ -7207,17 +7229,40 @@ void MainWindow::deleteNext() {
         const auto failed = deleteApp.failed;
         deleteApp = {};
         appsStale = true;
+        appsRetries = 5;
         if (failed.isEmpty()) notify(tr("Deleted %1.").arg(name));
         else failure(tr("%1 was deleted, but its data was not all: %2").arg(name, failed.join("; ")));
         return;
     }
-    if (!send("delete-db", deleteApp.queue.takeFirst())) { deleteApp = {}; appsStale = true; }
+    deleteApp.current = deleteApp.queue.takeFirst();
+    deleteApp.retries = 5;
+    if (!send("delete-db", deleteApp.current)) { deleteApp = {}; appsStale = true; }
 }
-void MainWindow::deleteReply(bool ok, const QString& message) {
+void MainWindow::deleteReply(bool ok, const QString& code, const QString& message) {
     if (!ok && deleteApp.first) {
         deleteApp = {};
         appsStale = true;
         failure(message);
+        return;
+    }
+    // The launcher starts again once the application is gone, so its data can be asked for too soon.
+    if (!ok && code == "not-ready" && deleteApp.retries > 0) {
+        --deleteApp.retries;
+        QTimer::singleShot(2000, this, [this, generation = deleteGeneration, message] {
+            if (generation != deleteGeneration || !deleteApp.active || stopping) return;
+            if (!busy && client.available()) {
+                if (send("delete-db", deleteApp.current)) return;
+            } else if (deleteApp.retries > 0) {
+                deleteReply(false, "not-ready", message);
+                return;
+            }
+            if (deleteApp.active && generation == deleteGeneration) {
+                const auto name = deleteApp.name;
+                deleteApp = {};
+                appsStale = true;
+                failure(tr("Could not finish deleting the data for %1.").arg(name));
+            }
+        });
         return;
     }
     if (!ok) deleteApp.failed << message;

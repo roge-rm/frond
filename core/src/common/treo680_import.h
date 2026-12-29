@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -21,6 +22,9 @@ bool IsIpl(const uint8_t* bytes, size_t size);
 bool IsCentroIpl(const uint8_t* bytes, size_t size);
 // Whether a flash image has the loader and the volume table where MakeFlash puts them.
 bool IsFlash(const uint8_t* bytes, size_t size);
+
+// Read one raw G4 row at a time, including the spare bytes.
+bool IsVerizonCentro(const std::function<bool(size_t, uint8_t*)>& readRow);
 
 // Builds the boot block and the flash from the bytes of an updater ZIP or EXE. stock says whether it's a version
 // Frond knows. Returns an error message on failure. notOne is set when the file isn't a Treo 680 updater at all.

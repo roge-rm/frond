@@ -53,7 +53,8 @@ void GsmModem::SetPower(bool enabled, uint64_t now) {
     if (powered == enabled) return;
     powered = enabled;
     // The guest enables its serial callback after releasing the baseband reset.
-    readyAt = enabled && (protocol == Protocol::broadcom || protocol == Protocol::wavecom)
+    readyAt = enabled && (protocol == Protocol::broadcom || protocol == Protocol::treo680 ||
+                          protocol == Protocol::wavecom)
                   ? now + 1'000'000'000 : 0;
     startup = Startup::None;
     circuitConnectAt = 0;
@@ -172,7 +173,8 @@ void GsmModem::Service(uint64_t now) {
             case Startup::SimInserted:
                 Text(statusChannel, "\r\n*MRDY: 4\r\n");
                 // The handset can advance its SIM state on the all-commands-ready notice.
-                startup = Startup::EmergencyReady;
+                // The 680 treats emergency-only service as a registration denial.
+                startup = protocol == Protocol::treo680 ? Startup::AtReady : Startup::EmergencyReady;
                 nextStatusAt = now + 50'000'000;
                 break;
             case Startup::Registered:
@@ -555,7 +557,8 @@ void GsmModem::Result(unsigned channel, std::string_view extra) {
     std::string reply = "\r\n";
     if (!extra.empty()) {
         reply += extra;
-        reply += "\r\n";
+        // The 680 expects the final OK in a separate result block.
+        reply += protocol == Protocol::treo680 ? "\r\n\r\n" : "\r\n";
     }
     reply += "OK\r\n";
     Text(channel, reply);
@@ -916,6 +919,10 @@ void GsmModem::AtCommand(unsigned channel, std::string_view command, uint64_t no
         Result(channel, "*MSALS: 0");
     } else if (command == "*MSALS=0") {
         Result(channel);
+    } else if (protocol == Protocol::treo680 && command == "*MQSC?") {
+        Result(channel, simInserted ? "*MQSC: 1" : "*MQSC: 0");
+    } else if (protocol == Protocol::treo680 && command == "*MQPIN") {
+        Result(channel, "*MQPIN: 3,10,3,10");
     } else if (command == "*MSNU?") {
         Result(channel, "*MSNU: 1,\"" + std::string(LocalNumber()) + "\",145");
     } else if (command == "+CLIP?") {
@@ -949,6 +956,11 @@ void GsmModem::AtCommand(unsigned channel, std::string_view command, uint64_t no
         operatorFormat = command.back() - '0';
         Result(channel);
     } else if (command == "+COPS?") {
+        // The Treo 680 reads up to six digits for the network code and counts quotes against that limit.
+        if (registered && protocol == Protocol::treo680 && operatorFormat == 2) {
+            Result(channel, "+COPS: 0,2," + std::string(VirtualSim::operatorCode));
+            return;
+        }
         const auto name = operatorFormat == 2 ? VirtualSim::operatorCode : VirtualSim::operatorName;
         Result(channel, registered ? "+COPS: 0," + std::to_string(operatorFormat) + ",\"" +
             std::string(name) + "\"" : "+COPS: 0");

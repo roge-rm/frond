@@ -144,8 +144,11 @@ namespace {
     }
 
     // Enter is Select, or on a device with an analogue stick (the Zodiac, which has no Select) the stick's press.
+    // F6 is Home, or the LifeDrive's rotate button, as its Home is F1.
     KeyId hostKey(SDL_Keycode keysym, const DeviceControlProfile& controls) {
         const KeyId key = mapKey(keysym);
+        if (key == keyIdHome && controls.style == DeviceControlStyle::lifeDrive) return keyIdCameraRotate;
+        if (key == keyIdVoice && controls.style == DeviceControlStyle::zire71) return keyIdCapture;
         return key == keyIdSelect && hasStick(controls) ? keyIdStickPress : key;
     }
 
@@ -505,6 +508,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                     } else if (treo.key) {
                         builtIn = treo.key;
                         if (treo.option) modifier = treoKey(20);
+                        else if (treo.shift) modifier = treoKey(30);
                     }
                     else builtIn = builtInKeyboardKey(*inputControls, scan);
                 }
@@ -523,7 +527,10 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                     break;
                 }
                 const KeyId key = FallbackKey(event.key.keysym);
-                if (key >= keyIdFunction && !(revo && key >= keyIdKeyboard) && !hasKey((*inputControls), key)) break;
+                // The LifeDrive's voice and rotate buttons are on its side, so they aren't drawn.
+                const bool side = (key == keyIdCameraRotate || key == keyIdVoice) &&
+                                  inputControls->style == DeviceControlStyle::lifeDrive;
+                if (key >= keyIdFunction && !side && !(revo && key >= keyIdKeyboard) && !hasKey((*inputControls), key)) break;
                 if (stickKeyBit(key) && hasStick(*inputControls)) {
                     stickKeys |= stickKeyBit(key);
                     UpdateStick();
@@ -989,10 +996,11 @@ bool SdlEventHandler::SliderGripAt(int x, int y) const {
     const auto panel = ScreenRect();
     int top = panel.y + panel.h, height = 18;
     if (shownControls->sliderHeight) {
-        // The Zire 71's lip under the keys, and the base below it once it's out.
+        // The Zire 71's lip under the keys, and the base below it round the shutter once it's out.
         const int strip = deviceControlsHeight(*shownControls, ScreenWidth(), controlView);
         if (controlView.sliderOpen) height += shownControls->sliderHeight;
         top += (strip - height) * scale;
+        if (ControlAt(x, y)) return false;
     }
     return std::abs(x - (panel.x + panel.w / 2)) < 48 * scale &&
            y >= top && y < top + height * scale;
