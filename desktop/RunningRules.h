@@ -74,6 +74,7 @@ struct Traits {
     bool builtInKeyboard{false}, cardNetwork{false};
     // The Zaurus's PC Link (not on Windows, where the host side isn't built).
     bool pcLink{false};
+    bool casioFiles{false};
     bool phone{false};
     // Hold is the Treos' ringer switch.
     bool silentSwitch{false};
@@ -116,6 +117,7 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.voiceKey = frondFirmware::hasVoiceKey(device);
     t.rotate = !t.runs68k && !frondFirmware::isPsion(device) && !deviceTypeIsNewton5(int(device));
 #ifndef Q_OS_WIN
+    t.casioFiles = profile.deviceType == deviceTypeCasioBe300;
     t.pcLink = frondFirmware::zaurusPcLink(device) && (!frondFirmware::isTosa(device) || caps.usb);
 #endif
     t.updateMode = deviceTypeIsZaurus5(int(device));
@@ -209,6 +211,7 @@ inline std::vector<Row> rows(const Traits& t, const State& s) {
     if (t.phone) out.push_back({Id::Phone, QObject::tr("Phone…"), std::nullopt,
         !s.phonePowered ? QString() : *s.phonePowered ? QObject::tr("On") : QObject::tr("Off"), ready, false, 1});
     out.push_back({Id::Connections, QObject::tr("Connections…"), std::nullopt, {}, true, false, 1});
+    if (t.casioFiles) out.push_back({Id::PcLink, QObject::tr("Files…"), std::nullopt, {}, ready, false, 1});
     if (t.pcLink) out.push_back({Id::PcLink, QObject::tr("PC Link…"), std::nullopt, s.pcLinkUse, ready && s.pcLinkUse.isEmpty(), false, 1});
     out.push_back({Id::Screenshot, QObject::tr("Screenshot"), std::nullopt, {}, ready, false, 1});
     out.push_back({Id::TouchControls, QObject::tr("Touch controls"), std::nullopt,

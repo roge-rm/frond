@@ -4714,7 +4714,7 @@ void MainWindow::barChosen(runningRules::Id id) {
         case Id::SaveStop: stopButton->click(); break;
         case Id::FullScreen: toggleFullScreen(); break;
         case Id::SyncManager: showSyncManager(); break;
-        case Id::PcLink: zaurusPcLink->browse(); break;
+        case Id::PcLink: zaurusPcLink->browse({}, int(runningDevice) == deviceTypeCasioBe300); break;
         case Id::Network: break;
     }
 }
