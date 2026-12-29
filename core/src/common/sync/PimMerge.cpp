@@ -57,6 +57,7 @@ class Merge {
             if (!found) continue;
             const auto& local = *found;
             known.insert(local.id);
+            if (judge.Protects(local)) continue;
             const auto guest = guests.find(id);
             if (guest == guests.end()) {
                 if (!book.Has(id) && !Dead(local) && action != PimAction::desktopOverwrites &&
@@ -64,8 +65,7 @@ class Merge {
                     here++;
             } else if (Dead(local) && (action == PimAction::desktopOverwrites ||
                                        (action == PimAction::synchronize && guest->second.hash == link.guestHash))) {
-                const auto* rule = judge.Rule(kind);
-                if (!rule || rule->privates || !local.secret) there++;
+                there++;
             }
         }
         if (action == PimAction::desktopOverwrites) {
@@ -170,7 +170,10 @@ class Merge {
         if (action == PimAction::synchronize && !guestChanged && !localChanged && !dead) return;
         const bool alike = !dead && Alike(local, guest);
         // Under a rule a side may be closed to any write, so nothing but the link goes when they say the same.
-        if (alike && judge.Rule(kind)) return Relink(id, local, guest);
+        if (alike && judge.Rule(kind)) {
+            if (!judge.Protects(local)) Relink(id, local, guest);
+            return;
+        }
         auto ask = [&](What what, SyncSide to, bool overwrites) {
             if (alike) return true;
             auto c = Change(what, to, &local, &guest, id);
@@ -234,6 +237,7 @@ class Merge {
         const auto local = Find(link);
         const bool localChanged = local.revision != link.revision;
         matched.insert(local.id);
+        if (local.archived && judge.Protects(local)) return;
         if (!Dead(local)) {
             Decision d;
             if (action == PimAction::desktopOverwrites) {

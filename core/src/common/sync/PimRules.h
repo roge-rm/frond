@@ -23,7 +23,8 @@ enum class SyncDirection { both, receive, send, off };
 struct SyncRule {
     SyncDirection direction{SyncDirection::both};
     bool deletes{true};
-    bool privates{false};  // the computer's private records may go to the device
+    // Off, a private record in the profile is left alone from both sides. A new private one on the device still comes in.
+    bool privates{false};
     bool preview{false};   // ask about every change
     bool To(SyncSide side) const {
         return direction == SyncDirection::both ||
@@ -94,12 +95,13 @@ class SyncJudge {
     // Set before the sync. A kind with no rule goes by the profile's PimAction, with everything allowed.
     SyncRuleSet rules;
     bool previewAll{false};
+    bool askAllRemovals{false};  // ask about every batch of deletions, however small, also with no rule
     // By change or removals id. These go before the questions.
     std::map<std::string, SyncDecision> decisions;
     // Not set, a conflict goes by the usual merge and what a preview rule wants to ask is deferred. No answer yet
     // is asked again after wait.
     std::function<std::optional<SyncDecision>(const SyncChange&)> decide;
-    // Not set, a large batch under a rule is deferred and one without a rule goes ahead.
+    // Not set, a batch is deferred under a rule or askAllRemovals and goes ahead otherwise.
     std::function<std::optional<bool>(const SyncRemovals&)> decideRemovals;
     // After each question: without an answer it keeps the link alive for a moment. False stops the sync.
     std::function<bool(bool answered)> wait;
@@ -108,6 +110,9 @@ class SyncJudge {
 
     const SyncRule* Rule(PimKind kind) const;
     PimAction Action(PimKind kind, PimAction profile) const;
+    // The record is private and its kind's rule leaves those alone. It goes by the profile's record, not the device's:
+    // one that was only made private on the device comes in like a new one, and is protected from then on.
+    bool Protects(const PimRecord& computer) const;
     // The deletions to come in a kind, before the first of them. More than once while complete is false.
     void Removals(PimKind kind, SyncSide from, unsigned count, unsigned linked, bool complete = true);
     // usual is what the merge does with nobody to ask. For a conflict, a side that doesn't have the record is empty
