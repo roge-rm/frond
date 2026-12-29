@@ -49,7 +49,7 @@ struct SyncPlan {
     // Each change with what may be decided about it, those that can't be done included. The counts above leave
     // those out.
     std::vector<SyncChange> changes{};
-    std::vector<SyncRemovals> removals{};  // the large batches of deletions, which are asked about as one
+    std::vector<SyncRemovals> removals{};  // the batches of deletions that are asked about as one
     bool complete{true};  // false when the device can't list everything first, so more may come up during the sync
     bool writes{false};   // the device would be changed
     // Stands for the records on both sides, their links and the rules. The same plan later means none of them changed.
@@ -69,8 +69,8 @@ struct JobControl {
     // answer the change doesn't allow counts as defer. Unset, a conflict goes by the usual merge and what a preview
     // rule asks about is deferred.
     std::function<std::optional<SyncDecision>(const SyncChange&)> decide{};
-    // The same for a large batch of deletions. Allowed, its records aren't asked about one by one. Unset, a batch
-    // under a rule is deferred.
+    // The same for a large batch of deletions, or each batch with askAllRemovals. Allowed, its records aren't asked about one by one. Unset, a batch
+    // under a rule or askAllRemovals is deferred.
     std::function<std::optional<bool>(const SyncRemovals&)> decideRemovals{};
     uint64_t deadlineMs{0};  // for the whole job, 0 for none
 };
@@ -125,6 +125,8 @@ struct SyncRequest {
     // same rule. Give the preview and its sync the same ones.
     SyncRuleSet rules{};
     bool previewAll{false};  // as if every kind had a preview rule
+    // Every batch of deletions is asked about, by kind and side, with or without a rule. Nothing else is.
+    bool askAllRemovals{false};
     // What was decided on the preview, by the id of a change or of removals (apply or defer). Needs expected. These go
     // before JobControl's questions.
     std::map<std::string, SyncDecision> decisions{};

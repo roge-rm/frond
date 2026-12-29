@@ -76,10 +76,19 @@ PimAction SyncJudge::Action(PimKind kind, PimAction profile) const {
     return r->direction == SyncDirection::off ? PimAction::skip : PimAction::synchronize;
 }
 
+bool SyncJudge::Protects(const PimRecord& computer) const {
+    const SyncRule* rule = Rule(computer.kind);
+    return rule && !rule->privates && computer.secret;
+}
+
 // Takes out every decision that would write what the rule doesn't allow.
 void SyncJudge::Limit(SyncChange& c, const SyncRule* rule) const {
     const bool conflict = c.what == What::conflict;
     c.allowed = {SyncDecision::defer};
+    if (c.computer && Protects(*c.computer)) {
+        c.why = Why::privateRecord;
+        return;
+    }
     if (conflict && rule && rule->direction != SyncDirection::both) {
         c.why = Why::oneWayConflict;
         return;
@@ -88,7 +97,6 @@ void SyncJudge::Limit(SyncChange& c, const SyncRule* rule) const {
         Why why = Why::none;
         if (rule) {
             if ((toDevice && !rule->To(SyncSide::device)) || (toComputer && !rule->To(SyncSide::computer))) why = Why::direction;
-            else if (toDevice && !rule->privates && c.computer && c.computer->secret) why = Why::privateRecord;
             else if (removes && !rule->deletes) why = Why::deletes;
         }
         if (why == Why::none) c.allowed.push_back(d);
@@ -121,13 +129,13 @@ void SyncJudge::Removals(PimKind kind, SyncSide from, unsigned count, unsigned l
     if (!count || again || (rule && (!rule->deletes || !rule->To(from)))) return;
     SyncRemovals r{RemovalsId(kind, from), kind, from, count, linked, complete};
     batches.erase(r.id);
-    if (!r.Large()) return;
+    if (!r.Large() && !askAllRemovals) return;
     removals.push_back(r);
     if (planOnly) return;
     const auto given = decisions.find(r.id);
     if (given != decisions.end()) batches[r.id] = given->second == SyncDecision::apply;
     else if (decideRemovals) batches[r.id] = Await(decideRemovals, r);
-    else if (rule) batches[r.id] = false;
+    else if (rule || askAllRemovals) batches[r.id] = false;
 }
 
 SyncDecision SyncJudge::Choose(const SyncChange& c, SyncDecision usual) {
@@ -144,6 +152,7 @@ SyncDecision SyncJudge::Choose(const SyncChange& c, SyncDecision usual) {
         const auto batch = batches.find(RemovalsId(c.kind, c.to));
         if (batch != batches.end() && !batch->second) return SyncDecision::defer;
         agreed = batch != batches.end();
+        if (!agreed && askAllRemovals) return SyncDecision::defer;  // it wasn't counted
     }
     const auto given = decisions.find(c.id);
     if (given != decisions.end()) return given->second;
@@ -210,6 +219,7 @@ std::vector<SyncReceipt> SyncJudge::Receipts(const std::vector<PimKind>& kinds, 
 
 std::string SyncJudge::Text() const {
     std::string text = previewAll ? "p" : "";
+    if (askAllRemovals) text += "a";
     for (const auto& [kind, r] : rules)
         text += "|" + std::to_string(int(kind)) + std::to_string(int(r.direction)) + (r.deletes ? "d" : "") +
                 (r.privates ? "s" : "") + (r.preview ? "p" : "");
