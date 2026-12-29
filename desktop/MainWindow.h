@@ -515,6 +515,10 @@ class MainWindow : public QMainWindow {
     QCheckBox *hpCfAdapter{}, *hpPcModem{}, *hpPcEthernet{};
     QString hpCfSocketState, hpPcCardState;
     QWidget* zaurusCfPanel{};
+    QWidget* tosaJacketPanel{};
+    QCheckBox* tosaJacketToggle{};
+    QPushButton *tosaJacketImport{}, *tosaJacketEject{}, *tosaJacketReinsert{}, *tosaJacketExport{};
+    QString tosaJacketState, tosaJacketCfState;
     QWidget* springboardPanel{};
     QLabel* cfHeading{};
     QPushButton* geofoxModem{};

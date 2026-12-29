@@ -605,6 +605,28 @@ class SessionsLayoutTest {
         assertNotNull(checkImportedSiblings(dir, frond, cfSwap = true))
     }
 
+    @Test fun tosaJacketSidecarIsIndependentOfTheMainCard() {
+        val dir = tmp.newFolder("tosa-jacket")
+        fun card(kind: Long, name: String, generation: Long) =
+            put32(kind) + name.toByteArray(Charsets.US_ASCII).copyOf(32) +
+                put32(1) + put32(0) + ByteArray(32) + put64(512) + put64(512) + put64(generation)
+        fun session(device: String) = put32(0x19800819) + put32(9) +
+            device.toByteArray(Charsets.US_ASCII).copyOf(32) + put32(0) + put32(0) + ByteArray(40) + put32(2) +
+            card(6, ZaurusImages.EXTERNAL_CF, 2) + card(7, ZaurusImages.JACKET_CF, 3)
+        val frond = File(dir, "session.frond").apply { writeBytes(session(Device.ZAURUS_TOSA_ID)) }
+        File(dir, ZaurusImages.EXTERNAL_CF).writeBytes(tinyFrondsdV2(2))
+        val jacket = File(dir, ZaurusImages.JACKET_CF).apply { writeBytes(tinyFrondsdV2(3)) }
+        assertNull(checkImportedSiblings(dir, frond))
+        jacket.writeBytes(tinyFrondsdV2(2))
+        val pending = File(dir, "${ZaurusImages.JACKET_CF}.journal-3.full").apply { writeBytes(tinyFrondsdV2(3)) }
+        assertEquals(pending, sdSettleOf(dir, jacket = true).full)
+        assertNotNull(checkImportedSiblings(dir, frond))
+        jacket.writeBytes(pending.readBytes())
+        assertNull(checkImportedSiblings(dir, frond))
+        frond.writeBytes(session(Device.ZAURUS_ID))
+        assertNotNull(checkImportedSiblings(dir, frond))
+    }
+
     @Test fun fiveMxCompactFlashRoundTripsAsACompactFlashSidecar() {
         val dir = tmp.newFolder("5mx-cf")
         val payload = put32(6) + ZaurusImages.EXTERNAL_CF.toByteArray(Charsets.US_ASCII).copyOf(32) +

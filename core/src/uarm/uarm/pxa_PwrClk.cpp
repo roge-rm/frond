@@ -661,8 +661,10 @@ void pxaPwrClkLoad(struct PxaPwrClk *pc, T &loader) {
     if (pc->wakePending && !pc->sleeping) loader.NotifyError();
     if (pc->hasCycleCounter) {
         pxaPwrClkResetPmu(pc);
-        if (loader.HasChunk(ChunkType::pxa27xPmuCycleCounter)) {
-            auto counter = loader.GetChunkOrFail(ChunkType::pxa27xPmuCycleCounter, 0, "PXA PMU cycle counter");
+        const auto type = !pc->isPXA270 && loader.HasChunk(ChunkType::pxa25xPmuCycleCounter)
+                              ? ChunkType::pxa25xPmuCycleCounter : ChunkType::pxa27xPmuCycleCounter;
+        if (loader.HasChunk(type)) {
+            auto counter = loader.GetChunkOrFail(type, 0, "PXA PMU cycle counter");
             if (!counter) return;
             LoadChunkHelper pmuHelper(*counter);
             pc->pmu.DoSaveLoad(pmuHelper);

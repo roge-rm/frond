@@ -87,7 +87,7 @@ The full manual is [Using Frond](doc/using-frond.md).
 | Psion SIBO | Series 3, 3a, 3c and 3mx, Siena, Workabout and Workabout MX, Acorn Pocket Book and Pocket Book II |
 | Psion EPOC | Series 5, 5mx, 5mx Pro and 7, Revo, Revo Plus (Diamond Mako), Revo 618c, netBook, netPad, Ericsson MC218, Oregon Osaris, Geofox One |
 | Sony Ericsson | P800, P900 and P910i, as organisers |
-| Sharp Zaurus | SL-5500, SL-C700, SL-C750, SL-C760, SL-C860, SL-C1000, SL-C3000, SL-C3100 and SL-C3200 |
+| Sharp Zaurus | SL-5500, SL-6000L, SL-C700, SL-C750, SL-C760, SL-C860, SL-C1000, SL-C3000, SL-C3100 and SL-C3200 |
 | Nokia Maemo | 770, N800, N810 and N900 |
 | Apple Newton | MessagePad, MessagePad 100, 110, 120, 130, 2000 and 2100, eMate 300, Sharp ExpertPad PI-7000, Siemens NotePhone, Motorola Marco |
 | Magic Cap | Sony Magic Link PIC-2000 and Motorola Envoy |

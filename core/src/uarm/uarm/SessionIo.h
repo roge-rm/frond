@@ -719,7 +719,7 @@ inline bool saveFolderFromTemps(const std::filesystem::path& folder, const Conte
     // A card the new .frond no longer describes, after an unmount or detach, goes with its
     // generations, or the folder would refuse to load.
     for (const auto* sibling :
-         {frondMachine::sdSibling, frondMachine::sd2Sibling, frondMachine::cfSibling,
+         {frondMachine::sdSibling, frondMachine::sd2Sibling, frondMachine::cfSibling, frondMachine::jacketCfSibling,
           frondMachine::msSibling, frondMachine::msProSibling,
           frondMachine::nandSibling}) {
         const bool described = std::any_of(contents.media.begin(), contents.media.end(),
@@ -824,7 +824,7 @@ inline bool resolveCardSwap(const std::filesystem::path& folder, Contents& parse
     for (size_t slot = 0; slot < slots.size(); ++slot) {
         const frondMachine::Media* saved = nullptr;
         for (const auto& media : parsed.media) {
-            if (media.kind == frondMachine::kindNand || media.kind == frondMachine::kindCf) continue;
+            if (media.kind == frondMachine::kindNand || frondMachine::compactFlashKind(media.kind)) continue;
             const size_t at = media.kind == frondMachine::kindSd ? 0 : media.kind == frondMachine::kindSd2 ? 2 : 1;
             if (at == slot) {
                 if (saved) return false;
@@ -900,6 +900,13 @@ inline bool resolveCardSwap(const std::filesystem::path& folder, Contents& parse
     }
     if (!describedCf && allowCfSwap)
         parsed.cfSwapped = std::filesystem::is_regular_file(folder / frondMachine::cfSibling, cfError);
+    for (const auto& media : parsed.media) {
+        if (media.kind != frondMachine::kindJacketCf) continue;
+        if (!profile || profile->deviceType != deviceTypeTosa || !settleSdJournal(folder, media) ||
+            frondMachine::checkSdSibling(folder / media.name, media) != frondMachine::SiblingStatus::ok)
+            return false;
+        cards.push_back(media);
+    }
     parsed.media = std::move(cards);
     return true;
 }
@@ -1035,6 +1042,7 @@ inline bool isMachineFolder(const std::filesystem::path& path) {
     return std::filesystem::is_regular_file(path / frondMachine::sdSibling, ec) ||
            std::filesystem::is_regular_file(path / frondMachine::sd2Sibling, ec) ||
            std::filesystem::is_regular_file(path / frondMachine::cfSibling, ec) ||
+           std::filesystem::is_regular_file(path / frondMachine::jacketCfSibling, ec) ||
            std::filesystem::is_regular_file(path / frondMachine::msSibling, ec) ||
            std::filesystem::is_regular_file(path / frondMachine::msProSibling, ec) ||
            std::filesystem::is_regular_file(path / frondMachine::nandSibling, ec);
@@ -1049,6 +1057,7 @@ inline bool frondInFolder(const std::filesystem::path& file) {
     return std::filesystem::is_regular_file(parent / frondMachine::sdSibling, ec) ||
            std::filesystem::is_regular_file(parent / frondMachine::sd2Sibling, ec) ||
            std::filesystem::is_regular_file(parent / frondMachine::cfSibling, ec) ||
+           std::filesystem::is_regular_file(parent / frondMachine::jacketCfSibling, ec) ||
            std::filesystem::is_regular_file(parent / frondMachine::msSibling, ec) ||
            std::filesystem::is_regular_file(parent / frondMachine::msProSibling, ec) ||
            std::filesystem::is_regular_file(parent / frondMachine::nandSibling, ec);

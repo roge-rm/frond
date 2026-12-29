@@ -23,7 +23,10 @@ constexpr size_t spitzClamshell128RawSize = 8192 * 32 * 528;
 constexpr size_t spitzClamshell64DbkSize = spitzClamshell64RawSize + 4097 * 16;
 constexpr size_t spitzClamshell128DbkSize = spitzClamshell128RawSize + 8193 * 16;
 
-enum class SpitzNandModel { unknown, slC1000, slC3000, slC3100, slC3200, slC700, slC750, slC760, slC860 };
+constexpr size_t spitzTosaRawSize = spitzClamshell64RawSize;
+constexpr size_t spitzTosaDbkSize = spitzClamshell64DbkSize;
+
+enum class SpitzNandModel { unknown, slC1000, slC3000, slC3100, slC3200, slC700, slC750, slC760, slC860, sl6000 };
 
 inline constexpr DeviceType5 spitzNandDevice(SpitzNandModel model) {
     switch (model) {
@@ -35,6 +38,7 @@ inline constexpr DeviceType5 spitzNandDevice(SpitzNandModel model) {
         case SpitzNandModel::slC750: return deviceTypeZaurusC750;
         case SpitzNandModel::slC760: return deviceTypeZaurusC760;
         case SpitzNandModel::slC860: return deviceTypeZaurusC860;
+        case SpitzNandModel::sl6000: return deviceTypeTosa;
         case SpitzNandModel::unknown: return deviceTypeInvalid;
     }
     return deviceTypeInvalid;

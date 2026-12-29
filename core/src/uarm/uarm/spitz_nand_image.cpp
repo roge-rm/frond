@@ -159,6 +159,7 @@ namespace {
     }
 
     bool modelMatchesGeometry(SpitzNandModel model, const Geometry& geometry) {
+        if (model == SpitzNandModel::sl6000) return &geometry == &clamshell64;
         const auto* expected = clamshellGeometry(model);
         if (expected) return expected == &geometry;
         return &geometry == &smallPage || &geometry == &largePage;
@@ -197,6 +198,7 @@ namespace {
         if (!std::memcmp(name, "SL-C3000", 9)) return SpitzNandModel::slC3000;
         if (!std::memcmp(name, "SL-C3100", 9)) return SpitzNandModel::slC3100;
         if (!std::memcmp(name, "SL-C3200", 9)) return SpitzNandModel::slC3200;
+        if (!std::memcmp(name, "SL-6000", 8)) return SpitzNandModel::sl6000;
         if (!std::memcmp(name, "SL-C700", 8)) return SpitzNandModel::slC700;
         if (!std::memcmp(name, "SL-C750", 8)) return SpitzNandModel::slC750;
         if (!std::memcmp(name, "SL-C760", 8)) return SpitzNandModel::slC760;
@@ -255,7 +257,7 @@ bool spitzReadNandInfo(const uint8_t* data, size_t size, SpitzNandInfo& info) {
 
 bool spitzValidateNandFile(size_t size, DeviceType5 model, SpitzNandReader read, void* context) {
     const size_t prefixSize = spitzNandBootPrefixSize(size);
-    if (!prefixSize || !deviceTypeIsZaurus5(model)) return false;
+    if (!prefixSize || !deviceTypeIsZaurusNand5(model)) return false;
     const auto* dbk = dbkGeometry(size);
     if (model == deviceTypeSpitz) {
         if (size == spitzNandRawSize) return true;

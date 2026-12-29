@@ -562,6 +562,7 @@ private fun StorageRows(model: RunningModel, actions: RunningBarActions) {
         return
     }
     for (n in 0 until if (model.twoSlots) 2 else 1) key(n) { CardSlotRows(model, n) }
+    if (model.device.zaurusTosa) TosaJacketRows(model)
     if (model.device.nokiaN8x0 || model.device.nokiaN900) {
         val maemo = if (model.device.nokiaN900) "Fremantle" else "Diablo"
         UnavailableRow("Files…", "Use ${maemo}’s File Manager.")
@@ -600,7 +601,7 @@ private fun StorageRows(model: RunningModel, actions: RunningBarActions) {
                     colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent))
                 SheetAction("Eject USB drive", enabled = model.busy == null) { model.ejectUsbDrive() }
             }
-            false -> when (model.zaurusUsbCable) {
+            false -> when (if (model.device.zaurusTosa) ZaurusUsbMode.OFF else model.zaurusUsbCable) {
                 ZaurusUsbMode.OFF -> SheetAction("Insert image…", enabled = model.busy == null) { pickUsb.launch(arrayOf("*/*")) }
                 null -> SheetAction("Refresh USB cable", icon = Icons.Default.Refresh, enabled = model.busy == null) { model.loadUsbCable() }
                 else -> ConnItem("Insert image…", false, "Disconnect the USB cable first") { }
@@ -914,6 +915,57 @@ private fun PalmBackupRows(model: RunningModel) {
     }
 }
 
+@Composable
+private fun TosaJacketRows(model: RunningModel) {
+    LaunchedEffect(model) { model.readTosaJacket() }
+    val attached = model.tosaJacketAttached
+    val card = model.tosaJacketCard
+    val ready = model.busy == null && attached != null && card != null
+    var replacement by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var removal by rememberSaveable { mutableStateOf<String?>(null) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            if (card == "ejected") replacement = uri else model.importTosaJacketCard(uri)
+        }
+    }
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null) model.exportTosaJacketCard(uri)
+    }
+    Header("Expansion jacket", Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
+    MachineSwitchRow("Attached", attached == true, true, enabled = ready, onChange = { insert ->
+        if (!insert && card == "inserted") removal = "jacket" else model.setTosaJacket(insert)
+    })
+    if (card == "inserted") {
+        SheetAction("Eject jacket card", enabled = ready) { removal = "card" }
+    } else {
+        SheetAction("Import jacket CF image…", enabled = ready && attached == true) { pick.launch(arrayOf("*/*")) }
+        if (card == "ejected") {
+            SheetAction("Reinsert jacket card", enabled = ready && attached == true) { model.changeTosaJacketCard(true) }
+            SheetAction("Export jacket CF image…", enabled = ready) { save.launch("Jacket CF.img") }
+        }
+    }
+    removal?.let { part ->
+        val jacket = part == "jacket"
+        AlertDialog(onDismissRequest = { removal = null },
+            title = { Text(if (jacket) "Detach jacket?" else "Eject jacket card?") },
+            text = { Text("Unmount the jacket card in Qtopia first.") },
+            confirmButton = { TextButton(onClick = {
+                removal = null
+                if (jacket) model.setTosaJacket(false) else model.changeTosaJacketCard(false)
+            }) { Text(if (jacket) "Detach" else "Eject") } },
+            dismissButton = { TextButton(onClick = { removal = null }) { Text("Cancel") } })
+    }
+    replacement?.let { uri ->
+        AlertDialog(onDismissRequest = { replacement = null }, title = { Text("Replace the jacket card?") },
+            text = { Text("Export the current CF image first to keep its files.") },
+            confirmButton = { TextButton(onClick = {
+                replacement = null
+                model.importTosaJacketCard(uri)
+            }) { Text("Replace") } },
+            dismissButton = { TextButton(onClick = { replacement = null }) { Text("Cancel") } })
+    }
+}
+
 private enum class SiboSsdType(val label: String, val id: String, val capacities: List<Int>) {
     RAM("RAM", "ram", listOf(128, 512, 1024, 2048)),
     FLASH_I("Flash I", "flash1", listOf(128, 256, 512, 1024, 2048)),
@@ -1208,7 +1260,7 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
             dismissButton = { TextButton(onClick = { creatingCf = false }) { Text("Cancel") } },
         )
     }
-    if (device.zaurus && n == 0) {
+    if (device.zaurus && !device.zaurusTosa && n == 0) {
         val mmc = model.zaurusMmc
         val canChange = mmc != null && model.busy == null &&
             (state == SdCard.State.NONE || state == SdCard.State.EJECTED)
@@ -1305,7 +1357,7 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
                 SheetAction(if (closed) "Open case" else "Close case",
                     enabled = model.psionCase != null && model.busy == null) { model.changePsionCase(closed) }
             }
-            if (device.zaurus) {
+            if (device.zaurus && !device.zaurusTosa) {
                 for ((mode, title) in listOf("open" to "Open lid", "closed" to "Close lid", "folded" to "Fold to portrait")) {
                     SheetAction(title, enabled = model.zaurusLid != null && model.zaurusLid != mode && model.busy == null) {
                         model.changeZaurusLid(mode)
@@ -1316,7 +1368,7 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
         RunningSheets.Group.AUDIO -> {
             for (row in RunningSheets.audioRows(device)) when (row) {
                 AudioRow.SOUND -> MachineSwitchRow("Sound", device.sound && state.sound, true, enabled = device.sound) { actions.toggleSound() }
-                AudioRow.HEADPHONES -> if (device.zaurus) ZaurusAudioJack(model) else {
+                AudioRow.HEADPHONES -> if (device.zaurus && !device.zaurusTosa) ZaurusAudioJack(model) else {
                     MachineHeadphonesRow(model.settings, true) { model.changeSettings(it) }
                     if (device.collie) MachineSwitchRow("Wired remote in", false, true, enabled = false,
                         reason = Device.HARDWARE_REASON) {}
@@ -1338,7 +1390,7 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
         RunningSheets.Group.BATTERY -> {
             MachineBatteryRows(model.settings, true, FrondActivity.running?.battery?.info ?: BatteryInfo(),
                 externalPower = device.externalPower) { model.changeSettings(it) }
-            if (device.zaurus)
+            if (device.zaurus && !device.zaurusTosa)
                 MachineSwitchRow("Battery door locked", model.zaurusDoorLocked == true, true,
                     enabled = model.zaurusDoorLocked != null && model.busy == null, onChange = model::changeZaurusDoor)
             if (device.h4350)
@@ -1532,7 +1584,7 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
                     if (device.usb) (if (model.usbSync) "Sync Manager" else relayText(model.usb)) else device.reasonFor(Device.USB)) { choosing = LinkKind.USB }
             ConnRow.ZAURUS_USB -> {
                 val cable = model.zaurusUsbCable
-                val drive = if (device.collie) false else model.zaurusUsbDriveAttached
+                val drive = if (device.collie || device.zaurusTosa) false else model.zaurusUsbDriveAttached
                 val ready = model.busy == null && !model.waitingForGdb
                 when {
                     drive == true -> ConnItem("USB cable", false, "USB flash drive inserted") { }

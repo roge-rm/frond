@@ -31,6 +31,9 @@ class PalmDocBoard;
 struct MicrodriveDisk;
 class Treo650BootBoard;
 class H4350Board;
+class TosaBoard;
+class TosaWifi;
+class SdCardStore;
 class X51vBoard;
 class W100Display;
 struct PxaAC97;
@@ -72,6 +75,8 @@ struct VSD;
 
 class SocPXA : public SocGeneric<SocPXA> {
     friend SocGeneric<SocPXA>;
+    std::unique_ptr<TosaBoard> tosaBoard;
+    std::unique_ptr<TosaWifi> tosaWifi;
     bool disableSleep{false};
     bool spitzDirectBoot{false};
     bool corgiFactoryResetPending{false};
@@ -130,7 +135,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     uint32_t ResetCount() const { return resetCount; }
     bool SpitzUpdateModeAvailable();
 
-    bool GuestServicesSupported() const override { return !h4350Board && !x51vBoard; }
+    bool GuestServicesSupported() const override { return !h4350Board && !x51vBoard && !tosaBoard; }
     // The Treo 650 runs guest calls through its own PACE in RAM (TreoPace); the others through SocGeneric.
     bool RunToPaceSyscall(uint16_t syscall, uint64_t maxCycles, uint64_t cyclesPerSecond) override;
     bool ExecuteInjected(uint64_t maxCycles, uint64_t cyclesPerSecond) override;
@@ -219,6 +224,12 @@ class SocPXA : public SocGeneric<SocPXA> {
     bool HoldSwitchOn() const override;
     bool SetHoldSwitch(bool on) override;
     bool HasSwivelLid() const;
+    bool SetTosaJacketAttached(bool attached);
+    bool TosaJacketAttached() const;
+    SdCardStore* TosaJacketCfStore();
+    bool InsertTosaJacketCf(bool writeProtected);
+    void EjectTosaJacketCf();
+    bool TosaJacketCfInserted() const;
     bool SetSpitzLid(bool closed, bool swivelled) override;
     bool SpitzLidClosed() const override;
     bool SpitzSwivelled() const override;
@@ -276,6 +287,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     // Model access for development probes; creates no host connection.
     PxaUart* GetSerialUart() {
         const auto type = GetDeviceType();
+        if (type == deviceTypeTosa) return ffUart;
         if (deviceTypeIsPxaTreo5(type)) return stUart;
         // The T3 wires its connector to the HWUART.
         if (type == deviceTypePalmTungstenT3) return hwUart;
@@ -302,7 +314,14 @@ class SocPXA : public SocGeneric<SocPXA> {
         return deviceTypeIsCorgi5(GetDeviceType()) ? GetUsbPort() : UsbDevicePort(GetUsbController());
     }
     UsbDevicePort LifeDriveUsbPort();
+    UsbDevicePort GetUsbProbePort() {
+        return GetDeviceType() == deviceTypeTosa ? GetUsbPort() : UsbDevicePort(GetUsbController());
+    }
     UsbDevicePort GetUsbPort() {
+        if (GetDeviceType() == deviceTypeTosa)
+            return UsbDevicePort(udc1, [](void* context) {
+                return static_cast<SocPXA*>(context)->UsbBoardListening();
+            }, this, true);
         if (lifeDriveBoard) return LifeDriveUsbPort();
         if (deviceTypeIsPalmTxBoard5(GetDeviceType()) || GetDeviceType() == deviceTypeZire72 ||
             deviceTypeIsPxaTreo5(GetDeviceType())) return UsbDevicePort(udc2);
@@ -321,6 +340,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     bool UsbDefaultCableAttached() { return false; }
     bool SetUsbTestCable(bool connected);
     bool UsbBoardListening();
+    void ObserveTosaTransports();
     bool UsbTestCableAttached();
     // TG50: the connector's AUX conversion result (12 bits), the accessory's ID.
     uint16_t Tg50ConnectorAux();
@@ -376,6 +396,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     // When the power key last went down; time of the first held-back power press, or 0 (Zire only).
     std::vector<uint32_t> turnedFrame;
     bool resetSliderOpen{true};
+    bool resetTosaJacketAttached{};
     // The I2S task sleeps while its clock is off.
     bool I2sTaskFollowsClock() const;
     bool resetSpitzLidClosed{false}, resetSpitzSwivelled{false};
@@ -453,6 +474,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     void ApplySdWriteProtect(bool inserted);
     bool ZaurusSdPowered() const;
     void OnSpitzSdPowerChanged();
+    void OnTosaSdPowerChanged();
     bool headphones{false};
     bool sdProtected{false};
 
@@ -464,6 +486,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     void InstallGamepadHooks();
     bool GamepadConnectorBusy() const;
     SerialHostHooks serialHostHooks{};
+    bool tosaUsbCableAttached{};
     IrHostHooks irHostHooks{};
     unsigned irReplacementDepth{};
     static void RefreshIrMode(void* context);

@@ -248,7 +248,7 @@ ZaurusPcLink::Reply ZaurusPcLink::Command(UsbHostBridge& bridge, SoC& soc, const
     auto* pxa = dynamic_cast<SocPXA*>(&soc);
     auto* collie = soc.GetDeviceType() == deviceTypeZaurusCollie ? dynamic_cast<JornadaSoc*>(&soc) : nullptr;
     const bool mainMemory = collie || deviceTypeIsCorgi5(soc.GetDeviceType());
-    const bool volumes = mainMemory || soc.GetDeviceType() == deviceTypeAkita;
+    const bool volumes = mainMemory || soc.GetDeviceType() == deviceTypeAkita || soc.GetDeviceType() == deviceTypeTosa;
     if (command == "zaurus-pc-link-open") {
         if (const char* error = collie ? collie->PcLinkFirmwareError() : nullptr)
             return {false, "unsupported", error};
@@ -302,7 +302,10 @@ ZaurusPcLink::Reply ZaurusPcLink::Command(UsbHostBridge& bridge, SoC& soc, const
     impl->result.clear();
     impl->error.clear();
     std::optional<zaurusPcLink::RemovableVolumes> cards;
-    if (volumes) cards = zaurusPcLink::RemovableVolumes{soc.SdInserted(), soc.CompactFlashInserted(), mainMemory};
+    if (volumes) {
+        cards = zaurusPcLink::RemovableVolumes{soc.SdInserted(), soc.CompactFlashInserted(),
+            mainMemory, pxa && soc.GetDeviceType() == deviceTypeTosa && pxa->TosaJacketAttached() && pxa->TosaJacketCfInserted()};
+    }
     impl->job.Start([state = impl.get(), command, remote = std::move(remote), local = std::move(local), cards] {
         try {
             state->Run(command, remote, local, cards);

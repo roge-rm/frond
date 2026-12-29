@@ -159,7 +159,7 @@ data class Device internal constructor(
     val installsToCard: Boolean get() = rx1950 || rx5915 || h4350 || ipaq210
     // The core refuses rotate on the Revo; the 68k Palms have no rotate either.
     val rotates: Boolean get() = !runs68k && !epoc && !sibo && os != "newton-os"
-    val hardResetWorks: Boolean get() = zaurusCorgi || collie || rita || palmOs || installsToCard || epoc || sibo || hp360lx || deviceEmulator || aximX51v || maemo || jornada || os == "newton-os"
+    val hardResetWorks: Boolean get() = zaurusCorgi || zaurusTosa || collie || rita || palmOs || installsToCard || epoc || sibo || hp360lx || deviceEmulator || aximX51v || maemo || jornada || os == "newton-os"
     // Windows CE links to the infrared phone but its infrared dial-up isn't checked there: the choice is greyed with this.
     val irPhoneGreyed: String? get() = if (irPhone && (hp360lx || aximX51v || h4350 || rx1950 || jornada820)) HARDWARE_REASON else null
     val irPhoneUsable: Boolean get() = irPhone && irPhoneGreyed == null
@@ -366,17 +366,18 @@ data class Device internal constructor(
     val aximX51v: Boolean get() = id == "dell-axim-x51v"
     val hp360lx: Boolean get() = id == HP360LX_ID
     val zaurus: Boolean get() = cohort == "spitz-nand"
+    val zaurusTosa: Boolean get() = id == ZAURUS_TOSA_ID
     val collie: Boolean get() = id == COLLIE_ID
     val zaurusPcLink: Boolean get() = zaurus || (collie && usb)
     val clieNx73: Boolean get() = id == "sony-clie-nx73v" || id == "sony-clie-nx80v"
-    val cfNetwork: Boolean get() = zaurus || ipaq210 || clieNx73
+    val cfNetwork: Boolean get() = (zaurus && !zaurusTosa) || ipaq210 || clieNx73
     // The machine folder holds the device's internal disk, so it only copies whole and stopped.
     val internalDisk: Boolean get() = zaurus || lifeDrive
     val zaurusCorgi: Boolean get() = id == "sharp-zaurus-sl-c700" || id == "sharp-zaurus-sl-c750" ||
         id == "sharp-zaurus-sl-c760" || id == "sharp-zaurus-sl-c860"
-    val zaurusStorageProbe: Boolean get() = zaurusUsbHost || id == "sharp-zaurus-sl-c860"
+    val zaurusStorageProbe: Boolean get() = (zaurusUsbHost && !zaurusTosa) || id == "sharp-zaurus-sl-c860"
     val zaurusUsbHost: Boolean get() = zaurus && !zaurusCorgi
-    val zaurusHasInternalCf: Boolean get() = zaurusUsbHost && id != ZAURUS_C1000_ID
+    val zaurusHasInternalCf: Boolean get() = zaurusUsbHost && !zaurusTosa && id != ZAURUS_C1000_ID
     val geofox: Boolean get() = id == GEOFOX_ID
     val psionContacts: Boolean get() = !(psionSeries5 || osaris || geofox)
     val externalPower: Boolean get() = collie || psionWithRecorder || osaris || geofox || hp360lx || sibo || ipaq210 || jornada
@@ -439,6 +440,7 @@ data class Device internal constructor(
         const val HP360LX_ID = "hp-360lx"
         const val COLLIE_ID = "sharp-zaurus-sl-5500"
         const val ZAURUS_ID = "sharp-zaurus-sl-c3000"
+        const val ZAURUS_TOSA_ID = "sharp-zaurus-sl-6000l"
         const val ZAURUS_C1000_ID = "sharp-zaurus-sl-c1000"
         const val ZAURUS_C3200_ID = "sharp-zaurus-sl-c3200"
         const val GEOFOX_ID = "geofox-one"

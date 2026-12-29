@@ -1,6 +1,7 @@
 #include "SdlEventHandler.h"
 #include "JornadaKeyboardMapping.h"
 #include "zaurus_collie_keys.h"
+#include "TosaKeyboardMapping.h"
 #include "NokiaN8x0Soc.h"
 #include "DeviceEmulatorKeys.h"
 
@@ -519,7 +520,8 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                     ? tungstenCHostKey(event.key.keysym) : TungstenCHostKey{};
                 KeyId modifier = keyInvalid;
                 if (!builtIn) {
-                    if (controlView.zaurus) builtIn = zaurusKeyboardKey(scan, soc->GetDeviceType());
+                    if (soc->GetDeviceType() == deviceTypeTosa) builtIn = tosaKeyboardKey(scan);
+                    else if (controlView.zaurus) builtIn = zaurusKeyboardKey(scan, soc->GetDeviceType());
                     else if (soc->GetDeviceType() == deviceTypePsionNetPad) builtIn = netPadHostKey(scan);
                     else if (revo) {
                         const bool recorder = controlView.revo && revoHasRecorder(*controlView.revo);

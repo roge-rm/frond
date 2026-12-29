@@ -37,7 +37,8 @@ static UsbHostBridge::Backend PxaBackend(SocPXA* soc, UsbBusHost::Mode mode) {
         [soc] { return soc->GetTime(); },
         [soc] { soc->KickUsbHost(); },
         [soc](const UsbHostHooks* hooks) { soc->SetUsbHostHooks(hooks); },
-        [soc] { return !soc->GamepadAttached() && !soc->SpitzUsbDriveAttached(); },
+        [soc] { return !soc->GamepadAttached() &&
+                       (soc->GetDeviceType() == deviceTypeTosa || !soc->SpitzUsbDriveAttached()); },
         {}, {}, {}, {},
         mode
     };
@@ -83,11 +84,11 @@ bool UsbHostBridge::StartDrive(SoC* soc, const Config& config, std::string& erro
 }
 
 bool UsbHostBridge::StartZaurusProbe(SocPXA* soc, bool readStorage, std::string& error) {
-    if (!soc || !deviceTypeIsZaurus5(soc->GetDeviceType())) {
+    if (!soc || !deviceTypeIsZaurusNand5(soc->GetDeviceType())) {
         error = "USB enumeration probe needs a Zaurus.";
         return false;
     }
-    if (soc->SpitzUsbDriveAttached()) {
+    if (soc->GetDeviceType() != deviceTypeTosa && soc->SpitzUsbDriveAttached()) {
         error = "Eject the virtual USB drive first.";
         return false;
     }
@@ -97,11 +98,11 @@ bool UsbHostBridge::StartZaurusProbe(SocPXA* soc, bool readStorage, std::string&
 
 bool UsbHostBridge::StartZaurusNetworkProbe(SocPXA* soc, std::string& error, uint16_t filesPort,
                                            std::shared_ptr<ZaurusFilesEndpoint> files) {
-    if (!soc || !deviceTypeIsZaurus5(soc->GetDeviceType())) {
+    if (!soc || !deviceTypeIsZaurusNand5(soc->GetDeviceType())) {
         error = "USB network probe needs a Zaurus.";
         return false;
     }
-    if (soc->SpitzUsbDriveAttached()) {
+    if (soc->GetDeviceType() != deviceTypeTosa && soc->SpitzUsbDriveAttached()) {
         error = "Eject the virtual USB drive first.";
         return false;
     }

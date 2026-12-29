@@ -73,7 +73,8 @@ enum KeyId {
     keyIdAsic2Keyboard = keyIdSiboKeyboard + 8 * 11,
     keyIdSeries7Keyboard = keyIdAsic2Keyboard + 10 * 8,
     keyIdTungstenWKeyboard = keyIdSeries7Keyboard + 8 * 8 + 1,
-    keyIdCount = keyIdTungstenWKeyboard + 48
+    keyIdTosaKeyboard = keyIdTungstenWKeyboard + 48,
+    keyIdCount = keyIdTosaKeyboard + 7 * 11
 };
 
 // Microsoft Device Emulator keys: soft keys 0 and 1, Talk and End 2 and 3,
@@ -214,6 +215,27 @@ constexpr int siboKeyIndex(KeyId key, DeviceType5 type) {
     const int index = key - (asic2 ? keyIdAsic2Keyboard : keyIdSiboKeyboard);
     const int rows = asic2 ? 8 : 11;
     return index >= 0 && siboKey(index / rows, index % rows, type) == key && key != keyInvalid ? index : -1;
+}
+
+namespace tosa {
+constexpr KeyId MatrixKey(unsigned sense, unsigned strobe) {
+    constexpr uint16_t switches[] = {0xe2, 0xef, 0xef, 0x1ff, 0x2ff, 0x45f, 0xff};
+    if (sense >= 7 || strobe >= 11 || !(switches[sense] & (1u << strobe))) return keyInvalid;
+    switch (sense * 11 + strobe) {
+        case 3 * 11 + 4: return keyIdHard2;
+        case 3 * 11 + 5: return keyIdBack;
+        case 3 * 11 + 6: return keyIdSelect;
+        case 4 * 11 + 4: return keyIdHard1;
+        case 4 * 11 + 5: return keyIdHome;
+        case 5 * 11 + 4: return keyIdHard3;
+        case 5 * 11 + 6: return keyIdUp;
+        case 6 * 11 + 4: return keyIdHard4;
+        case 6 * 11 + 5: return keyIdLeft;
+        case 6 * 11 + 6: return keyIdDown;
+        case 6 * 11 + 7: return keyIdRight;
+        default: return KeyId(keyIdTosaKeyboard + sense * 11 + strobe);
+    }
+}
 }
 
 struct Keypad *keypadInit(struct PxaGpio *gpio, bool matrixHasPullUps);

@@ -103,6 +103,7 @@ std::string_view AvailableVolume(RemovableVolumes cards, std::string_view name) 
     if (cards.mainMemory && matches("Main_Memory")) return "Main_Memory";
     if (cards.sd && matches("SD_Card")) return "SD_Card";
     if (cards.cf && matches("CF_Card")) return "CF_Card";
+    if (cards.jacketCf && matches("CF_Card2")) return "CF_Card2";
     return {};
 }
 

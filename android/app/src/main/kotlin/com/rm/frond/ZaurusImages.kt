@@ -18,13 +18,16 @@ object ZaurusImages {
     private const val CF_JOURNAL_PREFIX = "microdrive.journal-"
     private val cfToken = Regex("[0-9a-f]{32}")
     const val EXTERNAL_CF = "cf.frondcf"
+    const val JACKET_CF = "jacket-cf.frondcf"
     const val CF_SLOT = "cf-slot.json"
     const val MAX_EXTERNAL_CF_BYTES = 2L shl 30
     val removableCfFiles = listOf(EXTERNAL_CF, CF_SLOT)
-    val companions = listOf(NAND, CF, PROM, CF_ID, CF_COMMIT) + removableCfFiles
+    val companions = listOf(NAND, CF, PROM, CF_ID, CF_COMMIT, JACKET_CF) + removableCfFiles
 
     private const val RAW_NAND_BYTES = 1024L * 32 * 528
     private const val DBK_BYTES = RAW_NAND_BYTES + 1025 * 16
+    private const val TOSA_RAW_NAND_BYTES = 4096L * 32 * 528
+    private const val TOSA_DBK_BYTES = TOSA_RAW_NAND_BYTES + 4097 * 16
     private const val LARGE_RAW_NAND_BYTES = 1024L * 64 * 2112
     private const val LARGE_DBK_BYTES = LARGE_RAW_NAND_BYTES + 1025 * 16
     private const val CLAMSHELL_DBK_BYTES = 8192L * 32 * 528 + 8193 * 16
@@ -41,7 +44,7 @@ object ZaurusImages {
         CF -> MAX_CF_BYTES
         CF_ID, CF_COMMIT -> 32
         CF_SLOT -> 1024
-        EXTERNAL_CF -> MAX_EXTERNAL_CF_BYTES + (1L shl 20)
+        EXTERNAL_CF, JACKET_CF -> MAX_EXTERNAL_CF_BYTES + (1L shl 20)
         else -> 0
     }
 
@@ -127,6 +130,7 @@ object ZaurusImages {
         val nand = File(dir, NAND)
         val nandError = nandError(device)
         val maxNand = when {
+            device.zaurusTosa -> TOSA_DBK_BYTES
             device.zaurusCorgi -> CLAMSHELL_DBK_BYTES
             device.id == Device.ZAURUS_ID -> DBK_BYTES
             else -> LARGE_DBK_BYTES
@@ -135,7 +139,7 @@ object ZaurusImages {
         if (!validNand(nand, device)) throw IOException(nandError)
 
         val fontOnly = device.id == Device.ZAURUS_ID && picks.create
-        val prom = picks.prom?.takeUnless { device.zaurusCorgi }?.let { uri ->
+        val prom = picks.prom?.takeUnless { device.zaurusCorgi || device.zaurusTosa }?.let { uri ->
             val error = if (fontOnly) FONT_ERROR else PROM_ERROR
             File(dir, if (fontOnly) ".font-rom" else PROM).also { file ->
                 copy(resolver, Uri.parse(uri), file, PROM_BYTES, error, cancelled)

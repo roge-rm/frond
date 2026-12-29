@@ -40,7 +40,7 @@ enum class DeviceDetect5 { cardHeader, norSize, none, romHeader68k, epocRom, nan
 enum class DeviceBoard5 { pxa255E2, pxa270Tx, pxa270Zire72, paravirtual, none, pxa250SonyTG50, ez328, vz328, imx1Zodiac,
                           s3c2442Rx1950, pxa270Spitz, windermereRevo, pxa255Zire31, s3c2410Z22, sh7707HpLx, eigerSeries5, eigerOsaris, eigerGeofox,
                           pxa270Treo650, siboAsic9, s3c2410DeviceEmulator, pxa255H4350, pxa310Ipaq210, sa1100Series7,
-                          sa1110NetPad, omap1510TungstenT, sonyHhe, sz328, pxa270AximX51v, omap1710Nokia770, omap2420NokiaN8x0, omap3430NokiaN900, magiccapSony, magiccapEnvoy, sa1110Jornada720, sa1100Jornada820, rita, newtonA, newtonB, voyager, imx1ClieTj, pxa255TungstenC, pxa263TungstenT3, pxa270PalmDoc, pxa270LifeDrive, pxa270Treo700p, pxa270Treo680, pxa270Centro, s3c2442Rx5915, pxa25xCorgi, sa1110Collie };
+                          sa1110NetPad, omap1510TungstenT, sonyHhe, sz328, pxa270AximX51v, omap1710Nokia770, omap2420NokiaN8x0, omap3430NokiaN900, magiccapSony, magiccapEnvoy, sa1110Jornada720, sa1100Jornada820, rita, newtonA, newtonB, voyager, imx1ClieTj, pxa255TungstenC, pxa263TungstenT3, pxa270PalmDoc, pxa270LifeDrive, pxa270Treo700p, pxa270Treo680, pxa270Centro, s3c2442Rx5915, pxa25xCorgi, sa1110Collie, pxa255Tosa };
 // Which button bar and silkscreen art a device gets (native/DeviceControls.h draws them).
 enum class DeviceArt { none, tx, e2, zire72, m515, iiix, tg50, zodiac, hpIpaq210, hpIpaqRx1950, hpIpaqH4350,
                        m125, iiie, iiixe, v, vx, m100, m105, m500, c500, iiic, m505, m130, m520, t415, iii,
@@ -66,7 +66,7 @@ enum class DeviceArt { none, tx, e2, zire72, m515, iiix, tg50, zodiac, hpIpaq210
                        ngage, ngageQd,
                        nokia9000, nokia9000Closed, nokia9110, nokia9110Closed, nokia9210, nokia9210Closed,
                        nokia9300, nokia9300i, nokia9300Closed, nokia9500, nokia9500Closed, nokiaE90, nokiaE90Closed,
-                       jornada820, newtonMp2x00, collie };
+                       jornada820, newtonMp2x00, collie, tosa };
 // Settings and peripherals a device supports; the desktop and core gate on these.
 // backgroundPanel: the device menu keeps the machine running without drawing and fences its audio.
 // modem: a Hayes modem for the serial port, snap-on on the Palms and on the serial cable on the Psions (the core's
@@ -1466,6 +1466,16 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
       "app1|app2|app3|app4|up|down|left|right|centre|home|back|jog-up|jog-down|jog-press|power",
       -1, -1, -1, -1, false, true},
      0, 0, 400000000},
+    {deviceTypeTosa, "sharp-zaurus-sl-6000l", "Sharp Zaurus SL-6000L", DeviceGroup5::sharp, 200403,
+     DeviceCohort5::spitzNand, DeviceSupport5::experimentalDesktop, DeviceDetect5::none, 0, 0,
+     DeviceBoard5::pxa255Tosa, DeviceArt::tosa,
+     {.network = true, .serial = true, .usb = true, .infrared = true,
+      .sound = true, .microphone = true, .wifiOnlyNetwork = true},
+     16u << 20, 528u * 32 * 4096, 64u << 20, 64u << 20, DisplayMode::mode_480x640, 1u << 11, true,
+     DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
+     {true, "", 480, 640, 0, 0, "Calendar|Address|Menu|Mail",
+      "app1|app2|app3|app4|up|down|left|right|centre|home|back|power", -1, -1, -1, -1, false, true},
+     0, 0, 398131200},
     // Psion Revo (EPOC Release 5): a Cirrus Logic Windermere (ARM710T) at 36.864 MHz, 8 MB of DRAM, 8 MB of ROM,
     // a 480x160 grey LCD with a touch panel that runs past it for the icon bar, and a keyboard. The core and
     // runner start it from the ROM image; infrared (beaming and the IR phone), the dock's serial port with an
@@ -1777,7 +1787,7 @@ inline bool deviceKeyboardChoice5(int32_t deviceType) {
            deviceTypeIsPxaTreo5(deviceType) || deviceType == deviceTypePalmTreo600 ||
            deviceType == deviceTypeH4350 || deviceType == deviceTypeNokiaN810 ||
            deviceType == deviceTypeNokiaN900 ||
-           deviceType == deviceTypeHp360lx || deviceType == deviceTypeZaurusCollie || deviceTypeIsJornada5(deviceType) ||
+           deviceType == deviceTypeHp360lx || deviceType == deviceTypeTosa || deviceType == deviceTypeZaurusCollie || deviceTypeIsJornada5(deviceType) ||
            deviceType == deviceTypeMicrosoftDeviceEmulator ||
            (deviceTypeIsPsionEpoc5(deviceType) && deviceType != deviceTypePsionNetPad) || deviceTypeIsSibo5(deviceType);
 }
@@ -1832,7 +1842,7 @@ inline bool deviceProfileHasPalmBoardInputs5(int32_t deviceType) {
 inline bool deviceProfileSdWriteProtection5(int32_t deviceType) {
     return deviceTypeIsTungstenSlider5(deviceType) || deviceType == deviceTypeH4350 ||
            deviceType == deviceTypePalmTungstenE || deviceType == deviceTypePalmZire71 ||
-           deviceType == deviceTypePalmTreo600 || deviceType == deviceTypeAximX51v || deviceType == deviceTypeRx5915 || deviceTypeIsZodiac5(deviceType) || deviceTypeIsZaurus5(deviceType) ||
+           deviceType == deviceTypePalmTreo600 || deviceType == deviceTypeAximX51v || deviceType == deviceTypeRx5915 || deviceTypeIsZodiac5(deviceType) || deviceTypeIsZaurusNand5(deviceType) ||
            deviceType == deviceTypeZaurusCollie || deviceProfileHasPalmBoardInputs5(deviceType);
 }
 
@@ -2485,7 +2495,7 @@ inline bool deviceProfileRunnerEligible5(int32_t deviceType) {
            profile->board != DeviceBoard5::ez328 &&
            profile->board != DeviceBoard5::vz328 && profile->board != DeviceBoard5::sz328 &&
            profile->board != DeviceBoard5::s3c2442Rx1950 && profile->board != DeviceBoard5::s3c2442Rx5915 &&
-           profile->board != DeviceBoard5::pxa270Spitz && !deviceTypeIsPsionEpoc5(deviceType) &&
+           !deviceTypeIsZaurusNand5(deviceType) && !deviceTypeIsPsionEpoc5(deviceType) &&
            profile->board != DeviceBoard5::sh7707HpLx && profile->board != DeviceBoard5::siboAsic9 &&
            profile->board != DeviceBoard5::s3c2410DeviceEmulator && profile->board != DeviceBoard5::pxa310Ipaq210 &&
            profile->board != DeviceBoard5::sonyHhe && profile->board != DeviceBoard5::pxa270AximX51v && profile->board != DeviceBoard5::omap1710Nokia770 &&
@@ -2501,7 +2511,7 @@ inline DeviceOs5 deviceProfileOs5(const DeviceProfile5& profile) {
     if (deviceTypeIsNewton5(profile.deviceType)) return DeviceOs5::newtonOs;
     if (profile.cohort == DeviceCohort5::magiccapRom) return DeviceOs5::magiccap;
     if (profile.board == DeviceBoard5::rita) return DeviceOs5::symbian;
-    if (profile.board == DeviceBoard5::sa1110Collie || deviceTypeIsZaurus5(profile.deviceType) || profile.board == DeviceBoard5::omap1710Nokia770 ||
+    if (profile.board == DeviceBoard5::sa1110Collie || deviceTypeIsZaurusNand5(profile.deviceType) || profile.board == DeviceBoard5::omap1710Nokia770 ||
         profile.board == DeviceBoard5::omap2420NokiaN8x0 || profile.board == DeviceBoard5::omap3430NokiaN900)
         return DeviceOs5::linuxOs;
     if (deviceTypeIsPsionEpoc5(profile.deviceType) || deviceTypeIsSibo5(profile.deviceType)) return DeviceOs5::epoc;
@@ -2742,9 +2752,10 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
            bit((caps.serial && deviceProfileSerialKeyboard5(p.deviceType)) || (magiccap && caps.keyboard),
                DeviceHardware5::serialKeyboard) |
            bit(x51v || deviceTypeIsClieNx73Board5(p.deviceType) || p.deviceType == deviceTypeIpaq210 || p.deviceType == deviceTypeClieVZ90 ||
-               p.deviceType == deviceTypeTrgPro || p.deviceType == deviceTypeHandEra330 ||
-               p.deviceType == deviceTypeZaurusCollie, DeviceHardware5::compactFlash) |
-           bit(p.deviceType == deviceTypeIpaq210 || deviceTypeIsN8x05(p.deviceType), DeviceHardware5::usbHost) |
+               p.deviceType == deviceTypeTrgPro || p.deviceType == deviceTypeZaurusCollie || p.deviceType == deviceTypeHandEra330 || p.deviceType == deviceTypeTosa,
+               DeviceHardware5::compactFlash) |
+           bit(p.deviceType == deviceTypeIpaq210 || p.deviceType == deviceTypeTosa || deviceTypeIsN8x05(p.deviceType),
+               DeviceHardware5::usbHost) |
            bit(nx || deviceTypeIsTreoPhone5(p.deviceType), DeviceHardware5::lid) |
            bit(deviceTypeIsTreoPhone5(p.deviceType), DeviceHardware5::callAudio);
 }
@@ -2755,7 +2766,7 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
 // those with a full keyboard of their own: the Zaurus, the Psions, Osaris and Geofox, the HP 360LX, the Dana,
 // the Treo 90 to 300 and the CLIÉ UX40 and UX50.
 inline bool deviceProfileFullKeyboard5(int32_t deviceType) {
-    return deviceType == deviceTypeZaurusCollie || deviceTypeIsZaurus5(deviceType) || deviceTypeIsPsionEpoc5(deviceType) ||
+    return deviceType == deviceTypeZaurusCollie || deviceTypeIsZaurusNand5(deviceType) || deviceTypeIsPsionEpoc5(deviceType) ||
            deviceTypeIsSibo5(deviceType) ||
            deviceType == deviceTypeHp360lx || deviceTypeIsDana5(deviceType) || deviceType == deviceTypeTreo90 ||
            deviceTypeIsTreoPhone5(deviceType) || deviceType == deviceTypePalmTreo600 ||

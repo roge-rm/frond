@@ -64,6 +64,14 @@ class FirmwareDetectTest {
         assertFalse(unsupported.used)
     }
 
+    @Test fun tosaTakesOneStockNandImage() {
+        val device = checkNotNull(Device.byId(Device.ZAURUS_TOSA_ID))
+        assertTrue(device.zaurusTosa)
+        assertFalse(device.zaurusHasInternalCf)
+        assertFalse(ZaurusImages.Picks().ready(device))
+        assertTrue(ZaurusImages.Picks(nand = "content://fixture/SYST0006.DBK").ready(device))
+    }
+
     @Test fun nokia770TakesOnePreparedNandImage() {
         val device = checkNotNull(Device.byId("nokia-770"))
         val flash = tmp.newFile("nokia-nand.bin")

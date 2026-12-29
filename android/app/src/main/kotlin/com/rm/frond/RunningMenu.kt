@@ -58,7 +58,7 @@ object RunningMenu {
         if (device.phoneRadio) rows += Row(Id.PHONE, "Phone…", onOff(s.phonePowered), enabled = !s.busy, group = 1)
         rows += Row(Id.CONNECTIONS, "Connections…", group = 1)
         if (device.zaurusPcLink) {
-            val driveAttached = if (device.collie) false else s.zaurusUsbDriveAttached
+            val driveAttached = if (device.collie || device.zaurusTosa) false else s.zaurusUsbDriveAttached
             val portUse = when {
                 driveAttached == true -> "USB flash drive inserted"
                 s.zaurusUsbCable != null && s.zaurusUsbCable != ZaurusUsbMode.OFF -> "USB cable connected"
@@ -73,7 +73,7 @@ object RunningMenu {
         rows += Row(Id.SAVE_COPY, "Save a copy…", enabled = !device.internalDisk, group = 2, note = if (device.internalDisk) NOT_ON_DEVICE else null)
         rows += Row(Id.LOG, "Emulator log…", group = 2)
         rows += Row(Id.RESET, "Reset…", group = 3)
-        if (device.zaurus) rows += Row(Id.UPDATE_MODE, "Start in update mode…", enabled = s.zaurusUpdateMode == true && !s.busy, group = 3,
+        if (device.zaurus && !device.zaurusTosa) rows += Row(Id.UPDATE_MODE, "Start in update mode…", enabled = s.zaurusUpdateMode == true && !s.busy, group = 3,
             note = if (s.zaurusUpdateMode == false) NO_UPDATE_MODE else null)
         rows += Row(Id.HARD_RESET, "Hard reset…", enabled = device.hardResetWorks, destructive = true, group = 3,
             note = if (device.hardResetWorks) null else Device.HARDWARE_REASON)

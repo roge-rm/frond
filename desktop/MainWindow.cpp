@@ -770,6 +770,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (command == "phone-state" && ok) phoneReply(message);
         if (command == "activesync-answer" && !ok) log->appendPlainText(command + ": " + message);
         if (command == "cradle-setting") showCradle(ok ? message : QString());
+        if (command == "tosa-jacket-state" && ok) { tosaJacketState = message; refresh(); }
+        if (command == "jacket-cf-state" && ok) { tosaJacketCfState = message; refresh(); }
         if (command == "zaurus-hardware" && ok) showZaurusHardware(message);
         if (command == "psion-case" && ok) showPsionCase(message);
         if (command == "treo-lid" && ok) showTreoLid(message);
@@ -810,7 +812,10 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         pollMaemoSwitches();
         pollPhone();
         sendPartnershipAnswer();
-        if (frondFirmware::isZaurus(runningDevice) && client.available() && !stopping)
+        if (frondFirmware::isTosa(runningDevice) && client.available() && !stopping) {
+            if (tosaJacketState.isEmpty()) client.requestBackground("tosa-jacket-state");
+            else if (tosaJacketCfState.isEmpty()) client.requestBackground("jacket-cf-state");
+        } else if (frondFirmware::isZaurus(runningDevice) && client.available() && !stopping)
             client.requestBackground(zaurusRemoteState.isEmpty() ? "zaurus-remote-state"
                                      : zaurusUpdateState.isEmpty() ? "zaurus-update-state" : "zaurus-hardware");
         if ((int(runningDevice) == deviceTypeIpaq210 || int(runningDevice) == deviceTypeHpJornada820 ||
@@ -1098,6 +1103,41 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         send(networkSlot && zaurusCfNetwork.isEmpty() ? cfNetworkCommand() : "cf-state");
     });
     connect(zaurusCfProtect, &QCheckBox::clicked, this, [this](bool enabled) { send("cf-protect", enabled ? "on" : "off"); });
+
+    tosaJacketPanel = new QWidget(root);
+    auto* jacketLayout = new QVBoxLayout(tosaJacketPanel);
+    jacketLayout->setContentsMargins(0, 0, 0, 0);
+    jacketLayout->addWidget(new QLabel(tr("Expansion jacket"), tosaJacketPanel));
+    tosaJacketToggle = new QCheckBox(tr("Attached"), tosaJacketPanel);
+    jacketLayout->addWidget(tosaJacketToggle);
+    tosaJacketImport = new QPushButton(tr("Import jacket CF image…"), tosaJacketPanel);
+    tosaJacketEject = new QPushButton(tr("Eject jacket card"), tosaJacketPanel);
+    tosaJacketReinsert = new QPushButton(tr("Reinsert jacket card"), tosaJacketPanel);
+    tosaJacketExport = new QPushButton(tr("Export jacket CF image…"), tosaJacketPanel);
+    for (auto* button : {tosaJacketImport, tosaJacketEject, tosaJacketReinsert, tosaJacketExport})
+        jacketLayout->addWidget(button);
+    cardLayout->addWidget(tosaJacketPanel);
+    connect(tosaJacketToggle, &QCheckBox::clicked, this, [this](bool attached) {
+        if (attached || tosaJacketCfState != "inserted" || confirmEject(true))
+            send("tosa-jacket", attached ? "on" : "off");
+        refresh();
+    });
+    connect(tosaJacketImport, &QPushButton::clicked, this, [this] {
+        const auto path = QFileDialog::getOpenFileName(this, tr("Import jacket CF image"), {}, tr("Disk images (*.img);;All files (*)"));
+        if (path.isEmpty()) return;
+        if (tosaJacketCfState == "ejected" && QMessageBox::question(this, tr("Replace the jacket card?"),
+            tr("Export the current CF image first to keep its files."), QMessageBox::Yes | QMessageBox::Cancel,
+            QMessageBox::Cancel) != QMessageBox::Yes) return;
+        send("jacket-cf-insert", path);
+    });
+    connect(tosaJacketEject, &QPushButton::clicked, this, [this] {
+        if (confirmEject(true)) send("jacket-cf-eject");
+    });
+    connect(tosaJacketReinsert, &QPushButton::clicked, this, [this] { send("jacket-cf-reinsert"); });
+    connect(tosaJacketExport, &QPushButton::clicked, this, [this] {
+        const auto path = outputFile(tr("Export jacket CF image"), tr("Disk images (*.img)"), "Jacket CF.img");
+        if (!path.isEmpty()) send("jacket-cf-export", path);
+    });
 
     zaurusUsbDrivePanel = new QWidget(root);
     auto* usbDriveLayout = new QVBoxLayout(zaurusUsbDrivePanel);
@@ -1853,6 +1893,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
                                  ? tr("Clear programs, settings and files in RAM? iPAQ File Store and the SD card are kept.")
                              : frondFirmware::isRx5915(currentDevice())
                                  ? tr("Erase programs, settings and files? iPAQ File Store and the SD card are kept.")
+                             : frondFirmware::isTosa(currentDevice())
+                                 ? tr("Erase the files and settings in Internal Flash?")
                                  : tr("Erase everything on the %1?").arg(deviceLabel());
         QMessageBox box(QMessageBox::Warning, tr("Hard reset"), message, QMessageBox::NoButton, this);
         auto* erase = box.addButton(maemo ? tr("Restart") : cleanBoot ? tr("Clean boot") : tr("Erase"), QMessageBox::DestructiveRole);
@@ -2104,6 +2146,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         installQueue.clear(); installTotal = 0; installFailed.clear(); installHint = 0;
         busy = false; stopping = false; hardResetAfterSave = false; cardPresent = cardInserted = false;
         zaurusCfKnown = zaurusCfPresent = zaurusCfInserted = zaurusCfProtectKnown = false;
+        tosaJacketState.clear();
+        tosaJacketCfState.clear();
         zaurusInstallSlot.clear();
         zaurusSdFamilyState.clear();
         zaurusCfNetwork.clear();
@@ -2263,7 +2307,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             zaurusSdFamily->setCurrentIndex(zaurusSdFamily->findData(zaurusSdFamilyState));
             refresh();
             if (initial && !stopping) {
-                zaurusUsbDriveStartup = deviceTypeIsSpitz5(int(runningDevice)) && send("zaurus-usb-host");
+                zaurusUsbDriveStartup = (deviceTypeIsSpitz5(int(runningDevice)) || frondFirmware::isTosa(runningDevice)) && send("zaurus-usb-host");
                 if (!zaurusUsbDriveStartup) send("network-state");
             }
             return;
@@ -2333,7 +2377,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             refresh();
             if (!stopping) {
                 if (initial && !zaurusCfKnown) send("cf-state");
-                else if (deviceTypeIsSpitz5(int(runningDevice)) && !zaurusUsbDriveKnown) send("zaurus-usb-host");
+                else if ((deviceTypeIsSpitz5(int(runningDevice)) || frondFirmware::isTosa(runningDevice)) && !zaurusUsbDriveKnown) send("zaurus-usb-host");
             }
             return;
         }
@@ -2767,7 +2811,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             client.requestBackground("treo-lid");
         if (!stopping && frondFirmware::isZodiac(runningDevice) &&
             (command == "cradle" || command == "reset" || command == "hard-reset") && send("cradle-setting")) return;
-        if (!stopping && frondFirmware::isZaurus(runningDevice) &&
+        if (!stopping && deviceTypeIsZaurus5(int(runningDevice)) &&
             (command == "reset" || command == "hard-reset" || command == "zaurus-update-mode")) {
             zaurusUsbDriveKnown = false;
             zaurusUpdateState.clear();
@@ -2825,6 +2869,10 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             protection2Known = message == "read-only" || message == "writable";
             card2ReadOnly->setChecked(message == "read-only");
         }
+        if (command == "tosa-jacket") tosaJacketState = message;
+        if (command == "jacket-cf-insert" || command == "jacket-cf-eject" || command == "jacket-cf-reinsert")
+            tosaJacketCfState = code;
+        if (command.startsWith("jacket-cf-") || command == "tosa-jacket") refresh();
         if (command == "cf-state") {
             zaurusCfKnown = word == "none" || word == "inserted" || word == "ejected";
             zaurusCfPresent = zaurusCfKnown && word != "none";
@@ -2859,7 +2907,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
                                                      command == "cf-reinsert") &&
             send("cf-protection")) return;
         if (!stopping && (command == "cf-state" || command == "cf-protection")) {
-            if (frondFirmware::isZaurus(runningDevice)) {
+            if (deviceTypeIsZaurus5(int(runningDevice))) {
                 if (zaurusSdFamilyState.isEmpty() && send("zaurus-sd-family")) return;
             } else if (send("network-state")) return;
         }
@@ -3008,7 +3056,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             if (command == "ms-state" && cardPresent && !m68k && send("ms-protection")) return;
             if (cfNetworkSlot && !zaurusCfKnown &&
                 send(zaurusCfNetwork.isEmpty() ? cfNetworkCommand() : "cf-state")) return;
-            if (deviceTypeIsPsionThera5(int(runningDevice)) && !zaurusCfKnown && send("cf-state")) return;
+            if ((deviceTypeIsPsionThera5(int(runningDevice)) || frondFirmware::isTosa(runningDevice)) &&
+                !zaurusCfKnown && send("cf-state")) return;
             if (int(runningDevice) == deviceTypeClieVZ90 && !zaurusCfKnown &&
                 frondFirmware::runs(runningDevice, DeviceHardware5::compactFlash) && send("cf-state")) return;
             send("network-state"); return;
@@ -3257,7 +3306,8 @@ void MainWindow::refresh() {
     soundToggle->setEnabled(enabled && caps.sound);
     soundToggle->setChecked(caps.sound && runningPreferences.audio);
     const bool headphonesSupported = frondFirmware::headphonesSupported(currentDevice());
-    const bool remoteAttached = zaurus && zaurusRemoteState == "in";
+    const bool remoteSupported = deviceTypeIsZaurus5(int(currentDevice()));
+    const bool remoteAttached = remoteSupported && zaurusRemoteState == "in";
     const bool remoteKnown = zaurusRemoteState == "in" || zaurusRemoteState == "out";
     const bool jackReady = enabled && zaurusRemoteKey.isEmpty();
     headphonesToggle->setVisible(headphonesSupported);
@@ -3266,8 +3316,8 @@ void MainWindow::refresh() {
     const bool collie = frondFirmware::isCollie(currentDevice());
     zaurusRemoteToggle->setText(collie ? tr("Wired remote in") : tr("CE-RH2 remote in"));
     zaurusRemoteToggle->setToolTip(collie ? frondFirmware::hardwareReason() : QString());
-    zaurusRemoteToggle->setVisible(zaurus || collie);
-    zaurusRemoteToggle->setEnabled(zaurus && jackReady && remoteKnown);
+    zaurusRemoteToggle->setVisible(remoteSupported || collie);
+    zaurusRemoteToggle->setEnabled(remoteSupported && jackReady && remoteKnown);
     zaurusRemoteToggle->setChecked(remoteAttached);
     zaurusRemoteKeys->setVisible(remoteAttached);
     zaurusRemoteKeys->setEnabled(jackReady);
@@ -3409,7 +3459,7 @@ void MainWindow::refresh() {
         row->setEnabled(enabled);
     for (auto* box : {maemoCameraOpen, maemoCameraTurn, maemoKeyboardLock})
         box->setEnabled(enabled && box->property("maemoStateKnown").toBool());
-    shown(frondFirmware::isZaurus(currentDevice()), {zaurusLidLabel, zaurusLid, zaurusBatteryDoor});
+    shown(deviceTypeIsZaurus5(int(currentDevice())), {zaurusLidLabel, zaurusLid, zaurusBatteryDoor});
     zaurusLid->setEnabled(enabled && zaurusLid->currentIndex() >= 0);
     zaurusBatteryDoor->setEnabled(enabled && zaurusLid->currentIndex() >= 0);
     contrast->setEnabled(enabled);
@@ -3482,7 +3532,7 @@ void MainWindow::refresh() {
     // A port field shows only for the mode that uses it.
     usbPort->setVisible((has(DeviceHardware5::usb) || zaurus) && (!usbNetwork || ipaq210) && usb->currentData() == "tcp");
     const bool usbSupported = frondFirmware::runs(currentDevice(), DeviceHardware5::usb);
-    usb->setEnabled(editable && (zaurus ? running && (deviceTypeIsCorgi5(int(currentDevice())) || zaurusUsbDriveKnown) && !zaurusUsbDriveAttached : usbSupported && (!collie || running)));
+    usb->setEnabled(editable && (zaurus ? running && (frondFirmware::isTosa(currentDevice()) || deviceTypeIsCorgi5(int(currentDevice())) || (zaurusUsbDriveKnown && !zaurusUsbDriveAttached)) : usbSupported && (!collie || running)));
     usbPort->setEnabled(usbSupported && usb->currentData() == "tcp"); usbPort->setReadOnly(!editable);
     // IR HotSync: the HotSync app's IR to a PC/Handheld, on a HotSync device with infrared.
     const bool irSyncAvailable = syncAvailable && protocol == frondDesktopSync::Protocol::hotSync && caps.infrared && irSyncWorks;
@@ -3569,7 +3619,7 @@ void MainWindow::refresh() {
     appsPanel->setToolTip(guest || traits.cardInstall || zaurus || sisInstall || folderInstall || x51v
                              ? QString() : (n800 || n810) ? tr("Use Diablo’s Application manager.")
                              : n900 ? tr("Use Fremantle’s Application manager.") : runningRules::notOnDeviceReason());
-    zaurusSdFamilyRow->setVisible(zaurus && supported);
+    zaurusSdFamilyRow->setVisible(deviceTypeIsZaurus5(int(currentDevice())) && supported);
     zaurusSdFamily->setEnabled(enabled && !cardInserted && !zaurusSdFamilyState.isEmpty());
     const bool psion = frondFirmware::isPsion(currentDevice());
     const bool corgi = deviceTypeIsCorgi5(int(currentDevice()));
@@ -3593,15 +3643,15 @@ void MainWindow::refresh() {
         button->setEnabled(palmBackups && enabled && !internalFiles && !internalJob.active && !palmBackup.active);
         button->setToolTip(corgi ? tr("Use Backup/Restore in Qtopia.") : x51v ? tr("Guest backup and restore are unavailable.") : diablo ? tr("Use Diablo’s Backup.") : n900 ? tr("Use Fremantle’s Backup.") : QString());
     }
-    zaurusUsbDrivePanel->setVisible(deviceTypeIsSpitz5(int(currentDevice())));
+    zaurusUsbDrivePanel->setVisible(deviceTypeIsSpitz5(int(currentDevice())) || frondFirmware::isTosa(currentDevice()));
     zaurusUsbDrivePanel->setEnabled(enabled);
     zaurusUsbDriveState->setText(!zaurusUsbDriveKnown ? tr("Not known") :
                                  zaurusUsbDriveAttached ? tr("Read-only") : tr("No drive"));
     zaurusUsbDriveRetry->setVisible(!zaurusUsbDriveKnown);
     zaurusUsbDriveInsert->setVisible(zaurusUsbDriveKnown && !zaurusUsbDriveAttached);
-    zaurusUsbDriveInsert->setEnabled(!zaurusUsbCableAttached);
+    zaurusUsbDriveInsert->setEnabled(frondFirmware::isTosa(currentDevice()) || !zaurusUsbCableAttached);
     zaurusUsbDriveEject->setVisible(zaurusUsbDriveKnown && zaurusUsbDriveAttached);
-    ipaqUsbHostPanel->setVisible(ipaq210 || frondFirmware::runs(currentDevice(), DeviceHardware5::usbHost));
+    ipaqUsbHostPanel->setVisible(!zaurus && (ipaq210 || frondFirmware::runs(currentDevice(), DeviceHardware5::usbHost)));
     const auto dock = ipaqUsbHostState.section(' ', 0, 0);
     ipaqUsbHost->setCurrentIndex(ipaqUsbHost->findData(dock));
     ipaqUsbHost->setEnabled(enabled && !dock.isEmpty());
@@ -3629,6 +3679,17 @@ void MainWindow::refresh() {
     geofoxModem->setEnabled(enabled && (geofoxModemIn ||
         (geofoxModemState == "off" && zaurusCfKnown && !zaurusCfInserted)));
     zaurusCfPanel->setVisible(frondFirmware::hasCompactFlash(currentDevice()));
+    tosaJacketPanel->setVisible(frondFirmware::isTosa(currentDevice()));
+    const bool jacketReady = enabled && !tosaJacketState.isEmpty() && !tosaJacketCfState.isEmpty();
+    const bool jacketAttached = tosaJacketState == "on";
+    const bool jacketCardIn = tosaJacketCfState == "inserted";
+    const bool jacketCardOut = tosaJacketCfState == "ejected";
+    tosaJacketToggle->setChecked(jacketAttached);
+    tosaJacketToggle->setEnabled(jacketReady);
+    tosaJacketImport->setEnabled(jacketReady && jacketAttached && !jacketCardIn);
+    tosaJacketEject->setEnabled(jacketReady && jacketCardIn);
+    tosaJacketReinsert->setEnabled(jacketReady && jacketAttached && jacketCardOut);
+    tosaJacketExport->setEnabled(jacketReady && jacketCardOut);
     const int springboardType = int(currentDevice());
     springboardPanel->setVisible(running && (deviceTypeIsLego5(springboardType) || deviceTypeIsVzVisor5(springboardType)));
     springboardPanel->setEnabled(enabled);
@@ -3844,7 +3905,7 @@ void MainWindow::refresh() {
     state.beamOff = irda->currentData() == "off";
     state.microphone = microphoneArmed ? "on" : microphoneState->text().isEmpty() ? "off" : "off " + microphoneState->text();
     state.network = network->currentData().toString();
-    state.pcLinkUse = frondFirmware::isZaurus(runningDevice) && zaurusUsbDriveAttached ? tr("USB flash drive inserted")
+    state.pcLinkUse = deviceTypeIsSpitz5(int(runningDevice)) && zaurusUsbDriveAttached ? tr("USB flash drive inserted")
                     : zaurusUsbCableAttached ? tr("USB cable connected") : QString();
     state.updateAvailable = zaurusUpdateState == "available";
     state.updateKnown = !zaurusUpdateState.isEmpty();
@@ -7470,7 +7531,8 @@ bool MainWindow::send(const QString& command, const QString& argument) {
     if (!client.request(command, argument)) return false;
     busy = true; refresh(); notify(tr("Working…"));
     const bool msCard = command == "ms-create" || command == "ms-insert" || command == "ms-export";
-    const bool cfCard = command == "cf-create" || command == "cf-insert" || command == "cf-export";
+    const bool jacketCard = command == "jacket-cf-insert" || command == "jacket-cf-export";
+    const bool cfCard = command == "cf-create" || command == "cf-insert" || command == "cf-export" || jacketCard;
     if (command == "sd-create" || command == "sd-insert" || command == "sd-export" || msCard || cfCard) {
         // Large cards take a while; the core reports each percent and stops on cancel.
         delete cardProgress;
@@ -7478,7 +7540,8 @@ bool MainWindow::send(const QString& command, const QString& argument) {
                                            command.endsWith("-insert") ? tr("Inserting the image…") : tr("Exporting the image…"),
                                            tr("Cancel"), 0, 1000, this);
         cardProgress->setObjectName("cardProgress");
-        cardProgress->setWindowTitle(msCard ? tr("Memory Stick") : cfCard ? cfHeading->text() : tr("SD card"));
+        cardProgress->setWindowTitle(jacketCard ? tr("Jacket CompactFlash") : msCard ? tr("Memory Stick")
+                                     : cfCard ? cfHeading->text() : tr("SD card"));
         cardProgress->setWindowModality(Qt::WindowModal);
         cardProgress->setAutoClose(false); cardProgress->setAutoReset(false);
         cardProgress->setMinimumDuration(500);
