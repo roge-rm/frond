@@ -81,6 +81,8 @@ Result<std::unique_ptr<PalmSession>> OpenPalm(NetworkLink& network, const PalmOp
 // starts nor ends the HotSync: that stays the caller's, with the client usable and nothing the session opened left open.
 // Only the session may use the client meanwhile, and the client has to outlive it.
 // If the answer to an open makes no sense, its handle isn't known and stays open until the HotSync ends.
+// After a timeout or a lost link the client can't be used any more, as a late answer may still come: the caller has to
+// end the HotSync.
 //
 // Of the options, access, recoveryFolder and listDetails count. The client keeps its own time limit, and a cancel waits
 // for the answer in hand within it.

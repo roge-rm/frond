@@ -595,8 +595,11 @@ class Palm final : public PalmSession {
         DbInfo db;
         Error e = NativeName(name, native);
         if (e.ok()) e = FindInList(native, false, db);
-        if (e.code == ErrorCode::notFound && FindInList(native, true, db).ok())
-            return {ErrorCode::refused, name, 0, true, "It's built into the handheld."};
+        if (e.code == ErrorCode::notFound) {
+            const Error rom = FindInList(native, true, db);
+            if (rom.ok()) return {ErrorCode::refused, name, 0, true, "It's built into the handheld."};
+            if (rom.code != ErrorCode::notFound) return rom;
+        }
         if (!e.ok()) return e;
         if (db.attributes & dbOpen) return {ErrorCode::busy, name, 0, true, TextFor(dlpErrBusy)};
         const int rc = dlp->DeleteDB(0, native);
@@ -783,7 +786,7 @@ class Palm final : public PalmSession {
     static Error Stop(const std::string& path) { return {ErrorCode::cancelled, path, 0, true, "Cancelled."}; }
     Error LostError(const std::string& path) const {
         const char* why = lostWhy == ErrorCode::timedOut    ? "The handheld stopped answering."
-                          : lostWhy == ErrorCode::cancelled ? "Cancelled. The handheld didn't answer in time, so the link was closed."
+                          : lostWhy == ErrorCode::cancelled ? "Cancelled. The handheld didn't answer in time, so the session was ended."
                           : lostWhy == ErrorCode::badData   ? "The handheld's answer made no sense, so the session was ended."
                                                             : "The link to the handheld is gone.";
         return {lostWhy, path, 0, true, why};
