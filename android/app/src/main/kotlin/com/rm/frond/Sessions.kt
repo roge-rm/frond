@@ -937,7 +937,7 @@ private fun siboSsdLimit(name: String): Long = when (name) {
     SiboAccessories.FAX_FILE -> SiboAccessories.FAX_BYTES
     "eeprom" -> 128
     "slot-a", "slot-b" -> 256
-    else -> if (SiboAccessories.faxPageFile(name)) SiboAccessories.FAX_PAGE_BYTES else (8L shl 20) + 9
+    else -> MachineStore.faxLimit("cards/$name").takeIf { it > 0 } ?: ((8L shl 20) + 9)
 }
 
 private fun siboSlotsValid(cards: File): Boolean {

@@ -725,13 +725,13 @@ inline QString installSiboAccessories(const QString& folder, const QString& link
 inline bool siboSsdName(const QString& name) {
     return !name.isEmpty() && !name.contains('/') && !name.contains('\\') && !name.contains('\r') && !name.contains('\n') &&
            (name == sibo::threeLinkRomFile || name == sibo::threeFaxRomFile || name == "eeprom" || name == "slot-a" || name == "slot-b" || (name.endsWith(".frondssd") && name.size() > 9) ||
-            (name.endsWith(".frondssd.bak") && name.size() > 13) || sibo::faxPageFile(name.toStdString()));
+            (name.endsWith(".frondssd.bak") && name.size() > 13) || frondMachine::faxLimit("cards/" + name.toStdString()));
 }
 
 inline qint64 siboSsdLimit(const QString& name) {
     if (name == sibo::threeLinkRomFile) return sibo::threeLinkRomBytes;
     if (name == sibo::threeFaxRomFile) return sibo::threeFaxRomBytes;
-    if (sibo::faxPageFile(name.toStdString())) return sibo::faxPageBytes;
+    if (const auto limit = frondMachine::faxLimit("cards/" + name.toStdString())) return limit;
     if (name == "eeprom") return 128;
     return name.startsWith("slot-") && !name.contains('.') ? 256 : (8 << 20) + 9;
 }

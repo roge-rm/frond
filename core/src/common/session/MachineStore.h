@@ -2,10 +2,15 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
+
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#include "../NokiaGeosMmcImage.h"
+#include "../radio/MessagingFax.h"
 
 namespace frondMachine {
 namespace fs = std::filesystem;
@@ -37,6 +42,40 @@ inline bool leaf(std::string_view name) {
 #endif
     return !name.empty() && name != "." && name != ".." &&
            name.find('/') == name.npos && name.find('\0') == name.npos;
+}
+
+// Archive paths always use a single cards/ prefix. Old SIBO sessions may carry opaque pages.
+inline uint64_t faxLimit(std::string_view relative) {
+    using Fax = frondRadio::MessagingFax;
+    return relative.substr(0, 6) == "cards/" && Fax::PageName(relative.substr(6)) ? Fax::maxBytes : 0;
+}
+
+inline constexpr auto geosStartMmc = "nokia-geos-mmc.img";
+
+inline uint64_t geosLimit(std::string_view device, std::string_view relative, bool unsavedDuplicate) {
+    const bool mmc = device == "nokia-9110" || device == "nokia-9110i";
+    if (mmc && unsavedDuplicate && relative == geosStartMmc) return frondNokiaGeosMmcImage::maxBytes;
+    if (mmc || device == "nokia-9000" || device == "nokia-9000i") return faxLimit(relative);
+    return 0;
+}
+
+// Check files under a locked machine root or in private import staging before copying them.
+inline bool geosFile(const fs::path& folder, std::string_view device, std::string_view relative,
+                     bool unsavedDuplicate) {
+    if (!geosLimit(device, relative, unsavedDuplicate)) return false;
+    std::error_code ec;
+    if (!fs::is_directory(fs::symlink_status(folder, ec))) return false;
+    if (relative != geosStartMmc)
+        return frondRadio::MessagingFax::IsPage(folder / "cards", std::string(relative.substr(6)));
+    const auto image = folder / geosStartMmc;
+    if (!fs::is_regular_file(fs::symlink_status(image, ec))) return false;
+    const auto length = fs::file_size(image, ec);
+    if (ec || !frondNokiaGeosMmcImage::fits(length)) return false;
+    std::ifstream file(image, std::ios::binary);
+    char header[7];
+    if (!file.read(header, sizeof header)) return false;
+    const std::string_view magic(header, sizeof header);
+    return magic != "FRONDSD" && magic != "FRONDCF";
 }
 
 // Claim a fresh machine directory. Existing folders, even empty ones, belong to someone else.
