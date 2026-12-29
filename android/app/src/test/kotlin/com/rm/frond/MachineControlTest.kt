@@ -31,6 +31,13 @@ class MachineControlTest {
             check(Action.Slider, d.hasSlider, "--slider", "open", "closed")
             check(Action.ZaurusDoor, d.zaurus && !d.zaurusTosa, "zaurus-battery-door", "locked", "unlocked")
             check(Action.Battery, true, "battery-state")
+            assertEquals(d.id, d.collie || d.psionWithRecorder || d.osaris || d.geofox || d.hp360lx ||
+                d.sibo || d.ipaq210 || d.jornada, d.externalPower)
+            for (spec in listOf("max battery", "level 0 charging", "host 100 charging")) {
+                check(Action.BatteryLaunch, true, "--battery", spec, spec, spec)
+                check(Action.BatterySet, true, "battery", spec, spec, spec)
+            }
+            assertNull(MachineControl.request(d, Action.BatterySet, value = "max\ncharging"))
             val clamshell = d.zaurus && !d.zaurusTosa && !d.zaurusPoodle
             for (key in listOf("play", "stop", "previous", "next", "volume-down", "volume-up", "mute"))
                 check(Action.Remote, clamshell, "zaurus-remote-key", "$key down", "$key up", key)

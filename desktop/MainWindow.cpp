@@ -4350,7 +4350,10 @@ void MainWindow::applyBattery() {
     if (!client.running() || stopping || !batterySupported) return;
     const auto spec = batterySpec();
     if (spec == batterySent) return;
-    if (client.requestBackground("battery", spec)) { batterySent = spec; return; }
+    const auto request = frondControl::MachineControl(int(runningDevice)).request(
+        frondControl::Action::BatterySet, false, spec.toStdString());
+    if (!request) return;
+    if (client.requestBackground(request.command, QString::fromStdString(request.argument))) { batterySent = spec; return; }
     if (batteryRetry) return;
     batteryRetry = true;
     QTimer::singleShot(500, this, [this] { batteryRetry = false; applyBattery(); });
@@ -4360,8 +4363,10 @@ void MainWindow::batteryTick() {
     if (frondFirmware::isRita(runningDevice) && ritaFlip.isEmpty() && client.requestBackground("rita-flip")) return;
     if (frondFirmware::isH4350(runningDevice) && h4350BatteryDoorState.isEmpty())
         client.requestBackground("ipaq-battery-door");
-    else if (!batteryKnown) client.requestBackground("battery-state");
-    else if (runningPreferences.batteryMode == "host") readHostBattery();
+    else if (!batteryKnown) {
+        const auto query = frondControl::MachineControl(int(runningDevice)).request(frondControl::Action::Battery);
+        if (query) client.requestBackground(query.command);
+    } else if (runningPreferences.batteryMode == "host") readHostBattery();
 }
 // Shows the setting in the controls.
 void MainWindow::showBattery() {
@@ -4371,11 +4376,7 @@ void MainWindow::showBattery() {
     batteryLevel->setValue(runningPreferences.batteryLevel);
     batteryLevelLabel->setText(tr("Level: %1").arg(runningPreferences.batteryLevel));
     batteryCharging->setChecked(runningPreferences.batteryCharging);
-    const int device = int(runningDevice);
-    const bool externalPower = deviceTypeIsPsion5mxFamily5(device) || device == deviceTypePsionSeries5 || device == deviceTypeOregonOsaris ||
-                               device == deviceTypeGeofoxOne || device == deviceTypeHp360lx || device == deviceTypeIpaq210 ||
-                               deviceTypeIsSibo5(device) || deviceTypeIsJornada5(device) || frondFirmware::isCollie(runningDevice);
-    batteryCharging->setText(externalPower ? tr("External power") : tr("Charging"));
+    const bool externalPower = frondControl::MachineControl(int(runningDevice)).externalPowerLabel();
     const bool level = mode == "level";
     batteryLevelLabel->setVisible(level);
     batteryLevel->setVisible(level);
@@ -5758,7 +5759,9 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     // The core starts, or reopens a saved machine, with the host's level now, not the default until the first read.
     if (runningPreferences.batteryMode == "host") hostBattery = frondBattery::readHost();
     batterySent = batterySpec();
-    arguments << "--battery" << batterySent;
+    if (const auto power = frondControl::MachineControl(int(runningDevice)).request(
+            frondControl::Action::BatteryLaunch, false, batterySent.toStdString()))
+        arguments << power.command << QString::fromStdString(power.argument);
     if (runningPreferences.headphonesIn && frondFirmware::headphonesSupported(runningDevice))
         arguments << "--headphones-in";
     powerSupported = frondAudio::powerButtonSupported(startDevice, sourceSession, frondFirmware::storedPrimaryFirmware(firmwareRoot(), startDevice));

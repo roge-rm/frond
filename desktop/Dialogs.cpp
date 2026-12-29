@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include "Dialogs.h"
+#include "MachineControl.h"
 #include "SizeBox.h"
 #include "../core/src/uarm/native/SiboWindowFit.h"
 #include "FirmwareStore.h"
@@ -2018,11 +2019,9 @@ void MachineSettings::setDevice(Device device) {
     windowScale->setVisible(!dana); scaleLabel->setVisible(!dana);
     const auto& frontend = frondFirmware::profile(device).frontend;
     showKeyboard->setVisible(deviceKeyboardChoice5(int(device)));
-    const bool externalPower = deviceTypeIsPsion5mxFamily5(int(device)) || int(device) == deviceTypePsionSeries5 || int(device) == deviceTypeOregonOsaris ||
-                               frondFirmware::isGeofox(device) || int(device) == deviceTypeHp360lx ||
-                               frondFirmware::isIpaq210(device) || frondFirmware::isSibo(device);
-    batteryCharging->setText(externalPower ? tr("External power") : tr("Charging"));
-    const bool chargingEmulated = device == Device::automatic || deviceProfileChargingEmulated5(frondFirmware::profile(device));
+    const frondControl::MachineControl power{int(device)};
+    batteryCharging->setText(power.externalPowerLabel() ? tr("External power") : tr("Charging"));
+    const bool chargingEmulated = device == Device::automatic || power.chargingEmulated();
     if (!chargingEmulated) {
         batteryCharging->setText(greyedTitle(batteryCharging->text(), frondFirmware::hardwareReason()));
     }

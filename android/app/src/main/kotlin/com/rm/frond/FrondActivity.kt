@@ -240,7 +240,7 @@ open class FrondActivity : SDLActivity() {
     private var midiOutId: Int? = null
     // The Battery setting sent to the core and kept current; read from the saved machine settings.
     val battery: BatteryControl by lazy {
-        BatteryControl(applicationContext, link) { Sessions.forPath(applicationContext, sessionPath)?.settings ?: machineSettings }
+        BatteryControl(applicationContext, link, launchDevice()) { Sessions.forPath(applicationContext, sessionPath)?.settings ?: machineSettings }
     }
     lateinit var runningDevice: Device
         private set
@@ -554,7 +554,9 @@ open class FrondActivity : SDLActivity() {
         if (messagingCapable) machineId?.let {
             arguments += listOf("--messaging-folder", MessagingCentre.root(this).path, "--messaging-machine", it)
         }
-        arguments += listOf("--battery", battery.launchSpec())
+        MachineControl.request(device, MachineControl.Action.BatteryLaunch, value = battery.launchSpec())?.let {
+            arguments += listOf(it.name, it.argument)
+        }
         arguments += machineSettings.psionModelArguments(launchDevice())
         if (device.geofox && machineSettings.geofoxKeyboard.isNotEmpty())
             arguments += listOf("--geofox-keyboard", machineSettings.geofoxKeyboard)

@@ -1,3 +1,4 @@
+#include "MachineControl.h"
 #include "sibo_accessories.h"
 #include <stdexcept>
 #pragma GCC diagnostic ignored "-Wmultichar"
@@ -2796,7 +2797,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         machine->setBattery(options.battery);
         if (options.newtonBackupBattery) {
-            if (*options.newtonBackupBattery > 100) {
+            if (frondControl::MachineControl(device).backupBattery(*options.newtonBackupBattery) != frondControl::Result::Ready) {
                 cerr << "--newton-backup-battery takes a level from 0 to 100." << endl;
                 return false;
             }

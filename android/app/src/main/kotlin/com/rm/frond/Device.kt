@@ -383,7 +383,7 @@ data class Device internal constructor(
     val zaurusHasInternalCf: Boolean get() = zaurusUsbHost && !zaurusTosa && id != ZAURUS_C1000_ID
     val geofox: Boolean get() = id == GEOFOX_ID
     val psionContacts: Boolean get() = !(psionSeries5 || osaris || geofox)
-    val externalPower: Boolean get() = collie || psionWithRecorder || osaris || geofox || hp360lx || sibo || ipaq210 || jornada
+    val externalPower: Boolean get() = MachineControl.externalPowerLabel(id)
     val compactFlashLabel: String get() = if (geofox) "PC Card" else "CompactFlash"
     val osaris: Boolean get() = id == OSARIS_ID
     val psionSeries5: Boolean get() = id == PSION_SERIES_5_ID
