@@ -18,6 +18,7 @@
 #include <string>
 
 #include "EpocStore.h"
+#include "PimRules.h"
 #include "PimSync.h"
 #include "SyncStore.h"
 
@@ -89,8 +90,9 @@ class EpocContacts {
 // only marks the action done.
 class EpocContactSync {
    public:
-    EpocContactSync(SyncProfile& profile, std::string deviceKey, std::string scope, bool shared = false)
-        : profile(profile), deviceKey(std::move(deviceKey)), scope(std::move(scope)), shared(shared) {}
+    EpocContactSync(SyncProfile& profile, std::string deviceKey, std::string scope, bool shared = false,
+                    SyncJudge* judge = nullptr)
+        : profile(profile), deviceKey(std::move(deviceKey)), scope(std::move(scope)), shared(shared), judge(judge) {}
     ~EpocContactSync();
     bool Run(const Bytes& in, Bytes& out, PimSyncCounts& counts, std::string& error);
     bool Commit(std::string& error);
@@ -99,6 +101,7 @@ class EpocContactSync {
     SyncProfile& profile;
     std::string deviceKey, scope;
     bool shared{false};
+    SyncJudge* const judge;  // null for the profile's PimAction and nobody to ask
     bool open{false};
     PimAction action{PimAction::synchronize};
 };

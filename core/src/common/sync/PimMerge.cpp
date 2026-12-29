@@ -1,0 +1,300 @@
+#include "PimMerge.h"
+
+#include <set>
+#include <stdexcept>
+#include <vector>
+
+namespace frondSync {
+
+namespace {
+
+using What = SyncChange::What;
+using Decision = SyncDecision;
+
+class Merge {
+   public:
+    Merge(SyncProfile& profile, PimKind kind, PimAction action, const std::string& scope,
+          const std::map<uint32_t, PimLink>& links, const std::map<uint32_t, PimGuest>& guests, PimBook& book,
+          SyncJudge& judge, PimSyncCounts& counts, std::string& error)
+        : profile(profile), kind(kind), action(action), scope(scope), links(links), guests(guests), book(book), judge(judge),
+          counts(counts), receipt(judge.Receipt(kind)), error(error) {}
+
+    void Run() {
+        CountRemovals();
+        for (const auto& [id, guest] : guests) {
+            const auto link = links.find(id);
+            if (link == links.end()) Unlinked(id, guest);
+            else Linked(id, guest, link->second);
+        }
+        for (const auto& [id, link] : links)
+            if (!guests.count(id)) Gone(id, link);
+        for (const auto& record : Records())
+            if (!record.archived && !matched.count(record.id)) Local(record);
+    }
+
+   private:
+    void Check(bool ok) {
+        if (!ok) throw std::runtime_error(error.empty() ? "Could not update the sync profile." : error);
+    }
+    static bool Dead(const PimRecord& r) { return r.deleted || r.archived; }
+    PimRecord Find(const PimLink& link) {
+        auto record = profile.FindPimRecord(link.recordId);
+        if (!record) throw std::runtime_error("Missing mapped profile record");
+        return *std::move(record);
+    }
+    std::vector<PimRecord> Records() {
+        std::vector<PimRecord> records;
+        Check(profile.ReadPimRecords(kind, false, records, error));
+        return records;
+    }
+
+    // The deletions each side is in for, for the question about all of them. Goes by the same tests as the merge.
+    void CountRemovals() {
+        unsigned here = 0, there = 0;
+        std::set<int64_t> known;
+        for (const auto& [id, link] : links) {
+            const auto found = profile.FindPimRecord(link.recordId);
+            if (!found) continue;
+            const auto& local = *found;
+            known.insert(local.id);
+            const auto guest = guests.find(id);
+            if (guest == guests.end()) {
+                if (!book.Has(id) && !Dead(local) && action != PimAction::desktopOverwrites &&
+                    (action == PimAction::handheldOverwrites || local.revision == link.revision))
+                    here++;
+            } else if (Dead(local) && (action == PimAction::desktopOverwrites ||
+                                       (action == PimAction::synchronize && guest->second.hash == link.guestHash))) {
+                const auto* rule = judge.Rule(kind);
+                if (!rule || rule->privates || !local.secret) there++;
+            }
+        }
+        if (action == PimAction::desktopOverwrites) {
+            for (const auto& [id, guest] : guests) there += !links.count(id);
+        } else if (action == PimAction::handheldOverwrites) {
+            for (const auto& record : Records()) here += !record.archived && !known.count(record.id);
+        }
+        judge.Removals(kind, SyncSide::computer, here, unsigned(links.size()));
+        judge.Removals(kind, SyncSide::device, there, unsigned(links.size()));
+    }
+
+    SyncChange Change(What what, SyncSide to, const PimRecord* local, const PimGuest* guest, uint32_t id) const {
+        SyncChange c;
+        c.kind = kind;
+        c.what = what;
+        c.to = to;
+        if (local) c.computer = *local;
+        if (guest) c.device = guest->record;
+        c.id = std::string(PimKindName(kind)) + (local ? ":c" + std::to_string(local->id) : ":d" + std::to_string(id));
+        return c;
+    }
+    Decision Ask(SyncChange change, Decision usual = Decision::apply) { return judge.Ask(std::move(change), usual); }
+
+    // The profile's record with what the device has in it.
+    PimRecord Projected(const PimRecord& local, const PimGuest& guest) const {
+        PimRecord r = local;
+        book.Take(guest.record, r);
+        return r;
+    }
+    What Difference(const PimRecord& local, const PimGuest& guest) const {
+        const auto p = Projected(local, guest);
+        return p.fields == local.fields && p.extras == local.extras && p.secret == local.secret ? What::category : What::edit;
+    }
+    bool Alike(const PimRecord& local, const PimGuest& guest) const {
+        return Difference(local, guest) == What::category && Projected(local, guest).category == local.category;
+    }
+
+    // ---- The writes, each after its answer
+
+    void Receive(uint32_t id, const PimGuest& guest, PimRecord local) {
+        const int64_t before = local.id ? local.revision : 0;
+        book.Take(guest.record, local);
+        local.kind = kind;
+        local.deleted = false;
+        Check(profile.SavePimRecord(local, error));
+        Check(profile.SavePimLink(scope, {id, local.id, local.revision, guest.hash}, error));
+        matched.insert(local.id);
+        ++counts.downloaded;
+        ++receipt.fromDevice;
+        receipt.touched.push_back({local.id, before, local.revision, id, SyncSide::computer});
+    }
+    void Send(const PimRecord& local, uint32_t id, const std::string* current, const std::string& change) {
+        uint32_t newId = 0;
+        std::string hash;
+        Check(book.Put(id, local, newId, hash, error));
+        if (!newId) {
+            if (!change.empty()) judge.Unsupported(kind, change);
+            return;
+        }
+        Check(profile.SavePimLink(scope, {newId, local.id, local.revision, hash}, error));
+        if (current && *current == hash) return;
+        ++counts.uploaded;
+        ++receipt.toDevice;
+        receipt.touched.push_back({local.id, local.revision, local.revision, newId, SyncSide::device});
+    }
+    void RemoveThere(uint32_t id, const PimRecord* local) {
+        Check(book.Remove(id, error));
+        if (local) Check(profile.RemovePimLink(scope, id, error));
+        ++counts.deleted;
+        ++receipt.deleted;
+        receipt.touched.push_back({local ? local->id : 0, local ? local->revision : 0, local ? local->revision : 0, id,
+                                   SyncSide::device});
+    }
+    void RemoveHere(const PimRecord& local, uint32_t id) {
+        Check(profile.DeletePimRecord(local.id, local.revision, error));
+        ++counts.deleted;
+        ++receipt.deleted;
+        receipt.touched.push_back({local.id, local.revision, local.revision + 1, id, SyncSide::computer});
+    }
+    void Relink(uint32_t id, const PimRecord& local, const PimGuest& guest) {
+        Check(profile.SavePimLink(scope, {id, local.id, local.revision, guest.hash}, error));
+    }
+
+    // ---- The cases
+
+    void Unlinked(uint32_t id, const PimGuest& guest) {
+        if (action == PimAction::desktopOverwrites) {
+            auto c = Change(What::remove, SyncSide::device, nullptr, &guest, id);
+            c.overwrites = true;
+            if (Ask(std::move(c)) == Decision::apply) RemoveThere(id, nullptr);
+        } else if (Ask(Change(What::add, SyncSide::computer, nullptr, &guest, id)) == Decision::apply) {
+            Receive(id, guest, PimRecord{});
+        }
+    }
+
+    void Linked(uint32_t id, const PimGuest& guest, const PimLink& link) {
+        const auto local = Find(link);
+        const bool guestChanged = guest.hash != link.guestHash;
+        const bool localChanged = local.revision != link.revision;
+        const bool dead = Dead(local);
+        matched.insert(local.id);
+        if (action == PimAction::synchronize && !guestChanged && !localChanged && !dead) return;
+        const bool alike = !dead && Alike(local, guest);
+        // Under a rule a side may be closed to any write, so nothing but the link goes when they say the same.
+        if (alike && judge.Rule(kind)) return Relink(id, local, guest);
+        auto ask = [&](What what, SyncSide to, bool overwrites) {
+            if (alike) return true;
+            auto c = Change(what, to, &local, &guest, id);
+            c.overwrites = overwrites;
+            return Ask(std::move(c)) == Decision::apply;
+        };
+        const std::string name = alike ? std::string() : Change(What::edit, SyncSide::device, &local, &guest, id).id;
+        const What edit = dead ? What::add : Difference(local, guest);
+        if (action == PimAction::desktopOverwrites) {
+            if (dead) {
+                if (ask(What::remove, SyncSide::device, guestChanged)) RemoveThere(id, &local);
+            } else if (ask(edit, SyncSide::device, guestChanged)) {
+                Send(local, id, &guest.hash, name);
+            }
+        } else if (action == PimAction::handheldOverwrites) {
+            if ((guestChanged || localChanged || dead) && ask(edit, SyncSide::computer, localChanged)) Receive(id, guest, local);
+        } else if (!guestChanged) {
+            if (dead) {
+                if (ask(What::remove, SyncSide::device, false)) RemoveThere(id, &local);
+            } else if (ask(edit, SyncSide::device, false)) {
+                Send(local, id, &guest.hash, name);
+            }
+        } else if (!localChanged) {
+            if (ask(edit, SyncSide::computer, false)) Receive(id, guest, local);
+        } else if (alike) {
+            Relink(id, local, guest);
+        } else {
+            Conflict(id, guest, local);
+        }
+    }
+
+    void Conflict(uint32_t id, const PimGuest& guest, const PimRecord& local) {
+        const bool dead = Dead(local);
+        const auto change = Change(What::conflict, SyncSide::computer, &local, &guest, id);
+        switch (Ask(change, dead ? Decision::handheld : Decision::both)) {
+            case Decision::handheld: return Receive(id, guest, local);
+            case Decision::computer:
+                if (dead) return RemoveThere(id, &local);
+                return Send(local, id, &guest.hash, change.id);
+            case Decision::both: {
+                PimRecord copy = local;
+                copy.id = 0;
+                copy.revision = 0;
+                Receive(id, guest, copy);
+                ++counts.conflicts;
+                ++receipt.conflicts;
+                matched.erase(local.id);
+                agreed[local.id] = change.id;
+                return;
+            }
+            default: return;
+        }
+    }
+
+    // A linked record the device doesn't have any more.
+    void Gone(uint32_t id, const PimLink& link) {
+        if (book.Has(id)) {
+            matched.insert(link.recordId);
+            return;
+        }
+        const auto local = Find(link);
+        const bool localChanged = local.revision != link.revision;
+        matched.insert(local.id);
+        if (!Dead(local)) {
+            Decision d;
+            if (action == PimAction::desktopOverwrites) {
+                d = Ask(Change(What::add, SyncSide::device, &local, nullptr, id)) == Decision::apply ? Decision::computer
+                                                                                                    : Decision::defer;
+            } else if (action == PimAction::synchronize && localChanged) {
+                d = Ask(Change(What::conflict, SyncSide::device, &local, nullptr, id), Decision::computer);
+            } else {
+                auto c = Change(What::remove, SyncSide::computer, &local, nullptr, id);
+                c.overwrites = localChanged;
+                d = Ask(std::move(c)) == Decision::apply ? Decision::handheld : Decision::defer;
+            }
+            if (d == Decision::defer) return;
+            if (d == Decision::handheld) RemoveHere(local, id);
+            else matched.erase(local.id), agreed[local.id] = Change(What::add, SyncSide::device, &local, nullptr, id).id;
+        }
+        Check(profile.RemovePimLink(scope, id, error));
+    }
+
+    // One the device never had, or that goes there again.
+    void Local(const PimRecord& local) {
+        const auto before = agreed.find(local.id);
+        if (before != agreed.end()) return Send(local, 0, nullptr, before->second);
+        if (action == PimAction::handheldOverwrites) {
+            auto c = Change(What::remove, SyncSide::computer, &local, nullptr, 0);
+            c.overwrites = true;
+            if (Ask(std::move(c)) == Decision::apply) RemoveHere(local, 0);
+            return;
+        }
+        const auto c = Change(What::add, SyncSide::device, &local, nullptr, 0);
+        if (Ask(c) == Decision::apply) Send(local, 0, nullptr, c.id);
+    }
+
+    SyncProfile& profile;
+    const PimKind kind;
+    const PimAction action;
+    const std::string& scope;
+    const std::map<uint32_t, PimLink>& links;
+    const std::map<uint32_t, PimGuest>& guests;
+    PimBook& book;
+    SyncJudge& judge;
+    PimSyncCounts& counts;
+    SyncReceipt& receipt;
+    std::string& error;
+    std::set<int64_t> matched;
+    std::map<int64_t, std::string> agreed;  // records to send that were asked about already, by change
+};
+
+}  // namespace
+
+bool MergePim(SyncProfile& profile, PimKind kind, PimAction action, const std::string& linkScope,
+              const std::map<uint32_t, PimLink>& links, const std::map<uint32_t, PimGuest>& guests, PimBook& book,
+              SyncJudge& judge, PimSyncCounts& counts, std::string& error) {
+    if (action == PimAction::skip) return true;
+    try {
+        Merge(profile, kind, action, linkScope, links, guests, book, judge, counts, error).Run();
+    } catch (const std::runtime_error& e) {
+        error = e.what();
+        return false;
+    }
+    return true;
+}
+
+}  // namespace frondSync

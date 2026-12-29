@@ -8,6 +8,7 @@
 #include <set>
 #include <stdexcept>
 
+#include "PimMerge.h"
 #include "Sha256.h"
 
 namespace frondSync {
@@ -705,9 +706,24 @@ Bytes EpocContacts::MakeEmpty(int64_t created) {
                               prefToken, blob, leaf});
 }
 
-// The merge, by PimSync's conduit rules: a record changed on both sides keeps the Psion's version in the
-// profile record and the profile's as a new copy that goes to the Psion; a deletion on one side deletes on
-// the other unless the other side changed it.
+namespace {
+class ContactBook final : public PimBook {
+   public:
+    explicit ContactBook(EpocContacts& book) : book(book) {}
+    bool Put(uint32_t id, const PimRecord& record, uint32_t& newId, std::string& hash, std::string& error) override {
+        int32_t made = 0;
+        if (!book.Put(int32_t(id), record, made, hash, error)) return false;
+        newId = uint32_t(made);
+        return true;
+    }
+    bool Remove(uint32_t id, std::string&) override { return book.Remove(int32_t(id)), true; }
+    void Take(const PimRecord& from, PimRecord& to) const override { EpocContacts::ApplyMapped(from, to); }
+
+   private:
+    EpocContacts& book;
+};
+}  // namespace
+
 EpocContactSync::~EpocContactSync() {
     if (open && !shared) profile.RollBackPimChange();
 }
@@ -724,6 +740,7 @@ bool EpocContactSync::Commit(std::string& error) {
 bool EpocContactSync::Run(const Bytes& in, Bytes& out, PimSyncCounts& counts, std::string& error) {
     out.clear();
     action = profile.GetPimAction(deviceKey, PimKind::contacts);
+    if (judge) action = judge->Action(PimKind::contacts, action);
     if (action == PimAction::skip) return true;
     EpocContacts book;
     if (!book.Load(in, error)) return false;
@@ -737,8 +754,8 @@ bool EpocContactSync::Run(const Bytes& in, Bytes& out, PimSyncCounts& counts, st
         std::map<uint32_t, PimLink> links;
         for (auto& link : profile.PimLinks(linkScope, error)) links.emplace(link.guestId, std::move(link));
         check(error.empty());
-        std::map<uint32_t, EpocContacts::Contact> guests;
-        for (auto& c : book.Contacts()) guests.emplace(uint32_t(c.id), std::move(c));
+        std::map<uint32_t, PimGuest> guests;
+        for (auto& c : book.Contacts()) guests.emplace(uint32_t(c.id), PimGuest{std::move(c.record), std::move(c.hash)});
         // Ids only grow, so a file whose next id is below what this file reached, or that lacks a linked id at or
         // past its next id, is an older copy (a restored backup). Only links to unchanged contacts stay; nothing is
         // deleted and the profile's other contacts go back as new ones.
@@ -757,105 +774,9 @@ bool EpocContactSync::Run(const Bytes& in, Bytes& out, PimSyncCounts& counts, st
                 check(profile.RemovePimLink(linkScope, it->first, error));
                 it = links.erase(it);
             }
-        std::set<int64_t> matched;
-
-        auto saveIncoming = [&](const EpocContacts::Contact& guest, PimRecord local) {
-            EpocContacts::ApplyMapped(guest.record, local);
-            local.kind = PimKind::contacts;
-            local.deleted = false;
-            check(profile.SavePimRecord(local, error));
-            check(profile.SavePimLink(linkScope, {uint32_t(guest.id), local.id, local.revision, guest.hash}, error));
-            matched.insert(local.id);
-            ++counts.downloaded;
-        };
-        auto removeGuest = [&](uint32_t id) {
-            book.Remove(int32_t(id));
-            check(profile.RemovePimLink(linkScope, id, error));
-            ++counts.deleted;
-        };
-        auto push = [&](const PimRecord& local, uint32_t id, const std::string* current) {
-            int32_t newId = 0;
-            std::string hash;
-            check(book.Put(int32_t(id), local, newId, hash, error));
-            if (!newId) return;
-            check(profile.SavePimLink(linkScope, {uint32_t(newId), local.id, local.revision, hash}, error));
-            if (!current || *current != hash) ++counts.uploaded;
-        };
-
-        for (const auto& [id, guest] : guests) {
-            auto link = links.find(id);
-            if (link == links.end()) {
-                if (action == PimAction::desktopOverwrites) {
-                    book.Remove(int32_t(id));
-                    ++counts.deleted;
-                } else {
-                    saveIncoming(guest, PimRecord{});
-                }
-                continue;
-            }
-            const auto record = profile.FindPimRecord(link->second.recordId);
-            if (!record) throw std::runtime_error("Missing mapped profile record");
-            const auto& local = *record;
-            const bool guestChanged = guest.hash != link->second.guestHash;
-            const bool localChanged = local.revision != link->second.revision;
-            const bool gone = local.deleted || local.archived;
-            matched.insert(local.id);
-            if (action == PimAction::desktopOverwrites) {
-                if (gone) removeGuest(id);
-                else push(local, id, &guest.hash);
-            } else if (action == PimAction::handheldOverwrites) {
-                if (guestChanged || localChanged || gone) saveIncoming(guest, local);
-            } else if (!guestChanged) {
-                if (gone) removeGuest(id);
-                else if (localChanged) push(local, id, &guest.hash);
-            } else if (!localChanged || gone) {
-                saveIncoming(guest, local);
-            } else {
-                PimRecord projected = local;
-                EpocContacts::ApplyMapped(guest.record, projected);
-                PimRecord mine = local;
-                if (projected.fields == mine.fields) {
-                    check(profile.SavePimLink(linkScope, {id, local.id, local.revision, guest.hash}, error));
-                    continue;
-                }
-                // Both changed: the Psion's version becomes a new profile record, the profile's goes over as a
-                // new contact.
-                PimRecord copy = local;
-                copy.id = 0;
-                copy.revision = 0;
-                saveIncoming(guest, copy);
-                matched.erase(local.id);
-                ++counts.conflicts;
-            }
-        }
-        for (const auto& [id, link] : links) {
-            if (guests.count(id)) continue;
-            const auto record = profile.FindPimRecord(link.recordId);
-            if (!record) throw std::runtime_error("Missing mapped profile record");
-            const bool gone = record->deleted || record->archived;
-            if (!gone && (action == PimAction::desktopOverwrites ||
-                          (action == PimAction::synchronize && record->revision != link.revision))) {
-                check(profile.RemovePimLink(linkScope, id, error));
-                continue;
-            }
-            if (!gone) {
-                check(profile.DeletePimRecord(record->id, record->revision, error));
-                ++counts.deleted;
-            }
-            check(profile.RemovePimLink(linkScope, id, error));
-            matched.insert(record->id);
-        }
-        std::vector<PimRecord> records;
-        check(profile.ReadPimRecords(PimKind::contacts, false, records, error));
-        for (const auto& record : records) {
-            if (record.archived || matched.count(record.id)) continue;
-            if (action == PimAction::handheldOverwrites) {
-                check(profile.DeletePimRecord(record.id, record.revision, error));
-                ++counts.deleted;
-            } else {
-                push(record, 0, nullptr);
-            }
-        }
+        ContactBook there(book);
+        SyncJudge none;
+        check(MergePim(profile, PimKind::contacts, action, linkScope, links, guests, there, judge ? *judge : none, counts, error));
         if (book.Changed() && !book.Save(out, error)) throw std::runtime_error(error);
         check(profile.SetDeviceValue(deviceKey, highKey, std::to_string(book.NextId()), &error));
     } catch (const std::runtime_error& e) {

@@ -96,6 +96,8 @@ SOURCE_CXX = 						\
 	device/PalmDevice.cpp \
 	sync/MagicCapSync.cpp \
 	sync/PimRecord.cpp			\
+	sync/PimRules.cpp				\
+	sync/PimMerge.cpp				\
 	sync/PimSync.cpp				\
 	sync/PalmDb.cpp				\
 	sync/InstallerFiles.cpp \

@@ -113,11 +113,16 @@ class Session {
 
     bool Cancelled() const { return cancelled; }
     void SetUnusable() { usable = false; }
+    // The request's rules and the caller's answers. The adapter adds wait.
+    static frondSync::SyncJudge JudgeFor(const SyncRequest& request, const JobControl& control);
+    // The kinds a sync answers for, one receipt each.
+    std::vector<PimKind> SyncKinds(const SyncRequest& request) const;
 
     DeviceInfo info;
     Capabilities capabilities;
 
    private:
+    Error CheckSync(const SyncRequest& request, bool preview) const;
     enum class Kind { reads, changes };
     template <class R, class Call>
     R Run(Kind kind, const std::vector<const Path*>& paths, Call call);

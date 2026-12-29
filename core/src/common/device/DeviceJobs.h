@@ -6,14 +6,25 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
 
+#include "../sync/PimRules.h"
 #include "DeviceError.h"
 #include "DeviceInfo.h"
 
 namespace frondDevice {
+
+using frondSync::SyncChange;
+using frondSync::SyncDecision;
+using frondSync::SyncDirection;
+using frondSync::SyncReceipt;
+using frondSync::SyncRemovals;
+using frondSync::SyncRule;
+using frondSync::SyncRuleSet;
+using frondSync::SyncSide;
 
 struct Progress {
     enum class Stage { preparing, reading, writing, waitingForUser, reconnecting, finishing };
@@ -35,8 +46,13 @@ struct SyncPlan {
         unsigned toDevice{0}, fromDevice{0}, deleted{0}, conflicts{0};
     };
     std::vector<Part> parts{};
-    bool writes{false};  // the device would be changed
-    // Stands for the records on both sides. The same plan later means neither side changed.
+    // Each change with what may be decided about it, those that can't be done included. The counts above leave
+    // those out.
+    std::vector<SyncChange> changes{};
+    std::vector<SyncRemovals> removals{};  // the large batches of deletions, which are asked about as one
+    bool complete{true};  // false when the device can't list everything first, so more may come up during the sync
+    bool writes{false};   // the device would be changed
+    // Stands for the records on both sides, their links and the rules. The same plan later means none of them changed.
     std::string token{};
     std::string note{};
 };
@@ -48,6 +64,14 @@ struct JobControl {
     std::function<bool(const SyncPlan* plan)> beforeFirstWrite{};
     // The index of the choice, -1 to stop the job. Unset, a job that has to ask ends with refused.
     std::function<int(const Prompt&)> prompt{};
+    // What to do about one change: each conflict, and every change with a preview rule. It answers right away or in a
+    // second or so. With nothing yet it's asked again, once the device had what it needs to stay on the line. An
+    // answer the change doesn't allow counts as defer. Unset, a conflict goes by the usual merge and what a preview
+    // rule asks about is deferred.
+    std::function<std::optional<SyncDecision>(const SyncChange&)> decide{};
+    // The same for a large batch of deletions. Allowed, its records aren't asked about one by one. Unset, a batch
+    // under a rule is deferred.
+    std::function<std::optional<bool>(const SyncRemovals&)> decideRemovals{};
     uint64_t deadlineMs{0};  // for the whole job, 0 for none
 };
 
@@ -66,6 +90,7 @@ struct JobReport {
     bool changed{false};
     Rollback rollback{Rollback::notNeeded};
     std::optional<SyncPlan> plan{};
+    std::vector<SyncReceipt> receipts{};  // of a sync, one for each kind the device has or a rule was given for
 };
 
 struct BackupRequest {
@@ -96,6 +121,13 @@ struct SyncRequest {
     std::string deviceKey{};  // the caller's id for the device, empty: one from the device
     // PreviewSync's token: the sync ends with changed when either side isn't as it was then.
     std::optional<std::string> expected{};
+    // What each kind may do. One without a rule goes by the profile's PimAction. Kinds with the same store need the
+    // same rule. Give the preview and its sync the same ones.
+    SyncRuleSet rules{};
+    bool previewAll{false};  // as if every kind had a preview rule
+    // What was decided on the preview, by the id of a change or of removals (apply or defer). Needs expected. These go
+    // before JobControl's questions.
+    std::map<std::string, SyncDecision> decisions{};
 };
 
 }  // namespace frondDevice
