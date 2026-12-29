@@ -74,6 +74,8 @@ class PrintJobs(
 
     fun attach(on: Boolean): String? = store.attach(on)
 
+    internal suspend fun history() = store.history()
+
     fun resetBytes() { bytes = 0 }
 
     // A job is coming in now.
@@ -139,10 +141,10 @@ class PrintJobs(
     }
 
     // Copies the held job to the chosen file, then deletes it. A failed copy deletes the new file and keeps the job.
-    fun saveRaw(uri: Uri?) {
+    fun saveRaw(uri: Uri?, snapshot: Int) {
         if (uri == null || held == null) return
         host.lifecycleScope.launch(Dispatchers.IO) {
-            val error = store.saveRaw(::publish) { file ->
+            val error = store.saveRaw(::publish, snapshot) { file ->
                 try {
                     val out = host.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("Couldn't open the file.")
                     val copied = out.use { o -> val n = file.inputStream().use { it.copyTo(o) }; o.flush(); n }

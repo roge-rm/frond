@@ -1457,23 +1457,26 @@ class RunningModel(
     else null
 
     // The infrared printer's jobs, on every device with infrared; polled while the infrared choice is Printer.
-    val irPrinter: PrintJobs? = if (device.infraredPrinter && link != null)
-        PrintJobs(activity, device, link, "irprinter", "print-ir", "infrared printer", printNotices, { FrondActivity.running?.inBackground == true },
+    private val irPrinterCommand = Printing.command(device, Printing.Source.Infrared)
+    val irPrinter: PrintJobs? = if (irPrinterCommand != null && link != null)
+        PrintJobs(activity, device, link, irPrinterCommand, "print-ir", "infrared printer", printNotices, { FrondActivity.running?.inBackground == true },
             { if (printer?.plugged == true || settings.serial == InfraredChoice.PLP_PRINTER || settings.serial == InfraredChoice.PRINTER) "infrared printer" else null }) { alert = "Infrared printer" to it }
             .also { it.startPolling { settings.infrared == InfraredChoice.PRINTER } }
     else null
 
     // Completed jobs can still be waiting after the serial mode changes.
-    val plpPrinter: PrintJobs? = if (device.epoc && device.serialPort && link != null)
-        PrintJobs(activity, device, link, "wprt-printer", "print-wprt", "PC printer", printNotices,
+    private val plpPrinterCommand = Printing.command(device, Printing.Source.ViaPc)
+    val plpPrinter: PrintJobs? = if (plpPrinterCommand != null && link != null)
+        PrintJobs(activity, device, link, plpPrinterCommand, "print-wprt", "PC printer", printNotices,
             { FrondActivity.running?.inBackground == true },
             { if (settings.infrared == InfraredChoice.PRINTER) "PC printer" else null }) { alert = "PC printer" to it }
             .also { it.startPolling { true } }
     else null
 
     // Jobs from the serial port's Printer choice.
-    val serialPrinterJobs: PrintJobs? = if (device.serialPrinter && link != null)
-        PrintJobs(activity, device, link, "serialprinter", "print-serial", "serial printer", printNotices,
+    private val serialPrinterJobsCommand = Printing.command(device, Printing.Source.Serial)
+    val serialPrinterJobs: PrintJobs? = if (serialPrinterJobsCommand != null && link != null)
+        PrintJobs(activity, device, link, serialPrinterJobsCommand, "print-serial", "serial printer", printNotices,
             { FrondActivity.running?.inBackground == true },
             { if (settings.infrared == InfraredChoice.PRINTER) "serial printer" else null }) { alert = "Serial printer" to it }
             .also { it.startPolling { true } }

@@ -3,8 +3,9 @@ package com.rm.frond
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-// Pages from the shared decoder in libmain, in twips from the top left of the paper.
+// Pages from the shared decoder in libfrondcard, in twips from the top left of the paper.
 internal object WprtPrint {
+    init { System.loadLibrary("frondcard") }
     private external fun renderNative(data: ByteArray): ByteArray?
 
     fun render(data: ByteArray): PrintJob.Pages {

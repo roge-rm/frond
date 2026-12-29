@@ -165,11 +165,12 @@ class MainWindow : public QMainWindow {
         frondPrint::Status status;
         PrinterStage stage{PrinterStage::None};
         std::unique_ptr<QTemporaryDir> dir;
+        frondPrint::Ledger ledger;
     };
     bool printerResult(PrintSource& src, bool ok, const QString& message);
     void printerCollect(PrintSource& src);
     void printerShow(PrintSource& src);
-    void printerClearHeld(PrintSource& src);
+    void printerClearHeld(PrintSource& src, frondPrint::Outcome outcome = frondPrint::Outcome::Discarded);
     void printerSavePdf(PrintSource& src);
     void printerPrint(PrintSource& src);
     void printerSaveRaw(PrintSource& src);
