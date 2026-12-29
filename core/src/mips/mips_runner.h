@@ -22,6 +22,44 @@ class MipsRunner {
     };
     std::vector<Block> blocks{1024};
     bool single;
+    bool lineRuns = false;
+
+    // Stay in a warmed instruction line. Read each word after the preceding
+    // store so a write to the running code takes effect immediately.
+    unsigned runLine(MipsCpu& c, uint32_t pa, unsigned remaining, uint32_t& last, MipsCpu::Fault& result) {
+        unsigned bytes = (c.cp0.reg[16] & 32) ? 32 : 16;
+        unsigned n = std::min(remaining, (bytes - (pa & (bytes - 1))) / 4);
+        if (!canBatch(c.pc, n * 3)) return 0;
+        auto p = c.bus.direct(pa, 4 * n);
+        if (!p) return 0;
+        unsigned count = 0;
+        while (count < n) {
+            uint32_t op;
+            memcpy(&op, p + 4 * count, 4);
+            unsigned m = op >> 26, f = op & 63;
+            bool mem = m == 32 || m == 33 || (m >= 35 && m <= 37) ||
+                       m == 40 || m == 41 || m == 43;
+            if (mem) {
+                if (c.cp0.reg[18] & 3 || !dataHit(c, {op, op, mips16::Normal, 4, true})) break;
+            } else if (!((m >= 9 && m <= 15) || m == 25 ||
+                         (!m && (f == 0 || f == 2 || f == 3 || f == 4 || f == 6 || f == 7 ||
+                                 f == 33 || (f >= 35 && f <= 39) || f == 42 || f == 43)) ||
+                         (!c.delay && (m == 4 || m == 5)))) break;
+            if (!count) {
+                c.cop = 0;
+                c.refill = c.uncached = false;
+                c.access(MipsBus::Fetch, c.pc, pa, 4);
+            }
+            c.timed = true;
+            ++c.cost.cycles;
+            bool slot = c.delay;
+            last = c.pc;
+            result = c.finishSystem(c.decodedStep(op, 4, op, mips16::Normal));
+            ++count;
+            if (result != MipsCpu::Ok || slot) break;
+        }
+        return count;
+    }
     std::unique_ptr<MipsNative> native;
 
     template<class After>
@@ -180,6 +218,8 @@ class MipsRunner {
     explicit MipsRunner(bool reference = false) : single(reference) {
         const char* env = std::getenv("FROND_MIPS_SINGLE_STEP");
         single |= env && !std::strcmp(env, "1");
+        env = std::getenv("FROND_MIPS_LINES");
+        lineRuns = !single && env && !std::strcmp(env, "1");
         env = std::getenv("FROND_MIPS_NATIVE");
         if (!single && env && !std::strcmp(env, "1")) native.reset(new MipsNative);
     }
@@ -202,6 +242,21 @@ class MipsRunner {
             bool irq = !slot && (v[12] & 7) == 1 && (v[12] & v[13] & 0xff00);
             auto p = single || c.trace || irq || (compact && !(v[16] & (1 << 20))) ?
                 nullptr : guard(c, va, pa, size, false, false);
+            if (lineRuns && p && !compact && canBatch && deadline == UINT64_MAX) {
+                MipsCpu::Fault fault = MipsCpu::Ok;
+                unsigned n = runLine(c, pa, limit - done, pc, fault);
+                if (n) {
+                    done += n;
+                    c.jitInstructions += n;
+                    batchSize = n;
+                    batched += n - 1;
+                    bool more = after(pc, fault, c.cost.cycles - before);
+                    batchSize = 1;
+                    if (!more) break;
+                    block = nullptr;
+                    continue;
+                }
+            }
             Op* decoded = nullptr;
             bool dataMiss = false;
             if (p) {
