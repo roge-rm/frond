@@ -37,7 +37,8 @@ public:
             if (scheme == "link" || scheme == "radio" || scheme == "phone" || scheme == "gps")
                 return ready(Endpoint::Peer);
         } else {
-            if (scheme == "pty" || scheme == "tcp" || scheme == "listen-network" || scheme == "listen-local")
+            if (scheme == "pty" || scheme == "tcp" || scheme == "listen-network" ||
+                scheme == "listen-local" || scheme == "listen" || scheme == "connect")
                 return ready(Endpoint::External);
             if (scheme == "sync") return ready(Endpoint::Service);
             if (port == Port::usb) {

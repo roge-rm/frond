@@ -5930,7 +5930,7 @@ void MainWindow::showBluetooth(const QString& state) {
     if (!state.isEmpty() && state != "off" && bluetoothViaHub() && bluetoothCore == bluetoothArgument()) {
         bluetoothState->setText(bluetoothLinkText); refresh(); return;
     }
-    bluetoothState->setText(state.isEmpty() || state=="off" ? QString() : state.startsWith("off") ? tr("Bluetooth: unavailable") : tr("Bluetooth: on"));
+    bluetoothState->setText(state.isEmpty() || state=="off" ? QString() : tr("Bluetooth: %1").arg(state));
 }
 void MainWindow::attachBluetooth() {
     const bool wanted = client.running() && !bluetoothImageMissing && frondFirmware::capabilities(runningDevice).bluetooth && bluetoothViaHub() &&
@@ -6107,7 +6107,7 @@ void MainWindow::showIrda(const QString& state) {
                            : phase == "linked" ? tr("Mobile phone: linked") : tr("Mobile phone: idle"));
         refresh(); return;
     }
-    irdaState->setText(state=="off"?QString():parts.contains("connected") ? tr("Infrared: connected") : mode == "off" ? tr("Infrared: unavailable") : tr("Infrared: waiting"));refresh();
+    irdaState->setText(state=="off"?QString():tr("Infrared: %1").arg(state));refresh();
 }
 void MainWindow::attachInfrared() {
     const auto choice = irdaChoice();
@@ -6466,7 +6466,7 @@ void MainWindow::showSerial(const QString& state) {
         refresh();
     }
     if (state.isEmpty()) serialState->clear();
-    else if (parts[0] == "off") serialState->setText(parts.size() > 1 ? tr("Serial: unavailable") : QString());
+    else if (parts[0] == "off") serialState->setText(parts.size() > 1 ? tr("Serial: off, %1").arg(state.mid(4)) : QString());
     else if (parts[0] == "sync") serialState->setText(tr("Serial: Sync Manager"));
     else if (parts[0] == "localtalk") serialState->setText(frondLink::localTalkTitle());
     else if (parts[0] == "keyboard") {
@@ -6488,8 +6488,8 @@ void MainWindow::showSerial(const QString& state) {
         serialState->setText(text);
     }
     else if (parts.size() == 3)
-        serialState->setText(tr("Serial: %1").arg(parts[2] == "connected" ? tr("connected") : tr("waiting for a connection")));
-    else serialState->setText(tr("Serial: waiting"));
+        serialState->setText(tr("Serial: %1, %2").arg(parts[1], parts[2] == "connected" ? tr("connected") : tr("waiting for a connection")));
+    else serialState->setText(tr("Serial: %1").arg(state));
 }
 void MainWindow::loadSerialSettings() {
     const auto& value = runningPreferences.serial;
@@ -6525,7 +6525,7 @@ void MainWindow::showUsb(const QString& state) {
         }
     }
     if (state.isEmpty()) usbState->clear();
-    else if (parts[0] == "off") usbState->setText(parts.size() > 1 ? tr("USB: unavailable") : QString());
+    else if (parts[0] == "off") usbState->setText(parts.size() > 1 ? tr("USB: off, %1").arg(state.mid(4)) : QString());
     else if (parts[0] == "sync") usbState->setText(tr("USB: Sync Manager"));
     else if (zaurusUsbCableAttached)
         usbState->setText(parts.value(1) == "running" ? tr("USB: %1 enumerated").arg(deviceLabel()) : tr("USB: cable in"));
@@ -6533,9 +6533,9 @@ void MainWindow::showUsb(const QString& state) {
         usbState->setText(state.endsWith(" rndis up") ? tr("USB: network up") : parts.size() > 1 && parts[1] == "running"
                           ? tr("USB: %1 enumerated").arg(deviceLabel()) : tr("USB: cable in"));
     else if (parts.size() == 4)
-        usbState->setText(tr("USB: %1, %2").arg(parts[2] == "connected" ? tr("connected") : tr("waiting for a connection"),
+        usbState->setText(tr("USB: %1, %2, %3").arg(parts[1], parts[2] == "connected" ? tr("connected") : tr("waiting for a connection"),
                                                     parts[3] == "running" ? tr("%1 enumerated").arg(deviceLabel()) : tr("%1 %2").arg(deviceLabel(), parts[3])));
-    else usbState->setText(tr("USB: waiting"));
+    else usbState->setText(tr("USB: %1").arg(state));
     if (!state.isEmpty()) refresh();
 }
 void MainWindow::loadUsbSettings() {

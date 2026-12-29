@@ -1814,6 +1814,7 @@ class RunningModel(
     fun changeUsb(mode: BeamMode) {
         val label = if (device.ipaq210) "USB serial" else "USB HotSync"
         device("Changing $label", "Couldn't change $label", false) { l ->
+            if (ConnectionRoute.mode(device, Device.USB, mode.encode()) == null) return@device "USB is unavailable."
             UsbLink.set(activity.applicationContext, l, mode)
         }
     }

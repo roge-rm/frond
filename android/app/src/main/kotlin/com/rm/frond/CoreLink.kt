@@ -47,8 +47,7 @@ open class CoreLink(
             choice == InfraredChoice.PLP_PRINTER -> "Printer via PC"
             choice == InfraredChoice.PRINTER && title == "Serial" -> "Printer"
             InfraredChoice.listen(choice) != null -> "$title: Wait for a peer"
-            InfraredChoice.direct(choice) != null ->
-                if ("connected" in native.split(' ')) "$title: connected" else "$title: waiting"
+            InfraredChoice.direct(choice) != null -> "$title: $native"
             !active && InfraredChoice.linkId(choice) != null -> "$title: Unknown connection"
             !active -> "Off"
             ir != null -> LinkWire.channelText(title, ir)
@@ -153,11 +152,9 @@ open class CoreLink(
                 if (!reply.ok && own == "modem" && modemSync)
                     control.request("modem-sync", "off", timeoutSeconds = 30)
                 if (reply.ok) stopLocalTalkMulticast()
-                val direct = InfraredChoice.direct(choice) != null
-                val error = if (direct) "Couldn't open the infrared port." else reply.message
                 state.value = if (reply.ok) Status(choice, title = title, native = reply.message)
-                    else modeFailure(error)
-                return if (reply.ok) null else error
+                    else modeFailure(reply.message)
+                return if (reply.ok) null else reply.message
             }
             val id = InfraredChoice.active(choice, LinkStore.choices(InfraredChoice.folder(context)))
             if (id == null) {
@@ -191,9 +188,8 @@ open class CoreLink(
             }
             if (!reply.ok) {
                 detach()
-                val error = "Couldn't open the link socket."
-                state.value = modeFailure(error)
-                return error
+                state.value = modeFailure(reply.message)
+                return reply.message
             }
             stopLocalTalkMulticast()
             state.value = Status(choice, active = true, title = title)
@@ -386,9 +382,8 @@ object BluetoothLink {
                 }
                 if (!reply.ok) {
                     detach()
-                    val error = "Couldn't open the Bluetooth socket."
-                    state.value = Status(choice, error = error)
-                    return error
+                    state.value = Status(choice, error = reply.message)
+                    return reply.message
                 }
                 corePath = path
             }
