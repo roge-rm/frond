@@ -15,8 +15,7 @@ object SiboAccessories {
     const val FAX_FILE = "3fax.rom"
     const val FAX_BYTES = 1024L * 1024
     const val FAX_PAGE_BYTES = (2L shl 20) + 512
-    private val faxPageName = Regex("fax-[A-Za-z0-9]{6}\\.tif")
-    fun faxPageFile(name: String): Boolean = faxPageName.matches(name)
+    fun faxPageFile(name: String): Boolean = MachineStore.faxLimit("cards/$name") > 0
     fun faxFitted(folder: File?): Boolean = folder?.let { File(it, "cards/$FAX_FILE").isFile } == true
     private const val SPELL_FILE = "acorn-spell.frondssd"
     private const val SPELL_BYTES = 512 * 1024

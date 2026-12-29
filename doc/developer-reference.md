@@ -1019,6 +1019,8 @@ Desktop uses `SessionStore.h` and Android uses `Sessions.kt` with the shared rul
 - Use `publish` only between private or locked folders. It moves the listed entries and reverses completed moves on failure. Keep the source folder until the move succeeds.
 - To delete a machine, hold its run lock, return its cards to the library and call `removeContents`. The caller removes the lock and empty folder last.
 
+Use `faxLimit` for a portable `cards/fax-XXXXXX.tif` path. For the Nokia 9000, 9000i, 9110 and 9110i, call `geosLimit(device, relative, unsavedDuplicate)` before extraction. Zero rejects the path. Call `geosFile(folder, device, relative, unsavedDuplicate)` in the locked source or private staging folder to check the file. Only pass true when duplicating an unsaved machine. This allows the raw startup `nokia-geos-mmc.img` on the 9110 and 9110i. Saved cards use the usual SD files.
+
 ## Firmware API
 
 Use `frondImages` in `core/src/common/Firmware.h`. The desktop picker and Android’s `FirmwareStore`, `TungstenRom` and `PalmUpdater` use the same routines.
@@ -1048,7 +1050,9 @@ Use `frondRadio::MessagingCentre` in `core/src/common/radio/MessagingCentre.h`.
 
 - In a frontend, call `Open` on the messaging folder. Use `Register` with the saved machine ID and its SMS and MMS capabilities to get a stable number. Use `SendText`, `SendJpeg`, `Messages`, `AttachmentBytes`, `Retry` and `Discard` for the conversation.
 - In a running machine, call `Attach` once per mailbox. Pass the returned router, number and capabilities to the radio and the MMS service to the data connection. A second attachment fails while either service holds the number.
-- On the modem thread, use `Radio` to send SMS and poll for deliveries. Reserve space before acknowledging a delivery. Only an unknown number falls back to the paired line.
+- On the modem thread, use `Radio` to send SMS and poll for deliveries. Reserve space before acknowledging a delivery. Only an unknown number falls back to the paired line. Use `SendSmsResult` to distinguish an unknown number from an unavailable recipient.
+- Call `Radio::Reject(id)` for a message the handset cannot decode. The Centre marks it failed and keeps it for retry. Leave a message queued if the inbox is full.
+- Use `Calls::Reject()` for a second call on a busy line. It leaves the current call’s audio intact. Use `ClearReceivedVoice()` on hold to clear only the incoming samples.
 - Use `Calls` for dialling, answering, hanging up and sending and receiving 8 kHz mono audio. Pass a cellular link for GSM. The default line echoes the CDMA test call.
 - Include `radio/MessagingFax.h` for `Fax`. Use `Publish` for each completed TIFF and `Pages` and `Read` with the machine’s cards folder. These operations also work when the machine is stopped.
 

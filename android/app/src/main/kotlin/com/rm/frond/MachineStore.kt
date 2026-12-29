@@ -3,6 +3,9 @@ package com.rm.frond
 internal object MachineStore {
     init { System.loadLibrary("frondcard") }
 
+    @JvmStatic external fun faxLimit(relative: String): Long
+    @JvmStatic external fun geosLimit(device: String, relative: String, unsavedDuplicate: Boolean): Long
+    @JvmStatic external fun geosFile(folder: String, device: String, relative: String, unsavedDuplicate: Boolean): Boolean
     @JvmStatic external fun reserve(root: String, id: String): Boolean
     @JvmStatic external fun freeName(base: String, duplicate: Boolean, taken: Array<String>): String
     @JvmStatic external fun ignored(name: String): Boolean

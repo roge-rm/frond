@@ -615,6 +615,25 @@ std::vector<std::string> machineNames(JNIEnv* env, jobjectArray names) {
 }
 }
 
+extern "C" JNIEXPORT jlong JNICALL MACHINE(faxLimit)(JNIEnv* env, jclass, jstring relative) {
+    return guarded(env, jlong(0), [&] { return jlong(frondMachine::faxLimit(utf8(env, relative))); });
+}
+
+extern "C" JNIEXPORT jlong JNICALL MACHINE(geosLimit)(JNIEnv* env, jclass, jstring device, jstring relative,
+                                                      jboolean unsavedDuplicate) {
+    return guarded(env, jlong(0), [&] {
+        return jlong(frondMachine::geosLimit(utf8(env, device), utf8(env, relative), unsavedDuplicate));
+    });
+}
+
+extern "C" JNIEXPORT jboolean JNICALL MACHINE(geosFile)(JNIEnv* env, jclass, jstring folder, jstring device,
+                                                        jstring relative, jboolean unsavedDuplicate) {
+    return guarded(env, jboolean(false), [&] {
+        return jboolean(frondMachine::geosFile(std::filesystem::u8path(utf8(env, folder)), utf8(env, device),
+                                               utf8(env, relative), unsavedDuplicate));
+    });
+}
+
 extern "C" JNIEXPORT jstring JNICALL MACHINE(freeName)(JNIEnv* env, jclass, jstring base,
                                                        jboolean duplicate, jobjectArray names) {
     return guarded(env, jstring(nullptr), [&] {
