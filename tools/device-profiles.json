@@ -14516,7 +14516,7 @@
       "name": "sharp-zaurus-sl-a300",
       "display_name": "Sharp Zaurus SL-A300",
       "group": "Sharp",
-      "released": 0,
+      "released": 200207,
       "cohort": "a300-nor",
       "status": "experimental-desktop",
       "nor_bytes": 16777216,
