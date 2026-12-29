@@ -11246,12 +11246,12 @@ internal val deviceInventory = listOf(
         sdSlot = true,
         memoryStick = false,
         network = false,
-        serialPort = false,
+        serialPort = true,
         microphone = true,
         camera = false,
         keyboard = true,
         usb = true,
-        infrared = false,
+        infrared = true,
         bluetooth = false,
         modem = false,
         irPhone = false,
@@ -11296,7 +11296,7 @@ internal val deviceInventory = listOf(
         os = "linux",
         vibrate = false,
         hardwarePresent = setOf("serial", "usb", "infrared", "microphone", "compact-flash", "display", "touch", "backlight", "buttons", "built-in-keyboard", "speaker", "headphones", "battery", "indicators", "wired-remote"),
-        hardwareSupported = setOf("usb", "microphone", "compact-flash", "display", "touch", "backlight", "buttons", "built-in-keyboard", "speaker", "headphones", "battery"),
+        hardwareSupported = setOf("serial", "usb", "infrared", "microphone", "compact-flash", "display", "touch", "backlight", "buttons", "built-in-keyboard", "speaker", "headphones", "battery"),
         storageSlots = listOf(
             StorageSlot(0, 1, "sd", listOf(
                 CardFamily("sdsc", 512L, 2147483648L, "legacy-profile-aligned-512", listOf(), listOf()),

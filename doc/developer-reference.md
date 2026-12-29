@@ -1008,6 +1008,31 @@ The replay is a text file with checksummed NMEA sentences, one per line. Put a b
 
 The control socket sends a `slider` event with `open` or `closed` when the slider moves.
 
+## Machine management API
+
+Desktop uses `SessionStore.h` and Android uses `Sessions.kt` with the shared rules in `core/src/common/session/MachineStore.h`. Android calls them through `MachineStore.kt` in the storage library.
+
+- Use `freeName` for a display name and `reserve` to claim a new folder. Android uses a UUID for the folder. Desktop uses the machine name.
+- A rename keeps the identity. Android updates the display name under its metadata lock. Desktop holds the old and new locks and uses `renamed` and `publish` to move the save and its sidecars together.
+- For a duplicate, hold the source lock and call `duplicateCards` with the card library state. Give the copy a new identity. A card in another machine can be linked or left out.
+- Check the header with `checkImport` and select portable files with `classify` and `packable`. Check device-specific media before accepting them. For export, `canExport` checks whether a settled save is enough when the machine is running.
+- Use `publish` only between private or locked folders. It moves the listed entries and reverses completed moves on failure. Keep the source folder until the move succeeds.
+- To delete a machine, hold its run lock, return its cards to the library and call `removeContents`. The caller removes the lock and empty folder last.
+
+Use `faxLimit` for a portable `cards/fax-XXXXXX.tif` path. For the Nokia 9000, 9000i, 9110 and 9110i, call `geosLimit(device, relative, unsavedDuplicate)` before extraction. Zero rejects the path. Call `geosFile(folder, device, relative, unsavedDuplicate)` in the locked source or private staging folder to check the file. Only pass true when duplicating an unsaved machine. This allows the raw startup `nokia-geos-mmc.img` on the 9110 and 9110i. Saved cards use the usual SD files.
+
+## Firmware API
+
+Use `frondImages` in `core/src/common/Firmware.h`. The desktop picker and Android’s `FirmwareStore`, `TungstenRom` and `PalmUpdater` use the same routines.
+
+- `layout` gives the primary file name and whether a second NAND file is required, optional or unused. The Treo 650, Microsoft Device Emulator and Sony Ericsson firmware sets have their own selectors.
+- `identify` and `model` recognise the split Tungsten T and T2 archives and the Treo 600 updater. Use `extract` to build the ROM in a scratch file. `candidate` and `inspect` check Tungsten T5 and LifeDrive updaters.
+- Validate the staged files with the device loader before calling `install`. Under the firmware lock, call `recover` before staging and keep the lock through installation. Desktop uses `.part` and Android uses `.new`. An omitted optional NAND removes the previous image. On a failed move, installation tries to restore the old files and the unsupported firmware marker.
+
+For three-part firmware, use `frondImages::RitaSet` in `core/src/common/RitaSet.h`. Choose `Family::PSeries` (32 MiB per file) or `Family::S80` (40 MiB). Android uses `RitaFirmware` with `s80 = true` for Series 80. Only P-series sets can carry the `any-firmware` marker.
+
+Under `active-set.lock`, write and flush `core.bin`, `language.bin` and `c-drive.bin` in a fresh `set-` directory with a six-character ASCII letter or digit suffix. Call `activate` after validation. It replaces the ten-byte `active-set` file atomically and removes old sets only after flushing the directory. Use `active` to read the selected directory name and `remove` under the lock to clear the selection and sets.
+
 ## Peripherals API
 
 Use `frondPeripheral::Peripherals` in `core/src/common/Peripherals.h` with the device type. Android uses `Peripherals.kt` with the device ID. The device profile lists present and working hardware. Use `hardware` to tell absent hardware from a pending driver. It includes the Spitz USB host on the shared cable connector.
@@ -1025,7 +1050,9 @@ Use `frondRadio::MessagingCentre` in `core/src/common/radio/MessagingCentre.h`.
 
 - In a frontend, call `Open` on the messaging folder. Use `Register` with the saved machine ID and its SMS and MMS capabilities to get a stable number. Use `SendText`, `SendJpeg`, `Messages`, `AttachmentBytes`, `Retry` and `Discard` for the conversation.
 - In a running machine, call `Attach` once per mailbox. Pass the returned router, number and capabilities to the radio and the MMS service to the data connection. A second attachment fails while either service holds the number.
-- On the modem thread, use `Radio` to send SMS and poll for deliveries. Reserve space before acknowledging a delivery. Only an unknown number falls back to the paired line.
+- On the modem thread, use `Radio` to send SMS and poll for deliveries. Reserve space before acknowledging a delivery. Only an unknown number falls back to the paired line. Use `SendSmsResult` to distinguish an unknown number from an unavailable recipient.
+- Call `Radio::Reject(id)` for a message the handset cannot decode. The Centre marks it failed and keeps it for retry. Leave a message queued if the inbox is full.
+- Use `Calls::Reject()` for a second call on a busy line. It leaves the current call’s audio intact. Use `ClearReceivedVoice()` on hold to clear only the incoming samples.
 - Use `Calls` for dialling, answering, hanging up and sending and receiving 8 kHz mono audio. Pass a cellular link for GSM. The default line echoes the CDMA test call.
 - Include `radio/MessagingFax.h` for `Fax`. Use `Publish` for each completed TIFF and `Pages` and `Read` with the machine’s cards folder. These operations also work when the machine is stopped.
 

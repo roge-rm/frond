@@ -196,6 +196,9 @@ class DlpClient {
     // One request and its answer.
     int Call(uint8_t function, const std::vector<DlpArg>& args, std::vector<DlpArg>& answer);
     const std::string& LinkError() const { return link.error; }
+    // For calls that take more than one message each way, as DlpVfs has.
+    PacketLink& Link() const { return link; }
+    int TimeoutMs() const { return timeoutMs; }
 
     int ReadSysInfo(SysInfo& info);
     int ReadUserInfo(UserInfo& info);

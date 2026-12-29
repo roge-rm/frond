@@ -17,6 +17,10 @@
 
 #include "device_profile5.h"
 #include "Peripherals.h"
+#include "Firmware.h"
+#include "RitaSet.h"
+#include "session/MachineStore.h"
+#include <unordered_set>
 #include "spitz_nand.h"
 #include "storage/CardFile.h"
 #include "storage/FatImage.h"
@@ -594,4 +598,159 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_Peripherals_card(
         {utf8(env, modem), utf8(env, ethernet), utf8(env, waveLan), utf8(env, gsm), bool(storageBusy),
          utf8(env, camera), bool(storageKnown)}, insert);
     return result ? env->NewStringUTF(result.command) : nullptr;
+}
+
+#define MACHINE(method) Java_com_rm_frond_MachineStore_##method
+
+namespace {
+std::vector<std::string> machineNames(JNIEnv* env, jobjectArray names) {
+    std::vector<std::string> result;
+    const jsize count = env->GetArrayLength(names);
+    for (jsize i = 0; i < count; ++i) {
+        auto value = static_cast<jstring>(env->GetObjectArrayElement(names, i));
+        check(env);
+        result.push_back(utf8(env, value));
+        env->DeleteLocalRef(value);
+    }
+    return result;
+}
+}
+
+extern "C" JNIEXPORT jlong JNICALL MACHINE(faxLimit)(JNIEnv* env, jclass, jstring relative) {
+    return guarded(env, jlong(0), [&] { return jlong(frondMachine::faxLimit(utf8(env, relative))); });
+}
+
+extern "C" JNIEXPORT jlong JNICALL MACHINE(geosLimit)(JNIEnv* env, jclass, jstring device, jstring relative,
+                                                      jboolean unsavedDuplicate) {
+    return guarded(env, jlong(0), [&] {
+        return jlong(frondMachine::geosLimit(utf8(env, device), utf8(env, relative), unsavedDuplicate));
+    });
+}
+
+extern "C" JNIEXPORT jboolean JNICALL MACHINE(geosFile)(JNIEnv* env, jclass, jstring folder, jstring device,
+                                                        jstring relative, jboolean unsavedDuplicate) {
+    return guarded(env, jboolean(false), [&] {
+        return jboolean(frondMachine::geosFile(std::filesystem::u8path(utf8(env, folder)), utf8(env, device),
+                                               utf8(env, relative), unsavedDuplicate));
+    });
+}
+
+extern "C" JNIEXPORT jstring JNICALL MACHINE(freeName)(JNIEnv* env, jclass, jstring base,
+                                                       jboolean duplicate, jobjectArray names) {
+    return guarded(env, jstring(nullptr), [&] {
+        const auto list = machineNames(env, names);
+        const std::unordered_set<std::string> used(list.begin(), list.end());
+        return java(env, frondMachine::freeName(utf8(env, base), duplicate,
+            [&](const std::string& name) { return used.count(name); }));
+    });
+}
+
+extern "C" JNIEXPORT jint JNICALL MACHINE(checkImport)(JNIEnv*, jclass, jlong magic, jlong version, jboolean known) {
+    return static_cast<jint>(frondMachine::checkImport(magic, version, known));
+}
+
+extern "C" JNIEXPORT jboolean JNICALL MACHINE(ignored)(JNIEnv* env, jclass, jstring name) {
+    return guarded(env, jboolean(false), [&] { return jboolean(frondMachine::ignored(utf8(env, name))); });
+}
+
+extern "C" JNIEXPORT jboolean JNICALL MACHINE(packable)(JNIEnv* env, jclass, jstring name) {
+    return guarded(env, jboolean(false), [&] { return jboolean(frondMachine::packable(utf8(env, name), true)); });
+}
+
+extern "C" JNIEXPORT jboolean JNICALL MACHINE(canExport)(JNIEnv*, jclass, jboolean locked, jboolean disk,
+                                                        jboolean sibo, jboolean linked) {
+    return frondMachine::canExport(locked, disk, sibo, linked);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL MACHINE(publish)(JNIEnv* env, jclass, jstring source, jstring target,
+                                                      jobjectArray names) {
+    return guarded(env, jboolean(false), [&] {
+        frondMachine::Moves moves;
+        for (const auto& name : machineNames(env, names)) moves.emplace_back(name, name);
+        return jboolean(frondMachine::publish(utf8(env, source), utf8(env, target), moves));
+    });
+}
+
+extern "C" JNIEXPORT jboolean JNICALL MACHINE(removeContents)(JNIEnv* env, jclass, jstring dir, jstring lock) {
+    return guarded(env, jboolean(false), [&] {
+        return jboolean(frondMachine::removeContents(utf8(env, dir), utf8(env, lock)));
+    });
+}
+extern "C" JNIEXPORT jboolean JNICALL MACHINE(reserve)(JNIEnv* env, jclass, jstring root, jstring id) {
+    return guarded(env, jboolean(false), [&] { return jboolean(frondMachine::reserve(utf8(env, root), utf8(env, id))); });
+}
+
+extern "C" JNIEXPORT jint JNICALL MACHINE(duplicateCards)(JNIEnv*, jclass, jint choice, jboolean hasCard,
+                                                         jboolean linkAway) {
+    using frondMachine::Cards;
+    if (choice < 0 || choice > static_cast<jint>(Cards::None)) return static_cast<jint>(Cards::Missing);
+    return static_cast<jint>(frondMachine::duplicateCards(static_cast<Cards>(choice), hasCard, linkAway));
+}
+#undef MACHINE
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_FirmwareStore_primary(
+    JNIEnv* env, jclass, jstring id) {
+    return guarded(env, jstring(nullptr), [&] {
+        return java(env, frondImages::layout(deviceTypeNamed5(utf8(env, id).c_str())).primary);
+    });
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_FirmwareStore_required(
+    JNIEnv* env, jclass, jstring id) {
+    return guarded(env, jboolean(false), [&] {
+        const auto layout = frondImages::layout(deviceTypeNamed5(utf8(env, id).c_str()));
+        return jboolean(layout.nand == frondImages::Companion::Required);
+    });
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_FirmwareStore_install(
+    JNIEnv* env, jclass, jstring id, jstring folder, jboolean keep, jboolean nand, jboolean marker) {
+    return guarded(env, jboolean(false), [&] {
+        const auto type = deviceTypeNamed5(utf8(env, id).c_str());
+        return jboolean(type != deviceTypeInvalid && frondImages::install(std::filesystem::u8path(utf8(env, folder)),
+            frondImages::layout(type), ".new", keep, nand, marker));
+    });
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_FirmwareStore_recover(
+    JNIEnv* env, jclass, jobjectArray targets) {
+    return guarded(env, jboolean(false), [&] {
+        std::vector<std::filesystem::path> paths;
+        for (const auto& path : machineNames(env, targets)) paths.push_back(std::filesystem::u8path(path));
+        return jboolean(frondImages::recover(paths));
+    });
+}
+
+namespace {
+using frondImages::RitaSet;
+RitaSet::Family ritaFamily(jboolean s80) {
+    return s80 ? RitaSet::Family::S80 : RitaSet::Family::PSeries;
+}
+}
+
+extern "C" JNIEXPORT jlong JNICALL Java_com_rm_frond_FirmwareStore_ritaLimit(
+    JNIEnv*, jclass, jboolean s80) {
+    return RitaSet::limit(ritaFamily(s80));
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_FirmwareStore_ritaActive(
+    JNIEnv* env, jclass, jstring folder, jboolean s80) {
+    return guarded(env, jstring(nullptr), [&] {
+        const auto name = RitaSet::active(std::filesystem::u8path(utf8(env, folder)), ritaFamily(s80));
+        return name.empty() ? jstring(nullptr) : java(env, name);
+    });
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_FirmwareStore_ritaActivate(
+    JNIEnv* env, jclass, jstring folder, jstring name, jboolean s80) {
+    return guarded(env, jboolean(false), [&] {
+        return jboolean(RitaSet::activate(std::filesystem::u8path(utf8(env, folder)), utf8(env, name), ritaFamily(s80)));
+    });
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_FirmwareStore_ritaRemove(
+    JNIEnv* env, jclass, jstring folder) {
+    return guarded(env, jboolean(false), [&] {
+        return jboolean(RitaSet::remove(std::filesystem::u8path(utf8(env, folder))));
+    });
 }

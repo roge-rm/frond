@@ -2,6 +2,7 @@
 #define FROND_SESSION_STORE_H
 
 #include "spitz_nand.h"
+#include "../core/src/common/session/MachineStore.h"
 #include "../core/src/common/lifedrive_import.h"
 
 #include <QDateTime>
@@ -51,7 +52,9 @@
 // Each machine is a folder: sessions/<name>/ holds <name>.frond, <name>.frond.settings.json,
 // the lock, sd.frondsd / ms.frondms / ms.frondmsp, nand.frondnand, and <name>.frond.new until the first save.
 namespace frondSessions {
-constexpr quint32 magic = 0x19800819, newestVersion = 9, firstNamedVersion = 6;
+using frondMachine::magic;
+using frondMachine::newestVersion;
+using frondMachine::firstNamedVersion;
 
 // CLIE jog controls: hidden, left of the LCD or left of the keyboard. The names are saved and
 // passed to the core's --jog-controls. On a CLIE without a keyboard, keyboard puts them beside
@@ -540,12 +543,15 @@ inline bool openable(const Header& header) {
 // Why a picked file can't be imported; empty when it can.
 inline QString importError(const Header& header) {
     if (!header.readable) return QStringLiteral("Couldn't read that file.");
-    if (header.magic != magic) return QStringLiteral("That isn't a Frond machine.");
-    if (header.version > newestVersion) return QStringLiteral("That machine is from a newer Frond.");
-    if (header.version < firstNamedVersion) return QStringLiteral("That machine is from an older Frond and can't be opened.");
-    const auto device = frondFirmware::deviceFromId(header.device);
-    if (device == frondFirmware::Device::automatic)
-        return QStringLiteral("That machine is for a device Frond can't run here yet.");
+    const bool known = frondFirmware::deviceFromId(header.device) != frondFirmware::Device::automatic;
+    using frondMachine::Import;
+    switch (frondMachine::checkImport(header.magic, header.version, known)) {
+        case Import::Invalid: return QStringLiteral("That isn't a Frond machine.");
+        case Import::Newer: return QStringLiteral("That machine is from a newer Frond.");
+        case Import::Older: return QStringLiteral("That machine is from an older Frond and can't be opened.");
+        case Import::UnknownDevice: return QStringLiteral("That machine is for a device Frond can't run here yet.");
+        case Import::Ready: break;
+    }
     return {};
 }
 
@@ -589,8 +595,7 @@ inline bool compactFlashFileName(const QString& name) {
     return name == zaurusExternalCf || name == zaurusExternalCfSlot;
 }
 inline bool zaurusFileName(const QString& name) {
-    return name == zaurusCf || name == zaurusCfId || name == zaurusCfCommit || name == zaurusNand || name == zaurusProm ||
-           compactFlashFileName(name) || name == tosaJacketCf;
+    return frondMachine::classify(name.toStdString()) == frondMachine::File::Companion;
 }
 
 inline bool internalDiskName(const QString& name) { return name == zaurusCf || name == zaurusCfId || name == zaurusCfCommit; }
@@ -720,13 +725,13 @@ inline QString installSiboAccessories(const QString& folder, const QString& link
 inline bool siboSsdName(const QString& name) {
     return !name.isEmpty() && !name.contains('/') && !name.contains('\\') && !name.contains('\r') && !name.contains('\n') &&
            (name == sibo::threeLinkRomFile || name == sibo::threeFaxRomFile || name == "eeprom" || name == "slot-a" || name == "slot-b" || (name.endsWith(".frondssd") && name.size() > 9) ||
-            (name.endsWith(".frondssd.bak") && name.size() > 13) || sibo::faxPageFile(name.toStdString()));
+            (name.endsWith(".frondssd.bak") && name.size() > 13) || frondMachine::faxLimit("cards/" + name.toStdString()));
 }
 
 inline qint64 siboSsdLimit(const QString& name) {
     if (name == sibo::threeLinkRomFile) return sibo::threeLinkRomBytes;
     if (name == sibo::threeFaxRomFile) return sibo::threeFaxRomBytes;
-    if (sibo::faxPageFile(name.toStdString())) return sibo::faxPageBytes;
+    if (const auto limit = frondMachine::faxLimit("cards/" + name.toStdString())) return limit;
     if (name == "eeprom") return 128;
     return name.startsWith("slot-") && !name.contains('.') ? 256 : (8 << 20) + 9;
 }
@@ -997,13 +1002,7 @@ inline QString cleanName(QString name) {
     return name.trimmed();
 }
 inline bool ignoredName(const QString& name) {
-    return name.contains(".frond.tmp-") || name.contains(".frondsd.tmp-") ||
-           name.contains(".frondms.tmp-") || name.contains(".frondsd.journal-") ||
-           name.contains(".frondmsp.journal-") || name.contains(".frondms.journal-") || name.contains(".frondnand.tmp-") ||
-           name.contains(".frondnand.journal-") || name.contains(".frondcf.journal-") || name.contains(".frondcf.tmp-") ||
-           name.contains(".gen-") || name == zaurusCfPendingId ||
-           name.startsWith("microdrive.journal-") || name.startsWith(".microdrive.journal-") ||
-           name.startsWith(".dup-");
+    return frondMachine::ignored(name.toStdString()) || name == zaurusCfPendingId || name.startsWith(".dup-");
 }
 inline constexpr auto psionProBootOs = "psion-pro-os.bin";
 inline constexpr auto psionProBootCard = "psion-pro-boot.img";
@@ -1015,11 +1014,7 @@ inline void clearPsionProBootInputs(const QString& dir) {
     QFile::remove(dir + '/' + psionProBootCard);
 }
 inline bool packableName(const QString& name) {
-    if (ignoredName(name) || name.contains('/')) return false;
-    return name == "sd.frondsd" || name == "sd2.frondsd" || name == "ms.frondms" || name == "ms.frondmsp" || name == "nand.frondnand" ||
-           name == "nand.frondnand.gz" || name == "slot.json" || name == "slot2.json" ||
-           name.endsWith(".frond.settings.json") ||
-           (name.endsWith(".frond") && !name.endsWith(".frond.new"));
+    return !name.startsWith(".dup-") && frondMachine::packable(name.toStdString(), false);
 }
 inline bool tempName(const QString& name) {
     return name.contains(".frond.tmp-") || name.contains(".frondsd.tmp-") || name.contains(".frondms.tmp-") ||
@@ -1070,10 +1065,9 @@ inline bool taken(const QString& folder, const QString& name) {
 
 // "Palm TX", then "Palm TX 2" and so on.
 inline QString freeName(const QString& folder, const QString& base) {
-    if (!taken(folder, base)) return base;
-    int n = 2;
-    while (taken(folder, base + ' ' + QString::number(n))) n++;
-    return base + ' ' + QString::number(n);
+    return QString::fromStdString(frondMachine::freeName(base.toStdString(), false, [&](const std::string& candidate) {
+        return taken(folder, QString::fromStdString(candidate));
+    }));
 }
 
 // The disk space a file takes, less than its size when it has holes.
@@ -1272,13 +1266,17 @@ inline QList<Info> list(const QString& folder) {
 // A session that has not been saved yet. Returns false if the marker couldn't be written or already exists.
 inline bool create(const QString& folder, const QString& name, const QString& deviceId) {
     const auto dir = machineDir(folder, name);
-    if (!QDir().mkpath(dir)) return false;
+    if (!frondMachine::reserve(folder.toStdU16String(), name.toStdString())) return false;
     QFile marker(markerPath(filePath(folder, name)));
     if (!marker.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
         QDir().rmdir(dir);
         return false;
     }
-    return marker.write(deviceId.toUtf8()) >= 0;
+    const auto bytes = deviceId.toUtf8();
+    if (marker.write(bytes) == bytes.size() && marker.flush()) return true;
+    marker.remove();
+    QDir().rmdir(dir);
+    return false;
 }
 
 // Takes the first free name starting at 'base' by writing its marker. Returns the name, or empty on failure.
@@ -1713,34 +1711,22 @@ inline QString rename(const QString& folder, const Info& info, const QString& wa
     if (!tryLockSession(lock, info.path)) return QStringLiteral("This machine is open in another Frond.");
     const auto oldFrond = QFileInfo(info.path).fileName();
     const auto newFrond = name + ".frond";
-    if (!QDir().mkdir(newDir)) return QStringLiteral("Couldn't rename the machine.");
+    if (!frondMachine::reserve(folder.toStdU16String(), name.toStdString()))
+        return QStringLiteral("Couldn't rename the machine.");
     QLockFile newLock(newDir + '/' + newFrond + ".lock");
     newLock.setStaleLockTime(0);
     if (!newLock.tryLock()) {
         QDir().rmdir(newDir);
         return QStringLiteral("Couldn't rename the machine.");
     }
-    const auto renamed = [&](const QString& file) {
-        for (const auto& suffix : {QString(), QStringLiteral(".new"), QStringLiteral(".settings.json"), QStringLiteral(".work"),
-                                   QStringLiteral(".core"), QStringLiteral(".sync-id")})
-            if (file == oldFrond + suffix) return newFrond + suffix;
-        return file;
-    };
-    QList<QPair<QString, QString>> moved;
-    bool ok = true;
+    frondMachine::Moves moves;
     for (const auto& entry : QDir(oldDir).entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot)) {
         if (entry.fileName() == oldFrond + ".lock") continue;
-        const auto to = newDir + '/' + renamed(entry.fileName());
-        std::error_code error;
-        std::filesystem::rename(entry.absoluteFilePath().toStdString(), to.toStdString(), error);
-        if (error) { ok = false; break; }
-        moved.append({entry.absoluteFilePath(), to});
+        const auto file = entry.fileName().toStdString();
+        moves.emplace_back(std::filesystem::u8path(file), std::filesystem::u8path(
+            frondMachine::renamed(file, oldFrond.toStdString(), newFrond.toStdString())));
     }
-    if (!ok) {
-        for (const auto& [from, to] : moved) {
-            std::error_code back;
-            std::filesystem::rename(to.toStdString(), from.toStdString(), back);
-        }
+    if (!frondMachine::publish(oldDir.toStdU16String(), newDir.toStdU16String(), moves)) {
         newLock.unlock();
         QDir().rmdir(newDir);
         return QStringLiteral("Couldn't rename the machine.");
@@ -1766,12 +1752,8 @@ inline QString remove(const Info& info, const CopyProgress& progress = {}) {
         if (!info.saved || !info.old)
             if (const auto error = frondCards::keepCardOf(frondCards::sessionsOf(dir), dir, progress); !error.isEmpty()) return error;
         const auto own = QFileInfo(info.path).fileName() + ".lock";
-        for (const auto& entry : QDir(dir).entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot)) {
-            if (entry.fileName() == own) continue;
-            const bool gone = entry.isDir() && !entry.isSymLink() ? QDir(entry.absoluteFilePath()).removeRecursively()
-                                                                  : QFile::remove(entry.absoluteFilePath());
-            if (!gone) return QStringLiteral("Couldn't delete the machine.");
-        }
+        if (!frondMachine::removeContents(dir.toStdU16String(), own.toStdU16String()))
+            return QStringLiteral("Couldn't delete the machine.");
         lock.unlock();
         QFile::remove(dir + '/' + own);
         if (!QDir().rmdir(dir) && QFileInfo::exists(dir)) return QStringLiteral("Couldn't delete the machine.");
@@ -1796,9 +1778,9 @@ inline QString baseNameOf(const QString& folder, const QString& name) {
 // The next free "<base> N" for a copy of `name`, counting up from 2.
 inline QString copyName(const QString& folder, const QString& name) {
     const auto base = baseNameOf(folder, name);
-    int n = 2;
-    while (taken(folder, base + ' ' + QString::number(n))) n++;
-    return base + ' ' + QString::number(n);
+    return QString::fromStdString(frondMachine::freeName(base.toStdString(), true, [&](const std::string& candidate) {
+        return taken(folder, QString::fromStdString(candidate));
+    }));
 }
 
 // What a copy of a machine with a card gets: the same card linked to both, a copy of the card,
@@ -1840,7 +1822,7 @@ inline QString duplicate(const QString& folder, const Info& info, QString* newNa
         QString linkTo;
     };
     SlotCopy copies[frondCards::slotCount];
-    bool hadCard = false;
+    bool hadCard = false, linkAway = false;
     for (int n = 0; n < frondCards::slotCount; ++n) {
         auto& c = copies[n];
         c.slot = info.saved ? frondCards::readSlot(fromDir, n) : frondCards::Slot{};
@@ -1848,19 +1830,22 @@ inline QString duplicate(const QString& folder, const Info& info, QString* newNa
         c.holds = !cardFile.isEmpty() && frondCards::readCard(frondCards::entryDir(library, c.slot.card), &c.card);
         if (!cardFile.isEmpty() && !c.holds) return failed;
         c.linkTo = !c.slot.link.isEmpty() ? c.slot.link : c.holds ? c.slot.card : QString();
-        if (choice == CardChoice::copy && !c.holds && !c.linkTo.isEmpty())
-            return QStringLiteral("Its card isn't in it. Link it or leave it out.");
+        linkAway |= !c.holds && !c.linkTo.isEmpty();
         hadCard |= c.holds || !c.linkTo.isEmpty();
     }
-    // No library card: copy whatever the folder has, as a load would settle it (a save that only
-    // got as far as its full card copy). Reconcile moves the copy's card in.
-    if (!hadCard) choice = CardChoice::copy;
+    using frondMachine::Cards;
+    const auto requested = choice == CardChoice::copy ? Cards::Copy :
+                           choice == CardChoice::link ? Cards::Link : Cards::None;
+    const auto plan = frondMachine::duplicateCards(requested, hadCard, linkAway);
+    if (plan == Cards::Missing) return QStringLiteral("Its card isn't in it. Link it or leave it out.");
+    if (plan == Cards::Copy) choice = CardChoice::copy;
     // Built in a hidden folder that list() ignores, under its own lock, and renamed into place when complete.
     const auto hidden = folder + "/.dup-" + QString::number(QCoreApplication::applicationPid()) + '-' +
                         QString::number(QDateTime::currentMSecsSinceEpoch());
     QLockFile hold(hidden + ".lock");
     hold.setStaleLockTime(0);
-    if (!hold.tryLock() || !QDir().mkpath(hidden)) return failed;
+    if (!hold.tryLock() || !frondMachine::reserve(folder.toStdU16String(), QFileInfo(hidden).fileName().toStdString()))
+        return failed;
     const QString dest = hidden;
     QString name = copyName(folder, info.name);
     const auto fail = [&](const QString& message) {
@@ -2575,7 +2560,9 @@ inline QString exportFile(const Info& info, const QString& to, const std::functi
     QLockFile sourceLock(info.path + ".lock");
     sourceLock.setStaleLockTime(0);
     const bool hasCf = frondFirmware::hasCompactFlash(info.device);
-    if (!tryLockSession(sourceLock, info.path) && (hasCf || frondFirmware::isLifeDrive(frondFirmware::deviceFromId(info.device)) || frondFirmware::isSibo(frondFirmware::deviceFromId(info.device))))
+    const auto device = frondFirmware::deviceFromId(info.device);
+    if (!frondMachine::canExport(tryLockSession(sourceLock, info.path), hasCf || frondFirmware::isLifeDrive(device),
+                                 frondFirmware::isSibo(device), false))
         return frondFirmware::isZaurus(frondFirmware::deviceFromId(info.device))
             ? QStringLiteral("Stop the Zaurus before exporting it.")
             : QStringLiteral("Stop the machine before exporting it.");

@@ -49,6 +49,11 @@ std::optional<MessagingRouter::Delivery> MessagingRouter::Pending(std::string_vi
     return next == route.queue.end() ? std::nullopt : std::optional<Delivery>(*next);
 }
 
+bool MessagingRouter::Reject(std::string_view destination, uint64_t id) {
+    // The in-memory router keeps no delivery history.
+    return MessagingRouter::Acknowledge(destination, id);
+}
+
 bool MessagingRouter::Acknowledge(std::string_view destination, uint64_t id) {
     const auto canonical = CanonicalNumber(destination);
     const std::lock_guard lock(mutex);

@@ -2318,7 +2318,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             zaurusSdFamily->setCurrentIndex(zaurusSdFamily->findData(zaurusSdFamilyState));
             refresh();
             if (initial && !stopping) {
-                zaurusUsbDriveStartup = (deviceTypeIsSpitz5(int(runningDevice)) || frondFirmware::isTosa(runningDevice)) && send("zaurus-usb-host");
+                zaurusUsbDriveStartup = runningRules::queryZaurusUsbHost(runningDevice, command) && send("zaurus-usb-host");
                 if (!zaurusUsbDriveStartup) send("network-state");
             }
             return;
@@ -2920,7 +2920,13 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (!stopping && (command == "cf-state" || command == "cf-protection")) {
             if (deviceTypeIsZaurus5(int(runningDevice))) {
                 if (zaurusSdFamilyState.isEmpty() && send("zaurus-sd-family")) return;
-            } else if (send("network-state")) return;
+            } else {
+                if (!zaurusUsbDriveKnown && runningRules::queryZaurusUsbHost(runningDevice, command)) {
+                    zaurusUsbDriveStartup = send("zaurus-usb-host");
+                    if (zaurusUsbDriveStartup) return;
+                }
+                if (send("network-state")) return;
+            }
         }
         if (command == "network-state" || command == "network-mode") {
             const auto index = network->findData(message);
