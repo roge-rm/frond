@@ -116,6 +116,9 @@ struct PsionPimSync::Session : std::enable_shared_from_this<Session> {
     bool changeOpen{false};
     std::shared_ptr<const frondSync::SyncOptions> chosenOptions;
     std::function<bool(const Plan&)> review;
+    frondSync::SyncJudge* judge{nullptr};
+    std::optional<std::string> expected;
+    bool changedMeanwhile{false};
     bool previewOnly{false}, checkpointed{false};
     using Journal = PsionSyncJournal;
     using Step = Journal::Step;
@@ -313,9 +316,11 @@ struct PsionPimSync::Session : std::enable_shared_from_this<Session> {
     void MergeAgenda(const std::string& scope, std::string& error) {
         using frondSync::PimAction;
         using frondSync::PimKind;
-        if (profile.GetPimAction(key, PimKind::calendar) == PimAction::skip &&
-            profile.GetPimAction(key, PimKind::tasks) == PimAction::skip)
-            return;
+        auto skipped = [&](PimKind kind) {
+            const PimAction action = profile.GetPimAction(key, kind);
+            return (judge ? judge->Action(kind, action) : action) == PimAction::skip;
+        };
+        if (skipped(PimKind::calendar) && skipped(PimKind::tasks)) return;
         Stage("agenda");
         const std::string pathKey = "agenda-path:" + scope;
         agendaFingerprintKey = "agenda-fingerprint:" + scope;
@@ -329,7 +334,7 @@ struct PsionPimSync::Session : std::enable_shared_from_this<Session> {
             agendaNote = "Agenda left as it is: this file differs from the last synced Agenda.";
             return;
         }
-        agenda = std::make_unique<frondSync::EpocAgendaSync>(profile, key, scope);
+        agenda = std::make_unique<frondSync::EpocAgendaSync>(profile, key, scope, judge);
         if (!agenda->Run(agendaOriginal, agendaUpdated, agendaCounts, error)) throw std::runtime_error(error);
         if (!agenda->Skipped().empty()) {
             agendaNote = "Agenda left as it is: " + agenda->Skipped();
@@ -342,10 +347,20 @@ struct PsionPimSync::Session : std::enable_shared_from_this<Session> {
             throw std::runtime_error(error);
     }
 
-    std::string PlanToken() {
+    // Everything the merge goes by: both sides, their links, the rules, and which device and profile.
+    std::string PlanToken(const std::vector<std::string>& scopes) {
         using frondSync::PimKind;
         auto hash = [](const Bytes& b) { return frondSync::Sha256Hex(b.data(), b.size()); };
-        std::string all = hash(original) + (hasAgenda ? hash(agendaOriginal) : "");
+        std::string all = hash(original) + (hasAgenda ? hash(agendaOriginal) : "") + "\n" + key + "\n" + std::to_string(info.id);
+        if (judge) all += "\n" + judge->Text();
+        std::string error;
+        for (const auto& scope : scopes) {
+            all += "\nlinks";
+            for (const auto& l : profile.PimLinks(scope, error))
+                all += ";" + std::to_string(l.guestId) + "." + std::to_string(l.recordId) + "." + std::to_string(l.revision) +
+                       "." + l.guestHash;
+        }
+        if (!error.empty()) throw std::runtime_error(error);
         for (const PimKind kind : {PimKind::contacts, PimKind::calendar, PimKind::tasks}) {
             all += "\n" + std::to_string(int(profile.GetPimAction(key, kind)));
             for (const auto& r : profile.PimRecords(kind, true))
@@ -402,11 +417,19 @@ struct PsionPimSync::Session : std::enable_shared_from_this<Session> {
                 }
             }
             if (!hasAgenda && before) journal.agenda = before->agenda;
-            if (review) token = PlanToken();
-            if (!profile.BeginPimChange(error)) throw std::runtime_error(error);
-            changeOpen = true;
             const std::string scope = key + "/" + assignment.generation;
             using frondSync::PimKind;
+            const std::vector<std::string> contactScopes{scope + contactsScope};
+            const std::vector<std::string> agendaScopes{scope + "/agenda/" + PimKindName(PimKind::calendar),
+                                                        scope + "/agenda/" + PimKindName(PimKind::tasks)};
+            if (review) {
+                auto scopes = agendaScopes;
+                if (hasContacts) scopes.push_back(contactScopes[0]);
+                token = PlanToken(scopes);
+                if (judge && expected && *expected != token) judge->planOnly = true;
+            }
+            if (!profile.BeginPimChange(error)) throw std::runtime_error(error);
+            changeOpen = true;
             std::map<int64_t, int64_t> revisions;
             for (const PimKind kind : {PimKind::contacts, PimKind::calendar, PimKind::tasks}) {
                 std::vector<frondSync::PimRecord> records;
@@ -414,26 +437,24 @@ struct PsionPimSync::Session : std::enable_shared_from_this<Session> {
                 for (const auto& r : records) revisions[r.id] = r.revision;
             }
             if (hasContacts) {
-                const std::vector<std::string> scopes{scope + contactsScope};
-                Apply(contactsLinks, scopes);
-                sync = std::make_unique<frondSync::EpocContactSync>(profile, key, scope, true);
+                Apply(contactsLinks, contactScopes);
+                sync = std::make_unique<frondSync::EpocContactSync>(profile, key, scope, true, judge);
                 if (!sync->Run(original, updated, counts, error)) throw std::runtime_error(error);
                 frondSync::EpocContacts book;
                 if (!updated.empty() && book.Load(updated, error)) next = book.NextId();
-                Note(journal.contacts, updated, next, scopes, revisions);
+                Note(journal.contacts, updated, next, contactScopes, revisions);
             }
             if (hasAgenda) {
-                const std::vector<std::string> scopes{scope + "/agenda/" + PimKindName(PimKind::calendar),
-                                                      scope + "/agenda/" + PimKindName(PimKind::tasks)};
-                Apply(agendaLinks, scopes);
+                Apply(agendaLinks, agendaScopes);
                 MergeAgenda(scope, error);
                 frondSync::EpocAgenda book;
                 if (!agendaUpdated.empty() && book.Load(agendaUpdated, error)) next = book.LastUid();
-                Note(journal.agenda, agendaUpdated, next, scopes, revisions);
+                Note(journal.agenda, agendaUpdated, next, agendaScopes, revisions);
             }
             // Committed with the rest, so a journal that couldn't be removed isn't taken up again.
             if (!profile.SetDeviceValue(key, journalKey, journal.id, &error)) throw std::runtime_error(error);
         } catch (const std::exception& e) {
+            if (judge && judge->Stopped()) return EndUnwritten();
             return Fail(e.what());
         }
         // A staged file nothing will be written over goes, or it could be taken for the real one later.
@@ -441,10 +462,36 @@ struct PsionPimSync::Session : std::enable_shared_from_this<Session> {
         const bool cleanAgenda = hasAgenda && agendaLeft.found && !agendaLeft.adopt && agendaUpdated.empty();
         const bool writes = !updated.empty() || !agendaUpdated.empty() || contactsLeft.adopt || agendaLeft.adopt ||
                             cleanContacts || cleanAgenda;
-        if (review && !review({hasContacts, bool(agenda), counts, agendaCounts, writes, token, agendaNote})) {
-            auto done = std::move(finished);
-            return done({errCancelled, "Nothing was written."});
-        }
+        if (review && !review({hasContacts, bool(agenda), counts, agendaCounts, writes, token, agendaNote})) return EndUnwritten();
+        auto self = shared_from_this();
+        auto go = [self, writes, cleanContacts, cleanAgenda] { self->WriteBack(writes, cleanContacts, cleanAgenda); };
+        // The Psion was in the user's hands while they thought about it.
+        if (!writes || !judge || !judge->Asked()) return go();
+        StillSame(hasContacts, contactsMissing ? stagedPath : contactsPath, original, "Contacts.cdb", [self, go] {
+            self->StillSame(self->hasAgenda, self->agendaMissing ? self->agendaPath + ".frond" : self->agendaPath,
+                            self->agendaOriginal, "Agenda", go);
+        });
+    }
+
+    void EndUnwritten() {
+        auto done = std::move(finished);
+        done({errCancelled, "Nothing was written."});
+    }
+
+    void StillSame(bool there, const std::string& path, const Bytes& was, const std::string& name, std::function<void()> then) {
+        if (!there) return then();
+        auto self = shared_from_this();
+        remote->Read(path, [self, &was, name, then](int32_t s, Bytes now) {
+            if (s != errNone) return self->Fail(name + ": " + ErrorText(s));
+            if (now != was) {
+                self->changedMeanwhile = true;
+                return self->Fail(name + " changed on the Psion during the sync. Nothing was written. Sync again.");
+            }
+            then();
+        });
+    }
+
+    void WriteBack(bool writes, bool cleanContacts, bool cleanAgenda) {
         if (!KeepCopies(writes) && writes) return Fail("Couldn't keep a copy of the Psion's files in " + keep.u8string() + ".");
         if (writes) Stage("writing");
         auto self = shared_from_this();
@@ -852,6 +899,8 @@ void PsionPimSync::Start(Remote& remote, std::function<void(JobResult)> done) {
     session->agendaAlarms = agendaAlarms;
     session->chosenOptions = chosen;
     session->review = review;
+    session->judge = judge;
+    session->expected = expected;
     session->previewOnly = previewOnly;
     session->checkpointed = checkpointed;
     auto kept = session;
@@ -866,6 +915,8 @@ void PsionPimSync::Start(Remote& remote, std::function<void(JobResult)> done) {
 void PsionPimSync::PuttingBack(const std::string& path, bool done) {
     if (session) session->PuttingBack(path, done);
 }
+
+bool PsionPimSync::ChangedMeanwhile() const { return session && session->changedMeanwhile; }
 
 bool PsionPimSync::Settle(bool ok, std::string& message) {
     if (!owns || settled) return true;
