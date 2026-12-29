@@ -57,10 +57,22 @@ class MipsRunner {
         } else c.access(kind, va, pa, size);
     }
 
+    struct TraceOp {
+        Lite a;
+        uint32_t pc, next, va, addr;
+        bool taken, uncached;
+        uint32_t destination;
+    };
+#ifdef MIPS_TRACE_TEST
+    friend struct TraceCostTest;
+#endif
+#include "mips_trace_cost.h"
+#include "mips_trace_memory.h"
+#include "mips_trace.h"
 #include "mips_copy.h"
 
     // Link branches inside one translated page. Recheck each word after stores.
-    template<bool direct>
+    template<bool direct, bool tracing = false>
     unsigned runPage(MipsCpu& c, MipsBus::FlatRam ram, uint32_t pa, unsigned left, uint32_t& last, bool granted = false) {
         unsigned limit = std::min(left, direct ? 128u : 32u);
         if (c.cp0.reg[1] > 31 || c.cp0.reg[6] > c.cp0.reg[1]) return 0;
@@ -97,7 +109,22 @@ class MipsRunner {
             t.pair = state >> 16;
         };
         unsigned state = pack(), pairPc = t.pairPc;
+#if defined(FROND_MIPS_EXPERIMENT) && defined(__linux__) && defined(__aarch64__)
+        Trace* recording = nullptr;
+#endif
         while (count < limit && ((c.pc ^ start) < 1024) && !(c.pc & 3)) {
+#if defined(FROND_MIPS_EXPERIMENT) && defined(__linux__) && defined(__aarch64__)
+            if constexpr (tracing) {
+                if (granted && wholePage && count && !recording && !c.delay && c.pc < last && limit - count >= 5) {
+                    unsigned n = traceRun(c, ram, pa & ~1023u, limit - count, last, state, pairPc, clocks, recording);
+                    if (n) {
+                        count += n;
+                        line = ~0u;
+                        continue;
+                    }
+                }
+            }
+#endif
             unsigned off = c.pc & 1023;
             uint32_t op;
             memcpy(&op, page + off, 4);
@@ -208,6 +235,13 @@ class MipsRunner {
             state = a.after;
             pairPc = c.pc + 4;
             last = c.pc;
+#if defined(FROND_MIPS_EXPERIMENT) && defined(__linux__) && defined(__aarch64__)
+            TraceOp* record = nullptr;
+            if (recording && recording->count < 64) {
+                record = &recording->ops[recording->count++];
+                *record = {a, last, 0, va, addr, false, uncached, 0};
+            }
+#endif
             if (a.bytes && !direct) {
                 c.decodedStep(op, 4, op, mips16::Normal);
             } else {
@@ -231,6 +265,12 @@ class MipsRunner {
                         target = ((c.pc + 4) & 0xf0000000) | ((op & 0x3ffffff) << 2);
                         if (m == 3) c.r[31] = int32_t(c.pc + 8);
                     } else taken = (int64_t(x) > 0) == bool(m & 1);
+#if defined(FROND_MIPS_EXPERIMENT) && defined(__linux__) && defined(__aarch64__)
+                    if (record) {
+                        record->taken = taken;
+                        record->destination = target;
+                    }
+#endif
                     c.predict(taken, target);
                     if (likely && !taken) {
                         c.delay = false;
@@ -292,6 +332,17 @@ class MipsRunner {
                 if (a.store) touch<MipsBus::Write>(c, va, addr, a.bytes);
                 else touch<MipsBus::Read>(c, va, addr, a.bytes);
             }
+#if defined(FROND_MIPS_EXPERIMENT) && defined(__linux__) && defined(__aarch64__)
+            if (record) record->next = c.pc;
+            if (recording && (recording->count == 64 || c.pc == recording->ops[0].pc)) {
+                recording->compile();
+                recording = nullptr;
+            }
+            if (recording) {
+                ++count;
+                continue;
+            }
+#endif
             ++count;
             if constexpr (direct) {
                 if (c.pc < last && wholePage && limit - count >= 6 &&
@@ -304,6 +355,9 @@ class MipsRunner {
                 if (!page) break;
             }
         }
+#if defined(FROND_MIPS_EXPERIMENT) && defined(__linux__) && defined(__aarch64__)
+        if (recording) recording->compile();
+#endif
         if (count) {
             if constexpr (direct) {
                 unpack(state);
@@ -480,6 +534,10 @@ class MipsRunner {
         return true;
     }
 
+#if defined(FROND_MIPS_EXPERIMENT) || defined(FROND_MIPS_REFILL_ONLY)
+#include "mips_trace_refill.h"
+#endif
+
     unsigned runBudget(MipsCpu& c, MipsBus::FlatRam ram, unsigned pa, unsigned left, uint32_t& last) {
         const unsigned budget = clockBudget();
         const auto start = c.cost.cycles;
@@ -491,13 +549,28 @@ class MipsRunner {
             unsigned room = std::min({left - count, (budget - unsigned(elapsed)) / 6, 128u});
             if (!room) break;
             unsigned pc = c.pc;
-            unsigned n = runPage<true>(c, ram, pa, room, last, true);
+            unsigned n =
+#if defined(FROND_MIPS_EXPERIMENT) && defined(__linux__) && defined(__aarch64__)
+                traceEnabled() ? runPage<true, true>(c, ram, pa, room, last, true) :
+#endif
+                runPage<true>(c, ram, pa, room, last, true);
             count += n;
             if (count == left || (c.pc & 3)) break;
             if ((pc ^ c.pc) < 1024) {
                 pa = (pa & ~1023u) | (c.pc & 1023);
                 if (n < room) {
-                    if (!(c.cp0.reg[12] & 2) || !refillControl(c, ram, pa, last)) break;
+                    if (!(c.cp0.reg[12] & 2)) break;
+#if defined(FROND_MIPS_EXPERIMENT) || defined(FROND_MIPS_REFILL_ONLY)
+                    if (refillBlocks) {
+                        bool returned = false;
+                        unsigned k = runRefill(c, ram, pa, room - n, last, returned);
+                        count += k;
+                        if (!k || returned || count == left || !(c.pc & 1023)) break;
+                        pa += 4 * k;
+                        continue;
+                    }
+#endif
+                    if (!refillControl(c, ram, pa, last)) break;
                     if (++count == left || (c.pc & 1023) == 0) break;
                     pa += 4;
                 }
@@ -554,6 +627,8 @@ class MipsRunner {
     std::function<unsigned()> clockBudget;
     unsigned batchSize = 1;
     uint64_t batched{};
+    unsigned traceStats[4]{};
+    uint64_t traceOps{};
     uint64_t nativeOps{}, nativeLinks{};
     struct Stats {
         uint64_t blocks{}, decoded{}, redirect{}, fetch{}, data{}, other{};
@@ -570,6 +645,10 @@ class MipsRunner {
         fast = !single && env && !std::strcmp(env, "1");
         env = std::getenv("FROND_MIPS_LINES");
         lineRuns = !single && env && !std::strcmp(env, "1");
+#if defined(FROND_MIPS_EXPERIMENT) || defined(FROND_MIPS_REFILL_ONLY)
+        env = std::getenv("FROND_MIPS_REFILL");
+        if (!single && env && !std::strcmp(env, "1")) refillBlocks.reset(new RefillBlock[64]);
+#endif
         env = std::getenv("FROND_MIPS_NATIVE");
         if (!single && env && !std::strcmp(env, "1")) native.reset(new MipsNative);
     }
