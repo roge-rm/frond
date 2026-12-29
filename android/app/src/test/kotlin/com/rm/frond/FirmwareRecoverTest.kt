@@ -51,6 +51,18 @@ class FirmwareRecoverTest {
         assertEquals("old", file("nand.bin").readText())
     }
 
+    @Test fun droppedMarkerFollowsTheRecoveredPair() {
+        file("nor.bin", "new")
+        file("nor.bin.old", "old")
+        file("nand.bin.old", "old")
+        file("any-firmware.old", "")
+        assertTrue(Firmware.recover(targets()))
+        assertTrue(file("any-firmware").isFile)
+        assertFalse(file("any-firmware.old").exists())
+        assertEquals("old", file("nor.bin").readText())
+        assertEquals("old", file("nand.bin").readText())
+    }
+
     @Test fun nothingToDo() {
         file("nor.bin", "a")
         Firmware.recover(targets())

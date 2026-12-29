@@ -4,10 +4,7 @@
 #include <string>
 #include <vector>
 
-#include "lifedrive_import.h"
-#include "treo600_import.h"
-#include "tungsten_import.h"
-#include "tungsten_t5_import.h"
+#include "Firmware.h"
 
 namespace {
 std::string FilePath(JNIEnv* env, jstring value) {
@@ -22,16 +19,13 @@ std::string FilePath(JNIEnv* env, jstring value) {
 extern "C" JNIEXPORT jint JNICALL Java_com_rm_frond_TungstenRom_identify(
     JNIEnv* env, jclass, jstring file) {
     const auto path = FilePath(env, file);
-    // TungstenRom.Split.TREO_600 follows the split ROMs.
-    if (treo600Firmware::IsUpdater(path)) return 4;
-    return static_cast<jint>(tungstenFirmware::IdentifySplitRom(path));
+    return static_cast<jint>(frondImages::identify(path));
 }
 
 extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_TungstenRom_convert(
     JNIEnv* env, jclass, jstring input, jstring output) {
     const auto from = FilePath(env, input), to = FilePath(env, output);
-    const auto result = treo600Firmware::IsUpdater(from) ? treo600Firmware::ImportUpdater(from, to)
-                                                         : tungstenFirmware::ImportSplitRom(from, to);
+    const auto result = frondImages::extract(frondImages::identify(from), from, to);
     return env->NewStringUTF(result.c_str());
 }
 
@@ -42,12 +36,11 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_PalmUpdater_identify(
     const auto end = input.tellg();
     if (end <= 0) return nullptr;
     const auto size = static_cast<size_t>(end);
-    if (!other && !tungstenT5Firmware::UpdaterSize(size) && !lifeDriveFirmware::UpdaterSize(size)) return nullptr;
+    if (!frondImages::candidate(size, other)) return nullptr;
     std::vector<uint8_t> bytes(size);
     if (!input.seekg(0) || !input.read(reinterpret_cast<char*>(bytes.data()), end)) return nullptr;
-    const char* found = tungstenT5Firmware::IsStockUpdater(bytes.data(), size) ? "palm-tungsten-t5\t1"
-        : lifeDriveFirmware::IsStockUpdater(bytes.data(), size) ? "palm-lifedrive\t1"
-        : other && tungstenT5Firmware::IsUpdater(bytes.data(), size) ? "palm-tungsten-t5\t0"
-        : other && lifeDriveFirmware::IsUpdater(bytes.data(), size) ? "palm-lifedrive\t0" : nullptr;
-    return found ? env->NewStringUTF(found) : nullptr;
+    const auto found = frondImages::inspect(bytes.data(), size, other);
+    const auto* name = deviceName5(found.device);
+    if (!name) return nullptr;
+    return env->NewStringUTF((std::string(name) + (found.stock ? "\t1" : "\t0")).c_str());
 }

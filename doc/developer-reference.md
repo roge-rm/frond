@@ -1019,6 +1019,18 @@ Desktop uses `SessionStore.h` and Android uses `Sessions.kt` with the shared rul
 - Use `publish` only between private or locked folders. It moves the listed entries and reverses completed moves on failure. Keep the source folder until the move succeeds.
 - To delete a machine, hold its run lock, return its cards to the library and call `removeContents`. The caller removes the lock and empty folder last.
 
+## Firmware API
+
+Use `frondImages` in `core/src/common/Firmware.h`. The desktop picker and Android’s `FirmwareStore`, `TungstenRom` and `PalmUpdater` use the same routines.
+
+- `layout` gives the primary file name and whether a second NAND file is required, optional or unused. The Treo 650, Microsoft Device Emulator and Sony Ericsson firmware sets have their own selectors.
+- `identify` and `model` recognise the split Tungsten T and T2 archives and the Treo 600 updater. Use `extract` to build the ROM in a scratch file. `candidate` and `inspect` check Tungsten T5 and LifeDrive updaters.
+- Validate the staged files with the device loader before calling `install`. Under the firmware lock, call `recover` before staging and keep the lock through installation. Desktop uses `.part` and Android uses `.new`. An omitted optional NAND removes the previous image. On a failed move, installation tries to restore the old files and the unsupported firmware marker.
+
+For three-part firmware, use `frondImages::RitaSet` in `core/src/common/RitaSet.h`. Choose `Family::PSeries` (32 MiB per file) or `Family::S80` (40 MiB). Android uses `RitaFirmware` with `s80 = true` for Series 80. Only P-series sets can carry the `any-firmware` marker.
+
+Under `active-set.lock`, write and flush `core.bin`, `language.bin` and `c-drive.bin` in a fresh `set-` directory with a six-character ASCII letter or digit suffix. Call `activate` after validation. It replaces the ten-byte `active-set` file atomically and removes old sets only after flushing the directory. Use `active` to read the selected directory name and `remove` under the lock to clear the selection and sets.
+
 ## Peripherals API
 
 Use `frondPeripheral::Peripherals` in `core/src/common/Peripherals.h` with the device type. Android uses `Peripherals.kt` with the device ID. The device profile lists present and working hardware. Use `hardware` to tell absent hardware from a pending driver. It includes the Spitz USB host on the shared cable connector.
