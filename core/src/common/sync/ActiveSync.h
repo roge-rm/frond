@@ -174,6 +174,16 @@ class ActiveSyncSession {
     std::atomic<bool> running{false}, kept{false}, rapiUnavailable{false}, passwordCancelled{false};
 };
 
+// Starts a Desktop AirSync sync on the handheld and waits until it's over, for whoever serves its connections. Returns
+// why it failed, or nothing.
+struct DesktopSyncHost {
+    std::function<std::chrono::steady_clock::time_point()> now;
+    std::function<bool()> ended;                          // the link is gone or the sync was stopped
+    std::function<void(std::chrono::milliseconds)> rest;  // waits about this long
+};
+std::string RunDesktopSync(FrondRapi* client, AirSyncServer& server, uint32_t pcId, const std::string& guid,
+                           const std::vector<PimKind>& kinds, const ActiveSyncSession::Waits& waits, const DesktopSyncHost& host);
+
 }  // namespace frondSync
 
 #endif

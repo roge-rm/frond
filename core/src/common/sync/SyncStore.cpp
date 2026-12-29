@@ -1106,6 +1106,11 @@ std::string SyncProfile::OlderCopy() {
     return q.Row() ? q.Text(0) : std::string();
 }
 
+std::string SyncProfile::UpgradeNote() {
+    return upgraded ? "The sync profile was upgraded. Earlier versions of Frond can't open it any more, the old one is kept as " +
+                          OlderCopy() + "." : std::string();
+}
+
 constexpr const char* heldOps[] = {"add", "edit", "delete"};
 
 std::vector<PimHeld> SyncProfile::HeldChanges(const std::string& scope, std::string& error) {

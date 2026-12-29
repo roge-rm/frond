@@ -193,6 +193,8 @@ class SyncProfile {
     std::string OlderCopy();
     // True when this Open did it.
     bool Upgraded() const { return upgraded; }
+    // A sentence for the user about it, empty when it didn't.
+    std::string UpgradeNote();
     void Close();
     bool IsOpen() const { return db; }
     // This profile's HotSync PC ID, made once at random; a handheld whose last sync PC is this

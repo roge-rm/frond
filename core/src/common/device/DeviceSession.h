@@ -38,7 +38,8 @@ class Session {
     bool Usable() const { return usable; }
 
     // Ends the running call with cancelled, once the device's answer in hand is in or its time is up, and every call
-    // after it until ClearCancel. An organiser sync that has begun to write finishes first.
+    // after it until ClearCancel. An organiser sync that has begun to write finishes first, except on Windows Mobile,
+    // which stops between two answers and finishes the next time.
     void Cancel();
     void ClearCancel() { cancelled = false; }
 
