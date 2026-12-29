@@ -5,8 +5,8 @@
 // Restore into a fresh board with its own CPU. Discard the runner after loading.
 template<class A>
 void be300State(A& a, Be300Board& b, MipsCpu& cpu) {
-    uint32_t version = 5;
-    a.Do32(version).Require(version >= 1 && version <= 5, "BE-300 version");
+    uint32_t version = 6;
+    a.Do32(version).Require(version >= 1 && version <= 6, "BE-300 version");
     cpu.state(a);
     b.units.state(a);
     if constexpr (A::loading) b.raw.resize(528 * 32768);
@@ -39,5 +39,19 @@ void be300State(A& a, Be300Board& b, MipsCpu& cpu) {
         a.Do8(cfg.option).Do8(cfg.status).Do8(cfg.pins).Do8(cfg.copy);
         b.cf.ata.SaveLoad(a);
         a.Require(b.cf.ata.ValidTransfer(sectors), "BE-300 CF transfer");
+    }
+    // The peer belongs to the host. Reopen an attached port with empty host queues.
+    if (version >= 6) {
+        bool attached = bool(b.dock);
+        auto& u = b.uart;
+        a.DoBool(attached).DoBool(b.socketEvent).Do32(b.dockClocks)
+            .Do8(b.setupIndex).Do8(b.lineState)
+            .DoBuffer(b.usbFifo,sizeof b.usbFifo)
+            .Do8(u.ier).Do8(u.lcr).Do8(u.mcr).Do8(u.msr).Do8(u.scratch)
+            .Do8(u.dll).Do8(u.dlm).DoBool(u.empty)
+            .Require(!attached || b.asic[0x8010] == 8 || b.asic[0x8010] == 12, "BE-300 dock")
+            .Require(b.dockClocks < 1024, "BE-300 dock clock");
+        if constexpr (A::loading)
+            if (attached) b.dock = std::make_shared<be300::DockLink>();
     }
 }

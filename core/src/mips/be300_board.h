@@ -1,5 +1,7 @@
 #pragma once
 #include "be300_cf.h"
+#include "be300_dock.h"
+#include <memory>
 #include "../common/be300_image.h"
 #include "vr41xx_units.h"
 #include <cstring>
@@ -13,6 +15,84 @@ struct Be300Board : MipsBus {
     uint8_t rom[16384]{};
     unsigned command{}, address{}, addressBytes{}, column{}, page{};
     uint8_t buffer[528]{}, status = 0x40;
+
+    std::shared_ptr<be300::DockLink> dock;
+    be300::Uart uart;
+    uint32_t dockClocks{};
+    uint8_t usbFifo[64]{};
+    bool socketEvent{};
+    uint8_t setupIndex{}, lineState{};
+    void usbIrq() {
+        unsigned status = 0;
+        for (int i=0; i<12; i+=4) status |= asic[0x1464+i] & ~asic[0x1470+i];
+        if (status) asic[0x1324] |= 16;
+        else asic[0x1324] &= ~16u;
+        interrupt(7, (asic[0x1324] & asic[0x132c]) != 0);
+    }
+    // COM7 bulk OUT uses the receive FIFO. EP1 bulk IN uses the RAM DMA ring.
+    void usbPoll() {
+        if (!(asic[0x1308]&1) || asic[0x14d8]) return;
+        unsigned speed;
+        bool ready;
+        uint8_t modem = dock->status(speed,ready);
+        uint8_t state = ((modem & 32) ? 1 : 0) | ((modem & 16) ? 2 : 0);
+        if (!asic[0x1534]) {
+            asic[0x1450] |= 128;
+            asic[0x1534] = 1;
+            asic[0x146c] |= 4;
+            usbIrq();
+            return;
+        }
+        if (state != lineState && !(asic[0x1468]&1)) {
+            // SET_CONTROL_LINE_STATE on the default interface.
+            setupIndex = 0;
+            lineState = state;
+            asic[0x1468] |= 0x21;
+            usbIrq();
+            return;
+        }
+        if (asic[0x1454]&16) { asic[0x1454] &= ~16u; asic[0x1464] |= 4; usbIrq(); }
+        if (!ready) return;
+        uint8_t value{};
+        while (asic[0x14d8] < 64 && dock->byte(value,false))
+            usbFifo[asic[0x14d8]++] = value;
+        asic[0x1454] |= 8;
+        asic[0x1468] |= 4;
+        usbIrq();
+    }
+    void dockIrq() {
+        if (dock && asic[0x8010] == 12) usbPoll();
+        if (dock && asic[0x8010] == 8) {
+            uart.poll(*dock);
+            if (uart.reason() != 1) asic[0x8004] |= 16;
+        }
+        interrupt(4, (asic[0x8004] & asic[0x8005]) != 0);
+    }
+    void plug(std::shared_ptr<be300::DockLink> link, bool usb) {
+        if (dock) dock->stop(true);
+        dock = std::move(link);
+        uart = {};
+        dockClocks = 0;
+        setupIndex = lineState = asic[0x1534] = 0;
+        asic[0x14d8] = 0;
+        asic[0x1454] &= ~8u;
+        asic[0x1468] &= ~4u;
+        interrupt(7,false);
+        asic[0x8010] = dock ? (usb ? 12 : 8) : 0;
+        socketEvent = true;
+        asic[0x8004] = 1;
+        dockIrq();
+    }
+    // usb.dll writes one descriptor byte per word starting at 0x153c.
+    Bytes descriptor(unsigned type) const {
+        if (!dock || asic[0x8010] != 12 || !(asic[0x1308]&1)) return {};
+        unsigned start = type == 1 ? 0x153c : 0x1584;
+        unsigned length = type == 1 ? asic[start] : asic[start + 8];
+        if ((type != 1 && type != 2) || length > (0x1620-start)/4) return {};
+        Bytes out;
+        for (unsigned i=0; i<length; ++i) out.push_back(asic[start+4*i]);
+        return out;
+    }
 
     Be300Cf cf;
     // nk 800a9810 checks bit 1 for a card change and bit 0 for ATA.
@@ -216,12 +296,16 @@ struct Be300Board : MipsBus {
         }
     }
     bool quiet(const MipsCpu& cpu, unsigned clocks) const {
-        return !cf.camera.running() && !resetRequested && (!watchdog || watchdog > clocks) &&
+        return !dock && !cf.camera.running() && !resetRequested && (!watchdog || watchdog > clocks) &&
                (!down || scan + clocks < units.hz * 9 / 200) &&
                audioClock + uint64_t(clocks) * 44100 < units.hz && units.quiet(cpu, clocks);
     }
 
     void advance(MipsCpu& cpu, unsigned clocks) {
+        if (dock && (dockClocks += clocks) >= 1024) {
+            dockClocks %= 1024;
+            dockIrq();
+        }
         units.advance(cpu, clocks);
         sample(clocks);
         if (cpu.cp0.power == MipsCpu::Suspend) {
@@ -265,6 +349,12 @@ struct Be300Board : MipsBus {
         uint64_t pins{};
         units.read(0xf000144,2,pins);
         units.restart(cpu,reset);
+        if (reset && dock) {
+            uart = {};
+            dock->stop(false);
+            asic[0x8004] = 1;
+            dockIrq();
+        }
         for (unsigned pin : {2u, 10u, 11u, 12u}) units.gpio(pin,pins & (1u << pin));
     }
 
@@ -421,6 +511,27 @@ struct Be300Board : MipsBus {
         else if (a - 0x1fc00000u <= sizeof rom - n) v = load(rom + (a - 0x1fc00000u), n);
         else if (a - 0xa000000 <= asic.size() - n) {
             a -= 0xa000000;
+            if (dock && asic[0x8010] == 12 && a == 0x14cc && setupIndex < 8) {
+                uint8_t setup[8]{0x21,0x22,lineState};
+                v = setup[setupIndex++];
+                if (setupIndex == 8) { asic[0x1468] &= ~1u; usbIrq(); }
+                return true;
+            }
+            if (dock && asic[0x8010] == 12 && a == 0x14d4 && asic[0x14d8] && asic[0x14d8] <= 64) {
+                v = usbFifo[0];
+                memmove(usbFifo,usbFifo+1,--asic[0x14d8]);
+                if (!asic[0x14d8]) {
+                    asic[0x1454] &= ~8u;
+                    asic[0x1468] &= ~4u;
+                    usbIrq();
+                }
+                return true;
+            }
+            if (dock && asic[0x8010] == 8 && a >= 0x8680 && a < 0x86a0) {
+                v = uart.io(*dock,(a-0x8680)/4,false,0);
+                dockIrq();
+                return true;
+            }
             if (a >= 0xc000 && (a < 0xe000 || (cf.camera.inserted && a < 0xe42e)) && cf.occupied()) {
                 v = cf.access(a,n,false,0,asic[0xa000] & 1);
                 cfIrq();
@@ -442,6 +553,18 @@ struct Be300Board : MipsBus {
         if (a < ram.size() && n <= ram.size() - a) store(&ram[a], n, v);
         else if (a - 0xa000000 <= asic.size() - n) {
             a -= 0xa000000;
+            if (dock && asic[0x8010] == 8 && a >= 0x8680 && a < 0x86a0) {
+                uart.io(*dock,(a-0x8680)/4,true,v);
+                dockIrq();
+                return true;
+            }
+            if (a == 0x8004 && (dock || socketEvent)) {
+                if (v & 1) socketEvent = false;
+                asic[a] &= ~v;
+                if (n >= 2) asic[a+1] = v >> 8;
+                dockIrq();
+                return true;
+            }
             if (a >= 0xc000 && (a < 0xe000 || (cf.camera.inserted && a < 0xe42e)) && cf.occupied()) {
                 cf.access(a,n,true,v,asic[0xa000] & 1);
                 cfIrq();
@@ -473,6 +596,27 @@ struct Be300Board : MipsBus {
                 v = (v & ~0x10000u) | (load(&asic[a], 4) & ~v & 0x10000u);
             if (a == 0x1cf4) asic[a] &= ~v;
             else store(&asic[a], n, v);
+            if (dock && asic[0x8010] == 12 && a >= 0x1300 && a < 0x1500) {
+                if (a == 0x1490) {
+                    if (v & 1) asic[0x146c] |= 8;
+                    if (v & 4) asic[0x1454] |= 16;
+                    if (v & 16) asic[0x1324] |= 8;
+                    asic[a] = 0;
+                }
+                if (a >= 0x147c && a <= 0x1484) asic[a-24] &= v;
+                if (a == 0x1328) asic[0x1324] &= ~v;
+                if (a == 0x132c) asic[0x1324] &= v;
+                if (a == 0x130c && (v & 1) && (asic[0x1310]&1)) {
+                    unsigned offset = load(&asic[0x1320],4) & 0x1fffffff;
+                    unsigned size = asic[0x131c];
+                    if (size <= 64 && offset <= ram.size()-size) {
+                        for (unsigned i=0;i<size;++i) dock->byte(ram[offset+i],true);
+                        asic[0x1324] |= 2;
+                    }
+                    asic[0x130c] = 0;
+                }
+                usbIrq();
+            }
             if (a == 0xa19c || a == 0xa1a0) eeprom.line(a == 0xa19c, v & 1);
             if (a == 0xa040) interrupt(1, load(&asic[0xa044], 2) & v);
             if (a == 8 || (a >= 0x10 && a < 0x50)) updateInterrupts();
