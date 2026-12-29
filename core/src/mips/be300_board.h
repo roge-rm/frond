@@ -181,6 +181,12 @@ struct Be300Board : MipsBus {
                 (uint32_t(uint16_t(std::clamp(right,-32768,32767))) << 16));
         }
     }
+    bool quiet(const MipsCpu& cpu, unsigned clocks) const {
+        return !resetRequested && (!watchdog || watchdog > clocks) &&
+               (!down || scan + clocks < units.hz * 9 / 200) &&
+               audioClock + uint64_t(clocks) * 44100 < units.hz && units.quiet(cpu, clocks);
+    }
+
     void advance(MipsCpu& cpu, unsigned clocks) {
         units.advance(cpu, clocks);
         sample(clocks);

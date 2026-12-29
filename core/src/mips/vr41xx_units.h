@@ -14,6 +14,14 @@ class Vr41xxUnits {
     unsigned masterTicks(unsigned clocks) const {
         return (master + clocks) / ((regs[0x15] & 7) * (regs[0x15] & 16 ? 16 : 8));
     }
+    bool quiet(const MipsCpu& cpu, unsigned clocks) const {
+        if (irqDirty || clocks > beforeRtcTick()) return false;
+        auto compare = uint32_t(cpu.cp0.reg[11] - cpu.cp0.reg[9]);
+        if (compare <= masterTicks(clocks)) return false;
+        if (!(get(0x120,4) & 0x1ffffff)) return true;
+        unsigned div = regs[0x15] & 7;
+        return get(0x124,4) > (master + clocks) / div - master / div;
+    }
     bool wakeAlarm(MipsCpu& cpu);
     uint32_t hz;
     uint64_t elapsed() const { return get(0x100, 6); }

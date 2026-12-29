@@ -3,6 +3,7 @@
 #include "MipsCpu.h"
 #include "mips_native.h"
 #include <memory>
+#include <functional>
 #include "mips16_decode.h"
 #include <cstdlib>
 #include <cstring>
@@ -35,15 +36,27 @@ class MipsRunner {
         bool stop{};
 
         uint32_t dataVa{}, dataPa{}, dataSize{};
-        MipsNative::Entry lookup() {
+        const MipsNative::Sequence* seq{};
+        MipsNative::Entry lookup(uint32_t pa) {
+            seq = nullptr;
             auto entry = runner.native->lookup(bits);
             dataSize = 0;
             if (entry && bits >> 26 >= 32) {
                 if (c.cp0.reg[18] & 2) return nullptr;
-                dataSize = bits >> 26 == 35 ? 4 : 1;
+                dataSize = bits >> 26 == 35 ? 4 : bits >> 26 == 37 ? 2 : 1;
                 dataVa = c.r[bits >> 21 & 31] + int16_t(bits);
                 ram = guard(c, dataVa, dataPa, dataSize, true, false);
                 if (!ram) return nullptr;
+            }
+            // Only extend inside this instruction cache line and soft page.
+            if (entry && !c.delay && runner.canBatch && (bits >> 26 != 4 && bits >> 26 != 5)) {
+                unsigned line = c.cp0.reg[16] & 32 ? 32 : 16;
+                unsigned words = (line - (pa & (line - 1))) / 4;
+                auto s = runner.native->sequence(c.pc, c.bus.direct(pa, words * 4), words);
+                if (s && s->count <= limit - done && runner.canBatch(c.pc, s->count)) {
+                    seq = s;
+                    return s->entry;
+                }
             }
             return entry;
         }
@@ -59,6 +72,17 @@ class MipsRunner {
             auto& self = *static_cast<Chain*>(frame);
             auto& c = self.c;
             auto& runner = self.runner;
+            if (self.dataSize)
+                c.access(MipsBus::Read, self.dataVa, self.dataPa, self.dataSize);
+            unsigned n = self.seq ? self.seq->count : 1;
+            for (unsigned i = 1; i < n; ++i) {
+                c.finishSystem(MipsCpu::Ok);
+                c.pc += 4;
+                c.timed = true;
+                ++c.cost.cycles;
+                self.bits = self.seq->ops[i];
+                self.prepare();
+            }
             const unsigned m = self.bits >> 26;
             uint32_t pc = c.pc;
             if (m == 4 || m == 5) {
@@ -68,15 +92,16 @@ class MipsRunner {
                 c.branchPc = pc;
                 c.target = taken ? target : pc + 8;
             }
-            if (self.dataSize)
-                c.access(MipsBus::Read, self.dataVa, self.dataPa, self.dataSize);
             c.r[0] = 0;
             c.pc = self.nextPc;
             c.finishSystem(MipsCpu::Ok);
-            ++c.jitInstructions;
-            ++runner.nativeOps;
-            ++self.done;
+            c.jitInstructions += n;
+            runner.nativeOps += n;
+            runner.batchSize = n;
+            runner.batched += n - 1;
+            self.done += n;
             self.stop = !self.after(pc, MipsCpu::Ok, c.cost.cycles - self.before);
+            runner.batchSize = 1;
             auto& v = c.cp0.reg;
             if (self.stop || self.done == self.limit || c.cp0.power != MipsCpu::Running ||
                 c.trace || (c.pc & 3) || (!c.delay && (v[12] & 7) == 1 && (v[12] & v[13] & 0xff00)))
@@ -85,7 +110,7 @@ class MipsRunner {
             auto p = guard(c, c.pc, pa, 4, false, false);
             if (!p) return nullptr;
             std::memcpy(&self.bits, p, 4);
-            auto entry = self.lookup();
+            auto entry = self.lookup(pa);
             if (!entry) return nullptr;
             ++runner.nativeLinks;
             self.before = c.cost.cycles;
@@ -141,6 +166,11 @@ class MipsRunner {
     }
 
    public:
+    // Opt-in clients guarantee no events for the run and consume one combined
+    // callback at the final PC. All other clients keep per-step callbacks.
+    std::function<bool(uint32_t,unsigned)> canBatch;
+    unsigned batchSize = 1;
+    uint64_t batched{};
     uint64_t nativeOps{}, nativeLinks{};
     struct Stats {
         uint64_t blocks{}, decoded{}, redirect{}, fetch{}, data{}, other{};
@@ -238,7 +268,7 @@ class MipsRunner {
                 if (native && !compact && deadline == UINT64_MAX) {
                     Chain<After> chain{{c.r, Chain<After>::boundary, nullptr}, *this, c, after,
                                        done, limit, decoded->bits, 0, before};
-                    if (auto entry = chain.lookup()) {
+                    if (auto entry = chain.lookup(pa)) {
                         chain.prepare();
                         entry(&chain);
                         if (chain.stop) break;
