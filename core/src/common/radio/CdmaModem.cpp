@@ -607,8 +607,8 @@ void CdmaModem::Command(const uint8_t* bytes, size_t size) {
             }
             case 0x1008: {
                 if (size != 6) return;
-                // Echo the item number and return its 128-byte value.
-                uint8_t item[133]{0x22, 9, 0, bytes[3], bytes[4]};
+                // The 128-byte NV value is followed by a two-byte status.
+                uint8_t item[135]{0x22, 9, 0, bytes[3], bytes[4]};
                 Send(item, sizeof(item));
                 break;
             }
@@ -641,7 +641,8 @@ void CdmaModem::Command(const uint8_t* bytes, size_t size) {
             }
             case 0x000b: {
                 if (size != 3) return;
-                uint8_t state[65]{0x18, 2, 0};
+                // Network state reply 2 includes a final word at payload offset 0x6f.
+                uint8_t state[0x74]{0x18, 2, 0};
                 state[7] = online ? 2 : 0;
                 state[10] = online ? 2 : 0;
                 Send(state, sizeof(state));

@@ -439,11 +439,11 @@ Choose **Phone…** to turn the GSM radio on or off and set the signal strength.
 
 On these four phones, press Home if Phone opens after a reset. Wait for the launcher before installing or restoring apps. Palm OS may skip databases it has open during a restore.
 
-Choose **Phone…** to turn the simulated radio on or off and set the signal strength. You can also hold End to switch the radio on or off. The 700p, 755p and Centro use CDMA and have no SIM setting.
+Choose **Phone…** to turn the simulated radio on or off and set the signal strength. You can also hold End to switch the radio on or off. The 700p, 755p and Centro use CDMA and have no SIM setting. On the Verizon Centro, check the signal bars. Phone leaves the network name blank on the home network.
 
 On the 700p, 755p and Centro, dial **202-555-0101** to hear your microphone echoed back. Use headphones to avoid feedback. Other numbers hang up. No calls leave Frond.
 
-For CDMA data, open **Prefs → Network** and tap **Connect**. The service may appear as **Unnamed**. Leave the password blank and accept the prompts. Use `10.0.2.2` to reach services listening on your computer’s loopback address.
+For CDMA data, open **Prefs → Network** and tap **Connect**. The service may appear as **Unnamed**. Leave the password blank and accept the prompts. Use `10.0.2.2` to reach services listening on your computer’s loopback address. If **Disconnect** stays on the screen after you hang up, open Phone and go back to **Prefs → Network**.
 
 The Treo 680 has no calls or mobile data. Turn the GSM radio off before inserting or removing the virtual SIM. For a machine saved before the radio was available, choose **Reset** once. Check the signal bars or look for Frond in Select Network.
 
