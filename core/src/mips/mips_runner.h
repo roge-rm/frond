@@ -2,6 +2,7 @@
 
 #include "MipsCpu.h"
 #include "mips_native.h"
+#include "mips_cache_loop.h"
 #include <memory>
 #include <functional>
 #include "mips16_decode.h"
@@ -28,6 +29,8 @@ class MipsRunner {
         uint32_t op, inputs;
         uint8_t dest, bytes;
         bool alu, branch, store;
+        uint8_t charge{};
+        uint32_t before{~0u}, after{};
     };
     std::vector<Lite> lite;
 
@@ -53,15 +56,17 @@ class MipsRunner {
         } else c.access(kind, va, pa, size);
     }
 
+#include "mips_copy.h"
+
     // Link branches inside one translated page. Recheck each word after stores.
     template<bool direct>
     unsigned runPage(MipsCpu& c, MipsBus::FlatRam ram, uint32_t pa, unsigned left, uint32_t& last) {
-        unsigned limit = std::min(left, 32u);
+        unsigned limit = std::min(left, direct ? 128u : 32u);
         if (c.cp0.reg[1] > 31 || c.cp0.reg[6] > c.cp0.reg[1]) return 0;
         if (c.cp0.reg[18] & 3) return 0;
-        if (!canBatch(c.pc, limit * 6)) {
-            if (!direct || limit <= 2 || !canBatch(c.pc, 12)) return 0;
-            limit = 2;
+        while (!canBatch(c.pc, limit * 6)) {
+            if (!direct || limit <= 2) return 0;
+            limit = std::max(2u, limit / 4);
         }
         const uint8_t* page;
         if constexpr (direct) {
@@ -77,6 +82,20 @@ class MipsRunner {
         unsigned lineMask = (c.cp0.reg[16] & 32) ? 31 : 15;
         bool wholePage = direct && batchPage && batchPage(start & ~1023u);
         unsigned line = ~0u;
+        // Cache the issue cost and outgoing hazards for the last incoming state.
+        // The Lite index includes PC bit 2, which fixes the pairing alignment.
+        auto pack = [&] {
+            return t.load | t.previousLoad << 5 | unsigned(t.store) << 10 |
+                   t.pairDest << 11 | unsigned(t.pair) << 16;
+        };
+        auto unpack = [&](unsigned state) {
+            t.load = state & 31;
+            t.previousLoad = state >> 5 & 31;
+            t.store = state >> 10 & 1;
+            t.pairDest = state >> 11 & 31;
+            t.pair = state >> 16;
+        };
+        unsigned state = pack(), pairPc = t.pairPc;
         while (count < limit && ((c.pc ^ start) < 1024) && !(c.pc & 3)) {
             unsigned off = c.pc & 1023;
             uint32_t op;
@@ -91,7 +110,29 @@ class MipsRunner {
                 bool alu = (m >= 8 && m <= 15) || m == 25 ||
                     (!m && (f == 0 || f == 2 || f == 3 || f == 4 || f == 6 || f == 7 ||
                     f == 33 || (f >= 35 && f <= 39) || f == 42 || f == 43));
-                if (!(mem || branch || alu)) break;
+                if (!(mem || branch || alu)) {
+                    if (direct && !count && m == 47 && c.kernel()) {
+                        auto step = [&](uint32_t va, bool data, bool taken) {
+                            uint32_t addr;
+                            if (va >> 30 == 2) addr = va & 0x1fffffff;
+                            else if (!mapped(c, va, addr, 1, false)) return false;
+                            c.cop = 0;
+                            c.uncached = c.refill = false;
+                            touch<MipsBus::Fetch>(c, start, pa, 4);
+                            c.access(data ? MipsBus::Read : MipsBus::Fetch, va, addr, 0, 0);
+                            ++c.cp0.decodeEpoch;
+                            // Invalidating the running line can refill it at the NOP.
+                            if (!data) touch<MipsBus::Fetch>(c, start + 4, pa + 4, 4);
+                            c.pc = c.branchPc = start + 8;
+                            c.predict(taken, start);
+                            c.pc = c.target = taken ? start : start + 16;
+                            c.faultAddress = int32_t(start + 12);
+                            return true;
+                        };
+                        return mipsCacheLoop(c, page + off, limit, last, step);
+                    }
+                    break;
+                }
                 unsigned inputs = m == 15 || m == 2 || m == 3 ? 0 : 1u << (op >> 21 & 31);
                 if ((!m && !branch) || store || m == 4 || m == 5 || m == 20 || m == 21) inputs |= 1u << rt;
                 unsigned bytes = mem ? 1u << std::min(2u, m & 3) : 0;
@@ -137,19 +178,31 @@ class MipsRunner {
                 touch<MipsBus::Fetch>(c, c.pc, phys, 4);
                 line = off & ~lineMask;
             }
-            // Count pairing and data dependencies using the cached input mask.
-            bool load = a.bytes && !a.store;
-            bool stall = a.inputs >> t.load & 1;
-            bool previous = a.inputs >> t.previousLoad & 1;
-            bool pair = t.pair && c.pc == t.pairPc && a.alu && !(a.inputs >> t.pairDest & 1)
-                        && (!a.dest || a.dest != t.pairDest) && !previous;
-            clocks += 1 - pair + (stall ? 2 : previous || (t.store && load));
-            t.pair = !pair && a.alu && !(c.pc & 4);
-            t.pairPc = c.pc + 4;
-            t.pairDest = a.dest;
-            t.previousLoad = pair || stall ? 0 : t.load;
-            t.load = load ? a.dest : 0;
-            t.store = a.store;
+            unsigned key = state | (unsigned(c.pc == pairPc) << 17);
+            if (!direct || a.before != key) {
+                if constexpr (direct) {
+                    unpack(state);
+                    t.pairPc = pairPc;
+                }
+                // Count pairing and data dependencies using the cached input mask.
+                bool load = a.bytes && !a.store;
+                bool stall = a.inputs >> t.load & 1;
+                bool previous = a.inputs >> t.previousLoad & 1;
+                bool pair = t.pair && c.pc == t.pairPc && a.alu && !(a.inputs >> t.pairDest & 1)
+                            && (!a.dest || a.dest != t.pairDest) && !previous;
+                a.charge = 1 - pair + (stall ? 2 : previous || (t.store && load));
+                t.pair = !pair && a.alu && !(c.pc & 4);
+                t.pairPc = c.pc + 4;
+                t.pairDest = a.dest;
+                t.previousLoad = pair || stall ? 0 : t.load;
+                t.load = load ? a.dest : 0;
+                t.store = a.store;
+                a.before = direct ? key : ~0u;
+                a.after = pack();
+            }
+            clocks += a.charge;
+            state = a.after;
+            pairPc = c.pc + 4;
             last = c.pc;
             if (a.bytes && !direct) {
                 c.decodedStep(op, 4, op, mips16::Normal);
@@ -236,6 +289,11 @@ class MipsRunner {
                 else touch<MipsBus::Read>(c, va, addr, a.bytes);
             }
             ++count;
+            if constexpr (direct) {
+                if (c.pc < last && wholePage && limit - count >= 6 &&
+                    (last - c.pc == 20 || last - c.pc == 44))
+                    copyLoop(c, ram, pa, page, limit, count, clocks, last, state, pairPc, line);
+            }
             if (!direct && a.bytes) {
                 // A bus operation can invalidate the previous instruction pointer.
                 page = c.bus.direct(pa & ~1023u, 1024);
@@ -243,6 +301,10 @@ class MipsRunner {
             }
         }
         if (count) {
+            if constexpr (direct) {
+                unpack(state);
+                t.pairPc = pairPc;
+            }
             c.retired += count;
             auto& v = c.cp0.reg;
             unsigned n = 32 - (v[6] & 31);
