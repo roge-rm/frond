@@ -1439,3 +1439,7 @@ For PC Card controls, slot numbers start at 1. The model and slot determine whic
 | `newton-card-protect SLOT MODE` | Set an ejected storage card to `locked` or `unlocked`. |
 
 For insert and create, prefix `locked` or `unlocked` with `replace-` to replace an ejected storage image after confirming. File paths are absolute.
+
+### Host notifications
+
+`HostNotifications.h` gates vibration by device, user preference and foreground state. Guests drive their own alarms through sound, LEDs and vibration. The Messaging Centre shows one cue for a batch of messages from other machines while the conversation is open. It keeps only the newest incoming row ID in memory. The public Android print notice says “Print ready”.

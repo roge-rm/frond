@@ -1703,7 +1703,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     });
     connect(rumbleToggle, &QCheckBox::clicked, this, [this] {
         liveDisplay("rumble");
-        palmHolder->setRumble(runningPreferences.rumble && rumbleCue);
+        palmHolder->setRumble(frondNotifications::HostNotifications::active(rumbleCue, runningPreferences.rumble, !stopping));
     });
     connect(fastAudioToggle, &QCheckBox::clicked, this, [this, savedSetting](bool on) {
         savedSetting([on](auto& prefs) { prefs.fastAudio = on; });
@@ -2161,6 +2161,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         else send("device-state");
     });
     connect(&client, &DesktopClient::finished, this, [this] {
+        rumbleCue = false;
+        palmHolder->setRumble(false);
         firmwareLaunchLock.reset();
         phonePowered.reset(); phoneSimIn.reset(); phonePowerTarget.reset(); ++phoneOperation;
         gdbRelay.stop();
@@ -2247,7 +2249,10 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         controllerConnected = connected;
         applyTouchControls();
     });
-    connect(&client, &DesktopClient::rumbleState, this, [this](bool on) { rumbleCue = on; palmHolder->setRumble(on && runningPreferences.rumble); });
+    connect(&client, &DesktopClient::rumbleState, this, [this](bool on) {
+        rumbleCue = on;
+        palmHolder->setRumble(frondNotifications::HostNotifications::active(on, runningPreferences.rumble, !stopping));
+    });
     connect(&client,&DesktopClient::infraredState,this,[this](const QString& state){showIrda(state);});
     // A Bluetooth switch waiting for the core to be free goes once the current request is done.
     connect(&client, &DesktopClient::result, this, [this] { QTimer::singleShot(0, this, [this] {
@@ -3466,7 +3471,7 @@ void MainWindow::refresh() {
     keyboardShow->setText(slider ? tr("Open slider")
                          : bareReason.isEmpty() ? tr("Show keyboard") : tr("Show keyboard (%1)").arg(bareReason));
     shown(currentDevice() == frondFirmware::deviceFromId("psion-revo-plus"), {psionModelLabel, psionModelBox});
-    shown(caps.vibrate, {rumbleToggle});
+    shown(frondNotifications::HostNotifications(int(currentDevice())).vibrate, {rumbleToggle});
     rumbleToggle->setText(frondFirmware::profile(currentDevice()).board == DeviceBoard5::imx1Zodiac ? tr("Rumble") : tr("Vibrate"));
     shown(frondAudio::lowLatencyAvailable(currentDevice()) ||
           (!rowTraits.listsPresentOnly && !frondAudio::lowLatencyRefused(currentDevice())), {fastAudioToggle});

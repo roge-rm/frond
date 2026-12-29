@@ -28,6 +28,7 @@
 #include <iterator>
 
 #include "Cli.h"
+#include "HostNotifications.h"
 #include "Commands.h"
 #include "DesktopControl.h"
 #include "JornadaSoc.h"
@@ -4992,10 +4993,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const int portraitTurns = soc->FrameQuarterTurn() ? 1 : turningProfile ? turningProfile->portraitTurns : 0;
         const bool followGuest = portraitTurns && !options.viewFollowsWindow;
         unsigned guestOrientation = 0;
-        AttentionThrottle attention;
+        frondNotifications::Output attention;
         // The button bar draws the LED only where the device has one.
-        const auto* attentionProfile = deviceProfile5(soc->GetDeviceType());
-        const uint8_t ledColours = attentionProfile ? attentionProfile->capabilities.ledColours : 0;
+        const frondNotifications::HostNotifications notifications(soc->GetDeviceType());
+        const uint8_t ledColours = notifications.colours;
         const bool zaurusClamshell = deviceTypeIsZaurusClamshell5(deviceType);
         const bool spitzSwivelled = zaurusClamshell && soc->SpitzSwivelled();
         bool spitzPortrait = spitzSwivelled;
@@ -5577,6 +5578,20 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         // The rumble setting from the desktop, set on the guest thread and read by the loop that drives the controllers.
         std::atomic<bool> rumbleOff{options.disableRumble};
         commandContext.setRumble = [&rumbleOff](bool on) { rumbleOff.store(!on); };
+        commandContext.stopMotor = [&] {
+            if (!attention.stopMotor()) return;
+            const auto& quiet = attention.Shown();
+#ifdef __ANDROID__
+            frondGuestAttentionChanged(quiet.ledColour, false, quiet.led);
+#else
+            hostControllers.StopRumble();
+            link.Wake();
+            if (desktop) {
+                desktop->rumbleChanged(false);
+                desktop->attentionChanged(quiet);
+            }
+#endif
+        };
         // Display changes from the guest thread wait here for the SDL thread.
         mutex displayMutex;
         optional<DisplayChange> displayRequest;
@@ -5958,6 +5973,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     }
                 }
                 if (sdlEventHandler.InBackground() && !headless) {
+                    commandContext.stopMotor();
                     wasHeadless = false;
                     mainLoop.PauseAt(now);
                     if (desktop && desktop->poll(commandContext)) break;
@@ -6087,16 +6103,13 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 soc->SetStickHostTurns(followGuest ? int(commandContext.rotation) : int(sdlEventHandler.DrawnRotation()));
                 // The LED and vibrate motor: the app on Android, game controllers on the desktop.
                 {
-                    SoC::Attention current = soc->GuestAttention();
-                    // No rumble while an input replay is paused (or, on the desktop, the window is in the background).
-                    if (replayPaused) current.vibrate = false;
-                    current.ledColour &= ledColours;
+                    const auto current = notifications.guest(soc->GuestAttention(), replayPaused);
                     bool changed = false;
                     const SoC::Attention& shown = attention.Update(current, timestampUsec(), changed);
 #ifdef __ANDROID__
                     if (changed) frondGuestAttentionChanged(shown.ledColour, shown.vibrate, shown.led);
 #else
-                    const bool on = current.vibrate && !rumbleOff.load() && !sdlEventHandler.InBackground();
+                    const bool on = notifications.active(current.vibrate, !rumbleOff.load(), !sdlEventHandler.InBackground());
                     const bool controller = sdlEventHandler.Rumble(on, timestampUsec());
                     if (desktop) {
                         desktop->rumbleChanged(on && !controller);
@@ -6212,6 +6225,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             } catch (...) {
                 guestError = current_exception();
             }
+            commandContext.stopMotor();
             soc->SetHostInputPending(nullptr);
             // A save still writing finishes here, on this thread, before the core stops.
             if (desktop) desktop->finishPendingSave(commandContext);

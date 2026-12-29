@@ -1,5 +1,5 @@
 #include "EmBattery.h"
-#include "AttentionState.h"
+#include "HostNotifications.h"
 #include "sync/PimRecord.h"
 #include "web/CurlFetcher.h"
 #include "web/WebService.h"
@@ -1506,6 +1506,7 @@ class Runner {
             // without drawing or sound until it is done, and so does an IR print job coming in or
             // an IR printer link up, which only the guest ends.
             if (hidden && !guestCall && !deferredDelete && !PrinterNeedsGuest()) {
+                StopMotor();
                 emulatedMs = wallMs();
                 SDL_Delay(50);
                 continue;
@@ -2405,6 +2406,7 @@ class Runner {
     }
 
     void ResetGuest(EmSession::ResetType type) {
+        StopMotor();
         if (type == EmSession::ResetType::hard)
             if (auto* gateway = PalmNetGateway()) gateway->SetMailCursor({});
         ReleaseInput();
@@ -3072,22 +3074,30 @@ class Runner {
     }
 
     void UpdateAttention() {
-        const auto& caps = profile->capabilities;
-        const bool vibrates = caps.vibrate || deviceTypeHasSpringboard5(profile->deviceType);
-        if (!caps.ledColours && !vibrates) return;
-        const AttentionState current{
-            uint8_t(caps.ledColours ? EmHAL::GetLEDState() & caps.ledColours : 0),
-            vibrates && EmHAL::GetVibrateOn(),
-        };
+        const frondNotifications::HostNotifications notices(profile->deviceType);
+        if (!notices.colours && !notices.motor()) return;
+        ShowAttention({uint8_t(notices.colours ? EmHAL::GetLEDState() & notices.colours : 0),
+                       notices.motor() && EmHAL::GetVibrateOn()});
+    }
+
+    void StopMotor() {
+        if (attention.stopMotor()) ReportAttention(attention.Shown());
+    }
+
+    void ShowAttention(const AttentionState& current) {
         bool changed = false;
         const uint8_t previousColour = attention.Shown().ledColour;
         const auto nowUsec = chrono::duration_cast<chrono::microseconds>(Clock::now().time_since_epoch()).count();
         const auto& shown = attention.Update(current, nowUsec, changed);
         if (previousColour != shown.ledColour) controlsDirty = true;
+        if (changed) ReportAttention(shown);
+    }
+
+    void ReportAttention(const AttentionState& shown) {
 #ifdef __ANDROID__
-        if (changed) frondGuestAttentionChanged(shown.ledColour, shown.vibrate, shown.led);
+        frondGuestAttentionChanged(shown.ledColour, shown.vibrate, shown.led);
 #else
-        if (desktop && changed) desktop->Event("attention", shown.Describe());
+        if (desktop) desktop->Event("attention", shown.Describe());
 #endif
     }
 
@@ -3376,6 +3386,7 @@ class Runner {
     // A save request: the snapshot here, then the session encoded and written on saveJob while the
     // guest runs. False when the snapshot failed and nothing was started.
     bool StartSave(const string& path, const string& id) {
+        StopMotor();
         hostCamera.Disarm();
         // Tests: the whole save on this thread to FROND_SAVE_REFERENCE first, at the same instant,
         // to compare with what the background write gives.
@@ -3626,6 +3637,7 @@ class Runner {
             return {true, "loaded", "Input replay loaded."};
         }
         if (command == "save") {
+            StopMotor();
             vector<uint8_t> data;
             if (!serializeSession(*profile, Saving(), data) || !writeFile(argument, data.data(), data.size()))
                 return {false, "save", "Could not save device state."};
@@ -5261,7 +5273,7 @@ class Runner {
     DeviceControlView view{};
     WindowLayout layout;
     float pixelsX{1}, pixelsY{1}, artScale{1};
-    AttentionThrottle attention;
+    frondNotifications::Output attention;
     bool controlsDirty{true};
     DeviceKeyMask treoMatrixKeys{};
     bool treoOption{false}, treoShift{false};
