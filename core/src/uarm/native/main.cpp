@@ -107,8 +107,7 @@ void frondGuestAttentionChanged(int ledColour, bool vibrate, bool lamp);
 #include "lifedrive_import.h"
 #include "treo600_import.h"
 #include "treo650_firmware.h"
-#include "radio/MessagingStore.h"
-#include "radio/MmsService.h"
+#include "radio/MessagingCentre.h"
 #include "md5.h"
 #include "rom_info5.h"
 #include "sdcard.h"
@@ -4454,12 +4453,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "Palm Treo 650: messaging is off on other firmware" << endl;
         if (treoVariant == treo650Firmware::Variant::Gsm120 && !(treo && anyFirmwareRecorded) &&
             options.messagingFolder && options.messagingMachine) {
-            auto store = frondRadio::MessagingStore::Open(*options.messagingFolder);
-            constexpr frondRadio::MessagingCapabilities capabilities{true, true};
-            const auto number = store ? store->Register(*options.messagingMachine, capabilities) : std::string{};
-            if (number.empty() || !store->Acquire(number) ||
-                !static_cast<SocPXA*>(soc)->SetTreoMessaging(store, std::make_shared<frondRadio::MmsService>(store),
-                                                           number, capabilities))
+            auto line = frondRadio::MessagingCentre::Attach(
+                *options.messagingFolder, *options.messagingMachine, {true, true});
+            if (!line || !static_cast<SocPXA*>(soc)->SetTreoMessaging(
+                    line->router, line->mms, line->number, line->capabilities))
                 cerr << "Messaging Centre is unavailable for this session" << endl;
         }
 
@@ -4742,9 +4739,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 }
                 if (options.mdeCellular && *options.mdeCellular != "off" &&
                     options.messagingFolder && options.messagingMachine) {
-                    auto store = frondRadio::MessagingStore::Open(*options.messagingFolder);
-                    const auto number = store ? store->Register(*options.messagingMachine, {true, false}) : string{};
-                    if (number.empty() || !store->Acquire(number) || !hardware.setCellularMessaging(store, number))
+                    auto line = frondRadio::MessagingCentre::Attach(
+                        *options.messagingFolder, *options.messagingMachine, {true, false});
+                    if (!line || !hardware.setCellularMessaging(line->router, line->number))
                         cerr << "Messaging Centre is unavailable for this session" << endl;
                 }
                 return true;

@@ -53,8 +53,7 @@ void CdmaModem::SetPower(bool enabled, uint64_t) {
     treo300ProfileQueries = 0;
     treo300CallResult = 0;
     treo300CallAt = treo300ConnectAt = 0;
-    voiceEcho.clear();
-    echoing = false;
+    calls.ClearVoice();
     out.clear();
     dataOut.clear();
     if (ppp) ppp->HangUp();
@@ -62,8 +61,7 @@ void CdmaModem::SetPower(bool enabled, uint64_t) {
 }
 
 void CdmaModem::RestoreLinks() {
-    voiceEcho.clear();
-    echoing = false;
+    calls.ClearVoice();
     if (dataActive) {
         dataOut.clear();
         DisconnectData();
@@ -377,15 +375,13 @@ void CdmaModem::Treo300Command(const uint8_t* bytes, size_t size, uint64_t now) 
     } else if (group == 0x0703) {
         Treo300ProfileCommand(bytes, size);
     } else if (group == 0x0202 && command == 0 && size == 52 && online && bytes[6] <= 32) {
-        constexpr std::string_view testLine = "2025550101";
-        const bool testCall = bytes[6] == testLine.size() &&
-                              std::equal(testLine.begin(), testLine.end(), bytes + 7);
+        const bool testCall = calls.Dial({reinterpret_cast<const char*>(bytes + 7), bytes[6]});
         Treo300CallEvent(0, 0);
-        voiceEcho.clear();
-        echoing = false;
+        calls.ClearVoice();
         treo300CallResult = testCall ? 1 : 2;
         treo300CallAt = now + 350'000'000;
     } else if (group == 0x0202 && command == 2 && size == 6 && treo300CallResult) {
+        calls.HangUp();
         treo300CallResult = 0;
         treo300CallAt = 0;
         Treo300CallEvent(2, 0);
@@ -562,17 +558,17 @@ void CdmaModem::Command(const uint8_t* bytes, size_t size) {
     const bool centro = protocol == Protocol::centro;
     if (command == 0 && online && (centro || protocol == Protocol::treo700p)) {
         if (size != (centro ? 309 : 273) || bytes[4] != 4) return;
-        constexpr std::string_view testLine = "2025550101";
-        const bool echo = bytes[centro ? 198 : 164] == testLine.size() &&
-                          std::equal(testLine.begin(), testLine.end(), bytes + (centro ? 117 : 100));
+        const size_t offset = centro ? 117 : 100;
+        const size_t length = bytes[centro ? 198 : 164];
+        const bool echo = length <= size - offset &&
+                          calls.Dial({reinterpret_cast<const char*>(bytes + offset), length});
         uint8_t event[256]{uint8_t(centro ? 0x0d : 0x64)};
         // Reserve both frames, including escaped headers, checksums and delimiters.
         if (out.size() + 2 * (2 * (sizeof(event) + 5) + 2) > maxOutput) return;
         event[centro ? 7 : 8] = 1;
         Send(event, sizeof(event));
         testCallActive = echo;
-        voiceEcho.clear();
-        echoing = false;
+        calls.ClearVoice();
         event[1] = echo ? 6 : 3;
         Send(event, sizeof(event));
         return;
@@ -581,6 +577,7 @@ void CdmaModem::Command(const uint8_t* bytes, size_t size) {
         if (size != (centro ? 40 : 9) || bytes[3] != 1 || bytes[4] != 1) return;
         uint8_t event[256]{uint8_t(centro ? 0x0d : 0x64), 3};
         event[centro ? 7 : 8] = 1;
+        calls.HangUp();
         testCallActive = false;
         Send(event, sizeof(event));
         return;
@@ -767,22 +764,14 @@ void CdmaModem::Command(const uint8_t* bytes, size_t size) {
 void CdmaModem::SendVoice(int16_t sample) {
     if (IoPaused()) return;
     if (!VoiceActive()) {
-        voiceEcho.clear();
-        echoing = false;
+        calls.ClearVoice();
         return;
     }
-    // Keep at most 100 ms, as the GSM peer link does.
-    if (voiceEcho.size() >= voiceRate / 10) voiceEcho.pop_front();
-    voiceEcho.push_back(sample);
-    if (voiceEcho.size() >= voiceRate / 50) echoing = true;
+    calls.SendVoice(sample);
 }
 
 int16_t CdmaModem::ReceiveVoice() {
-    if (IoPaused() || !VoiceActive() || !echoing || voiceEcho.empty()) return 0;
-    const auto sample = voiceEcho.front();
-    voiceEcho.pop_front();
-    if (voiceEcho.empty()) echoing = false;
-    return sample;
+    return IoPaused() || !VoiceActive() ? 0 : calls.ReceiveVoice();
 }
 
 }

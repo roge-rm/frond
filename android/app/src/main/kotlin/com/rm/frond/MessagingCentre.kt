@@ -7,6 +7,8 @@ import java.io.File
 
 internal object MessagingNative {
     init { System.loadLibrary("frondcard") }
+    @JvmStatic external fun faxPages(folder: String): Array<String>
+    @JvmStatic external fun faxPage(folder: String, name: String): ByteArray?
     @JvmStatic external fun query(root: String, op: String, arg: String, text: ByteArray, flags: Int, bytes: ByteArray?): ByteArray?
 }
 
