@@ -39,8 +39,16 @@ class RunningMenuTest {
         )
         for (device in Device.entries) {
             assertEquals(device.id, fixed, ids(device).filter { it in fixed })
-            assertEquals(device.id, device.group == "Sharp", RunningMenu.Id.PC_LINK in ids(device))
+            assertEquals(device.id, device.group == "Sharp" || device.id == "casio-be300", RunningMenu.Id.PC_LINK in ids(device))
         }
+    }
+
+    @Test fun casioFiles() {
+        val device = Device.entries.first { it.id == "casio-be300" }
+        val files = rows(device).single { it.id == RunningMenu.Id.PC_LINK }
+        assertEquals("Files…", files.label)
+        assertTrue(files.enabled)
+        assertFalse(rows(device, RunningMenu.State(busy = true)).single { it.id == RunningMenu.Id.PC_LINK }.enabled)
     }
 
     @Test fun updateModeIsAZaurusRowGreyedWithoutIt() {
