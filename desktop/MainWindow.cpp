@@ -1194,11 +1194,6 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     corgiCamera->setEnabled(false);
     corgiCamera->setToolTip(tr("The CE-AG06 camera card is unavailable."));
     corgiStorageLayout->addWidget(corgiCamera);
-    auto* corgiDrive = new QPushButton(tr("USB Drive"), corgiStorage);
-    corgiDrive->setObjectName("corgiUsbDrive");
-    corgiDrive->setEnabled(false);
-    corgiDrive->setToolTip(tr("The stock USB Drive reports no medium."));
-    corgiStorageLayout->addWidget(corgiDrive);
     auto* intellisync = new QPushButton(tr("Intellisync"), corgiStorage);
     intellisync->setEnabled(false);
     intellisync->setToolTip(tr("Contacts and calendar sync are unavailable."));
@@ -3462,11 +3457,12 @@ void MainWindow::refresh() {
     offerMode(usb, "pty", !zaurus && !collie && (!usbNetwork || ipaq210));
     offerMode(usb, "tcp", !zaurus && !collie && (!usbNetwork || ipaq210));
     offerMode(usb, "sync", usbSyncAvailable);
-    offerMode(usb, "storage-probe", deviceTypeIsSpitz5(int(currentDevice())));
+    const bool storageProbe = deviceTypeIsSpitz5(int(currentDevice())) || int(currentDevice()) == deviceTypeZaurusC860;
+    offerMode(usb, "storage-probe", storageProbe);
     offerMode(usb, "pc-link", zaurus || collie);
     const auto usbMode = usb->currentData().toString();
     if (usbMode != "off") {
-        const bool available = zaurus || collie ? (deviceTypeIsSpitz5(int(currentDevice())) && usbMode == "storage-probe") || usbMode == "pc-link"
+        const bool available = zaurus || collie ? (storageProbe && usbMode == "storage-probe") || usbMode == "pc-link"
             : (usbNetwork && usbMode == "on") ||
               (!collie && (!usbNetwork || ipaq210) && (usbMode == "pty" || usbMode == "tcp")) ||
               (usbMode == "sync" && usbSyncAvailable);
@@ -3578,7 +3574,6 @@ void MainWindow::refresh() {
     const bool psion = frondFirmware::isPsion(currentDevice());
     const bool corgi = deviceTypeIsCorgi5(int(currentDevice()));
     findChild<QWidget*>("corgiStorage")->setVisible(corgi);
-    findChild<QWidget*>("corgiUsbDrive")->setVisible(int(currentDevice()) == deviceTypeZaurusC860);
     internalHeading->setText(corgi ? tr("Internal Flash") : zaurus ? tr("Internal CF") : psion ? tr("C: drive") : tr("Internal"));
     placeInternalGroup(psion);
     const bool hp = frondFirmware::isHp360lx(currentDevice());

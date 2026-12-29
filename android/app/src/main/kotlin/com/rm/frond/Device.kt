@@ -374,6 +374,7 @@ data class Device internal constructor(
     val internalDisk: Boolean get() = zaurus || lifeDrive
     val zaurusCorgi: Boolean get() = id == "sharp-zaurus-sl-c700" || id == "sharp-zaurus-sl-c750" ||
         id == "sharp-zaurus-sl-c760" || id == "sharp-zaurus-sl-c860"
+    val zaurusStorageProbe: Boolean get() = zaurusUsbHost || id == "sharp-zaurus-sl-c860"
     val zaurusUsbHost: Boolean get() = zaurus && !zaurusCorgi
     val zaurusHasInternalCf: Boolean get() = zaurusUsbHost && id != ZAURUS_C1000_ID
     val geofox: Boolean get() = id == GEOFOX_ID

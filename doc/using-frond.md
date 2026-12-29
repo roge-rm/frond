@@ -681,7 +681,9 @@ Choose the model under **Add machine → Sharp** and pick its DBK backup or raw 
 
 Set **PC Link → USB (TCP/IP)** in Qtopia. Open **PC Link…** on Linux, macOS or Android to copy files to and from **Main Memory** and any SD or CF cards Qtopia has mounted. Use **Applications** to queue an IPK on an ejected SD or CF card, then insert it and open the package in Qtopia. Use Qtopia's **Backup/Restore** with a card.
 
-**Start in update mode…** opens Sharp's maintenance menu when the backup includes it. The CF camera, the SL-C860's **USB Drive** and Intellisync are greyed out.
+**Start in update mode…** opens Sharp's maintenance menu when the backup includes it. The CF camera and Intellisync are greyed out.
+
+On the SL-C860, insert an SD or CF card. In Qtopia, open **Settings**, **PC Link**, choose **Storage** and the card, then tap **OK**. In Frond, choose **Read first sector** under **USB cable** to check the connection.
 
 #### SL-C1000, SL-C3100 and SL-C3200
 
