@@ -17,6 +17,10 @@
 #include "DeviceLink.h"
 #include "DeviceSession.h"
 
+namespace frondPlp {
+class Host;
+}
+
 namespace frondDevice {
 
 struct PsionOptions {
@@ -37,6 +41,17 @@ struct PsionOptions {
 
 // Connects and reads who it is. Close the link from another thread to give up early.
 Result<std::unique_ptr<Session>> OpenPsion(SerialLink& link, const PsionOptions& options = {});
+
+// A Psion whose link the caller carries itself, as an emulated one's bytes move while it runs.
+class PsionLine : public Link {
+   public:
+    // Lets the Psion run a little, at most ms, and returns so what came of it can be looked at. False once the link
+    // is gone for good. Not called again after that.
+    virtual bool Wait(int ms) = 0;
+};
+// A session over a link the caller made, started and keeps: a link that still works stays up when the session ends.
+// host's clock is line's. serial isn't used, and hostTime only when it's set.
+Result<std::unique_ptr<Session>> OpenPsion(frondPlp::Host& host, PsionLine& line, const PsionOptions& options = {});
 
 // What a read-only session lets through to the Psion's servers, which is every request its jobs and calls make.
 // Anything not known to only read is kept back.

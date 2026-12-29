@@ -117,35 +117,37 @@ std::string MediaToken(const Rfsv32::DriveInfo& i) {
 class PsionSession final : public Session {
    public:
     PsionSession(SerialLink& link, const PsionOptions& options)
-        : Session(options.access), link(link), options(options), host([&link] { return link.NowNs(); }) {
+        : Session(options.access), link(link), port(&link), options(options),
+          own(std::make_unique<plp::Host>([&link] { return link.NowNs(); })), host(*own) {
         host.ncp.hostTime = options.hostTime ? options.hostTime : [] {
             return uint32_t(std::chrono::duration_cast<std::chrono::seconds>(
                                 std::chrono::system_clock::now().time_since_epoch()).count());
         };
-        if (ReadOnly()) host.ncp.permit = PsionOnlyReads;
-        // The NCP's own hook stays; it fails what's waiting, which has to see the link as lost already.
-        auto channels = host.link.changed;
-        host.link.changed = [this, channels](bool up) {
-            if (!up) MarkLost(ErrorCode::disconnected);
-            channels(up);
-        };
+        Hook();
+    }
+    PsionSession(plp::Host& host, PsionLine& line, const PsionOptions& options)
+        : Session(options.access), link(line), line(&line), options(options), host(host) {
+        if (options.hostTime) host.ncp.hostTime = options.hostTime;
+        Hook();
     }
     ~PsionSession() override {
-        if (!lost && !closed) {
+        if (own && !lost && !closed) {
             host.link.Stop();
             Flush();
         }
+        host.link.changed = channels;
+        host.ncp.permit = permitted;
     }
 
     Error Open() {
-        if (options.serial && !link.Configure(*options.serial))
+        if (port && options.serial && !port->Configure(*options.serial))
             return {ErrorCode::refused, {}, 0, true, "The serial port couldn't be set up."};
         const uint64_t end = link.NowNs() + Ms(options.openMs);
-        host.Start();
+        if (own) host.Start();
         for (;;) {
             // EPOC may start its link again while it connects, so what was lost then is tried again.
             while (!closed && link.NowNs() < end && !host.ncp.Ready()) {
-                if (host.link.GetState() == plp::Link::State::down) host.Start();
+                if (own && host.link.GetState() == plp::Link::State::down) host.Start();
                 Pump(end - link.NowNs());
             }
             lost = closed;
@@ -793,6 +795,17 @@ class PsionSession final : public Session {
 
     // ---- The link
 
+    void Hook() {
+        permitted = host.ncp.permit;
+        if (ReadOnly()) host.ncp.permit = PsionOnlyReads;
+        // The NCP's own hook stays; it fails what's waiting, which has to see the link as lost already.
+        channels = host.link.changed;
+        host.link.changed = [this](bool up) {
+            if (!up) MarkLost(ErrorCode::disconnected);
+            channels(up);
+        };
+    }
+
     static uint64_t Ms(int ms) { return uint64_t(std::max(ms, 0)) * 1000000; }
 
     void MarkLost(ErrorCode why) {
@@ -811,11 +824,12 @@ class PsionSession final : public Session {
 
     // False once the line can't take more just now.
     bool Flush() {
+        if (!port) return true;
         for (;;) {
             uint8_t byte;
             while (out.size() < 512 && host.link.NextByte(byte)) out.push_back(byte);
             if (out.empty()) return true;
-            const long n = link.Write(out.data(), out.size(), 1000);
+            const long n = port->Write(out.data(), out.size(), 1000);
             if (n < 0) {
                 closed = true;
                 MarkLost(ErrorCode::disconnected);
@@ -833,8 +847,9 @@ class PsionSession final : public Session {
         if (!closed) {
             const uint64_t now = link.NowNs(), next = host.NextServiceNs();
             waitNs = std::min({waitNs, next > now ? next - now : 0, uint64_t(1000000000)});
+            const int wait = int((waitNs + 999999) / 1000000);
             uint8_t in[512];
-            const long n = link.Read(in, sizeof in, int((waitNs + 999999) / 1000000));
+            const long n = port ? port->Read(in, sizeof in, wait) : line->Wait(wait) ? 0 : -1;
             if (n < 0) {
                 closed = true;
                 MarkLost(ErrorCode::disconnected);
@@ -1140,9 +1155,15 @@ class PsionSession final : public Session {
                 capabilities.pim.push_back({kind, writes, writes, true, "agenda"});
     }
 
-    SerialLink& link;
+    Link& link;
+    // One of the two carries the bytes: port with a link of the session's own, line with the caller's.
+    SerialLink* const port{nullptr};
+    PsionLine* const line{nullptr};
     const PsionOptions options;
-    plp::Host host;
+    const std::unique_ptr<plp::Host> own;
+    plp::Host& host;
+    std::function<void(bool)> channels;  // host's hooks from before
+    std::function<bool(const std::string&, const Bytes&)> permitted;
     Bytes out;             // taken from the link's queue, not yet by the line
     bool opened{false};    // Open is over, so a lost link stays lost
     bool lost{false}, stopped{false};
@@ -1175,12 +1196,21 @@ bool PsionOnlyReads(const std::string& server, const Bytes& m) {
     }
 }
 
-Result<std::unique_ptr<Session>> OpenPsion(SerialLink& link, const PsionOptions& options) {
+namespace {
+Result<std::unique_ptr<Session>> Opened(std::unique_ptr<PsionSession> session) {
     Result<std::unique_ptr<Session>> r;
-    auto session = std::make_unique<PsionSession>(link, options);
     r.error = session->Open();
     if (r.ok()) r.value = std::move(session);
     return r;
+}
+}  // namespace
+
+Result<std::unique_ptr<Session>> OpenPsion(SerialLink& link, const PsionOptions& options) {
+    return Opened(std::make_unique<PsionSession>(link, options));
+}
+
+Result<std::unique_ptr<Session>> OpenPsion(plp::Host& host, PsionLine& line, const PsionOptions& options) {
+    return Opened(std::make_unique<PsionSession>(host, line, options));
 }
 
 }  // namespace frondDevice

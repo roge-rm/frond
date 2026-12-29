@@ -913,12 +913,24 @@ class DesktopControl {
         const std::string state = SerialState(ctx);
         if (!overInfrared && state != "off" && state.rfind("off ", 0) != 0)
             return {false, "busy", "The serial port is in use (" + state + "). Set Serial to Off first."};
-        auto run = [&](frondNative::PsionJob work, bool checkpoint, uint64_t bytes = 0,
-                       const frondNative::PsionSettle& settle = {}) {
-            if (!overInfrared && ctx.wprtPrinter && ctx.wprtPrinter->Active())
-                return Reply{false, "busy", "Turn off Printer via PC to use the serial link."};
-            auto r = frondNative::runPsionJob(revo, work, checkpoint, cancelled, bytes, settle,
-                                             overInfrared ? &psionIrLink : nullptr);
+        frondNative::SocPsion psion(revo, overInfrared ? &psionIrLink : nullptr);
+        const auto printing = [&] { return !overInfrared && ctx.wprtPrinter && ctx.wprtPrinter->Active(); };
+        const Reply printerBusy{false, "busy", "Turn off Printer via PC to use the serial link."};
+        // The organiser sync and a program's start, on the link itself.
+        auto run = [&](const frondNative::PsionJob& work, const frondNative::PsionSettle& settle = {}) {
+            if (printing()) return printerBusy;
+            auto r = frondNative::runPsionJob(psion, work, cancelled, settle);
+            revo.SetFramebufferDirty();
+            return Reply{r.ok, r.code, r.message};
+        };
+        using Access = frondDevice::Access;
+        using frondDevice::Session;
+        auto access = [&](Access how, const frondNative::PsionWork& work, uint64_t bytes = 0) {
+            if (printing()) return printerBusy;
+            frondDevice::PsionOptions options;
+            options.access = how;
+            options.keepClockAndCalculator = device == deviceTypeOregonOsaris;
+            auto r = frondNative::runPsionDeviceJob(psion, options, work, cancelled, bytes);
             revo.SetFramebufferDirty();
             return Reply{r.ok, r.code, r.message};
         };
@@ -930,23 +942,20 @@ class DesktopControl {
             input.seekg(0);
             return out.empty() || bool(input.read(reinterpret_cast<char*>(out.data()), std::streamsize(out.size())));
         };
-        auto status = [](int32_t s, const std::string& okText) {
-            return JobResult{s, s ? frondPlp::ErrorText(s) : okText};
-        };
         if (command == "install") {
             if (!frondPosix::IsAbsolutePath(path)) return {false, "argument", "An absolute file path is required."};
             std::vector<uint8_t> sis;
             if (!readHost(path, sis, 16u << 20)) return {false, "read", "Choose a readable .sis file up to 16 MB."};
             const std::string name = std::filesystem::u8path(path).filename().u8string();
-            return run([sis, name](Remote& remote, std::function<void(JobResult)> done) {
-                frondPlp::InstallSis(remote, sis, frondPlp::Utf8ToLatin1(name), 'C', std::move(done));
-            }, true, sis.size());
+            return access(Access::readWrite, [&](Session& session, std::string& message) {
+                return frondNative::psionReport(session.Install({name, sis, "C"}), message);
+            }, sis.size());
         }
         if (command == "launch-app") {
             if (path.empty() || path.size() > 255) return {false, "argument", "Enter an EPOC program name or path."};
             return run([app = frondPlp::Utf8ToLatin1(path)](Remote& remote, std::function<void(JobResult)> done) {
                 frondPlp::LaunchApp(remote, app, std::move(done));
-            }, true);
+            });
         }
         if (command == "psion-sync") {
             if (!path.empty()) return {false, "argument", "This command takes no argument."};
@@ -956,19 +965,14 @@ class DesktopControl {
                                       device == deviceTypeGeofoxOne ? AgendaAlarms::onOpen : AgendaAlarms::refresh);
             sync.checkpointed = true;
             return run([&sync](Remote& remote, std::function<void(JobResult)> done) { sync.Start(remote, std::move(done)); },
-                       true, 0, [&sync](bool ok, std::string& message) { return sync.Settle(ok, message); });
+                       [&sync](bool ok, std::string& message) { return sync.Settle(ok, message); });
         }
         if (command == "psion-backup" || command == "psion-restore") {
             if (!frondPosix::IsAbsolutePath(path)) return {false, "argument", "An absolute folder path is required."};
-            const auto apps = device == deviceTypeOregonOsaris ? frondPlp::DriveJobApps::keepClockAndCalculator
-                                                               : frondPlp::DriveJobApps::all;
-            if (command == "psion-backup")
-                return run([path, apps](Remote& remote, std::function<void(JobResult)> done) {
-                    frondPlp::BackupDrive(remote, 'C', path, std::move(done), apps);
-                }, true);
-            return run([path, apps](Remote& remote, std::function<void(JobResult)> done) {
-                frondPlp::RestoreDrive(remote, path, std::move(done), apps);
-            }, true);
+            return access(Access::readWrite, [&](Session& session, std::string& message) {
+                return frondNative::psionReport(command == "psion-backup" ? session.Backup({"C", path})
+                                                                          : session.Restore({path}), message);
+            });
         }
         std::string psionPath = path, other;
         if (command == "psion-get" || command == "psion-put" || command == "psion-rename") {
@@ -984,36 +988,21 @@ class DesktopControl {
         if (!frondNative::psionPath(psionPath, 'C', epoc, command == "psion-files"))
             return {false, "argument", "Use an absolute C: path like /Documents/Notes, without \\ : * ? \" < > |."};
         if (command == "psion-files") {
-            if (epoc.back() != '\\') epoc += '\\';
             std::string text;
-            Reply r = run([&text, epoc](Remote& remote, std::function<void(JobResult)> done) {
-                remote.DriveInfo('C', [&remote, &text, epoc, done](int32_t s, frondPlp::Rfsv32::DriveInfo info) {
-                    if (s) return done({s, frondPlp::ErrorText(s)});
-                    text = "space\t" + std::to_string(info.size - std::min(info.size, info.free)) + "\t" +
-                           std::to_string(info.size) + "\n";
-                    remote.Dir(epoc, [&text, done](int32_t s2, std::vector<frondPlp::DirEntry> entries) {
-                        if (s2) return done({s2, frondPlp::ErrorText(s2)});
-                        for (const auto& e : entries)
-                            text += std::string(e.attributes & frondPlp::Rfsv32::directory ? "d\t" : "f\t") +
-                                    std::to_string(e.size) + "\t" + encode(frondPlp::Latin1ToUtf8(e.name)) + "\n";
-                        done({});
-                    });
-                });
-            }, false);
+            Reply r = access(Access::readOnly, [&](Session& session, std::string&) {
+                return frondNative::listPsion(session, psionPath, encode, text);
+            });
             if (!r.ok) return r;
             return {true, "files", text};
         }
         if (command == "psion-get") {
             if (!frondPosix::IsAbsolutePath(other)) return {false, "argument", "An absolute host file path is required."};
-            auto data = std::make_shared<frondPlp::Bytes>();
-            Reply r = run([data, epoc](Remote& remote, std::function<void(JobResult)> done) {
-                remote.Read(epoc, [data, done](int32_t s, frondPlp::Bytes d) {
-                    *data = std::move(d);
-                    done({s, s ? frondPlp::ErrorText(s) : ""});
-                });
-            }, false);
+            std::vector<uint8_t> data;
+            Reply r = access(Access::readOnly, [&](Session& session, std::string&) {
+                return frondNative::getPsion(session, psionPath, data);
+            });
             if (!r.ok) return r;
-            writeAtomic(other, data->data(), data->size(), cancelled);
+            writeAtomic(other, data.data(), data.size(), cancelled);
             return {true, "exported", "Psion file exported."};
         }
         Reply r;
@@ -1021,29 +1010,19 @@ class DesktopControl {
             if (!frondPosix::IsAbsolutePath(other)) return {false, "argument", "An absolute host file path is required."};
             std::vector<uint8_t> contents;
             if (!readHost(other, contents, 16u << 20)) return {false, "size", "Choose a readable host file up to 16 MB."};
-            r = run([contents, epoc, status](Remote& remote, std::function<void(JobResult)> done) {
-                remote.Write(epoc, contents, [done, status](int32_t s) { done(status(s, "")); });
-            }, true, contents.size());
+            r = access(Access::readWrite, [&](Session& session, std::string&) {
+                return frondNative::putPsion(session, psionPath, contents);
+            }, contents.size());
         } else if (command == "psion-mkdir") {
-            r = run([epoc, status](Remote& remote, std::function<void(JobResult)> done) {
-                remote.MakeDir(epoc + "\\", [done, status](int32_t s) { done(status(s, "")); });
-            }, true);
+            r = access(Access::readWrite, [&](Session& session, std::string&) { return session.MakeFolder({"C", psionPath}); });
         } else if (command == "psion-delete") {
-            // A file, else an empty folder.
-            r = run([epoc, status](Remote& remote, std::function<void(JobResult)> done) {
-                remote.Delete(epoc, [&remote, epoc, done, status](int32_t s) {
-                    if (s == 0) return done({});
-                    remote.RemoveDir(epoc, [done, status, s](int32_t s2) { done(status(s2 == 0 ? 0 : s, "")); });
-                });
-            }, true);
+            r = access(Access::readWrite, [&](Session& session, std::string&) { return session.Remove({"C", psionPath}); });
         } else if (command == "psion-rename") {
             std::string name;
             if (!frondNative::psionPath("/" + other, 'C', name, false) || other.find('/') != std::string::npos)
                 return {false, "argument", "Use a name without / \\ : * ? \" < > |."};
-            const std::string to = epoc.substr(0, epoc.rfind('\\') + 1) + name.substr(3);
-            r = run([epoc, to, status](Remote& remote, std::function<void(JobResult)> done) {
-                remote.Rename(epoc, to, [done, status](int32_t s) { done(status(s, "")); });
-            }, true);
+            const std::string to = psionPath.substr(0, psionPath.rfind('/') + 1) + other;
+            r = access(Access::readWrite, [&](Session& session, std::string&) { return session.Rename({"C", psionPath}, to); });
         } else {
             return {false, "unknown", "Unknown Psion command."};
         }
