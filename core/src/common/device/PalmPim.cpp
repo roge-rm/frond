@@ -121,9 +121,9 @@ class Book final : public PimBook {
 
     bool Direct() const override { return handle; }
     bool Has(uint32_t id) const override { return p.unknown.count(id) || (p.unread && !p.deleted.count(id) && !p.guests.count(id)); }
-    void Take(const PimRecord& from, PimRecord& to) const override {
-        ApplyPalmPim(from, p.db.format, to);
-        to.archived = from.archived;
+    void Take(const PimGuest& from, PimRecord& to) const override {
+        ApplyPalmPim(from.record, p.db.format, to);
+        to.archived = from.record.archived;
     }
 
     // An edit whose answer was lost is there, and isn't one of the handheld's own.

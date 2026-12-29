@@ -717,7 +717,7 @@ class ContactBook final : public PimBook {
         return true;
     }
     bool Remove(uint32_t id, std::string&) override { return book.Remove(int32_t(id)), true; }
-    void Take(const PimRecord& from, PimRecord& to) const override { EpocContacts::ApplyMapped(from, to); }
+    void Take(const PimGuest& from, PimRecord& to) const override { EpocContacts::ApplyMapped(from.record, to); }
 
    private:
     EpocContacts& book;

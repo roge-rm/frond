@@ -1308,7 +1308,7 @@ class AgendaBook final : public PimBook {
         return book.Put(id, record, newId, hash, error);
     }
     bool Remove(uint32_t id, std::string&) override { return book.Remove(id), true; }
-    void Take(const PimRecord& from, PimRecord& to) const override { EpocAgenda::ApplyMapped(from, to, &lists); }
+    void Take(const PimGuest& from, PimRecord& to) const override { EpocAgenda::ApplyMapped(from.record, to, &lists); }
     bool Has(uint32_t id) const override { return book.Has(id); }
 
    private:

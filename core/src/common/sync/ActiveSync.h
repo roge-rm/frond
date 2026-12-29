@@ -105,7 +105,7 @@ class ActiveSyncSession {
     virtual std::shared_ptr<SyncPipe> AcceptAirSync();
     // Transport::legacy: a pipe for the handheld's next connection to port 5678, or nullptr unless the session
     // is waiting for one. The first is for commands, the second for records. Called from the link's thread.
-    std::shared_ptr<SyncPipe> AcceptReplication();
+    virtual std::shared_ptr<SyncPipe> AcceptReplication();
     // What the guest network did, for the log when the guest doesn't connect.
     std::atomic<unsigned> wakeups{0}, connections{0}, refused{0};
     // Transport::legacy's RAPI connection. The session wants it, then the link says how that goes and tries

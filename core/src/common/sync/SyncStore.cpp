@@ -984,7 +984,7 @@ bool SyncProfile::SavePimRecord(PimRecord& r, std::string& error) {
         .Bind(4, r.deleted ? 1 : 0).BindBlob(5, PimPayload(r)).Bind(6, int(r.kind));
     if (existing) q.Bind(7, r.id).Bind(8, r.revision);
     if (!q.Row()) {
-        error = existing && sqlite3_errcode(db) == SQLITE_DONE ? "The record changed. Open it again." : LastError(db);
+        error = existing && sqlite3_errcode(db) == SQLITE_DONE ? pimRecordChanged : LastError(db);
         return false;
     }
     const int64_t id = q.Int(0), revision = q.Int(1);
@@ -998,7 +998,7 @@ bool SyncProfile::DeletePimRecord(int64_t id, int64_t revision, std::string& err
     Query q(db, "UPDATE pim_record SET deleted=1, revision=revision+1 WHERE id=? AND revision=? AND deleted=0");
     q.Bind(1, id).Bind(2, revision);
     if (!q.Run()) return error = LastError(db), false;
-    if (sqlite3_changes(db) == 0) return error = "The record changed. Open it again.", false;
+    if (sqlite3_changes(db) == 0) return error = pimRecordChanged, false;
     return true;
 }
 

@@ -95,6 +95,7 @@ SOURCE_CXX = 						\
 	device/WindowsMobileDevice.cpp \
 	device/WindowsMobilePim.cpp \
 	device/PalmPim.cpp \
+	device/PocketOutlookPim.cpp \
 	device/PalmDevice.cpp \
 	sync/MagicCapSync.cpp \
 	sync/PimRecord.cpp			\

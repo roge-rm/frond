@@ -73,7 +73,7 @@ class Merge {
         if (action == PimAction::desktopOverwrites) {
             for (const auto& [id, guest] : guests) there += !links.count(id);
         } else if (action == PimAction::handheldOverwrites) {
-            for (const auto& record : Records()) here += !record.archived && !known.count(record.id);
+            for (const auto& record : Records()) here += !record.archived && !known.count(record.id) && !book.Leaves(record);
         }
         judge.Removals(kind, SyncSide::computer, here, unsigned(links.size()));
         judge.Removals(kind, SyncSide::device, there, unsigned(links.size()));
@@ -94,7 +94,7 @@ class Merge {
     // The profile's record with what the device has in it.
     PimRecord Projected(const PimRecord& local, const PimGuest& guest) const {
         PimRecord r = local;
-        book.Take(guest.record, r);
+        book.Take(guest, r);
         return r;
     }
     What Difference(const PimRecord& local, const PimGuest& guest) const {
@@ -131,7 +131,7 @@ class Merge {
     void Receive(uint32_t id, const PimGuest& guest, PimRecord local, const PimRecord& base, bool archives = false) {
         book.Still(id, base);
         const int64_t before = local.id ? local.revision : 0;
-        book.Take(guest.record, local);
+        book.Take(guest, local);
         local.kind = kind;
         local.deleted = false;
         Step step(*this);
@@ -162,9 +162,10 @@ class Merge {
         ++receipt.toDevice;
         receipt.touched.push_back({local.id, local.revision, local.revision, newId, SyncSide::device});
     }
-    void RemoveThere(uint32_t id, const PimRecord* local) {
+    void RemoveThere(uint32_t id, const PimRecord* local, const std::string& change) {
         book.Still(id, local ? *local : PimRecord{});
-        Check(book.Remove(id, error));
+        if (!book.Keeps(id)) Check(book.Remove(id, error));
+        if (book.Keeps(id)) return judge.Unsupported(kind, change);
         if (local) Check(profile.RemovePimLink(scope, id, error));
         ++counts.deleted;
         ++receipt.deleted;
@@ -188,7 +189,8 @@ class Merge {
         if (action == PimAction::desktopOverwrites) {
             auto c = Change(What::remove, SyncSide::device, nullptr, &guest, id);
             c.overwrites = true;
-            if (Ask(std::move(c)) == Decision::apply) RemoveThere(id, nullptr);
+            const std::string change = c.id;
+            if (Ask(std::move(c)) == Decision::apply) RemoveThere(id, nullptr, change);
         } else if (Ask(Change(What::add, SyncSide::computer, nullptr, &guest, id)) == Decision::apply) {
             Receive(id, guest, PimRecord{}, PimRecord{});
         }
@@ -218,7 +220,7 @@ class Merge {
         const What edit = dead ? What::add : Difference(local, guest);
         if (action == PimAction::desktopOverwrites) {
             if (dead) {
-                if (ask(What::remove, SyncSide::device, guestChanged)) RemoveThere(id, &local);
+                if (ask(What::remove, SyncSide::device, guestChanged)) RemoveThere(id, &local, name);
             } else if (ask(edit, SyncSide::device, guestChanged)) {
                 Send(local, id, &guest.hash, name);
             }
@@ -226,7 +228,7 @@ class Merge {
             if ((guestChanged || localChanged || dead) && ask(edit, SyncSide::computer, localChanged)) Receive(id, guest, local, local);
         } else if (!guestChanged) {
             if (dead) {
-                if (ask(What::remove, SyncSide::device, false)) RemoveThere(id, &local);
+                if (ask(What::remove, SyncSide::device, false)) RemoveThere(id, &local, name);
             } else if (ask(edit, SyncSide::device, false)) {
                 Send(local, id, &guest.hash, name);
             }
@@ -279,7 +281,7 @@ class Merge {
         switch (Ask(change, dead ? Decision::handheld : Decision::both)) {
             case Decision::handheld: return Receive(id, guest, local, local);
             case Decision::computer:
-                if (dead) return RemoveThere(id, &local);
+                if (dead) return RemoveThere(id, &local, change.id);
                 return Send(local, id, &guest.hash, change.id);
             case Decision::both: {
                 Receive(id, guest, Copy(local), local);
@@ -326,6 +328,7 @@ class Merge {
     void Local(const PimRecord& local) {
         const auto before = agreed.find(local.id);
         if (before != agreed.end()) return Send(local, 0, nullptr, before->second);
+        if (book.Leaves(local)) return;
         if (action == PimAction::handheldOverwrites) {
             auto c = Change(What::remove, SyncSide::computer, &local, nullptr, 0);
             c.overwrites = true;

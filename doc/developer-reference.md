@@ -1101,6 +1101,15 @@ Use `frondRadio::MessagingCentre` in `core/src/common/radio/MessagingCentre.h`.
 - Set `SyncRequest::linkIdentical` for the first sync of a profile that lost its links. Identical records are linked one for one, and each batch of deletions is asked about in `decideRemovals`.
 - With a borrowed session, write the handheld's last sync computer (`WriteUserInfo`) and end the HotSync yourself.
 
+## Organiser sync on a Pocket PC 2003
+
+A Windows Mobile session on the legacy route (`core/src/common/device/WindowsMobileDevice.h`) syncs contacts, calendar, tasks and memos with Pocket Outlook, with the same calls and rules as on a Palm.
+
+- Open a session with `OpenWindowsMobile`. For a lent RAPI client, pass `BorrowWindowsMobile` a `NetworkLink` that listens on port 5678 as `replication`. Without it that session has no organiser sync.
+- `PreviewSync` changes nothing on the handheld. A `Sync` that has something to do sets up this computer's partnership, and ends with `refused` when both places are taken or the user connected as a guest.
+- Memos need a rule or a choice in the profile, or only the handheld's come over. Private ones go only with `privates` in the rule. Notes with a drawing stay on the handheld and count as `unsupported`.
+- `SyncRequest::linkIdentical` isn't needed, identical records are always linked.
+
 ## Treo 650 phone
 
 `phone-state` reads radio, SIM and signal state. Send `phone-power` with `on` or `off`, `phone-sim` with `in` or `out` on GSM with the radio off, and `phone-signal` with a number from 0 to 31. The controls return the new phone state.

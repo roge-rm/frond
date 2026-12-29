@@ -19,6 +19,7 @@ namespace frondSync {
 struct PimGuest {
     PimRecord record;  // what the profile can hold of it
     std::string hash;  // of all of it, to see an edit on the device
+    uint32_t id{0};    // for a book that takes more from it than the record
 };
 
 // The device's side. It may be a copy of its file, written later, or the device itself.
@@ -28,8 +29,12 @@ class PimBook {
     // Adds (id 0) or changes one. newId is 0 when the device can't hold it, and hash is what it has after.
     virtual bool Put(uint32_t id, const PimRecord& record, uint32_t& newId, std::string& hash, std::string& error) = 0;
     virtual bool Remove(uint32_t id, std::string& error) = 0;
+    // Whether the device won't let go of this record. Asked before Remove and after it.
+    virtual bool Keeps(uint32_t) const { return false; }
     // Copies what the device can hold of a record into one from the profile.
-    virtual void Take(const PimRecord& from, PimRecord& to) const = 0;
+    virtual void Take(const PimGuest& from, PimRecord& to) const = 0;
+    // Whether an unlinked record of the profile's stays out of this device's sync.
+    virtual bool Leaves(const PimRecord&) const { return false; }
     // Whether a linked record that isn't among the guests is still there: then both sides are left as they are.
     virtual bool Has(uint32_t) const { return false; }
     // Whether the device already has the record just as it would be sent, maybe in another category, when that says
