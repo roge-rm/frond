@@ -33,7 +33,7 @@ class ActiveSyncSession {
         : ActiveSyncSession(serial ? Transport::serial : Transport::usb, listApplications) {}
     explicit ActiveSyncSession(Transport transport, bool listApplications = false)
         : transport(transport), listApplications(listApplications) {}
-    ~ActiveSyncSession();
+    virtual ~ActiveSyncSession();
     ActiveSyncSession(const ActiveSyncSession&) = delete;
     ActiveSyncSession& operator=(const ActiveSyncSession&) = delete;
 
@@ -102,7 +102,7 @@ class ActiveSyncSession {
     SyncPipe& Pipe(size_t channel) { return *pipes[channel]; }
     // A pipe for a new guest connection to desktop port 26675, or nullptr while Pocket Outlook
     // sync isn't running. Called from the emulation thread.
-    std::shared_ptr<SyncPipe> AcceptAirSync();
+    virtual std::shared_ptr<SyncPipe> AcceptAirSync();
     // Transport::legacy: a pipe for the handheld's next connection to port 5678, or nullptr unless the session
     // is waiting for one. The first is for commands, the second for records. Called from the link's thread.
     std::shared_ptr<SyncPipe> AcceptReplication();
