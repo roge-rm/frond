@@ -2,6 +2,7 @@
 
 #include "ac97dev_WM9712L.h"
 #include "machine_state_archive.h"
+#include "radio/CdmaModem.h"
 #include "radio/GsmModem.h"
 
 #include <algorithm>
@@ -90,6 +91,7 @@ struct WM9712L {
     bool headphoneInput, headphones;
     bool treoAudio, treoHeadset;
     frondRadio::GsmModem* treoRadio;
+    frondRadio::CdmaModem* cdmaRadio;
     bool voiceClockValid;
     uint64_t voiceClock, voicePhase, voicePlaybackPhase;
     int16_t voiceSample;
@@ -731,7 +733,8 @@ AudioInputDemand wm9712LInputDemand(struct WM9712L *wm) {
     demand.route = wm9712LMicRoute(wm);
     demand.fenced = wm->inputFences != 0;
     demand.active = wm9712LprvAdcRunning(wm) && (wm9712LprvMicLeft(wm) || wm9712LprvMicRight(wm));
-    if (wm->treoRadio && wm->treoRadio->VoiceActive()) {
+    static_assert(frondRadio::GsmModem::voiceRate == frondRadio::CdmaModem::voiceRate);
+    if ((wm->treoRadio && wm->treoRadio->VoiceActive()) || (wm->cdmaRadio && wm->cdmaRadio->VoiceActive())) {
         demand.active = true;
         demand.rateNumerator = frondRadio::GsmModem::voiceRate;
         demand.rateDenominator = 1;
@@ -776,6 +779,10 @@ void wm9712LEnableTreoAudio(WM9712L* wm, struct GetEmuTime getTime) {
 
 void wm9712LSetTreoRadio(WM9712L* wm, frondRadio::GsmModem* radio) {
     wm->treoRadio = radio;
+}
+
+void wm9712LSetTreoRadio(WM9712L* wm, frondRadio::CdmaModem* radio) {
+    wm->cdmaRadio = radio;
 }
 
 void wm9712LSetTreoHeadset(WM9712L* wm, bool in) {
@@ -1021,9 +1028,10 @@ static bool wm9712LprvHaveDigitiserSample(struct WM9712L *wm, uint32_t *sampP) {
     return false;
 }
 
-static void wm9712LTreoVoice(WM9712L* wm, uint32_t dac) {
-    if (wm->treoRadio->IoPaused()) return;
-    constexpr auto voiceRate = frondRadio::GsmModem::voiceRate;
+template <typename Radio>
+static void wm9712LTreoVoice(WM9712L* wm, Radio* radio, uint32_t dac) {
+    if (radio->IoPaused()) return;
+    constexpr auto voiceRate = Radio::voiceRate;
     constexpr auto playbackRate = 44100;
     constexpr uint64_t second = 1'000'000'000;
     const auto now = wm->getTime.getTimeF(wm->getTime.userdata);
@@ -1041,8 +1049,8 @@ static void wm9712LTreoVoice(WM9712L* wm, uint32_t dac) {
         wm->voicePhase -= second;
         const auto mic = !wm->inputFences && wm->input.pull ?
             wm->input.pull(wm->input.context, wm9712LMicRoute(wm), voiceRate, 1) : 0;
-        wm->treoRadio->SendVoice(mic);
-        wm->voiceSample = wm->treoRadio->ReceiveVoice();
+        radio->SendVoice(mic);
+        wm->voiceSample = radio->ReceiveVoice();
     }
     if (!wm->audioQueue) return;
     wm->voicePlaybackPhase += elapsed * playbackRate;
@@ -1063,7 +1071,9 @@ void wm9712Lperiodic(struct WM9712L *wm) {
     uint32_t val = 0;
     const bool play = pxaAC97clientClientWantData(wm->ac97, Ac97PrimaryAudio, &val);
     if (wm->treoRadio && wm->treoRadio->VoiceActive()) {
-        wm9712LTreoVoice(wm, play ? val : 0);
+        wm9712LTreoVoice(wm, wm->treoRadio, play ? val : 0);
+    } else if (wm->cdmaRadio && wm->cdmaRadio->VoiceActive()) {
+        wm9712LTreoVoice(wm, wm->cdmaRadio, play ? val : 0);
     } else {
         wm->voiceClockValid = false;
         if (play) wm9712LprvNewAudioPlaybackSample(wm, val);
@@ -1087,6 +1097,7 @@ void wm9712Lperiodic(struct WM9712L *wm) {
 }
 
 uint32_t wm9712LQuietPeriods(const struct WM9712L *wm) {
+    if (wm->cdmaRadio && wm->cdmaRadio->VoiceActive()) return 1;
     if (wm->treoRadio || wm9712LprvAdcRunning(wm) || wm->numUnreadDatas || (wm->digiRegs[0] & 0x8000)) return 1;
     // Continuous conversions, as in wm9712LprvHaveDigitiserSample.
     if ((wm->digiRegs[1] & 0xc000) == 0xc000 && (wm->digiRegs[0] & 0x0400) &&

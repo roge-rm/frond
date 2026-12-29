@@ -55,9 +55,16 @@ public:
     bool PacketDataUp() const;
     // Sends the Treo 300's unsolicited 1x status, as the network does on registration.
     void Treo300ReportOneX();
-    // A Treo 300 voice call to the test line, once it has connected. The test line echoes the
-    // caller's voice back in 20 ms blocks.
-    bool VoiceActive() const { return protocol == Protocol::treo300 && powered && treo300CallResult == 1 && !treo300CallAt; }
+    // The local test line echoes the caller’s voice in 20 ms blocks.
+    bool VoiceActive() const {
+        return powered && (testCallActive || (protocol == Protocol::treo300 && treo300CallResult == 1 && !treo300CallAt));
+    }
+    template <typename Helper>
+    bool UsbCallState(Helper& helper, bool present) {
+        if (present) helper.DoBool(testCallActive);
+        else testCallActive = false;
+        return !testCallActive || Online();
+    }
     void SendVoice(int16_t sample);
     int16_t ReceiveVoice();
     static constexpr uint32_t voiceRate = 8000;
@@ -163,6 +170,7 @@ private:
     std::vector<uint8_t> frame;
     std::string line;
     std::deque<uint8_t> out, dataOut;
+    bool testCallActive = false;
     bool powered = false, online = false, trace = false, escaped = false, dropping = false;
     bool dataActive = false;
     uint32_t signal = 24;

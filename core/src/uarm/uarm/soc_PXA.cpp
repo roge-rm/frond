@@ -904,6 +904,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
                     });
                 });
             }
+            deviceAttachTreoRadio(dev, modem.get());
             treoBoard->ConnectUsbRadio(ffUart, std::move(modem), std::getenv("FROND_TREO_CDMA_TRACE") != nullptr,
                                       [this] { RefreshUsbHost(); });
             // Attach once so restoring the port never resets the saved USB address before power returns.
@@ -2177,8 +2178,7 @@ void SocPXA::RefreshUsbHost() {
     }
     if (treoBoard && treoBoard->UsbRadio()) {
         if (usbHostPaused || irReplacementDepth) return;
-        // Verizon setup restarts when it sees the unfinished USB modem.
-        const bool powered = GetDeviceType() != deviceTypePalmCentro && treoBoard->PhonePowered();
+        const bool powered = treoBoard->PhonePowered();
         usbHost->SetBus(clock, powered, GetTime());
         return;
     }

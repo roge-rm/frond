@@ -15,7 +15,7 @@
 struct WM9712L;
 class StateReader;
 class StateWriter;
-namespace frondRadio { class GsmModem; }
+namespace frondRadio { class GsmModem; class CdmaModem; }
 
 struct AudioQueue;
 
@@ -54,6 +54,7 @@ void wm9712LsetPen(struct WM9712L *wm, int16_t x, int16_t y,
 void wm9712LsetHeadphones(WM9712L* wm, bool in);
 void wm9712LEnableTreoAudio(WM9712L* wm, struct GetEmuTime getTime);
 void wm9712LSetTreoRadio(WM9712L* wm, frondRadio::GsmModem* radio);
+void wm9712LSetTreoRadio(WM9712L* wm, frondRadio::CdmaModem* radio);
 void wm9712LSetTreoHeadset(WM9712L* wm, bool in);
 
 void wm9712LsetAudioQueue(struct WM9712L *wm, struct AudioQueue *audioQueue);

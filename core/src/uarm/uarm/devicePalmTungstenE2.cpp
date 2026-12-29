@@ -1395,6 +1395,10 @@ void deviceAttachTreoRadio(Device* dev, frondRadio::GsmModem* radio) {
     wm9712LSetTreoRadio(dev->wm9712L, radio);
 }
 
+void deviceAttachTreoRadio(Device* dev, frondRadio::CdmaModem* radio) {
+    wm9712LSetTreoRadio(dev->wm9712L, radio);
+}
+
 void deviceAttachH4350Bluetooth(Device* dev, H4350Board& board, PxaUart* uart, GetEmuTime clock) {
     dev->tiBluetooth = new TiH4Bluetooth(uart, clock, TiH4Bluetooth::Chip::brf6100);
     board.AttachBluetooth(*dev->tiBluetooth);

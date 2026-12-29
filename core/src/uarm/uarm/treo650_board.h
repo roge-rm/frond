@@ -267,7 +267,7 @@ public:
 
     template <typename T>
     void Save(T& state) {
-        auto chunk = state.GetChunk(ChunkType::treo650Board, usbRadio ? 8 : 7);
+        auto chunk = state.GetChunk(ChunkType::treo650Board, usbRadio ? 9 : 7);
         if (!chunk) ERR("cannot allocate Treo 650 board state");
         SaveChunkHelper helper(*chunk);
         if (flash) flash->State(helper);
@@ -281,12 +281,12 @@ public:
         if (HasRadio() && !WithRadio([&](auto& baseband) { return baseband.SettingsState(helper, true); }))
             ERR("invalid Treo 650 radio settings");
         if (flashG4) G4State(helper);
-        if (usbRadio && !usbRadio->State(helper)) ERR("invalid USB radio state");
+        if (usbRadio && (!usbRadio->State(helper) || !cdma->UsbCallState(helper, true))) ERR("invalid USB radio state");
     }
 
     void Load(SavestateLoader<ChunkType>& loader) {
         uint32_t version = 0;
-        auto chunk = loader.GetChunkOrFail(ChunkType::treo650Board, 8, "Treo 650 board", version);
+        auto chunk = loader.GetChunkOrFail(ChunkType::treo650Board, 9, "Treo 650 board", version);
         if (!chunk) return;
         LoadChunkHelper helper(*chunk);
         if (flash) flash->State(helper);
@@ -327,6 +327,10 @@ public:
             flashG4->InvalidateReads();
         }
         if (version >= 8 && (!usbRadio || !usbRadio->State(helper) || chunk->HasError())) {
+            loader.NotifyError();
+            return;
+        }
+        if (usbRadio && (!cdma->UsbCallState(helper, version >= 9) || chunk->HasError())) {
             loader.NotifyError();
             return;
         }

@@ -8,8 +8,8 @@
 #include <functional>
 #include <utility>
 
-// The Palm driver opens two USB streams. USR1 carries dial commands and PPP.
-// Modem control uses FFUART, so USR0 must leave its replies alone.
+// The Palm driver opens two USB streams. USR0 carries dial commands and PPP.
+// Modem control uses FFUART, so neither stream may take its replies.
 class CdmaUsb final : public Pxa270Ohci::Device {
    public:
     CdmaUsb(frondRadio::CdmaModem& modem, std::function<uint64_t()> now)
@@ -22,8 +22,8 @@ class CdmaUsb final : public Pxa270Ohci::Device {
         if (modem.IoPaused()) return nak;
         if (length > 64 || (length && !data)) return stall;
         if (!endpoint) return Control(pid, data, length);
-        if (!bus.configuration || endpoint > 2) return stall;
-        if (endpoint == 1) return nak;
+        if (!bus.configuration || endpoint > 3 || (endpoint == 3 && pid != 2)) return stall;
+        if (endpoint >= 2) return nak;
         if (pid == 1) {
             const uint64_t time = now();
             for (unsigned i = 0; i < length; ++i) {
@@ -70,9 +70,10 @@ class CdmaUsb final : public Pxa270Ohci::Device {
             18, 1, 0x10, 1, 0, 0, 0, 64, 0xc6, 5, 0x97, 0x31, 0, 1, 0, 0, 0, 1,
         };
         static constexpr uint8_t config[] = {
-            9, 2, 55, 0, 2, 1, 0, 0x80, 50,
-            9, 4, 0, 0, 2, 0xff, 0xff, 0xff, 0,
+            9, 2, 62, 0, 2, 1, 0, 0x80, 50,
+            9, 4, 0, 0, 3, 0xff, 0xff, 0xff, 0,
             7, 5, 0x81, 2, 64, 0, 0, 7, 5, 1, 2, 64, 0, 0,
+            7, 5, 0x83, 3, 16, 0, 16,
             9, 4, 1, 0, 2, 0xff, 0xff, 0xff, 0,
             7, 5, 0x82, 2, 64, 0, 0, 7, 5, 2, 2, 64, 0, 0,
         };

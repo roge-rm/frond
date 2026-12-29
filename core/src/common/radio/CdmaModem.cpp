@@ -45,7 +45,7 @@ CdmaModem::~CdmaModem() = default;
 void CdmaModem::SetPower(bool enabled, uint64_t) {
     if (powered == enabled) return;
     powered = enabled;
-    online = dataActive = escaped = dropping = false;
+    testCallActive = online = dataActive = escaped = dropping = false;
     line.clear();
     frame.clear();
     treo300EventSequence = 0;
@@ -62,6 +62,8 @@ void CdmaModem::SetPower(bool enabled, uint64_t) {
 }
 
 void CdmaModem::RestoreLinks() {
+    voiceEcho.clear();
+    echoing = false;
     if (dataActive) {
         dataOut.clear();
         DisconnectData();
@@ -97,8 +99,22 @@ void CdmaModem::ReceiveData(uint8_t byte, uint64_t now) {
         Text("\r\nNO CARRIER\r\n");
         return;
     }
-    if (dataActive) ppp->FromModem(&byte, 1, now);
-    else AtByte(byte, now);
+    if (!dataActive) {
+        AtByte(byte, now);
+        return;
+    }
+    // The Centro discards the rest of the USB transfer containing CONNECT.
+    if (protocol == Protocol::centro && ppp->GetPhase() == frondModem::PppServer::Phase::Idle) {
+        if (byte != 0x7e) return;
+        ppp->Answer(now);
+    }
+    const bool up = ppp->IpcpOpen();
+    ppp->FromModem(&byte, 1, now);
+    if (!up && ppp->IpcpOpen()) {
+        if (trace) std::fprintf(stderr, "Treo CDMA IPCP open\n");
+        if (protocol == Protocol::treo700p) DataStatus(6);
+        if (protocol == Protocol::centro) DataStatus(9);
+    }
 }
 
 void CdmaModem::Receive(uint8_t byte, uint64_t now) {
@@ -219,9 +235,9 @@ void CdmaModem::ConnectData(uint64_t now) {
     dataActive = true;
     DataStatus(1);
     Text("\r\nCONNECT\r\n");
-    ppp->Answer(now);
+    if (protocol != Protocol::centro) ppp->Answer(now);
     nextNetworkPoll = now;
-    DataStatus(3);
+    DataStatus(protocol == Protocol::treo650 ? 3 : 2);
 }
 
 void CdmaModem::Text(std::string_view text) {
@@ -231,7 +247,12 @@ void CdmaModem::Text(std::string_view text) {
 }
 
 void CdmaModem::DataStatus(uint8_t state) {
-    if (protocol != Protocol::treo300) Send({0x66, 0, 0, state, 0, 0});
+    if (protocol == Protocol::treo300) return;
+    const uint8_t group = protocol == Protocol::centro ? 0x10 : 0x66;
+    // Report interface down before the physical link drops.
+    if (!state && protocol == Protocol::treo700p) Send({group, 0, 0, 10, 0, 0});
+    if (!state && protocol == Protocol::centro) Send({group, 0, 0, 13, 0, 0});
+    Send({group, 0, 0, state, 0, 0});
 }
 
 void CdmaModem::SetSignal(uint32_t value) {
@@ -247,7 +268,7 @@ uint8_t CdmaModem::SignalMagnitude() const {
 
 void CdmaModem::ReportSignal() {
     if (protocol == Protocol::centro) {
-        Send({0x15, 0, 0, uint8_t(2 * SignalMagnitude()), 0, 0, 0, 0, uint8_t((signal * 5 + 30) / 31),
+        Send({0x15, 0, 0, 12, SignalMagnitude(), 0, 0, 0, uint8_t((signal * 5 + 30) / 31),
               0, 0, 0, 0, 0, 0, 0, 0});
         return;
     }
@@ -541,13 +562,26 @@ void CdmaModem::Command(const uint8_t* bytes, size_t size) {
     const bool centro = protocol == Protocol::centro;
     if (command == 0 && online && (centro || protocol == Protocol::treo700p)) {
         if (size != (centro ? 309 : 273) || bytes[4] != 4) return;
-        // Report origination and release so Phone can leave the dial screen.
+        constexpr std::string_view testLine = "2025550101";
+        const bool echo = bytes[centro ? 198 : 164] == testLine.size() &&
+                          std::equal(testLine.begin(), testLine.end(), bytes + (centro ? 117 : 100));
         uint8_t event[256]{uint8_t(centro ? 0x0d : 0x64)};
         // Reserve both frames, including escaped headers, checksums and delimiters.
         if (out.size() + 2 * (2 * (sizeof(event) + 5) + 2) > maxOutput) return;
         event[centro ? 7 : 8] = 1;
         Send(event, sizeof(event));
-        event[1] = 3;
+        testCallActive = echo;
+        voiceEcho.clear();
+        echoing = false;
+        event[1] = echo ? 6 : 3;
+        Send(event, sizeof(event));
+        return;
+    }
+    if (testCallActive && command == 0x0200) {
+        if (size != (centro ? 40 : 9) || bytes[3] != 1 || bytes[4] != 1) return;
+        uint8_t event[256]{uint8_t(centro ? 0x0d : 0x64), 3};
+        event[centro ? 7 : 8] = 1;
+        testCallActive = false;
         Send(event, sizeof(event));
         return;
     }
@@ -587,11 +621,15 @@ void CdmaModem::Command(const uint8_t* bytes, size_t size) {
             case 0x0002:
                 if (size != 4 || (bytes[3] != 0 && bytes[3] != 5)) return;
                 online = bytes[3] == 5;
-                if (!online) DisconnectData();
+                if (!online) {
+                    testCallActive = false;
+                    DisconnectData();
+                }
                 Send({0x0f, 0, 0, 0, bytes[3]});
                 break;
             case 0x0208:
-                if (size == 3 && online) ReportSignal();
+                if (size != 3 || !online) return;
+                ReportSignal();
                 break;
             case 0x0502: {
                 if (size != 3) return;
@@ -626,7 +664,10 @@ void CdmaModem::Command(const uint8_t* bytes, size_t size) {
             const unsigned onlineMode = protocol == Protocol::treo700p ? 5 : 3;
             if (size != 4 || (bytes[3] != 0 && bytes[3] != onlineMode)) return;
             online = bytes[3] == onlineMode;
-            if (!online) DisconnectData();
+            if (!online) {
+                testCallActive = false;
+                DisconnectData();
+            }
             Send({0x65, 0, 0, 0, 0, bytes[3]});
             break;
         }
@@ -707,12 +748,13 @@ void CdmaModem::Command(const uint8_t* bytes, size_t size) {
                 Send({group, 2, 0, 0x0a});
                 break;
             }
-            uint8_t profile[0x200]{group, 2, 0};
+            // The Centro reads 62 bytes at 0x1e5, the 700p reads through 0x15c.
+            uint8_t profile[0x223]{group, 2, 0};
             constexpr std::string_view networkIdentity = "frond@local";
             profile[8] = bytes[3];
             profile[9] = networkIdentity.size();
             std::copy(networkIdentity.begin(), networkIdentity.end(), profile + 10);
-            Send(profile, centro ? sizeof(profile) : 0x8c);
+            Send(profile, centro ? sizeof(profile) : protocol == Protocol::treo700p ? 0x15d : 0x8c);
             break;
         }
         case 0x0701:

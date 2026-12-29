@@ -195,8 +195,9 @@ std::function<void()> deviceCaptureInput(struct Device *dev);
 
 // Optional virtual H4 controller, native Unix socket. No host adapter ownership.
 class Treo650BootBoard;
-namespace frondRadio { class GsmModem; }
+namespace frondRadio { class GsmModem; class CdmaModem; }
 void deviceAttachTreoRadio(Device*, frondRadio::GsmModem*);
+void deviceAttachTreoRadio(Device*, frondRadio::CdmaModem*);
 class H4350Board;
 class X51vBoard;
 void deviceAttachH4350Bluetooth(Device*, H4350Board&, PxaUart*, GetEmuTime);
