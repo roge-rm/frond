@@ -33,20 +33,26 @@ public:
         explicit operator bool() const { return bool(router); }
         std::string_view Number() const { return number; }
         bool AcceptsSms() const { return sms; }
-        bool SendSms(Calls& calls, std::string_view destination, const std::vector<uint8_t>& pdu) {
-            if (!sms) return false;
+        MessagingRouter::Result SendSmsResult(Calls& calls, std::string_view destination,
+                                               const std::vector<uint8_t>& pdu) {
+            using Result = MessagingRouter::Result;
+            if (!sms) return Result::Unavailable;
             if (router) {
                 const auto result = router->Submit(destination, MessageKind::Sms, pdu);
-                if (result != MessagingRouter::Result::UnknownNumber)
-                    return result == MessagingRouter::Result::Accepted;
+                if (result != Result::UnknownNumber) return result;
             }
-            return calls.SendSms(destination, pdu);
+            return calls.SendSms(destination, pdu) ? Result::Accepted : Result::UnknownNumber;
+        }
+
+        bool SendSms(Calls& calls, std::string_view destination, const std::vector<uint8_t>& pdu) {
+            return SendSmsResult(calls, destination, pdu) == MessagingRouter::Result::Accepted;
         }
 
         uint64_t PollInterval() const { return router ? router->PollInterval() : 0; }
         std::optional<MessagingRouter::Delivery> Pending() const {
             return router ? router->Pending(number) : std::nullopt;
         }
+        bool Reject(uint64_t id) { return router && router->Reject(number, id); }
         bool Acknowledge(uint64_t id) { return router && router->Acknowledge(number, id); }
 
     private:

@@ -1168,7 +1168,7 @@ bool GsmModem::PollMessage(const CellularPacket& packet, uint64_t now) {
         }
         case CellularSignal::Call:
             if (call != Call::Idle) {
-                calls.HangUp();
+                calls.Reject();
                 return false;
             }
             call = Call::Incoming;

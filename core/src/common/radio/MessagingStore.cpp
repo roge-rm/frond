@@ -323,6 +323,15 @@ std::optional<MessagingRouter::Delivery> MessagingStore::Pending(std::string_vie
     return Delivery{static_cast<uint64_t>(query.Int(0)), static_cast<MessageKind>(query.Int(1)), query.Bytes(2)};
 }
 
+bool MessagingStore::Reject(std::string_view destination, uint64_t id) {
+    const auto canonical = CanonicalNumber(destination);
+    const std::lock_guard lock(guard);
+    if (canonical != owner || ownerLock < 0) return false;
+    Query update(db, "UPDATE messages SET state=2 WHERE recipient=? AND id=? AND state=0 "
+                     "AND notified=0 AND created>?");
+    return update.Set(1, canonical).Set(2, id).Set(3, Now() - lifetime).Run() && sqlite3_changes(db) == 1;
+}
+
 bool MessagingStore::Acknowledge(std::string_view destination, uint64_t id) {
     const auto canonical = CanonicalNumber(destination);
     const std::lock_guard lock(guard);
