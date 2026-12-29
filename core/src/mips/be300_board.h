@@ -378,6 +378,8 @@ struct Be300Board : MipsBus {
     }
     bool wakePower(MipsCpu& cpu) {
         if (cpu.cp0.power != MipsCpu::Hibernate) return false;
+        // The warm start checks the latched wake keys at A042 after the user releases Power.
+        store(&asic[0xa042], 2, load(&asic[0xa044], 2));
         resetRequested = false;
         restart(cpu, false);
         asic[0xa07c] &= ~4u;
