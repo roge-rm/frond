@@ -135,7 +135,7 @@ internal class SpringboardLocation(
                 commands.withLock {
                     val reply = command(argument)
                     if (!reply.ok) {
-                        status = "Location unavailable"
+                        status = reply.message
                         return@withLock
                     }
                     source = selected
