@@ -1539,17 +1539,20 @@ class RunningModel(
     var microphone by mutableStateOf("off")
         private set
     private val microphoneOwner = FrondActivity.running
+    private var microphoneRevision = 0L
 
     fun readMicrophone() {
         if (!device.microphone) return
+        val revision = ++microphoneRevision
         activity.lifecycleScope.launch {
             val state = withContext(Dispatchers.IO) { link?.request("microphone-state", timeoutSeconds = 10) }
-            if (state?.ok == true && microphone != "pending") microphone = state.message
+            if (state?.ok == true && revision == microphoneRevision && microphone != "pending") microphone = state.message
         }
     }
 
     fun changeMicrophone(on: Boolean) {
         if (!device.microphone || FrondActivity.running !== microphoneOwner) return
+        microphoneRevision++
         microphoneOwner?.microphoneOnReturn(on)
         val id = sessionId ?: return
         try { Sessions.updateSettings(activity.applicationContext, id) { it.copy(microphone = on) } }
@@ -1563,7 +1566,9 @@ class RunningModel(
 
     // The core's microphone state as it changed, unless a request of ours is waiting.
     fun acceptMicrophone(state: String) {
-        if (device.microphone && microphone != "pending") microphone = state
+        if (!device.microphone) return
+        microphoneRevision++
+        microphone = HostAudio.captureEvent(microphone, state)
     }
 
     // The request has gone to the core: reads what it says now.

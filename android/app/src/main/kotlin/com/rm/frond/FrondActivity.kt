@@ -95,18 +95,33 @@ open class FrondActivity : SDLActivity() {
     @Volatile private var microphoneResume = 0L
     // Over the Palm (the menu in the bar) the request starts at once; behind another screen it waits for the return.
     fun microphoneOnReturn(on: Boolean) {
+        if (!on) microphoneResume++
         pendingMicrophone = on
         if (on && foreground) runOnUiThread { startPendingMicrophone() }
+    }
+
+    private fun mayArmMicrophone(resume: Long) = running === this && !leaving &&
+        HostAudio.mayArm(foreground, checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED, microphoneResume, resume)
+
+    private val checkMicrophone = object : Runnable {
+        override fun run() {
+            if (!foreground || leaving || destroyed) return
+            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                microphoneOnReturn(false)
+                Thread { link.request("microphone-mode", "off", timeoutSeconds = 2) }
+                    .apply { isDaemon = true }.start()
+            } else window.decorView.postDelayed(this, 1000)
+        }
     }
 
     private fun startPendingMicrophone() {
         if (leaving || !pendingMicrophone) return
         pendingMicrophone = false
-        val owner = this
         val resume = microphoneResume
         Thread {
             val epoch = link.request("microphone-epoch", timeoutSeconds = 10)
-            if (epoch.ok && running === owner && foreground && !leaving && microphoneResume == resume)
+            if (epoch.ok && mayArmMicrophone(resume))
                 link.request("microphone-mode", "on-return:${epoch.message}", timeoutSeconds = 10)
             runOnUiThread { menuModel?.settleMicrophone() }
         }.apply { isDaemon = true }.start()
@@ -276,7 +291,7 @@ open class FrondActivity : SDLActivity() {
         val device = launchDevice()
         runningDevice = device.unresolvedFirmware()
         settings = machineSettings.applyTo(Settings.from(this, intent))
-        sound = launchDevice().sound && settings.sound
+        sound = launchDevice().hostAudio.speaker && settings.sound
         display = machineSettings.displayArgument(
             tg50Controls = device.keyboardChoice, jogControls = device.jogControls, gamepadSupported = device.clieGamepad,
             m68k = device.runs68k, colourLcd = device.colourLcd, touchHidden = launchTouchHidden(), lowRes = device.lowRes, density = wholeDensity(resources.displayMetrics.density),
@@ -317,7 +332,11 @@ open class FrondActivity : SDLActivity() {
             if (name == "microphone") {
                 Log.i(TAG, "microphone: $state")
                 // The core turns capture off and on by itself too, around a TG50 sleep.
-                runOnUiThread { menuModel?.acceptMicrophone(state) }
+                runOnUiThread {
+                    menuModel?.acceptMicrophone(state)
+                    window.decorView.removeCallbacks(checkMicrophone)
+                    if (state == "on") checkMicrophone.run()
+                }
             }
             if (name == "slider" && launchDevice().hasSlider && state in listOf("open", "closed"))
                 runOnUiThread { acceptSliderState(state == "open") }
@@ -1107,9 +1126,10 @@ open class FrondActivity : SDLActivity() {
 
     override fun onPause() {
         foreground = false
+        window.decorView.removeCallbacks(checkMicrophone)
         microphoneResume++
         pendingMicrophone = false
-        if (launchDevice().microphone && link.connectedOnce) {
+        if (launchDevice().hostAudio.microphone && link.connectedOnce) {
             Thread { link.request("microphone-mode", "off", timeoutSeconds = 2) }
                 .apply { isDaemon = true }.start()
         }
@@ -1325,7 +1345,7 @@ open class FrondActivity : SDLActivity() {
     // Applies the running machine's sound preference. Off mutes the output and keeps the
     // guest's audio timing; on after a start with --no-sound opens the audio device.
     private fun applySound() {
-        val wanted = launchDevice().sound && (Sessions.forPath(this, sessionPath)?.settings?.sound ?: sound)
+        val wanted = launchDevice().hostAudio.speaker && (Sessions.forPath(this, sessionPath)?.settings?.sound ?: sound)
         if (wanted == sound) return
         sound = wanted
         link.whenConnected {
@@ -1347,7 +1367,7 @@ open class FrondActivity : SDLActivity() {
                 synchronized(link.audioJackLock) {
                     if (leaving || destroyed) return@execute
                     val saved = Sessions.forPath(this, sessionPath)?.settings ?: return@execute
-                    val command = if (launchDevice().zaurus) "headphones-preference" else "headphones"
+                    val command = HostAudio.jack(launchDevice().id)
                     val reply = link.request(command, if (saved.headphonesIn) "in" else "out", timeoutSeconds = 10)
                     if (!reply.ok) Log.w(TAG, "$command: ${reply.code} ${reply.message}")
                 }
@@ -2005,6 +2025,7 @@ open class FrondActivity : SDLActivity() {
     // Presses and releases the device's power key over the control link.
     private fun pressPower() {
         if (leaving) return
+        val resume = microphoneResume
         Thread({
             // A file of its own per press, so two quick presses never share one.
             val file = File.createTempFile("power", ".replay", cacheDir)
@@ -2015,7 +2036,11 @@ open class FrondActivity : SDLActivity() {
                 val wasOn = link.request("microphone-state", timeoutSeconds = 10).message == "on"
                 val reply = link.request(power.name, file.path, timeoutSeconds = 30)
                 if (!reply.ok) Log.w(TAG, "power: ${reply.code} ${reply.message}")
-                if (wasOn) link.request("microphone-mode", "on", timeoutSeconds = 10)
+                if (wasOn && mayArmMicrophone(resume)) {
+                    val epoch = link.request("microphone-epoch", timeoutSeconds = 10)
+                    if (epoch.ok && mayArmMicrophone(resume))
+                        link.request("microphone-mode", "on-return:${epoch.message}", timeoutSeconds = 10)
+                }
             } finally {
                 file.delete()
             }

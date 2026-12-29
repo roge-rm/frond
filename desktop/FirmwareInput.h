@@ -1,6 +1,7 @@
 #ifndef FROND_FIRMWARE_INPUT_H
 #define FROND_FIRMWARE_INPUT_H
 
+#include "../core/src/common/HostAudio.h"
 #include "../core/src/common/device_emulator_firmware.h"
 #include "../core/src/uarm/uarm/ipaq210_nand_image.h"
 #include "../core/src/common/Nokia770Firmware.h"
@@ -445,12 +446,7 @@ inline bool infraredPrinter(Device device) {
 }
 inline bool serialPrinter(Device device) { return psionLink(device) || ((isSibo(device) || isHp360lx(device)) && capabilities(device).serial); }
 inline bool headphonesSupported(Device device) {
-    return isA300(device) || isCollie(device) || int(device) == deviceTypeEmate300 || isH4350(device) || isIpaq210(device) || isRx5915(device) || isZaurus(device) || isClieHhe(device) || isMaemo(device) ||
-           int(device) == deviceTypePalmTungstenE || int(device) == deviceTypePalmZire71 ||
-           device == treo600Device ||
-           deviceTypeIsClieTjCodec5(int(device)) || deviceTypeIsClieNx5(DeviceType5(int(device))) || int(device) == deviceTypeAximX51v ||
-           int(device) == deviceTypeHpJornada720 ||
-           int(device) == deviceTypeHpJornada728 || deviceProfileHasPalmBoardInputs5(int(device));
+    return frondAudio::HostAudio(int(device)).headphones;
 }
 // Windows CE hard reset clears RAM or starts the stock clean boot.
 inline bool ceHardReset(Device device) {

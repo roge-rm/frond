@@ -247,8 +247,8 @@ data class Device internal constructor(
     private val tungstenC: Boolean get() = id == "palm-tungsten-c" || id == "palm-tungsten-t3"
     // The image covers the whole flash and the big card ends before it.
     val flashTail: Boolean get() = id == "palm-tungsten-t3"
-    val headphonesSupported: Boolean get() = a300 || pxaPalm || tungstenC || zaurus || collie || zire31 || treo650 || treoSdUpdater || centro || palmUpdater || h4350 || ipaq210 || rx5915 || jornada720 ||
-        ((clieHhe || cohort == "clie-tj" || clieNx || aximX51v || maemo || id == "apple-emate300" || palmOmap31x) && runs(HEADPHONES))
+    internal val hostAudio by lazy { HostAudio.Profile(id) }
+    val headphonesSupported: Boolean get() = hostAudio.headphones
     val sdWriteProtection: Boolean get() = a300 || pxaPalm || tungstenC || zaurus || collie || zodiac || zire31 || treo650 || treoSdUpdater || centro || palmUpdater || h4350 || ipaq210 || rx5915 || tungstenSlider || (palmOmap31x && storageSlots.isNotEmpty()) || aximX51v || maemo
     // A 68k device's slots take linked card files through frond-68k's sd-, sd2- and ms- commands (SdCard, Cards).
     val linkedCards: Boolean get() = runs68k && storageSlots.isNotEmpty()
@@ -341,8 +341,7 @@ data class Device internal constructor(
     val fastAudio: Boolean get() = fastAudioNorMd5 != null || firmwareVariants.any { it.fastAudioNorMd5 != null }
     // ARM devices use the preview on qualified firmware, otherwise the queue limits only. The core refuses
     // both on the machines left out here.
-    val lowLatencyAudio: Boolean get() = sound && !runs68k && !zodiac && cohort != "clie-tj" && !tungstenSlider && !palmOmap31x &&
-        os != "magic-cap" && !epoc && !sibo && !nandBoot && !hp360lx && !deviceEmulator && !rita
+    val lowLatencyAudio: Boolean get() = hostAudio.lowLatency
     val rita: Boolean get() = cohort == "p800-flash" || cohort == "p900-flash" || cohort == "p910-flash"
 
     val coreFlags: List<String> get() = listOf("--device", id)

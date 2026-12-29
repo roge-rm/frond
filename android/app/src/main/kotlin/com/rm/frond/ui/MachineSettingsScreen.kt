@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextOverflow
 import com.rm.frond.Device
 import com.rm.frond.DeviceEmulator
+import com.rm.frond.HostAudio
 import com.rm.frond.MdePorts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.text.KeyboardOptions
@@ -339,8 +340,8 @@ fun MachineSettingsScreen(model: HomeModel) {
                         TextButton(onClick = { importFiles.launch(arrayOf("*/*")) }, enabled = !transferring) { Text("Import files") }
                         TextButton(onClick = { exportFiles.launch(null) }, enabled = !transferring) { Text("Export files") }
                     }
-                    MachineSwitchRow("Speakerphone", settings.audioRoute and 4 != 0, listStyle = false) {
-                        change(settings.copy(audioRoute = if (it) 4 else 0))
+                    MachineSwitchRow("Speakerphone", settings.audioRoute and HostAudio.speakerphone() != 0, listStyle = false) {
+                        change(settings.copy(audioRoute = if (it) HostAudio.speakerphone() else 0))
                     }
                     DeviceEmulatorPort("Bluetooth", "", DeviceEmulator.NO_BLUETOOTH) {}
                     DeviceEmulatorPort("MMS", "", DeviceEmulator.NO_MMS) {}

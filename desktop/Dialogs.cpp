@@ -1290,7 +1290,7 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     });
     mdeForm = mdeMainForm;
     mdeSpeakerphone = new QCheckBox(tr("Speakerphone"), mdeSettings);
-    mdeSpeakerphone->setChecked(prefs.mdeAudioRoute & 4);
+    mdeSpeakerphone->setChecked(prefs.mdeAudioRoute & frondAudio::HostAudio::speakerphone);
     mdeForm->addRow(mdeSpeakerphone);
     for (const auto& item : {qMakePair(tr("Bluetooth"), QString::fromLatin1(deviceImageReason5)),
                              qMakePair(tr("MMS"), QString::fromLatin1(deviceImageReason5))}) {
@@ -1731,7 +1731,7 @@ frondSessions::Preferences MachineSettings::values() const {
         const auto radio = mdeCellular->currentData().toString();
         prefs.mdeCellular = !mdeCellular->isEnabled() ? QString("off") : radio == "linked" ?
             QString("%1:%2").arg(mdeCellularLocal->value()).arg(mdeCellularPeer->value()) : radio;
-        prefs.mdeAudioRoute = mdeSpeakerphone->isChecked() ? 4 : 0;
+        prefs.mdeAudioRoute = mdeSpeakerphone->isChecked() ? frondAudio::HostAudio::speakerphone : 0;
     }
     prefs.batteryMode = batteryMode->currentData().toString();
     prefs.batteryLevel = batteryLevel->value();
