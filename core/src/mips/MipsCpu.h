@@ -94,6 +94,7 @@ class MipsCpu {
     bool extended() const;
     bool kernel() const;
     int probe(uint64_t address) const;
+    int fillTranslation(uint64_t address);
     Fault translate(uint64_t address, bool store, uint32_t& physical);
     Fault control(uint32_t op, uint32_t& next);
     void pending();

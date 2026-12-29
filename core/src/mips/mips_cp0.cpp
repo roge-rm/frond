@@ -82,6 +82,24 @@ int MipsCpu::probe(uint64_t address) const {
     return -1;
 }
 
+int MipsCpu::fillTranslation(uint64_t address) {
+    const uint64_t page = address >> 10;
+    auto& c = soft[page & 63];
+    const auto bit = uint64_t(1) << (page & 63);
+    const uint8_t asid = cp0.reg[10];
+    int index = probe(address);
+    if (index >= 0) {
+        const Entry& e = cp0.tlb[index];
+        const unsigned size = ((e.mask | 2047) + 1) / 2;
+        const unsigned lo = e.lo[!!(address & size)];
+        // EntryLo bit 6 is physical bit 10 on the VR4100 series.
+        softPresent = (lo & 2) ? softPresent | bit : softPresent & ~bit;
+        c = {page, ((lo << 4) & ~(size - 1)) | (uint32_t(address) & (size - 1) & ~1023u),
+             asid, bool(lo & 2), bool(lo & 4), ((lo >> 3) & 7) == 2};
+    }
+    return index;
+}
+
 MipsCpu::Fault MipsCpu::translate(uint64_t address, bool store, uint32_t& pa) {
     const bool wide = extended();
     uncached = true;
@@ -118,16 +136,7 @@ MipsCpu::Fault MipsCpu::translate(uint64_t address, bool store, uint32_t& pa) {
     auto& c = soft[page & 63];
     const auto bit = uint64_t(1) << (page & 63);
     if (!(softPresent & bit) || c.page != page || c.asid != asid) {
-        int index = probe(address);
-        if (index >= 0) {
-            const Entry& e = cp0.tlb[index];
-            const unsigned size = ((e.mask | 2047) + 1) / 2;
-            const unsigned lo = e.lo[!!(address & size)];
-            // EntryLo bit 6 is physical bit 10 on the VR4100 series.
-            softPresent = (lo & 2) ? softPresent | bit : softPresent & ~bit;
-            c = {page, ((lo << 4) & ~(size - 1)) | (uint32_t(address) & (size - 1) & ~1023u),
-                 asid, bool(lo & 2), bool(lo & 4), ((lo >> 3) & 7) == 2};
-        }
+        int index = fillTranslation(address);
         if (index < 0 || !c.valid) {
             refill = index < 0;
             badAddress = address;

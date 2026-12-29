@@ -161,7 +161,10 @@ class MipsRunner {
                         unsigned i = (va >> 10) & 63;
                         auto& entry = c.soft[i];
                         if (!(c.softPresent >> i & 1) || entry.page != va >> 10 ||
-                            entry.asid != uint8_t(c.cp0.reg[10]) || (a.store && !entry.dirty)) break;
+                            entry.asid != uint8_t(c.cp0.reg[10])) {
+                            if (!granted || c.fillTranslation(va) < 0 || !entry.valid) break;
+                        }
+                        if (a.store && !entry.dirty) break;
                         addr = entry.frame | (va & 1023);
                         uncached = entry.uncached;
                     } else break;
@@ -462,6 +465,21 @@ class MipsRunner {
         return matches(*tags) || (two && matches(tags[span >> shift]));
     }
 
+    // Retire refill controls after runPage advances Random. EXL masks
+    // interrupts and a TLB write cannot remap the KSEG0 instruction stream.
+    [[gnu::noinline]] static bool refillControl(MipsCpu& c, MipsBus::FlatRam ram, unsigned pa, uint32_t& last) {
+        if (c.pc >> 29 != 4 || c.delay || uint64_t(pa) + 4 > ram.size ||
+            c.cp0.reg[1] > 31 || c.cp0.reg[18] & 3) return false;
+        uint32_t op;
+        memcpy(&op, ram.base + pa, 4);
+        auto move = op & 0xffe0ffff;
+        if (move != 0x40004000 && move != 0x40801000 &&
+            move != 0x40801800 && op != 0x42000006) return false;
+        last = c.pc;
+        c.stepSystem();
+        return true;
+    }
+
     unsigned runBudget(MipsCpu& c, MipsBus::FlatRam ram, unsigned pa, unsigned left, uint32_t& last) {
         const unsigned budget = clockBudget();
         const auto start = c.cost.cycles;
@@ -475,10 +493,14 @@ class MipsRunner {
             unsigned pc = c.pc;
             unsigned n = runPage<true>(c, ram, pa, room, last, true);
             count += n;
-            if (!n || count == left || (c.pc & 3)) break;
+            if (count == left || (c.pc & 3)) break;
             if ((pc ^ c.pc) < 1024) {
-                if (n < room) break;
                 pa = (pa & ~1023u) | (c.pc & 1023);
+                if (n < room) {
+                    if (!(c.cp0.reg[12] & 2) || !refillControl(c, ram, pa, last)) break;
+                    if (++count == left || (c.pc & 1023) == 0) break;
+                    pa += 4;
+                }
             } else if (!batchPage(c.pc & ~1023u) || !mapped(c, c.pc, pa, 4, false)) break;
         }
         return count;
