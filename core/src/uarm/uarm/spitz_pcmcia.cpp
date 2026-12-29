@@ -41,10 +41,12 @@ constexpr uint32_t savestateVersion = 4;
 
 // The disk part is the internal Microdrive. A CompactFlash card only uses its size, ID and write protection.
 struct Socket : MicrodriveDisk {
-    Socket(PxaGpio* gpio, unsigned slot) : gpio(gpio), slot(slot) {}
+    Socket(PxaGpio* gpio, unsigned slot, unsigned detect, unsigned ready, bool corgi = false)
+        : gpio(gpio), slot(slot), detect(detect), ready(ready), corgi(corgi) {}
 
     PxaGpio* gpio;
-    unsigned slot;
+    unsigned slot, detect, ready;
+    bool corgi;
     uint64_t cardEpoch = 0;
     uint16_t scoop[11]{};
     CfConfig config{};
@@ -75,11 +77,11 @@ struct Socket : MicrodriveDisk {
     }
 
     void UpdatePins() {
-        pxaGpioSetState(gpio, detectPin[slot], !Present());
+        pxaGpioSetState(gpio, detect, !Present());
         // READY is active high in memory mode. IREQ is active low in I/O mode.
         const bool request = wifi ? wifi->IrqAsserted() : ethernet ? ethernet->Irq() : ata.Irq();
         const bool io = (scoop[mcr] & ioCard) || (wifi ? wifi->IoConfigured() : config.IoMode());
-        pxaGpioSetState(gpio, readyPin[slot], io ? !Ready() || !request : Ready());
+        pxaGpioSetState(gpio, ready, io ? !Ready() || !request : Ready());
     }
 
     void ResetAta() {
@@ -206,7 +208,7 @@ bool scoopAccess(void* context, uint32_t pa, uint_fast8_t size, bool write, void
             if (socket.Ready()) value |= socketReady;
         }
         if (reg == cpr && (value & powerOutput) && (value & cardVoltage)) value |= powerGood;
-        if (reg == gprr) value = regs[gpcr] & regs[gpwr];
+        if (reg == gprr) value = (regs[gpcr] & regs[gpwr]) | (regs[gprr] & ~regs[gpcr]);
         for (unsigned i = 0; i < size; ++i) data[i] = uint32_t(value) >> (((offset & 3) + i) * 8);
     }
     return true;
@@ -270,14 +272,24 @@ bool socketAccess(void* context, uint32_t pa, uint_fast8_t size, bool write, voi
         if (!write) memset(data, 0xff, size);
         return true;
     }
-    socket.ata.Access(socket.AtaBus(), offset, size, write, data);
+    const auto bus = socket.AtaBus();
+    if (socket.corgi && !write && size == 2 && offset == 6) {
+        // Corgi reads drive select and status together on the 16-bit I/O bus.
+        socket.ata.Access(bus, 6, 1, false, data);
+        socket.ata.Access(bus, 7, 1, false, data + 1);
+    } else {
+        socket.ata.Access(bus, offset, size, write, data);
+    }
     return true;
 }
 }  // namespace
 
-SpitzPcmcia* spitzPcmciaInit(ArmMem* mem, PxaGpio* gpio, bool hasMicrodrive) {
+SpitzPcmcia* spitzPcmciaInit(ArmMem* mem, PxaGpio* gpio, bool hasMicrodrive, bool corgi) {
     auto* pcmcia = new SpitzPcmcia{
-        .mem = mem, .sockets = {{gpio, cfSlot}, {gpio, microdriveSlot}}, .socketCount = hasMicrodrive ? 2u : 1u,
+        .mem = mem,
+        .sockets = {{gpio, cfSlot, corgi ? 14u : detectPin[0], corgi ? 17u : readyPin[0], corgi},
+                    {gpio, microdriveSlot, detectPin[1], readyPin[1]}},
+        .socketCount = hasMicrodrive ? 2u : 1u,
     };
     for (unsigned i = 0; i < pcmcia->socketCount; ++i) {
         if (!memRegionAdd(mem, scoopBase[i], scoopSize, scoopAccess, pcmcia) ||
@@ -308,6 +320,14 @@ void spitzPcmciaReset(SpitzPcmcia* pcmcia) {
         socket.scoop[mcr] = 0x0100;
         socket.ResetCard();
     }
+}
+
+void spitzPcmciaSetGpioInputs(SpitzPcmcia* pcmcia, unsigned slot, uint16_t inputs) {
+    pcmcia->sockets[slot].scoop[gprr] = inputs;
+}
+
+uint16_t spitzPcmciaGpioInputs(const SpitzPcmcia* pcmcia, unsigned slot) {
+    return pcmcia->sockets[slot].scoop[gprr];
 }
 
 uint16_t spitzPcmciaGpioOutputs(const SpitzPcmcia* pcmcia, unsigned slot) {
@@ -482,7 +502,7 @@ void spitzPcmciaSave(SpitzPcmcia* pcmcia, T& savestate) {
     const bool ethernet = external.ethernet.has_value(), wifi = external.wifi.has_value();
     if (inserted || ethernet || wifi) external.SaveLoad(helper);
     else {
-        auto empty = Socket{external.gpio, cfSlot};
+        auto empty = Socket{external.gpio, cfSlot, external.detect, external.ready};
         empty.SaveLoad(helper);
     }
     helper.DoBool(ethernet);

@@ -417,15 +417,63 @@ bool UsbBusHost::SelectZaurusNetwork() {
     return SelectEndpoints();
 }
 
+// The SL-5500 puts both bulk endpoints on one CDC data alternate.
+bool UsbBusHost::SelectCollieNetwork(uint8_t& dataInterface, uint8_t& alternate) {
+    if (configDescriptor[4] != 2) return false;
+    struct Endpoints {
+        uint8_t in = 0, out = 0, inMps = 0, outMps = 0;
+    } pairs[2];
+    Endpoints* selected = nullptr;
+    bool control = false, data = false;
+    for (size_t pos = 9; pos < configDescriptor.size(); pos += configDescriptor[pos]) {
+        const auto* desc = &configDescriptor[pos];
+        if (desc[1] == 4) {
+            selected = nullptr;
+            if (desc[3] == 0 && desc[5] == 2 && desc[6] == 6) control = true;
+            if (desc[5] != 0x0a || desc[3] > 1) continue;
+            if (data && dataInterface != desc[2]) return false;
+            data = true;
+            dataInterface = desc[2];
+            selected = &pairs[desc[3]];
+        } else if (selected && desc[1] == 5 && desc[3] == 2) {
+            const bool in = desc[2] & 0x80;
+            uint8_t& endpoint = in ? selected->in : selected->out;
+            if (endpoint) return false;
+            endpoint = desc[2] & 15;
+            (in ? selected->inMps : selected->outMps) = desc[4];
+        }
+    }
+    if (!control || !data) return false;
+    alternate = pairs[0].in && pairs[0].out ? 0 : 1;
+    const auto& pair = pairs[alternate];
+    if (!pair.in || !pair.out) return false;
+    inEndpoint = pair.in;
+    outEndpoint = pair.out;
+    inMps = pair.inMps;
+    outMps = pair.outMps;
+    return true;
+}
+
+void UsbBusHost::FinishZaurusNetwork() {
+    phase = Phase::running;
+    attempts = 0;
+    ++counters.enumerations;
+    outRequestAt = now + zaurusNetworkSettleNs;
+    Message(product == 0x8004 ? "usb: Sharp SL-5500 PC Link network configured"
+                              : "usb: Sharp PC Link SAFE network configured");
+}
+
 bool UsbBusHost::ZaurusNetworkSend(const uint8_t* frame, size_t size) {
     if (!ZaurusNetworkCanSend() || !frame || size < ethernetHeader || size > maxEthernetFrame) return false;
     zaurusSend.assign(frame, frame + size);
     // PADBEFORE keeps the last OUT packet short and covers the pad with the FCS.
-    if ((size + fcsBytes) % outMps == 0) zaurusSend.push_back(0);
+    const bool needsTerminator = (size + fcsBytes) % outMps == 0;
+    if (product == 0x9031 && needsTerminator) zaurusSend.push_back(0);
     const uint32_t fcs = crc::CRC32(zaurusSend.data(), zaurusSend.size());
     const size_t offset = zaurusSend.size();
     zaurusSend.resize(offset + fcsBytes);
     writeLe32(zaurusSend.data() + offset, fcs);
+    if (product == 0x8004 && needsTerminator) zaurusSend.push_back(0);
     zaurusSent = 0;
     Poke();
     return true;
@@ -691,13 +739,18 @@ void UsbBusHost::EnumerationStep(Result result) {
         case 5:
             if (result != Result::ok) return fail("SET_CONFIGURATION");
             if (mode == Mode::zaurusNetwork) {
-                if (!SelectZaurusNetwork()) return fail("Sharp PC Link SAFE MDLM configuration");
-                phase = Phase::running;
-                attempts = 0;
-                ++counters.enumerations;
-                outRequestAt = now + zaurusNetworkSettleNs;
-                Message("usb: Sharp PC Link SAFE network configured");
-                return;
+                if (vendor == 0x04dd && product == 0x8004) {
+                    uint8_t dataInterface = 0, alternate = 0;
+                    if (!SelectCollieNetwork(dataInterface, alternate))
+                        return fail("Sharp SL-5500 PC Link CDC configuration");
+                    if (alternate) {
+                        step = 11;
+                        return StartControl(0x01, 11, alternate, dataInterface, 0);
+                    }
+                } else if (!SelectZaurusNetwork()) {
+                    return fail("Sharp PC Link SAFE MDLM configuration");
+                }
+                return FinishZaurusNetwork();
             }
             if (mode == Mode::ipaqSerial) {
                 if (!SelectIpaqSerial()) return fail("iPAQ USB serial interface");
@@ -819,6 +872,9 @@ void UsbBusHost::EnumerationStep(Result result) {
                 return fail("S300 GET_CONFIGURATION");
             step = 10;
             return StartControl(0x81, 10, 0, 0, 1);  // GET_INTERFACE
+        case 11:
+            if (result != Result::ok) return fail("Sharp SL-5500 PC Link SET_INTERFACE");
+            return FinishZaurusNetwork();
         case 10:
             if (result != Result::ok || d.size() != 1 || d[0] != 0) return fail("S300 GET_INTERFACE");
             break;

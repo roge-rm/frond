@@ -64,6 +64,8 @@ inline bool nokia770Nand(QFile& file) {
     });
 }
 inline bool isZaurus(Device device) { return deviceTypeIsZaurus5(int(device)); }
+inline bool isCollie(Device device) { return int(device) == deviceTypeZaurusCollie; }
+inline bool zaurusPcLink(Device device) { return isZaurus(device) || isCollie(device); }
 inline bool hasZaurusMicrodrive(Device device) { return deviceTypeHasZaurusMicrodrive5(int(device)); }
 inline bool isLifeDrive(Device device) { return int(device) == deviceTypePalmLifeDrive; }
 // The machine folder holds the device's internal disk, so it only copies whole and stopped.
@@ -347,7 +349,7 @@ inline bool isZodiac(Device device) {
 inline bool gdbServer(Device device) {
     if (device == Device::automatic) return true;
     const auto board = profile(device).board;
-    return board != DeviceBoard5::imx1Zodiac && board != DeviceBoard5::s3c2442Rx1950 && !isRx5915(device) &&
+    return board != DeviceBoard5::imx1Zodiac && board != DeviceBoard5::s3c2442Rx1950 && !isRx5915(device) && !isCollie(device) &&
            board != DeviceBoard5::s3c2410Z22 && !deviceTypeIsPsionEpoc5(int(device)) && !isHp360lx(device) &&
            !isSibo(device) && !isMde(device) && !isIpaq210(device) && (!isClieSplit(device) || deviceTypeIsClieNx5(int(device))) && !isMaemo(device) &&
            !deviceTypeIsJornada5(int(device));
@@ -443,7 +445,7 @@ inline bool infraredPrinter(Device device) {
 }
 inline bool serialPrinter(Device device) { return psionLink(device) || ((isSibo(device) || isHp360lx(device)) && capabilities(device).serial); }
 inline bool headphonesSupported(Device device) {
-    return int(device) == deviceTypeEmate300 || isH4350(device) || isIpaq210(device) || isRx5915(device) || isZaurus(device) || isClieHhe(device) || isMaemo(device) ||
+    return isCollie(device) || int(device) == deviceTypeEmate300 || isH4350(device) || isIpaq210(device) || isRx5915(device) || isZaurus(device) || isClieHhe(device) || isMaemo(device) ||
            int(device) == deviceTypePalmTungstenE || int(device) == deviceTypePalmZire71 ||
            device == treo600Device ||
            deviceTypeIsClieTjCodec5(int(device)) || deviceTypeIsClieNx5(DeviceType5(int(device))) || int(device) == deviceTypeAximX51v ||
@@ -466,11 +468,11 @@ inline bool irPcLink(Device device) {
 }
 // The device's USB is a network link (RNDIS) with no host endpoint: on or off.
 inline bool usbNetwork(Device device) {
-    return device != Device::automatic && !palmOs(device) && !deviceTypeIsJornada5(int(device));
+    return device != Device::automatic && !palmOs(device) && !isCollie(device) && !deviceTypeIsJornada5(int(device));
 }
 // These cores start on Fast and need an explicit Exact override.
 inline bool coreDefaultsFast(Device device) {
-    return isRita(device) || isZaurus(device) || device == Device::zire31 || nandBootDevice(device) || deviceTypeIsPsionEpoc5(int(device)) ||
+    return isCollie(device) || isRita(device) || isZaurus(device) || device == Device::zire31 || nandBootDevice(device) || deviceTypeIsPsionEpoc5(int(device)) ||
            deviceTypeIsPsion5mxFamily5(int(device)) || deviceTypeIsPxaTreo5(int(device)) || isPalmUpdater(device) || int(device) == deviceTypePalmTungstenC || int(device) == deviceTypePalmTungstenT3 || isMde(device) || isH4350(device) || isIpaq210(device) || device == aximX51vDevice || deviceTypeIsPalmOmap15xx5(int(device)) || (isClieSplit(device) && !deviceTypeIsClieNx5(int(device))) || isNokiaN8x0(device) || isRx5915(device);
 }
 // A 68k device has no JIT to pick and the HP 360LX and Jornadas always run Exact.
@@ -1128,6 +1130,18 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
     }
     const auto header = norHeader(nor);
     const auto detected = inspectNor(nor).profile;
+    constexpr auto collie = static_cast<Device>(deviceTypeZaurusCollie);
+    const bool collieImage = detected && detected->deviceType == deviceTypeZaurusCollie;
+    if (collieImage || isCollie(chosen)) {
+        if (!collieImage) return QStringLiteral("Choose a complete 16 MiB Sharp SL-5500 NOR image.");
+        if (chosen != Device::automatic && chosen != collie)
+            return QStringLiteral("This firmware is for the Sharp Zaurus SL-5500.");
+        if (!pickerOffers(deviceTypeZaurusCollie))
+            return QStringLiteral("The Sharp Zaurus SL-5500 isn't available yet.");
+        if (!nandPath.isEmpty()) return QStringLiteral("The Sharp Zaurus SL-5500 takes one firmware image.");
+        if (resolved) *resolved = collie;
+        return {};
+    }
     if (detected && !detected->frontend.available)
         return QStringLiteral("The %1 isn't supported yet. Choose another device.").arg(QString::fromUtf8(detected->displayName));
     const auto epoc = epocRom(nor);

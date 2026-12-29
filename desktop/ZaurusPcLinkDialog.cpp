@@ -190,6 +190,7 @@ QString ZaurusPcLinkDialog::pathFor(const QString& name) const {
 }
 
 QString ZaurusPcLinkDialog::cardName(const QString& name) const {
+    if (name == "Main_Memory") return tr("Main Memory");
     if (name == "SD_Card") return tr("SD card");
     if (name == "CF_Card") return tr("CF card");
     return name;
@@ -304,7 +305,7 @@ void ZaurusPcLinkDialog::showListing(const QString& listing) {
     }
     folder = requestedFolder;
     haveListing = true;
-    status->setText(files.isEmpty() ? (choosingCard ? tr("No cards are available.") : tr("No files"))
+    status->setText(files.isEmpty() ? (choosingCard ? tr("No storage volumes are available.") : tr("No files"))
                                     : QString());
 }
 
@@ -389,7 +390,7 @@ void ZaurusPcLinkDialog::reply(const QString& command, bool ok, const QString& c
 void ZaurusPcLinkDialog::updateButtons() {
     if (!phoneFiles.isEmpty()) path->setText(folder.isEmpty() ? tr("Drives") : folder);
     else if (!removable) path->setText(folder.isEmpty() ? tr("Internal Disk") : tr("Internal Disk / %1").arg(folder));
-    else if (folder.isEmpty()) path->setText(tr("Cards"));
+    else if (folder.isEmpty()) path->setText(tr("Storage"));
     else {
         const auto slash = folder.indexOf('/');
         path->setText(slash < 0 ? cardName(folder)

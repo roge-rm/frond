@@ -1076,6 +1076,10 @@ static bool cp15prvCoprocRegXferFunc(struct ArmCpu* cpu, void* userData, bool tw
             break;
 
         case 15:
+            // PXA250 kernels bracket the 2 KiB mini-cache sweep with these writes.
+            // The XScale data-cache model has no mini-cache contents to clean.
+            if (cp15->cpuid == 0x69052902 && !read && CRm == 15 && op2 == 3 && (val == 0 || val == 8))
+                goto success;
             if (cp15->xscale && op2 == 0 && (CRm == 1 || (read && CRm == 0 && cp15->xscaleCparReadAlias))) {
                 if (read)
                     val = cpuGetCPAR(cp15->cpu);

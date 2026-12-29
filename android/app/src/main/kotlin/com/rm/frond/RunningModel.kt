@@ -1755,13 +1755,13 @@ class RunningModel(
         private set
 
     fun acceptUsbCable(state: String) {
-        if (device.zaurus) zaurusUsbCable = ZaurusUsbMode.fromState(state)
+        if (device.zaurusPcLink) zaurusUsbCable = ZaurusUsbMode.fromState(state)
         else if (device.usbNetwork) usbCable = state.startsWith("on")
     }
 
     fun loadUsbCable() {
         val l = link ?: return
-        if ((!device.usbNetwork && !device.zaurus) || waitingForGdb) return
+        if ((!device.usbNetwork && !device.zaurusPcLink) || waitingForGdb) return
         activity.lifecycleScope.launch {
             val reply = withContext(Dispatchers.IO) { runCatching { l.request("usb-state", timeoutSeconds = 5) }.getOrNull() }
             if (reply != null && reply.ok) acceptUsbCable(reply.message)
@@ -1769,7 +1769,7 @@ class RunningModel(
     }
 
     fun changeZaurusUsbCable(mode: ZaurusUsbMode) {
-        if (!device.zaurus || mode == zaurusUsbCable) return
+        if (!device.zaurusPcLink || mode == zaurusUsbCable) return
         device("Changing USB cable", "Couldn't change the USB cable", false) { l ->
             val reply = l.request("usb-mode", mode.arg, timeoutSeconds = 30)
             if (reply.ok) activity.runOnUiThread { acceptUsbCable(reply.message) }
@@ -1980,8 +1980,9 @@ class RunningModel(
     fun openPcLink(pauseAudio: Boolean, soundEnabled: () -> Boolean, profileFiles: File? = null,
                    onVisibilityChanged: () -> Unit) {
         val l = link ?: return
-        if (!(device.zaurus || device.rita && profileFiles != null) || pcLink != null || busy != null || waiting() ||
-            device.zaurus && !ZaurusUsbMode.portFree(zaurusUsbCable, zaurusUsbDriveAttached)) return
+        val driveAttached = if (device.collie) false else zaurusUsbDriveAttached
+        if (!(device.zaurusPcLink || device.rita && profileFiles != null) || pcLink != null || busy != null || waiting() ||
+            device.zaurusPcLink && !ZaurusUsbMode.portFree(zaurusUsbCable, driveAttached)) return
         val browser = ZaurusPcLink(activity, l, pauseAudio, soundEnabled, onClose = {
             pcLink = null
             onVisibilityChanged()
@@ -1991,7 +1992,7 @@ class RunningModel(
         browser.refresh()
     }
 
-    var zaurusUsbDriveAttached by mutableStateOf<Boolean?>(null)
+    var zaurusUsbDriveAttached by mutableStateOf<Boolean?>(if (device.zaurusCorgi) false else null)
         private set
 
     var ipaqUsbDock by mutableStateOf<String?>(null)
@@ -2023,7 +2024,7 @@ class RunningModel(
 
     fun readUsbHost() {
         val l = link ?: return
-        if ((!device.zaurus && !device.ipaq210 && !device.nokiaN8x0 && !device.jornada820) || waitingForGdb) return
+        if ((!device.zaurusUsbHost && !device.ipaq210 && !device.nokiaN8x0 && !device.jornada820) || waitingForGdb) return
         activity.lifecycleScope.launch {
             showUsbHost(withContext(Dispatchers.IO) { l.request(usbHostCommand, timeoutSeconds = 5) })
         }

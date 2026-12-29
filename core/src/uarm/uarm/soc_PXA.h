@@ -32,6 +32,7 @@ struct MicrodriveDisk;
 class Treo650BootBoard;
 class H4350Board;
 class X51vBoard;
+class W100Display;
 struct PxaAC97;
 struct PxaDma;
 struct MemoryStickController;
@@ -73,6 +74,9 @@ class SocPXA : public SocGeneric<SocPXA> {
     friend SocGeneric<SocPXA>;
     bool disableSleep{false};
     bool spitzDirectBoot{false};
+    bool corgiFactoryResetPending{false};
+    bool corgiMainte{false};
+    bool corgiWatchdogReset{false};
     bool spitzUsbCableAttached{false};
     std::unique_ptr<class Bcm2045Usb> treoUsbBluetooth;
     std::unique_ptr<Pxa270Ohci> usbHost;
@@ -88,6 +92,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     bool ResumeH4350Kernel();
     // Starts Sharp's NAND loader the way the PROM does, for update mode. False without one.
     bool BootSpitzLoader();
+    void SetCorgiMainte(bool active);
     // Update mode: the next power-on or reset holds OK, and on direct boot starts the NAND loader.
     bool spitzUpdateModePending{false};
     // Update mode's Power press, held back until this time; 0 without one.
@@ -275,7 +280,8 @@ class SocPXA : public SocGeneric<SocPXA> {
         // The T3 wires its connector to the HWUART.
         if (type == deviceTypePalmTungstenT3) return hwUart;
         return deviceTypeIsPalmTxBoard5(type) || deviceProfileIsE2Board5(type) ||
-               deviceTypeIsClieTg5(type) || type == deviceTypeH4350 || type == deviceTypePalmTungstenC || x51vBoard ? ffUart : nullptr;
+               deviceTypeIsClieTg5(type) || type == deviceTypeH4350 || type == deviceTypePalmTungstenC ||
+               deviceTypeIsCorgi5(type) || x51vBoard ? ffUart : nullptr;
     }
     // Pulls the connector's HotSync line low for a moment; false where there is none or a key is already being held.
     bool PressHotSync() override;
@@ -290,7 +296,10 @@ class SocPXA : public SocGeneric<SocPXA> {
     Pxa270Udc* GetUsbController() {
         const auto type = GetDeviceType();
         return deviceTypeIsPalmTxBoard5(type) || type == deviceTypeZire72 || deviceTypeIsPxaTreo5(type) ||
-               (x51vBoard || deviceTypeIsZaurus5(type)) ? udc2 : nullptr;
+               x51vBoard || deviceTypeIsSpitz5(type) ? udc2 : nullptr;
+    }
+    UsbDevicePort GetUsbProbePort() {
+        return deviceTypeIsCorgi5(GetDeviceType()) ? GetUsbPort() : UsbDevicePort(GetUsbController());
     }
     UsbDevicePort LifeDriveUsbPort();
     UsbDevicePort GetUsbPort() {
@@ -299,6 +308,8 @@ class SocPXA : public SocGeneric<SocPXA> {
             deviceTypeIsPxaTreo5(GetDeviceType())) return UsbDevicePort(udc2);
         if (x51vBoard) return UsbDevicePort(udc2,
             [](void* context) { return static_cast<SocPXA*>(context)->UsbBoardListening(); }, this);
+        if (deviceTypeIsCorgi5(GetDeviceType())) return UsbDevicePort(udc1,
+            [](void* context) { return static_cast<SocPXA*>(context)->UsbBoardListening(); }, this, true);
         if (GetDeviceType() == deviceTypeH4350) return UsbDevicePort(udc1,
             [](void* context) { return static_cast<SocPXA*>(context)->UsbTestCableAttached(); }, this);
         if(GetDeviceType()==deviceTypeZire31 || deviceProfileIsE2Board5(GetDeviceType()))return UsbDevicePort(udc1);
@@ -380,6 +391,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     void ResumePowerSleep();
     void LoadSleepReset(SavestateLoader<ChunkType>& loader);
     void ResumePowerSleep25x();
+    bool ResumeSpitzKernel();
     void LoadSleepReset25x(SavestateLoader<ChunkType>& loader);
     bool restoringPowerState{false};
     uint64_t powerWakes{0};
@@ -434,10 +446,12 @@ class SocPXA : public SocGeneric<SocPXA> {
     class PxaSocketWifi* PcmciaWifi();
     std::unique_ptr<H4350Board> h4350Board;
     std::unique_ptr<X51vBoard> x51vBoard;
+    std::unique_ptr<W100Display> w100Display;
     std::vector<uint8_t> x51vFirmware;
     bool h4350DirectBoot{};
     frondNet::SlirpIp* treoNetwork = nullptr;
     void ApplySdWriteProtect(bool inserted);
+    bool ZaurusSdPowered() const;
     void OnSpitzSdPowerChanged();
     bool headphones{false};
     bool sdProtected{false};

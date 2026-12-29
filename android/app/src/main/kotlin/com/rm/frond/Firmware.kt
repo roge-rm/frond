@@ -447,6 +447,13 @@ object Firmware {
         }
     }
 
+    private const val COLLIE_CHOOSE = "Choose a complete 16 MiB Sharp SL-5500 NOR image."
+    private const val COLLIE_UNAVAILABLE = "The Sharp Zaurus SL-5500 isn't available yet."
+    private const val COLLIE_WRONG_DEVICE = "This firmware is for the Sharp Zaurus SL-5500."
+
+    private fun collieImage(file: File): Boolean =
+        file.length() == (16L shl 20) && ZaurusImages.collieNor(file.path)
+
     private val treoArchives = listOf(
         "palm-treo680" to KnownFile("Treo680_2_11_ATT_SDupdater.zip", 19243365L, "fc295cd2f8ad48a705731daa54276f7a4b91a7ca80c959ee08a7f1085b23de6f"),
         "palm-treo680" to KnownFile("Treo680_2_12_ROW_SDupdater.zip", 23895615L, "5551f3672b5ba0df8e4bd7a7f2e8d1f08fdb452d77d336cdd7201f67a75cd1ed"),
@@ -460,6 +467,7 @@ object Firmware {
     fun detect(nor: File): Device? {
         treoArchive(nor)?.let { return Device.byId(it) }
         PalmUpdater.inspect(nor)?.let { return Device.byId(it.id) }
+        if (collieImage(nor)) return Device.byId(Device.COLLIE_ID)
         P900FirmwareNative.detect(nor.path)?.let { return Device.byId(it) }
         NewtonFirmwareNative.device(nor)?.let { return it }
         magicCapDevice(nor)?.let { return it }
@@ -931,6 +939,7 @@ object Firmware {
             device?.ipaq210 == true -> IPAQ210_IMAGE.bytes
             device?.aximX51v == true -> X51V_MAX_IMAGE_BYTES
             device?.rx5915 == true -> RX5915_MAX_IMAGE_BYTES
+            device?.collie == true -> device.norSize
             device?.clieSplit == true -> CLIE_HHE_MAX_ARCHIVE
             device?.palmUpdater == true -> PalmUpdater.MAX_BYTES
             device?.rx1950 == true -> RX1950_NBF_MAX
@@ -948,6 +957,7 @@ object Firmware {
         else if (device?.ipaq210 == true) IPAQ210_CHOOSE
         else if (device?.aximX51v == true) X51V_CHOOSE
         else if (device?.rx5915 == true) RX5915_CHOOSE
+        else if (device?.collie == true) COLLIE_CHOOSE
         else if (device?.jornada720 == true) JornadaFirmwareNative.CHOOSE_720
         else if (device?.jornada820 == true) JornadaFirmwareNative.CHOOSE_820
         else if (device?.clieSplit == true) CLIE_HHE_CHOOSE
@@ -990,6 +1000,17 @@ object Firmware {
                 return error
             }
             if (device?.palmUpdater == true) return null
+            val collie = collieImage(to)
+            if (collie || device?.collie == true) {
+                val error = when {
+                    !collie -> COLLIE_CHOOSE
+                    device != null && !device.collie -> COLLIE_WRONG_DEVICE
+                    Device.byId(Device.COLLIE_ID) == null -> COLLIE_UNAVAILABLE
+                    else -> null
+                }
+                if (error != null) to.delete()
+                return error
+            }
             Rx5915FirmwareNative.rejection(to.path, device?.rx5915 == true, device == null)?.let {
                 to.delete()
                 return it
@@ -1095,6 +1116,14 @@ object Firmware {
             else -> null
         }
         if (device.palmUpdater || PalmUpdater.inspect(nor) != null) return PalmUpdater.check(device, nor, nand, unsupported)
+        val collie = (device.collie || !stored) && collieImage(nor)
+        if (device.collie || collie) return when {
+            !collie -> COLLIE_CHOOSE
+            !device.collie -> COLLIE_WRONG_DEVICE
+            Device.byId(Device.COLLIE_ID) == null -> COLLIE_UNAVAILABLE
+            nand != null -> "The Sharp Zaurus SL-5500 takes one firmware image."
+            else -> null
+        }
         if (device.os == "newton-os") {
             val allowOther = anyFirmware || unsupported?.allowed == true
             NewtonFirmwareNative.error(nor, true, allowOther)?.let { return it }

@@ -24,6 +24,8 @@ SOURCE_CXX =		 					\
 	uarm/SoC.cpp 						\
 	uarm/spitz_nand.cpp \
 	uarm/spitz_nand_image.cpp \
+	uarm/w100_display.cpp \
+	uarm/w100_drawing.cpp \
 	uarm/h4350_board.cpp \
 	uarm/h4350_wifi.cpp \
 	uarm/pxa_prism_socket.cpp \

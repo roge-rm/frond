@@ -147,6 +147,7 @@ struct SpitzPowerState;
 bool deviceSetSpitzPower(Device*, const BatteryPower&, bool locked);
 bool deviceSetSpitzBatteryDoorLocked(Device*, bool locked);
 bool deviceGetSpitzPower(const Device*, SpitzPowerState&);
+void deviceSetCorgiHeadphones(Device*, bool in);
 void deviceSetCodecHeadphones(Device*, bool in);
 void deviceSetNxHeadphones(Device*, bool in);
 // The Tungsten C and T3 cradle: GPIO4 low and the USB ID on the codec's ADC.

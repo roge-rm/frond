@@ -10,7 +10,7 @@ class Sa1110WinCeMachine;
 // The cable on Ser3 and optical SIR transceiver on Ser2. The machine outlives the link.
 class JornadaLink {
    public:
-    JornadaLink(Sa1110WinCeMachine& machine, bool jornada820);
+    JornadaLink(Sa1110WinCeMachine& machine, bool jornada820, bool collie = false);
     ~JornadaLink();
 
     HostUartPort* serialPort();

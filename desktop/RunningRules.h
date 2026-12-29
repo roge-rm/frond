@@ -100,7 +100,7 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.palmOs = frondFirmware::palmOs(device);
     t.guestServices = t.palmOs && frondFirmware::guestServices(device);
     t.cardInstall = frondFirmware::installsToCard(device);
-    t.hardReset = t.palmOs || frondFirmware::isRita(device) || frondFirmware::ceHardReset(device) || frondFirmware::isPsion(device) || frondFirmware::isMaemo(device) || deviceTypeIsNewton5(int(device));
+    t.hardReset = deviceTypeIsCorgi5(int(device)) || frondFirmware::isCollie(device) || t.palmOs || frondFirmware::isRita(device) || frondFirmware::ceHardReset(device) || frondFirmware::isPsion(device) || frondFirmware::isMaemo(device) || deviceTypeIsNewton5(int(device));
     t.saveCopy = !frondFirmware::hasInternalDisk(device);
     t.cardSlot = profile.frontend.sdSlot || profile.frontend.memoryStick ||
                  frondFirmware::isMaemo(device);
@@ -110,7 +110,7 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.voiceKey = frondFirmware::hasVoiceKey(device);
     t.rotate = !t.runs68k && !frondFirmware::isPsion(device) && !deviceTypeIsNewton5(int(device));
 #ifndef Q_OS_WIN
-    t.pcLink = frondFirmware::isZaurus(device);
+    t.pcLink = frondFirmware::zaurusPcLink(device);
 #endif
     t.updateMode = frondFirmware::isZaurus(device);
     t.keyboardChoice = deviceKeyboardChoice5(int(device));

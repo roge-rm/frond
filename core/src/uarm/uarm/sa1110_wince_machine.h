@@ -40,8 +40,10 @@ class Sa1110WinCeMachine {
         uint32_t rtcStart = 0;
         uint32_t boardId = 0;
         bool sa1110 = true;
+        bool fast = false;
         bool jornadaSerial = false;
         bool jornadaUsb = false;
+        bool collieSerial = false;
     };
     class Board {
        public:
@@ -49,6 +51,9 @@ class Sa1110WinCeMachine {
         virtual void reset(Sa11x0&, Sa11x0::Reset) {}
         virtual bool staticAccess(unsigned, uint32_t, uint16_t, unsigned, bool, uint32_t&) { return false; }
         virtual bool cardAccess(unsigned, Sa11x0::CardSpace, uint32_t, unsigned, bool, uint32_t&) { return false; }
+        virtual bool flashReadOverride() const { return false; }
+        virtual void readFlash(const uint8_t*, uint32_t, unsigned, uint8_t*) const {}
+        virtual bool writeFlash(const uint8_t*, uint32_t, unsigned, uint32_t) { return false; }
         virtual bool socAccess(uint32_t, unsigned, bool, uint32_t&) { return false; }
         virtual void gpioChanged(Sa11x0&, uint32_t) {}
         virtual uint16_t sspTransfer(uint16_t, uint64_t) { return 0xffff; }
@@ -84,6 +89,7 @@ class Sa1110WinCeMachine {
     uint64_t cycles() const { return cycleCount; }
     uint64_t nanoseconds() const { return elapsedNs; }
     uint64_t idleCycles() const { return idleCount; }
+    uint64_t jitInstructions() const { return jitRetired; }
     uint64_t ostPollIterations() const { return ostPollSkipped; }
     uint64_t bootKeyPollIterations() const { return bootKeyPollSkipped; }
     uint64_t modemPollIterations() const { return modemPollSkipped; }
@@ -96,6 +102,7 @@ class Sa1110WinCeMachine {
     Board& board() { return *hardware; }
     HostUartPort* serialPort();
     HostInfraredPort* infraredPort();
+    void serialPinsChanged();
     UsbDevicePort usbDevicePort();
     void setUsbCable(bool attached);
     bool usbCableAttached() const;
@@ -115,6 +122,7 @@ class Sa1110WinCeMachine {
    private:
     Sa1110WinCeMachine(const Config&, std::vector<uint8_t>, std::unique_ptr<Board>);
     static bool busAccess(void*, uint32_t, uint_fast8_t, bool, void*);
+    static void flashRead(void*, uint32_t, uint_fast8_t, uint8_t*);
     static bool flashWrite(void*, uint32_t, uint_fast8_t, const void*);
     static void undefined(void*, uint32_t, uint32_t);
     bool access(uint32_t, unsigned, bool, void*);
@@ -133,11 +141,15 @@ class Sa1110WinCeMachine {
     uint64_t clocksToEvent() const;
     uint32_t accessPc() const;
     uint8_t* ramAddress(uint32_t, size_t);
+    static uint8_t* fastPage(void*, uint32_t, bool, bool*);
+    uint64_t jitRetired = 0;
+    void refreshFlashDecode();
     void refreshRamDecode(uint32_t control);
 
     Config config;
     std::vector<uint8_t> flash;
     uint32_t flashCrc = 0;
+    bool flashOverride = false;
     std::unique_ptr<Board> hardware;
     Sa11x0 soc;
     std::unique_ptr<JornadaLink> link;

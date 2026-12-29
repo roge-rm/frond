@@ -583,7 +583,15 @@ private fun StorageRows(model: RunningModel, actions: RunningBarActions) {
         }
         SheetAction("Export portable folder…", enabled = model.busy == null) { savePortable.launch("${model.device.label}.zip") }
     }
-    if (model.device.zaurus) {
+    if (model.device.zaurusCorgi) {
+        UnavailableRow("CF camera", "The CE-AG06 camera card is unavailable.")
+        if (model.device.id == "sharp-zaurus-sl-c860")
+            UnavailableRow("USB Drive", "The stock USB Drive reports no medium.")
+        UnavailableRow("Intellisync", "Contacts and calendar sync are unavailable.")
+        UnavailableRow("Back up…", "Use Backup/Restore in Qtopia.")
+        UnavailableRow("Restore…", "Use Backup/Restore in Qtopia.")
+    }
+    if (model.device.zaurusUsbHost) {
         val pickUsb = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) model.insertUsbDrive(uri)
         }
@@ -1310,8 +1318,11 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
         RunningSheets.Group.AUDIO -> {
             for (row in RunningSheets.audioRows(device)) when (row) {
                 AudioRow.SOUND -> MachineSwitchRow("Sound", device.sound && state.sound, true, enabled = device.sound) { actions.toggleSound() }
-                AudioRow.HEADPHONES -> if (device.zaurus) ZaurusAudioJack(model)
-                    else MachineHeadphonesRow(model.settings, true) { model.changeSettings(it) }
+                AudioRow.HEADPHONES -> if (device.zaurus) ZaurusAudioJack(model) else {
+                    MachineHeadphonesRow(model.settings, true) { model.changeSettings(it) }
+                    if (device.collie) MachineSwitchRow("Wired remote in", false, true, enabled = false,
+                        reason = Device.HARDWARE_REASON) {}
+                }
                 AudioRow.MICROPHONE -> MicrophoneRow(model)
                 AudioRow.AUDIO_PREVIEW -> MachineAudioPreviewRow(device, model.settings, true, APPLIES_AT_NEXT_START) { model.changeSettings(it) }
                 AudioRow.RUMBLE -> MachineRumbleRow(device, model.settings, true) { model.changeSettings(it) }
@@ -1508,6 +1519,7 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
                     device.localTalkReason?.let { UnavailableRow("LocalTalk over UDP", it) }
             }
             ConnRow.USB -> if (device.h4350) H4350UsbRow(device)
+                else if (device.collie) UnavailableRow("USB cable")
                 else if (device.clieHhe && !device.usb) UnavailableRow("USB HotSync")
                 else if (device.usbNetwork) {
                     val state = when {
@@ -1522,12 +1534,12 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
                     if (device.usb) (if (model.usbSync) "Sync Manager" else relayText(model.usb)) else device.reasonFor(Device.USB)) { choosing = LinkKind.USB }
             ConnRow.ZAURUS_USB -> {
                 val cable = model.zaurusUsbCable
-                val drive = model.zaurusUsbDriveAttached
+                val drive = if (device.collie) false else model.zaurusUsbDriveAttached
                 val ready = model.busy == null && !model.waitingForGdb
                 when {
                     drive == true -> ConnItem("USB cable", false, "USB flash drive inserted") { }
                     drive == null || cable == null -> SheetAction("Refresh USB cable", icon = Icons.Default.Refresh, enabled = ready) {
-                        model.readUsbHost()
+                        if (device.zaurus) model.readUsbHost()
                         model.loadUsbCable()
                     }
                     else -> ConnItem("USB cable", ready, cable.label) { choosing = LinkKind.USB }
