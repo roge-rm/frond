@@ -455,7 +455,7 @@ inline bool headphonesSupported(Device device) {
 }
 // Windows CE hard reset clears RAM or starts the stock clean boot.
 inline bool ceHardReset(Device device) {
-    return installsToCard(device) || isHp360lx(device) || isMde(device) || int(device) == deviceTypeAximX51v ||
+    return int(device) == deviceTypeCasioBe300 || installsToCard(device) || isHp360lx(device) || isMde(device) || int(device) == deviceTypeAximX51v ||
            deviceTypeIsJornada5(int(device));
 }
 // The infrared phone links on Windows CE but its infrared dial-up isn't checked there, so the choice is greyed.
