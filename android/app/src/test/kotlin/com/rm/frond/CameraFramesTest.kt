@@ -67,32 +67,42 @@ class CameraFramesTest {
         for (state in listOf("pattern", "picture", "webcam", "pattern Wake the device to use the camera")) assertFalse(state, CameraFrames.stillFeeding(state))
     }
 
-    @Test fun writeFollowsTheSequenceProtocol() {
-        val b = coreFile()
-        assertTrue(CameraFrames.valid(b))
-        var sequenceWhileWriting = -1
-        assertTrue(CameraFrames.write(b, CameraFrames.FORMAT_RGBA, 2, 1, 90, CameraFrames.FLAG_MIRROR) { out ->
-            sequenceWhileWriting = b.getInt(16)
-            CameraFrames.putRgba(intArrayOf(0x80112233.toInt(), 0x00445566), out)
-        })
-        assertEquals(1, sequenceWhileWriting)
-        assertEquals(2, b.getInt(16))
-        assertEquals(listOf(CameraFrames.FORMAT_RGBA, 2, 1, 90, 1), (20..36 step 4).map { b.getInt(it) })
-        val pixels = ByteArray(8).also { b.position(CameraFrames.HEADER_BYTES); b.get(it) }
+    @Test fun rgbaStaysInMemory() {
+        val buffer = ByteBuffer.allocateDirect(8)
+        CameraFrames.putRgba(intArrayOf(0x80112233.toInt(), 0x00445566), buffer)
+        buffer.flip()
+        val pixels = ByteArray(8).also { buffer.get(it) }
         assertArrayEquals(byteArrayOf(0x11, 0x22, 0x33, 0x80.toByte(), 0x44, 0x55, 0x66, 0), pixels)
-        assertTrue(CameraFrames.write(b, CameraFrames.FORMAT_I420, 2, 2, 0, 0) { it.put(ByteArray(6)) })
-        assertEquals(4, b.getInt(16))
-        // Too big, or a bad size: nothing changes.
-        assertFalse(CameraFrames.write(b, CameraFrames.FORMAT_RGBA, 1281, 960, 0, 0) {})
-        assertFalse(CameraFrames.write(b, 9, 2, 2, 0, 0) {})
-        assertEquals(4, b.getInt(16))
+        val feed = CameraFrames.Feed(1)
+        assertFalse(feed.write(CameraFrames.FORMAT_RGBA, 1281, 960, 0, 0) {})
+        assertFalse(feed.write(9, 2, 2, 0, 0) {})
+        assertFalse(feed.write(CameraFrames.FORMAT_I420, 2, 2, 0, 0) { it.put(0) })
     }
 
-    @Test fun anOldOrForeignFileIsRefused() {
-        val b = coreFile()
-        b.putInt(12, 100)
-        assertFalse(CameraFrames.valid(b))
-        assertFalse(CameraFrames.valid(ByteBuffer.allocate(64)))
+    @Test fun removeOnlyThePrivateFramesFile() {
+        val folder = kotlin.io.path.createTempDirectory().toFile()
+        val file = folder.resolve(".camera-frames")
+        val picture = folder.resolve("picture")
+        try {
+            val old = coreFile()
+            picture.writeBytes(old.array())
+            java.nio.file.Files.createSymbolicLink(file.toPath(), picture.toPath())
+            CameraFrames.removeLegacyFile(folder)
+            assertTrue(java.nio.file.Files.isSymbolicLink(file.toPath()))
+            file.delete()
+            file.writeBytes(old.array().copyOf(64))
+            CameraFrames.removeLegacyFile(folder)
+            assertTrue(file.exists())
+            file.writeBytes(old.putInt(12, 100).array())
+            CameraFrames.removeLegacyFile(folder)
+            assertTrue(file.exists())
+            file.writeBytes(old.putInt(12, CameraFrames.CAPACITY).array())
+            CameraFrames.removeLegacyFile(folder)
+            assertFalse(file.exists())
+            assertTrue(picture.exists())
+        } finally {
+            folder.deleteRecursively()
+        }
     }
 
     @Test fun planesArePackedTight() {

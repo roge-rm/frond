@@ -1,3 +1,4 @@
+#include "Camera.h"
 #include "Peripherals.h"
 #include "ConnectionRoute.h"
 #include "HostBattery.h"
@@ -4432,6 +4433,11 @@ void MainWindow::showCamera(const QString& state) {
     cameraState->setVisible(!cameraState->text().isEmpty());
 }
 void MainWindow::chooseCamera(int index) {
+    auto selectSource = [this](frondCamera::Mode mode, const QString& path = {}) {
+        const auto argument = frondCamera::argument(mode, path.toStdString());
+        if (argument.empty()) { send("camera-state"); return; }
+        send("camera-mode", QString::fromStdString(argument));
+    };
     const auto choice = cameraBox->itemData(index).toString();
     if (choice == "picture") {
         QFileDialog dialog(this, tr("Camera picture"), QDir::homePath(), tr("Pictures (*.png *.jpg *.jpeg *.bmp);;All files (*)"));
@@ -4439,12 +4445,12 @@ void MainWindow::chooseCamera(int index) {
         dialog.setOption(QFileDialog::DontUseNativeDialog);
         dialog.setFileMode(QFileDialog::ExistingFile);
         if (dialog.exec() != QDialog::Accepted || dialog.selectedFiles().isEmpty()) { send("camera-state"); return; }
-        send("camera-mode", "picture:" + dialog.selectedFiles().first());
+        selectSource(frondCamera::Mode::picture, dialog.selectedFiles().first());
     } else if (choice.startsWith("webcam:")) {
         cameraWebcam = choice.mid(7);
         if (cameraWebcam.isEmpty()) return;
-        send("camera-mode", choice);
-    } else send("camera-mode", "pattern");
+        selectSource(frondCamera::Mode::webcam, cameraWebcam);
+    } else selectSource(frondCamera::Mode::pattern);
 }
 void MainWindow::afterDevice() {
     // Asks the core what it supports, once a second until it answers, then the host battery once a minute.

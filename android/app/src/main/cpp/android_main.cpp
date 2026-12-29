@@ -2,6 +2,7 @@
 // FrondActivity.getArguments(). This sends stdout and stderr to logcat and to files/core.log,
 // moves the process into app storage and runs the desktop front end's main().
 #include <SDL.h>
+#include "Camera.h"
 #include <android/log.h>
 #include <jni.h>
 #include <sys/stat.h>
@@ -249,4 +250,18 @@ void frondGuestOrientationChanged(int orientation) {
     if (env->ExceptionCheck()) env->ExceptionClear();
     env->DeleteLocalRef(type);
     env->DeleteLocalRef(activity);
+}
+
+
+// Camera2 and the selected SDL core run in this process. Copy before the producer reuses the buffer.
+extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_CameraFrames_publish(
+    JNIEnv* env, jobject, jlong id, jobject buffer, jint format, jint width, jint height,
+    jint rotation, jint flags, jint size) {
+    if (size <= 0 || env->GetDirectBufferCapacity(buffer) < size) return false;
+    return frondCamera::live.publish(id, frondCamera::Format(format), width, height, rotation, flags,
+        static_cast<const uint8_t*>(env->GetDirectBufferAddress(buffer)), size);
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_rm_frond_CameraFrames_stop(JNIEnv*, jobject, jlong id) {
+    frondCamera::live.stop(id);
 }

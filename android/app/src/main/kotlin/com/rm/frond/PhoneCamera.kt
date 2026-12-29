@@ -10,14 +10,13 @@ import android.hardware.camera2.CameraManager
 import android.media.ImageReader
 import android.os.Handler
 import android.os.HandlerThread
-import android.util.Log
 
-// The phone's camera through Camera2, writing each frame as I420 into the core's frames file.
+// The phone's camera through Camera2, writing each frame as I420 into the live feed.
 // start and stop run on the UI thread; frames arrive on the camera's own thread. The caller holds the
 // CAMERA permission. failed can run during start or later on the camera thread.
 class PhoneCamera(
     private val context: Context,
-    private val frames: CameraFrames.FrameFile,
+    private val frames: CameraFrames.Feed,
     private val facing: Int,
     private val displayDegrees: () -> Int,
     private val failed: (String) -> Unit,
@@ -47,20 +46,25 @@ class PhoneCamera(
         val handler = Handler(t.looper)
         val r = try {
             ImageReader.newInstance(width, height, ImageFormat.YUV_420_888, 2)
-        } catch (e: Exception) {
-            return fail("Couldn't start the camera", e)
+        } catch (_: Exception) {
+            return fail("Couldn't start the camera")
         }
         reader = r
         r.setOnImageAvailableListener({ source ->
-            val image = try { source.acquireLatestImage() } catch (e: IllegalStateException) { null } ?: return@setOnImageAvailableListener
+            val image = try { source.acquireLatestImage() } catch (_: IllegalStateException) { null } ?: return@setOnImageAvailableListener
             try {
                 if (stopped) return@setOnImageAvailableListener
+                if (context.checkSelfPermission(android.Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    fail("Camera permission denied")
+                    return@setOnImageAvailableListener
+                }
                 val planes = image.planes
                 val rotation = CameraFrames.rotation(sensor, displayDegrees(), front)
-                frames.write(CameraFrames.FORMAT_I420, width, height, rotation, if (front) CameraFrames.FLAG_MIRROR else 0) { out ->
+                val accepted = frames.write(CameraFrames.FORMAT_I420, width, height, rotation, if (front) CameraFrames.FLAG_MIRROR else 0) { out ->
                     CameraFrames.putPlane(planes[0].buffer, planes[0].rowStride, planes[0].pixelStride, width, height, out)
                     for (i in 1..2) CameraFrames.putPlane(planes[i].buffer, planes[i].rowStride, planes[i].pixelStride, width / 2, height / 2, out)
                 }
+                if (!accepted && !stopped) Handler(context.mainLooper).post { stop() }
             } finally {
                 image.close()
             }
@@ -70,24 +74,26 @@ class PhoneCamera(
                 override fun onOpened(camera: CameraDevice) {
                     if (stopped) { camera.close(); return }
                     device = camera
-                    @Suppress("DEPRECATION")
-                    camera.createCaptureSession(listOf(r.surface), object : CameraCaptureSession.StateCallback() {
-                        override fun onConfigured(s: CameraCaptureSession) {
-                            if (stopped) { s.close(); return }
-                            session = s
-                            try {
-                                val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply { addTarget(r.surface) }.build()
-                                s.setRepeatingRequest(request, null, handler)
-                            } catch (e: Exception) { fail("Couldn't start the camera", e) }
-                        }
-                        override fun onConfigureFailed(s: CameraCaptureSession) = fail("Couldn't start the camera", null)
-                    }, handler)
+                    try {
+                        @Suppress("DEPRECATION")
+                        camera.createCaptureSession(listOf(r.surface), object : CameraCaptureSession.StateCallback() {
+                            override fun onConfigured(s: CameraCaptureSession) {
+                                if (stopped) { s.close(); return }
+                                session = s
+                                try {
+                                    val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply { addTarget(r.surface) }.build()
+                                    s.setRepeatingRequest(request, null, handler)
+                                } catch (_: Exception) { fail("Couldn't start the camera") }
+                            }
+                            override fun onConfigureFailed(s: CameraCaptureSession) = fail("Couldn't start the camera")
+                        }, handler)
+                    } catch (_: Exception) { fail("Couldn't start the camera") }
                 }
-                override fun onDisconnected(camera: CameraDevice) { camera.close(); fail("The camera was taken by another app", null) }
-                override fun onError(camera: CameraDevice, error: Int) { camera.close(); fail("Camera error $error", null) }
+                override fun onDisconnected(camera: CameraDevice) { camera.close(); fail("The camera was taken by another app") }
+                override fun onError(camera: CameraDevice, error: Int) { camera.close(); fail("Camera error $error") }
             }, handler)
-        } catch (e: Exception) {
-            fail("Couldn't open the camera", e)
+        } catch (_: Exception) {
+            fail("Couldn't open the camera")
         }
     }
 
@@ -117,9 +123,9 @@ class PhoneCamera(
         } catch (_: Exception) { false }
     }
 
-    private fun fail(why: String, e: Exception?) {
+    private fun fail(why: String) {
         if (stopped) return
-        Log.w("Frond", "camera: $why", e)
+        frames.close()
         failed(why)
     }
 }
