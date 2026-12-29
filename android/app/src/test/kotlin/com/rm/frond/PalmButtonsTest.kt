@@ -24,9 +24,9 @@ class PalmButtonsTest {
     // Every button a machine lists is one a controller can be mapped to, and presses a key or taps the screen.
     // The Zodiac's go through ZodiacPad. The antenna and Hold are switches, not controller buttons.
     @Test fun everyListedButtonDoesSomething() {
-        val treos = stagedFirmwareDevices.filter { it.id.startsWith("palm-treo") || it.id == "palm-centro" }
-        assertEquals(5, treos.size)
-        for (device in Device.shown.filterNot { it.zodiac } + treos) {
+        for (id in listOf("palm-treo-600", "palm-treo680", "palm-treo700p", "palm-treo755p", "palm-centro"))
+            org.junit.Assert.assertTrue(id, Device.shown.any { it.id == id })
+        for (device in Device.shown.filterNot { it.zodiac }) {
             assertEquals(device.id, emptyList<String>(), device.buttons.filter { PalmButton.byId(it) == null && it !in setOf("", "antenna", "hold") })
             for (button in PalmButton.listed(device))
                 org.junit.Assert.assertTrue("${device.id} ${button.id}", PalmButtons.sdlKey(button, device) != 0 ||
