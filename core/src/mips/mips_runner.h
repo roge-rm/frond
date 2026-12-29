@@ -32,8 +32,8 @@ class MipsRunner {
     std::vector<Lite> lite;
 
     // Link branches inside one translated page. Recheck each word after stores.
+    template<bool direct>
     unsigned runPage(MipsCpu& c, MipsBus::FlatRam ram, uint32_t pa, unsigned left, uint32_t& last) {
-        bool direct = ram.zeroWait && ram.base;
         unsigned limit = std::min(left, 32u);
         if (c.cp0.reg[1] > 31 || c.cp0.reg[6] > c.cp0.reg[1]) return 0;
         if (c.cp0.reg[18] & 3) return 0;
@@ -42,7 +42,7 @@ class MipsRunner {
             limit = 2;
         }
         const uint8_t* page;
-        if (direct) {
+        if constexpr (direct) {
             unsigned base = pa & ~1023u;
             if (uint64_t(base) + 1024 > ram.size) return 0;
             page = ram.base + base;
@@ -85,7 +85,7 @@ class MipsRunner {
             uint8_t* ptr = nullptr;
             if (a.bytes) {
                 va = c.r[op >> 21 & 31] + int16_t(op);
-                if (direct) {
+                if constexpr (direct) {
                     if (!mapped(c, va, addr, a.bytes, a.store) ||
                         uint64_t(addr) + a.bytes > ram.size) break;
                     ptr = ram.base + addr;
@@ -436,9 +436,10 @@ class MipsRunner {
             if (direct ? mapped(c, va, pa, size, false)
                        : (fast || lineRuns) && p && !compact && canBatch && deadline == UINT64_MAX) {
                 MipsCpu::Fault fault = MipsCpu::Ok;
-                unsigned n = (direct || fast) && c.config.core == 4130
-                    ? runPage(c, ram, pa, limit - done, pc)
-                    : runLine(c, pa, limit - done, pc, fault);
+                unsigned n;
+                if (direct) n = runPage<true>(c, ram, pa, limit - done, pc);
+                else if (fast && c.config.core == 4130) n = runPage<false>(c, ram, pa, limit - done, pc);
+                else n = runLine(c, pa, limit - done, pc, fault);
                 if (n) {
                     done += n;
                     c.jitInstructions += n;
