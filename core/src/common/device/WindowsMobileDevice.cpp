@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstring>
 #include <optional>
 #include <stdexcept>
@@ -23,7 +24,7 @@ enum : uint32_t { attrReadOnly = 1, attrHidden = 2, attrSystem = 4, attrFolder =
                   attrStorage = 0x100 /* on a folder: another storage's root */ };
 enum : uint32_t { errFileNotFound = 2, errPathNotFound = 3, errFileExists = 80, errAlreadyExists = 183 };
 constexpr uint32_t noHandle = UINT32_MAX;
-constexpr size_t maxPath = 259, partSize = 16384, sinkPart = 4096;
+constexpr size_t maxPath = 259, sinkPart = 4096;
 constexpr char forbiddenInNames[] = "\\/:*?\"<>|";
 constexpr char internalId[] = "\\";
 constexpr uint32_t pingWord = 0x12345678;
@@ -147,12 +148,18 @@ struct Failure {
 class MobileSession final : public Session {
    public:
     MobileSession(NetworkLink& network, const WindowsMobileOptions& options)
-        : Session(options.access), network(network), options(options) {}
+        : Session(options.access), network(&network), options(options) {}
+    MobileSession(FrondRapi* client, uint32_t partSize)
+        : Session(Access::readWrite), partSize(std::max(partSize, 1u)), client(client), borrowed(true) {
+        info.family = Family::windowsMobile;
+        Allow();
+    }
     ~MobileSession() override {
+        if (borrowed) return;
         // The handheld's last answer is taken in, so its connection closes with nothing on the way.
         if (!lost && client && waiting) {
-            for (const uint64_t end = network.NowNs() + 300000000; waiting && !lost;) {
-                const uint64_t now = network.NowNs();
+            for (const uint64_t end = NowNs() + 300000000; waiting && !lost;) {
+                const uint64_t now = NowNs();
                 if (now >= end || !TakeControl(int((end - now) / 1000000) + 1)) break;
             }
         }
@@ -170,11 +177,7 @@ class MobileSession final : public Session {
             const ErrorCode code = lost ? lostWhy : ErrorCode::badData;
             return {code, {}, 0, true, failure.what()};
         }
-        const bool writes = !ReadOnly();
-        capabilities.files = true;
-        // RAPI has no backup of its own, and copied files aren't one.
-        capabilities.stagePackages = capabilities.installPackages = writes;
-        if (writes) capabilities.packageTypes = {"cab"};
+        Allow();
         return {};
     }
 
@@ -185,10 +188,11 @@ class MobileSession final : public Session {
     }
 
     Error DoIdle(int ms) override {
-        const uint64_t end = network.NowNs() + Ms(ms);
+        if (borrowed) return Lost() ? LostError({}) : Error{};
+        const uint64_t end = NowNs() + Ms(ms);
         while (!Cancelled()) {
             if (!Service()) break;
-            const uint64_t now = network.NowNs();
+            const uint64_t now = NowNs();
             if (now >= end) break;
             uint8_t extra;
             const long n = rapi->Read(&extra, 1, Slice(now, end));
@@ -220,7 +224,7 @@ class MobileSession final : public Session {
         add(internalId, {});
         for (const auto& e : root)
             if (IsStorage(e.attributes)) add("\\" + ToUtf8(e.name), ToUtf8(e.name));
-        if (lost) return {LostError({}), {}};
+        if (Lost()) return {LostError({}), {}};
         if (Cancelled()) return {Cancel({}), {}};
         return r;
     }
@@ -282,7 +286,7 @@ class MobileSession final : public Session {
             }
             if (!r.ok()) break;
         }
-        if (!lost) FrondRapiCloseFile(client, handle);
+        if (!Lost()) FrondRapiCloseFile(client, handle);
         return r;
     }
 
@@ -385,7 +389,7 @@ class MobileSession final : public Session {
         const uint32_t handle = FrondRapiOpenForTimes(client, wide.data());
         if (handle == noHandle) return MakeError(path.path, true);
         if (!FrondRapiSetWriteTime(client, handle, *time)) e = MakeError(path.path, true);
-        if (!lost && !FrondRapiCloseFile(client, handle) && e.ok()) e = MakeError(path.path, true);
+        if (!Lost() && !FrondRapiCloseFile(client, handle) && e.ok()) e = MakeError(path.path, true);
         return e;
     }
 
@@ -447,6 +451,20 @@ class MobileSession final : public Session {
 
    private:
     using Bytes = std::vector<uint8_t>;
+
+    void Allow() {
+        const bool writes = !ReadOnly();
+        capabilities.files = true;
+        // RAPI has no backup of its own, and copied files aren't one.
+        capabilities.stagePackages = capabilities.installPackages = writes;
+        if (writes) capabilities.packageTypes = {"cab"};
+    }
+    uint64_t NowNs() const { return network ? network->NowNs() : std::chrono::steady_clock::now().time_since_epoch() / std::chrono::nanoseconds(1); }
+    // A borrowed client's link ends without a word.
+    bool Lost() {
+        if (borrowed && !lost && !FrondRapiConnected(client)) MarkLost(ErrorCode::disconnected);
+        return lost;
+    }
 
     // ---- Files
 
@@ -525,7 +543,7 @@ class MobileSession final : public Session {
     // Everything that matches, or an error with what did come.
     Error ListFolder(const Wide& pattern, const std::string& path, std::vector<Listed>& out) {
         if (FrondRapiListTimes(client, pattern.data(), TakeEntry, &out)) return {};
-        if (!lost && !FrondRapiError(client))
+        if (!Lost() && !FrondRapiError(client))
             return {ErrorCode::incomplete, path, 0, true, "The handheld's list didn't come through whole."};
         return MakeError(path);
     }
@@ -562,7 +580,7 @@ class MobileSession final : public Session {
                 total += count;
             }
         }
-        if (!lost && !FrondRapiCloseFile(client, handle) && e.ok()) e = MakeError(name, true, false);
+        if (!Lost() && !FrondRapiCloseFile(client, handle) && e.ok()) e = MakeError(name, true, false);
         Listed written;
         if (e.ok() && (e = Find(path, name, written)).ok() && written.size != total)
             e = {ErrorCode::failed, name, 0, true, "The handheld didn't keep all of the file."};
@@ -572,7 +590,7 @@ class MobileSession final : public Session {
 
     // Removes a file. One that isn't there counts, unless it's the card that isn't.
     bool Gone(const Wide& path) {
-        if (lost) return false;
+        if (Lost()) return false;
         if (FrondRapiRemove(client, path.data())) return true;
         if (!Missing(FrondRapiError(client))) return false;
         uint32_t attributes = 0;
@@ -591,7 +609,7 @@ class MobileSession final : public Session {
             e.retrySafe = true;
             return e;
         }
-        e.code = lost || !FrondRapiError(client) ? ErrorCode::uncertain : ErrorCode::incomplete;
+        e.code = Lost() || !FrondRapiError(client) ? ErrorCode::uncertain : ErrorCode::incomplete;
         e.retrySafe = false;
         e.message += left;
         return e;
@@ -636,12 +654,20 @@ class MobileSession final : public Session {
         r.error = Fill(handle, beside, made, name, source, r.value);
         if (r.ok()) {
             shielded = true;
+            Hide(beside, old.attributes & (attrHidden | attrSystem));
             r.error = SwapIn(beside, made, path, name);
             shielded = false;
         } else if (r.error.code == ErrorCode::uncertain || r.error.code == ErrorCode::incomplete) {
             r.error.message += " " + name + " is as it was before.";
         }
         return r;
+    }
+
+    // Gives a new file the old one's hidden and system attributes, as far as the handheld lets it. Windows Mobile 5
+    // refuses system.
+    void Hide(const Wide& path, uint32_t attributes) {
+        for (const uint32_t set : {attributes, attributes & attrHidden})
+            if (set && !Lost() && FrondRapiSetAttributes(client, path.data(), set | attrArchive)) return;
     }
 
     // The name next to name that wide is, in the caller's path.
@@ -709,11 +735,11 @@ class MobileSession final : public Session {
     Error Send(const Wide& path, const std::string& name, const Package& package, const JobControl& job, bool ours = false) {
         if (job.beforeFirstWrite && !job.beforeFirstWrite(nullptr))
             return {ErrorCode::cancelled, package.name, 0, true, "Stopped before the first write."};
-        const uint64_t deadline = job.deadlineMs ? network.NowNs() + job.deadlineMs * 1000000 : 0;
+        const uint64_t deadline = job.deadlineMs ? NowNs() + job.deadlineMs * 1000000 : 0;
         bool late = false;
         size_t at = 0;
         const Source source = [&](uint8_t* out, size_t max) -> long {
-            if (deadline && network.NowNs() >= deadline) return late = true, -1;
+            if (deadline && NowNs() >= deadline) return late = true, -1;
             if (job.progress) job.progress({Progress::Stage::writing, package.name, at, package.data.size()});
             const size_t n = std::min(max, package.data.size() - at);
             std::copy_n(package.data.begin() + long(at), n, out);
@@ -746,8 +772,8 @@ class MobileSession final : public Session {
         return {lostWhy, path, 0, true, why};
     }
     // Why the last RAPI call failed. again is for a change that comes to the same when it's repeated.
-    Error MakeError(const std::string& path, bool changing = false, bool again = true) const {
-        const uint32_t native = lost ? 0 : FrondRapiError(client);
+    Error MakeError(const std::string& path, bool changing = false, bool again = true) {
+        const uint32_t native = Lost() ? 0 : FrondRapiError(client);
         if (native) return {CodeFor(native), path, int32_t(native), true, TextFor(native)};
         if (changing)
             return {ErrorCode::uncertain, path, 0, again, "The handheld's answer was lost, so this may or may not have been done."};
@@ -803,7 +829,7 @@ class MobileSession final : public Session {
     bool Service() {
         if (lost || !TakeControl(0)) return false;
         if (options.route != Route::legacy) return true;
-        const uint64_t now = network.NowNs();
+        const uint64_t now = NowNs();
         // A caller that was away for long gives the answer its time again.
         if (now - serviced > 1000000000) asked = now;
         serviced = now;
@@ -823,29 +849,29 @@ class MobileSession final : public Session {
     }
 
     bool Put(ByteLink& to, const uint8_t* data, size_t size) {
-        for (uint64_t last = network.NowNs(); size && !lost;) {
-            const uint64_t now = network.NowNs(), end = CallEnd(last, now);
+        for (uint64_t last = NowNs(); size && !lost;) {
+            const uint64_t now = NowNs(), end = CallEnd(last, now);
             if (now >= end) return MarkLost(drain ? ErrorCode::cancelled : ErrorCode::timedOut), false;
             const long n = to.Write(data, size, int(std::min<uint64_t>((end - now) / 1000000 + 1, 1000)));
             if (n < 0) return MarkLost(ErrorCode::disconnected), false;
             if (!n) continue;
             data += n;
             size -= size_t(n);
-            last = network.NowNs();
+            last = NowNs();
         }
         return !lost;
     }
 
     bool Get(uint8_t* out, size_t size) {
-        for (uint64_t last = network.NowNs(); size && !lost;) {
-            const uint64_t now = network.NowNs(), end = CallEnd(last, now);
+        for (uint64_t last = NowNs(); size && !lost;) {
+            const uint64_t now = NowNs(), end = CallEnd(last, now);
             if (now >= end) return MarkLost(drain ? ErrorCode::cancelled : ErrorCode::timedOut), false;
             const long n = rapi->Read(out, size, Slice(now, end));
             if (n < 0) return MarkLost(ErrorCode::disconnected), false;
             if (n > 0) {
                 out += n;
                 size -= size_t(n);
-                last = progress = network.NowNs();
+                last = progress = NowNs();
             }
             // The control connection can end first with the whole answer already here.
             if (size && !Service()) return false;
@@ -876,13 +902,13 @@ class MobileSession final : public Session {
             : s(s), link(link), open(std::move(open)) {}
         std::chrono::steady_clock::time_point Now() const override {
             return std::chrono::steady_clock::time_point(
-                std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::nanoseconds(s.network.NowNs())));
+                std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::nanoseconds(s.NowNs())));
         }
         long Read(uint8_t* out, size_t max, int timeoutMs) override {
             if (!link) open();
-            const uint64_t end = s.network.NowNs() + Ms(timeoutMs);
+            const uint64_t end = s.NowNs() + Ms(timeoutMs);
             for (;;) {
-                const uint64_t now = s.network.NowNs();
+                const uint64_t now = s.NowNs();
                 const long n = link->Read(out, max, now < end ? int((end - now + 999999) / 1000000) : 0);
                 if (n > 0) return n;
                 if (n < 0) return s.MarkLost(ErrorCode::disconnected), -1;
@@ -904,13 +930,13 @@ class MobileSession final : public Session {
 
     std::unique_ptr<ByteLink> Accept(NetworkLink::Listener& listener, int ms, const char* late) {
         int early = 0;
-        for (const uint64_t end = network.NowNs() + Ms(ms);;) {
-            const uint64_t now = network.NowNs();
+        for (const uint64_t end = NowNs() + Ms(ms);;) {
+            const uint64_t now = NowNs();
             const int wait = now < end ? int((end - now + 999999) / 1000000) : 0;
             if (auto made = listener.Accept(wait)) return made;
             if (!wait) throw Failure{{ErrorCode::timedOut, {}, 0, true, late}};
             // A wake ends a wait early once, a closed listener ends every one.
-            if (network.NowNs() - now < Ms(wait) / 2 && ++early > 3)
+            if (NowNs() - now < Ms(wait) / 2 && ++early > 3)
                 throw Failure{{ErrorCode::disconnected, {}, 0, true, "The connection was closed before the handheld answered."}};
         }
     }
@@ -1003,7 +1029,7 @@ class MobileSession final : public Session {
     void Connect() {
         const bool legacy = options.route == Route::legacy;
         const uint16_t port = legacy ? 5679 : 990;
-        auto listener = network.Listen(port);
+        auto listener = network->Listen(port);
         if (!listener)
             throw Failure{{ErrorCode::busy, {}, 0, true, "Port " + std::to_string(port) + " is in use, or needs more rights."}};
         control = Accept(*listener, options.openMs, "The handheld didn't connect.");
@@ -1013,7 +1039,7 @@ class MobileSession final : public Session {
             Take(frondSync::ConnectLegacyActiveSync(controlStream, key));
             std::unique_ptr<Password> password;
             if (key) password = AskPassword(controlStream, *key, frondSync::ActiveSyncPassword::longest);
-            serviced = network.NowNs();
+            serviced = NowNs();
             DialRapi();
             Shaking rapiStream(*this, rapi);
             if (password && !SendPassword(rapiStream, password->text, *key, 1))
@@ -1027,7 +1053,7 @@ class MobileSession final : public Session {
                 else WaitForUnlock(controlStream, major > 5 || (major == 5 && minor >= 2));
             }));
         }
-        progress = network.NowNs();
+        progress = NowNs();
         client = legacy ? FrondRapiOpenLegacy(Stream()) : FrondRapiOpen(Stream());
         if (!client) throw std::runtime_error("Out of memory.");
         if (ReadOnly()) FrondRapiSetReadOnly(client);
@@ -1044,20 +1070,22 @@ class MobileSession final : public Session {
 
     // The handheld opens its port a little after the control connection, and refuses until then.
     void DialRapi() {
-        for (const uint64_t end = network.NowNs() + Ms(options.rapiMs); !rapi;) {
-            const uint64_t now = network.NowNs();
+        for (const uint64_t end = NowNs() + Ms(options.rapiMs); !rapi;) {
+            const uint64_t now = NowNs();
             if (now >= end) throw Failure{{ErrorCode::timedOut, {}, 0, true, "The handheld isn't ready yet. Connect again."}};
-            rapi = network.Connect(990, int(std::min<uint64_t>((end - now) / 1000000 + 1, 5000)));
+            rapi = network->Connect(990, int(std::min<uint64_t>((end - now) / 1000000 + 1, 5000)));
             if (rapi) return;
             // The answer to a question ends this wait early, no harm in that.
             if (!Service() || !TakeControl(200)) throw std::runtime_error("Windows Mobile disconnected.");
         }
     }
 
-    NetworkLink& network;
+    NetworkLink* const network{nullptr};
     const WindowsMobileOptions options;
+    const uint32_t partSize{16384};
     std::unique_ptr<ByteLink> control, rapi;
     FrondRapi* client{nullptr};
+    const bool borrowed{false};
     Wide cardRoot;  // the card the last checked path is on, empty for the internal storage
     bool lost{false};
     ErrorCode lostWhy{ErrorCode::disconnected};
@@ -1078,6 +1106,10 @@ Result<std::unique_ptr<Session>> OpenWindowsMobile(NetworkLink& network, const W
     r.error = session->Open();
     if (r.ok()) r.value = std::move(session);
     return r;
+}
+
+std::unique_ptr<Session> BorrowWindowsMobile(FrondRapi* client, uint32_t partSize) {
+    return std::make_unique<MobileSession>(client, partSize);
 }
 
 }  // namespace frondDevice

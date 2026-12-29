@@ -500,6 +500,11 @@ std::string EmptyResources(const PalmDb& db) {
     return count > most ? text + " and " + std::to_string(count - most) + " more" : text;
 }
 
+bool OnlyEmptyResources(const PalmDb& db) {
+    return db.Resource() && !db.records.empty() &&
+           std::none_of(db.records.begin(), db.records.end(), [&](const PalmRecord& r) { return WritesEntry(db, r); });
+}
+
 WriteProblem FindWriteProblem(const PalmDb& db, uint32_t largestRecord, uint32_t largestRequest) {
     constexpr size_t block = 10, record = 14, resource = 16;
     const size_t info = std::max(db.appInfo.size(), db.sortInfo.size());

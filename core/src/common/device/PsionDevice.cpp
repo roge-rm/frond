@@ -22,7 +22,7 @@ using plp::JobResult;
 using plp::Rfsv32;
 using plp::Rpcs;
 
-constexpr int32_t errBadName = -28, errNotSupported = -5;
+constexpr int32_t errGeneral = -2, errNotSupported = -5, errDiskFull = -26, errBadName = -28;
 // EPOC counts microseconds from 0 AD; 1970 in that count.
 constexpr int64_t epoc1970 = 62168256000000000;
 const char* const badNameCharacters = "<>:\"/|?*\\";
@@ -38,7 +38,7 @@ ErrorCode CodeFor(int32_t status) {
         case plp::errCorrupt: return ErrorCode::badData;
         case -6: case plp::errAccessDenied: case errBadName: case -46: return ErrorCode::refused;
         case -22: return ErrorCode::locked;
-        case -26: return ErrorCode::noSpace;
+        case errDiskFull: return ErrorCode::noSpace;
         case plp::errDisconnected: return ErrorCode::disconnected;
         default: return ErrorCode::failed;
     }
@@ -117,35 +117,40 @@ std::string MediaToken(const Rfsv32::DriveInfo& i) {
 class PsionSession final : public Session {
    public:
     PsionSession(SerialLink& link, const PsionOptions& options)
-        : Session(options.access), link(link), options(options), host([&link] { return link.NowNs(); }) {
+        : Session(options.access), link(link), port(&link), options(options),
+          own(std::make_unique<plp::Host>([&link] { return link.NowNs(); })), host(*own) {
         host.ncp.hostTime = options.hostTime ? options.hostTime : [] {
             return uint32_t(std::chrono::duration_cast<std::chrono::seconds>(
                                 std::chrono::system_clock::now().time_since_epoch()).count());
         };
-        if (ReadOnly()) host.ncp.permit = PsionOnlyReads;
-        // The NCP's own hook stays; it fails what's waiting, which has to see the link as lost already.
-        auto channels = host.link.changed;
-        host.link.changed = [this, channels](bool up) {
-            if (!up) MarkLost(ErrorCode::disconnected);
-            channels(up);
-        };
+        Hook();
+    }
+    PsionSession(plp::Host& host, PsionLine& line, const PsionOptions& options)
+        : Session(options.access), link(line), line(&line), options(options), host(host) {
+        if (options.hostTime) host.ncp.hostTime = options.hostTime;
+        Hook();
     }
     ~PsionSession() override {
-        if (!lost && !closed) {
+        if (own && !lost && !closed) {
             host.link.Stop();
             Flush();
         }
+        host.link.changed = channels;
+        host.ncp.permit = permitted;
     }
 
     Error Open() {
-        if (options.serial && !link.Configure(*options.serial))
+        if (port && options.serial && !port->Configure(*options.serial))
             return {ErrorCode::refused, {}, 0, true, "The serial port couldn't be set up."};
         const uint64_t end = link.NowNs() + Ms(options.openMs);
-        host.Start();
+        if (own) host.Start();
         for (;;) {
             // EPOC may start its link again while it connects, so what was lost then is tried again.
             while (!closed && link.NowNs() < end && !host.ncp.Ready()) {
-                if (host.link.GetState() == plp::Link::State::down) host.Start();
+                if (host.link.GetState() == plp::Link::State::down) {
+                    if (own) host.Start();
+                    else if (lost) return MakeError(plp::errDisconnected, {});  // only its owner can start it again
+                }
                 Pump(end - link.NowNs());
             }
             lost = closed;
@@ -163,7 +168,7 @@ class PsionSession final : public Session {
                 if (s != plp::errNone) return MakeError(s, {});
                 break;
             }
-            if (closed || lostWhy == ErrorCode::timedOut || link.NowNs() >= end) return MakeError(plp::errDisconnected, {});
+            if (!own || closed || lostWhy == ErrorCode::timedOut || link.NowNs() >= end) return MakeError(plp::errDisconnected, {});
             lost = stopped = false;
         }
         opened = true;
@@ -291,12 +296,15 @@ class PsionSession final : public Session {
             }
             s = OpenBeside(epoc, to, handle);
         }
-        if (s != plp::errNone) {
+        if (s != plp::errNone && !(s == errDiskFull && mode == WriteMode::replace && options.checkpointed)) {
             r.error = MakeError(s, file.path, true, mode == WriteMode::replace);
             return r;
         }
         bool refused = false;
         uint64_t written = 0;
+        const bool open = s == plp::errNone;
+        Bytes whole;  // what may have to go in place of the old file instead
+        const bool inPlace = mode == WriteMode::replace && options.checkpointed;
         for (Bytes part(Rfsv32::readChunk);;) {
             if (Cancelled()) {
                 s = plp::errCancelled;
@@ -307,12 +315,22 @@ class PsionSession final : public Session {
             if (n < 0 || size_t(n) > part.size()) refused = true;
             if (n <= 0 || refused) break;
             part.resize(size_t(n));
-            s = AskStatus([&](auto done) { host.rfsv.WritePart(handle, part, done); });
-            if (s != plp::errNone) break;
+            if (inPlace) whole.insert(whole.end(), part.begin(), part.end());
+            // Once it's full the rest is only read.
+            if (s == plp::errNone) s = AskStatus([&](auto done) { host.rfsv.WritePart(handle, part, done); });
+            if (s != plp::errNone && !(inPlace && s == errDiskFull)) break;
             written += uint64_t(n);
         }
-        const int32_t closing = AskStatus([&](auto done) { host.rfsv.CloseHandle(handle, done); });
-        if (s == plp::errNone) s = closing;
+        if (open) {
+            const int32_t closing = AskStatus([&](auto done) { host.rfsv.CloseHandle(handle, done); });
+            if (s == plp::errNone) s = closing;
+        }
+        if (s == errDiskFull && inPlace && !refused) {
+            r.error = TakeAway(to, {});
+            if (r.ok()) r.error = WriteInPlace(epoc, whole, [](size_t) { return true; });
+            if (r.ok()) r.value = written;
+            return r;
+        }
         if (s == plp::errNone && !refused) {
             if (mode == WriteMode::replace) r.error = SwapIn(to, epoc);
             if (r.ok()) r.value = written;
@@ -427,7 +445,7 @@ class PsionSession final : public Session {
             out.value.message = r.message;
             out.value.changed = changed;
             for (const auto& s : r.skipped) out.value.skipped.push_back({PlainPathUtf8(s.path), CodeFor(s.status), s.status});
-            if (r.ok()) return out;
+            if (r.ok() && trouble.ok()) return out;
             if (changed) out.value.rollback = JobReport::Rollback::notPossible;
             Error& e = out.error;
             if (!trouble.ok()) {
@@ -589,6 +607,8 @@ class PsionSession final : public Session {
             int32_t s = psion.OpenHandle(&Rfsv32::Create, to, handle);
             const bool beside = s == plp::errAlreadyExists;
             if (beside) s = psion.OpenBeside(path, to, handle);
+            const bool inPlace = beside && psion.options.checkpointed;
+            if (inPlace && s == errDiskFull) return InPlace(to, path, data);
             if (s != plp::errNone) return Unsure(s, path);
             for (size_t at = 0; at < data.size() && s == plp::errNone;) {
                 if (Stopped()) {
@@ -602,6 +622,7 @@ class PsionSession final : public Session {
             }
             const int32_t closing = psion.AskStatus([&](auto d) { psion.host.rfsv.CloseHandle(handle, d); });
             if (s == plp::errNone) s = closing;
+            if (inPlace && s == errDiskFull) return InPlace(to, path, data);
             Error e;
             if (s != plp::errNone) {
                 e = psion.TakeAway(to, psion.MakeError(s, PlainPath(path), true, false));
@@ -616,14 +637,28 @@ class PsionSession final : public Session {
                 e = psion.SwapIn(to, path, tries);
                 s = e.native;
             }
-            if (e.code == ErrorCode::uncertain || e.code == ErrorCode::incomplete) trouble = e;
-            return s;
+            return Settle(e, s);
         }
         // The first change whose outcome isn't known, or that was left half done.
         Error trouble;
         bool changed{false}, writing{false};
 
        private:
+        // With no room for a second copy, which goes first.
+        int32_t InPlace(const std::string& part, const std::string& path, const Bytes& data) {
+            Error e = psion.TakeAway(part, {});
+            if (e.ok()) e = psion.WriteInPlace(path, data, [this](size_t size) {
+                Moved(size, Progress::Stage::writing);
+                return !Stopped();
+            });
+            return Settle(e, e.native);
+        }
+        // A change left half done ends the job, so its status is never one a job passes over, such as in use.
+        int32_t Settle(const Error& e, int32_t s) {
+            if (e.code != ErrorCode::uncertain && e.code != ErrorCode::incomplete) return s;
+            trouble = e;
+            return s == plp::errDisconnected || s == plp::errCancelled ? s : errGeneral;
+        }
         void Add(std::function<void()> task) { tasks.push_back(std::move(task)); }
         template <class Start>
         void Changing(const std::string& path, Done done, Start start, const std::string& file = {}) {
@@ -793,6 +828,17 @@ class PsionSession final : public Session {
 
     // ---- The link
 
+    void Hook() {
+        permitted = host.ncp.permit;
+        if (ReadOnly()) host.ncp.permit = PsionOnlyReads;
+        // The NCP's own hook stays; it fails what's waiting, which has to see the link as lost already.
+        channels = host.link.changed;
+        host.link.changed = [this](bool up) {
+            if (!up) MarkLost(ErrorCode::disconnected);
+            channels(up);
+        };
+    }
+
     static uint64_t Ms(int ms) { return uint64_t(std::max(ms, 0)) * 1000000; }
 
     void MarkLost(ErrorCode why) {
@@ -811,11 +857,12 @@ class PsionSession final : public Session {
 
     // False once the line can't take more just now.
     bool Flush() {
+        if (!port) return true;
         for (;;) {
             uint8_t byte;
             while (out.size() < 512 && host.link.NextByte(byte)) out.push_back(byte);
             if (out.empty()) return true;
-            const long n = link.Write(out.data(), out.size(), 1000);
+            const long n = port->Write(out.data(), out.size(), 1000);
             if (n < 0) {
                 closed = true;
                 MarkLost(ErrorCode::disconnected);
@@ -833,8 +880,9 @@ class PsionSession final : public Session {
         if (!closed) {
             const uint64_t now = link.NowNs(), next = host.NextServiceNs();
             waitNs = std::min({waitNs, next > now ? next - now : 0, uint64_t(1000000000)});
+            const int wait = int((waitNs + 999999) / 1000000);
             uint8_t in[512];
-            const long n = link.Read(in, sizeof in, int((waitNs + 999999) / 1000000));
+            const long n = port ? port->Read(in, sizeof in, wait) : line->Wait(wait) ? 0 : -1;
             if (n < 0) {
                 closed = true;
                 MarkLost(ErrorCode::disconnected);
@@ -974,7 +1022,29 @@ class PsionSession final : public Session {
             return {ErrorCode::uncertain, name, s, false,
                     "The Psion's answer was lost at the last step. The new file is whole, under its own name or as " +
                         PlainPath(from) + "."};
-        return {ErrorCode::incomplete, name, s, false, "The new file is whole but is still called " + PlainPath(from) + "."};
+        return {ErrorCode::uncertain, name, s, false, "The new file is whole but is still called " + PlainPath(from) + "."};
+    }
+    // Over the old file, for a caller that can put it back. part is told of each piece and says whether to go on.
+    Error WriteInPlace(const std::string& path, const Bytes& data, const std::function<bool(size_t)>& part) {
+        const std::string name = PlainPath(path);
+        uint32_t handle = 0;
+        int32_t s = OpenHandle(&Rfsv32::Replace, path, handle);
+        // Refused, the old file is still whole.
+        if (s == plp::errInUse || s == plp::errAccessDenied) return MakeError(s, name);
+        const bool open = s == plp::errNone;
+        for (size_t at = 0; at < data.size() && s == plp::errNone;) {
+            const Bytes piece(data.begin() + long(at), data.begin() + long(std::min<size_t>(data.size(), at + Rfsv32::readChunk)));
+            s = AskStatus([&](auto done) { host.rfsv.WritePart(handle, piece, done); });
+            at += piece.size();
+            if (s == plp::errNone && (!part(piece.size()) || Cancelled())) s = plp::errCancelled;
+        }
+        if (open) {
+            const int32_t closing = AskStatus([&](auto done) { host.rfsv.CloseHandle(handle, done); });
+            if (s == plp::errNone) s = closing;
+        }
+        if (s == plp::errNone) return {};
+        return {s == plp::errDisconnected ? ErrorCode::uncertain : ErrorCode::incomplete, name, s, false,
+                "The file was being written over the old one and may be cut short."};
     }
     // Removes a file this session made and couldn't finish, and says in e when it may still be there.
     Error TakeAway(const std::string& made, Error e) {
@@ -1140,9 +1210,15 @@ class PsionSession final : public Session {
                 capabilities.pim.push_back({kind, writes, writes, true, "agenda"});
     }
 
-    SerialLink& link;
+    Link& link;
+    // One of the two carries the bytes: port with a link of the session's own, line with the caller's.
+    SerialLink* const port{nullptr};
+    PsionLine* const line{nullptr};
     const PsionOptions options;
-    plp::Host host;
+    const std::unique_ptr<plp::Host> own;
+    plp::Host& host;
+    std::function<void(bool)> channels;  // host's hooks from before
+    std::function<bool(const std::string&, const Bytes&)> permitted;
     Bytes out;             // taken from the link's queue, not yet by the line
     bool opened{false};    // Open is over, so a lost link stays lost
     bool lost{false}, stopped{false};
@@ -1175,12 +1251,21 @@ bool PsionOnlyReads(const std::string& server, const Bytes& m) {
     }
 }
 
-Result<std::unique_ptr<Session>> OpenPsion(SerialLink& link, const PsionOptions& options) {
+namespace {
+Result<std::unique_ptr<Session>> Opened(std::unique_ptr<PsionSession> session) {
     Result<std::unique_ptr<Session>> r;
-    auto session = std::make_unique<PsionSession>(link, options);
     r.error = session->Open();
     if (r.ok()) r.value = std::move(session);
     return r;
+}
+}  // namespace
+
+Result<std::unique_ptr<Session>> OpenPsion(SerialLink& link, const PsionOptions& options) {
+    return Opened(std::make_unique<PsionSession>(link, options));
+}
+
+Result<std::unique_ptr<Session>> OpenPsion(plp::Host& host, PsionLine& line, const PsionOptions& options) {
+    return Opened(std::make_unique<PsionSession>(host, line, options));
 }
 
 }  // namespace frondDevice
