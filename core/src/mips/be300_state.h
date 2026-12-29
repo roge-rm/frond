@@ -5,8 +5,8 @@
 // Restore into a fresh board with its own CPU. Discard the runner after loading.
 template<class A>
 void be300State(A& a, Be300Board& b, MipsCpu& cpu) {
-    uint32_t version = 2;
-    a.Do32(version).Require(version == 1 || version == 2, "BE-300 version");
+    uint32_t version = 3;
+    a.Do32(version).Require(version >= 1 && version <= 3, "BE-300 version");
     cpu.state(a);
     b.units.state(a);
     if constexpr (A::loading) b.raw.resize(528 * 32768);
@@ -19,6 +19,11 @@ void be300State(A& a, Be300Board& b, MipsCpu& cpu) {
         .DoBool(b.resetRequested).Do32(b.scan).Do32(b.penX).Do32(b.penY).Do32(b.bank)
         .DoBool(b.down).Do32(b.interruptLines);
     if (version >= 2) a.Do64(b.watchdog).Do8(b.contrast).Do8(b.shift);
+    if (version >= 3)
+        a.Do64(b.audioClock).Do32(b.audioPhase).Do32(b.dmaBank).Do32(b.dmaOffset)
+            .Do32(b.buzzerPhase).DoBool(b.doubleRate)
+            .Require(b.dmaBank <= 1 && b.audioPhase < 44100 && b.audioClock < b.units.hz, "BE-300 audio");
+    else b.doubleRate = b.asic[0x3c0] & 128;
     auto& e = b.eeprom;
     a.DoBuffer(e.bytes, sizeof e.bytes).Do8(e.address).Do8(e.shift).Do8(e.bits)
         .DoEnum(e.phase, 5).DoBool(e.scl).DoBool(e.sda).DoBool(e.output)

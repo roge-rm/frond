@@ -2,6 +2,8 @@
 #include "../common/be300_image.h"
 #include "vr41xx_units.h"
 #include <cstring>
+#include <algorithm>
+#include "../uarm/uarm/audio_queue.h"
 
 struct Be300Board : MipsBus {
     using Bytes = be300Image::Bytes;
@@ -124,6 +126,61 @@ struct Be300Board : MipsBus {
         if ((a == 0x7808 || a == 0x7814) && asic[0x7834] == 3)
             watchdog = uint64_t(a == 0x7814 ? uint8_t(v) : asic[0x7814]) * units.hz;
     }
+    // The emulator thread owns the producer. Playback can be disconnected without stopping DMA.
+    AudioQueue* audioQueue{};
+    void (*pushFrame)(AudioQueue*, uint32_t){};
+    void setAudioQueue(AudioQueue* q) {
+        audioQueue = q;
+        pushFrame = q ? audioQueuePush : nullptr;
+    }
+    uint64_t audioClock{};
+    unsigned audioPhase{}, dmaBank{}, dmaOffset{}, buzzerPhase{};
+    bool doubleRate{};
+
+    unsigned sampleRate() const {
+        constexpr unsigned rates[] = {22050,11025,22050,16000,8000,8000,8000,8000};
+        return rates[(asic[0x880] >> 4) & 7] * (doubleRate ? 2 : 1);
+    }
+    void sound(unsigned clocks) {
+        const bool wave = (asic[0x8a0] & asic[0x898] & 1) && (asic[0x880] & 8);
+        const bool buzz = asic[0x9a0] & asic[0x1128] & 1;
+        if (!wave && !buzz && !pushFrame) return;
+        audioClock += uint64_t(clocks) * 44100;
+        while (audioClock >= units.hz) {
+            audioClock -= units.hz;
+            int left = 0, right = 0;
+            if (wave) {
+                unsigned base = 0x8b0 + dmaBank * 8;
+                unsigned start = load(&asic[base],4) & 0x1fffffff;
+                unsigned end = load(&asic[base+4],4) & 0x1fffffff;
+                unsigned bytes = (asic[0x888] & 2) ? 2 : 4;
+                uint64_t pos = uint64_t(start) + dmaOffset;
+                if (pos+bytes <= ram.size() && pos+bytes-1 <= end) {
+                    left = int16_t(load(&ram[pos],2));
+                    right = bytes == 2 ? left : int16_t(load(&ram[pos+2],2));
+                }
+                audioPhase += sampleRate();
+                if (audioPhase >= 44100) {
+                    audioPhase -= 44100;
+                    if (pos+bytes > end || pos+bytes >= ram.size()) {
+                        asic[0x8a8] |= 1 << dmaBank;
+                        interrupt(8,true);
+                        dmaBank ^= 1;
+                        dmaOffset = 0;
+                    } else dmaOffset += bytes;
+                }
+            }
+            if (buzz) {
+                unsigned period = 1 + load(&asic[0x9a4],2);
+                int level = buzzerPhase > load(&asic[0x9a8],2) ? 4096 : -4096;
+                left += level;
+                right += level;
+                buzzerPhase = (buzzerPhase + 32) % period; // 1,411,200 Hz PWM
+            }
+            if (pushFrame) pushFrame(audioQueue, uint16_t(std::clamp(left,-32768,32767)) |
+                (uint32_t(uint16_t(std::clamp(right,-32768,32767))) << 16));
+        }
+    }
     void advance(MipsCpu& cpu, unsigned clocks) {
         units.advance(cpu, clocks);
         sample(clocks);
@@ -138,6 +195,7 @@ struct Be300Board : MipsBus {
             clocks += wait;
             sample(wait);
         }
+        sound(clocks);
         if (watchdog) {
             if (clocks < watchdog) watchdog -= clocks;
             else {
@@ -339,6 +397,14 @@ struct Be300Board : MipsBus {
         if (a < ram.size() && n <= ram.size() - a) store(&ram[a], n, v);
         else if (a - 0xa000000 <= asic.size() - n) {
             a -= 0xa000000;
+            if (a == 0x3c0 && (v & 0xf000) == 0xd000) doubleRate = v & 128;
+            if (a == 0x8a0 && (!(v & 1) || !(asic[a] & 1)))
+                dmaBank = dmaOffset = audioPhase = 0;
+            if ((a == 0x8c8 || a == 0x8cc) && (v & 0x11)) {
+                asic[0x8a8] = 0;
+                interrupt(8,false);
+            }
+            if (a == 0x9a0 && !(v & 1)) buzzerPhase = 0;
             powerWrite(a, v);
             if (a == 0x304) {
                 asic[a] &= ~v;
