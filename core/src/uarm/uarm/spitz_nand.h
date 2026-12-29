@@ -26,7 +26,7 @@ constexpr size_t spitzClamshell128DbkSize = spitzClamshell128RawSize + 8193 * 16
 constexpr size_t spitzTosaRawSize = spitzClamshell64RawSize;
 constexpr size_t spitzTosaDbkSize = spitzClamshell64DbkSize;
 
-enum class SpitzNandModel { unknown, slC1000, slC3000, slC3100, slC3200, slC700, slC750, slC760, slC860, sl6000 };
+enum class SpitzNandModel { unknown, slC1000, slC3000, slC3100, slC3200, slC700, slC750, slC760, slC860, sl6000, slB500, sl5600 };
 
 inline constexpr DeviceType5 spitzNandDevice(SpitzNandModel model) {
     switch (model) {
@@ -39,6 +39,8 @@ inline constexpr DeviceType5 spitzNandDevice(SpitzNandModel model) {
         case SpitzNandModel::slC760: return deviceTypeZaurusC760;
         case SpitzNandModel::slC860: return deviceTypeZaurusC860;
         case SpitzNandModel::sl6000: return deviceTypeTosa;
+        case SpitzNandModel::slB500:
+        case SpitzNandModel::sl5600: return deviceTypeZaurusB500;
         case SpitzNandModel::unknown: return deviceTypeInvalid;
     }
     return deviceTypeInvalid;
@@ -67,6 +69,8 @@ size_t spitzNandBootPrefixSize(size_t imageSize);
 bool spitzReadNandInfoFromPrefix(const uint8_t* data, size_t prefixSize, size_t imageSize,
                                SpitzNandInfo& info);
 bool spitzReadNandInfo(const uint8_t* data, size_t size, SpitzNandInfo& info);
+// Whether a Poodle has no programmed home data. The stock JFFS2 cleanmarkers live in spare bytes.
+bool spitzPoodleHomeIsBlank(const uint8_t* raw, size_t size, const SpitzNandInfo& info);
 
 // Checks a firmware file without reading the NAND data beyond the boot area.
 using SpitzNandReader = bool (*)(void* context, size_t offset, uint8_t* data, size_t size);

@@ -247,7 +247,7 @@ ZaurusPcLink::Reply ZaurusPcLink::Command(UsbHostBridge& bridge, SoC& soc, const
     if (impl->bridge && bridge.RouteGeneration() != impl->generation) Close();
     auto* pxa = dynamic_cast<SocPXA*>(&soc);
     auto* collie = soc.GetDeviceType() == deviceTypeZaurusCollie ? dynamic_cast<JornadaSoc*>(&soc) : nullptr;
-    const bool mainMemory = collie || soc.GetDeviceType() == deviceTypeA300 || deviceTypeIsCorgi5(soc.GetDeviceType());
+    const bool mainMemory = collie || deviceTypeIsPoodle5(soc.GetDeviceType()) || soc.GetDeviceType() == deviceTypeA300 || deviceTypeIsCorgi5(soc.GetDeviceType());
     const bool volumes = mainMemory || soc.GetDeviceType() == deviceTypeAkita || soc.GetDeviceType() == deviceTypeTosa;
     if (command == "zaurus-pc-link-open") {
         if (const char* error = collie ? collie->PcLinkFirmwareError() : nullptr)

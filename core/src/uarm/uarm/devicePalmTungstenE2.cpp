@@ -19,6 +19,7 @@
 #include "h4350_board.h"
 #include "device_type5.h"
 #include "device_profile5.h"
+#include "poodle_peripherals.h"
 #include "pxa_battery.h"
 #include "pxa_UART.h"
 #include "mmiodev_DirectNAND.h"
@@ -35,6 +36,9 @@
 #include "pxa27x_QCI.h"
 #include "soc_PXA.h"
 #include "spitz_nand.h"
+#include "zaurus_locomo.h"
+#include "zaurus_collie_keys.h"
+#include "zaurus_collie_power.h"
 #include "pxa_MemCtrl.h"
 #include "spitz_pcmcia.h"
 #include "treo650_board.h"
@@ -134,6 +138,8 @@
 // clang-format on
 
 struct Device {
+    zaurus::LoCoMo* poodleLocomo{};
+    ArmMem* poodleMem{};
     bool treoBoot{};
     Tg50Board *tg50;
     SpitzNand* spitzNand;
@@ -219,9 +225,32 @@ constexpr uint16_t corgiMailLed = 1u << 1, corgiHingeA = 1u << 2, corgiHingeB = 
                    corgiMicBias = 1u << 9;
 constexpr unsigned corgiHeadphoneShift = 4;
 
-AudioInputDemand corgiMicDemand(const Device& dev, bool msb, uint32_t numerator, uint32_t denominator) {
-    const bool bias = spitzPcmciaGpioOutputs(dev.spitzPcmcia, 0) & corgiMicBias;
+AudioInputDemand zaurusWm8731MicDemand(const Device& dev, bool msb, uint32_t numerator, uint32_t denominator) {
+    const bool bias = dev.poodleLocomo || (spitzPcmciaGpioOutputs(dev.spitzPcmcia, 0) & corgiMicBias);
     return dev.corgiCodec->InputDemand(pxaI2sReceiveEnabled(dev.spitzI2s), msb, bias, numerator, denominator);
+}
+
+void attachZaurusWm8731(Device& dev, PxaI2c* bus, PxaI2s* i2s) {
+    dev.spitzI2c = bus;
+    dev.spitzI2s = i2s;
+    dev.corgiCodec = new Wm8731;
+    if (!dev.corgiCodec->Attach(bus)) ERR("cannot attach the Zaurus WM8731 audio codec");
+    pxaI2sAttach(i2s, &dev, [](void* context, uint32_t frame, bool playing, bool msb,
+                              uint32_t numerator, uint32_t denominator) -> uint32_t {
+        const auto& board = *static_cast<Device*>(context);
+        bool speaker;
+        unsigned headphones;
+        if (const auto* locomo = board.poodleLocomo) {
+            speaker = zaurus::poodle::speakerEnabled(*locomo);
+            headphones = zaurus::poodle::headphoneChannels(*locomo);
+        } else {
+            const uint16_t pins = spitzPcmciaGpioOutputs(board.spitzPcmcia, 0);
+            speaker = pins & corgiSpeakerAmp;
+            headphones = (pins >> corgiHeadphoneShift) & 3;
+        }
+        board.corgiCodec->Output(frame, playing, msb, numerator, denominator, speaker, headphones);
+        return board.corgiCodec->InputFrame(zaurusWm8731MicDemand(board, msb, numerator, denominator));
+    }, [](void* context) { static_cast<Device*>(context)->corgiCodec->Boundary(); });
 }
 
 bool corgiCharging(const Device& dev) {
@@ -241,6 +270,11 @@ uint8_t spitzBatteryCount(const Device& dev) {
 
 void spitzApplyBattery(Device& dev) {
     const bool ac = dev.battery.ExternalPower();
+    if (deviceTypeIsPoodle5(dev.type)) {
+        pxaGpioSetState(dev.gpio, 1, !ac);
+        pxaGpioSetState(dev.gpio, 13, dev.spitzBatteryDoorLocked && (ac || dev.battery.Percent() != 0));
+        return;
+    }
     if (deviceTypeIsCorgi5(dev.type)) {
         pxaGpioSetState(dev.gpio, corgiAcIn, !ac);
         pxaGpioSetState(dev.gpio, corgiBatteryDoor, dev.spitzBatteryDoorLocked && (ac || dev.battery.Percent() != 0));
@@ -476,6 +510,9 @@ static void devicePrvReschedule(void *ctx, uint32_t task) {
 
 constexpr unsigned spitzAdcSelect = 20;
 constexpr unsigned spitzPenIrq = 11, corgiPenIrq = 5;
+constexpr uint32_t poodleLocomoBase = 0x10000000;
+constexpr unsigned poodleIrq = 10;
+
 constexpr unsigned corgiTouchSelect = 24, corgiPanelSelect = 19;
 constexpr unsigned spitzRemoteIrq = 13;
 constexpr uint16_t spitzRemotePullup = 1u << 2;
@@ -489,6 +526,7 @@ enum SpitzPanelRegister { panelResolution = 0, panelDuty = 2, panelPower = 4, pa
 const auto spitzAdcChunk = ChunkType::spitzRegulator + 1;
 
 static void spitzUpdateRemoteIrq(Device& board) {
+    if (board.poodleLocomo) return;
     if (deviceTypeIsCorgi5(board.type)) {
         const bool pullup = spitzPcmciaGpioOutputs(board.spitzPcmcia, 0) & corgiRemotePullup;
         const bool remoteKey = board.spitzRemoteInserted && board.spitzRemoteKey != SpitzRemoteKey::none;
@@ -538,6 +576,25 @@ static uint8_t spitzRemoteSample(const Device& board) {
 static uint_fast16_t spitzSspTransfer(void* context, uint_fast8_t bits, uint_fast16_t value) {
     auto& board = *static_cast<Device*>(context);
     const bool corgi = deviceTypeIsCorgi5(board.type);
+    if (board.poodleLocomo) {
+        if (bits != 12) return 0;
+        const uint16_t previous = board.spitzTouchSample;
+        switch (value >> 4 & 0xf) {
+            case 0x9: board.spitzTouchSample = board.spitzTouchY; break;
+            case 0xa: {
+                // Endpoints of the stock 12-bit main battery table.
+                const unsigned percent = board.battery.Percent();
+                board.spitzTouchSample = 0x570 + (0x62e - 0x570) * percent / 100;
+                break;
+            }
+            case 0xb: board.spitzTouchSample = board.spitzPenDown ? 1000 : 0; break;
+            case 0xc: board.spitzTouchSample = board.spitzPenDown ? 1300 : 0; break;
+            case 0xd: board.spitzTouchSample = board.spitzTouchX; break;
+            case 0xe: board.spitzTouchSample = 1024; break;
+            default: board.spitzTouchSample = 0; break;
+        }
+        return previous;
+    }
     if (bits == 12 && pxaGpioGetState(board.gpio, corgi ? corgiTouchSelect : spitzTouchSelect) == PxaGpioStateLow) {
         // Sharp clocks a command and reads the preceding ADS7846 conversion in each SSP word.
         const auto previous = board.spitzTouchSample;
@@ -666,13 +723,39 @@ struct Device *deviceSetup(enum DeviceType5 type, struct SocPeriphs *sp,
 
     if (deviceTypeIsZaurus5(type)) {
         const bool corgi = deviceTypeIsCorgi5(type);
-        dev->spitzNand = spitzNandInit(sp->mem, deviceReschedule, nandContent, nandSize, pageBuffer, corgiNandModel(type));
+        const bool poodle = deviceTypeIsPoodle5(type);
+        dev->spitzNand = spitzNandInit(sp->mem, deviceReschedule, nandContent, nandSize, pageBuffer,
+                                      poodle ? SpitzNandModel::slB500 : corgiNandModel(type));
         if (!dev->spitzNand) ERR("cannot initialise Sharp NAND");
         // NAND is on CS3, the upper half of MSC1.
         spitzNandSetBusWidth(dev->spitzNand, [](void* context) {
             return bool(pxaMemCtrlrMsc(static_cast<PxaMemCtrlr*>(context), 1) & (1u << 19));
         }, sp->memCtrl);
-        dev->spitzPcmcia = spitzPcmciaInit(sp->mem, sp->gpio, deviceTypeHasZaurusMicrodrive5(type), corgi);
+        dev->spitzPcmcia = spitzPcmciaInit(sp->mem, sp->gpio, deviceTypeHasZaurusMicrodrive5(type), corgi || poodle);
+        if (poodle) {
+            dev->poodleMem = sp->mem;
+            dev->poodleLocomo = new zaurus::LoCoMo(poodleLocomoBase);
+            if (!memRegionAdd(sp->mem, poodleLocomoBase, zaurus::LoCoMo::windowSize,
+                [](void* context, uint32_t pa, uint_fast8_t size, bool write, void* value) {
+                    auto& board = *static_cast<Device*>(context);
+                    const bool handled = board.poodleLocomo->access(pa, size, write, value);
+                    pxaGpioSetState(board.gpio, poodleIrq, !board.poodleLocomo->irq());
+                    return handled;
+                }, dev)) ERR("cannot map Poodle LoCoMo");
+            pxaGpioSetState(sp->gpio, poodleIrq, true);
+            zaurus::poodle::setHeadphones(sp->gpio, false);
+            pxaGpioSetState(sp->gpio, corgiPenIrq, true);
+            if (!keypadAddGpioKey(kp, keyIdPower, 0, false))
+                ERR("cannot wire Poodle power");
+            dev->spitzBatteryDoorLocked = true;
+            dev->spitzSsp = sp->ssp;
+            if (!pxaSspAddClient(dev->spitzSsp, spitzSspTransfer, dev))
+                ERR("cannot attach the Poodle touchscreen");
+            attachZaurusWm8731(*dev, sp->i2c, sp->i2s);
+            spitzApplyBattery(*dev);
+            sp->nand = spitzNandGetNand(dev->spitzNand);
+            return dev;
+        }
         dev->spitzSsp = corgi ? sp->ssp : sp->ssp2;
         if (!pxaSspAddClient(dev->spitzSsp, spitzSspTransfer, dev))
             ERR("cannot attach the Zaurus SSP devices");
@@ -702,18 +785,7 @@ struct Device *deviceSetup(enum DeviceType5 type, struct SocPeriphs *sp,
             }, dev);
             pxaGpioSetState(sp->gpio, corgiPenIrq, true);
             spitzApplyBattery(*dev);
-            dev->spitzI2c = sp->i2c;
-            dev->spitzI2s = sp->i2s;
-            dev->corgiCodec = new Wm8731;
-            if (!dev->corgiCodec->Attach(dev->spitzI2c)) ERR("cannot attach the Corgi audio codec");
-            pxaI2sAttach(dev->spitzI2s, dev, [](void* context, uint32_t frame, bool playing, bool msb,
-                                            uint32_t numerator, uint32_t denominator) -> uint32_t {
-                const auto& board = *static_cast<Device*>(context);
-                const uint16_t pins = spitzPcmciaGpioOutputs(board.spitzPcmcia, 0);
-                board.corgiCodec->Output(frame, playing, msb, numerator, denominator,
-                                         pins & corgiSpeakerAmp, (pins >> corgiHeadphoneShift) & 3);
-                return board.corgiCodec->InputFrame(corgiMicDemand(board, msb, numerator, denominator));
-            }, [](void* context) { static_cast<Device*>(context)->corgiCodec->Boundary(); });
+            attachZaurusWm8731(*dev, sp->i2c, sp->i2s);
             sp->nand = spitzNandGetNand(dev->spitzNand);
             return dev;
         }
@@ -1010,6 +1082,17 @@ void deviceTouch(struct Device *dev, int x, int y) {
     if (dev->tg50) { tg50BoardTouch(dev->tg50, x, y); return; }
     if (dev->tungstenT3) { dev->tungstenT3->Touch(x, y); return; }
     if (dev->type == deviceTypeTosa) { tosa::Touch(dev->gpio, dev->wm9712L, x, y); return; }
+    if (dev->poodleLocomo) {
+        dev->spitzPenDown = x >= 0 && y >= 0;
+        if (dev->spitzPenDown) {
+            // The stock touch driver swaps and scales the ADC channels
+            // before Qt maps them to the rotated portrait panel.
+            dev->spitzTouchX = 190 + 3600 * std::min(y, 319) / 319;
+            dev->spitzTouchY = 3790 - 3590 * std::min(x, 239) / 239;
+        }
+        pxaGpioSetState(dev->gpio, corgiPenIrq, !dev->spitzPenDown);
+        return;
+    }
     if (dev->spitzNand) {
         dev->spitzPenDown = x >= 0 && y >= 0;
         if (dev->spitzPenDown) {
@@ -1126,6 +1209,14 @@ static void treoMatrixKey(PxaKpc* kpc, DeviceType5 type, uint32_t key, bool down
 }
 
 void deviceKey(struct Device *dev, uint32_t key, bool down) {
+    if (auto* locomo = dev->poodleLocomo) {
+        const auto position = zaurus::collieKeyPosition(static_cast<KeyId>(key));
+        if (position.valid) {
+            locomo->setKey(position.row, position.column, down);
+            pxaGpioSetState(dev->gpio, poodleIrq, !locomo->irq());
+        }
+        return;
+    }
     if (dev->treoBoot) {
         if (key == keyIdHold) pxaGpioSetState(dev->gpio, treoPins(dev->type).ringerSwitch, !down);
         else treoMatrixKey(dev->kpc, dev->type, key, down);
@@ -1192,6 +1283,10 @@ bool deviceI2sConnected() { return false; }
 void deviceSetSdCardInserted(struct Device *dev, bool inserted) {
     if (dev->tg50 || dev->type == deviceTypeH4350 || dev->type == deviceTypeAximX51v ||
         dev->type == deviceTypeA300 || dev->tungstenT3) return;
+    if (dev->poodleLocomo) {
+        pxaGpioSetState(dev->gpio, zaurus::poodle::sdDetect, !inserted);
+        return;
+    }
     // The Treo bootloader tests GPLR3 bit 17 for an empty slot.
     const unsigned pin = dev->treoBoot ? 113 : dev->spitzNand ? 9 :
                          (deviceTypeIsPalmTxBoard5(dev->type) || dev->type == deviceTypeZire72 ? 14 :
@@ -1203,6 +1298,15 @@ bool devicePanelEnabled(Device *dev) {
     return !dev->tg50 || tg50BoardPanelEnabled(dev->tg50);
 }
 uint8_t deviceSpitzPanelBrightness(const Device* dev) {
+    if (const auto* locomo = dev->poodleLocomo) {
+        const bool panelPowered = locomo->gpioOutput(4) && locomo->gpioOutput(5) && locomo->gpioOutput(6);
+        if (!panelPowered) return 0;
+        const auto& regs = locomo->state().registers;
+        const unsigned duty = std::min(zaurus::collieFrontlight(regs[0xc8 / 4], regs[0xcc / 4]), 194u);
+        // The reflective LCD remains visible under room light.
+        return 48 + duty * (locomo->gpioOutput(9) ? 207 : 177) / 194;
+    }
+
     constexpr uint16_t backlightOn = 1u << 7, backlightCont = 1u << 6;
     constexpr uint8_t panelRails = 7, picturePowerDown = 4;
     const auto& regs = dev->spitzPanelRegisters;
@@ -1314,6 +1418,14 @@ void deviceObserveSpitzSdPower(Device* dev, void (*callback)(void*), void* conte
     if (dev->spitzPcmcia) spitzPcmciaObserveSdPower(dev->spitzPcmcia, callback, context);
 }
 
+template <bool Loading, typename Helper>
+static void poodleLocomoState(Helper& helper, zaurus::LoCoMo& locomo) {
+    auto state = locomo.state();
+    helper.DoBuffer16(state.registers.data(), state.registers.size())
+          .DoBuffer16(state.keys.data(), state.keys.size()).Do16(state.gpioInputs);
+    if constexpr (Loading) locomo.restore(state);
+}
+
 template <typename T>
 void deviceSave(struct Device *dev, T &savestate) {
     if (deviceHasBluetooth(dev)) {
@@ -1322,6 +1434,12 @@ void deviceSave(struct Device *dev, T &savestate) {
         if (!chunk) ERR("cannot allocate Bluetooth address state");
         SaveChunkHelper helper(*chunk);
         helper.DoBuffer(dev->bluetoothAddress.data(), dev->bluetoothAddress.size());
+    }
+    if (dev->poodleLocomo) {
+        auto chunk = savestate.GetChunk(ChunkType::poodleLocomo, 0);
+        if (!chunk) ERR("cannot allocate Poodle LoCoMo state");
+        SaveChunkHelper helper(*chunk);
+        poodleLocomoState<false>(helper, *dev->poodleLocomo);
     }
     if (dev->spitzNand) {
         spitzNandSave(dev->spitzNand, savestate);
@@ -1347,7 +1465,7 @@ void deviceSave(struct Device *dev, T &savestate) {
         if (!remote) ERR("cannot allocate Spitz remote state");
         SaveChunkHelper remoteHelper(*remote);
         remoteHelper.DoBool(dev->spitzRemoteInserted);
-        if (deviceTypeIsCorgi5(dev->type)) remoteHelper.DoBool(dev->spitzBatteryDoorLocked);
+        if (dev->poodleLocomo || deviceTypeIsCorgi5(dev->type)) remoteHelper.DoBool(dev->spitzBatteryDoorLocked);
 
         return;
     }
@@ -1388,7 +1506,7 @@ std::function<void()> deviceCaptureInput(struct Device *dev) {
             dev->spitzTouchX = x;
             dev->spitzTouchY = y;
             dev->spitzPenDown = down;
-            pxaGpioSetState(dev->gpio, deviceTypeIsCorgi5(dev->type) ? corgiPenIrq : spitzPenIrq, !down);
+            pxaGpioSetState(dev->gpio, (dev->poodleLocomo || deviceTypeIsCorgi5(dev->type)) ? corgiPenIrq : spitzPenIrq, !down);
         };
     }
     auto touch = dev->wm9712L ? wm9712CaptureInput(dev->wm9712L)
@@ -1399,6 +1517,13 @@ std::function<void()> deviceCaptureInput(struct Device *dev) {
 
 template <typename T>
 void deviceLoad(struct Device *dev, T &loader, bool preserveInput) {
+    if (dev->poodleLocomo) {
+        auto chunk = loader.GetChunkOrFail(ChunkType::poodleLocomo, 0, "Poodle LoCoMo");
+        if (!chunk) return;
+        LoadChunkHelper helper(*chunk);
+        poodleLocomoState<true>(helper, *dev->poodleLocomo);
+        pxaGpioSetState(dev->gpio, poodleIrq, !dev->poodleLocomo->irq());
+    }
     if (dev->spitzNand) {
         spitzNandLoad(dev->spitzNand, loader);
         spitzPcmciaLoad(dev->spitzPcmcia, loader, dev->resetting);
@@ -1441,16 +1566,16 @@ void deviceLoad(struct Device *dev, T &loader, bool preserveInput) {
                 if (!remote) return;
                 LoadChunkHelper remoteHelper(*remote);
                 remoteHelper.DoBool(dev->spitzRemoteInserted);
-                if (deviceTypeIsCorgi5(dev->type)) remoteHelper.DoBool(dev->spitzBatteryDoorLocked);
+                if (dev->poodleLocomo || deviceTypeIsCorgi5(dev->type)) remoteHelper.DoBool(dev->spitzBatteryDoorLocked);
                 if (remote->HasError()) loader.NotifyError();
             }
         }
         if (!preserveInput || !dev->spitzRemoteInserted) dev->spitzRemoteKey = SpitzRemoteKey::none;
         spitzUpdateRemoteIrq(*dev);
         if (!preserveInput) dev->spitzPenDown = false;
-        pxaGpioSetState(dev->gpio, deviceTypeIsCorgi5(dev->type) ? corgiPenIrq : spitzPenIrq, !dev->spitzPenDown);
+        pxaGpioSetState(dev->gpio, (dev->poodleLocomo || deviceTypeIsCorgi5(dev->type)) ? corgiPenIrq : spitzPenIrq, !dev->spitzPenDown);
         // GPIO90 retains the door position. Z1 kept it pulled high.
-        if (!dev->resetting && !deviceTypeIsCorgi5(dev->type))
+        if (!dev->resetting && !dev->poodleLocomo && !deviceTypeIsCorgi5(dev->type))
             dev->spitzBatteryDoorLocked = pxaGpioInputLevel(dev->gpio, spitzBatteryDoor);
         spitzApplyBattery(*dev);
         return;
@@ -1584,6 +1709,10 @@ void deviceStopBluetooth(Device* dev){
 
 void deviceDestroy(Device *dev) {
     if (!dev) return;
+    if (dev->poodleLocomo) {
+        memRegionRemove(dev->poodleMem, poodleLocomoBase, zaurus::LoCoMo::windowSize, dev);
+        delete dev->poodleLocomo;
+    }
     if (dev->spitzNand) {
         if (dev->spitzSsp) pxaSspRemoveClient(dev->spitzSsp, dev);
         pxaGpioSetNotif(dev->gpio, spitzAdcSelect, nullptr, nullptr);
@@ -1725,7 +1854,7 @@ AudioInputDemand deviceInputDemand(Device *d) {
     if (d->corgiCodec) {
         uint32_t numerator{}, denominator{};
         pxaI2sGetRate(d->spitzI2s, numerator, denominator);
-        return corgiMicDemand(*d, false, numerator, denominator);
+        return zaurusWm8731MicDemand(*d, false, numerator, denominator);
     }
     if (d->spitzCodec) {
         uint32_t numerator{}, denominator{};

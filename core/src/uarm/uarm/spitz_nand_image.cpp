@@ -145,10 +145,12 @@ namespace {
         std::array<uint16_t, smallPage.LogicalBlocks()> physical;
     };
 
-    const Geometry* clamshellGeometry(SpitzNandModel model) {
+    const Geometry* smallPageModelGeometry(SpitzNandModel model) {
         switch (model) {
             case SpitzNandModel::slC700:
             case SpitzNandModel::slC750:
+            case SpitzNandModel::slB500:
+            case SpitzNandModel::sl5600:
                 return &clamshell64;
             case SpitzNandModel::slC760:
             case SpitzNandModel::slC860:
@@ -160,7 +162,7 @@ namespace {
 
     bool modelMatchesGeometry(SpitzNandModel model, const Geometry& geometry) {
         if (model == SpitzNandModel::sl6000) return &geometry == &clamshell64;
-        const auto* expected = clamshellGeometry(model);
+        const auto* expected = smallPageModelGeometry(model);
         if (expected) return expected == &geometry;
         return &geometry == &smallPage || &geometry == &largePage;
     }
@@ -203,6 +205,8 @@ namespace {
         if (!std::memcmp(name, "SL-C750", 8)) return SpitzNandModel::slC750;
         if (!std::memcmp(name, "SL-C760", 8)) return SpitzNandModel::slC760;
         if (!std::memcmp(name, "SL-C860", 8)) return SpitzNandModel::slC860;
+        if (!std::memcmp(name, "SL-B500", 8)) return SpitzNandModel::slB500;
+        if (!std::memcmp(name, "SL-5600", 8)) return SpitzNandModel::sl5600;
         return SpitzNandModel::unknown;
     }
 
@@ -214,7 +218,7 @@ namespace {
         // Small-page C760/C860 raw NAND and the later large-page NAND have the same size.
         BootImage image(raw, clamshell128, false);
         image.MapBlocks();
-        return clamshellGeometry(readModel(image)) ? &clamshell128 : &largePage;
+        return smallPageModelGeometry(readModel(image)) ? &clamshell128 : &largePage;
     }
 
     bool readInfo(const BootImage& image, const Geometry& geometry, SpitzNandInfo& info) {
@@ -253,6 +257,27 @@ bool spitzReadNandInfoFromPrefix(const uint8_t* data, size_t prefixSize, size_t 
 
 bool spitzReadNandInfo(const uint8_t* data, size_t size, SpitzNandInfo& info) {
     return spitzReadNandInfoFromPrefix(data, size, size, info);
+}
+
+bool spitzPoodleHomeIsBlank(const uint8_t* raw, size_t size, const SpitzNandInfo& info) {
+    if (!raw || size != clamshell64.RawBytes() ||
+        (info.model != SpitzNandModel::slB500 && info.model != SpitzNandModel::sl5600))
+        return false;
+
+    const uint64_t start = uint64_t(info.bootBytes) + info.rootBytes;
+    const uint64_t end = start + info.homeBytes;
+    if (!info.bootBytes || !info.rootBytes || !info.homeBytes ||
+        info.bootBytes % clamshell64.BlockData() || start % clamshell64.BlockData() ||
+        end != uint64_t(clamshell64.blocks) * clamshell64.BlockData())
+        return false;
+
+    const size_t pageData = clamshell64.pageData, pageSize = clamshell64.PageBytes();
+    for (size_t page = start / pageData; page < end / pageData; ++page) {
+        const auto* data = raw + page * pageSize;
+        if (std::any_of(data, data + pageData, [](uint8_t value) { return value != 0xff; }))
+            return false;
+    }
+    return true;
 }
 
 bool spitzValidateNandFile(size_t size, DeviceType5 model, SpitzNandReader read, void* context) {
@@ -437,7 +462,7 @@ SpitzMaintenanceCopy spitzCopyMaintenance(std::vector<uint8_t>& raw, const uint8
     const uint32_t versionBlock = versionOffset / blockData;
     logicalBlocks.push_back(versionBlock);
     // Corgi's version entries leave one unmapped block between the maintenance kernel and initrd.
-    const uint32_t kernelEnd = clamshellGeometry(model) ? 0x35c000 : maintenanceInitrdOffset;
+    const uint32_t kernelEnd = smallPageModelGeometry(model) ? 0x35c000 : maintenanceInitrdOffset;
     for (uint32_t offset = maintenanceKernelOffset; offset < kernelEnd; offset += blockData)
         logicalBlocks.push_back(offset / blockData);
     for (uint32_t logical = maintenanceInitrdOffset / blockData; logical < geometry->LogicalBlocks(); ++logical)

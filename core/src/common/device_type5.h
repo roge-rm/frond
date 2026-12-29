@@ -172,6 +172,7 @@ enum DeviceType5 {
     deviceTypeZaurusCollie = 183,
     deviceTypeTosa = 184,
     deviceTypeA300 = 185,
+    deviceTypeZaurusB500 = 186,
     deviceTypeInvalid = -1
 };
 
@@ -324,8 +325,12 @@ inline constexpr bool deviceTypeIsSpitz5(int deviceType) {
            deviceType == deviceTypeBorzoi || deviceType == deviceTypeTerrier;
 }
 
+inline constexpr bool deviceTypeIsPoodle5(int deviceType) {
+    return deviceType == deviceTypeZaurusB500;
+}
+
 inline constexpr bool deviceTypeIsZaurus5(int deviceType) {
-    return deviceTypeIsSpitz5(deviceType) || deviceTypeIsCorgi5(deviceType);
+    return deviceTypeIsSpitz5(deviceType) || deviceTypeIsCorgi5(deviceType) || deviceTypeIsPoodle5(deviceType);
 }
 
 inline constexpr bool deviceTypeIsZaurusNand5(int deviceType) {

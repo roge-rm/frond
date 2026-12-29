@@ -172,6 +172,8 @@ SpitzNand* spitzNandInit(ArmMem* mem, Reschedule reschedule, uint8_t* raw, size_
             specs = &c700Specs;
             expectedSize = spitzClamshell64RawSize;
             break;
+        case SpitzNandModel::slB500:
+        case SpitzNandModel::sl5600:
         case SpitzNandModel::slC750:
             specs = &clamshell64Specs;
             expectedSize = spitzClamshell64RawSize;

@@ -138,6 +138,7 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 | Apple MessagePad 2000 and 2100 | 2.1 | 320×480 grey | internal flash | | | | PC Card Ethernet on MessagePad 2000 | Newton Dock on MessagePad 2000 |
 | **Linux, ARM** | | | | | | | | |
 | Sharp Zaurus SL-5500 | Sharp Qtopia (Linux) | 240×320 colour | CF and SD | buzzer and headphones | | | | USB PC Link on 3.10 |
+| Sharp Zaurus SL-B500 and SL-5600 | Sharp Qtopia (Linux) | 240×320 colour | CF and SD | speaker and headphones | | serial port | | USB PC Link |
 | Sharp Zaurus SL-C700 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | yes | CF network card, IR phone | USB |
 | Sharp Zaurus SL-C750 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | yes | CF network card, IR phone | USB |
 | Sharp Zaurus SL-C760 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | yes | CF network card, IR phone | USB |
@@ -368,6 +369,7 @@ Which file each device takes. The sections below cover the ones that need more.
 | Nokia N810 | | `onenand.bin` from the [Diablo firmware import](#nokia-n800-and-n810) |
 | Nokia N900 | | Prepared [Maemo 5 machine](#nokia-n900) |
 | Sharp Zaurus SL-5500 | 16 MiB stock NOR image, `OSPACK` | optional raw SD and CF images |
+| Sharp Zaurus SL-B500 and SL-5600 | | [Raw NAND with spare bytes from the stock card updater](#sharp-zaurus-sl-b500) |
 | Sharp Zaurus SL-C700 | | `SYSTC700.DBK` or raw NAND with spare bytes |
 | Sharp Zaurus SL-C750 | | `SYSTC750.DBK` or raw NAND with spare bytes |
 | Sharp Zaurus SL-C760 | | `SYSTC760.DBK` or raw NAND with spare bytes |
@@ -668,6 +670,20 @@ Use **Show keyboard** in Display settings to slide the cover down and reveal the
 For PC Link on stock 3.10, open **Settings → PC Link** in Qtopia, choose **USB – TCP/IP (advanced)** and tap **OK**. Allow about 50 guest seconds for the stock service to start, then choose **PC Link…** in Frond to copy files to or from **Main_Memory**.
 
 The SL-5500 stores its home files in a RAM disk. Saving the machine keeps those files. **Hard reset** clears them and starts setup again. SD and CompactFlash files stay on their cards.
+
+### Sharp Zaurus SL-B500
+
+Extract the Japanese SL-B500 1.50 or English SL-5600 1.32 E card updater to a directory containing `zImage.bin`, `initrd.bin` and `mversion.bin`. Build a raw NAND image with spare bytes. For the Japanese updater, run
+
+```sh
+python3 tools/create-zaurus-nand.py --model SL-B500 --updater-dir updater --output sl-b500.nand
+```
+
+For the English updater, use `--model SL-5600` and give the image its own output name. In **Add machine → Sharp**, choose **SL-B500** and pick the prepared image under **NAND backup**. The first boot prepares home storage before Qtopia setup. Leave the machine running through the Sharp and Zaurus wait screens.
+
+The machine folder keeps the NAND and saved state. **Hard reset** restores the stock internal home files. The SD and CompactFlash cards stay with the machine.
+
+Set **PC Link → USB (TCP/IP)** in Qtopia and open **PC Link…** in Frond. It shows **Main Memory** and the SD and CF cards that Qtopia has mounted. **Start in update mode** is unavailable.
 
 ### Sharp Zaurus SL-C3000
 
@@ -1540,6 +1556,14 @@ The Psion Revo family is the Revo, Revo Plus and 618c. The Psion 5mx family is t
 | Infrared | Stock driver and local infrared endpoint. Stock beaming remains unverified. |
 | Audio | Speaker and headphone playback in stock Sound Settings. Microphone input is emulated. |
 | Sessions | Saves and reopens the calibrated Qtopia launcher. |
+
+| SL-B500 and SL-5600 | Availability |
+|---|---|
+| Storage | SD and CompactFlash |
+| USB | PC Link file transfers in USB (TCP/IP) mode |
+| Audio | Speaker and headphones. The SL-5600 also records to SD in Voice Recorder. |
+| Serial and infrared | Serial and infrared endpoints |
+| Sessions | Saves the stock Qtopia session and its NAND. |
 
 | Jornada | Screen and input | RAM | Engine | Sessions |
 |---|---|---|---|---|

@@ -40,7 +40,7 @@ enum class DeviceDetect5 { cardHeader, norSize, none, romHeader68k, epocRom, nan
 enum class DeviceBoard5 { pxa255E2, pxa270Tx, pxa270Zire72, paravirtual, none, pxa250SonyTG50, ez328, vz328, imx1Zodiac,
                           s3c2442Rx1950, pxa270Spitz, windermereRevo, pxa255Zire31, s3c2410Z22, sh7707HpLx, eigerSeries5, eigerOsaris, eigerGeofox,
                           pxa270Treo650, siboAsic9, s3c2410DeviceEmulator, pxa255H4350, pxa310Ipaq210, sa1100Series7,
-                          sa1110NetPad, omap1510TungstenT, sonyHhe, sz328, pxa270AximX51v, omap1710Nokia770, omap2420NokiaN8x0, omap3430NokiaN900, magiccapSony, magiccapEnvoy, sa1110Jornada720, sa1100Jornada820, rita, newtonA, newtonB, voyager, imx1ClieTj, pxa255TungstenC, pxa263TungstenT3, pxa270PalmDoc, pxa270LifeDrive, pxa270Treo700p, pxa270Treo680, pxa270Centro, s3c2442Rx5915, pxa25xCorgi, sa1110Collie, pxa255Tosa, pxa210A300 };
+                          sa1110NetPad, omap1510TungstenT, sonyHhe, sz328, pxa270AximX51v, omap1710Nokia770, omap2420NokiaN8x0, omap3430NokiaN900, magiccapSony, magiccapEnvoy, sa1110Jornada720, sa1100Jornada820, rita, newtonA, newtonB, voyager, imx1ClieTj, pxa255TungstenC, pxa263TungstenT3, pxa270PalmDoc, pxa270LifeDrive, pxa270Treo700p, pxa270Treo680, pxa270Centro, s3c2442Rx5915, pxa25xCorgi, sa1110Collie, pxa255Tosa, pxa210A300, pxa25xPoodle };
 // Which button bar and silkscreen art a device gets (native/DeviceControls.h draws them).
 enum class DeviceArt { none, tx, e2, zire72, m515, iiix, tg50, zodiac, hpIpaq210, hpIpaqRx1950, hpIpaqH4350,
                        m125, iiie, iiixe, v, vx, m100, m105, m500, c500, iiic, m505, m130, m520, t415, iii,
@@ -1433,6 +1433,14 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
       "app1|app2|app3|app4|up|down|left|right|centre|home|back|jog-up|jog-down|jog-press|power",
       -1, -1, -1, -1, false, true},
      0, 0, 416000000},
+    {deviceTypeZaurusB500, "sharp-zaurus-sl-b500", "Sharp Zaurus SL-B500", DeviceGroup5::sharp, 200212,
+     DeviceCohort5::spitzNand, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
+     DeviceBoard5::pxa25xPoodle, DeviceArt::collie,
+     {.keyboard = true, .serial = true, .usb = true, .infrared = true, .sound = true, .microphone = true},
+     8u << 20, 528u * 32 * 4096, 32u << 20, 32u << 20, DisplayMode::mode_240x320,
+     1u << int(DisplayMode::mode_240x320), false, DeviceNorLayout5::any, 0, 0, false, 512, 2ull << 30,
+     {.available = true, .width = 240, .height = 320, .sdSlot = true},
+     0, 0, 400000000},
     {deviceTypeZaurusC700, "sharp-zaurus-sl-c700", "Sharp Zaurus SL-C700", DeviceGroup5::sharp, 200212,
      DeviceCohort5::spitzNand, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
      DeviceBoard5::pxa25xCorgi, DeviceArt::none,
@@ -1790,7 +1798,7 @@ inline bool deviceTypeIsPsionEpoc5(int32_t deviceType) {
 
 // A drawn keyboard, keypad or slider that can be closed in the display settings.
 inline bool deviceKeyboardChoice5(int32_t deviceType) {
-    return deviceTypeHasSlider5(deviceType) || deviceTypeIsClieTg5(deviceType) || deviceTypeIsClieUx5(deviceType) ||
+    return deviceTypeIsPoodle5(deviceType) || deviceTypeHasSlider5(deviceType) || deviceTypeIsClieTg5(deviceType) || deviceTypeIsClieUx5(deviceType) ||
            deviceTypeIsPxaTreo5(deviceType) || deviceType == deviceTypePalmTreo600 ||
            deviceType == deviceTypeH4350 || deviceType == deviceTypeNokiaN810 ||
            deviceType == deviceTypeNokiaN900 ||
@@ -2502,7 +2510,7 @@ inline bool deviceProfileRunnerEligible5(int32_t deviceType) {
            profile->board != DeviceBoard5::ez328 &&
            profile->board != DeviceBoard5::vz328 && profile->board != DeviceBoard5::sz328 &&
            profile->board != DeviceBoard5::s3c2442Rx1950 && profile->board != DeviceBoard5::s3c2442Rx5915 &&
-           !deviceTypeIsZaurusNand5(deviceType) && !deviceTypeIsPsionEpoc5(deviceType) &&
+           !deviceTypeIsSpitz5(deviceType) && deviceType != deviceTypeTosa && !deviceTypeIsPsionEpoc5(deviceType) &&
            profile->board != DeviceBoard5::sh7707HpLx && profile->board != DeviceBoard5::siboAsic9 &&
            profile->board != DeviceBoard5::s3c2410DeviceEmulator && profile->board != DeviceBoard5::pxa310Ipaq210 &&
            profile->board != DeviceBoard5::sonyHhe && profile->board != DeviceBoard5::pxa270AximX51v && profile->board != DeviceBoard5::omap1710Nokia770 &&

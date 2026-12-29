@@ -256,7 +256,7 @@ bool SdlEventHandler::ReplayKey(KeyId key, bool down) {
     if (key != keyIdPower) {
         if (deviceTypeIsSibo5(soc->GetDeviceType())) {
             if (siboKeyIndex(key, soc->GetDeviceType()) < 0) return false;
-        } else if (soc->GetDeviceType() == deviceTypeZaurusCollie) {
+        } else if (deviceArt(soc->GetDeviceType()) == DeviceArt::collie) {
             if (!zaurus::collieScan(key)) return false;
         } else if (deviceTypeIsJornada5(soc->GetDeviceType())) {
             const bool is820 = soc->GetDeviceType() == deviceTypeHpJornada820;
@@ -460,7 +460,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
 
             case SDL_KEYDOWN: {
                 const bool hp360lx = soc->GetDeviceType() == deviceTypeHp360lx;
-                const bool collie = soc->GetDeviceType() == deviceTypeZaurusCollie;
+                const bool collie = deviceArt(soc->GetDeviceType()) == DeviceArt::collie;
                 const bool jornada820 = soc->GetDeviceType() == deviceTypeHpJornada820;
                 const bool jornada = jornada820 || jornada720Keyboard(soc->GetDeviceType());
                 const bool sibo = deviceTypeIsSibo5(soc->GetDeviceType());

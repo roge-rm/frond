@@ -4906,7 +4906,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         // The button bar draws the LED only where the device has one.
         const auto* attentionProfile = deviceProfile5(soc->GetDeviceType());
         const uint8_t ledColours = attentionProfile ? attentionProfile->capabilities.ledColours : 0;
-        const bool spitzSwivelled = spitz && soc->SpitzSwivelled();
+        const bool zaurusClamshell = spitz && !deviceTypeIsPoodle5(deviceType);
+        const bool spitzSwivelled = zaurusClamshell && soc->SpitzSwivelled();
         bool spitzPortrait = spitzSwivelled;
         int guestTurns = 0;
 
@@ -4934,7 +4935,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         DeviceControlView controlView = deviceTypeIsClieTg5(deviceType)
             ? deviceControlView(display.keyboard, display.jog) : DeviceControlView{};
         controlView.treoSprint = treoVariant == treo650Firmware::Variant::Sprint112;
-        if (spitz) controlView.zaurus = spitzSwivelled ? ZaurusStyle::view : ZaurusStyle::clamshell;
+        if (zaurusClamshell) controlView.zaurus = spitzSwivelled ? ZaurusStyle::view : ZaurusStyle::clamshell;
         if (revo) controlView.revo = revoVariant(deviceType, *static_cast<SocRevo*>(soc));
         if (deviceArt(deviceType) == DeviceArt::sibo)
             controlView.sibo = options.workaboutSerial == "laser" ?
@@ -4990,7 +4991,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         // the grips either side of the upright LCD instead of turning the frame.
         auto frameRotation = [&](Rotation shown) {
             if (controlView.sibo && !controlView.bare) return Rotation::portrait_0;
-            if (spitz && !spitzPortrait && !options.viewFollowsWindow)
+            if (zaurusClamshell && !spitzPortrait && !options.viewFollowsWindow)
                 return Rotation((int(shown) + 1) % 4);
             const bool landscape = shown == Rotation::landscape_90 || shown == Rotation::landscape_270;
             return tg50Pad() && landscape ? Rotation::portrait_0 : shown;
@@ -5215,6 +5216,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         if (deviceTypeIsPalmTxBoard5(soc->GetDeviceType()) || deviceProfileIsE2Board5(soc->GetDeviceType()) ||
             deviceTypeIsPxaTreo5(soc->GetDeviceType()) || deviceTypeIsClieTg5(soc->GetDeviceType()) ||
             deviceTypeIsPxaTungsten5(soc->GetDeviceType()) || deviceTypeIsCorgi5(soc->GetDeviceType()) ||
+            deviceTypeIsPoodle5(soc->GetDeviceType()) ||
             soc->GetDeviceType() == DeviceType5::deviceTypeH4350 || deviceType == deviceTypeTosa || x51v) {
             commandContext.serialUart = static_cast<SocPXA*>(soc)->GetSerialUart();
             commandContext.serialRoute = static_cast<SocPXA*>(soc)->GetSerialRoute();
@@ -5224,7 +5226,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             commandContext.serialUart = static_cast<SocIpaq210*>(soc)->DebugUart(*options.ipaqUart == "stuart");
         const bool serialFree = !sibo || !sibo->HasThreeFax();
         if (serialFree && serialConfig.kind != HostSerial::Kind::off) {
-            if ((h4350 || x51v || deviceTypeIsCorgi5(deviceType)) && serialConfig.kind == HostSerial::Kind::syncManager) {
+            if ((h4350 || x51v || deviceTypeIsCorgi5(deviceType) || deviceTypeIsPoodle5(deviceType)) &&
+                serialConfig.kind == HostSerial::Kind::syncManager) {
                 cerr << "This serial connection takes off, pty, tcp:PORT or unix:PATH" << endl;
                 return false;
             }
@@ -5657,7 +5660,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     const auto variant = revoVariant(deviceType, *static_cast<SocRevo*>(soc));
                     if (variant != revoShown) revoArt = variant;
                 }
-                if (spitz) {
+                if (zaurusClamshell) {
                     if (frame) lastSpitzFrame = frame;
                     const bool wasHolding = swivel.HoldFrame();
                     const bool wasPortrait = swivel.Portrait();
@@ -5704,7 +5707,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             // slice and makes even motion judder (Firehammer's scrolling).
             const bool handOffAtSliceEnd = zodiac != nullptr;
 #ifdef __ANDROID__
-            if (spitz) frondGuestOrientationChanged(spitzSwivelled ? 1 : 2);
+            if (zaurusClamshell) frondGuestOrientationChanged(spitzSwivelled ? 1 : 2);
             if (deviceType == deviceTypePsionNetPad) frondGuestOrientationChanged(netPadDisplay.portrait ? 1 : 2);
 #endif
             while (!link.Stopped()) {
@@ -5871,7 +5874,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 pcPrinter.Service();
                 usb.Service();
                 infrared.Service();
-                if (spitz) swivel.Observe(soc->SpitzSwivelled(), soc->GetTime());
+                if (zaurusClamshell) swivel.Observe(soc->SpitzSwivelled(), soc->GetTime());
                 inputTrace::note("cycle", true, "start");
                 if (handOffAtSliceEnd) handOff(headless);
                 if (zodiacSpeed) {

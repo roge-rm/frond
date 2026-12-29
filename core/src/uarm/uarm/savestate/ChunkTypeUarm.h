@@ -57,11 +57,12 @@ enum class ChunkType : uint32_t {
     w100Display = 0x02c8,
     wm8731 = 0x02c9,
     corgiMainte = 0x02ca,
-    // Tosa and Corgi saves use these IDs on mutually exclusive boards.
+    // Tosa, Poodle and Corgi saves use these IDs on mutually exclusive boards.
     tosaBoard = 0x02c9,
     tosaWifi = 0x02ca,
     tosaUsb = 0x02cb,
     tosaSlots = 0x02cc,
+    poodleLocomo = 0x02cb,
     pxa27xPmuCycleCounter = 0x02d0,
     pxa25xPmuCycleCounter = 0x02cd,
     treo650Board = 0x02e0,

@@ -92,7 +92,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     uint8_t spitzRegulatorPhase{0};
     uint8_t spitzRegulatorVoltage{0};
     void ConfigureSpitzMemoryAndClocks();
-    void BootSpitzKernel(bool rtcReset, bool factoryReset = false);
+    void BootSpitzKernel(bool rtcReset, bool factoryReset = false, bool coldNand = false);
     void BootH4350Kernel();
     void BootX51vKernel();
     bool ResumeH4350Kernel();
@@ -295,7 +295,7 @@ class SocPXA : public SocGeneric<SocPXA> {
         if (type == deviceTypePalmTungstenT3) return hwUart;
         return deviceTypeIsPalmTxBoard5(type) || deviceProfileIsE2Board5(type) ||
                deviceTypeIsClieTg5(type) || type == deviceTypeH4350 || type == deviceTypePalmTungstenC ||
-               deviceTypeIsCorgi5(type) || x51vBoard ? ffUart : nullptr;
+               deviceTypeIsCorgi5(type) || deviceTypeIsPoodle5(type) || x51vBoard ? ffUart : nullptr;
     }
     // Pulls the connector's HotSync line low for a moment; false where there is none or a key is already being held.
     bool PressHotSync() override;
@@ -313,12 +313,12 @@ class SocPXA : public SocGeneric<SocPXA> {
                x51vBoard || deviceTypeIsSpitz5(type) ? udc2 : nullptr;
     }
     UsbDevicePort GetUsbProbePort() {
-        return deviceTypeIsCorgi5(GetDeviceType()) ? GetUsbPort() : UsbDevicePort(GetUsbController());
+        const auto type = GetDeviceType();
+        if (deviceTypeIsCorgi5(type) || deviceTypeIsPoodle5(type) ||
+            type == deviceTypeTosa || type == deviceTypeA300) return GetUsbPort();
+        return UsbDevicePort(GetUsbController());
     }
     UsbDevicePort LifeDriveUsbPort();
-    UsbDevicePort GetUsbProbePort() {
-        return GetDeviceType() == deviceTypeTosa ? GetUsbPort() : UsbDevicePort(GetUsbController());
-    }
     UsbDevicePort GetUsbPort() {
         if (GetDeviceType() == deviceTypeTosa)
             return UsbDevicePort(udc1, [](void* context) {
@@ -329,7 +329,7 @@ class SocPXA : public SocGeneric<SocPXA> {
             deviceTypeIsPxaTreo5(GetDeviceType())) return UsbDevicePort(udc2);
         if (x51vBoard) return UsbDevicePort(udc2,
             [](void* context) { return static_cast<SocPXA*>(context)->UsbBoardListening(); }, this);
-        if (deviceTypeIsCorgi5(GetDeviceType())) return UsbDevicePort(udc1,
+        if (deviceTypeIsCorgi5(GetDeviceType()) || deviceTypeIsPoodle5(GetDeviceType())) return UsbDevicePort(udc1,
             [](void* context) { return static_cast<SocPXA*>(context)->UsbBoardListening(); }, this, true);
         if (GetDeviceType() == deviceTypeH4350) return UsbDevicePort(udc1,
             [](void* context) { return static_cast<SocPXA*>(context)->UsbTestCableAttached(); }, this);

@@ -2050,7 +2050,7 @@ class RunningModel(
         browser.refresh()
     }
 
-    var zaurusUsbDriveAttached by mutableStateOf<Boolean?>(if (device.zaurusCorgi) false else null)
+    var zaurusUsbDriveAttached by mutableStateOf<Boolean?>(if (device.zaurus && !device.zaurusUsbHost) false else null)
         private set
 
     var ipaqUsbDock by mutableStateOf<String?>(null)

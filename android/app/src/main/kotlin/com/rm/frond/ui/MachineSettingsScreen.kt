@@ -211,7 +211,7 @@ fun MachineSettingsScreen(model: HomeModel) {
                             SetupImagePicker("Existing CF image", picks.cf) { pickCf.launch(arrayOf("*/*")) }
                         }
                     }
-                    if (!device.zaurusCorgi && !device.zaurusTosa) {
+                    if (!device.zaurusCorgi && !device.zaurusTosa && !device.zaurusPoodle) {
                         val fontOnly = c3000 && picks.create
                         val promLabel = when {
                             fontOnly -> "CS0 font source"

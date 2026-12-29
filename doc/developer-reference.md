@@ -1157,7 +1157,7 @@ In `tools/` unless the name has a folder. Most take `--help`.
 | `copy-core.py DEST` | Copies `core/` (without build output) to another folder for builds that need their own objects. Running it again only updates what changed. |
 | `generate-device-data.py` | Writes the device profile data for Python and Android. `--check` fails if it's stale. |
 | `zodiac-rom.py` | Makes the Zodiac ROM from Tapwave's Zodiac 1.1 update zip or the PRC inside it, with the same checks as the app's import. |
-| `create-zaurus-nand.py` | Builds a raw SL-C3100 NAND image with spare bytes from the extracted Sharp 1.02 card updater. |
+| `create-zaurus-nand.py` | Builds raw NAND with spare bytes from an extracted Sharp card updater. Defaults to SL-C3100 1.02. Use `--model SL-B500` for Japanese 1.50 or `--model SL-5600` for English 1.32. Poodle updater images omit the maintenance loader and start with erased home storage. |
 | `make-zaurus-lcfonts.py` | Generates the look-alike Zaurus LC Fonts in `storage/ZaurusLcFontsData.inc`: seven 1-bit QPFs with the JIS X 0208 set, from M+ BITMAP FONTS (10 px), Shinonome (12 px) and Noto Sans CJK JP (16 to 36 px). Needs xfonts-mplus, xfonts-shinonome, fonts-noto-cjk and Pillow. `--qpf-dir DIR` also writes the files. |
 | `cjk-glyphs.py` | Generates the Chinese and Japanese character bitmaps for `CjkGlyphs.h`: the Zaurus keyboard's legends from Noto Sans CJK JP, the Psion 618c's icon names from Noto Sans CJK TC. |
 | `device-profiles.cpp`, `device-profiles.json` | Dumps and holds the device profiles. |

@@ -27,7 +27,7 @@ template <typename Device> static UsbHostBridge::Backend::WaitingSync ActiveSync
 static UsbHostBridge::Backend PxaBackend(SocPXA* soc, UsbBusHost::Mode mode) {
     return {
         [soc, mode] {
-            return UsbBusHost::ByteLink(mode) || mode == UsbBusHost::Mode::drive || soc->GetDeviceType() == deviceTypeA300 ? soc->GetUsbPort()
+            return UsbBusHost::ByteLink(mode) || mode == UsbBusHost::Mode::drive ? soc->GetUsbPort()
                                                                                  : soc->GetUsbProbePort();
         },
         [soc](bool attached) { soc->SetUsbTestCable(attached); },
