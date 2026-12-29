@@ -149,9 +149,16 @@ fun PrinterPrompt(printers: List<PrintJobs>, top: Dp, show: () -> Unit) {
     SnackbarHost(snackbar, Modifier.padding(top = top))
     for (printer in printers) key(printer) {
         // Registered here, which stays composed while the choices sheet closes to open the file picker.
-        val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { printer.saveRaw(it) }
+        var snapshot by remember(printer) { mutableStateOf<Int?>(null) }
+        val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+            snapshot?.let { printer.saveRaw(uri, it) }
+            snapshot = null
+        }
         val held = printer.held
-        if (printer.choosing && held != null) PrinterChoices(printer, held) { save.launch("print.raw") }
+        if (printer.choosing && held != null) PrinterChoices(printer, held) {
+            snapshot = held.version
+            save.launch("print.raw")
+        }
     }
 }
 
