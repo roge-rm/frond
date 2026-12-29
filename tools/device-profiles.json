@@ -18576,7 +18576,7 @@
       "name": "casio-be300",
       "display_name": "Casio Cassiopeia BE-300",
       "group": "Casio",
-      "released": 200100,
+      "released": 200109,
       "cohort": "be300-nand",
       "status": "staged",
       "nor_bytes": 16384,

@@ -1673,7 +1673,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      zaurusCollieImage::flashBytes, 0, 64u << 20, 64u << 20, DisplayMode::mode_240x320,
      1u << int(DisplayMode::mode_240x320), false, DeviceNorLayout5::any, 0, 0,
      false, 512, 2ull << 30, {.available = true, .width = 240, .height = 320, .sdSlot = true}, 0, 0, 206438400},
-    {deviceTypeCasioBe300, "casio-be300", "Casio Cassiopeia BE-300", DeviceGroup5::casio, 200100,
+    {deviceTypeCasioBe300, "casio-be300", "Casio Cassiopeia BE-300", DeviceGroup5::casio, 200109,
      DeviceCohort5::be300Nand, DeviceSupport5::staged, DeviceDetect5::be300Nand, 0, 0,
      DeviceBoard5::vr4131Be300, DeviceArt::casioBe300, {}, 16384, 528 * 32768,
      16u << 20, 16u << 20, DisplayMode::mode_240x320, 1u << 4, false, DeviceNorLayout5::any,
