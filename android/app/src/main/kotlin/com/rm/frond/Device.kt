@@ -249,7 +249,7 @@ data class Device internal constructor(
     val flashTail: Boolean get() = id == "palm-tungsten-t3"
     val headphonesSupported: Boolean get() = pxaPalm || tungstenC || zaurus || collie || zire31 || treo650 || treoSdUpdater || centro || palmUpdater || h4350 || ipaq210 || rx5915 || jornada720 ||
         ((clieHhe || cohort == "clie-tj" || clieNx || aximX51v || maemo || id == "apple-emate300" || palmOmap31x) && runs(HEADPHONES))
-    val sdWriteProtection: Boolean get() = pxaPalm || tungstenC || zaurus || zodiac || zire31 || treo650 || treoSdUpdater || centro || palmUpdater || h4350 || ipaq210 || rx5915 || tungstenSlider || (palmOmap31x && storageSlots.isNotEmpty()) || aximX51v || maemo
+    val sdWriteProtection: Boolean get() = pxaPalm || tungstenC || zaurus || collie || zodiac || zire31 || treo650 || treoSdUpdater || centro || palmUpdater || h4350 || ipaq210 || rx5915 || tungstenSlider || (palmOmap31x && storageSlots.isNotEmpty()) || aximX51v || maemo
     // A 68k device's slots take linked card files through frond-68k's sd-, sd2- and ms- commands (SdCard, Cards).
     val linkedCards: Boolean get() = runs68k && storageSlots.isNotEmpty()
     // A 68k grey LCD has a contrast setting; a colour one is shown as the guest draws it.

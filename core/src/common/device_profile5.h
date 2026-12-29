@@ -1833,7 +1833,7 @@ inline bool deviceProfileSdWriteProtection5(int32_t deviceType) {
     return deviceTypeIsTungstenSlider5(deviceType) || deviceType == deviceTypeH4350 ||
            deviceType == deviceTypePalmTungstenE || deviceType == deviceTypePalmZire71 ||
            deviceType == deviceTypePalmTreo600 || deviceType == deviceTypeAximX51v || deviceType == deviceTypeRx5915 || deviceTypeIsZodiac5(deviceType) || deviceTypeIsZaurus5(deviceType) ||
-           deviceProfileHasPalmBoardInputs5(deviceType);
+           deviceType == deviceTypeZaurusCollie || deviceProfileHasPalmBoardInputs5(deviceType);
 }
 
 // The Treos' ringer switch: Hold in the profile, on at silent.
