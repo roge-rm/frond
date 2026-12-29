@@ -38,10 +38,16 @@ class DockLink {
         wake = true;
         event.notify_all();
     }
-    void configure(unsigned speed, bool dtr, bool rts) {
+    bool isClosed() {
         std::lock_guard<std::mutex> lock(mutex);
+        return closed;
+    }
+    bool configure(unsigned speed, bool dtr, bool rts) {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (closed) return false;
         baud = speed;
         modem = (dtr ? 0xa0 : 0) | (rts ? 0x10 : 0);
+        return true;
     }
     // Called by the emulation thread.
     uint8_t status(unsigned& speed, bool& ready) {

@@ -1,4 +1,5 @@
 #include "Be300Soc.h"
+#include "../../common/device/DeviceLink.h"
 #include "../../mips/be300_network.h"
 #include "sdcard.h"
 #include "DeviceControls.h"
@@ -7,6 +8,42 @@
 #include "../../mips/be300_delay.h"
 #include "../../mips/be300_state.h"
 #include "../../mips/mips_runner.h"
+
+namespace {
+class DockStream final : public frondDevice::SerialLink {
+    std::shared_ptr<be300::DockLink> link;
+    frondDevice::SerialSetup settings;
+
+   public:
+    explicit DockStream(std::shared_ptr<be300::DockLink> link) : link(std::move(link)) {
+        settings.dtr = settings.rts = false;
+    }
+    ~DockStream() override { Close(); }
+    void Wake() override { link->stop(false); }
+    void Close() override { link->stop(true); }
+    long Read(uint8_t* data, size_t n, int ms) override { return link->read(data, n, ms); }
+    long Write(const uint8_t* data, size_t n, int ms) override { return link->write(data, n, ms); }
+    bool Configure(const frondDevice::SerialSetup& setup) override {
+        if (!setup.speed || setup.dataBits != 8 || setup.stopBits != 1 || setup.rtsCts ||
+            setup.parity != frondDevice::SerialSetup::Parity::none) return false;
+        settings = setup;
+        return link->configure(settings.speed, settings.dtr, settings.rts);
+    }
+    bool SetDtr(bool on) override { settings.dtr = on; return Configure(settings); }
+    bool SetRts(bool on) override { settings.rts = on; return Configure(settings); }
+};
+}
+
+std::shared_ptr<frondDevice::SerialLink> Be300Soc::OpenDock(bool usb) {
+    if (Board().dock && !Board().dock->isClosed()) return {};
+    auto link = std::make_shared<be300::DockLink>();
+    Board().plug(link, usb);
+    return std::make_shared<DockStream>(link);
+}
+
+void Be300Soc::UnplugDock() {
+    if (Board().dock) Board().plug(nullptr, false);
+}
 
 struct Be300Soc::Machine {
     std::unique_ptr<Be300Network> network;
@@ -24,7 +61,7 @@ Be300Soc::Be300Soc(bool fast) : machine(new Machine(fast)), fast(fast) {
     displayConfiguration = deviceConfigurationDisplayConfigForDevice(GetDeviceType(), GetDisplayMode());
     SetBattery(battery);
 }
-Be300Soc::~Be300Soc() { CameraInput(nullptr); }
+Be300Soc::~Be300Soc() { UnplugDock(); CameraInput(nullptr); }
 
 bool Be300Soc::CompactFlashInserted() const { return machine->board.cf.bus.sectors != 0; }
 bool Be300Soc::AccessoryInserted() const { return machine->board.cf.link || machine->board.cf.camera.inserted; }
@@ -145,6 +182,7 @@ void Be300Soc::OnWakeup() { if (Board().wakePower(Cpu())) ++wakes; }
 uint64_t Be300Soc::Run(uint64_t limit, uint64_t) {
     auto& b = Board();
     auto& c = Cpu();
+    if (b.dock && b.dock->isClosed()) UnplugDock();
     PumpInput();
     auto& r = machine->runner;
     uint64_t done = 0;
@@ -241,7 +279,9 @@ bool Be300Soc::Load(size_t size, void* bytes) {
     if (!reader.complete() || phase >= CoreHz() || remainder >= next->board.units.hz ||
         std::memcmp(Board().rom,next->board.rom,sizeof Board().rom)) return false;
     CameraInput(nullptr);
+    UnplugDock();
     machine = std::move(next);
+    UnplugDock();
     SyncAudio();
     redraw = true;
     penUntil = 0;

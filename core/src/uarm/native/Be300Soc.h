@@ -5,6 +5,7 @@
 #include <memory>
 #include <vector>
 
+namespace frondDevice { class SerialLink; }
 struct Be300Board;
 class MipsCpu;
 
@@ -15,6 +16,9 @@ class Be300Soc final : public SoC {
     static std::unique_ptr<Be300Soc> ForRestore(const Bytes& rom, bool fast);
     ~Be300Soc();
     Be300Board& Board();
+    // Plug on the machine thread. The host owns the returned byte stream.
+    std::shared_ptr<frondDevice::SerialLink> OpenDock(bool usb);
+    void UnplugDock();
     MipsCpu& Cpu();
     bool HasCompactFlashSlot() const override { return true; }
     bool InsertCompactFlash(bool protect) override;
