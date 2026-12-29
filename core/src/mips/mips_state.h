@@ -23,7 +23,8 @@ void MipsCpu::state(A& a) {
     a.Do32(pclockHz).Do64(retired).Do64(cost.cycles).Do64(cost.mdReady)
         .Do64(cost.accumulateReady).Do32(cost.load).Require(cost.load < 32, "load register")
         .DoBool(cost.store).DoBool(cost.pair).Do32(cost.pairPc)
-        .Do32(cost.pairDest).Do32(cost.previousLoad);
+        .Do32(cost.pairDest).Require(cost.pairDest < 32, "pair destination")
+        .Do32(cost.previousLoad).Require(cost.previousLoad < 32, "previous load register");
     a.DoBuffer32(cost.instruction, std::size(cost.instruction));
     a.DoBuffer32(cost.data, std::size(cost.data));
     for (auto& p : cost.history) a.Do32(p.pc).Do32(p.target).DoBool(p.valid);

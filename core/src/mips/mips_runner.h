@@ -326,7 +326,8 @@ class MipsRunner {
             bool compact = pc & 1, slot = c.delay;
             unsigned size = compact ? 2 : 4;
             auto& v = c.cp0.reg;
-            bool irq = !slot && (v[12] & 7) == 1 && (v[12] & v[13] & 0xff00);
+            // Let stepSystem finish a pending slot and sample the IRQ before its target.
+            bool irq = (v[12] & 7) == 1 && (v[12] & v[13] & 0xff00);
             auto p = single || c.trace || irq || (compact && !(v[16] & (1 << 20))) ?
                 nullptr : guard(c, va, pa, size, false, false);
             if ((fast || lineRuns) && p && !compact && canBatch && deadline == UINT64_MAX) {
