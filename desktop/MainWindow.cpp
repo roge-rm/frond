@@ -794,8 +794,9 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             if (command == "battery" && !ok) { batterySent.clear(); failure(message); return; }
             if (!ok) return;
             batteryKnown = true;
-            batterySupported = message != "unavailable";
-            batteryChargingSupported = !message.endsWith(" no-charging");
+            const auto state = frondControl::MachineControl::batteryState(message.toStdString());
+            batterySupported = state.supported;
+            batteryChargingSupported = state.charging;
             batteryTimer->start(60000);
             showBattery();
             if (runningPreferences.batteryMode == "host") readHostBattery();
@@ -1355,7 +1356,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     zaurusRemoteRelease = new QTimer(this);
     zaurusRemoteRelease->setSingleShot(true);
     connect(zaurusRemoteRelease, &QTimer::timeout, this, [this] {
-        if (client.running() && !send("zaurus-remote-key", zaurusRemoteKey + " up")) {
+        if (client.running() && !sendControl(frondControl::Action::Remote, false, zaurusRemoteKey)) {
             zaurusRemoteRelease->start(100);
             return;
         }
@@ -1370,7 +1371,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         connect(control, &QPushButton::clicked, this, [this, key = item.first] {
             if (!zaurusRemoteKey.isEmpty()) return;
             zaurusRemoteKey = key;
-            if (!send("zaurus-remote-key", zaurusRemoteKey + " down")) {
+            if (!sendControl(frondControl::Action::Remote, true, zaurusRemoteKey)) {
                 zaurusRemoteKey.clear();
                 refresh();
             }
@@ -1540,7 +1541,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     holdToggle->setObjectName("hold");
     connect(holdToggle, &QCheckBox::clicked, this, [this](bool on) {
         if (frondFirmware::profile(runningDevice).frontend.holdSupported && holdKnown)
-            send("hold", on ? "on" : "off");
+            sendControl(frondControl::Action::Hold, on);
     });
     // 68k devices: LCD contrast, sent live and kept in the machine settings and the session.
     contrastLabel = label(tr("Contrast"), 5, displayGrid);
@@ -1595,7 +1596,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     netPadPower = new QPushButton(tr("On/Off"), siboKeys);
     netPadPower->setObjectName("netPadPower");
     siboKeyLayout->addWidget(netPadPower);
-    connect(netPadPower, &QPushButton::clicked, this, [this] { send("psion-power"); });
+    connect(netPadPower, &QPushButton::clicked, this, [this] { sendControl(frondControl::Action::NetPadPower); });
     keysGrid->addWidget(siboKeys, 0, 0);
     // Settings the core changes while it runs. Each is kept in the machine settings first.
     sizeLabel = label(tr("Size"), 2, displayGrid);
@@ -1703,7 +1704,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     h4350BatteryDoor->setObjectName("h4350BatteryDoor");
     batteryGrid->addWidget(h4350BatteryDoor, 3, 0, 1, 3);
     connect(h4350BatteryDoor, &QCheckBox::clicked, this, [this](bool open) {
-        if (!send("ipaq-battery-door", open ? "open" : "closed")) refresh();
+        if (!sendControl(frondControl::Action::BatteryDoor, open)) refresh();
     });
     connect(batteryBox, qOverload<int>(&QComboBox::activated), this, [this] { batteryChanged(); });
     connect(batteryLevel, &QSlider::valueChanged, this, [this] { batteryChanged(); });
@@ -1735,7 +1736,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     cradleToggle->setObjectName("cradleAttached");
     connectionsLayout->addWidget(cradleToggle, 0, Qt::AlignLeft);
     connect(cradleToggle, &QCheckBox::clicked, this, [this](bool attached) {
-        if (!send("cradle", attached ? "attached" : "detached")) refresh();
+        if (!sendControl(frondControl::Action::Cradle, attached)) refresh();
     });
     hotSyncButton = button(tr("HotSync"), "hotsync");
     zaurusLidLabel = new QLabel(tr("Lid"), root);
@@ -1755,25 +1756,25 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     ritaFlipButton = button(tr("Flip"), "ritaFlip");
     displayGrid->addWidget(ritaFlipButton, 18, 0, 1, 3);
     connect(ritaFlipButton, &QPushButton::clicked, this, [this] {
-        send("rita-flip", ritaFlip == "open" ? "closed" : "open");
+        sendControl(frondControl::Action::Flip, ritaFlip != "open");
     });
     swivelButton = button(tr("Swivel screen"), "redwoodSwivel");
     displayGrid->addWidget(swivelButton, 17, 0, 1, 3);
     connect(swivelButton, &QPushButton::clicked, this, [this] { send("swivel", "toggle"); });
     connect(treoLidButton, &QPushButton::clicked, this, [this] {
-        send("treo-lid", treoLid == "open" ? "closed" : "open");
+        sendControl(frondControl::Action::Lid, treoLid != "open");
     });
     connect(psionCaseButton, &QPushButton::clicked, this, [this] {
-        send("psion-case", psionCase == "open" ? "closed" : "open");
+        sendControl(frondControl::Action::Case, psionCase != "open");
     });
     zaurusBatteryDoor = new QCheckBox(tr("Battery door locked"), root);
     zaurusBatteryDoor->setObjectName("zaurusBatteryDoor");
     batteryGrid->addWidget(zaurusBatteryDoor, 3, 0, 1, 3);
     connect(zaurusLid, qOverload<int>(&QComboBox::activated), this, [this](int i) {
-        send("zaurus-lid", zaurusLid->itemData(i).toString());
+        sendControl(frondControl::Action::ZaurusLid, false, zaurusLid->itemData(i).toString());
     });
     connect(zaurusBatteryDoor, &QCheckBox::clicked, this, [this](bool locked) {
-        send("zaurus-battery-door", locked ? "locked" : "unlocked");
+        sendControl(frondControl::Action::ZaurusDoor, locked);
     });
     auto maemoSwitch = [this, root, displayGrid](const QString& label, const char* command, int row) {
         auto* box = new QCheckBox(label, root);
@@ -1868,9 +1869,9 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     }
     for (auto* readout : {microphoneState, serialState, usbState, irdaState, danaPending}) readout->setWordWrap(true);
     connect(pair, &QPushButton::clicked, this, &MainWindow::showConnections);
-    connect(hotSyncButton, &QPushButton::clicked, this, [this] { send("hotsync"); });
+    connect(hotSyncButton, &QPushButton::clicked, this, [this] { sendControl(frondControl::Action::HotSync); });
     connect(reset, &QPushButton::clicked, this, [this] {
-        if (confirmVerb(this, tr("Reset"), tr("Reset the %1 now?").arg(deviceLabel()), tr("Reset"))) send("reset");
+        if (confirmVerb(this, tr("Reset"), tr("Reset the %1 now?").arg(deviceLabel()), tr("Reset"))) sendControl(frondControl::Action::Reset);
     });
     connect(soundToggle, &QCheckBox::clicked, this, [this](bool enabled) {
         if (!frondFirmware::capabilities(runningDevice).sound) return;
@@ -1912,7 +1913,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         auto* saveFirst = box.addButton(tr("Save first"), QMessageBox::AcceptRole);
         box.setDefaultButton(box.addButton(QMessageBox::Cancel));
         box.exec();
-        if (box.clickedButton() == erase) send("hard-reset");
+        if (box.clickedButton() == erase) sendControl(frondControl::Action::HardReset);
         else if (box.clickedButton() == saveFirst) {
             // Erases once the working copy saves; a failed save leaves the Palm as it is.
             save();
@@ -3138,7 +3139,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         }
         if (command == "save" && hardResetAfterSave && !stopping) {
             hardResetAfterSave = false;
-            if (savedWorkingCopy) { send("hard-reset"); return; }
+            if (savedWorkingCopy) { sendControl(frondControl::Action::HardReset); return; }
         }
         if (stopping && command != "quit") {
             if (savedWorkingCopy) send("quit");
@@ -4703,7 +4704,7 @@ void MainWindow::barPressed(RunningBar::Button button) {
 // Writes the replay file and hands it to the core. The core drops the microphone for a replay,
 // so it is turned back on when the replay is loaded.
 bool MainWindow::replay(const QString& lines, const QString& kind) {
-    if (!client.available() || busy || stopping) return false;
+    if (lines.isEmpty() || !client.available() || busy || stopping) return false;
     replayFiles = std::make_unique<QTemporaryDir>();
     QFile file(replayFiles->filePath("input.replay"));
     if (!replayFiles->isValid() || !file.open(QIODevice::WriteOnly) || file.write(lines.toUtf8()) < 0) {
@@ -4721,8 +4722,10 @@ void MainWindow::screenshot() {
     if (!QDir().mkpath(folder)) return failure(tr("Couldn't make the folder %1.").arg(folder));
     const auto name = runningRules::screenshotName(QFileInfo(sessionPath).completeBaseName(),
                                                    QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss"));
+    const auto lines = runningRules::snapshotReplay(folder + "/" + name);
+    if (name.isEmpty() || lines.isEmpty()) return failure(tr("Couldn't make the screenshot file name."));
     replayShot = name;
-    replay(runningRules::snapshotReplay(folder + "/" + name), "screenshot");
+    replay(lines, "screenshot");
 }
 QString MainWindow::sessionFolder() const {
     return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/frond/sessions";
@@ -5768,8 +5771,9 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
         const QSignalBlocker blocked(contrast);
         contrast->setValue(runningPreferences.contrast);
     }
-    if (frondFirmware::hasSlider(startDevice))
-        arguments << "--slider" << (runningPreferences.showKeyboard ? "open" : "closed");
+    if (const auto slider = frondControl::MachineControl(int(startDevice)).request(
+            frondControl::Action::Slider, runningPreferences.showKeyboard))
+        arguments << QString::fromLatin1(slider.command) << QString::fromStdString(slider.argument);
     else if (runningRules::traitsFor(startDevice).keyboardChoice && !runningPreferences.showKeyboard)
         arguments << "--hide-keyboard";
     if (startDevice == frondFirmware::deviceFromId("psion-revo-plus"))
@@ -7567,6 +7571,10 @@ void MainWindow::askMagicCapPackage() {
     if (!magicCap || magicCapPackageAsked || !client.running() || stopping || !client.available()) return;
     // Not through send(), so the line that says the machine runs stays.
     if (client.request("magiccap-package")) { magicCapPackageAsked = busy = true; refresh(); }
+}
+bool MainWindow::sendControl(frondControl::Action action, bool on, const QString& value) {
+    const auto request = frondControl::MachineControl(int(runningDevice)).request(action, on, value.toStdString());
+    return request && send(QString::fromLatin1(request.command), QString::fromStdString(request.argument));
 }
 bool MainWindow::send(const QString& command, const QString& argument) {
     if (!client.request(command, argument)) return false;

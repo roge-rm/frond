@@ -1,4 +1,5 @@
 #pragma once
+#include "MachineControl.h"
 #include <optional>
 #include <QRect>
 #include <QRegularExpression>
@@ -106,7 +107,8 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.palmOs = frondFirmware::palmOs(device);
     t.guestServices = t.palmOs && frondFirmware::guestServices(device);
     t.cardInstall = frondFirmware::installsToCard(device);
-    t.hardReset = deviceTypeIsPoodle5(int(device)) || frondFirmware::isA300(device) || frondFirmware::isTosa(device) || deviceTypeIsCorgi5(int(device)) || frondFirmware::isCollie(device) || t.palmOs || frondFirmware::isRita(device) || frondFirmware::ceHardReset(device) || frondFirmware::isPsion(device) || frondFirmware::isMaemo(device) || deviceTypeIsNewton5(int(device));
+    t.hardReset = device == frondFirmware::Device::automatic ||
+                  frondControl::MachineControl(int(device)).supports(frondControl::Action::HardReset);
     t.saveCopy = !frondFirmware::hasInternalDisk(device);
     t.cardSlot = profile.frontend.sdSlot || profile.frontend.memoryStick ||
                  frondFirmware::isMaemo(device);
@@ -432,18 +434,16 @@ inline QString screenshotName(const QString& machine, const QString& stamp) {
     for (auto c : QStringLiteral("\\/:*?\"<>|")) name.replace(c, '_');
     name = name.trimmed();
     if (name.isEmpty()) name = QStringLiteral("Palm");
-    return "Frond " + name + " " + stamp + ".png";
+    return QString::fromStdString(frondControl::MachineControl::screenshotName(name.toStdString(), stamp.toStdString()));
 }
 
 // One input replay line that saves the screen, the path quoted the way the core reads it.
 inline QString snapshotReplay(const QString& path) {
-    QString quoted = path;
-    quoted.replace('\\', "\\\\").replace('"', "\\\"");
-    return "0 snapshot \"" + quoted + "\"\n";
+    return QString::fromStdString(frondControl::MachineControl::snapshotReplay(path.toStdString()));
 }
-inline QString powerReplay(frondFirmware::Device device = frondFirmware::Device::automatic) {
-    const int holdMs = frondFirmware::isZaurus(device) ? 2750 : frondFirmware::isHp360lx(device) ? 250 : 80;
-    return QStringLiteral("0 key-down power\n%1 key-up power\n").arg(holdMs);
+inline QString powerReplay(frondFirmware::Device device = frondFirmware::Device::tx) {
+    const auto control = frondControl::MachineControl(int(device));
+    return QString::fromStdString(control.request(frondControl::Action::Power).argument);
 }
 
 // A RAM database as `db-list` gives it.

@@ -344,6 +344,16 @@ Start a PIC-2000 or Envoy 1.0 with its ROM file or a saved session. Envoy pt4 ta
 
 Use `magiccap-card` with `insert`, `package`, `export` or `eject` to manage the two SRAM slots. Use `magiccap-link` to connect the serial helper, list or install packages, make a full backup or sync the assigned profile. The PIC-2000 also supports deleting packages and restoring backups. Suspend before swapping the staging card. Disconnect Frond Link before using raw serial.
 
+## Machine control API
+
+Use `frondControl::MachineControl(type)` in `core/src/common/MachineControl.h`. Android’s `MachineControl.request` uses the same device profile by ID. These functions only prepare commands. The caller owns the link, checks live state and sends a request only when the control is available.
+
+- `supports(action)` checks the profile. `request(action, on, value)` returns a command and argument or `Unsupported` or `Invalid`. Android’s `decide` returns the status and `request` returns null for a refused command. Confirm a destructive hard reset first. If the user chose to save, wait for the save to succeed.
+- Power holds the key for 2,750 ms on the NAND Zaurus models, 250 ms on the HP 360LX and 80 ms elsewhere. The caller writes the replay to a private file and passes its path to `input-replay`. Both apps release a Zaurus remote button 400 ms after a successful press. Desktop retries a busy release after 100 ms.
+- Switches send the requested position. Read the core’s reply before updating the display. Slider selects the startup argument. The board handles key wiring and live display changes.
+- `batteryState` reads charging support. `battery` formats a fixed level, maximum or the last host reading. Both apps use 0 to 100 percent in whole numbers. Desktop pages by 10, Android rounds the slider value on release. Host readings and the saved charging choice stay with the app.
+- Both apps replace file name punctuation in the machine label before calling `screenshotName`. It rejects unsafe name components. Desktop quotes the destination in a snapshot replay. Android captures the surface with PixelCopy. Neither app accepts replay line breaks or directory traversal.
+
 ## Control socket
 
 The desktop app listens on a Unix socket and the core connects to it with `--desktop-socket`. Only the emulation thread serves requests, one at a time.

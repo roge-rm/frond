@@ -122,6 +122,7 @@ class MainWindow : public QMainWindow {
     void exchangeResult(bool ok, const QString& message);
     void endExchange();
     QString sessionFile() const;
+    bool sendControl(frondControl::Action action, bool on = false, const QString& value = {});
     bool send(const QString& command, const QString& argument = {});
     bool installNext();
     bool canQueueZaurus(int slot) const;
