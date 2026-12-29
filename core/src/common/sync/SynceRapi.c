@@ -146,6 +146,8 @@ FrondRapi* FrondRapiOpenLegacy(FrondRapiStream stream) {
     return client;
 }
 
+bool FrondRapiIsLegacy(const FrondRapi* client) { return client->legacy; }
+
 void FrondRapiSetReadOnly(FrondRapi* client) { client->readOnly = true; }
 
 void FrondRapiClose(FrondRapi* client) {

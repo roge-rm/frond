@@ -491,7 +491,7 @@ class MobileSession final : public Session {
 
     void Space(Volume& v) {
         uint64_t total = 0, available = 0;
-        if (options.route == Route::modern) {
+        if (!FrondRapiIsLegacy(client)) {
             Wide folder;
             ToWide(v.id, folder);
             if (!FrondRapiGetDiskSpace(client, folder.data(), &total, &available)) return;
