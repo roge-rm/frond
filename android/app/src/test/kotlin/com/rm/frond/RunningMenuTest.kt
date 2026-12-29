@@ -255,6 +255,8 @@ class RunningMenuTest {
     @Test fun screenshotNamesAreFileSafe() {
         assertEquals("Frond Palm TX 20261107-133000.png", RunningMenu.screenshotName("Palm TX", "20261107-133000"))
         assertEquals("Frond a_b 1.png", RunningMenu.screenshotName("a/b", "1"))
+        assertEquals("Frond Dan's Palm_ 1.png", RunningMenu.screenshotName("Dan's Palm..", "1"))
+        assertEquals("Frond a_b.c 1.png", RunningMenu.screenshotName("a...b.c", "1"))
         assertEquals("Frond Palm 1.png", RunningMenu.screenshotName(" ", "1"))
     }
 }

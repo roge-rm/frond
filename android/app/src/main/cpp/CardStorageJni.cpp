@@ -17,6 +17,7 @@
 
 #include "device_profile5.h"
 #include "Peripherals.h"
+#include "MachineControl.h"
 #include "Connections.h"
 #include "Firmware.h"
 #include "RitaSet.h"
@@ -753,6 +754,37 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_FirmwareStore_ritaRemove
     return guarded(env, jboolean(false), [&] {
         return jboolean(RitaSet::remove(std::filesystem::u8path(utf8(env, folder))));
     });
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_MachineControl_nativeRequest(
+    JNIEnv* env, jobject, jstring device, jint action, jboolean on, jstring value) {
+    using namespace frondControl;
+    if (action < 0 || action > int(Action::Screenshot)) return nullptr;
+    const auto id = utf8(env, device);
+    if (id.find('\0') != id.npos) return nullptr;
+    const auto control = MachineControl(deviceTypeNamed5(id.c_str()));
+    const auto request = control.request(Action(action), on, utf8(env, value));
+    if (request.result == Result::Invalid) return env->NewStringUTF("");
+    if (!request) return nullptr;
+    // The argument may itself contain replay lines. Split only after the command.
+    return java(env, std::string(request.destructive ? "!" : "+") + request.command + "\n" + request.argument);
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_MachineControl_battery(
+    JNIEnv* env, jobject, jstring mode, jint level, jboolean charging, jint host, jboolean plugged, jboolean canCharge) {
+    return java(env, frondControl::MachineControl::battery(utf8(env, mode), level, charging, host, plugged, canCharge));
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_com_rm_frond_MachineControl_batteryFlags(
+    JNIEnv* env, jobject, jstring reply) {
+    const auto state = frondControl::MachineControl::batteryState(utf8(env, reply));
+    return (state.supported ? 1 : 0) | (state.charging ? 2 : 0);
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_MachineControl_screenshotName(
+    JNIEnv* env, jobject, jstring machine, jstring stamp) {
+    const auto name = frondControl::MachineControl::screenshotName(utf8(env, machine), utf8(env, stamp));
+    return name.empty() ? nullptr : java(env, name);
 }
 
 extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_ConnectionRoute_command(

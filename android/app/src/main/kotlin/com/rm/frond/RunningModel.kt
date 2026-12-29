@@ -1,6 +1,7 @@
 package com.rm.frond
 
 import android.net.Uri
+import com.rm.frond.MachineControl.Action
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -1326,6 +1327,12 @@ class RunningModel(
         }
     }
 
+    private fun ControlLink.control(action: Action, on: Boolean = false, value: String = "", timeout: Long = 5): ControlLink.Reply {
+        val cmd = MachineControl.request(device, action, on, value)
+            ?: return ControlLink.Reply(false, "unsupported", "This control is unavailable.")
+        return request(cmd.name, cmd.argument, timeoutSeconds = timeout)
+    }
+
     private fun send(l: ControlLink, command: String): String? {
         val reply = l.request(command, timeoutSeconds = 30)
         return if (reply.ok) null else reply.message
@@ -1370,7 +1377,7 @@ class RunningModel(
     fun changeHold(on: Boolean) {
         if (!device.holdSupported || hold == null) return
         device("Changing Hold", "Couldn't change Hold", false) { l ->
-            val changed = l.request("hold", if (on) "on" else "off", timeoutSeconds = 30)
+            val changed = l.control(Action.Hold, on, timeout = 30)
             val current = l.request("hold-state", timeoutSeconds = 30)
             val actual = if (current.ok) when (current.message) { "on" -> true; "off" -> false; else -> null } else null
             activity.runOnUiThread { hold = actual }
@@ -1947,7 +1954,10 @@ class RunningModel(
     }
 
     // Both go back to the Palm, where the reset or rotation shows.
-    fun reset() = device("Resetting", "Couldn't reset", true) { send(it, "reset") }
+    fun reset() = device("Resetting", "Couldn't reset", true) { link ->
+        val reply = link.control(Action.Reset, timeout = 30)
+        if (reply.ok) null else reply.message
+    }
 
     data class SiboSsdState(val open: Boolean, val a: String, val b: String, val cards: List<String>, val factorySpell: Boolean)
     var siboSsd by mutableStateOf<SiboSsdState?>(null)
@@ -2267,12 +2277,12 @@ class RunningModel(
 
     fun tapZaurusRemote(key: String) =
         device("Pressing remote button", "Couldn't use the remote", false) { l ->
-            val pressed = l.request("zaurus-remote-key", "$key down", timeoutSeconds = 5)
+            val pressed = l.control(Action.Remote, true, key)
             val released: ControlLink.Reply
             try {
                 if (pressed.ok) Thread.sleep(400)
             } finally {
-                released = l.request("zaurus-remote-key", "$key up", timeoutSeconds = 5)
+                released = l.control(Action.Remote, false, key)
             }
             when {
                 !pressed.ok -> pressed.message
@@ -2310,7 +2320,7 @@ class RunningModel(
     }
 
     fun changeRitaFlip(open: Boolean) = device("Moving flip", "Couldn't move the flip", false) { l ->
-        val reply = l.request("rita-flip", if (open) "open" else "closed", timeoutSeconds = 5)
+        val reply = l.control(Action.Flip, open)
         if (reply.ok) activity.runOnUiThread { ritaFlipChanged(reply.message) }
         if (reply.ok) null else reply.message
     }
@@ -2332,7 +2342,7 @@ class RunningModel(
     }
 
     fun changeTreoLid(open: Boolean) = device("Moving lid", "Couldn't move the lid", false) { l ->
-        val reply = l.request("treo-lid", if (open) "open" else "closed", timeoutSeconds = 5)
+        val reply = l.control(Action.Lid, open)
         if (reply.ok) activity.runOnUiThread { treoLid = reply.message }
         if (reply.ok) null else reply.message
     }
@@ -2343,13 +2353,13 @@ class RunningModel(
     }
 
     fun changePsionCase(open: Boolean) = device("Moving case", "Couldn't move the case", false) { l ->
-        val reply = l.request("psion-case", if (open) "open" else "closed", timeoutSeconds = 5)
+        val reply = l.control(Action.Case, open)
         if (reply.ok) activity.runOnUiThread { psionCase = reply.message }
         if (reply.ok) null else reply.message
     }
 
     fun pressNetPadPower() = device("Pressing On/Off", "Couldn't press On/Off", false) { l ->
-        val reply = l.request("psion-power", timeoutSeconds = 5)
+        val reply = l.control(Action.NetPadPower)
         if (reply.ok) null else reply.message
     }
 
@@ -2375,7 +2385,7 @@ class RunningModel(
     }
 
     fun changeH4350BatteryDoor(open: Boolean) = device("Moving battery door", "Couldn't move the battery door", false) { l ->
-        val reply = l.request("ipaq-battery-door", if (open) "open" else "closed", timeoutSeconds = 5)
+        val reply = l.control(Action.BatteryDoor, open)
         activity.runOnUiThread { showH4350BatteryDoor(reply) }
         if (reply.ok) null else reply.message
     }
@@ -2403,13 +2413,13 @@ class RunningModel(
     }
 
     fun changeZaurusLid(mode: String) = device("Moving lid", "Couldn't move the lid", false) { l ->
-        val reply = l.request("zaurus-lid", mode, timeoutSeconds = 5)
+        val reply = l.control(Action.ZaurusLid, value = mode)
         activity.runOnUiThread { showZaurusHardware(reply) }
         if (reply.ok) null else reply.message
     }
 
     fun changeZaurusDoor(locked: Boolean) = device("Moving battery switch", "Couldn't move the battery switch", false) { l ->
-        val reply = l.request("zaurus-battery-door", if (locked) "locked" else "unlocked", timeoutSeconds = 5)
+        val reply = l.control(Action.ZaurusDoor, locked)
         activity.runOnUiThread { showZaurusHardware(reply) }
         if (reply.ok) null else reply.message
     }
@@ -2439,7 +2449,7 @@ class RunningModel(
     fun changeCradle(attached: Boolean) {
         if (!device.zodiac || cradleAttached == null) return
         device("Changing cradle", "Couldn't change the cradle", false) { l ->
-            val changed = l.request("cradle", if (attached) "attached" else "detached", timeoutSeconds = 30)
+            val changed = l.control(Action.Cradle, attached, timeout = 30)
             val current = l.request("cradle-setting", timeoutSeconds = 5)
             activity.runOnUiThread { cradleAttached = cradleSetting(current) }
             if (!changed.ok) changed.message else if (!current.ok) current.message else null
@@ -2447,12 +2457,16 @@ class RunningModel(
     }
 
     // Presses the cradle's HotSync button and goes back to the Palm.
-    fun hotSync() = device("Starting HotSync", "Couldn't start HotSync", true) { send(it, "hotsync") }
+    fun hotSync() = device("Starting HotSync", "Couldn't start HotSync", true) { link ->
+        val reply = link.control(Action.HotSync, timeout = 30)
+        if (reply.ok) null else reply.message
+    }
 
     // Saves the running session first when requested.
     fun hardReset(saveFirst: Boolean) = device(if (saveFirst) "Saving" else "Resetting", "Couldn't hard reset", true) { l ->
         runHardReset(FrondActivity.running?.session, saveFirst, onSaved = { FrondActivity.running?.savedMachine() }) { command, argument ->
-            l.request(command, argument, timeoutSeconds = if (command == "save") 120 else 30)
+            if (command == "hard-reset") l.control(Action.HardReset, timeout = 30)
+            else l.request(command, argument, timeoutSeconds = 120)
         }.also { error ->
             if (error == null && (device.rx1950 || device.rx5915 || device.ipaq210 || device.aximX51v)) activity.runOnUiThread {
                 installedPrograms = emptyList()
