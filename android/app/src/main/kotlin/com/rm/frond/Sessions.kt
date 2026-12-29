@@ -265,17 +265,19 @@ object Sessions {
 
     // "Palm TX", then "Palm TX 2" and so on.
     fun freeName(context: Context, base: String): String {
-        val taken = list(context).map { it.name }.toSet()
-        if (base !in taken) return base
-        var n = 2
-        while ("$base $n" in taken) n++
-        return "$base $n"
+        return MachineStore.freeName(base, false, list(context).map { it.name }.toTypedArray())
     }
 
     fun create(context: Context, device: Device, name: String = freeName(context, device.label), settings: MachineSettings = MachineSettings.defaults(device)): Session {
         val id = UUID.randomUUID().toString()
         val now = System.currentTimeMillis()
-        return Session(id, name, device, now, 0L, machine(context, id), settings = settings).also { write(context, it) }
+        val dest = machine(context, id)
+        if (!MachineStore.reserve(folder(context).path, id)) throw IOException("Couldn't create the machine folder.")
+        try {
+            return Session(id, name, device, now, 0L, dest, settings = settings).also { write(context, it) }
+        } finally {
+            if (!meta(context, id).isFile) dest.deleteRecursively()
+        }
     }
 
     internal fun createZaurus(context: Context, device: Device, settings: MachineSettings, picks: ZaurusImages.Picks,
@@ -305,15 +307,15 @@ object Sessions {
         val id = UUID.randomUUID().toString()
         val dest = machine(context, id)
         val staged = File(dest, ".import.part")
+        if (!MachineStore.reserve(folder(context).path, id)) throw IOException("Couldn't create the machine folder.")
         activeImports.add(id)
         try {
-            if (!staged.mkdirs()) throw IOException("Couldn't create the machine folder.")
+            if (!staged.mkdir()) throw IOException("Couldn't create the machine folder.")
             stage(staged)
             if (cancelled()) throw kotlinx.coroutines.CancellationException()
-            for (name in images) {
-                val file = File(staged, name)
-                if (file.exists() && !file.renameTo(File(dest, name))) throw IOException("Couldn't move $name into the machine folder.")
-            }
+            val present = images.filter { File(staged, it).exists() }.toTypedArray()
+            if (!MachineStore.publish(staged.path, dest.path, present))
+                throw IOException("Couldn't move the images into the machine folder.")
             val session = Session(id, freeName(context, device.label), device, System.currentTimeMillis(), 0L, dest, settings = settings)
             if (cancelled()) throw kotlinx.coroutines.CancellationException()
             write(context, session)
@@ -426,12 +428,14 @@ object Sessions {
         val open = { context.contentResolver.openOutputStream(to, "wt") }
         val delete = { refuseOutput(context, to, "Couldn't export the session."); Unit }
         val lock = Cards.tryRunLock(s.folder)
+        val disk = s.device?.let { it.lifeDrive || it.separateCompactFlash } == true
+        val linked = !disk && s.device?.sibo != true && DanaSession.wrapped(s.file)
+        if (!MachineStore.canExport(lock != null, disk, s.device?.sibo == true, linked))
+            return refuseOutput(context, to, "Stop ${s.name} first.")
         if (s.device?.sibo == true) {
-            if (lock == null) return refuseOutput(context, to, "Stop ${s.name} first.")
             lock.use { return exportPackable(s.folder, open, delete) }
         }
         if (s.device?.lifeDrive == true) {
-            if (lock == null) return refuseOutput(context, to, "Stop ${s.name} first.")
             lock.use {
                 ZaurusImages.lifeDriveError(s.folder)?.let { return refuseOutput(context, to, it) }
                 Cards.reconcile(sessions, s.folder)?.let { return refuseOutput(context, to, it) }
@@ -439,18 +443,16 @@ object Sessions {
             }
         }
         if (s.device?.separateCompactFlash == true) {
-            if (lock == null) return refuseOutput(context, to, "Stop ${s.name} first.")
             lock.use {
                 prepareCompactFlashCopy(s)?.let { return refuseOutput(context, to, it) }
                 Cards.reconcile(sessions, s.folder)?.let { return refuseOutput(context, to, it) }
                 return exportPackable(s.folder, open, delete)
             }
         }
-        if (!DanaSession.wrapped(s.file)) {
+        if (!linked) {
             lock.use { Cards.reconcile(sessions, if (lock != null) s.folder else null) }
             return exportPackable(s.folder, open, delete)
         }
-        if (lock == null) return refuseOutput(context, to, "Stop ${s.name} first.")
         lock.use {
             var staging: File? = null
             try {
@@ -607,10 +609,12 @@ object Sessions {
     // Copies a picked .frond or a zip of packable files in as a new session. Returns an error message or null.
     fun import(context: Context, from: Uri): String? {
         val id = UUID.randomUUID().toString()
+        if (!MachineStore.reserve(folder(context).path, id)) return "Couldn't create the machine folder."
         activeImports.add(id)
-        val dest = machine(context, id).also { it.mkdirs() }
-        val staged = File(dest, ".import.part").also { it.mkdirs() }
+        val dest = machine(context, id)
+        val staged = File(dest, ".import.part")
         try {
+            if (!staged.mkdir()) return "Couldn't create the machine folder."
             val input = context.contentResolver.openInputStream(from) ?: return "Couldn't read that file."
             input.use { stream ->
                 val peek = stream.markSupported().let { if (it) stream else java.io.BufferedInputStream(stream) }
@@ -629,14 +633,7 @@ object Sessions {
             val linked = DanaSession.wrapped(frond)
             val header = header(frond) ?: Header(0L, 0L, null)
             val device = Device.byId(header.device)
-            val error = when {
-                header.magic != MAGIC -> "That isn't a Frond session."
-                header.version > VERSION -> "That machine is from a newer Frond."
-                header.version < FIRST_NAMED_VERSION -> "That machine is from an older Frond and can't be opened."
-                device == null -> "That machine is for a device Frond can't run here yet."
-                else -> null
-            }
-            if (error != null) return error
+            MachineStore.importError(header.magic, header.version, device != null)?.let { return it }
             val files = if (linked) {
                 val converted = File(staged, "converted").also { it.mkdir() }
                 DanaSession.stage(frond, converted, packed = true)?.let { return it }
@@ -659,11 +656,10 @@ object Sessions {
             }
             if (frond != File(dest, "session.frond") && !frond.renameTo(File(dest, "session.frond")))
                 return "Couldn't save the session."
-            for (sibling in listOf("sd.frondsd", "sd2.frondsd", "ms.frondms", "ms.frondmsp", NAND_FILE, "slot.json", "slot2.json") +
-                    ZaurusImages.companions) {
-                val source = File(files, sibling)
-                if (source.isFile && !source.renameTo(File(dest, sibling))) return "Couldn't save the session."
-            }
+            val siblings = listOf("sd.frondsd", "sd2.frondsd", "ms.frondms", "ms.frondmsp", NAND_FILE,
+                "slot.json", "slot2.json") + ZaurusImages.companions
+            val present = siblings.filter { File(files, it).isFile }.toTypedArray()
+            if (!MachineStore.publish(files.path, dest.path, present)) return "Couldn't save the session."
             File(dest, "session.frond.settings.json").takeIf { it.isFile }?.delete()
             val name = freeName(context, displayName(context, from)?.substringBeforeLast('.')?.takeIf { it.isNotBlank() } ?: device.label)
             // The packed card becomes a new card in Cards.
@@ -922,24 +918,14 @@ internal fun removeStaleImports(root: File, now: Long) {
     }
 }
 
-internal fun ignoredName(name: String) =
-    name.contains(".frond.tmp-") || name.contains(".frondsd.tmp-") ||
-        name.contains(".frondms.tmp-") || name.contains(".frondsd.journal-") || name.contains(".frondmsp.journal-") ||
-        name.contains(".frondms.journal-") || name.contains(".frondnand.tmp-") || name.contains(".frondnand.journal-") ||
-        name.contains(".frondcf.tmp-") || name.contains(".frondcf.journal-") || name.contains(".gen-") ||
-        ZaurusImages.ignoresJournal(name)
+internal fun ignoredName(name: String) = MachineStore.ignored(name)
 
 // Where the core writes a Save a copy: the ARM core takes the folder, the 68k core writes one
 // session file and needs its path.
 internal fun copySavePath(copy: File, runs68k: Boolean): String =
     if (runs68k) File(copy, "session.frond").path else copy.path
 
-internal fun packableName(name: String): Boolean {
-    if (ignoredName(name) || '/' in name || '\\' in name) return false
-    return name in ZaurusImages.companions || name == "sd.frondsd" || name == "sd2.frondsd" || name == "ms.frondms" || name == "ms.frondmsp" || name == NAND_FILE || name == "slot.json" || name == "slot2.json" ||
-        name.endsWith(".frond.settings.json") ||
-        (name.endsWith(".frond") && !name.endsWith(".frond.new"))
-}
+internal fun packableName(name: String) = MachineStore.packable(name)
 
 internal fun siboSsdName(name: String): Boolean =
     name.none { it == '/' || it == '\\' || it == '\r' || it == '\n' || it == '\u0000' } &&
@@ -1209,10 +1195,7 @@ internal fun baseName(name: String, taken: Set<String>): String {
 
 // The next free "<base> N" for a copy of `name`, counting up from 2.
 internal fun copyName(name: String, taken: Set<String>): String {
-    val base = baseName(name, taken)
-    var n = 2
-    while ("$base $n" in taken) n++
-    return "$base $n"
+    return MachineStore.freeName(baseName(name, taken), true, taken.toTypedArray())
 }
 
 internal const val COPY_CANCELLED = "Copy cancelled."
@@ -1314,8 +1297,9 @@ internal fun copyMachine(from: File, dest: File, free: Long, copyCard: Boolean =
         .sumOf { if (it.first == ZaurusImages.CF) allocated(it.second) else if (sparseNand && it.first == NAND_FILE) allocatedSize(it.second) + (nandJournal?.length() ?: 0L)
             else it.second.length() } + ssds.sumOf { it.length() }
     if (free < needed + (16L shl 20)) return "Not enough free space to duplicate this machine. It needs ${needed / 1_000_000 + 1} MB."
+    if (!MachineStore.reserve(dest.absoluteFile.parent!!, dest.name)) return "Couldn't duplicate the session."
     return try {
-        if (!dest.mkdirs() || !File(dest, COPY_PART).createNewFile()) throw IOException("no folder")
+        if (!File(dest, COPY_PART).createNewFile()) throw IOException("no folder")
         val buffer = ByteArray(1 shl 20)
         if (ssds.isNotEmpty()) {
             val folder = File(dest, "cards")
@@ -1382,7 +1366,10 @@ internal fun deleteMachine(sessions: File, dir: File, name: String, keepCard: Bo
             return if (it == "Delete cancelled.") COPY_CANCELLED else it
         }
         var gone = false
-        locked { gone = dir.deleteRecursively() }
+        locked {
+            gone = MachineStore.removeContents(dir.path, Cards.RUN_LOCK) &&
+                File(dir, Cards.RUN_LOCK).delete() && dir.delete()
+        }
         return if (gone) null else "Couldn't delete the session."
     }
 }
@@ -1428,10 +1415,8 @@ internal fun duplicateMachine(sessions: File, from: File, dest: File, cancelled:
         if (cardFile != null && !holds) return failed
         SlotCopy(slot, card, holds, slot.link ?: if (holds) slot.card else null)
     }
-    if (wanted == CardChoice.COPY && copies.any { !it.holds && it.linkTo != null }) return "Its card isn't in it. Link it or leave it out."
-    val hadCard = copies.any { it.holds || it.linkTo != null }
-    // No library card: whatever the folder has is copied; reconcile moves the copy's card in.
-    val choice = if (!hadCard) CardChoice.COPY else wanted
+    val choice = MachineStore.duplicateChoice(wanted, copies.any { it.holds || it.linkTo != null },
+        copies.any { !it.holds && it.linkTo != null }) ?: return "Its card isn't in it. Link it or leave it out."
     // frond-68k's saved changes beside a card go into its file first, so the copy has them.
     if (choice == CardChoice.COPY)
         for (n in 0 until Cards.SLOTS) if (copies[n].holds) Cards.settleGenerations(library, from, n)?.let { return it }

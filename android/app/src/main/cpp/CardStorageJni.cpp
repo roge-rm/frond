@@ -17,6 +17,8 @@
 
 #include "device_profile5.h"
 #include "Peripherals.h"
+#include "session/MachineStore.h"
+#include <unordered_set>
 #include "spitz_nand.h"
 #include "storage/CardFile.h"
 #include "storage/FatImage.h"
@@ -594,3 +596,72 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_Peripherals_card(
         {utf8(env, modem), utf8(env, ethernet), utf8(env, waveLan), utf8(env, gsm), bool(storageBusy)}, insert);
     return result ? env->NewStringUTF(result.command) : nullptr;
 }
+
+#define MACHINE(method) Java_com_rm_frond_MachineStore_##method
+
+namespace {
+std::vector<std::string> machineNames(JNIEnv* env, jobjectArray names) {
+    std::vector<std::string> result;
+    const jsize count = env->GetArrayLength(names);
+    for (jsize i = 0; i < count; ++i) {
+        auto value = static_cast<jstring>(env->GetObjectArrayElement(names, i));
+        check(env);
+        result.push_back(utf8(env, value));
+        env->DeleteLocalRef(value);
+    }
+    return result;
+}
+}
+
+extern "C" JNIEXPORT jstring JNICALL MACHINE(freeName)(JNIEnv* env, jclass, jstring base,
+                                                       jboolean duplicate, jobjectArray names) {
+    return guarded(env, jstring(nullptr), [&] {
+        const auto list = machineNames(env, names);
+        const std::unordered_set<std::string> used(list.begin(), list.end());
+        return java(env, frondMachine::freeName(utf8(env, base), duplicate,
+            [&](const std::string& name) { return used.count(name); }));
+    });
+}
+
+extern "C" JNIEXPORT jint JNICALL MACHINE(checkImport)(JNIEnv*, jclass, jlong magic, jlong version, jboolean known) {
+    return static_cast<jint>(frondMachine::checkImport(magic, version, known));
+}
+
+extern "C" JNIEXPORT jboolean JNICALL MACHINE(ignored)(JNIEnv* env, jclass, jstring name) {
+    return guarded(env, jboolean(false), [&] { return jboolean(frondMachine::ignored(utf8(env, name))); });
+}
+
+extern "C" JNIEXPORT jboolean JNICALL MACHINE(packable)(JNIEnv* env, jclass, jstring name) {
+    return guarded(env, jboolean(false), [&] { return jboolean(frondMachine::packable(utf8(env, name), true)); });
+}
+
+extern "C" JNIEXPORT jboolean JNICALL MACHINE(canExport)(JNIEnv*, jclass, jboolean locked, jboolean disk,
+                                                        jboolean sibo, jboolean linked) {
+    return frondMachine::canExport(locked, disk, sibo, linked);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL MACHINE(publish)(JNIEnv* env, jclass, jstring source, jstring target,
+                                                      jobjectArray names) {
+    return guarded(env, jboolean(false), [&] {
+        frondMachine::Moves moves;
+        for (const auto& name : machineNames(env, names)) moves.emplace_back(name, name);
+        return jboolean(frondMachine::publish(utf8(env, source), utf8(env, target), moves));
+    });
+}
+
+extern "C" JNIEXPORT jboolean JNICALL MACHINE(removeContents)(JNIEnv* env, jclass, jstring dir, jstring lock) {
+    return guarded(env, jboolean(false), [&] {
+        return jboolean(frondMachine::removeContents(utf8(env, dir), utf8(env, lock)));
+    });
+}
+extern "C" JNIEXPORT jboolean JNICALL MACHINE(reserve)(JNIEnv* env, jclass, jstring root, jstring id) {
+    return guarded(env, jboolean(false), [&] { return jboolean(frondMachine::reserve(utf8(env, root), utf8(env, id))); });
+}
+
+extern "C" JNIEXPORT jint JNICALL MACHINE(duplicateCards)(JNIEnv*, jclass, jint choice, jboolean hasCard,
+                                                         jboolean linkAway) {
+    using frondMachine::Cards;
+    if (choice < 0 || choice > static_cast<jint>(Cards::None)) return static_cast<jint>(Cards::Missing);
+    return static_cast<jint>(frondMachine::duplicateCards(static_cast<Cards>(choice), hasCard, linkAway));
+}
+#undef MACHINE
