@@ -529,24 +529,7 @@ class MipsRunner {
         return matches(*tags) || (two && matches(tags[span >> shift]));
     }
 
-    // Retire refill controls after runPage advances Random. EXL masks
-    // interrupts and a TLB write cannot remap the KSEG0 instruction stream.
-    [[gnu::noinline]] static bool refillControl(MipsCpu& c, MipsBus::FlatRam ram, unsigned pa, uint32_t& last) {
-        if (c.pc >> 29 != 4 || c.delay || uint64_t(pa) + 4 > ram.size ||
-            c.cp0.reg[1] > 31 || c.cp0.reg[18] & 3) return false;
-        uint32_t op;
-        memcpy(&op, ram.base + pa, 4);
-        auto move = op & 0xffe0ffff;
-        if (move != 0x40004000 && move != 0x40801000 &&
-            move != 0x40801800 && op != 0x42000006) return false;
-        last = c.pc;
-        c.stepSystem();
-        return true;
-    }
-
-#if defined(FROND_MIPS_EXPERIMENT) || defined(FROND_MIPS_REFILL_ONLY)
 #include "mips_trace_refill.h"
-#endif
 
     unsigned runBudget(MipsCpu& c, MipsBus::FlatRam ram, unsigned pa, unsigned left, uint32_t& last) {
         const unsigned budget = clockBudget();
@@ -570,19 +553,12 @@ class MipsRunner {
                 pa = (pa & ~1023u) | (c.pc & 1023);
                 if (n < room) {
                     if (!(c.cp0.reg[12] & 2)) break;
-#if defined(FROND_MIPS_EXPERIMENT) || defined(FROND_MIPS_REFILL_ONLY)
-                    if (refillBlocks) {
-                        bool returned = false;
-                        unsigned k = runRefill(c, ram, pa, room - n, last, returned);
-                        count += k;
-                        if (!k || returned || count == left || !(c.pc & 1023)) break;
-                        pa += 4 * k;
-                        continue;
-                    }
-#endif
-                    if (!refillControl(c, ram, pa, last)) break;
-                    if (++count == left || (c.pc & 1023) == 0) break;
-                    pa += 4;
+                    if (!refillBlocks) refillBlocks.reset(new RefillBlock[64]);
+                    bool returned = false;
+                    unsigned k = runRefill(c, ram, pa, room - n, last, returned);
+                    count += k;
+                    if (!k || returned || count == left || !(c.pc & 1023)) break;
+                    pa += 4 * k;
                 }
             } else if (!batchPage(c.pc & ~1023u) || !mapped(c, c.pc, pa, 4, false)) break;
         }
@@ -655,10 +631,6 @@ class MipsRunner {
         fast = !single && env && !std::strcmp(env, "1");
         env = std::getenv("FROND_MIPS_LINES");
         lineRuns = !single && env && !std::strcmp(env, "1");
-#if defined(FROND_MIPS_EXPERIMENT) || defined(FROND_MIPS_REFILL_ONLY)
-        env = std::getenv("FROND_MIPS_REFILL");
-        if (!single && env && !std::strcmp(env, "1")) refillBlocks.reset(new RefillBlock[64]);
-#endif
         env = std::getenv("FROND_MIPS_NATIVE");
         if (!single && env && !std::strcmp(env, "1")) native.reset(new MipsNative);
     }
