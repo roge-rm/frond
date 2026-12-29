@@ -169,6 +169,11 @@ struct OpenDbInfo {
     uint16_t records{0};
 };
 
+// The longest request that writing the database takes, with what goes around the data.
+size_t LongestWrite(const PalmDb& db);
+// The most a Palm OS memory chunk holds before DLP 1.4. A handheld may stop answering after a longer request.
+constexpr uint32_t dlpLargestRequest = 65505;
+
 // The desktop's DLP calls. Each returns the handheld's error code, or a negative value when
 // the line failed (see LinkError()).
 class DlpClient {

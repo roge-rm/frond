@@ -35,11 +35,11 @@ constexpr char forbiddenInNames[] = "\\/:*?\"<>|";
 constexpr size_t maxDbName = 31, maxPath = 255, sinkPart = 4096;
 constexpr uint32_t filePart = 8192, listBytes = 4000, listMost = 65000, blockPart = 0xf000;
 constexpr size_t maxEntries = 50000, maxDatabaseBytes = size_t(256) << 20, maxManifestBytes = 16 << 20;
-// The most a Palm OS memory chunk holds, and a whole request has to fit in one. The T|X doesn't refuse one that's
-// longer, it stops answering. A DLP 1.4 handheld takes more, in a way that isn't known.
-constexpr uint32_t largestMessage = 65505;
-// What goes around the data of a WriteRecord, a WriteResource, and an app or sort info block.
-constexpr size_t recordWrap = 14, resourceWrap = 16, blockWrap = 10;
+// A whole request has to fit in this. The T|X doesn't refuse a longer one, it stops answering. A DLP 1.4 handheld takes
+// more, in a way that isn't known.
+constexpr uint32_t largestMessage = dlpLargestRequest;
+// PADP takes about half a minute for this much, so a longer copy is only counted before it replaces the old one.
+constexpr uint64_t slowCheckMost = 128 << 10;
 constexpr uint8_t dbModeRead = 0x80, dbModeWrite = 0x40, dbModeSecret = 0x10;
 constexpr uint16_t cardNotPresent = 0x2903, enumerationEmpty = 0x290d;
 constexpr uint64_t pingNs = 5000000000;
@@ -191,7 +191,7 @@ class Palm final : public PalmSession {
         if (!lost && handheld) {
             const bool stopped = Cancelled() || ReadOnly();
             ending = true;
-            if (dlp->EndOfSync(stopped ? dlpTermUserCancel : dlpTermNormal) >= 0) handheld->Finish();
+            if (dlp->EndOfSync(stopped ? dlpTermUserCancel : broken ? dlpTermOther : dlpTermNormal) >= 0) handheld->Finish();
         }
         handheld.reset();
         if (own) own->Close();
@@ -1115,8 +1115,23 @@ class Palm final : public PalmSession {
 
     using Step = std::function<Error(const std::string& item, uint64_t done)>;
 
+    // Whether an old handheld has another of that name, built in when this one is in memory or the other way round.
+    Error OneOfName(const DbInfo& about) {
+        std::vector<DbInfo> list;
+        const bool rom = !InRom(about);
+        const bool listed = rom && romList;
+        if (!listed) {
+            const Error e = ListDbs(rom, list);
+            if (!e.ok()) return e;
+            if (rom) romList = list;
+        }
+        if (!Taken(listed ? *romList : list, about.name)) return {};
+        return {ErrorCode::unsupported, Utf8(about.name), 0, true, "The handheld has two of that name, and which one it gives can't be told."};
+    }
+
     // A whole database. missing counts records the handheld has in its count and can't find; without it they're an error.
-    Error ReadDb(const DbInfo& about, PalmDb& db, const Step& step, size_t* missing) {
+    // flags gets each record's flags as they came, as the archived one has no place in a file.
+    Error ReadDb(const DbInfo& about, PalmDb& db, const Step& step, size_t* missing, Bytes* flags = nullptr) {
         const std::string name = Utf8(about.name);
         if (renames) {
             // The same name can be built in and in memory, and opening it takes the one in memory.
@@ -1125,6 +1140,9 @@ class Palm final : public PalmSession {
             if (rc) return Failed(rc, name);
             if (InRom(there.db) != InRom(about))
                 return {ErrorCode::unsupported, name, 0, true, "The handheld has two of that name and only gives the other one."};
+        } else {
+            const Error e = OneOfName(about);
+            if (!e.ok()) return e;
         }
         db = {};
         db.name = about.name;
@@ -1142,7 +1160,10 @@ class Palm final : public PalmSession {
         for (uint32_t i = 0; !rc && e.ok() && i < open.records; ++i) {
             if (!(e = step(name, total)).ok()) break;
             PalmRecord r;
-            rc = db.Resource() ? dlp->ReadResourceByIndex(handle, uint16_t(i), r) : dlp->ReadRecordByIndex(handle, uint16_t(i), r);
+            DlpRecord got;
+            if (db.Resource()) rc = dlp->ReadResourceByIndex(handle, uint16_t(i), r);
+            else if (!(rc = dlp->ReadPimRecordByIndex(handle, uint16_t(i), got)))
+                r = {got.uid, uint8_t((got.flags & 0xf0) | got.category), 0, 0, std::move(got.data)};
             if (rc == dlpErrNotFound && missing) {
                 ++*missing;
                 rc = 0;
@@ -1150,7 +1171,9 @@ class Palm final : public PalmSession {
             }
             total += r.data.size();
             if (total > maxDatabaseBytes) rc = dlpErrLimit;
-            if (!rc) db.records.push_back(std::move(r));
+            if (rc) break;
+            db.records.push_back(std::move(r));
+            if (flags) flags->push_back(got.flags);
         }
         if (rc) e = Failed(rc, name);
         if (!Dead()) dlp->CloseDB(handle);
@@ -1186,11 +1209,8 @@ class Palm final : public PalmSession {
 
     // Whether the handheld can take it, before anything is written.
     Error Fits(const PalmDb& db) const {
-        const auto large = [&] { return Error{ErrorCode::unsupported, Utf8(db.name), dlpErrLimit, true, "It has a part that's too large for this handheld."}; };
-        if (std::max(db.appInfo.size(), db.sortInfo.size()) + blockWrap > maxMessage) return large();
-        for (const auto& r : db.records)
-            if (r.data.size() + (db.Resource() ? resourceWrap : recordWrap) > maxMessage) return large();
-        return {};
+        if (LongestWrite(db) <= maxMessage) return {};
+        return {ErrorCode::unsupported, Utf8(db.name), dlpErrLimit, true, "It has a part that's too large for this handheld."};
     }
 
     // Whether it fits in the memory that's free, with freed more to come. A handheld with no room left for a request
@@ -1220,8 +1240,39 @@ class Palm final : public PalmSession {
         return !rc || rc == dlpErrNotFound ? Left::nothing : Left::maybe;
     }
 
-    // Makes a new database under a name that's free. With an error, left says whether part of it is there.
-    Error WriteDb(const PalmDb& db, const std::string& native, Job& job, Left& left) {
+    // Reads back what was written and compares it. Deleted records weren't sent, and the handheld sets the dirty and busy
+    // flags and an ID that was 0 by itself.
+    Error Compare(const PalmDb& db, const std::string& native, const Job& job, uint64_t total) {
+        const std::string name = Utf8(db.name);
+        if (options.route != Route::usb && options.route != Route::network && Room(db) > slowCheckMost) return {};
+        DbInfo about;
+        about.name = native, about.attributes = db.attributes & dbResource, about.misc = 0x40;
+        PalmDb there;
+        Bytes flags;
+        const Error e = ReadDb(about, there, [&](const std::string&, uint64_t) { return job.Go(Progress::Stage::writing, name, total, total); }, nullptr, &flags);
+        if (!e.ok()) return e;
+        size_t at = 0;
+        bool same = there.appInfo == db.appInfo && there.sortInfo == db.sortInfo;
+        for (const auto& r : db.records) {
+            if (!db.Resource() && (r.attributes & recDeleted)) continue;
+            if (!same || at >= there.records.size()) return Differs(name);
+            const auto& t = there.records[at];
+            same = t.data == r.data;
+            if (db.Resource()) same = same && t.type == r.type && t.id == r.id;
+            else
+                same = same && (!r.uid || t.uid == r.uid) && !((t.attributes ^ r.attributes) & (recSecret | recCategoryMask)) &&
+                       !(flags[at] & (recDeleted | recArchived));
+            ++at;
+        }
+        return same && at == there.records.size() ? Error{} : Differs(name);
+    }
+    static Error Differs(const std::string& name) {
+        return {ErrorCode::failed, name, 0, true, "What the handheld kept isn't the same as what was sent."};
+    }
+
+    // Makes a new database under a name that's free, and reads it back when it takes another one's place. With an error,
+    // left says whether part of it is there.
+    Error WriteDb(const PalmDb& db, const std::string& native, Job& job, Left& left, bool compare) {
         const std::string name = Utf8(db.name);
         uint64_t total = db.appInfo.size() + db.sortInfo.size(), done = 0;
         for (const auto& r : db.records) total += r.data.size();
@@ -1255,6 +1306,7 @@ class Palm final : public PalmSession {
         if (rc) e = Failed(rc, name, true, false);
         if (!Dead() && (rc = dlp->CloseDB(handle)) && e.ok()) e = Failed(rc, name, true, false);
         if (e.ok()) e = job.Go(Progress::Stage::writing, name, total, total);
+        if (e.ok() && compare) e = Compare(db, native, job, total);
         if (!e.ok()) left = Delete(native);
         return e;
     }
@@ -1300,7 +1352,7 @@ class Palm final : public PalmSession {
             if (!(e = HasRoom(db, 0, TextFor(dlpErrMemory).c_str())).ok()) return e;
             if (!(e = job.Begin(name)).ok()) return e;
             Left left;
-            if (!(e = WriteDb(db, db.name, job, left)).ok()) {
+            if (!(e = WriteDb(db, db.name, job, left, false)).ok()) {
                 if (left == Left::maybe) Name(e, report, "Part of it may be on the handheld as " + name + ".");
                 return e;
             }
@@ -1313,7 +1365,7 @@ class Palm final : public PalmSession {
         if (mode == WriteMode::create) return {ErrorCode::alreadyExists, name, 0, true, TextFor(dlpErrAlreadyExists)};
         if (old->attributes & dbOpen) return {ErrorCode::busy, name, 0, true, TextFor(dlpErrBusy)};
         if (old->attributes & dbReadOnly) return {ErrorCode::refused, name, 0, true, "The database is read-only."};
-        return renames ? ReplaceDb(db, list, dates ? &times : nullptr, job, report) : ReplaceByCopy(db, *old, job, report);
+        return renames ? ReplaceDb(db, list, dates ? &times : nullptr, job, report) : ReplaceByCopy(db, *old, dates, job, report);
     }
 
     static void Name(Error& e, JobReport& report, const std::string& what) {
@@ -1338,7 +1390,7 @@ class Palm final : public PalmSession {
         Error e = HasRoom(db, 0, full);
         if (!e.ok() || !(e = job.Begin(name)).ok()) return e;
         Left left;
-        if (!(e = WriteDb(db, from, job, left)).ok()) {
+        if (!(e = WriteDb(db, from, job, left, true)).ok()) {
             if (left == Left::maybe) Name(e, report, "Part of the new one may be on the handheld as " + made + ". " + name + " is as it was before.");
             else if (e.code == ErrorCode::noSpace) e.message = full;
             else if (e.code == ErrorCode::uncertain) e.code = ErrorCode::failed, e.retrySafe = true;
@@ -1399,11 +1451,12 @@ class Palm final : public PalmSession {
 
     // For a handheld that can't rename: the old one is saved on this side and checked, then deleted, and put back if the
     // new one doesn't go on. In between, the handheld has neither.
-    Error ReplaceByCopy(const PalmDb& db, const DbInfo& old, Job& job, JobReport& report) {
+    Error ReplaceByCopy(const PalmDb& db, const DbInfo& old, bool dates, Job& job, JobReport& report) {
         const std::string name = Utf8(db.name);
         if (options.recoveryFolder.empty()) return {ErrorCode::unsupported, name, 0, true, NoReplace()};
         PalmDb original;
-        Error e = ReadDb(old, original, [&](const std::string& item, uint64_t done) { return job.Go(Progress::Stage::reading, item, done); }, nullptr);
+        Bytes flags;
+        Error e = ReadDb(old, original, [&](const std::string& item, uint64_t done) { return job.Go(Progress::Stage::reading, item, done); }, nullptr, &flags);
         if (!e.ok() || !(e = Fits(original)).ok()) return e;
         if (!(e = HasRoom(db, Room(original), "The handheld doesn't have room for it. The old one is as it was.")).ok()) return e;
         Bytes file, check;
@@ -1429,13 +1482,22 @@ class Palm final : public PalmSession {
         }
         report.changed = true;
         Left left;
-        if ((e = WriteDb(db, db.name, job, left)).ok()) return finish({});
+        if ((e = WriteDb(db, db.name, job, left, true)).ok()) {
+            if (dates) report.message += name + " has new dates. ";
+            return finish({});
+        }
         if (left == Left::nothing) {
             shielded = true;
             Left rest = Left::maybe;
-            const bool back = !Dead() && WriteDb(original, db.name, job, rest).ok();
+            const bool back = !Dead() && WriteDb(original, db.name, job, rest, true).ok();
             shielded = false;
+            // Records marked as deleted aren't written back, and an archived one of those still has its data.
+            if (back && std::any_of(flags.begin(), flags.end(), [](uint8_t f) { return f & (recDeleted | recArchived); })) {
+                Name(e, report, "The old one was put back with new dates and without its deleted and archived records. A whole copy is in " + saved + ".");
+                return e;
+            }
             if (back) {
+                report.message += name + " has new dates. ";
                 report.changed = false;
                 report.rollback = Rollback::done;
                 if (e.code == ErrorCode::uncertain) e.code = ErrorCode::failed, e.retrySafe = true;
@@ -1462,6 +1524,7 @@ class Palm final : public PalmSession {
     std::unique_ptr<DlpVfs> vfs;
     Card card;  // the one the last checked path is on
     uint32_t maxMessage{largestMessage};
+    std::optional<std::vector<DbInfo>> romList;  // what's built in, for a handheld that can't look up a name
     bool renames{false};  // DLP 1.2: SetDBInfo, FindDB and lists of more than one
     bool lost{false}, broken{false}, ending{false};
     bool held{false};  // the gate kept a request back
@@ -1649,8 +1712,14 @@ Result<std::unique_ptr<PalmSession>> OpenPalm(NetworkLink& network, const PalmOp
     if (!listener) return {{ErrorCode::busy, {}, 0, true, "Port 14238 is in use."}, {}};
     const uint64_t end = network.NowNs() + Ms(options.openMs);
     std::unique_ptr<ByteLink> connection;
-    for (uint64_t now; !connection && (now = network.NowNs()) < end;)
-        connection = listener->Accept(int(std::min<uint64_t>((end - now) / 1000000 + 1, 1000)));
+    int early = 0;
+    for (uint64_t now; !connection && (now = network.NowNs()) < end;) {
+        const uint64_t wait = std::min<uint64_t>((end - now) / 1000000 + 1, 1000);
+        connection = listener->Accept(int(wait));
+        // A wake ends a wait early once, a closed listener ends every one.
+        early = network.NowNs() - now < Ms(int(wait)) / 2 ? early + 1 : 0;
+        if (!connection && early > 3) return {{ErrorCode::cancelled, {}, 0, true, "Stopped before the handheld started a HotSync."}, {}};
+    }
     if (!connection) return {{ErrorCode::timedOut, {}, 0, true, "The handheld didn't start a HotSync."}, {}};
     ByteLink& link = *connection;
     return OpenOn(link, nullptr, over, std::move(connection));

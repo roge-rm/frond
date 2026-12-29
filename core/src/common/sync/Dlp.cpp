@@ -1,5 +1,6 @@
 #include "Dlp.h"
 
+#include <algorithm>
 #include <cstring>
 
 namespace frondSync {
@@ -316,6 +317,7 @@ int ReadEntry(DlpClient& dlp, bool resource, uint8_t handle, uint32_t key, PalmR
     const uint8_t function = resource ? dlpReadResource : dlpReadRecord;
     const uint8_t argument = resource || byId ? 0x20 : 0x21;
     PalmRecord entry;
+    uint8_t flags = 0;
     size_t total = 0;
     bool wrapped = false;  // the size field wrapped: total is unknown until a short reply
     for (size_t offset = 0;; offset = entry.data.size()) {
@@ -349,7 +351,9 @@ int ReadEntry(DlpClient& dlp, bool resource, uint8_t handle, uint32_t key, PalmR
             }
         } else {
             total = reported;
-            if (!resource && recordFlags && (header[8] & recDeleted) && count == 0) total = 0;
+            if (!resource) flags = header[8];
+            // A deleted record can say the size it had and send nothing.
+            if ((flags & recDeleted) && count == 0) total = 0;
             if (count > reported) {
                 wrapped = true;
                 total = reported;  // the low 16 bits
@@ -361,8 +365,8 @@ int ReadEntry(DlpClient& dlp, bool resource, uint8_t handle, uint32_t key, PalmR
                 entry.id = Get16(header + 4);
             } else {
                 entry.uid = Get32(header) & 0xffffff;
-                entry.attributes = uint8_t((header[8] & 0xf0) | (header[9] & 0x0f));
-                if (recordFlags) *recordFlags = header[8];
+                entry.attributes = uint8_t((flags & 0xf0) | (header[9] & 0x0f));
+                if (recordFlags) *recordFlags = flags;
                 if (recordIndex) *recordIndex = Get16(header + 4);
             }
         }
@@ -481,12 +485,19 @@ int DlpClient::ReadResourceEx(uint8_t handle, uint16_t index, PalmRecord& out) {
     }
 }
 
+size_t LongestWrite(const PalmDb& db) {
+    constexpr size_t block = 10, record = 14, resource = 16;
+    const size_t info = std::max(db.appInfo.size(), db.sortInfo.size());
+    size_t longest = info ? info + block : 0;
+    for (const auto& r : db.records) longest = std::max(longest, r.data.size() + (db.Resource() ? resource : record));
+    return longest;
+}
+
 int DlpClient::WriteRecord(uint8_t handle, uint8_t flags, const PalmRecord& r, uint32_t& newUid) {
     std::vector<DlpArg> answer;
     Out o;
-    // Attributes carry only the deleted, dirty, busy, secret and archived bits; the category
-    // goes on its own.
-    o.U8(handle).U8(uint8_t(flags | 0x80)).U32(r.uid).U8(uint8_t(r.attributes & 0xf8)).U8(uint8_t(r.attributes & 0x0f)).Raw(r.data);
+    // The low bits are the category, which goes on its own. The archived flag shares one of them.
+    o.U8(handle).U8(uint8_t(flags | 0x80)).U32(r.uid).U8(uint8_t(r.attributes & 0xf0)).U8(uint8_t(r.attributes & 0x0f)).Raw(r.data);
     const int rc = Call(dlpWriteRecord, {{0x20, o.b}}, answer);
     if (rc) return rc;
     const DlpArg* a = Find(answer, 0x20);

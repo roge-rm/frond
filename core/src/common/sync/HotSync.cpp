@@ -205,12 +205,12 @@ struct Session {
     }
 
     bool Installable(const PalmDb& db, std::string& why) const {
-        if (db.appInfo.size() > 0xffff || db.sortInfo.size() > 0xffff)
-            return why = "The database has a block over 64 KB.", false;
-        for (const auto& r : db.records)
-            if (r.data.size() > 0xffff - 10 || (sys.maxRecordSize && r.data.size() > sys.maxRecordSize))
-                return why = "A record or resource is too large for this handheld.", false;
-        return true;
+        const uint32_t told = sys.maxRecordSize ? sys.maxRecordSize : dlpLargestRequest;
+        const uint32_t most = dlp.LargeEntries() ? told : std::min(told, dlpLargestRequest);
+        bool fits = LongestWrite(db) <= most && db.appInfo.size() <= 0xffff && db.sortInfo.size() <= 0xffff;
+        for (const auto& r : db.records) fits = fits && r.data.size() <= 0xffff - 10;
+        if (!fits) why = db.name + " has a part that's too large for this handheld.";
+        return fits;
     }
 
     bool WriteDatabase(const PalmDb& db, std::string& why) {
