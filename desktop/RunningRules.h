@@ -432,6 +432,7 @@ inline QString subtitle(const Traits& t, bool fastEngine, const QString& deviceN
 inline QString screenshotName(const QString& machine, const QString& stamp) {
     QString name = machine;
     for (auto c : QStringLiteral("\\/:*?\"<>|")) name.replace(c, '_');
+    name.replace(QRegularExpression(QStringLiteral("[.]{2,}")), "_");
     name = name.trimmed();
     if (name.isEmpty()) name = QStringLiteral("Palm");
     return QString::fromStdString(frondControl::MachineControl::screenshotName(name.toStdString(), stamp.toStdString()));

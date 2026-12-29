@@ -101,7 +101,7 @@ object RunningMenu {
 
     // The file name of a screenshot, from the machine's name and the time as yyyyMMdd-HHmmss.
     fun screenshotName(machine: String, stamp: String): String {
-        val safe = machine.replace(Regex("""[\\/:*?"<>|]"""), "_").trim().ifEmpty { "Palm" }
+        val safe = machine.replace(Regex("""[\\/:*?"<>|]|[.]{2,}"""), "_").trim().ifEmpty { "Palm" }
         return MachineControl.screenshotName(safe, stamp).orEmpty()
     }
 

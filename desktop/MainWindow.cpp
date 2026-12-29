@@ -1358,7 +1358,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     zaurusRemoteRelease->setSingleShot(true);
     connect(zaurusRemoteRelease, &QTimer::timeout, this, [this] {
         if (client.running() && !sendControl(frondControl::Action::Remote, false, zaurusRemoteKey)) {
-            zaurusRemoteRelease->start(100);
+            if (!zaurusRemoteKey.isEmpty()) zaurusRemoteRelease->start(100);
             return;
         }
         zaurusRemoteKey.clear();
@@ -7575,7 +7575,17 @@ void MainWindow::askMagicCapPackage() {
 }
 bool MainWindow::sendControl(frondControl::Action action, bool on, const QString& value) {
     const auto request = frondControl::MachineControl(int(runningDevice)).request(action, on, value.toStdString());
-    return request && send(QString::fromLatin1(request.command), QString::fromStdString(request.argument));
+    if (!request) {
+        if (action == frondControl::Action::Remote && !on) {
+            zaurusRemoteKey.clear();
+            refresh();
+        }
+        failure(request.result == frondControl::Result::Unsupported
+                    ? tr("This control is unavailable on this machine.")
+                    : tr("This control setting is invalid."));
+        return false;
+    }
+    return send(QString::fromLatin1(request.command), QString::fromStdString(request.argument));
 }
 bool MainWindow::send(const QString& command, const QString& argument) {
     if (!client.request(command, argument)) return false;
