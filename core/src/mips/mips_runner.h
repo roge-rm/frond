@@ -23,6 +23,90 @@ class MipsRunner {
     std::vector<Block> blocks{1024};
     bool single;
     bool lineRuns = false;
+    bool fast = false;
+    struct Lite {
+        uint32_t op, inputs;
+        uint8_t dest, bytes;
+        bool alu, branch, store;
+    };
+    std::vector<Lite> lite;
+
+    // Link branches inside one translated page. Recheck each word after stores.
+    unsigned runFast(MipsCpu& c, uint32_t pa, unsigned left, uint32_t& last) {
+        unsigned limit = std::min(left, 32u);
+        if (c.cp0.reg[1] > 31 || c.cp0.reg[6] > c.cp0.reg[1]) return 0;
+        if (!canBatch(c.pc, limit * 6) || (c.cp0.reg[18] & 3)) return 0;
+        auto page = c.bus.direct(pa & ~1023u, 1024);
+        if (!page) return 0;
+        auto& t = c.cost;
+        uint32_t start = c.pc;
+        unsigned count = 0, clocks = 0;
+        unsigned lineMask = (c.cp0.reg[16] & 32) ? 31 : 15;
+        unsigned line = ~0u;
+        while (count < limit && ((c.pc ^ start) < 1024) && !(c.pc & 3)) {
+            unsigned off = c.pc & 1023;
+            uint32_t op;
+            memcpy(&op, page + off, 4);
+            auto& a = lite[c.pc >> 2 & 4095];
+            if (a.op != op) {
+                unsigned m = op >> 26, f = op & 63, rt = op >> 16 & 31;
+                bool store = m == 40 || m == 41 || m == 43;
+                bool mem = store || m == 32 || m == 33 || (m >= 35 && m <= 37);
+                bool branch = m == 4 || m == 5;
+                bool alu = (m >= 9 && m <= 15) || m == 25 ||
+                    (!m && (f == 0 || f == 2 || f == 3 || f == 4 || f == 6 || f == 7 ||
+                    f == 33 || (f >= 35 && f <= 39) || f == 42 || f == 43));
+                if (!(mem || branch || alu)) break;
+                unsigned inputs = m == 15 ? 0 : 1u << (op >> 21 & 31);
+                if (!m || store || branch) inputs |= 1u << rt;
+                unsigned bytes = mem ? 1u << std::min(2u, m & 3) : 0;
+                a = {op, inputs & ~1u, uint8_t(m ? rt : op >> 11 & 31), uint8_t(bytes), alu, branch, store};
+            }
+            if (a.branch && c.delay) break;
+            unsigned va = 0, addr = 0;
+            if (a.bytes) {
+                va = c.r[op >> 21 & 31] + int16_t(op);
+                if (!guard(c, va, addr, a.bytes, true, a.store)) break;
+            }
+            if (line != (off & ~lineMask)) {
+                unsigned phys = (pa & ~1023u) | off;
+                if (!hit(c, c.pc, phys, false) || (count && !canBatch(c.pc, limit * 6))) break;
+                c.cop = 0;
+                c.uncached = c.refill = false;
+                c.access(MipsBus::Fetch, c.pc, phys, 4);
+                line = off & ~lineMask;
+            }
+            // Count pairing and data dependencies using the cached input mask.
+            bool load = a.bytes && !a.store;
+            bool stall = a.inputs >> t.load & 1;
+            bool previous = a.inputs >> t.previousLoad & 1;
+            bool pair = t.pair && c.pc == t.pairPc && a.alu && !(a.inputs >> t.pairDest & 1)
+                        && (!a.dest || a.dest != t.pairDest) && !previous;
+            clocks += 1 - pair + (stall ? 2 : previous || (t.store && load));
+            t.pair = !pair && a.alu && !(c.pc & 4);
+            t.pairPc = c.pc + 4;
+            t.pairDest = a.dest;
+            t.previousLoad = pair || stall ? 0 : t.load;
+            t.load = load ? a.dest : 0;
+            t.store = a.store;
+            if (a.branch) {
+                bool eq = c.r[op >> 21 & 31] == c.r[op >> 16 & 31];
+                c.predict(eq == (op >> 26 == 4), c.pc + 4 + uint32_t(int16_t(op)) * 4);
+            }
+            last = c.pc;
+            c.decodedStep(op, 4, op, mips16::Normal);
+            if (a.bytes) c.access(a.store ? MipsBus::Write : MipsBus::Read, va, addr, a.bytes);
+            ++count;
+        }
+        if (count) {
+            c.retired += count;
+            auto& v = c.cp0.reg;
+            unsigned n = 32 - (v[6] & 31);
+            v[1] = 31 - (31 - unsigned(v[1]) + count) % n;
+            t.cycles += clocks;
+        }
+        return count;
+    }
 
     // Stay in a warmed instruction line. Read each word after the preceding
     // store so a write to the running code takes effect immediately.
@@ -218,6 +302,9 @@ class MipsRunner {
     explicit MipsRunner(bool reference = false) : single(reference) {
         const char* env = std::getenv("FROND_MIPS_SINGLE_STEP");
         single |= env && !std::strcmp(env, "1");
+        env = std::getenv("FROND_MIPS_FAST");
+        fast = !single && env && !std::strcmp(env, "1");
+        if (fast) lite.resize(4096, Lite{0,0,0,0,true,false,false});
         env = std::getenv("FROND_MIPS_LINES");
         lineRuns = !single && env && !std::strcmp(env, "1");
         env = std::getenv("FROND_MIPS_NATIVE");
@@ -242,9 +329,9 @@ class MipsRunner {
             bool irq = !slot && (v[12] & 7) == 1 && (v[12] & v[13] & 0xff00);
             auto p = single || c.trace || irq || (compact && !(v[16] & (1 << 20))) ?
                 nullptr : guard(c, va, pa, size, false, false);
-            if (lineRuns && p && !compact && canBatch && deadline == UINT64_MAX) {
+            if ((fast || lineRuns) && p && !compact && canBatch && deadline == UINT64_MAX) {
                 MipsCpu::Fault fault = MipsCpu::Ok;
-                unsigned n = runLine(c, pa, limit - done, pc, fault);
+                unsigned n = fast && c.config.core == 4130 ? runFast(c, pa, limit - done, pc) : runLine(c, pa, limit - done, pc, fault);
                 if (n) {
                     done += n;
                     c.jitInstructions += n;
