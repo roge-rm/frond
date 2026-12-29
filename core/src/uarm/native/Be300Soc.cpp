@@ -36,6 +36,13 @@ std::unique_ptr<Be300Soc> Be300Soc::Create(const Bytes& rom, const Bytes& nand, 
     return soc;
 }
 
+std::unique_ptr<Be300Soc> Be300Soc::ForRestore(const Bytes& rom, bool fast) {
+    if (!be300Image::validRom(rom)) return {};
+    std::unique_ptr<Be300Soc> soc(new Be300Soc(fast));
+    std::copy(rom.begin(), rom.end(), soc->Board().rom);
+    return soc;
+}
+
 bool Be300Soc::SetBattery(const BatteryPower& value) {
     battery = value;
     Board().battery(value.Percent(), value.ExternalPower());
@@ -136,6 +143,8 @@ bool Be300Soc::Save() {
 bool Be300Soc::Load(size_t size, void* bytes) {
     if (!bytes || !size) return false;
     auto next = std::make_unique<Machine>(fast);
+    next->board.cf.bus = Board().cf.bus;
+    next->board.cf.link = Board().cf.link;
     uint64_t time{}, remainder{}, wakeCount{}, release{}, phase{};
     StateReader reader(static_cast<const uint8_t*>(bytes),size);
     reader.Do64(time).Do64(remainder).Do64(wakeCount).Do64(release).Do64(phase);

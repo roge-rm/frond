@@ -11,6 +11,7 @@ class Be300Soc final : public SoC {
    public:
     using Bytes = std::vector<uint8_t>;
     static std::unique_ptr<Be300Soc> Create(const Bytes& rom, const Bytes& nand, bool fast);
+    static std::unique_ptr<Be300Soc> ForRestore(const Bytes& rom, bool fast);
     ~Be300Soc();
     Be300Board& Board();
     MipsCpu& Cpu();

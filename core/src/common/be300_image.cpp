@@ -111,10 +111,14 @@ int correct(uint8_t* page) {
     return count;
 }
 
+bool validRom(const Bytes& rom) {
+    return rom.size() == 16384 && frondSync::Sha256Hex(rom.data(),rom.size()) ==
+        "dcef0dc4b672596a4021a4e005d149835761a5906634028e7f5a4f008f31c9f3";
+}
+
 Image import(const Bytes& rom, const Bytes& nand, Bytes& raw) {
     using frondSync::Sha256Hex;
-    if (rom.size() != 16384 || Sha256Hex(rom.data(),rom.size()) !=
-        "dcef0dc4b672596a4021a4e005d149835761a5906634028e7f5a4f008f31c9f3") return Image::invalid;
+    if (!validRom(rom)) return Image::invalid;
     if (nand.size() == 16777216 && Sha256Hex(nand.data(),nand.size()) ==
         "cfafca7f1bdcdd82f9a9980b4a684a9830562c8b8f19bc1287131c83a674d6ec") return Image::modified;
     Bytes logical;
