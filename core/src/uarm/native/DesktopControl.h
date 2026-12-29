@@ -2750,10 +2750,8 @@ class DesktopControl {
         if (command == "sd-put-in") {
             frondNative::CardIdentity identity{};
             bool protect = false;
-            const std::string_view suffix = " ejected";
-            const bool ejected = deviceTypeIsZaurus5(ctx.soc->GetDeviceType()) && frondMachine::endsWith(path, suffix);
-            const auto description = ejected ? path.substr(0, path.size() - suffix.size()) : path;
-            if (!frondNative::parsePutIn(description, identity, protect))
+            bool ejected = false;
+            if (!frondNative::parseSdPutIn(cardDevice, path, identity, protect, ejected))
                 return {false, "argument", "Use the card's 64-digit identity, then protected or writable."};
             const auto result = frondNative::putInSd(ctx.sessionFolder, ctx.soc->GetDeviceType(), identity, protect);
             if (!result.ok) return {false, result.code, result.message};
@@ -2834,7 +2832,7 @@ class DesktopControl {
             return {true, "databases", text};
         }
         if (command == "guest-orientation") {
-            if (deviceTypeIsZaurus5(ctx.soc->GetDeviceType()))
+            if (deviceTypeIsZaurusClamshell5(ctx.soc->GetDeviceType()))
                 return {true, "orientation", ctx.soc->SpitzSwivelled() ? "portrait" : "landscape"};
             // The Zodiac's comes from how its display scans the frame out, which the OS sets with it, the rx5915's
             // from its display driver.

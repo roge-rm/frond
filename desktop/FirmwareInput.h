@@ -19,6 +19,7 @@
 #include <vector>
 #include "clie_hhe_import.h"
 #include "device_profile5.h"
+#include "Firmware.h"
 #include "a300_firmware.h"
 #include "ZipfileWalker.h"
 #include "h4350_firmware.h"
@@ -99,8 +100,7 @@ struct PalmUpdater {
 // the stock updater.
 inline PalmUpdater palmUpdater(QFile& file, bool other = false) {
     const auto size = size_t(file.size());
-    const bool known = tungstenT5Firmware::UpdaterSize(size) || lifeDriveFirmware::UpdaterSize(size);
-    if ((!known && !other) || size < 4 || size > (64u << 20)) return {};
+    if (!frondImages::candidate(size, other)) return {};
     struct Seen { QDateTime modified; size_t size{}; bool other{}; PalmUpdater updater; };
     static thread_local QHash<QString, Seen> seen;
     const QFileInfo info(file);
@@ -110,11 +110,8 @@ inline PalmUpdater palmUpdater(QFile& file, bool other = false) {
     const auto data = file.readAll();
     const auto* bytes = reinterpret_cast<const uint8_t*>(data.constData());
     const auto length = size_t(data.size());
-    PalmUpdater updater;
-    if (tungstenT5Firmware::IsStockUpdater(bytes, length)) updater = {tungstenT5Device, true};
-    else if (lifeDriveFirmware::IsStockUpdater(bytes, length)) updater = {lifeDriveDevice, true};
-    else if (other && tungstenT5Firmware::IsUpdater(bytes, length)) updater = {tungstenT5Device, false};
-    else if (other && lifeDriveFirmware::IsUpdater(bytes, length)) updater = {lifeDriveDevice, false};
+    const auto found = frondImages::inspect(bytes, length, other);
+    const PalmUpdater updater{Device(found.device), found.stock};
     last = {info.lastModified(), size, other, updater};
     return updater;
 }
@@ -1244,7 +1241,7 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
     const auto* profile = &frondFirmware::profile(device);
     const bool nandGiven = !nandPath.isEmpty();
     QFile nand(nandPath);
-    if (profile->requiresExplicitNand || nandGiven) {
+    if (frondImages::layout(int(device)).nand == frondImages::Companion::Required || nandGiven) {
         if (!QFileInfo(nandPath).isFile() || !nand.open(QIODevice::ReadOnly))
             return device == Device::tx ? QStringLiteral("Choose readable NOR and NAND firmware files for the Palm TX.")
                                         : QStringLiteral("Choose a readable NAND file, or leave it empty.");

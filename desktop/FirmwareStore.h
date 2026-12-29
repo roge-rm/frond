@@ -7,7 +7,7 @@
 #include <QHash>
 #include <QLockFile>
 #include <QSaveFile>
-#include <QRegularExpression>
+#include "RitaSet.h"
 #ifdef Q_OS_WIN
 #include <io.h>
 #else
@@ -175,10 +175,7 @@ inline QString mdeImageLabel(const QString& root, const QString& id) {
     return deviceEmulator::IsOtherImageId(id.toStdString()) ? mdeOtherImageInfo(root, id).label : QString();
 }
 
-inline bool ritaSetName(const QString& name) {
-    static const QRegularExpression pattern(QStringLiteral("\\Aset-[A-Za-z0-9]{6}\\z"));
-    return pattern.match(name).hasMatch();
-}
+using frondImages::RitaSet;
 
 inline bool syncRitaFile(QFileDevice& file) {
     if (!file.flush()) return false;
@@ -189,43 +186,17 @@ inline bool syncRitaFile(QFileDevice& file) {
 #endif
 }
 
-inline bool syncRitaFolder(const QString& path) {
-#ifdef Q_OS_WIN
-    Q_UNUSED(path);
-    return true;
-#else
-    const int fd = ::open(QFile::encodeName(path).constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (fd < 0) return false;
-    const bool synced = ::fsync(fd) == 0;
-    ::close(fd);
-    return synced;
-#endif
+inline QString ritaSetFolder(const QString& root, Device device, RitaSet::Family family = RitaSet::Family::PSeries) {
+    const auto target = folder(root, device);
+    const auto name = RitaSet::active(std::filesystem::u8path(target.toStdString()), family);
+    return name.empty() ? QString() : target + '/' + QString::fromStdString(name);
 }
 
-inline bool pruneRitaSets(const QString& target, const QString& keep = {}) {
-    bool removed = true;
-    const auto folders = QDir(target).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks);
-    for (const auto& folder : folders) {
-        if (folder.fileName() != keep && ritaSetName(folder.fileName()) &&
-            !QDir(folder.filePath()).removeRecursively()) removed = false;
-    }
-    return removed;
-}
-
-inline QString ritaSetFolder(const QString& root, Device device) {
-    QFile selection(folder(root, device) + "/active-set");
-    if (!selection.open(QIODevice::ReadOnly)) return {};
-    const auto name = QString::fromLatin1(selection.read(32));
-    if (!ritaSetName(name)) return {};
-    return folder(root, device) + '/' + name;
-}
-
-inline QStringList ritaSet(const QString& root, Device device) {
-    const auto path = ritaSetFolder(root, device);
+inline QStringList ritaSet(const QString& root, Device device, RitaSet::Family family = RitaSet::Family::PSeries) {
+    const auto path = ritaSetFolder(root, device, family);
     if (path.isEmpty()) return {};
-    const QStringList files{path + "/core.bin", path + "/language.bin", path + "/c-drive.bin"};
-    for (const auto& file : files)
-        if (!QFileInfo(file).isFile()) return {};
+    QStringList files;
+    for (const auto* name : RitaSet::names) files << path + '/' + QLatin1String(name);
     return files;
 }
 
@@ -268,17 +239,18 @@ inline QString readRitaSet(Device device, const QStringList& files, bool any, Ri
     return {};
 }
 
-inline QString storeRitaSet(const QString& root, Device device, const RitaFirmwareSet& firmware) {
+inline QString storeRitaSet(const QString& root, Device device, const RitaFirmwareSet& firmware,
+                            RitaSet::Family family = RitaSet::Family::PSeries) {
     const auto target = folder(root, device);
     const auto error = QStringLiteral("Couldn't save the firmware set.");
-    if (!QDir().mkpath(target)) return error;
+    const auto directory = std::filesystem::u8path(target.toStdString());
+    if (firmware.images.size() != 3 || !QDir().mkpath(target) || !RitaSet::directory(directory)) return error;
     QLockFile lock(target + "/active-set.lock");
     if (!lock.tryLock()) return QStringLiteral("The firmware set is in use. Try again.");
     QTemporaryDir set(target + "/set-XXXXXX");
     if (!set.isValid()) return error;
-    const QStringList names{"core.bin", "language.bin", "c-drive.bin"};
-    for (int i = 0; i < names.size(); ++i) {
-        QFile output(set.filePath(names[i]));
+    for (size_t i = 0; i < RitaSet::names.size(); ++i) {
+        QFile output(set.filePath(QLatin1String(RitaSet::names[i])));
         const auto& image = firmware.images[i];
         if (!output.open(QIODevice::WriteOnly) || output.write(image) != image.size() || !syncRitaFile(output))
             return error;
@@ -287,15 +259,8 @@ inline QString storeRitaSet(const QString& root, Device device, const RitaFirmwa
         QFile marker(set.filePath("any-firmware"));
         if (!marker.open(QIODevice::WriteOnly) || !syncRitaFile(marker)) return error;
     }
-    if (!syncRitaFolder(set.path()) || !syncRitaFolder(target)) return error;
-    QSaveFile selection(target + "/active-set");
-    const auto name = QFileInfo(set.path()).fileName().toLatin1();
-    if (!selection.open(QIODevice::WriteOnly) || selection.write(name) != name.size() ||
-        !syncRitaFile(selection) || !selection.commit())
-        return error;
+    if (!RitaSet::activate(directory, QFileInfo(set.path()).fileName().toStdString(), family)) return error;
     set.setAutoRemove(false);
-    // Keep the old set until the selection rename is durable.
-    if (syncRitaFolder(target)) pruneRitaSets(target, QFileInfo(set.path()).fileName());
     return {};
 }
 
@@ -303,8 +268,7 @@ inline QString removeRitaSet(const QString& root, Device device) {
     const auto target = folder(root, device);
     QLockFile lock(target + "/active-set.lock");
     if (!lock.tryLock()) return QStringLiteral("The firmware set is in use. Try again.");
-    QFile active(target + "/active-set");
-    if ((active.exists() && !active.remove()) || !syncRitaFolder(target) || !pruneRitaSets(target))
+    if (!RitaSet::remove(std::filesystem::u8path(target.toStdString())))
         return QStringLiteral("Couldn't remove the firmware set.");
     return {};
 }
@@ -313,10 +277,7 @@ inline QString storedPrimaryFirmware(const QString& root, Device device) {
     if (isRita(device)) return ritaSet(root, device).value(0);
     if (isTreo(device)) return storedTreoPair(root).first;
     if (isMde(device)) return mdeImagePath(root, mdeImages(root).value(0));
-    if (isIpaq210(device)) return folder(root, device) + '/' + QLatin1String(ipaq210Update.name);
-    if (isClieSplit(device)) return folder(root, device) + "/firmware.zip";
-    if (isPalmUpdater(device)) return folder(root, device) + "/updater.bin";
-    return folder(root, device) + (singleNandDevice(device) ? "/boot-nand.bin" : "/nor.bin");
+    return folder(root, device) + '/' + QLatin1String(frondImages::layout(int(device)).primary);
 }
 // Present when the machine was added with "Allow unsupported ROMs" on and the ROM needed it (an rx1950 gets it whenever the setting is on);
 // launches then pass --any-firmware, and it keeps opening with the setting off.
@@ -330,7 +291,7 @@ inline bool storedAnyFirmware(const QString& root, Device device) {
     return QFileInfo(anyFirmwareMarker(root, device)).isFile();
 }
 inline QString storedNand(const QString& root, Device device) {
-    if (singleNandDevice(device) || isIpaq210(device) || isClieSplit(device) || treoSdUpdater(device) || isPalmUpdater(device)) return {};
+    if (frondImages::layout(int(device)).singleImage) return {};
     const auto path = isTreo(device) ? storedTreoPair(root).second : folder(root, device) + "/nand.bin";
     return QFileInfo(path).isFile() ? path : QString();
 }
@@ -340,20 +301,12 @@ inline bool takesZodiacUpdate(Device device) {
     return device == Device::automatic || isZodiac(device);
 }
 
-inline Device tungstenSplitDevice(tungstenFirmware::SplitRom split) {
-    switch (split) {
-        case tungstenFirmware::SplitRom::tungstenT: return tungstenTDevice;
-        case tungstenFirmware::SplitRom::tungstenT2: return tungstenT2Device;
-        default: return Device::automatic;
-    }
-}
-
 // Rebuild firmware archives in scratch before the normal NOR checks.
 inline QString norFile(const QString& path, Device device, QTemporaryDir& scratch, QString* error = nullptr) {
     if (!QFileInfo(path).isFile() || treoArchive(path) != Device::automatic) return path;
     if (QFile updater(path); updater.open(QIODevice::ReadOnly) && palmUpdater(updater).device != Device::automatic) return path;
-    const auto split = tungstenFirmware::IdentifySplitRom(path.toStdString());
-    const auto detected = tungstenSplitDevice(split);
+    const auto archive = frondImages::identify(path.toStdString());
+    const auto detected = Device(frondImages::model(archive));
     if (detected != Device::automatic) {
         const auto label = deviceName(detected);
         if (device != Device::automatic && device != detected) {
@@ -361,26 +314,13 @@ inline QString norFile(const QString& path, Device device, QTemporaryDir& scratc
             return {};
         }
         const auto rom = scratch.filePath(deviceId(detected) + ".rom");
-        const auto why = scratch.isValid() ? tungstenFirmware::ImportSplitRom(path.toStdString(), rom.toStdString())
+        const auto why = scratch.isValid() ? frondImages::extract(archive, path.toStdString(), rom.toStdString())
                                            : std::string("Couldn't save the firmware.");
         if (why.empty()) return rom;
         if (error) *error = QString::fromStdString(why);
         return {};
     }
-    if (treo600Firmware::IsUpdater(path.toStdString())) {
-        const auto label = deviceName(treo600Device);
-        if (device != Device::automatic && device != treo600Device) {
-            if (error) *error = QStringLiteral("This is %1 firmware. Choose %1.").arg(label);
-            return {};
-        }
-        const auto rom = scratch.filePath(deviceId(treo600Device) + ".rom");
-        const auto why = scratch.isValid() ? treo600Firmware::ImportUpdater(path.toStdString(), rom.toStdString())
-                                           : std::string("Couldn't save the firmware.");
-        if (why.empty()) return rom;
-        if (error) *error = QString::fromStdString(why);
-        return {};
-    }
-    if (split == tungstenFirmware::SplitRom::earlyT) {
+    if (archive == frondImages::Archive::EarlyT) {
         if (error) *error = QStringLiteral("The early Tungsten T ROM is unsupported. Choose a later Tungsten T ROM.");
         return {};
     }
@@ -421,9 +361,8 @@ inline Device detectPicked(const QString& path) {
         // One that isn't offered yet stays unknown here, and validateFiles names it.
         if (isClieSplit(clie)) return pickerOffers(int(clie)) ? clie : Device::automatic;
     }
-    const auto splitDevice = tungstenSplitDevice(tungstenFirmware::IdentifySplitRom(path.toStdString()));
+    const auto splitDevice = Device(frondImages::model(frondImages::identify(path.toStdString())));
     if (splitDevice != Device::automatic && profile(splitDevice).frontend.available) return splitDevice;
-    if (profile(treo600Device).frontend.available && treo600Firmware::IsUpdater(path.toStdString())) return treo600Device;
     QFile possibleBootFlash(path);
     if (possibleBootFlash.open(QIODevice::ReadOnly) && netBookBootFlash(possibleBootFlash))
         return Device(deviceTypePsionNetBook);
@@ -499,7 +438,7 @@ inline QString importImages(const QString& root, Device chosen, const QString& n
         QFile file(marker);
         return file.open(QIODevice::WriteOnly);
     };
-    if (singleNandDevice(device) || isIpaq210(device) || isClieSplit(device) || treoSdUpdater(device) || isPalmUpdater(device)) {
+    if (frondImages::layout(int(device)).singleImage) {
         QLockFile lock(directory + "/.firmware.lock");
         if (isClieSplit(device) && !lock.tryLock(5000)) return QStringLiteral("Couldn't lock the firmware folder.");
         if (!setMarker(markerOn)) { setMarker(hadMarker); return QStringLiteral("Couldn't save the firmware."); }
@@ -522,18 +461,20 @@ inline QString importImages(const QString& root, Device chosen, const QString& n
         if (resolved) *resolved = device;
         return {};
     }
+    QLockFile lock(directory + "/.firmware.lock");
+    if (!lock.tryLock(5000)) return QStringLiteral("Couldn't lock the firmware folder.");
+    const auto target = std::filesystem::u8path(directory.toStdString());
+    if (!frondImages::recover({std::filesystem::u8path(nor.toStdString()), target / "nand.bin"}))
+        return QStringLiteral("Couldn't restore the previous firmware.");
     auto cleanup = [&] { QFile::remove(nor + ".part"); QFile::remove(nand + ".part"); };
     cleanup();
-    if (!setMarker(markerOn)) { setMarker(hadMarker); return QStringLiteral("Couldn't save the firmware."); }
-    if ((!keepNor && !QFile::copy(norPath, nor + ".part")) || (!nandPath.isEmpty() && !QFile::copy(nandPath, nand + ".part"))) {
+    if ((!keepNor && !QFile::copy(norPath, nor + ".part")) ||
+        (!nandPath.isEmpty() && !QFile::copy(nandPath, nand + ".part")) ||
+        !frondImages::install(target, frondImages::layout(int(device)),
+                              ".part", keepNor, !nandPath.isEmpty(), markerOn)) {
         cleanup();
-        setMarker(hadMarker);
         return QStringLiteral("Couldn't save the firmware.");
     }
-    if (!keepNor) QFile::remove(nor);
-    if (!keepNor && !QFile::rename(nor + ".part", nor)) { cleanup(); setMarker(hadMarker); return QStringLiteral("Couldn't save the firmware."); }
-    QFile::remove(nand);
-    if (!nandPath.isEmpty() && !QFile::rename(nand + ".part", nand)) { cleanup(); setMarker(hadMarker); return QStringLiteral("Couldn't save the firmware."); }
     if (resolved) *resolved = device;
     return {};
 }
