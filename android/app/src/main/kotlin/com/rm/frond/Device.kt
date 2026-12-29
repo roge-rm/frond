@@ -255,6 +255,7 @@ data class Device internal constructor(
     // The image covers the whole flash and the big card ends before it.
     val flashTail: Boolean get() = id == "palm-tungsten-t3"
     internal val hostAudio by lazy { HostAudio.Profile(id) }
+    internal val hostInput by lazy { HostInput.Profile(this) }
     val headphonesSupported: Boolean get() = hostAudio.headphones
     val sdWriteProtection: Boolean get() = a300 || pxaPalm || tungstenC || zaurus || collie || zodiac || zire31 || treo650 || treoSdUpdater || centro || palmUpdater || h4350 || ipaq210 || rx5915 || tungstenSlider || (palmOmap31x && storageSlots.isNotEmpty()) || aximX51v || maemo
     // A 68k device's slots take linked card files through frond-68k's sd-, sd2- and ms- commands (SdCard, Cards).

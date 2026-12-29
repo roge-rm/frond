@@ -282,7 +282,7 @@ open class FrondActivity : SDLActivity() {
         settings = machineSettings.applyTo(Settings.from(this, intent))
         sound = launchDevice().hostAudio.speaker && settings.sound
         display = machineSettings.displayArgument(
-            tg50Controls = device.keyboardChoice, jogControls = device.jogControls, gamepadSupported = device.clieGamepad,
+            tg50Controls = device.hostInput.keyboard, jogControls = device.jogControls, gamepadSupported = device.hostInput.gamepad,
             m68k = device.runs68k, colourLcd = device.colourLcd, touchHidden = launchTouchHidden(), lowRes = device.lowRes, density = wholeDensity(resources.displayMetrics.density),
         )
         requestedOrientation = orientationRequest()
@@ -399,7 +399,7 @@ open class FrondActivity : SDLActivity() {
         val serialSync = machineSettings.serial == InfraredChoice.SYNC_MANAGER &&
             SyncProtocol.serialHotSync(launchDevice())
         val serialWired = InfraredChoice.linkId(machineSettings.serial) != null && launchDevice().serialPort
-        val serialKeyboard = machineSettings.serial == InfraredChoice.KEYBOARD && launchDevice().serialKeyboard
+        val serialKeyboard = machineSettings.serial == InfraredChoice.KEYBOARD && launchDevice().hostInput.serialKeyboard
         val serialListen = InfraredChoice.listen(machineSettings.serial) != null && launchDevice().serialPort
         val serialPrinter = (machineSettings.serial == InfraredChoice.PLP_PRINTER && launchDevice().epoc && launchDevice().serialPort) ||
             (machineSettings.serial == InfraredChoice.PRINTER && launchDevice().serialPrinter)
@@ -542,8 +542,8 @@ open class FrondActivity : SDLActivity() {
         val slider = MachineControl.request(device, MachineControl.Action.Slider, machineSettings.showKeyboard)
         if (slider != null) arguments += listOf(slider.name, slider.argument)
         arguments += machineSettings.arguments(
-            soundSupported = device.sound, tg50Controls = device.keyboardChoice && !device.hasSlider, jogControls = device.jogControls,
-            gamepadSupported = device.clieGamepad, m68k = device.runs68k, colourLcd = device.colourLcd,
+            soundSupported = device.sound, tg50Controls = device.hostInput.keyboard && !device.hasSlider, jogControls = device.jogControls,
+            gamepadSupported = device.hostInput.gamepad, m68k = device.runs68k, colourLcd = device.colourLcd,
             touchHidden = launchTouchHidden(), headphonesSupported = device.headphonesSupported, lowRes = device.lowRes, density = wholeDensity(resources.displayMetrics.density),
         )
         if (launchDevice().isDana()) {
@@ -560,9 +560,10 @@ open class FrondActivity : SDLActivity() {
         if (messagingCapable) machineId?.let {
             arguments += listOf("--messaging-folder", MessagingCentre.root(this).path, "--messaging-machine", it)
         }
-        MachineControl.request(device, MachineControl.Action.BatteryLaunch, value = battery.launchSpec())?.let {
-            arguments += listOf(it.name, it.argument)
-        }
+        val spec = battery.launchSpec()
+        val power = MachineControl.request(device, MachineControl.Action.BatteryLaunch, value = spec)
+        if (power != null) arguments += listOf(power.name, power.argument)
+        else if (spec.isNotEmpty()) Log.w(TAG, "Skipping invalid battery launch setting")
         arguments += machineSettings.psionModelArguments(launchDevice())
         if (device.geofox && machineSettings.geofoxKeyboard.isNotEmpty())
             arguments += listOf("--geofox-keyboard", machineSettings.geofoxKeyboard)
@@ -1074,7 +1075,7 @@ open class FrondActivity : SDLActivity() {
     // Controller mapping for this device from Settings, and releases when a controller goes away.
     private fun addController() {
         configureController(runningDevice)
-        if (launchDevice().zodiac) {
+        if (launchDevice().hostInput.analogue) {
             zodiacPad = ZodiacPad(ControllerMap.load(this, machineId, launchDevice()), ZodiacPad::push)
         }
         if (launchDevice().vibrateOutput) {
@@ -1372,7 +1373,7 @@ open class FrondActivity : SDLActivity() {
             changeDanaView(saved.danaView) { _, error -> if (error != null) Log.w(TAG, "dana-view: $error") }
         }
         val wanted = saved.displayArgument(
-            tg50Controls = device.keyboardChoice, jogControls = device.jogControls, gamepadSupported = device.clieGamepad,
+            tg50Controls = device.hostInput.keyboard, jogControls = device.jogControls, gamepadSupported = device.hostInput.gamepad,
             m68k = device.runs68k, colourLcd = device.colourLcd, touchHidden = touchHidden, lowRes = device.lowRes, density = wholeDensity(resources.displayMetrics.density),
         )
         if (wanted == display) return

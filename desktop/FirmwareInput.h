@@ -2,6 +2,7 @@
 #define FROND_FIRMWARE_INPUT_H
 
 #include "../core/src/common/HostAudio.h"
+#include "../core/src/common/HostInput.h"
 #include "../core/src/common/device_emulator_firmware.h"
 #include "../core/src/uarm/uarm/ipaq210_nand_image.h"
 #include "../core/src/common/Nokia770Firmware.h"
@@ -412,7 +413,7 @@ inline QString hardwareTip(Device device, DeviceHardware5 part, const QString& t
 inline bool infraredKeyboard(Device device) { return runs(device, DeviceHardware5::infraredKeyboard); }
 // The Palm Portable Keyboard on the serial port.
 inline bool directPpp(Device device) { return device != Device::automatic && deviceProfileDirectPpp5(int(device)); }
-inline bool serialKeyboard(Device device) { return device != Device::automatic && deviceProfileSerialKeyboard5(int(device)); }
+inline bool serialKeyboard(Device device) { return frondInput::HostInput(int(device)).serialKeyboard; }
 
 // DragonBall devices run in frond-68k. Their capabilities list all the hardware they have, so
 // controls for anything else are hidden rather than greyed.

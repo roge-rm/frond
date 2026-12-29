@@ -3370,7 +3370,7 @@ void MainWindow::refresh() {
     soundToggle->setChecked(caps.sound && runningPreferences.audio);
     const bool headphonesSupported = frondFirmware::headphonesSupported(currentDevice());
     const bool poodle = deviceTypeIsPoodle5(int(currentDevice()));
-    const bool remoteSupported = !poodle && deviceTypeIsZaurus5(int(currentDevice()));
+    const bool remoteSupported = frondInput::HostInput(int(currentDevice())).remote;
     const bool remoteAttached = remoteSupported && zaurusRemoteState == "in";
     const bool remoteKnown = zaurusRemoteState == "in" || zaurusRemoteState == "out";
     const bool jackReady = enabled && zaurusRemoteKey.isEmpty();
@@ -5811,6 +5811,7 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     if (const auto power = frondControl::MachineControl(int(runningDevice)).request(
             frondControl::Action::BatteryLaunch, false, batterySent.toStdString()))
         arguments << power.command << QString::fromStdString(power.argument);
+    else if (!batterySent.isEmpty()) qWarning("Skipping invalid battery launch setting");
     if (runningPreferences.headphonesIn && frondFirmware::headphonesSupported(runningDevice))
         arguments << "--headphones-in";
     powerSupported = frondAudio::powerButtonSupported(startDevice, sourceSession, frondFirmware::storedPrimaryFirmware(firmwareRoot(), startDevice));

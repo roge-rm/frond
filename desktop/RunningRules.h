@@ -116,7 +116,8 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.cardSlot = profile.frontend.sdSlot || profile.frontend.memoryStick || frondFirmware::folds(device) ||
                  frondFirmware::isMaemo(device);
     t.powerKey = powerSupported;
-    t.gamepad = profile.frontend.clieGamepad;
+    const frondInput::HostInput input(profile);
+    t.gamepad = input.gamepad;
     t.controls = !controllerPalmKeys(profile).empty();
     t.voiceKey = frondFirmware::hasVoiceKey(device);
     t.rotate = !t.runs68k && !frondFirmware::isPsion(device) && !deviceTypeIsNewton5(int(device));
@@ -124,7 +125,7 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.pcLink = frondFirmware::zaurusPcLink(device) && (!frondFirmware::isTosa(device) || caps.usb);
 #endif
     t.updateMode = deviceTypeIsZaurus5(int(device));
-    t.keyboardChoice = deviceKeyboardChoice5(int(device));
+    t.keyboardChoice = input.keyboard;
     return t;
 }
 
