@@ -371,7 +371,8 @@ class RunningSheetsTest {
     @Test fun headphoneAndWriteProtectControlsFollowTheBoard() {
         val armPalms = setOf("palm-tx", "palm-e2", "palm-e2-franken", "palm-zire-31", "palm-zire-72", "palm-treo650", "palm-tungsten-c", "palm-tungsten-t3", "palm-tungsten-t5", "palm-lifedrive", "palm-treo700p", "palm-treo680", "palm-treo755p", "palm-centro", "palm-tungsten-e", "palm-zire-71", "palm-treo-600")
         for (device in Device.entries) {
-            val supported = device.id in armPalms || device.h4350 || device.ipaq210 || device.rx5915
+            val supported = device.id in armPalms || device.h4350 || device.ipaq210 || device.rx5915 ||
+                device.a300 || device.collie
             assertEquals(device.id, supported || device.zaurus || device.jornada720 ||
                 ((device.clieHhe || device.clieNx || device.cohort == "clie-tj" || device.aximX51v || device.maemo) && device.runs(Device.HEADPHONES)) || device.id == "apple-emate300",
                 AudioRow.HEADPHONES in RunningSheets.audioRows(device))
@@ -532,9 +533,9 @@ class RunningSheetsTest {
             assertEquals(device.id, device.hotSyncButton, ConnRow.HOTSYNC in rows)
             assertEquals(device.id, device.zodiac, ConnRow.CRADLE in rows)
             assertEquals(device.id, !device.serialAbsent, ConnRow.SERIAL in rows)
-            assertEquals(device.id, !device.zaurus && device.has(Device.USB), ConnRow.USB in rows)
-            assertEquals(device.id, device.zaurus, ConnRow.ZAURUS_USB in rows)
-            assertEquals(device.id, device.has(Device.USB_HOST), ConnRow.USB_HOST in rows)
+            assertEquals(device.id, device.group != "Sharp" && device.has(Device.USB), ConnRow.USB in rows)
+            assertEquals(device.id, device.group == "Sharp", ConnRow.ZAURUS_USB in rows)
+            assertEquals(device.id, device.has(Device.USB_HOST) && !device.zaurusTosa, ConnRow.USB_HOST in rows)
             assertEquals(device.id, device.has(Device.BLUETOOTH), ConnRow.BLUETOOTH in rows)
             assertEquals(device.id, device.usbPrinter || device.usbWifi, ConnRow.USB_PORT in rows)
             assertEquals(device.id, device.builtInWifi, ConnRow.WIFI_MODULE in rows)
