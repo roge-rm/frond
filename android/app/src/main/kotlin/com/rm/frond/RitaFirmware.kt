@@ -9,54 +9,32 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.RandomAccessFile
-import java.nio.channels.FileChannel
 import java.nio.file.Files
-import java.nio.file.StandardOpenOption
 
 internal object RitaFirmware {
-    const val LIMIT = 32L shl 20
+    val LIMIT get() = FirmwareStore.ritaLimit(false)
     private const val SAVE_ERROR = "Couldn't save the firmware set."
     const val IN_USE = "The firmware set is in use. Try again."
     private val names = listOf("core.bin", "language.bin", "c-drive.bin")
-    private val setName = Regex("set-[A-Za-z0-9]{6}")
 
-    class Set(val directory: File) {
+    class Set(val directory: File, private val s80: Boolean = false) {
         val core = File(directory, names[0])
         val language = File(directory, names[1])
         val drive = File(directory, names[2])
         val complete get() = core.isFile && language.isFile && drive.isFile
-        val any get() = File(directory, "any-firmware").isFile
-        val arguments get() = listOf(core.path, "--p900-rolf", language.path, "--p900-cdrive", drive.path) +
+        val any get() = !s80 && File(directory, "any-firmware").isFile
+        val arguments get() = if (s80)
+            listOf(core.path, "--nokia-language", language.path, "--nokia-user", drive.path)
+        else listOf(core.path, "--p900-rolf", language.path, "--p900-cdrive", drive.path) +
             if (any) listOf("--any-firmware") else emptyList()
     }
 
-    fun active(target: File): Set? = try {
-        File(target, "active-set").takeIf { it.length() == 10L }?.readText(Charsets.US_ASCII)
-            ?.takeIf(setName::matches)?.let { Set(File(target, it)) }
-    } catch (_: IOException) {
-        null
-    }
+    fun active(target: File, s80: Boolean = false): Set? =
+        FirmwareStore.ritaActive(target.path, s80)?.let { Set(File(target, it), s80) }
 
     fun tryLock(target: File) = FileLocks.tryLock(File(target, "active-set.lock"))
 
-    private fun syncFolder(folder: File) = try {
-        FileChannel.open(folder.toPath(), StandardOpenOption.READ).use { it.force(true) }
-        true
-    } catch (_: IOException) {
-        false
-    }
-
-    private fun prune(target: File, keep: File?): Boolean {
-        val folders = target.listFiles() ?: return false
-        var removed = true
-        for (folder in folders) {
-            if (folder != keep && setName.matches(folder.name) && folder.isDirectory &&
-                !Files.isSymbolicLink(folder.toPath()) && !folder.deleteRecursively()) removed = false
-        }
-        return removed
-    }
-
-    private fun copy(open: () -> InputStream?, file: File): Boolean = try {
+    private fun copy(open: () -> InputStream?, file: File, limit: Long): Boolean = try {
         val input = open() ?: throw IOException()
         input.use {
             file.outputStream().use { output ->
@@ -66,7 +44,7 @@ internal object RitaFirmware {
                     val count = it.read(buffer)
                     if (count < 0) break
                     size += count
-                    if (size > LIMIT) throw IOException()
+                    if (size > limit) throw IOException()
                     output.write(buffer, 0, count)
                 }
                 output.fd.sync()
@@ -88,21 +66,24 @@ internal object RitaFirmware {
 
     suspend fun <T : Any> import(
         target: File, device: Device, picks: List<T?>, any: Boolean,
-        name: (T) -> String?, open: (T) -> InputStream?, confirm: suspend () -> Boolean,
+        name: (T) -> String?, open: (T) -> InputStream?, confirm: suspend () -> Boolean, s80: Boolean = false,
     ): String? {
+        if (picks.size != names.size) return SAVE_ERROR
+        val limit = FirmwareStore.ritaLimit(s80)
         var pending: File? = null
         try {
-            val previous = withContext(Dispatchers.IO) { active(target) }
+            val previous = withContext(Dispatchers.IO) { active(target, s80) }
             val prepared = withContext(Dispatchers.IO) {
                 target.mkdirs()
+                if (Files.isSymbolicLink(target.toPath())) return@withContext SAVE_ERROR
                 // A writer cleaning up old sets must leave other imports' copies alone.
                 val directory = Files.createTempDirectory(target.toPath(), ".pending-set-").toFile()
                 pending = directory
                 for ((index, uri) in picks.withIndex()) {
-                    if (uri != null && !copy({ open(uri) }, File(directory, names[index])))
+                    if (uri != null && !copy({ open(uri) }, File(directory, names[index]), limit))
                         return@withContext "Couldn't read ${name(uri) ?: uri}."
                 }
-                val error = P900FirmwareNative.validate(device.id, directory.path, any)
+                val error = P900FirmwareNative.validate(device.id, directory.path, any && !s80)
                 val marker = File(directory, "any-firmware")
                 if (error == null && marker.isFile) RandomAccessFile(marker, "rw").use { it.fd.sync() }
                 error
@@ -113,27 +94,13 @@ internal object RitaFirmware {
                 val directory = checkNotNull(pending)
                 val held = tryLock(target) ?: return@withContext IN_USE
                 held.use {
-                    if (active(target)?.directory != previous?.directory) return@withContext IN_USE
+                    if (active(target, s80)?.directory != previous?.directory) return@withContext IN_USE
                     val published = File(target, "set-" + java.util.UUID.randomUUID().toString().take(6))
-                    if (!syncFolder(directory) || published.exists()) return@withContext SAVE_ERROR
-                    val selection = File(target, "active-set")
-                    val next = Files.createTempFile(target.toPath(), ".active-set-", null).toFile()
-                    var selected = false
-                    try {
-                        next.outputStream().use {
-                            it.write(published.name.toByteArray(Charsets.US_ASCII))
-                            it.fd.sync()
-                        }
-                        if (!directory.renameTo(published)) return@withContext SAVE_ERROR
-                        pending = null
-                        if (!syncFolder(target) || !next.renameTo(selection)) return@withContext SAVE_ERROR
-                        selected = true
-                    } finally {
-                        next.delete()
-                        if (!selected && pending == null) published.deleteRecursively()
-                    }
-                    // Keep the old set until the selection rename is durable.
-                    if (syncFolder(target)) prune(target, published)
+                    if (Files.exists(published.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS) ||
+                        !directory.renameTo(published)) return@withContext SAVE_ERROR
+                    pending = published
+                    if (!FirmwareStore.ritaActivate(target.path, published.name, s80)) return@withContext SAVE_ERROR
+                    pending = null
                     null
                 }
             }
@@ -149,9 +116,7 @@ internal object RitaFirmware {
         return try {
             val held = tryLock(target) ?: return IN_USE
             held.use {
-                val selection = File(target, "active-set")
-                if ((selection.exists() && !selection.delete()) || !syncFolder(target) ||
-                    !prune(target, null)) error else null
+                if (FirmwareStore.ritaRemove(target.path)) null else error
             }
         } catch (_: IOException) {
             error

@@ -17,6 +17,8 @@
 
 #include "device_profile5.h"
 #include "Peripherals.h"
+#include "Firmware.h"
+#include "RitaSet.h"
 #include "session/MachineStore.h"
 #include <unordered_set>
 #include "spitz_nand.h"
@@ -665,3 +667,70 @@ extern "C" JNIEXPORT jint JNICALL MACHINE(duplicateCards)(JNIEnv*, jclass, jint 
     return static_cast<jint>(frondMachine::duplicateCards(static_cast<Cards>(choice), hasCard, linkAway));
 }
 #undef MACHINE
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_FirmwareStore_primary(
+    JNIEnv* env, jclass, jstring id) {
+    return guarded(env, jstring(nullptr), [&] {
+        return java(env, frondImages::layout(deviceTypeNamed5(utf8(env, id).c_str())).primary);
+    });
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_FirmwareStore_required(
+    JNIEnv* env, jclass, jstring id) {
+    return guarded(env, jboolean(false), [&] {
+        const auto layout = frondImages::layout(deviceTypeNamed5(utf8(env, id).c_str()));
+        return jboolean(layout.nand == frondImages::Companion::Required);
+    });
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_FirmwareStore_install(
+    JNIEnv* env, jclass, jstring id, jstring folder, jboolean keep, jboolean nand, jboolean marker) {
+    return guarded(env, jboolean(false), [&] {
+        const auto type = deviceTypeNamed5(utf8(env, id).c_str());
+        return jboolean(type != deviceTypeInvalid && frondImages::install(std::filesystem::u8path(utf8(env, folder)),
+            frondImages::layout(type), ".new", keep, nand, marker));
+    });
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_FirmwareStore_recover(
+    JNIEnv* env, jclass, jobjectArray targets) {
+    return guarded(env, jboolean(false), [&] {
+        std::vector<std::filesystem::path> paths;
+        for (const auto& path : machineNames(env, targets)) paths.push_back(std::filesystem::u8path(path));
+        return jboolean(frondImages::recover(paths));
+    });
+}
+
+namespace {
+using frondImages::RitaSet;
+RitaSet::Family ritaFamily(jboolean s80) {
+    return s80 ? RitaSet::Family::S80 : RitaSet::Family::PSeries;
+}
+}
+
+extern "C" JNIEXPORT jlong JNICALL Java_com_rm_frond_FirmwareStore_ritaLimit(
+    JNIEnv*, jclass, jboolean s80) {
+    return RitaSet::limit(ritaFamily(s80));
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_FirmwareStore_ritaActive(
+    JNIEnv* env, jclass, jstring folder, jboolean s80) {
+    return guarded(env, jstring(nullptr), [&] {
+        const auto name = RitaSet::active(std::filesystem::u8path(utf8(env, folder)), ritaFamily(s80));
+        return name.empty() ? jstring(nullptr) : java(env, name);
+    });
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_FirmwareStore_ritaActivate(
+    JNIEnv* env, jclass, jstring folder, jstring name, jboolean s80) {
+    return guarded(env, jboolean(false), [&] {
+        return jboolean(RitaSet::activate(std::filesystem::u8path(utf8(env, folder)), utf8(env, name), ritaFamily(s80)));
+    });
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_FirmwareStore_ritaRemove(
+    JNIEnv* env, jclass, jstring folder) {
+    return guarded(env, jboolean(false), [&] {
+        return jboolean(RitaSet::remove(std::filesystem::u8path(utf8(env, folder))));
+    });
+}
