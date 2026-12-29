@@ -27,7 +27,7 @@ template <typename Device> static UsbHostBridge::Backend::WaitingSync ActiveSync
 static UsbHostBridge::Backend PxaBackend(SocPXA* soc, UsbBusHost::Mode mode) {
     return {
         [soc, mode] {
-            return UsbBusHost::ByteLink(mode) || mode == UsbBusHost::Mode::drive ? soc->GetUsbPort()
+            return UsbBusHost::ByteLink(mode) || mode == UsbBusHost::Mode::drive || soc->GetDeviceType() == deviceTypeA300 ? soc->GetUsbPort()
                                                                                  : soc->GetUsbProbePort();
         },
         [soc](bool attached) { soc->SetUsbTestCable(attached); },
@@ -84,8 +84,9 @@ bool UsbHostBridge::StartDrive(SoC* soc, const Config& config, std::string& erro
 }
 
 bool UsbHostBridge::StartZaurusProbe(SocPXA* soc, bool readStorage, std::string& error) {
-    if (!soc || !deviceTypeIsZaurusNand5(soc->GetDeviceType())) {
-        error = "USB enumeration probe needs a Zaurus.";
+    if (!soc || (!deviceTypeIsZaurusNand5(soc->GetDeviceType()) &&
+                 (soc->GetDeviceType() != deviceTypeA300 || readStorage))) {
+        error = "This Zaurus probe is unavailable on the selected device.";
         return false;
     }
     if (soc->GetDeviceType() != deviceTypeTosa && soc->SpitzUsbDriveAttached()) {
@@ -98,7 +99,7 @@ bool UsbHostBridge::StartZaurusProbe(SocPXA* soc, bool readStorage, std::string&
 
 bool UsbHostBridge::StartZaurusNetworkProbe(SocPXA* soc, std::string& error, uint16_t filesPort,
                                            std::shared_ptr<ZaurusFilesEndpoint> files) {
-    if (!soc || !deviceTypeIsZaurusNand5(soc->GetDeviceType())) {
+    if (!soc || (!deviceTypeIsZaurusNand5(soc->GetDeviceType()) && soc->GetDeviceType() != deviceTypeA300)) {
         error = "USB network probe needs a Zaurus.";
         return false;
     }

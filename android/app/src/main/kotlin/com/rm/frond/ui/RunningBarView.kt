@@ -165,7 +165,7 @@ fun RunningBarView(state: RunningBarState, actions: RunningBarActions) {
                 }
             }
             // Keep window focus while PC Link uses the running guest.
-            state.model?.takeIf { it.device.zaurus }?.let { ZaurusPcLinkScreen(it) }
+            state.model?.takeIf { it.device.zaurus || it.device.a300 }?.let { ZaurusPcLinkScreen(it) }
         }
         MenuDialogs(state, actions)
     }

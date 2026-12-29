@@ -4,6 +4,7 @@
 #include <string>
 #include "device_profile5.h"
 #include "sibo_firmware.h"
+#include "a300_firmware.h"
 
 // The largest standard-capacity SD card.
 static constexpr uint64_t classicCardBytes = 2048ull << 20;
@@ -39,6 +40,7 @@ static const char* cohortName(DeviceCohort5 cohort) {
         case DeviceCohort5::p910Flash: return "p910-flash";
         case DeviceCohort5::spitzNand: return "spitz-nand";
         case DeviceCohort5::collieRom: return "collie-rom";
+        case DeviceCohort5::a300Nor: return "a300-nor";
         case DeviceCohort5::newtonRom: return "newton-rom";
         case DeviceCohort5::epoc: return "epoc-rom";
         case DeviceCohort5::treoDiskOnChip: return "treo-diskonchip";
@@ -112,7 +114,14 @@ int main() {
         const auto* profile = deviceProfile5(image.type);
         firmware(profile->name, {profile->displayName, profile->norSize, image.sha256});
     }
-    std::cout << "},\"profiles\":[";
+    std::cout << "},\"a300_firmware\":{\"bytes\":" << a300Firmware::updaterBytes << ",\"sha256\":[";
+    bool firstA300Hash = true;
+    for (const auto hash : a300Firmware::stockHashes) {
+        if (!firstA300Hash) std::cout << ',';
+        firstA300Hash = false;
+        std::cout << '"' << hash << '"';
+    }
+    std::cout << "]},\"profiles\":[";
     bool first = true;
     for (const auto& p : deviceProfiles5) {
         if (!first) std::cout << ',';

@@ -616,7 +616,7 @@ struct Device *deviceSetup(enum DeviceType5 type, struct SocPeriphs *sp,
 
     dev->reschedule = reschedule;
 
-    if (type == deviceTypeH4350 || type == deviceTypeAximX51v) return dev;
+    if (type == deviceTypeH4350 || type == deviceTypeAximX51v || type == deviceTypeA300) return dev;
 
     if (type == deviceTypeTosa) {
         dev->wm9712L = wm9712LInit(sp->ac97, sp->gpio, -1, -1);
@@ -1190,7 +1190,8 @@ void deviceSetAudioQueue(struct Device *dev, struct AudioQueue *audioQueue) {
 bool deviceI2sConnected() { return false; }
 
 void deviceSetSdCardInserted(struct Device *dev, bool inserted) {
-    if (dev->tg50 || dev->type == deviceTypeH4350 || dev->type == deviceTypeAximX51v || dev->tungstenT3) return;
+    if (dev->tg50 || dev->type == deviceTypeH4350 || dev->type == deviceTypeAximX51v ||
+        dev->type == deviceTypeA300 || dev->tungstenT3) return;
     // The Treo bootloader tests GPLR3 bit 17 for an empty slot.
     const unsigned pin = dev->treoBoot ? 113 : dev->spitzNand ? 9 :
                          (deviceTypeIsPalmTxBoard5(dev->type) || dev->type == deviceTypeZire72 ? 14 :

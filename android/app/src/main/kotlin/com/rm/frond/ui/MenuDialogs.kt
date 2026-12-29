@@ -98,6 +98,7 @@ fun HardResetDialog(device: Device, onDismiss: () -> Unit, onHardReset: (saveFir
         title = { Text("Hard reset") },
         text = {
             Text(when {
+                device.a300 -> "Clear internal memory? SD and CF cards are kept."
                 device.maemo -> "Restart from power off? Files and settings are kept."
                 device.zaurusCorgi -> "Reset the internal flash to factory settings? SD and CF cards are kept."
                 device.h4350 -> "Clear programs, settings and files in RAM? iPAQ File Store and the SD card are kept."

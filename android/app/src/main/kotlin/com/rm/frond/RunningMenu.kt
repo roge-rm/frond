@@ -58,7 +58,7 @@ object RunningMenu {
         if (device.phoneRadio) rows += Row(Id.PHONE, "Phone…", onOff(s.phonePowered), enabled = !s.busy, group = 1)
         rows += Row(Id.CONNECTIONS, "Connections…", group = 1)
         if (device.zaurusPcLink) {
-            val driveAttached = if (device.collie || device.zaurusTosa) false else s.zaurusUsbDriveAttached
+            val driveAttached = if (!device.zaurusUsbHost || device.zaurusTosa) false else s.zaurusUsbDriveAttached
             val portUse = when {
                 driveAttached == true -> "USB flash drive inserted"
                 s.zaurusUsbCable != null && s.zaurusUsbCable != ZaurusUsbMode.OFF -> "USB cable connected"

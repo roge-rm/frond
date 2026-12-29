@@ -72,6 +72,26 @@ class FirmwareDetectTest {
         assertTrue(ZaurusImages.Picks(nand = "content://fixture/SYST0006.DBK").ready(device))
     }
 
+    @Test fun a300Nor() {
+        val device = checkNotNull(Device.byId(Device.A300_ID))
+        assertTrue(device.coreDefaultsFast)
+        assertTrue(device.hardResetWorks)
+        assertTrue(device.sdWriteProtection)
+        assertTrue(device.headphonesSupported)
+        assertTrue(device.compactFlash)
+        val unknown = tmp.newFile("unknown-a300.nb0")
+        RandomAccessFile(unknown, "rw").use { it.setLength(a300UpdaterBytes) }
+        assertFalse(Firmware.a300Stock(unknown))
+        assertNotNull(Firmware.check(device, unknown, null))
+
+        val directory = System.getenv("FROND_ZAURUS_A300_IMAGES") ?: return
+        val rom = File(directory, "all.nb0")
+        assertTrue(Firmware.a300Stock(rom))
+        assertNull(Firmware.check(device, rom, null))
+        assertNotNull(Firmware.check(device, rom, rom))
+        assertEquals(device, Firmware.detect(rom))
+    }
+
     @Test fun nokia770TakesOnePreparedNandImage() {
         val device = checkNotNull(Device.byId("nokia-770"))
         val flash = tmp.newFile("nokia-nand.bin")

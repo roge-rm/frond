@@ -142,6 +142,7 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 | Sharp Zaurus SL-C750 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | yes | CF network card, IR phone | USB |
 | Sharp Zaurus SL-C760 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | yes | CF network card, IR phone | USB |
 | Sharp Zaurus SL-C860 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | yes | CF network card, IR phone | USB |
+| Sharp Zaurus SL-A300 | Sharp Qtopia (Linux) | 240×320 colour | SD and optional CF backpack | yes | yes | | | USB |
 | Sharp Zaurus SL-C3000 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
 | Sharp Zaurus SL-C1000 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
 | Sharp Zaurus SL-C3100 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
@@ -371,6 +372,7 @@ Which file each device takes. The sections below cover the ones that need more.
 | Sharp Zaurus SL-C750 | | `SYSTC750.DBK` or raw NAND with spare bytes |
 | Sharp Zaurus SL-C760 | | `SYSTC760.DBK` or raw NAND with spare bytes |
 | Sharp Zaurus SL-C860 | | `SYSTC860.DBK` or raw NAND with spare bytes |
+| Sharp Zaurus SL-A300 | `all.nb0` from the Sharp 1.10, 1.20 or 1.50 updater | none |
 | Sharp Zaurus SL-C3000 | optional CS0 boot PROM dump | `SYSTC300.DBK` backup or raw NAND dump with spare bytes, plus a CF image or Sharp's HDD1 archive |
 | Sharp Zaurus SL-C1000 | optional CS0 dump for fonts | `SYSTC100.DBK` or raw NAND with spare bytes |
 | Sharp Zaurus SL-C3100 and SL-C3200 | optional CS0 dump for fonts | `SYSTC310.DBK`, `SYSTC320.DBK` or raw NAND with spare bytes, plus an internal CF image, Sharp HDD1 or TRIsoft SYSPART ZIP |
@@ -686,6 +688,11 @@ Set **PC Link → USB (TCP/IP)** in Qtopia. Open **PC Link…** on Linux, macOS 
 **Start in update mode…** opens Sharp's maintenance menu when the backup includes it. The CF camera and Intellisync are greyed out.
 
 On the SL-C860, insert an SD or CF card. In Qtopia, open **Settings**, **PC Link**, choose **Storage** and the card, then tap **OK**. In Frond, choose **Read first sector** under **USB cable** to check the connection.
+#### SL-A300
+
+Choose **SL-A300** under **Add machine → Sharp** and select `all.nb0` from Sharp's 1.10, 1.20 or 1.50 updater. The NOR includes the bootloader. Stock 1.50 opens Japanese Qtopia. Tap the welcome screen and the five calibration targets, then confirm the date and time, owner and security pages.
+
+Sessions save the NOR and RAM. The SD slot is built in and the CF slot is on the optional backpack. To copy files, open **PC Link…** under Storage on desktop or **More** on Android and choose **Main Memory**.
 
 #### SL-C1000, SL-C3100 and SL-C3200
 
@@ -836,7 +843,7 @@ Set these when you add a machine, or in Edit settings while it's stopped. On And
 | Music output | Zodiac only. Where the games' music goes. See [Music output](#music-output). |
 | Contrast | The grey 68k Palms and Dana only. 0 to 100, default 50, lower fades the ink and higher darkens the panel. It's in the Display panel too and is saved with the machine. |
 | Battery | Maximum (the default, with Charging off), Set level (a 0 to 100 slider) or Computer battery, which follows this computer's level and charging, read about once a minute (a computer with no battery reads 100% on external power). On Android it is Battery of the phone or tablet and follows that. Charging says whether the device sits on its charger, for Maximum and Set level. Low levels bring up the device's own warnings and auto-off. It applies at once, is in the Settings panel (Display on Android) too, and is saved with the machine. Greyed in that panel on devices that don't have it yet, and Charging is greyed there where the charger isn't modelled (the saved choice is kept). |
-| Speed | Original, 1.5×, 2×, 3×, 4×, 8× or Uncapped (the 68k Palms stop at 4×); the multiples run that many times faster than Original. On the 68k Palms and Dana, Original runs at the real clock (16.58 MHz on the Pilots, PalmPilots, Palm III, IIIx, IIIe, IIIxe, V, m100 and m105, 20.25 MHz on the Vx and IIIc, 33.16 MHz on the m125, m130, m500, c500, m505, m515, m520 and CLIÉ T415) and Uncapped lets the host run it as fast as it can (timers stay real time); it's in the Display panel or sheet too and applies at once. On the other devices Original follows the clock the OS sets (416 MHz on the Tungsten T5 and LifeDrive, 312 MHz turbo on the T|X, Treo 650 and Zire 72, about 199 MHz on the E2, E3, Zire 31 and TG50, 200 MHz on the Z22 and up to 123 MHz on the CLIÉ Handheld Engine models, lower when the OS slows the chip down) and Uncapped passes `--mips 3000`; both apply at the next start. The rx1950 runs at 296 MHz, the SL-C1000 to SL-C3200 at 416 MHz, the SL-6000L at 398 MHz, the HP 360LX at 60 MHz, the Revo and Series 5mx family at 36.86 MHz and the Series 5, Osaris and Geofox One at 18.43 MHz. |
+| Speed | Original, 1.5×, 2×, 3×, 4×, 8× or Uncapped (the 68k Palms stop at 4×); the multiples run that many times faster than Original. On the 68k Palms and Dana, Original runs at the real clock (16.58 MHz on the Pilots, PalmPilots, Palm III, IIIx, IIIe, IIIxe, V, m100 and m105, 20.25 MHz on the Vx and IIIc, 33.16 MHz on the m125, m130, m500, c500, m505, m515, m520 and CLIÉ T415) and Uncapped lets the host run it as fast as it can (timers stay real time); it's in the Display panel or sheet too and applies at once. On the other devices Original follows the clock the OS sets (416 MHz on the Tungsten T5 and LifeDrive, 312 MHz turbo on the T|X, Treo 650 and Zire 72, about 199 MHz on the E2, E3, Zire 31 and TG50, 200 MHz on the Z22 and up to 123 MHz on the CLIÉ Handheld Engine models, lower when the OS slows the chip down) and Uncapped passes `--mips 3000`; both apply at the next start. The rx1950 runs at 296 MHz, the SL-A300 at about 199 MHz, the SL-C1000 to SL-C3200 at 416 MHz, the SL-6000L at 398 MHz, the HP 360LX at 60 MHz, the Revo and Series 5mx family at 36.86 MHz and the Series 5, Osaris and Geofox One at 18.43 MHz. |
 | Engine | Exact or Fast. See [Engines](#engines). New machines start on Fast. The 68k Palms, the Danas and the HP 360LX only run Exact, so it never shows there. |
 
 Android also has Settings in the home menu: Orientation (follow the phone, portrait or landscape), Touch controls, the controller keys, and under Advanced the gdb server and its port. On Linux Touch controls is in Settings.
@@ -1525,6 +1532,14 @@ What each device has, beyond the [Devices](#devices) table. The additional CLIÉ
 | USB dock | | | | | flash drive, keyboard, mouse, printer | | |  | read-only flash drive | | | | | | |  |  |  |  |
 
 The Psion Revo family is the Revo, Revo Plus and 618c. The Psion 5mx family is the Series 5mx, Ericsson MC218 and Series 5mx Pro.
+
+| SL-A300 | Availability |
+|---|---|
+| Storage | SD and optional CF backpack |
+| USB | PC Link file transfers with stock 1.50. |
+| Infrared | Stock driver and local infrared endpoint. Stock beaming remains unverified. |
+| Audio | Speaker and headphone playback in stock Sound Settings. Microphone input is emulated. |
+| Sessions | Saves and reopens the calibrated Qtopia launcher. |
 
 | Jornada | Screen and input | RAM | Engine | Sessions |
 |---|---|---|---|---|

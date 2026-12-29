@@ -140,6 +140,7 @@ void frondGuestAttentionChanged(int ledColour, bool vibrate, bool lamp);
 #include "sibo_firmware.h"
 #include "soc_Sibo.h"
 #include "h4350_doc.h"
+#include "a300_firmware.h"
 #include "sync/Sha256.h"
 #include "rx1950_nand_image.h"
 #include "rx5915_board.h"
@@ -250,6 +251,7 @@ struct Options {
     bool compactFlashProtected;
     optional<string> tosaJacketCf;
     bool tosaJacketCfProtected;
+    bool a300Backpack;
     bool spitzMmc;
     bool spitzFactoryReset;
     bool spitzUpdateMode;
@@ -853,6 +855,14 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         if (profile->detect == DeviceDetect5::nandBoot) {
             if (nor.size || ram.size || !savestate.size) {
                 cerr << "Palm Z22 session requires NAND and complete machine state" << endl;
+                return false;
+            }
+            return true;
+        }
+        if (sessionDevice == deviceTypeA300) {
+            if (nand.size || nor.size != a300Firmware::norBytes ||
+                !a300Firmware::IsStock(static_cast<const uint8_t*>(nor.data), nor.size)) {
+                cerr << "Sharp Zaurus SL-A300 session requires its stock NOR" << endl;
                 return false;
             }
             return true;
@@ -1593,6 +1603,24 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             nor = {kernelBytes, kernel.release()};
             nand = {norOrSessionLen, norOrSessionData.release()};
             requestedDevice = deviceTypeNokia770;
+            return true;
+        }
+        const auto* a300Image = norOrSessionData.get();
+        const bool a300Stock = (requestedDevice == deviceTypeA300 || requestedDevice == deviceTypeInvalid) &&
+                               a300Firmware::IsStock(a300Image, norOrSessionLen);
+        if (requestedDevice == deviceTypeA300 || a300Stock) {
+            if (options.nand || !a300Stock) {
+                cerr << "Sharp Zaurus SL-A300 requires a stock NOR image without NAND" << endl;
+                return false;
+            }
+            if (norOrSessionLen < a300Firmware::norBytes) {
+                auto padded = make_unique<uint8_t[]>(a300Firmware::norBytes);
+                memcpy(padded.get(), a300Image, norOrSessionLen);
+                memset(padded.get() + norOrSessionLen, 0xff, a300Firmware::norBytes - norOrSessionLen);
+                norOrSessionData = std::move(padded);
+            }
+            nor = {a300Firmware::norBytes, norOrSessionData.release()};
+            requestedDevice = deviceTypeA300;
             return true;
         }
         SpitzNandInfo zaurusInfo;
@@ -3371,6 +3399,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const DeviceType5 deviceType = sessionDevice != DeviceType5::deviceTypeInvalid
             ? sessionDevice : requestedDevice != deviceTypeInvalid ? requestedDevice
                                                                    : romInfo.GetDeviceType();
+        const bool a300 = deviceType == deviceTypeA300;
         const bool nokia770 = deviceType == deviceTypeNokia770;
         const bool n8x0 = deviceTypeIsN8x05(deviceType);
         const bool n900 = deviceType == deviceTypeNokiaN900;
@@ -3523,7 +3552,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool hasSlider = deviceTypeHasSlider5(deviceType);
         if (options.sliderOpen && !hasSlider) throw runtime_error("--slider requires a Tungsten T, T2, T3 or Zire 71");
         const bool pxaTungsten = deviceTypeIsPxaTungsten5(deviceType);
-        const bool fastByDefault = collie || rita || pxaTungsten || tungstenT || zaurus || revo || deviceType == deviceTypeZire31 || z22 || treo || treoStaged || t5 || lifeDrive || mde || h4350 || x51v || rx5915 || ipaq210 || clieHhe || n8x0;
+        const bool fastByDefault = collie || a300 || rita || pxaTungsten || tungstenT || zaurus || revo || deviceType == deviceTypeZire31 || z22 || treo || treoStaged || t5 || lifeDrive || mde || h4350 || x51v || rx5915 || ipaq210 || clieHhe || n8x0;
         const bool fastEngine = options.engine.value_or(fastByDefault ? "fast" : "exact") == "fast";
         if (rx5915 && (options.gdbPort || options.experimentalFastAudio)) {
             cerr << "--gdb and --fast-audio are not available on the rx5915" << endl;
@@ -3550,6 +3579,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         if ((!zaurus && options.spitzProm) ||
             (startWithCf && !deviceTypeHasCompactFlash5(deviceType)) ||
             (options.compactFlashProtected && !startWithCf) ||
+            (options.a300Backpack && (!a300 || sessionDevice != deviceTypeInvalid)) ||
             (startWithCf && cfSwapped) ||
             (options.spitzMmc && (!spitz || !options.sd || sessionDevice != deviceTypeInvalid)) ||
             (options.spitzFactoryReset && (!zaurus || deviceType == deviceTypeSpitz || sessionDevice != deviceTypeInvalid)) ||
@@ -3566,7 +3596,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool unknownIdentity = romInfo.IsValid() && romInfo.GetDeviceType() == deviceTypeInvalid &&
             (romInfo.GetCompanyId() == 0x736f6e79 /* sony */ || !deviceProfile5(deviceType) ||
              (!treoStaged && deviceProfile5(deviceType)->detect != DeviceDetect5::norSize));
-        const bool identityFailed = !rita && !magicCap && !maemo && !zaurus && !ipaq210 && !clieHhe && !sa1110 && (
+        const bool identityFailed = !a300 && !rita && !magicCap && !maemo && !zaurus && !ipaq210 && !clieHhe && !sa1110 && (
             (romInfo.IsValid() && deviceProfile5(romInfo.GetDeviceType()) && !deviceProfileTakesArmRom5(deviceType, romInfo.GetDeviceType())) ||
             unknownIdentity ||
             (!revo && !z22 && !treo && !treoStaged && !t5 && !lifeDrive && !hplx && !siboDevice && !(deviceProfile5(deviceType) && deviceProfile5(deviceType)->detect == DeviceDetect5::norSize) && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid)) ||
@@ -3625,7 +3655,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "device: " << deviceName5(deviceType) << " (DiskOnChip, " << nand.size << " bytes)" << endl;
         } else if (lifeDrive) {
             cerr << "device: palm-lifedrive (NOR, " << nor.size << " bytes, and Microdrive)" << endl;
-        } else if (treoStaged) {
+        } else if (treoStaged || a300) {
             cerr << "device: " << deviceName5(deviceType) << " (NOR, " << nor.size << " bytes)" << endl;
         } else if (x51v) {
             cerr << "device: dell-axim-x51v (OS disk, " << nor.size << " bytes)" << endl;
@@ -3648,7 +3678,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             romInfo.Print(cerr, deviceType);
         }
 
-        if (!rita && !magicCap && !anyRom && !zaurus && !revo && !z22 && !treo && !treoStaged && !t5 && !lifeDrive && !h4350 && !x51v && !rx5915 && !hplx && !sa1110 && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
+        if (!rita && !magicCap && !anyRom && !zaurus && !a300 && !revo && !z22 && !treo && !treoStaged && !t5 && !lifeDrive && !h4350 && !x51v && !rx5915 && !hplx && !sa1110 && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
             return false;
 
         // A new rx1950 takes HP's CEBL.nbf as its NOR and an OS .nbf (HP's CEOS.nbf, or one that lays out the same) as --nand, made into the 64 MB flash here.
@@ -3713,7 +3743,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                                                                                            : romInfo.GetRecommendedRamSize();
         // The ROM header doesn't distinguish the Zodiac models or report their RAM sizes.
         if (!options.ramSize && sessionDevice == deviceTypeInvalid &&
-            (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || ipaq210 || zaurus || revo || z22 || treo || treoStaged || t5 || lifeDrive || h4350 || x51v || rx5915 || hplx || sa1110 || clieHhe || maemo || magicCap || rita))
+            (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || ipaq210 || zaurus || a300 || revo || z22 || treo || treoStaged || t5 || lifeDrive || h4350 || x51v || rx5915 || hplx || sa1110 || clieHhe || maemo || magicCap || rita))
             ramSize = deviceType == deviceTypeGeofoxOne ? 16u << 20 :
                       deviceType == deviceTypePsionSeries5 || deviceType == deviceTypeOregonOsaris ? 8u << 20 :
                       deviceProfile5(deviceType)->minRam;
@@ -3759,7 +3789,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
 
         // Windows CE, EPOC and Linux boards also run here.
-        if (!rita && !treoStaged && !pxaTungsten && !t5 && !lifeDrive && !deviceProfileRunnerEligible5(deviceType) && !magicCap && !rx1950 && !zaurus && !revo && !h4350 && !x51v && !rx5915 && !hplx &&
+        if (!rita && !treoStaged && !pxaTungsten && !t5 && !lifeDrive && !deviceProfileRunnerEligible5(deviceType) && !magicCap && !rx1950 && !zaurus && !a300 && !revo && !h4350 && !x51v && !rx5915 && !hplx &&
             !sa1110 && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo && !deviceTypeIsClieNx5(deviceType)) {
             cerr << deviceName5(deviceType) << ": native board is not implemented" << endl;
             return false;
@@ -4576,6 +4606,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
         }
         if (options.spitzMmc && !socPxa->SetSpitzMmcCard(true)) return false;
+        if (options.a300Backpack) socPxa->AttachA300Backpack();
         auto* memoryStick = soc->GetMemoryStick();
         if (msProCard) {
             if (!frondNative::attachMsPro(memoryStick, false) ||
@@ -6403,6 +6434,7 @@ int main(int argc, char** argv) {
     program.add_argument("--microdrive").help("Internal Microdrive disk image (Zaurus or LifeDrive)").metavar("<disk image>");
     program.add_argument("--microdrive-writable").help("Let the device write to the Microdrive image").default_value(false).implicit_value(true);
 
+    program.add_argument("--a300-backpack").help("Attach the SL-A300 CF backpack on cold boot").default_value(false).implicit_value(true);
     program.add_argument("--cf").help("Raw image for the CompactFlash slot").metavar("<disk image>");
     program.add_argument("--psion-os").help("Series 5mx Pro OS file or netBook OS.IMG/nb_450uk.zip to copy onto CompactFlash")
         .metavar("<OS image>");
@@ -6985,6 +7017,7 @@ int main(int argc, char** argv) {
                        .compactFlashProtected = program.get<bool>("--cf-protected"),
                        .tosaJacketCf = program.present("--tosa-jacket-cf"),
                        .tosaJacketCfProtected = program.get<bool>("--tosa-jacket-cf-protected"),
+                       .a300Backpack = program.get<bool>("--a300-backpack"),
                        .spitzMmc = program.get<bool>("--mmc"),
                        .spitzFactoryReset = program.get<bool>("--zaurus-factory-reset"),
                        .spitzUpdateMode = program.get<bool>("--zaurus-update-mode"),

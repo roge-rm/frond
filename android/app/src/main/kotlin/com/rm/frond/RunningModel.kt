@@ -2038,7 +2038,7 @@ class RunningModel(
     fun openPcLink(pauseAudio: Boolean, soundEnabled: () -> Boolean, profileFiles: File? = null,
                    onVisibilityChanged: () -> Unit) {
         val l = link ?: return
-        val driveAttached = if (device.collie || device.zaurusTosa) false else zaurusUsbDriveAttached
+        val driveAttached = if (!device.zaurusUsbHost || device.zaurusTosa) false else zaurusUsbDriveAttached
         if (!(device.zaurusPcLink || device.rita && profileFiles != null) || pcLink != null || busy != null || waiting() ||
             device.zaurusPcLink && !ZaurusUsbMode.portFree(zaurusUsbCable, driveAttached)) return
         val browser = ZaurusPcLink(activity, l, pauseAudio, soundEnabled, onClose = {

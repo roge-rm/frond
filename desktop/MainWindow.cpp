@@ -1895,6 +1895,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
                                  ? tr("Erase programs, settings and files? iPAQ File Store and the SD card are kept.")
                              : frondFirmware::isTosa(currentDevice())
                                  ? tr("Erase the files and settings in Internal Flash?")
+                             : frondFirmware::isA300(currentDevice())
+                                 ? tr("Clear internal memory? SD and CF cards are kept.")
                                  : tr("Erase everything on the %1?").arg(deviceLabel());
         QMessageBox box(QMessageBox::Warning, tr("Hard reset"), message, QMessageBox::NoButton, this);
         auto* erase = box.addButton(maemo ? tr("Restart") : cleanBoot ? tr("Clean boot") : tr("Erase"), QMessageBox::DestructiveRole);
@@ -2998,7 +3000,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if ((command == "network-state" || (command == "network-mode" && networkStartReply)) && !stopping && !frondFirmware::isDana(runningDevice)) { send("keyboard-state"); return; }
         if (command == "keyboard-state" && !stopping && frondFirmware::capabilities(runningDevice).serial && serialArgument() != "off") { send("serial-state"); return; }
         if ((command == "keyboard-state" || command == "serial-state") && !stopping &&
-            (frondFirmware::isZaurus(runningDevice) ||
+            (frondFirmware::isZaurus(runningDevice) || frondFirmware::isA300(runningDevice) ||
              (frondFirmware::capabilities(runningDevice).usb && usbArgument() != "off"))) { send("usb-state"); return; }
         const bool m68k = frondFirmware::runs68k(runningDevice);
         // frond-68k: slot 1's card goes in by path now when the core left it out at start.
@@ -3503,16 +3505,17 @@ void MainWindow::refresh() {
     // Windows CE's USB is a network link (RNDIS): on or off, no endpoint.
     const bool usbNetwork = frondFirmware::usbNetwork(currentDevice());
     // Rows the device doesn't take are hidden in the list and disabled, so the wheel and arrow keys skip them too.
+    const bool a300 = frondFirmware::isA300(currentDevice());
     offerMode(usb, "on", usbNetwork && !zaurus);
-    offerMode(usb, "pty", !zaurus && !collie && (!usbNetwork || ipaq210));
-    offerMode(usb, "tcp", !zaurus && !collie && (!usbNetwork || ipaq210));
+    offerMode(usb, "pty", !zaurus && !collie && !a300 && (!usbNetwork || ipaq210));
+    offerMode(usb, "tcp", !zaurus && !collie && !a300 && (!usbNetwork || ipaq210));
     offerMode(usb, "sync", usbSyncAvailable);
     const bool storageProbe = deviceTypeIsSpitz5(int(currentDevice())) || int(currentDevice()) == deviceTypeZaurusC860;
     offerMode(usb, "storage-probe", storageProbe);
-    offerMode(usb, "pc-link", zaurus || collie);
+    offerMode(usb, "pc-link", zaurus || collie || a300);
     const auto usbMode = usb->currentData().toString();
     if (usbMode != "off") {
-        const bool available = zaurus || collie ? (storageProbe && usbMode == "storage-probe") || usbMode == "pc-link"
+        const bool available = zaurus || collie || a300 ? (storageProbe && usbMode == "storage-probe") || usbMode == "pc-link"
             : (usbNetwork && usbMode == "on") ||
               (!collie && (!usbNetwork || ipaq210) && (usbMode == "pty" || usbMode == "tcp")) ||
               (usbMode == "sync" && usbSyncAvailable);
@@ -3525,7 +3528,7 @@ void MainWindow::refresh() {
     const bool usbJornada820 = int(currentDevice()) == deviceTypeHpJornada820;
     usbLabel->setText(deviceTypeIsJornada5(int(currentDevice())) && !usbJornada820 ? tr("USB serial")
                           : usbJornada820 ? tr("USB") : h4350 ? tr("USB ActiveSync") : frondFirmware::isMaemo(currentDevice()) ? tr("USB cable")
-                          : zaurus || collie ? tr("USB cable") : usbNetwork ? tr("USB") : tr("USB HotSync"));
+                          : zaurus || collie || a300 ? tr("USB cable") : usbNetwork ? tr("USB") : tr("USB HotSync"));
     part(usbLabel, DeviceHardware5::usb, {});
     usb->setToolTip(collie ? QString() : tr("Plugs the device into this computer's HotSync tools through a terminal or network port."));
     usb->setItemText(usb->findData("on"), ipaq210 ? tr("ActiveSync cable") : tr("On"));

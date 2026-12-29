@@ -264,7 +264,7 @@ class DesktopControl {
                     if (command == "save")
                         deferred = startSave(ctx, request.argument, request.id, result);
                     else if (command == "zaurus-pc-link-close" &&
-                             (deviceTypeIsZaurusNand5(ctx.soc->GetDeviceType()) || ctx.soc->GetDeviceType() == deviceTypeZaurusCollie)) {
+                             (deviceTypeIsZaurusNand5(ctx.soc->GetDeviceType()) || ctx.soc->GetDeviceType() == deviceTypeZaurusCollie || ctx.soc->GetDeviceType() == deviceTypeA300)) {
                         zaurusPcLink.BeginClose();
                         pcLinkCloseRequest = request.id;
                         deferred = true;
@@ -1479,7 +1479,7 @@ class DesktopControl {
         if (command.rfind("sibo-", 0) == 0) return dispatchSibo(ctx, command, path);
         if (command.rfind("zaurus-pc-link-", 0) == 0) {
             const auto device = ctx.soc->GetDeviceType();
-            if ((!deviceTypeIsZaurusNand5(device) && device != deviceTypeZaurusCollie) || !ctx.usb)
+            if ((!deviceTypeIsZaurusNand5(device) && device != deviceTypeZaurusCollie && device != deviceTypeA300) || !ctx.usb)
                 return {false, "unsupported", "PC Link is unavailable on this device."};
             auto result = zaurusPcLink.Command(*ctx.usb, *ctx.soc, command, path);
             return {result.ok, std::move(result.code), std::move(result.message)};
@@ -2491,15 +2491,17 @@ class DesktopControl {
                 }
                 return {true, "usb", UsbState(ctx)};
             }
-            if (deviceTypeIsZaurusNand5(ctx.soc->GetDeviceType()) && ctx.usb) {
-                auto* spitz = static_cast<SocPXA*>(ctx.soc);
+            const bool a300 = ctx.soc->GetDeviceType() == deviceTypeA300;
+            if ((deviceTypeIsZaurusNand5(ctx.soc->GetDeviceType()) || a300) && ctx.usb) {
+                auto* zaurus = static_cast<SocPXA*>(ctx.soc);
                 ctx.usbError.clear();
                 bool started = true;
                 if (path == "off") ctx.usb->Stop();
-                else if (path == "probe" || path == "storage-probe")
-                    started = ctx.usb->StartZaurusProbe(spitz, path == "storage-probe", ctx.usbError);
-                else if (path == "pc-link") started = ctx.usb->StartZaurusNetworkProbe(spitz, ctx.usbError);
-                else return {false, "argument", "Use off, probe, storage-probe or pc-link."};
+                else if (path == "probe" || (!a300 && path == "storage-probe"))
+                    started = ctx.usb->StartZaurusProbe(zaurus, path == "storage-probe", ctx.usbError);
+                else if (path == "pc-link") started = ctx.usb->StartZaurusNetworkProbe(zaurus, ctx.usbError);
+                else return {false, "argument", a300 ? "Use off, probe or pc-link."
+                                                     : "Use off, probe, storage-probe or pc-link."};
                 if (!started) return {false, "usb", ctx.usbError};
                 return {true, "usb", UsbState(ctx)};
             }

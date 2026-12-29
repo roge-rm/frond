@@ -56,6 +56,7 @@ The core is in `core/` (based on CloudpilotEmu) and Dynarmic is in `vendor/dynar
 | `--microdrive FILE` | The SL-C3000, SL-C3100 or SL-C3200 raw 512-byte-sector internal disk. |
 | `--microdrive-writable` | Keep the Zaurus's writes to the internal disk. Use a working copy. |
 | `--spitz-prom FILE` | Use an 8 MiB CS0 dump for SL-C3000 PROM boot or sibling font resources. Direct boot reads the kernel from NAND. |
+| `--a300-backpack` | Attach an empty CF backpack to an SL-A300 on cold boot. A supplied `--cf` image also attaches the backpack. |
 | `--zaurus-factory-reset` | Initialise the guest home partition and factory disk folders on a cold boot of the SL-C1000, SL-C3100 or SL-C3200. Use working copies. |
 | `--zaurus-update-mode` | Start a Zaurus with OK held, into Sharp's Maintenance Menu. |
 | `--boot-nand FILE` | Cold boot from a Palm Z22 NAND dump. |
