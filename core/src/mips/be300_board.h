@@ -431,6 +431,7 @@ struct Be300Board : MipsBus {
             } else if (a == 0xa420 && command == 0x70) v = status;
             else v = load(&asic[a], n);
             if (a == 0x300) v = (v & ~0x3c00u) | (down ? 0x2000 : (v & 2) ? 0x1000 : 0x400);
+            if (a == 0xa008 && cf.camera.irq) v &= ~uint64_t(1);
             if (a == 0x1b10) v |= 0x40;  // No PC Card jacket (nk 8007b134)
             if (a == 0xa1a4) v = eeprom.output;
         } else return units.read(a, n, v);
