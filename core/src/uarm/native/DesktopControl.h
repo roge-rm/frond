@@ -41,6 +41,7 @@
 #include "RitaSoc.h"
 #include "jornada_usb_backend.h"
 #include "Nokia770Soc.h"
+#include "HostSensors.h"
 #include "NokiaN8x0Soc.h"
 #include "NokiaN900Soc.h"
 #include "../../common/sync/ActiveSync.h"
@@ -1381,6 +1382,18 @@ class DesktopControl {
         auto* maemo = dynamic_cast<NokiaN8x0Soc*>(&soc);
         auto* n900 = dynamic_cast<NokiaN900Soc*>(&soc);
         if (!maemo && !n900) return {false, "unsupported", "This control requires an N800, N810 or N900."};
+        if (command == "maemo-temperature" || command == "maemo-light" ||
+            command == "maemo-proximity" || command == "maemo-acceleration") {
+            const auto reply = frondSensors::set(soc.GetDeviceType(), command, argument, [&](const auto& value) {
+                if (command == "maemo-temperature") maemo->SetTemperature(value.x);
+                else if (command == "maemo-light") {
+                    if (n900) n900->SetAmbientLight(value.x, value.y);
+                    else maemo->SetAmbientLight(value.x, value.y);
+                } else if (command == "maemo-proximity") n900->SetProximity(value.x);
+                else n900->SetAcceleration(value.x, value.y, value.z);
+            });
+            return {reply.ok, reply.code, reply.message};
+        }
         if (n900 && (command == "maemo-slide" || command == "maemo-camera-open")) {
             const bool slide = command == "maemo-slide";
             if (!argument.empty()) {
@@ -1389,25 +1402,6 @@ class DesktopControl {
                 else n900->SetCameraCover(argument == "on");
             }
             return {true, "switch", (slide ? n900->SlideOpen() : n900->CameraCoverOpen()) ? "on" : "off"};
-        }
-        if (n900 && command == "maemo-proximity") {
-            if (argument != "near" && argument != "far") return {false, "argument", "Use near or far."};
-            n900->SetProximity(argument == "near");
-            return {true, "proximity", argument};
-        }
-        if (n900 && (command == "maemo-light" || command == "maemo-acceleration")) {
-            const bool light = command == "maemo-light";
-            std::istringstream fields(argument);
-            int x, y, z;
-            char extra;
-            if (!(fields >> x >> y) || (!light && !(fields >> z)) || (fields >> extra) ||
-                (light && (x < 0 || x > 65535 || y < 0 || y > 65535)) ||
-                (!light && (x < -8000 || x > 8000 || y < -8000 || y > 8000 || z < -8000 || z > 8000)))
-                return {false, "argument", light ? "Give the two light readings (0–65535)." :
-                                                 "Give X, Y and Z in milli-g (−8000 to 8000)."};
-            if (light) n900->SetAmbientLight(x, y);
-            else n900->SetAcceleration(x, y, z);
-            return {true, light ? "light" : "acceleration", argument};
         }
         if (n900 && command != "maemo-fm") return {false, "unsupported", "This control is unavailable on the N900."};
         if (command == "maemo-usb-host") {

@@ -418,6 +418,7 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
     inputs.file(File(common, "BatteryPower.h"))
     inputs.file(File(common, "HostAudio.h"))
     inputs.file(File(common, "HostInput.h"))
+    inputs.file(File(common, "HostSensors.h"))
     inputs.file(File(common, "HostNotifications.h"))
     inputs.files(listOf("Location.h", "LocationReplay.h", "GpsPosition.h").map { File(common, it) })
     inputs.file(File(common, "Connections.h"))
