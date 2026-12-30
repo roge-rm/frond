@@ -69,12 +69,12 @@ public:
 uint64_t dispatchLoopOps{};
 private:
 [[gnu::noinline]] bool dispatchLoop(MipsCpu& c, MipsBus::FlatRam ram, unsigned pa,
-                                    const uint8_t* page, unsigned room, unsigned& count,
+                                    DispatchMemory& mem, unsigned room, unsigned& count,
                                     unsigned& clocks, unsigned& last, unsigned& state,
                                     unsigned& pairPc) {
     unsigned start = c.pc, gap = last - start;
     if (gap < 72 || gap >= 1024 || (start & 7) || room - count < 19 || (last ^ start) >= 1024) return false;
-    auto head = page + (start & 1023);
+    auto head = ram.base + mem.physical + (start & 1023);
     if (gap == 144 && fast && dispatchStream(c, ram, pa, head, room, count, clocks, last, state, pairPc))
         return true;
     auto& s = shiftLoop;
@@ -91,6 +91,8 @@ private:
     if (gap != s.distance || memcmp(s.code, head, 68) || memcmp(s.code + 17, head + gap - 4, 8)) {
         unsigned first;
         memcpy(&first, head, 4);
+        if (first >> 26 == 6 && gap == 92 && fast && !resumed)
+            return dispatchGraphics(mem, head, room, count, clocks, last, state, pairPc);
         if (first >> 26 != 35 || !s.prepare(head, gap)) return resumed;
     }
     if (state != (s.issue[2] & 0x1ffff)) return resumed;

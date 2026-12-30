@@ -71,6 +71,9 @@ struct Be300Soc::Machine {
         const bool nandWrites = enabled("FROND_MIPS_DISPATCH_WRITE");
         if (enabled("FROND_MIPS_DISPATCH_GRAPHICS")) {
             runner.quietMappedRead = Be300Board::quietMappedRead;
+#ifdef FROND_MIPS_DISPATCH_LOOP
+            runner.canQuietHalfword = Be300Board::canWriteGlyph;
+#endif
             runner.quietWrite = nandWrites ? Be300Board::quietDispatchWrite : Be300Board::quietGraphicsWrite;
         } else if (nandWrites) runner.quietWrite = Be300Board::quietWrite;
 #endif

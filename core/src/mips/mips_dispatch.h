@@ -144,6 +144,11 @@ struct DispatchMemory {
         bool writable, bypass, port;
     } maps[8]{};
 
+    Mapping& mapping(unsigned va) {
+        unsigned page = va >> 10;
+        return maps[(page ^ page >> 3) & 7];
+    }
+
     [[gnu::noinline]] bool resolve(unsigned va, Mapping& map) {
         if (va >> 31 ? va >> 30 != 3 || !kernel : c.cp0.reg[12] & 4) return false;
         unsigned i = va >> 10 & 63;
@@ -208,7 +213,7 @@ struct DispatchMemory {
             p = ram.base + addr;
         } else {
             unsigned page = va >> 10;
-            auto& map = maps[(page ^ page >> 3) & 7];
+            auto& map = mapping(va);
             if (map.page != page && !resolve(va, map)) return false;
             addr = map.frame | (va & 1023);
             if (store && (!map.writable || map.frame == physical)) return false;
@@ -271,6 +276,7 @@ struct DispatchMemory {
 #include "mips_dynarmic_trace.h"
 #endif
 #ifdef FROND_MIPS_DISPATCH_LOOP
+#include "mips_dispatch_graphics.h"
 #include "mips_dispatch_loop.h"
 #include "mips_dispatch_stream.h"
 #endif
@@ -373,7 +379,7 @@ template<bool tracing = false, bool playback = false>
                 dynRecorder->finish(*this);
         }
 #endif
-        if (int32_t(last - next) >= 72 && dispatchLoop(c, ram, pa, code, room, count, clocks, last, state, pairPc)) {
+        if (int32_t(last - next) >= 72 && dispatchLoop(c, ram, pa, mem, room, count, clocks, last, state, pairPc)) {
 #if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
             if constexpr (tracing) dynRecorder->finish(*this);
 #endif

@@ -561,10 +561,12 @@ struct Be300Board : MipsBus {
     static bool quietMappedRead(MipsBus& bus, unsigned pa, unsigned n, uint64_t& value) {
         return n == 4 && (pa == 0x0a000230 || pa == 0x0a000234) && bus.read(pa, n, value);
     }
+    static bool canWriteGlyph(MipsBus&, unsigned pa) {
+        return !(pa & 1) && pa - (0x0a000000u + frame) < 0x100000 && (pa & 511) >= 480;
+    }
     static bool quietGraphicsWrite(MipsBus& bus, unsigned pa, unsigned n, uint64_t value) {
         bool reg = n == 4 && !(pa & 3) && pa - 0x0a000200u <= 0x34;
-        bool glyph = n == 2 && !(pa & 1) && pa - (0x0a000000u + frame) < 0x100000 &&
-                     (pa & 511) >= 480;
+        bool glyph = n == 2 && canWriteGlyph(bus, pa);
         return (reg || glyph) && bus.write(pa, n, value);
     }
     static bool quietDispatchWrite(MipsBus& bus, unsigned pa, unsigned n, uint64_t value) {

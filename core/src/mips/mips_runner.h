@@ -872,4 +872,12 @@ class MipsRunner {
         }
         return done;
     }
+
+#if defined(FROND_MIPS_DISPATCH) && defined(FROND_MIPS_DISPATCH_LOOP) && (defined(__GNUC__) || defined(__clang__))
+    // A side-effect-free check for halfwords the active quietWrite accepts.
+    bool (*canQuietHalfword)(MipsBus&, unsigned){};
+    uint64_t dispatchGraphicsOps{};
+   private:
+    GraphicsLoop graphicsLoop{};
+#endif
 };
