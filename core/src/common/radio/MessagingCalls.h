@@ -4,6 +4,7 @@
 #include <utility>
 
 #include "CellularLink.h"
+#include "../HardwareLab.h"
 
 namespace frondRadio {
 
@@ -36,10 +37,10 @@ public:
         return Matches(number) && peer->Send(CellularSignal::Sms, pdu);
     }
 
-    void ClearReceivedVoice() { samples.clear(); }
+    void ClearReceivedVoice() { samples.clear(); echoSilence = 0; }
     void ClearVoice() {
         transmit.clear();
-        samples.clear();
+        ClearReceivedVoice();
         echoing = false;
     }
 
@@ -47,12 +48,29 @@ public:
     void AcceptVoice(const std::vector<uint8_t>& frame) {
         if (frame.size() != voiceRate / 25) return;
         while (samples.size() > voiceRate * 8 / 100) samples.pop_front();
+        // Keep the missing frame's 20 ms in the playback queue.
+        auto& lab = frondLab::Current();
+        if (lab.callDrop) {
+            --lab.callDrop;
+            samples.insert(samples.end(), voiceRate / 50, int16_t{});
+            return;
+        }
         for (size_t i = 0; i < frame.size(); i += 2)
             samples.push_back(static_cast<int16_t>(frame[i] | (frame[i + 1] << 8)));
     }
 
     void SendVoice(int16_t sample) {
+        auto& lab = frondLab::Current();
+        if (lab.callMute) sample = 0;
         if (echo) {
+            if (!echoSilence && lab.callDrop) {
+                --lab.callDrop;
+                echoSilence = voiceRate / 50;
+            }
+            if (echoSilence) {
+                --echoSilence;
+                sample = 0;
+            }
             if (samples.size() >= voiceRate / 10) samples.pop_front();
             samples.push_back(sample);
             if (samples.size() >= voiceRate / 50) echoing = true;
@@ -81,6 +99,7 @@ private:
     }
 
     std::unique_ptr<CellularLink> peer;
+    unsigned echoSilence{};
     bool echo = false, echoing = false;
     std::vector<uint8_t> transmit;
     std::deque<int16_t> samples;

@@ -1,4 +1,5 @@
 #include "newton_scc85c30.h"
+#include "HardwareLab.h"
 
 #include <algorithm>
 
@@ -124,7 +125,12 @@ void NewtonScc85c30::Channel::startFrameReceive(uint64_t clocks) {
 void NewtonScc85c30::Channel::finishFrame() {
     closing = false;
     if (outSize >= 3 && !outOverflow) {
-        if (sendFrame) sendFrame(outFrame.data(), outSize, frameContext);
+        auto& lab = frondLab::Current();
+        if (sendFrame && lab.localTalkOnline) {
+            if (outFrame[2] == 0x84 && lab.localTalkNoCts) --lab.localTalkNoCts;
+            else if (lab.localTalkDrop) --lab.localTalkDrop;
+            else sendFrame(outFrame.data(), outSize, frameContext);
+        }
     }
     outSize = 0;
     outOverflow = false;
@@ -160,7 +166,7 @@ bool NewtonScc85c30::takeLocalTalkDmaByte(unsigned index, uint8_t& value) {
 }
 
 bool NewtonScc85c30::receiveLocalTalk(const uint8_t* frame, std::size_t size) {
-    if (size < 3 || size > maxLocalTalkFrame || !canReceiveLocalTalk()) return false;
+    if (!frondLab::Current().localTalkOnline || size < 3 || size > maxLocalTalkFrame || !canReceiveLocalTalk()) return false;
     auto& channel = channels[0];
     if ((channel.wr[3] & 4) && frame[0] != channel.wr[6] && frame[0] != 0xff) return false;
     std::copy_n(frame, size, channel.inFrame.begin());

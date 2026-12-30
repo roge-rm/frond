@@ -1,5 +1,6 @@
 #include "PosixCompat.h"
 #include "BluetoothBackend.h"
+#include "../../common/HardwareLab.h"
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
@@ -162,6 +163,14 @@ bool BluetoothBackend::Consume(const uint8_t* bytes,size_t size) {
         else if(incoming[0]==3 && incoming.size()==4)expected=4+incoming[3];
         if(expected>maxFrame)return false;
         if(expected && incoming.size()==expected) {
+            // Drop only whole H4 ACL packets, preserving events and command credits.
+            auto& lab = frondLab::Current();
+            if (incoming[0] == 2 && lab.bluetoothDropAcl) {
+                --lab.bluetoothDropAcl;
+                incoming.clear();
+                expected = 0;
+                continue;
+            }
             if(addressReplyDue && AddressReply()){addressReplyDue=false;incoming.clear();expected=0;continue;}
             if (commandCreditReserve && incoming[0] == 4) {
                 const size_t credit = incoming[1] == 0x0e && expected >= 6 ? 3 :
@@ -181,6 +190,12 @@ bool BluetoothBackend::Consume(const uint8_t* bytes,size_t size) {
 }
 void BluetoothBackend::Poll(bool receive) {
     if(!Connected())return;
+    auto& lab = frondLab::Current();
+    if (lab.bluetoothDisconnect) {
+        lab.bluetoothDisconnect = false;
+        Close();
+        return;
+    }
     const auto socket = static_cast<HostSocket>(fd);
     // Bounded work per guest callback. A short write keeps its exact suffix.
     for(unsigned tries=0;tries<4 && Queued();++tries) {

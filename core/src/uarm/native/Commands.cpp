@@ -1,5 +1,6 @@
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
 
+#include "BoardLab.h"
 #include "Commands.h"
 #include "GuestExport.h"
 #include "SerialPrinter.h"
@@ -241,6 +242,13 @@ namespace {
 
     void CmdEnableAudio(vector<string> args, cli::CommandEnvironment& env, void* context) {
         static_cast<commands::Context*>(context)->audioDriver.Start();
+    }
+
+    void CmdHardwareLab(vector<string> args, cli::CommandEnvironment& env, void* context) {
+        auto& ctx = *static_cast<commands::Context*>(context);
+        if (args.size() != 1 || !frondLab::SetBoard(*ctx.soc, ctx.serialUart && !ctx.serialPort, args.front()))
+            return env.PrintUsage();
+        cout << "hardware-lab: " << args.front() << endl;
     }
 
     void CmdNetworkMode(vector<string> args, cli::CommandEnvironment& env, void* context) {
@@ -1132,6 +1140,8 @@ namespace {
           .usage = "input-replay <file>",
           .description = "Load pen/key/snapshot events relative to now.",
           .cmd = CmdInputReplay},
+         {.name = "hardware-lab", .usage = "hardware-lab NAME=VALUE",
+          .description = "Set a driver test condition for this run.", .cmd = CmdHardwareLab},
          {.name = "network-mode", .usage = "network-mode [disabled|wireless]",
           .description = "Show or set the Virtual Wi-Fi mode.", .cmd = CmdNetworkMode},
          {.name = "save-nand",

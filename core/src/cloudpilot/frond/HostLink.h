@@ -57,6 +57,10 @@ class HostLink68k {
     // Received bytes up to and including the first byte equal to value, else all of them.
     size_t CountThrough(uint8_t value) const;
     void Send(const uint8_t* data, size_t size);
+    void DropQueued() {
+        DropReceived();
+        tx.clear();
+    }
     void DropReceived() {
         rx.clear();
         scanned = 0;
