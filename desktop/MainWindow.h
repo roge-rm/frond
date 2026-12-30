@@ -503,6 +503,7 @@ class MainWindow : public QMainWindow {
     void showLocation(const QString& state);
     QString locationSource, locationPosition;  // the source is empty until the core answers
     QCheckBox* zaurusBatteryDoor{nullptr};
+    QPushButton *maemoTemperature{}, *maemoLight{}, *maemoAcceleration{}, *maemoProximity{};
     QCheckBox *maemoCameraOpen{}, *maemoCameraTurn{}, *maemoKeyboardLock{};
     QPushButton *maemoFm{}, *maemoGps{}, *maemoGpsHost{}, *maemoGpsOff{}, *maemoFmOff{};
     QLabel *maemoLiveFm{}, *maemoUsbHighSpeed{}, *maemoGpsInternal{}, *maemoGpsHeading{};

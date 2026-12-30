@@ -2,6 +2,7 @@
 #include "Peripherals.h"
 #include "ConnectionRoute.h"
 #include "HostBattery.h"
+#include "HostSensors.h"
 #include "GpsdPosition.h"
 #include <QFutureWatcher>
 #include <QtConcurrent>
@@ -1812,6 +1813,41 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     maemoCameraTurn = maemoSwitch(tr("Turn camera"), "maemo-camera-turn", 19);
     maemoKeyboardLock = maemoSwitch(tr("Keyboard lock"), "maemo-keyboard-lock", 20);
     displayGrid->addWidget(cliePendingRow(root, "nokiaPendingDisplay"), 21, 0, 1, 3);
+    const auto sensor = [&](const QString& title, const char* command, int row) {
+        auto* action = button(title + "…", command);
+        displayGrid->addWidget(action, row, 0, 1, 3);
+        connect(action, &QPushButton::clicked, this, [this, command, title] {
+            const auto type = currentDevice();
+            QString value;
+            if (QString(command) == "maemo-proximity") {
+                QMessageBox choice(QMessageBox::NoIcon, title, title, QMessageBox::Cancel, this);
+                auto* nearButton = choice.addButton(tr("Near"), QMessageBox::ActionRole);
+                auto* farButton = choice.addButton(tr("Far"), QMessageBox::ActionRole);
+                choice.setDefaultButton(QMessageBox::Cancel);
+                choice.exec();
+                if (choice.clickedButton() == nearButton) value = "near";
+                else if (choice.clickedButton() == farButton) value = "far";
+                else return;
+            } else {
+                bool ok = false;
+                value = QInputDialog::getText(this, title, title, QLineEdit::Normal, {}, &ok);
+                if (!ok) return;
+                if (QString(command) == "maemo-temperature") {
+                    value = QString::fromStdString(frondSensors::temperatureArgument(value.toStdString()));
+                    if (value.isEmpty()) {
+                        failure(tr("Enter a temperature from −55 to 125 °C."));
+                        return;
+                    }
+                }
+            }
+            if (currentDevice() == type) send(command, value);
+        });
+        return action;
+    };
+    maemoTemperature = sensor(tr("Temperature (°C)"), "maemo-temperature", 22);
+    maemoLight = sensor(tr("Light (broadband and infrared counts)"), "maemo-light", 23);
+    maemoAcceleration = sensor(tr("Acceleration (X Y Z in milli-g)"), "maemo-acceleration", 24);
+    maemoProximity = sensor(tr("Proximity"), "maemo-proximity", 25);
     maemoFm = button(tr("FM station audio…"), "maemoFm");
     maemoFmOff = button(tr("Disconnect FM station"), "maemoFmOff");
     maemoGpsHeading = new QLabel(tr("Serial GPS"), root);
@@ -3518,6 +3554,11 @@ void MainWindow::refresh() {
     maemoCameraOpen->setText(n900 ? tr("Camera cover open") : tr("Camera open"));
     shown(n800 || n900, {maemoCameraOpen, maemoFm, maemoFmOff, maemoLiveFm});
     shown(n800, {maemoCameraTurn});
+    const frondSensors::HostSensors sensors{int(currentDevice())};
+    shown(sensors.temperature, {maemoTemperature});
+    shown(sensors.light, {maemoLight});
+    shown(sensors.acceleration, {maemoAcceleration});
+    shown(sensors.proximity, {maemoProximity});
     shown(n810, {maemoKeyboardLock, maemoGpsHeading, maemoGps, maemoGpsHost, maemoGpsOff});
     shown(n810 || n900, {maemoGpsInternal});
     maemoGpsInternal->setToolTip(n900 ? QString() : tr("Use Serial GPS for virtual fixes."));
@@ -3527,6 +3568,7 @@ void MainWindow::refresh() {
     location->setEnabled(enabled && location->currentIndex() >= 0);
     shown(n800 || n810 || n900, {maemoUsbHighSpeed});
     for (QWidget* row : std::initializer_list<QWidget*>{
+            maemoTemperature, maemoLight, maemoAcceleration, maemoProximity,
             maemoFm, maemoFmOff, maemoGps, maemoGpsHost, maemoGpsOff})
         row->setEnabled(enabled);
     for (auto* box : {maemoCameraOpen, maemoCameraTurn, maemoKeyboardLock})
