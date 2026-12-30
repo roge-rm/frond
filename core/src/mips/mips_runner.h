@@ -613,7 +613,7 @@ class MipsRunner {
                 pa = (pa & ~1023u) | (c.pc & 1023);
                 if (n < room) {
 #if defined(FROND_MIPS_DISPATCH) && (defined(__GNUC__) || defined(__clang__))
-                    if (dispatchEnabled && dispatchMd(c, ram, pa, last)) {
+                    if (dispatchEnabled && dispatchSpecial(c, ram, pa, last, start + budget)) {
                         ++count;
                         if (count == left) break;
                         pa += 4;
@@ -708,7 +708,7 @@ class MipsRunner {
                     if (lite.empty()) lite.resize(4096, Lite{0,0,0,0,true,false,false});
                     return runPage<true>(c, ram, pa, room, last, true);
                 }
-                if (!op && dispatchMd(c, ram, pa, last)) return 1;
+                if (!op && dispatchSpecial(c, ram, pa, last)) return 1;
             }
             // With streaming, eight fetch clocks plus 22 for data and six to issue.
             if (!(v[16] >> 31)) room = std::min(left, budget / 36);

@@ -77,7 +77,9 @@ struct DynRecorder {
         s.path = std::move(sample);
         if (++s.matches == 3) {
             auto& first = s.path->groups.front();
-            runner.dispatchTable(first.physical)[(first.pc & 1023) >> 2].traceReady = true;
+            // The first block may have been evicted while recording.
+            auto block = runner.dispatchTable(first.physical)[(first.pc & 1023) >> 2].block;
+            if (block) block->traceReady = true;
             issuedThrough += interval;
             ++runner.dynTraceAdmissions;
         }

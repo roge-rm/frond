@@ -4,6 +4,7 @@
 #ifdef FROND_DYNARMIC
 struct DynLoop;
 #endif
+struct DispatchSlot;
 struct DispatchBlock {
     static constexpr unsigned capacity = 20;
     struct Operation {
@@ -24,7 +25,8 @@ struct DispatchBlock {
     std::unique_ptr<DynLoop> loop;
 #endif
     uint32_t fetchMask, memoryMask;
-    DispatchBlock* taken;
+    DispatchSlot* taken;
+    DispatchSlot* owner;
     Operation ops[capacity];
 #if FROND_MIPS_COMPACT
     // Keep the first timing entries beside the first instruction words.
@@ -80,7 +82,7 @@ struct DispatchBlock {
         }
     }
 
-    [[gnu::noinline]] void prepare(const uint8_t* code, unsigned pc, DispatchBlock* page,
+    [[gnu::noinline]] void prepare(const uint8_t* code, unsigned pc, DispatchSlot* page,
                                    bool extend) {
         extended = extend;
         length = span = 0;
@@ -170,7 +172,28 @@ bool dispatchEnabled = [] {
     auto value = std::getenv("FROND_MIPS_DISPATCH");
     return value && !std::strcmp(value, "1");
 }();
-std::unique_ptr<DispatchBlock[]> dispatchPages;
+// Branch links name stable slots. Only decoded entries use the block pool.
+// Keep the pool and the page index within the old 16K dense block budget.
+static constexpr unsigned dispatchCapacity = 14000;
+struct DispatchSlot { DispatchBlock* block; };
+std::unique_ptr<DispatchSlot[]> dispatchPages;
+std::unique_ptr<DispatchBlock[]> dispatchStorage;
+unsigned dispatchVictim = 0;
+[[gnu::noinline]] DispatchBlock* dispatchNew(DispatchSlot* slot) {
+    auto block = dispatchStorage.get() + dispatchVictim++;
+    if (dispatchVictim == dispatchCapacity) dispatchVictim = 0;
+    if (block->owner) block->owner->block = nullptr;
+    block->owner = slot;
+    block->span = 0;
+#if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
+    block->traceReady = false;
+#endif
+    block->checked = 0;
+    return slot->block = block;
+}
+DispatchBlock* dispatchGet(DispatchSlot* slot) {
+    return slot->block ? slot->block : dispatchNew(slot);
+}
 uint64_t dispatchEpoch{};
 
 struct DispatchMemory {
@@ -388,16 +411,32 @@ struct DispatchMemory {
 #include "mips_dispatch_stream.h"
 #endif
 
-// The ordinary decoder accounts for outstanding multiply and divide latency.
-// Commit the preceding block first so its issue clocks are visible here.
-[[gnu::noinline]] bool dispatchMd(MipsCpu& c, MipsBus::FlatRam ram, unsigned pa, uint32_t& last) {
+// The preceding block has committed its issue clocks. Fast can wait for
+// HI or LO through the end of the grant and handle stable CP0 registers.
+[[gnu::noinline]] bool dispatchSpecial(MipsCpu& c, MipsBus::FlatRam ram, unsigned pa,
+                                       uint32_t& last, uint64_t end = 0) {
     if (c.delay || (c.pc & 1023) == 1020 || uint64_t(pa) + 4 > ram.size ||
-        c.cost.mdReady > c.cost.cycles + 6 || c.cp0.reg[1] > 31 ||
+        c.cp0.reg[1] > 31 ||
         c.cp0.reg[6] > c.cp0.reg[1] || (c.cp0.reg[18] & 3)) return false;
     unsigned op;
     memcpy(&op, ram.base + pa, 4);
     unsigned f = op & 63;
-    if (op >> 26 || !((f >= 16 && f <= 19) || (f >= 24 && f <= 31))) return false;
+    if (!(op >> 26)) {
+        if (!((f >= 16 && f <= 19) || (f >= 24 && f <= 31))) return false;
+        if (c.cost.mdReady > c.cost.cycles + 6 && (!end || c.cost.mdReady > end || !quickDispatch(c)))
+            return false;
+    } else {
+        // Count needs the elapsed board clocks. Compare writes rearm the timer.
+        if (op >> 26 != 16 || !end || !quickDispatch(c) || !c.kernel()) return false;
+        unsigned rs = op >> 21 & 31, rd = op >> 11 & 31;
+        if (rs == 4 && rd == 12) {
+            // Only IE and interrupt mask changes that leave no IRQ due.
+            unsigned status = c.r[op >> 16 & 31];
+            if ((status ^ c.cp0.reg[12]) & ~0xff01u) return false;
+            unsigned pending = (c.cp0.reg[13] & 0x300) | (c.cp0.external << 8) | (c.cp0.timer << 15);
+            if ((status & 7) == 1 && (status & pending)) return false;
+        } else if (rs || (rd != 12 && rd != 11)) return false;
+    }
     last = c.pc;
     c.timed = true;
     c.cop = 0;
@@ -409,9 +448,9 @@ struct DispatchMemory {
     return true;
 }
 
-static constexpr unsigned dispatchPageBits = 6;
+static constexpr unsigned dispatchPageBits = 9;
 
-DispatchBlock* dispatchTable(unsigned physical) {
+DispatchSlot* dispatchTable(unsigned physical) {
     // Spread nearby 1 KiB pages across the table, keeping each page together.
     unsigned index = ((physical >> 10) * 2654435761u) >> (32 - dispatchPageBits);
     return dispatchPages.get() + index * 256;
@@ -450,12 +489,13 @@ template<bool tracing = false, bool playback = false, bool quick = false>
     if (v[1] > 31 || v[6] > v[1] || (v[18] & 3) ||
         uint64_t(physical) + 1024 > ram.size) return 0;
     if (!dispatchPages || !++dispatchEpoch) {
-        dispatchPages.reset(new DispatchBlock[(1u << dispatchPageBits) * 256]{});
+        dispatchPages.reset(new DispatchSlot[(1u << dispatchPageBits) * 256]{});
+        dispatchStorage.reset(new DispatchBlock[dispatchCapacity]{});
         dispatchEpoch = 1;
     }
     auto page = dispatchTable(physical);
     auto code = ram.base + physical;
-    auto block = page + ((pa & 1023) >> 2);
+    auto block = dispatchGet(page + ((pa & 1023) >> 2));
     unsigned count = 0, clocks = 0;
     unsigned shift = v[16] & 32 ? 5 : 4;
     uint64_t fetched = 0;
@@ -471,7 +511,7 @@ template<bool tracing = false, bool playback = false, bool quick = false>
     r[0] = 0;
 
     // Replay and ordinary dispatch share page changes and loop shortcuts.
-    auto advance = [&](unsigned next, DispatchBlock* linked) __attribute__((always_inline)) {
+    auto advance = [&](unsigned next, DispatchSlot* linked) __attribute__((always_inline)) {
         if ((next ^ start) >= 1024) {
             unsigned translated;
             if (!batchPage(next & ~1023u) || !mappedCode(c, next, translated) ||
@@ -484,13 +524,13 @@ template<bool tracing = false, bool playback = false, bool quick = false>
             fetched = 0;
             page = dispatchTable(physical);
             code = ram.base + physical;
-            block = page + ((pa & 1023) >> 2);
+            block = dispatchGet(page + ((pa & 1023) >> 2));
             return true;
         }
 #if FROND_BE300_SDRAM
         // Loop shortcuts may combine accesses to the same cache set.
         if (c.fillCost) {
-            block = linked ? linked : page + ((next & 1023) >> 2);
+            block = dispatchGet(linked ? linked : page + ((next & 1023) >> 2));
             return true;
         }
 #endif
@@ -526,7 +566,7 @@ template<bool tracing = false, bool playback = false, bool quick = false>
             }
         }
 #ifdef FROND_DYNARMIC
-        if (linked == block && fast && dynarmicEnabled &&
+        if (linked && linked->block == block && fast && dynarmicEnabled &&
             dynarmicLoop(*block, mem, room, count, clocks, state)) {
 #ifdef FROND_MIPS_DYNARMIC_TRACE
             if constexpr (tracing) dynRecorder->finish(*this);
@@ -536,7 +576,7 @@ template<bool tracing = false, bool playback = false, bool quick = false>
             linked = nullptr;
         }
 #endif
-        block = linked ? linked : page + ((next & 1023) >> 2);
+        block = dispatchGet(linked ? linked : page + ((next & 1023) >> 2));
         return true;
     };
 
@@ -607,7 +647,7 @@ template<bool tracing = false, bool playback = false, bool quick = false>
             n = 1;
             next = c.target;
         }
-        DispatchBlock* linked = nullptr;
+        DispatchSlot* linked = nullptr;
         bool slot = false;
         unsigned delay = 0;  // Index of the most recent delay slot, or zero before any branch.
         auto end = block->ops + n;
