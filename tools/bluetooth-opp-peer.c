@@ -205,46 +205,13 @@ static uint64_t gps_next;
 static uint64_t monotonic_ns(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000000000u+(uint64_t)t.tv_nsec;}
 static void dun_report(void){const char* now=frond_dun_state(dun);if(strcmp(now,dun_state)){snprintf(dun_state,sizeof(dun_state),"%s",now);printf("DUN_STATE %s\n",dun_state);fflush(stdout);}}
 
-static bool gps_sentence(const char* sentence, size_t size) {
- if (size < 5 || sentence[0] != '$' || sentence[size - 3] != '*' ||
-     !isxdigit((unsigned char)sentence[size - 2]) || !isxdigit((unsigned char)sentence[size - 1]))
-  return false;
- unsigned checksum = 0;
- for (size_t i = 1; i < size - 3; ++i) {
-  const unsigned char byte = sentence[i];
-  if (byte < 32 || byte > 126 || byte == '*') return false;
-  checksum ^= byte;
- }
- const char hex[] = {sentence[size - 2], sentence[size - 1], 0};
- return checksum == strtoul(hex, NULL, 16);
-}
+#include "../core/src/common/LocationReplay.h"
 
-// Blank lines separate one-second epochs. The serial wire always uses CRLF.
 static bool gps_read_epoch(void) {
- char line[128];
  gps_sent = gps_size = 0;
- while (fgets(line, sizeof(line), gps_route)) {
-  ++gps_line;
-  const size_t size = strcspn(line, "\r\n");
-  if (!size && (line[0] == '\n' || !strcmp(line, "\r\n"))) {
-   if (gps_size) break;
-   continue;
-  }
-  const char* ending = line + size;
-  if ((*ending ? strcmp(ending, "\n") && strcmp(ending, "\r\n") : !feof(gps_route)) ||
-      !gps_sentence(line, size) || size + 2 > sizeof(gps_epoch) - gps_size) {
-   fprintf(stderr, "Invalid GPS replay sentence or oversized epoch at line %zu\n", gps_line);
-   return false;
-  }
-  memcpy(gps_epoch + gps_size, line, size);
-  memcpy(gps_epoch + gps_size + size, "\r\n", 2);
-  gps_size += size + 2;
- }
- if (ferror(gps_route)) {
-  perror("Read GPS replay");
-  return false;
- }
- return true;
+ if (frondGpsReadEpoch(gps_route, gps_epoch, sizeof(gps_epoch), &gps_size, &gps_line)) return true;
+ fprintf(stderr, "Could not read GPS replay at line %zu\n", gps_line);
+ return false;
 }
 
 static bool gps_test_epoch(const char* text, const char* first, const char* second) {
@@ -534,7 +501,18 @@ static void client_sdp(const void*data,uint16_t length,void*p){
  rfchannel=find_channel(sdp_attributes,sdp_size,0);assert(rfchannel&&rfchannel<=30);printf("CLIENT_%s_CHANNEL %u\n",dun_mode?"DUN":spp_mode?"SPP":"OPP",rfchannel);fflush(stdout);assert(bthost_connect_rfcomm(host,sdp_handle,rfchannel,client_rfcomm,NULL));
 }
 static bool search_service(void*p){const uint8_t req[]={2,0,1,0,8,0x35,3,0x19,0x11,service_uuid()&255,0,1,0};bthost_send_cid(host,sdp_handle,sdp_remote,req,sizeof(req));return false;}
-static void client_sdp_open(uint8_t code,const void*data,uint16_t length,void*p){const uint8_t*b=data;assert(code==3&&length==8&&!b[4]&&!b[5]);sdp_remote=b[0]|b[1]<<8;bthost_add_cid_hook(host,sdp_handle,0x004f,client_sdp,NULL);timeout_add(500,search_service,NULL,NULL);}
+static void client_sdp_open(uint8_t code,const void*data,uint16_t length,void*p){
+ const uint8_t*b=data;
+ if(code!=3||length!=8||b[4]||b[5]){
+  fputs("SDP connection failed\n",stderr);
+  client_failed=true;
+  mainloop_quit();
+  return;
+ }
+ sdp_remote=b[0]|b[1]<<8;
+ bthost_add_cid_hook(host,sdp_handle,0x004f,client_sdp,NULL);
+ timeout_add(500,search_service,NULL,NULL);
+}
 static bool open_client_sdp(void*p){const uint8_t request[]={1,0,0x4f,0};assert(bthost_l2cap_req(host,sdp_handle,2,request,sizeof(request),client_sdp_open,NULL));return false;}
 /* bthost asks for the other side's features as the link comes up, with the identifier this request also gets, so that answer goes first. */
 static void client_connected(uint16_t h,void*p){sdp_handle=h;timeout_add(500,open_client_sdp,NULL,NULL);}

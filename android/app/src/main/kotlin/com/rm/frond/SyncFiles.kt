@@ -330,7 +330,8 @@ internal object SyncFiles {
                     if (start.isEmpty()) line("DTSTART;VALUE=DATE:$date")
                     else {
                         line("DTSTART:${date}T${start}00")
-                        if (end > start) line("DTEND:${date}T${end}00")
+                        if (value("endDate") > value("date")) line("DTEND:${LocalDate.parse(value("endDate")).format(dateFormat)}T${end}00")
+                        else if (end > start) line("DTEND:${date}T${end}00")
                     }
                 } else {
                     prop("DUE;VALUE=DATE", value("dueDate").replace("-", ""))

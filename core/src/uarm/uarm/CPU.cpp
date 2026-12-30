@@ -1981,6 +1981,8 @@ void cpuSetSeparateIrqMask(ArmCpu* cpu, bool separate) {
     cpuUpdateSlowPath(cpu);
 }
 
+void cpuDropCodeWithTlb(ArmCpu* cpu) { cp15MMUDropCodeWithTlb(cpu->cp15.cp15mmu); }
+void cpuSetEpocKernel(ArmCpu* cpu) { cpu->epocKernel = true; }
 void cpuArm920EnableWait(ArmCpu* cpu) { cpu->arm920WaitEnabled = true; }
 bool cpuArm920BeginWait(ArmCpu* cpu) {
     if (!cpu->arm920WaitEnabled) return false;

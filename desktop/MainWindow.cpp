@@ -1,6 +1,8 @@
+#include "Camera.h"
 #include "Peripherals.h"
 #include "ConnectionRoute.h"
 #include "HostBattery.h"
+#include "HostSensors.h"
 #include "GpsdPosition.h"
 #include <QFutureWatcher>
 #include <QtConcurrent>
@@ -26,12 +28,14 @@
 #include <QCoreApplication>
 #include <QFileSystemWatcher>
 #include <QJsonObject>
+#include <QJsonDocument>
 #include <QListWidget>
 #include <QMenu>
 #include <QPainter>
 #include <QAction>
 #include "ControlsEditor.h"
 #include "SettingsFile.h"
+#include "MachineBackup.h"
 #include <QInputDialog>
 #include <QCheckBox>
 #include <QCloseEvent>
@@ -75,6 +79,7 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QStandardPaths>
+#include "ApplicationFile.h"
 #include <QStatusBar>
 #include <QTimer>
 #include <QSaveFile>
@@ -122,6 +127,23 @@ static QString siblingCore68k(const QString& core) {
     const auto base = name.left(name.size() - suffix.size());
     const auto sibling = base == QLatin1String("frond-core") ? QStringLiteral("frond-68k-core") : base + QStringLiteral("-68k") + suffix;
     return info.absolutePath() + '/' + sibling;
+}
+
+static QString locationCommand(frondLocation::Receiver receiver) {
+    return QString::fromLatin1(frondLocation::command(receiver));
+}
+
+static QString manualFix(const QStringList& coordinates) {
+    return QString::fromStdString(frondLocation::argument(frondLocation::Source::Manual,
+                                                        coordinates.join(',').toStdString()));
+}
+
+static bool confirmApplication(QWidget* parent, const QString& title, const QString& question) {
+    QMessageBox box(QMessageBox::Question, title, {}, QMessageBox::Yes | QMessageBox::No, parent);
+    box.setTextFormat(Qt::PlainText);
+    box.setText(question);
+    box.setDefaultButton(QMessageBox::No);
+    return box.exec() == QMessageBox::Yes;
 }
 
 MainWindow::MainWindow(const QString& core, const QString& core68k)
@@ -251,9 +273,43 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     auto* displayLayout = panels->addPage(tr("Settings"));
     auto* connectionsLayout = panels->addPage(tr("Connections"));
     settingsDialog = new SettingsDialog(this);
+    autosaveTimer = new QTimer(this);
+    autosaveTimer->setObjectName("autosaveTimer");
+    auto* interval = settingsDialog->autosave;
+    interval->setCurrentIndex(std::max(0, interval->findData(settings.value("autosaveMinutes", 0).toInt())));
+    const auto schedule = [this, interval] {
+        autosaveTimer->stop();
+        const int minutes = interval->currentData().toInt();
+        if (minutes && client.running()) autosaveTimer->start(minutes * 60000);
+    };
+    connect(interval, &QComboBox::currentIndexChanged, this, [this, interval, schedule] {
+        settings.setValue("autosaveMinutes", interval->currentData());
+        schedule();
+    });
+    connect(&client, &DesktopClient::started, this, schedule);
+    connect(&client, &DesktopClient::finished, this, [this] {
+        autosaveTimer->stop();
+        autosaving = false;
+    });
+    connect(autosaveTimer, &QTimer::timeout, this, [this] {
+        if (!client.available() || busy || stopping || autosaving || sessionPath.isEmpty() ||
+            syncRunning || exchangeStage != ExchangeStage::None || cardMove.stage != CardMove::None ||
+            !startCards.isEmpty() || internalJob.active || palmBackup.active || deleteApp.active ||
+            QApplication::activeModalWidget() || QApplication::activePopupWidget()) return;
+        autosaving = true;
+        savingPath = sessionPath;
+        if (!send("save", sessionPath)) {
+            autosaving = false;
+            savingPath.clear();
+        }
+    });
     settingsDialog->resume->setChecked(settings.value("resume", true).toBool());
     connect(settingsDialog->resume, &QCheckBox::toggled, this, [this](bool enabled) { settings.setValue("resume", enabled); });
     settingsDialog->allowUnsupportedRoms->setChecked(settings.value("allowUnsupportedRoms", false).toBool());
+    settingsDialog->palmClipboard->setChecked(settings.value("palmClipboard", false).toBool());
+    connect(settingsDialog->palmClipboard, &QCheckBox::toggled, this, [this](bool enabled) {
+        settings.setValue("palmClipboard", enabled);
+    });
     settingsDialog->touchControls->setCurrentIndex(std::max(0, settingsDialog->touchControls->findData(appTouchControls())));
     connect(settingsDialog->touchControls, &QComboBox::currentIndexChanged, this, [this] {
         settings.setValue("touchControls", settingsDialog->touchControls->currentData().toString());
@@ -392,6 +448,10 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         }
         if (frondFirmware::psionLink(currentDevice())) {
             installFiles(QFileDialog::getOpenFileNames(this, tr("Install application"), {}, tr("EPOC installers (*.sis);;All files (*)")));
+            return;
+        }
+        if (runningRules::phoneLink(currentDevice())) {
+            installFiles(QFileDialog::getOpenFileNames(this, tr("Install application"), {}, tr("Symbian installers (*.sis);;All files (*)")));
             return;
         }
         if (frondFirmware::isMde(currentDevice()) || int(currentDevice()) == deviceTypeAximX51v) {
@@ -542,6 +602,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         bool miniJam{false};
         bool gps{false}, gpsHost{false};
         QString manualPosition, sentFix;
+        bool retryFix = false;
     };
     auto sb = std::make_shared<SpringboardView>();
     const auto sbButton = [this](const QString& text, const char* name) {
@@ -616,7 +677,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             gpsManual->setChecked(!sb->gpsHost);
         }
         const auto fix = gpsd->fix();
-        gpsHostState->setText(!fix.isEmpty() && fix == sb->sentFix ? tr("Using computer location")
+        gpsHostState->setText(!sb->retryFix && !fix.isEmpty() && fix == sb->sentFix ? tr("Using computer location")
                               : gpsd->connected() ? tr("Waiting for computer location") : tr("Computer location is off"));
         gpsHostState->setVisible(gps && sb->gpsHost);
         gpsManualState->setText(QString(sb->manualPosition).replace(',', ", "));
@@ -651,11 +712,13 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (accepted) {
             auto coordinates = position.split(',');
             for (auto& coordinate : coordinates) coordinate = coordinate.trimmed();
-            send("springboard-location", "manual " + coordinates.join(','));
+            const auto argument = manualFix(coordinates);
+            if (argument.isEmpty()) failure(tr("Enter latitude, longitude as decimal degrees."));
+            else send(locationCommand(frondLocation::Receiver::Springboard), argument);
         }
         showSpringboard();
     });
-    connect(gpsHost, &QRadioButton::clicked, this, [this] { send("springboard-location", "host"); });
+    connect(gpsHost, &QRadioButton::clicked, this, [this] { send(locationCommand(frondLocation::Receiver::Springboard), "host"); });
     // Polls the slot once a second while a Visor runs: the slot, MMC and GPS state in turn while
     // Storage is open, else only the GPS state, and passes new host fixes on.
     auto* sbTimer = new QTimer(this);
@@ -679,7 +742,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (sb->gpsHost) {
             gpsd->poll();
             const auto fix = gpsd->fix();
-            if (fix != sb->sentFix && client.requestBackground("springboard-host-fix", fix)) {
+            if ((sb->retryFix || fix != sb->sentFix) && client.requestBackground("springboard-host-fix", fix)) {
+                sb->retryFix = false;
                 sb->sentFix = fix;
                 showSpringboard();
                 return;
@@ -708,10 +772,16 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             const auto separator = message.indexOf(' ');
             sb->gpsHost = ok && separator >= 0;
             if (ok) sb->manualPosition = sb->gpsHost ? message.mid(separator + 1) : message;
+            if (sb->gpsHost && message.startsWith("fix ") && sb->sentFix.isEmpty())
+                sb->retryFix = true;
             if (!sb->gpsHost) {
                 gpsd->stop();
                 sb->sentFix.clear();
             }
+        } else if (command == "springboard-host-fix" && !ok) {
+            sb->gpsHost = false;
+            sb->retryFix = true;
+            gpsd->stop();
         } else {
             return;
         }
@@ -720,7 +790,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(&client, &DesktopClient::result, this,
             [this, sb, gpsd, showSpringboard](const QString& command, bool ok, const QString& code, const QString& message) {
         if (!ok || !command.startsWith("springboard-")) return;
-        if (command == "springboard-location") {
+        if (command == locationCommand(frondLocation::Receiver::Springboard)) {
             sb->gpsHost = code == "host";
             sb->sentFix.clear();
             if (!sb->gpsHost) gpsd->stop();
@@ -755,7 +825,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             }
             return;
         }
-        if (command == "gps-location") {
+        if (command == locationCommand(frondLocation::Receiver::BuiltIn)) {
             if (ok && !stopping && message != locationSource + ' ' + locationPosition) showLocation(message);
             return;
         }
@@ -775,7 +845,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (command == "jacket-cf-state" && ok) { tosaJacketCfState = message; refresh(); }
         if (command == "zaurus-hardware" && ok) showZaurusHardware(message);
         if (command == "psion-case" && ok) showPsionCase(message);
-        if (command == "treo-lid" && ok) showTreoLid(message);
+        if ((command == "treo-lid" || command == "fold") && ok) showTreoLid(message);
         if (command == "rita-flip" && ok) showRitaFlip(message);
         if (command == "ipaq-battery-door" && ok) {
             h4350BatteryDoorState = message;
@@ -1241,8 +1311,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     psionRestoreButton = button(tr("Restore…"), "psionRestore", true);
     cardLayout->addWidget(psionBackupButton);
     cardLayout->addWidget(psionRestoreButton);
-    connect(psionBackupButton, &QPushButton::clicked, this, [this] { psionBackup(false); });
-    connect(psionRestoreButton, &QPushButton::clicked, this, [this] { psionBackup(true); });
+    connect(psionBackupButton, &QPushButton::clicked, this, [this] { runningRules::phoneLink(runningDevice) ? phoneBackup(false) : psionBackup(false); });
+    connect(psionRestoreButton, &QPushButton::clicked, this, [this] { runningRules::phoneLink(runningDevice) ? phoneBackup(true) : psionBackup(true); });
     // A Palm's RAM databases back up to a new folder of PRC and PDB files and restore from one.
     palmBackupButton = button(tr("Back up…"), "palmBackup", true);
     palmRestoreButton = button(tr("Restore…"), "palmRestore", true);
@@ -1356,7 +1426,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     headphonesToggle->setObjectName("headphonesIn");
     audioGrid->addWidget(headphonesToggle, 1, 0, 1, 3);
     connect(headphonesToggle, &QCheckBox::clicked, this, [this](bool in) {
-        if (!send("headphones", in ? "in" : "out")) refresh();
+        const auto audio = frondAudio::HostAudio(int(runningDevice));
+        if (!audio.headphones || !send(audio.jack(false), in ? "in" : "out")) refresh();
     });
     zaurusRemoteToggle = new QCheckBox(tr("CE-RH2 remote in"), root);
     zaurusRemoteToggle->setObjectName("zaurusRemote");
@@ -1403,7 +1474,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     audioGrid->addWidget(microphoneToggle, 4, 0, 1, 3);
     microphoneState = new QLabel(root); audioGrid->addWidget(microphoneState, 5, 0, 1, 3);
     connect(microphoneToggle, &QCheckBox::clicked, this, [this](bool on) {
-        send("microphone-mode", on ? "on" : "off");
+        send("microphone-mode", frondAudio::HostAudio::mode(on));
     });
     auto* camera = new CameraBox(root);
     camera->beforePopup = [this] { fillCamera(); };
@@ -1699,7 +1770,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     });
     connect(rumbleToggle, &QCheckBox::clicked, this, [this] {
         liveDisplay("rumble");
-        palmHolder->setRumble(runningPreferences.rumble && rumbleCue);
+        palmHolder->setRumble(frondNotifications::HostNotifications::active(rumbleCue, runningPreferences.rumble, !stopping));
     });
     connect(fastAudioToggle, &QCheckBox::clicked, this, [this, savedSetting](bool on) {
         savedSetting([on](auto& prefs) { prefs.fastAudio = on; });
@@ -1807,6 +1878,42 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     maemoCameraOpen = maemoSwitch(tr("Camera open"), "maemo-camera-open", 18);
     maemoCameraTurn = maemoSwitch(tr("Turn camera"), "maemo-camera-turn", 19);
     maemoKeyboardLock = maemoSwitch(tr("Keyboard lock"), "maemo-keyboard-lock", 20);
+    displayGrid->addWidget(cliePendingRow(root, "nokiaPendingDisplay"), 21, 0, 1, 3);
+    const auto sensor = [&](const QString& title, const char* command, int row) {
+        auto* action = button(title + "…", command);
+        displayGrid->addWidget(action, row, 0, 1, 3);
+        connect(action, &QPushButton::clicked, this, [this, command, title] {
+            const auto type = currentDevice();
+            QString value;
+            if (QString(command) == "maemo-proximity") {
+                QMessageBox choice(QMessageBox::NoIcon, title, title, QMessageBox::Cancel, this);
+                auto* nearButton = choice.addButton(tr("Near"), QMessageBox::ActionRole);
+                auto* farButton = choice.addButton(tr("Far"), QMessageBox::ActionRole);
+                choice.setDefaultButton(QMessageBox::Cancel);
+                choice.exec();
+                if (choice.clickedButton() == nearButton) value = "near";
+                else if (choice.clickedButton() == farButton) value = "far";
+                else return;
+            } else {
+                bool ok = false;
+                value = QInputDialog::getText(this, title, title, QLineEdit::Normal, {}, &ok);
+                if (!ok) return;
+                if (QString(command) == "maemo-temperature") {
+                    value = QString::fromStdString(frondSensors::temperatureArgument(value.toStdString()));
+                    if (value.isEmpty()) {
+                        failure(tr("Enter a temperature from −55 to 125 °C."));
+                        return;
+                    }
+                }
+            }
+            if (currentDevice() == type) send(command, value);
+        });
+        return action;
+    };
+    maemoTemperature = sensor(tr("Temperature (°C)"), "maemo-temperature", 22);
+    maemoLight = sensor(tr("Light (broadband and infrared counts)"), "maemo-light", 23);
+    maemoAcceleration = sensor(tr("Acceleration (X Y Z in milli-g)"), "maemo-acceleration", 24);
+    maemoProximity = sensor(tr("Proximity"), "maemo-proximity", 25);
     maemoFm = button(tr("FM station audio…"), "maemoFm");
     maemoFmOff = button(tr("Disconnect FM station"), "maemoFmOff");
     maemoGpsHeading = new QLabel(tr("Serial GPS"), root);
@@ -1842,8 +1949,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     maemoGpsTimer->setInterval(1000);
     connect(maemoGpsTimer, &QTimer::timeout, this, [this, maemoGpsd] {
         maemoGpsd->poll();
-        const auto fix = maemoGpsd->fix();
-        client.requestBackground("maemo-location", fix.isEmpty() ? QString("unavailable") : QString("fix ") + fix);
+        client.requestBackground(locationCommand(frondLocation::Receiver::Serial), maemoGpsd->argument());
     });
     connect(&client, &DesktopClient::finished, this, [maemoGpsTimer, maemoGpsd] {
         maemoGpsTimer->stop();
@@ -1856,16 +1962,18 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (!accepted) return;
         auto coordinates = position.split(',');
         for (auto& coordinate : coordinates) coordinate = coordinate.trimmed();
-        if (send("maemo-location", "manual " + coordinates.join(','))) {
+        const auto argument = manualFix(coordinates);
+        if (argument.isEmpty()) return failure(tr("Enter latitude, longitude as decimal degrees."));
+        if (send(locationCommand(frondLocation::Receiver::Serial), argument)) {
             maemoGpsTimer->stop();
             maemoGpsd->stop();
         }
     });
     connect(maemoGpsHost, &QPushButton::clicked, this, [this, maemoGpsTimer] {
-        if (send("maemo-location", "host")) maemoGpsTimer->start();
+        if (send(locationCommand(frondLocation::Receiver::Serial), "host")) maemoGpsTimer->start();
     });
     connect(maemoGpsOff, &QPushButton::clicked, this, [this, maemoGpsTimer, maemoGpsd] {
-        if (send("maemo-location", "off")) {
+        if (send(locationCommand(frondLocation::Receiver::Serial), "off")) {
             maemoGpsTimer->stop();
             maemoGpsd->stop();
         }
@@ -1904,7 +2012,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             return failure(error);
         }
         runningPreferences = prefs;
-        send(enabled ? "audio-on" : "audio-off");
+        send(frondAudio::HostAudio::playback(enabled));
     });
 
     auto* saveButton = button(tr("Save"), "save");
@@ -1919,6 +2027,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         const auto message = maemo ? tr("Restart the tablet from power off? Files and settings are kept.")
                              : (deviceTypeIsCorgi5(int(currentDevice())) || deviceTypeIsPoodle5(int(currentDevice())))
                                  ? tr("Reset the internal flash to factory settings? SD and CF cards are kept.")
+                             : frondFirmware::folds(currentDevice()) ? tr("Restore the factory C: drive? The MMC is kept.")
                              : cleanBoot ? tr("Start a clean boot? Windows Mobile may erase installed programs and files.")
                              : frondFirmware::isH4350(currentDevice())
                                  ? tr("Clear programs, settings and files in RAM? iPAQ File Store and the SD card are kept.")
@@ -2048,6 +2157,10 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     auto* file = menuBar()->addMenu(tr("&File"));
     importAction = file->addAction(tr("&Import machine…"), this, &MainWindow::importSessionDialog);
     importAction->setShortcut(QKeySequence::Open);
+    backupAction = file->addAction(tr("Back up machines…"), this, [this] { machineBackup(false); });
+    restoreAction = file->addAction(tr("Restore machines…"), this, [this] { machineBackup(true); });
+    backupAction->setObjectName("backupMachines");
+    restoreAction->setObjectName("restoreMachines");
     file->addAction(tr("Export settings…"), this, &MainWindow::exportSettings)->setObjectName("exportSettingsAction");
     file->addAction(tr("Import settings…"), this, &MainWindow::importSettingsDialog)->setObjectName("importSettingsAction");
     file->addAction(tr("C&ards…"), this, [this] { showCards(); })->setObjectName("cardsAction");
@@ -2056,7 +2169,10 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     file->addAction(tr("Sync Manager…"), this, &MainWindow::showSyncManager)->setObjectName("syncManagerAction");
     file->addAction(tr("&Firmware…"), this, [this] { showFirmware(); });
     file->addAction(tr("S&tored firmware…"), this, [this] { showStoredFirmware(this, firmwareRoot(), sessionFolder()); })->setObjectName("storedFirmware");
-    file->addAction(tr("&Settings…"), this, [this] { settingsDialog->exec(); });
+    file->addAction(tr("&Settings…"), this, [this] {
+        settingsDialog->palmClipboard->setEnabled(!client.running() || !frondFirmware::runs68k(runningDevice));
+        settingsDialog->exec();
+    });
     file->addSeparator();
     file->addAction(tr("&Quit"), QKeySequence::Quit, this, &QWidget::close);
     auto* help = menuBar()->addMenu(tr("&Help"));
@@ -2143,6 +2259,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         forceButton->show(); runningBar->setForceStop(true); notify(tr("The emulator is not responding. Waiting for it to finish…"), 0);
     });
     connect(&client, &DesktopClient::started, this, [this] {
+        firmwareLaunchLock.reset();
         microphoneArmed = false; microphoneState->clear();
         springboardCameraFitted = false;
         fillCamera(); showCamera("pattern");
@@ -2153,6 +2270,9 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         else send("device-state");
     });
     connect(&client, &DesktopClient::finished, this, [this] {
+        rumbleCue = false;
+        palmHolder->setRumble(false);
+        firmwareLaunchLock.reset();
         phonePowered.reset(); phoneSimIn.reset(); phonePowerTarget.reset(); ++phoneOperation;
         gdbRelay.stop();
         zaurusPcLink->machineStopped();
@@ -2160,6 +2280,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         zaurusRemoteKey.clear();
         syncMachineId.clear(); syncMachineError.clear(); syncRunning = false; voiceWanted = voiceSent = false;
         askPartnership(false);
+        askMatch({});
         if (exchangeDialog) exchangeDialog->reject();
         else endExchange();
         if (cardProgress) { cardProgress->hide(); cardProgress->deleteLater(); cardProgress = nullptr; }
@@ -2169,6 +2290,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         mipsTimer->stop();
         batteryTimer->stop();
         palmHolder->release(); embedded = embedWanted = embedTried = panelWasOpen = fitOffPending = showPending = false;
+        applicationListing.clear(); stagedApp.reset(); ++deleteGeneration;
         appsStale = false; deleteApp = {}; knownDatabases.clear(); appsPanel->setDatabases({});
         magicCapInstalled->clear();
         magicCapCardApps->clear();
@@ -2234,13 +2356,17 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     });
     connect(&client, &DesktopClient::serialState, this, [this](const QString& state) { showSerial(state); });
     connect(&client, &DesktopClient::usbState, this, [this](const QString& state) { showUsb(state); });
+    connect(&client, &DesktopClient::syncMatch, this, &MainWindow::askMatch);
     connect(&client, &DesktopClient::syncState, this, &MainWindow::showSyncStatus);
     connect(&client, &DesktopClient::bluetoothState, this, &MainWindow::showBluetooth);
     connect(&client, &DesktopClient::controllerState, this, [this](bool connected) {
         controllerConnected = connected;
         applyTouchControls();
     });
-    connect(&client, &DesktopClient::rumbleState, this, [this](bool on) { rumbleCue = on; palmHolder->setRumble(on && runningPreferences.rumble); });
+    connect(&client, &DesktopClient::rumbleState, this, [this](bool on) {
+        rumbleCue = on;
+        palmHolder->setRumble(frondNotifications::HostNotifications::active(on, runningPreferences.rumble, !stopping));
+    });
     connect(&client,&DesktopClient::infraredState,this,[this](const QString& state){showIrda(state);});
     // A Bluetooth switch waiting for the core to be free goes once the current request is done.
     connect(&client, &DesktopClient::result, this, [this] { QTimer::singleShot(0, this, [this] {
@@ -2275,8 +2401,19 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(&client, &DesktopClient::sdProgress, this, [this](qint64 done, qint64 total) {
         if (cardProgress && total > 0) cardProgress->setValue(int(done * 1000 / total));
     });
-    connect(&client, &DesktopClient::result, this, [this](const QString& command, bool ok, const QString& code, const QString& message) {
+    connect(&client, &DesktopClient::jobProgress, this, [this](const QString& text) {
+        if (cardProgress) cardProgress->setLabelText(text + QStringLiteral("…"));
+    });
+    connect(&client, &DesktopClient::jobQuestion, this, &MainWindow::askJobQuestion);
+    connect(&client, &DesktopClient::result, this, [this](QString command, bool ok, QString code, QString message) {
         if (client.property("danaCardRequest").toString()==command) return;
+        if (command == "save" && autosaving) {
+            autosaving = false;
+            if (!ok) {
+                autosaveTimer->stop();
+                message = tr("Autosave stopped for this session. %1").arg(message);
+            }
+        }
         // While stopping, a result that leaves the request slot free goes on to the save, whichever branch takes it.
         // The save and quit results lead the stop on themselves, as do a Files exchange and a card move.
         const auto saveWhenFree = qScopeGuard([this, command] {
@@ -2304,6 +2441,70 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             if (appsStale) listApps();
             sendPartnershipAnswer();
         });
+        if (command == "applications-list") {
+            if (stopping) return;
+            applicationListing.clear();
+            if (!ok) { appsPanel->setDatabases({}, message); return; }
+            std::vector<runningRules::Database> rows;
+            for (const auto& row : message.split('\n', Qt::SkipEmptyParts)) {
+                const auto fields = row.split(' ');
+                if (fields.size() < 3 || !fields.at(1).contains('R')) continue;
+                ListedApplication entry{fields.first(), {}};
+                for (const auto& field : fields.mid(2))
+                    entry.databases << QString::fromLatin1(QByteArray::fromHex(field.toLatin1()));
+                const auto name = entry.databases.first();
+                if (applicationListing.contains(name)) {
+                    applicationListing[name].token.clear();
+                    continue;
+                }
+                applicationListing.insert(name, entry);
+                rows.push_back({name, "appl", {}, true});
+            }
+            std::stable_sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) {
+                return a.name.compare(b.name, Qt::CaseInsensitive) < 0;
+            });
+            appsPanel->setDatabases(rows);
+            return;
+        }
+        if (command == "applications-remove") {
+            if (!deleteApp.active || stopping) { deleteApp = {}; return; }
+            deleteApp = {};
+            appsStale = true;
+            if (ok) notify(tr("Application deleted."));
+            else failure(message);
+            return;
+        }
+        if (command == "applications-install") {
+            if (!ok && code == "alreadyExists") {
+                const auto file = stagedApp;
+                busy = true;
+                if (!stopping && file && !message.isEmpty() &&
+                    confirmApplication(this, tr("Replace"), tr("Replace %1?").arg(file->name))) {
+                    if (file != stagedApp) return;
+                    if (!stopping && send("applications-install", message + " " + file->path())) return;
+                    code = "failed";
+                    message = tr("Couldn't send the replacement.");
+                } else {
+                    if (file != stagedApp) return;
+                    code = "cancelled";
+                    message = tr("Cancelled.");
+                }
+                busy = false;
+                refresh();
+            }
+            if (!ok && (code == "changed" || code == "notFound"))
+                message = tr("The application changed. Choose the file again.");
+            if (ok && code == "needs-reset" && !stopping) {
+                if (internalJob.active) internalJob.restoreNeedsReset = true;
+                else {
+                    auto* box = new QMessageBox(QMessageBox::Information, tr("Install"), message, QMessageBox::Ok, this);
+                    box->setAttribute(Qt::WA_DeleteOnClose);
+                    box->open();
+                }
+            }
+            stagedApp.reset();
+            command = "install";
+        }
         // The answer is the map the core now uses, already saved; nothing to show.
         if (command == "controller-map" || command == "rumble") {
             if (!ok) log->appendPlainText(command + ": " + message);
@@ -2480,7 +2681,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             if (stopping) save();
             return;
         }
-        if (command == "treo-lid") {
+        if (command == "treo-lid" || command == "fold") {
             if (ok) showTreoLid(message);
             else failure(message);
             return;
@@ -2501,13 +2702,13 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             }
             return;
         }
-        if (command == "gps-location") {
+        if (command == locationCommand(frondLocation::Receiver::BuiltIn)) {
             if (!ok) failure(message);
             showLocation(ok ? message : locationSource + ' ' + locationPosition);
             if (stopping) save();
             return;
         }
-        if (command == "maemo-location" || command == "maemo-fm") {
+        if (command == locationCommand(frondLocation::Receiver::Serial) || command == "maemo-fm") {
             if (!ok) failure(message);
             return;
         }
@@ -2566,12 +2767,25 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         }
         if (command == "psion-files") { psionFilesReply(ok, message); return; }
         // The reply carries the sync's result.
-        if (command == "psion-sync") {
+        if (command == "psion-sync" || command == "phone-sync") {
             if (stopping) return;
             if (ok) notify(tr("Sync complete: %1").arg(message), 10000);
             else if (code == "cancelled") notify(tr("Cancelled."));
             else { log->appendPlainText(tr("Sync failed: %1").arg(message)); notify(tr("Sync failed: %1").arg(message), 10000); }
             if (syncWindow && !QApplication::activeModalWidget()) syncWindow->refresh();
+            return;
+        }
+        if (command == "phone-backups") {
+            if (stopping) return;
+            if (ok) phoneBackupsListed(message);
+            else failure(message);
+            return;
+        }
+        if (command == "phone-backup" || command == "phone-restore") {
+            if (stopping) return;
+            if (ok) notify(message, 10000);
+            else if (code == "cancelled") notify(tr("Cancelled."));
+            else failure(message);
             return;
         }
         if (command == "psion-backup" || command == "psion-restore") {
@@ -2865,7 +3079,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             client.requestBackground("psion-case");
         if (!stopping && frondFirmware::runs(runningDevice, DeviceHardware5::lid) &&
             (command == "reset" || command == "hard-reset"))
-            client.requestBackground("treo-lid");
+            client.requestBackground(lidCommand());
         if (!stopping && frondFirmware::isZodiac(runningDevice) &&
             (command == "cradle" || command == "reset" || command == "hard-reset") && send("cradle-setting")) return;
         if (!stopping && deviceTypeIsZaurus5(int(runningDevice)) &&
@@ -3197,6 +3411,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     });
     networkTip = network->toolTip(); keyboardTip = keyboard->toolTip(); serialTip = serial->toolTip();
     usbTip = usb->toolTip(); irdaTip=irda->toolTip();
+    ApplicationFile::clean();
     frondCards::startUp(sessionFolder(), QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/dana-cards"));
     refreshSessions();
     notify(tr("Ready. Machines save automatically on close."));
@@ -3370,11 +3585,13 @@ void MainWindow::refresh() {
     soundToggle->setChecked(caps.sound && runningPreferences.audio);
     const bool headphonesSupported = frondFirmware::headphonesSupported(currentDevice());
     const bool poodle = deviceTypeIsPoodle5(int(currentDevice()));
-    const bool remoteSupported = !poodle && deviceTypeIsZaurus5(int(currentDevice()));
+    const bool remoteSupported = frondInput::HostInput(int(currentDevice())).remote;
     const bool remoteAttached = remoteSupported && zaurusRemoteState == "in";
     const bool remoteKnown = zaurusRemoteState == "in" || zaurusRemoteState == "out";
     const bool jackReady = enabled && zaurusRemoteKey.isEmpty();
-    headphonesToggle->setVisible(headphonesSupported);
+    const bool headphonesPresent = frondFirmware::has(currentDevice(), DeviceHardware5::headphones);
+    headphonesToggle->setVisible(headphonesSupported || headphonesPresent);
+    headphonesToggle->setToolTip(headphonesSupported || !headphonesPresent ? QString() : frondFirmware::hardwareReason());
     headphonesToggle->setEnabled(jackReady && headphonesSupported);
     headphonesToggle->setChecked(running && runningPreferences.headphonesIn && !remoteAttached);
     const bool collie = frondFirmware::isCollie(currentDevice());
@@ -3391,7 +3608,7 @@ void MainWindow::refresh() {
     const auto has = [&](DeviceHardware5 hw) { return frondFirmware::has(currentDevice(), hw); };
     phoneGroup->setVisible(running && rowTraits.phone);
     phonePower->setChecked(phonePowerTarget.value_or(phonePowered.value_or(false)));
-    phonePower->setEnabled(enabled && phonePowered.has_value() && !phonePowerTarget.has_value());
+    phonePower->setEnabled(enabled && rowTraits.phonePower && phonePowered.has_value() && !phonePowerTarget.has_value());
     phoneSim->setVisible(phoneSimIn.has_value());
     phoneSim->setChecked(phoneSimIn.value_or(false));
     phoneSim->setEnabled(enabled && phonePowered == false && !phonePowerTarget.has_value());
@@ -3437,7 +3654,8 @@ void MainWindow::refresh() {
         serialState->setToolTip({});
         serialState->setVisible(has(DeviceHardware5::serial));
     }
-    shown(int(currentDevice()) != deviceTypePalmTungstenW && has(DeviceHardware5::network), {networkLabel, network});
+    shown(int(currentDevice()) != deviceTypePalmTungstenW && !frondFirmware::folds(currentDevice()) &&
+          has(DeviceHardware5::network), {networkLabel, network});
     shown(has(DeviceHardware5::infraredKeyboard), {keyboardLabel, keyboard});
     shown(has(DeviceHardware5::infrared), {irdaLabel, irda, irdaPort});
     if (!has(DeviceHardware5::infrared)) irdaState->setVisible(false);
@@ -3464,7 +3682,7 @@ void MainWindow::refresh() {
     keyboardShow->setText(slider ? tr("Open slider")
                          : bareReason.isEmpty() ? tr("Show keyboard") : tr("Show keyboard (%1)").arg(bareReason));
     shown(currentDevice() == frondFirmware::deviceFromId("psion-revo-plus"), {psionModelLabel, psionModelBox});
-    shown(caps.vibrate, {rumbleToggle});
+    shown(frondNotifications::HostNotifications(int(currentDevice())).vibrate, {rumbleToggle});
     rumbleToggle->setText(frondFirmware::profile(currentDevice()).board == DeviceBoard5::imx1Zodiac ? tr("Rumble") : tr("Vibrate"));
     shown(frondAudio::lowLatencyAvailable(currentDevice()) ||
           (!rowTraits.listsPresentOnly && !frondAudio::lowLatencyRefused(currentDevice())), {fastAudioToggle});
@@ -3511,6 +3729,11 @@ void MainWindow::refresh() {
     maemoCameraOpen->setText(n900 ? tr("Camera cover open") : tr("Camera open"));
     shown(n800 || n900, {maemoCameraOpen, maemoFm, maemoFmOff, maemoLiveFm});
     shown(n800, {maemoCameraTurn});
+    const frondSensors::HostSensors sensors{int(currentDevice())};
+    shown(sensors.temperature, {maemoTemperature});
+    shown(sensors.light, {maemoLight});
+    shown(sensors.acceleration, {maemoAcceleration});
+    shown(sensors.proximity, {maemoProximity});
     shown(n810, {maemoKeyboardLock, maemoGpsHeading, maemoGps, maemoGpsHost, maemoGpsOff});
     shown(n810 || n900, {maemoGpsInternal});
     maemoGpsInternal->setToolTip(n900 ? QString() : tr("Use Serial GPS for virtual fixes."));
@@ -3520,6 +3743,7 @@ void MainWindow::refresh() {
     location->setEnabled(enabled && location->currentIndex() >= 0);
     shown(n800 || n810 || n900, {maemoUsbHighSpeed});
     for (QWidget* row : std::initializer_list<QWidget*>{
+            maemoTemperature, maemoLight, maemoAcceleration, maemoProximity,
             maemoFm, maemoFmOff, maemoGps, maemoGpsHost, maemoGpsOff})
         row->setEnabled(enabled);
     for (auto* box : {maemoCameraOpen, maemoCameraTurn, maemoKeyboardLock})
@@ -3539,6 +3763,8 @@ void MainWindow::refresh() {
     for (QWidget* w : {static_cast<QWidget*>(holdLabel), static_cast<QWidget*>(holdToggle)})
         w->setToolTip(frontend.holdSupported ? QString() : frondFirmware::hardwareReason());
     importAction->setEnabled(!running && !busy);
+    backupAction->setEnabled(!running && !busy);
+    restoreAction->setEnabled(!running && !busy);
     network->setEnabled(enabled && supportsNetwork);
     const frondPeripheral::Peripherals peripherals{int(currentDevice())};
     keyboard->setEnabled(enabled && peripherals.keyboard(true, !keyboard->isChecked(), irda->currentData() != "off"));
@@ -3593,7 +3819,7 @@ void MainWindow::refresh() {
     const bool usbJornada820 = int(currentDevice()) == deviceTypeHpJornada820;
     usbLabel->setText(deviceTypeIsJornada5(int(currentDevice())) && !usbJornada820 ? tr("USB serial")
                           : usbJornada820 ? tr("USB") : h4350 ? tr("USB ActiveSync") : frondFirmware::isMaemo(currentDevice()) ? tr("USB cable")
-                          : zaurus || collie || a300 ? tr("USB cable") : usbNetwork ? tr("USB") : tr("USB HotSync"));
+                          : zaurus || collie || a300 || frondFirmware::folds(currentDevice()) ? tr("USB cable") : usbNetwork ? tr("USB") : tr("USB HotSync"));
     part(usbLabel, DeviceHardware5::usb, {});
     usb->setToolTip(collie || poodle ? QString() : tr("Plugs the device into this computer's HotSync tools through a terminal or network port."));
     usb->setItemText(usb->findData("on"), ipaq210 ? tr("ActiveSync cable") : tr("On"));
@@ -3641,7 +3867,8 @@ void MainWindow::refresh() {
     auto traits = runningRules::traitsFor(currentDevice(), powerSupported);
     traits.syncManager = protocol != frondDesktopSync::Protocol::none;
     const bool guest = traits.guestServices;
-    const bool sisInstall = frondFirmware::psionLink(currentDevice());
+    const bool phoneLink = runningRules::phoneLink(currentDevice());
+    const bool sisInstall = frondFirmware::psionLink(currentDevice()) || phoneLink;
     const bool folderInstall = frondFirmware::isMde(currentDevice());
     const bool x51v = int(currentDevice()) == deviceTypeAximX51v;
     newtonApps->setVisible(newton);
@@ -4016,7 +4243,7 @@ void MainWindow::refresh() {
                            protocol == frondDesktopSync::Protocol::hotSync ? tr("HotSync") :
                            protocol == frondDesktopSync::Protocol::activeSync ? tr("ActiveSync") :
                            protocol == frondDesktopSync::Protocol::psion || protocol == frondDesktopSync::Protocol::magicCap ||
-                           protocol == frondDesktopSync::Protocol::newton ? tr("Sync") : QString();
+                           protocol == frondDesktopSync::Protocol::newton || protocol == frondDesktopSync::Protocol::pcLink ? tr("Sync") : QString();
     runningBar->setSyncButton(syncLabel, protocol == frondDesktopSync::Protocol::activeSync ? "activesync" : "hotsync",
                               syncAvailable && !syncRunning && enabled && !outOfCradle() &&
                               (protocol != frondDesktopSync::Protocol::magicCap || magicCapPackage), dockReason);
@@ -4356,13 +4583,19 @@ void MainWindow::followLayout(int oldQuarters, const frondSessions::Preferences&
     resolvedScale = next;
     if (!embedded || isMaximized() || isFullScreen() || (next == oldQuarters && before.showKeyboard == runningPreferences.showKeyboard &&
             before.jogControls == runningPreferences.jogControls && before.screenOnly == runningPreferences.screenOnly)) return;
-    const auto size = deviceWindowSize(device, runningPreferences.showKeyboard, runningPreferences.jogControls, runningPreferences.screenOnly,
-                                       runningPreferences.netPadPortrait);
-    const QSize target(size.width() * next / 4, size.height() * next / 4), now = palmHolder->size();
+    resizeToLayout();
+}
+// Gives the machine's view its size at the resolved scale.
+void MainWindow::resizeToLayout() {
+    if (!embedded || isMaximized() || isFullScreen()) return;
+    const auto size = deviceWindowSize(currentDevice(), runningPreferences.showKeyboard, runningPreferences.jogControls,
+                                       runningPreferences.screenOnly, runningPreferences.netPadPortrait, foldedShut());
+    const QSize target(size.width() * resolvedScale / 4, size.height() * resolvedScale / 4), now = palmHolder->size();
     resize(width() + target.width() - now.width(), height() + target.height() - now.height());
 }
 int MainWindow::sizeQuartersFor(const frondSessions::Preferences& prefs, frondFirmware::Device device) const {
-    return sizeChoiceQuarters(prefs.scale, device, prefs.showKeyboard, prefs.jogControls, prefs.screenOnly, prefs.netPadPortrait);
+    return sizeChoiceQuarters(prefs.scale, device, prefs.showKeyboard, prefs.jogControls, prefs.screenOnly, prefs.netPadPortrait,
+                              foldedShut());
 }
 // The Battery setting as the core's text. Host mode uses the last host reading; it never reads the host here.
 QString MainWindow::batterySpec() const {
@@ -4391,7 +4624,10 @@ void MainWindow::applyBattery() {
     if (!client.running() || stopping || !batterySupported) return;
     const auto spec = batterySpec();
     if (spec == batterySent) return;
-    if (client.requestBackground("battery", spec)) { batterySent = spec; return; }
+    const auto request = frondControl::MachineControl(int(runningDevice)).request(
+        frondControl::Action::BatterySet, false, spec.toStdString());
+    if (!request) return;
+    if (client.requestBackground(request.command, QString::fromStdString(request.argument))) { batterySent = spec; return; }
     if (batteryRetry) return;
     batteryRetry = true;
     QTimer::singleShot(500, this, [this] { batteryRetry = false; applyBattery(); });
@@ -4401,8 +4637,10 @@ void MainWindow::batteryTick() {
     if (frondFirmware::isRita(runningDevice) && ritaFlip.isEmpty() && client.requestBackground("rita-flip")) return;
     if (frondFirmware::isH4350(runningDevice) && h4350BatteryDoorState.isEmpty())
         client.requestBackground("ipaq-battery-door");
-    else if (!batteryKnown) client.requestBackground("battery-state");
-    else if (runningPreferences.batteryMode == "host") readHostBattery();
+    else if (!batteryKnown) {
+        const auto query = frondControl::MachineControl(int(runningDevice)).request(frondControl::Action::Battery);
+        if (query) client.requestBackground(query.command);
+    } else if (runningPreferences.batteryMode == "host") readHostBattery();
 }
 // Shows the setting in the controls.
 void MainWindow::showBattery() {
@@ -4412,11 +4650,7 @@ void MainWindow::showBattery() {
     batteryLevel->setValue(runningPreferences.batteryLevel);
     batteryLevelLabel->setText(tr("Level: %1").arg(runningPreferences.batteryLevel));
     batteryCharging->setChecked(runningPreferences.batteryCharging);
-    const int device = int(runningDevice);
-    const bool externalPower = deviceTypeIsPsion5mxFamily5(device) || device == deviceTypePsionSeries5 || device == deviceTypeOregonOsaris ||
-                               device == deviceTypeGeofoxOne || device == deviceTypeHp360lx || device == deviceTypeIpaq210 ||
-                               deviceTypeIsSibo5(device) || deviceTypeIsJornada5(device) || frondFirmware::isCollie(runningDevice);
-    batteryCharging->setText(externalPower ? tr("External power") : tr("Charging"));
+    const bool externalPower = frondControl::MachineControl(int(runningDevice)).externalPowerLabel();
     const bool level = mode == "level";
     batteryLevelLabel->setVisible(level);
     batteryLevel->setVisible(level);
@@ -4474,6 +4708,11 @@ void MainWindow::showCamera(const QString& state) {
     cameraState->setVisible(!cameraState->text().isEmpty());
 }
 void MainWindow::chooseCamera(int index) {
+    auto selectSource = [this](frondCamera::Mode mode, const QString& path = {}) {
+        const auto argument = frondCamera::argument(mode, path.toStdString());
+        if (argument.empty()) { send("camera-state"); return; }
+        send("camera-mode", QString::fromStdString(argument));
+    };
     const auto choice = cameraBox->itemData(index).toString();
     if (choice == "picture") {
         QFileDialog dialog(this, tr("Camera picture"), QDir::homePath(), tr("Pictures (*.png *.jpg *.jpeg *.bmp);;All files (*)"));
@@ -4481,18 +4720,18 @@ void MainWindow::chooseCamera(int index) {
         dialog.setOption(QFileDialog::DontUseNativeDialog);
         dialog.setFileMode(QFileDialog::ExistingFile);
         if (dialog.exec() != QDialog::Accepted || dialog.selectedFiles().isEmpty()) { send("camera-state"); return; }
-        send("camera-mode", "picture:" + dialog.selectedFiles().first());
+        selectSource(frondCamera::Mode::picture, dialog.selectedFiles().first());
     } else if (choice.startsWith("webcam:")) {
         cameraWebcam = choice.mid(7);
         if (cameraWebcam.isEmpty()) return;
-        send("camera-mode", choice);
-    } else send("camera-mode", "pattern");
+        selectSource(frondCamera::Mode::webcam, cameraWebcam);
+    } else selectSource(frondCamera::Mode::pattern);
 }
 void MainWindow::afterDevice() {
     // Asks the core what it supports, once a second until it answers, then the host battery once a minute.
     batteryTimer->start(1000);
     if (frondFirmware::psionCaseSwitch(runningDevice)) client.requestBackground("psion-case");
-    if (frondFirmware::runs(runningDevice, DeviceHardware5::lid)) client.requestBackground("treo-lid");
+    if (frondFirmware::runs(runningDevice, DeviceHardware5::lid)) client.requestBackground(lidCommand());
 
     batteryTick();
     const auto protocol = frondDesktopSync::protocol(runningDevice);
@@ -4607,13 +4846,13 @@ void MainWindow::addLocation(QWidget* root, QGridLayout* grid) {
     });
     connect(timer, &QTimer::timeout, this, [this, gpsd] {
         if (stopping || !client.available()) return;
-        if (locationSource.isEmpty()) { client.requestBackground("gps-location"); return; }
+        if (locationSource.isEmpty()) { client.requestBackground(locationCommand(frondLocation::Receiver::BuiltIn)); return; }
         if (locationSource != "host") { gpsd->stop(); return; }
         gpsd->poll();
         const auto fix = gpsd->fix();
         locationState->setText(!fix.isEmpty() ? tr("Using computer location")
                                : gpsd->connected() ? tr("Waiting for computer location") : tr("Computer location is off"));
-        client.requestBackground("gps-location", fix.isEmpty() ? QString("unavailable") : "fix " + fix);
+        client.requestBackground(locationCommand(frondLocation::Receiver::BuiltIn), gpsd->argument());
     });
     connect(location, qOverload<int>(&QComboBox::activated), this, [this](int index) {
         const auto source = location->itemData(index).toString();
@@ -4624,9 +4863,10 @@ void MainWindow::addLocation(QWidget* root, QGridLayout* grid) {
                                                        QLineEdit::Normal, locationPosition, &accepted);
             auto coordinates = position.split(',');
             for (auto& coordinate : coordinates) coordinate = coordinate.trimmed();
-            argument = accepted ? "manual " + coordinates.join(',') : QString();
+            argument = accepted ? manualFix(coordinates) : QString();
+            if (accepted && argument.isEmpty()) failure(tr("Enter latitude, longitude as decimal degrees."));
         }
-        if (argument.isEmpty() || !send("gps-location", argument)) showLocation(locationSource + ' ' + locationPosition);
+        if (argument.isEmpty() || !send(locationCommand(frondLocation::Receiver::BuiltIn), argument)) showLocation(locationSource + ' ' + locationPosition);
     });
 }
 
@@ -5221,6 +5461,52 @@ QString MainWindow::importSession(const QString& path) {
     }
     return error;
 }
+void MainWindow::machineBackup(bool restore) {
+    if (client.running() || busy) return;
+    const auto folder = sessionFolder();
+    const auto filter = tr("Frond machine backups (*.zip)");
+    QList<frondSessions::Info> machines;
+    QString path;
+    if (restore) {
+        path = QFileDialog::getOpenFileName(this, tr("Restore machines"), {}, filter);
+        if (path.isEmpty() || !confirmVerb(this, tr("Restore machines"),
+            tr("Restore all machines as new copies? Existing machines will stay as they are."), tr("Restore"))) return;
+    } else {
+        QStringList skipped;
+        for (const auto& info : frondSessions::list(folder)) {
+            if (info.saved && !info.old) machines << info;
+            else skipped << info.name;
+        }
+        if (machines.isEmpty()) return failure(tr("There are no saved machines to back up."));
+        auto question = tr("Back up %1 saved machines with their settings and attached cards?").arg(machines.size());
+        if (!skipped.isEmpty()) question += "\n\n" + tr("Unsaved or older machines will be skipped.") + "\n" + skipped.join('\n');
+        if (!confirmVerb(this, tr("Back up machines"), question, tr("Back up"))) return;
+        path = QFileDialog::getSaveFileName(this, tr("Back up machines"),
+            QDir::homePath() + "/Frond " + QDate::currentDate().toString(Qt::ISODate) + ".zip", filter);
+        if (path.isEmpty()) return;
+        if (!path.endsWith(".zip", Qt::CaseInsensitive)) return failure(tr("Choose a ZIP file."));
+    }
+    if (client.running() || busy) return;
+    int count = machines.size();
+    busy = true;
+    refresh();
+    const auto error = runCardJob(this, restore ? tr("Restoring machines…") : tr("Backing up machines…"),
+        [&](const frondSessions::CopyProgress& progress) {
+            return restore ? frondBackup::restore(folder, path, count, progress)
+                           : frondBackup::save(machines, path, progress);
+        });
+    busy = false;
+    if (restore) {
+        frondCards::reconcile(folder);
+        refreshSessions();
+        if (cardsWindow) cardsWindow->refresh();
+    }
+    refresh();
+    if (error == frondSessions::cancelledText()) return;
+    if (!error.isEmpty()) failure(error);
+    else notify((restore ? tr("Machines restored: %1") : tr("Machines backed up: %1")).arg(count));
+}
+
 void MainWindow::importSessionDialog() {
     if (client.running()) return;
     const auto path = QFileDialog::getOpenFileName(this, tr("Import machine"), {}, tr("Frond machines (*.frond *.session *.zip);;All files (*)"));
@@ -5245,10 +5531,12 @@ QList<ControlsSource> MainWindow::controlsSources(const QString& excludePath, fr
 QJsonObject MainWindow::appSettingsObject() const {
     return frondSettingsFile::appObject(settings.value("resume", true).toBool(), settings.value("allowUnsupportedRoms", false).toBool(),
                                         settings.value("gdbServer", false).toBool(), settings.value("gdbPort", 2159).toInt(),
-                                        settings.value("gdbNetwork", false).toBool(), appTouchControls());
+                                        settings.value("gdbNetwork", false).toBool(), appTouchControls(),
+                                        settingsDialog->autosave->currentData().toInt());
 }
 void MainWindow::applyAppSettings(const QJsonObject& object) {
     // The dialog's boxes write the settings as they change.
+    settingsDialog->autosave->setCurrentIndex(settingsDialog->autosave->findData(object.value("autosaveMinutes").toInt()));
     settingsDialog->resume->setChecked(object.value("resume").toBool());
     settingsDialog->allowUnsupportedRoms->setChecked(object.value("allowUnsupportedRoms").toBool());
     settingsDialog->gdbServer->setChecked(object.value("debugger").toBool());
@@ -5578,6 +5866,7 @@ void MainWindow::startSession(const frondSessions::Info& info) {
     if (client.running() || info.old) return;
     startupHandled = true;
     const auto device = frondFirmware::deviceFromId(info.device);
+    std::unique_ptr<QLockFile> firmwareLock;
     if (!QFileInfo(coreFor(device)).isExecutable()) return failure(tr("The Frond emulator executable could not be found. Reinstall Frond or build both desktop and core targets."));
     QStringList arguments;
     if (info.saved) {
@@ -5589,11 +5878,21 @@ void MainWindow::startSession(const frondSessions::Info& info) {
         if (!frondFirmware::isTreo(device) && frondFirmware::storedAnyFirmware(firmwareRoot(), device)) arguments << "--any-firmware";
     } else if (!frondFirmware::isZaurus(device)) {
         if (!ensureFirmware(device)) return;
-        const auto ritaFiles = frondFirmware::isRita(device) ? frondFirmware::ritaSet(firmwareRoot(), device) : QStringList{};
+        QStringList ritaFiles;
+        if (frondFirmware::splitFirmware(device)) {
+            firmwareLock = std::make_unique<QLockFile>(frondFirmware::folder(firmwareRoot(), device) + "/active-set.lock");
+            firmwareLock->setStaleLockTime(0);
+            if (!firmwareLock->tryLock()) return failure(tr("The firmware set is in use. Try again."));
+            ritaFiles = frondFirmware::ritaSet(firmwareRoot(), device, frondFirmware::ritaFamily(device));
+            if (ritaFiles.isEmpty()) return failure(tr("Import the %1 firmware first.").arg(frondFirmware::deviceName(device)));
+        }
         const auto [primary, nand] = frondFirmware::isTreo(device) ? frondFirmware::storedTreoPair(firmwareRoot()) :
             qMakePair(frondFirmware::storedPrimaryFirmware(firmwareRoot(), device), frondFirmware::storedNand(firmwareRoot(), device));
         arguments << "--device" << frondFirmware::deviceId(device) << (ritaFiles.isEmpty() ? primary : ritaFiles[0]);
-        if (!ritaFiles.isEmpty()) arguments << "--p900-rolf" << ritaFiles[1] << "--p900-cdrive" << ritaFiles[2];
+        if (!ritaFiles.isEmpty()) {
+            if (frondFirmware::folds(device)) arguments << "--nokia-language" << ritaFiles[1] << "--nokia-user" << ritaFiles[2];
+            else arguments << "--p900-rolf" << ritaFiles[1] << "--p900-cdrive" << ritaFiles[2];
+        }
         if (!nand.isEmpty()) arguments << "--nand" << nand;
         const bool anyFirmware = ritaFiles.isEmpty() ? frondFirmware::storedAnyFirmware(firmwareRoot(), device)
             : QFileInfo(QFileInfo(ritaFiles[0]).absolutePath() + "/any-firmware").isFile();
@@ -5668,7 +5967,9 @@ void MainWindow::startSession(const frondSessions::Info& info) {
         if (QFileInfo(folder).canonicalFilePath() != QFileInfo(sessionFolder()).canonicalFilePath())
             arguments << "--work-folder" << folder;
     }
+    firmwareLaunchLock = std::move(firmwareLock);
     launch(canonicalSession(info.path), arguments, device);
+    if (!client.running()) firmwareLaunchLock.reset();
 }
 // Starts the core on 'arguments' (the session file or the firmware) and saves to 'target'.
 void MainWindow::launch(const QString& target, QStringList arguments, frondFirmware::Device startDevice) {
@@ -5794,7 +6095,10 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     // The core starts, or reopens a saved machine, with the host's level now, not the default until the first read.
     if (runningPreferences.batteryMode == "host") hostBattery = frondBattery::readHost();
     batterySent = batterySpec();
-    arguments << "--battery" << batterySent;
+    if (const auto power = frondControl::MachineControl(int(runningDevice)).request(
+            frondControl::Action::BatteryLaunch, false, batterySent.toStdString()))
+        arguments << power.command << QString::fromStdString(power.argument);
+    else if (!batterySent.isEmpty()) qWarning("Skipping invalid battery launch setting");
     if (runningPreferences.headphonesIn && frondFirmware::headphonesSupported(runningDevice))
         arguments << "--headphones-in";
     powerSupported = frondAudio::powerButtonSupported(startDevice, sourceSession, frondFirmware::storedPrimaryFirmware(firmwareRoot(), startDevice));
@@ -5827,6 +6131,7 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     if (m68k) {
         if (runningPreferences.contrastSet && frondFirmware::lcdContrast(startDevice))
             arguments << "--contrast" << QString::number(runningPreferences.contrast);
+        if (settingsDialog->palmClipboard->isChecked()) arguments << "--clipboard";
     } else if (runningPreferences.fastEngine && frondFirmware::engineChoice(startDevice)) arguments << "--engine" << "fast";
     else if (frondFirmware::coreDefaultsFast(startDevice)) arguments << "--engine" << "exact";
     if (const auto speed = frondSessions::speedForCore(runningPreferences, m68k); speed != "original") arguments << "--speed" << speed;
@@ -5875,6 +6180,10 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
             runningMessagingId = syncMachineId;
             arguments << "--messaging-folder" << messagingRoot() << "--messaging-machine" << runningMessagingId;
         }
+    }
+    if (frondFirmware::splitFirmware(startDevice) && !syncMachineId.isEmpty()) {
+        runningMessagingId = syncMachineId;
+        arguments << "--messaging-folder" << messagingRoot() << "--messaging-machine" << runningMessagingId;
     }
     if (frondFirmware::isTreo(startDevice)) {
         const auto variant = !sourceSession.isEmpty() ? frondAudio::sessionTreoVariant(sourceSession) :
@@ -6215,7 +6524,8 @@ void MainWindow::showMessages(const QString& selected, bool showFaxes) {
     for (const auto& info : frondSessions::list(sessionFolder())) {
         const auto device = frondFirmware::deviceFromId(info.device);
         const bool mde = frondFirmware::isMde(device);
-        if (info.old || (!mde && !frondFirmware::isTreo(device))) continue;
+        const bool rita = frondFirmware::splitFirmware(device);
+        if (info.old || (!mde && !rita && !frondFirmware::isTreo(device))) continue;
         QString id = frondDesktopSync::readMachineId(info.path);
         if (id.isEmpty()) {
             QLockFile lock(info.path + ".lock");
@@ -6225,10 +6535,11 @@ void MainWindow::showMessages(const QString& selected, bool showFaxes) {
             id = frondDesktopSync::machineId(info.path, problem);
         }
         if (id.isEmpty()) continue;
-        const auto variant = info.saved ? frondAudio::sessionTreoVariant(info.path) :
+        const auto variant = rita ? treo650Firmware::Variant::Unknown :
+            info.saved ? frondAudio::sessionTreoVariant(info.path) :
             frondFirmware::storedAnyFirmware(firmwareRoot(), device) ? treo650Firmware::Variant::Unknown :
             frondFirmware::treoVariant(frondFirmware::storedPrimaryFirmware(firmwareRoot(), device));
-        bool gsm = variant == treo650Firmware::Variant::Gsm120 || id == runningMessagingId;
+        bool gsm = rita || variant == treo650Firmware::Variant::Gsm120 || id == runningMessagingId;
         if (mde) {
             frondSessions::Preferences preferences;
             frondSessions::readPreferences(info.path, &preferences);
@@ -6236,7 +6547,7 @@ void MainWindow::showMessages(const QString& selected, bool showFaxes) {
             if (!image && info.saved) image = frondAudio::sessionMdeImage(info.path);
             gsm = id == runningMessagingId || (image && deviceEmulator::HasCellular(*image) &&
                   !preferences.mdeCellular.trimmed().isEmpty() && preferences.mdeCellular.trimmed() != "off");
-        } else if (variant == treo650Firmware::Variant::Unknown && id != runningMessagingId) {
+        } else if (!rita && variant == treo650Firmware::Variant::Unknown && id != runningMessagingId) {
             continue;
         }
         const frondRadio::MessagingCapabilities caps{gsm, gsm && !mde};
@@ -6305,7 +6616,7 @@ void MainWindow::showSyncManager() {
     // Opened during a session: only what applies to that device's kind.
     const auto protocol = client.running() && !emateDiagnostics ?
         frondDesktopSync::protocol(runningDevice) : frondDesktopSync::Protocol::none;
-    syncWindow->setPhoneMachine(protocol == frondDesktopSync::Protocol::pcLink ? syncMachineId : QString());
+    syncWindow->setRunningMachine(protocol != frondDesktopSync::Protocol::none ? syncMachineId : QString());
     syncWindow->setDeviceKind(protocol == frondDesktopSync::Protocol::hotSync      ? "palm"
                               : protocol == frondDesktopSync::Protocol::activeSync ? "winmo"
                               : protocol == frondDesktopSync::Protocol::psion      ? "psion"
@@ -6353,6 +6664,18 @@ bool MainWindow::editSyncSettings(const QString& session, QWidget* parent) {
     return true;
 }
 
+bool MainWindow::syncAssigned() {
+    if (syncMachineId.isEmpty()) return failure(syncMachineError), false;
+    frondSync::SyncLibrary library;
+    QString error;
+    if (!frondDesktopSync::openLibrary(library, error)) return failure(error), false;
+    const auto key = frondSync::MachineDeviceKey(syncMachineId.toStdString());
+    if (library.FindAssignment(key)) return true;
+    const auto startedSession = sessionPath;
+    return editSyncSettings(startedSession, this) && client.available() && !busy && !stopping &&
+           sessionPath == startedSession && library.FindAssignment(key);
+}
+
 void MainWindow::startSync() {
     if (!client.available() || busy || stopping || syncRunning || exchangeStage != ExchangeStage::None ||
         emateDiagnostics || !frondDesktopSync::startsFromBar(runningDevice)) return;
@@ -6361,14 +6684,9 @@ void MainWindow::startSync() {
     QString error;
     if (!frondDesktopSync::openLibrary(library, error)) return failure(error);
     const auto key = frondSync::MachineDeviceKey(syncMachineId.toStdString());
-    auto assignment = library.FindAssignment(key);
-    if (!assignment) {
-        const auto startedSession = sessionPath;
-        if (!editSyncSettings(startedSession, this)) return;
-        if (!client.available() || busy || stopping || sessionPath != startedSession) return;
-        assignment = library.FindAssignment(key);
-        if (!assignment) return;
-    }
+    if (!syncAssigned()) return;
+    const auto assignment = library.FindAssignment(key);
+    if (!assignment) return;
     if (frondDesktopSync::protocol(runningDevice) == frondDesktopSync::Protocol::activeSync) {
         send("activesync-start", "ask");
         return;
@@ -6379,6 +6697,10 @@ void MainWindow::startSync() {
     }
     if (frondDesktopSync::protocol(runningDevice) == frondDesktopSync::Protocol::psion) {
         send("psion-sync");
+        return;
+    }
+    if (frondDesktopSync::protocol(runningDevice) == frondDesktopSync::Protocol::pcLink) {
+        send("phone-sync");
         return;
     }
     if (frondDesktopSync::protocol(runningDevice) == frondDesktopSync::Protocol::magicCap) {
@@ -6402,8 +6724,9 @@ void MainWindow::showSyncStatus(const QString& state) {
     syncRunning = state.startsWith("syncing ");
     if (wasRunning != syncRunning) refresh();
     const bool active = frondDesktopSync::protocol(runningDevice) == frondDesktopSync::Protocol::activeSync;
-    const bool psion = frondDesktopSync::protocol(runningDevice) == frondDesktopSync::Protocol::psion;
-    const auto label = active ? tr("ActiveSync") : psion ? tr("Sync") : tr("HotSync");
+    const auto kind = frondDesktopSync::protocol(runningDevice);
+    const bool plain = kind == frondDesktopSync::Protocol::psion || kind == frondDesktopSync::Protocol::pcLink;
+    const auto label = active ? tr("ActiveSync") : plain ? tr("Sync") : tr("HotSync");
     const bool question = active && syncRunning && state.section(' ', 2, 2) == "partnership-question";
     askPartnership(question);
     if (question) notify(tr("ActiveSync: waiting for an answer"), 0);
@@ -6416,6 +6739,80 @@ void MainWindow::showSyncStatus(const QString& state) {
         if (!failed && panels->current() == 0) { appsStale = true; listApps(); }
         if (syncWindow && !QApplication::activeModalWidget()) syncWindow->refresh();
     } else if (state == "off" && wasRunning) notify({}, 0);
+}
+
+void MainWindow::askMatch(const QString& question) {
+    if (auto* old = matchDialog.data()) {
+        matchDialog = nullptr;
+        old->close();
+    }
+    if (question.isEmpty() || stopping) return;
+    const auto data = QJsonDocument::fromJson(question.toUtf8()).object();
+    const auto id = data["id"].toString();
+    if (id.isEmpty()) return;
+    const auto computer = data["computer"].toObject(), device = data["device"].toObject();
+    auto* dialog = new QDialog(cardProgress ? static_cast<QWidget*>(cardProgress) : this);
+    matchDialog = dialog;
+    dialog->setObjectName("syncMatch");
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(tr("Possible match in %1").arg(data["kind"].toString()));
+    auto* layout = new QVBoxLayout(dialog);
+    auto* area = new QScrollArea(dialog);
+    area->setWidgetResizable(true);
+    auto* content = new QWidget;
+    auto* grid = new QGridLayout(content);
+    auto cell = [&](int row, int column, const QString& text, bool highlight) {
+        auto* label = new QLabel(content);
+        label->setTextFormat(Qt::PlainText);
+        label->setText(text);
+        label->setWordWrap(true);
+        label->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        label->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+        auto font = label->font();
+        font.setBold(highlight);
+        label->setFont(font);
+        grid->addWidget(label, row, column);
+    };
+    cell(0, 1, tr("Handheld"), true);
+    cell(0, 2, tr("Computer"), true);
+    auto keys = computer.keys() + device.keys();
+    keys.removeDuplicates();
+    int row = 1;
+    for (const auto& key : keys) {
+        const bool differs = computer.value(key) != device.value(key);
+        cell(row, 0, key, differs);
+        cell(row, 1, device.value(key).toString(tr("(missing)")), differs);
+        cell(row++, 2, computer.value(key).toString(tr("(missing)")), differs);
+    }
+    grid->setColumnStretch(1, 1);
+    grid->setColumnStretch(2, 1);
+    grid->setRowStretch(row, 1);
+    area->setWidget(content);
+    layout->addWidget(area);
+    auto* buttons = new QDialogButtonBox(dialog);
+    layout->addWidget(buttons);
+    auto add = [&](const QString& choice, const QString& text) {
+        if (choice != "defer" && !data["allowed"].toArray().contains(choice)) return;
+        auto* button = buttons->addButton(text, QDialogButtonBox::ActionRole);
+        button->setAutoDefault(false);
+        if (choice == "defer") button->setDefault(true);
+        connect(button, &QPushButton::clicked, dialog, [dialog, choice] {
+            dialog->setProperty("choice", choice);
+            dialog->accept();
+        });
+    };
+    add("handheld", tr("Use handheld"));
+    add("computer", tr("Use computer"));
+    add("both", tr("Keep both"));
+    add("defer", tr("Decide later"));
+    connect(dialog, &QDialog::finished, this, [this, dialog, id](int result) {
+        if (matchDialog != dialog) return;
+        matchDialog = nullptr;
+        if (!client.answerMatch(id, result == QDialog::Accepted ? dialog->property("choice").toString() : "defer"))
+            failure(tr("Could not send your sync choice."));
+    });
+    dialog->resize(700, 420);
+    dialog->open();
 }
 
 // Opened without a nested event loop, like failure(). Closing it (Esc) connects as a guest, as
@@ -6933,7 +7330,11 @@ void MainWindow::databasesReply(bool ok, const QString& code, const QString& mes
     }
     appsRetries = 0;
     knownDatabases = all;
-    appsPanel->setDatabases(all);
+    if (int(runningDevice) == deviceTypeTX && panels->current() == 0 && !stopping) {
+        if (!send("applications-list")) appsStale = true;
+        return;
+    }
+    if (int(runningDevice) != deviceTypeTX) appsPanel->setDatabases(all);
 }
 void MainWindow::retryApps() {
     if (!appsRetryTimer) {
@@ -7194,6 +7595,64 @@ void MainWindow::psionBackup(bool restore) {
         return;
     send(restore ? "psion-restore" : "psion-backup", folder);
 }
+void MainWindow::phoneBackup(bool restore) {
+    if (!client.available() || busy || stopping || internalJob.active || syncRunning || !syncAssigned()) return;
+    send(restore ? "phone-backups" : "phone-backup");
+}
+void MainWindow::phoneBackupsListed(const QString& message) {
+    QStringList names;
+    for (const auto& name : message.split('\n', Qt::SkipEmptyParts)) names << QString::fromUtf8(QByteArray::fromHex(name.toLatin1()));
+    if (names.isEmpty()) return failure(tr("This phone's sync profile has no backup."));
+    bool chosen = false;
+    const auto name = QInputDialog::getItem(this, tr("Restore"), tr("Backup"), names, 0, false, &chosen);
+    if (!chosen || QMessageBox::question(this, tr("Restore"), tr("Replace everything on C: with the backup's, and put its card files back?"),
+                                         QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+        return;
+    if (client.available() && !busy && !stopping) send("phone-restore", name);
+}
+// A question from the phone's installer. The job goes on once it has the answer.
+void MainWindow::askJobQuestion(const QString& question) {
+    const auto lines = question.split('\n');
+    const auto kind = lines[0];
+    const auto decoded = [](const QString& hex) { return QString::fromUtf8(QByteArray::fromHex(hex.toLatin1())); };
+    QWidget* owner = this;
+    if (cardProgress) owner = cardProgress;
+    auto* dialog = new QDialog(owner);
+    dialog->setObjectName("jobQuestion");
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(tr("Install application"));
+    auto* layout = new QVBoxLayout(dialog);
+    auto* label = new QLabel(decoded(lines.value(1)), dialog);
+    label->setTextFormat(Qt::PlainText);
+    label->setWordWrap(true);
+    layout->addWidget(label);
+    QComboBox* combo = nullptr;
+    QList<QCheckBox*> checks;
+    if (kind == "choose") layout->addWidget(combo = new QComboBox(dialog));
+    for (const auto& line : lines.mid(2)) {
+        if (combo) combo->addItem(decoded(line));
+        else {
+            checks << new QCheckBox(decoded(line.mid(1)).replace('&', "&&"), dialog);
+            checks.last()->setChecked(line.startsWith('1'));
+            layout->addWidget(checks.last());
+        }
+    }
+    auto* buttons = new QDialogButtonBox(kind == "notice" ? QDialogButtonBox::StandardButtons(QDialogButtonBox::Ok) :
+                                         kind == "confirm" ? QDialogButtonBox::Yes | QDialogButtonBox::No :
+                                                             QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    connect(dialog, &QDialog::finished, this, [this, combo, checks](int result) {
+        QString answer = result == QDialog::Accepted ? "yes " : "no";
+        if (result == QDialog::Accepted) {
+            if (combo) answer += QString::number(combo->currentIndex());
+            for (auto* check : checks) answer += check->isChecked() ? '1' : '0';
+        }
+        client.answerJob(answer);
+    });
+    dialog->open();
+}
 // Back up… and Restore… on a Palm: pick the folder, then read the machine's database list, which
 // decides what is exported or installed.
 void MainWindow::palmBackupStart(bool restore) {
@@ -7380,6 +7839,7 @@ void MainWindow::internalDone() {
         if (job.restoreNeedsReset) message += ". " + tr("Reset the Palm to finish installation.");
     } else if (job.kind == "install" || job.kind == "add") {
         message = tr("%1 added").arg(job.done);
+        if (job.restoreNeedsReset) message += ". " + tr("Reset the Palm to finish installation.");
     } else if (job.kind == "get") {
         message = job.done == 1 ? tr("1 file copied") : tr("%1 files copied").arg(job.done);
     } else if (job.kind == "mkdir" || job.kind == "rename") {
@@ -7418,6 +7878,14 @@ void MainWindow::internalDone() {
 // the core refuses it (ROM, running, open) nothing else is touched.
 void MainWindow::deleteApplication(const QString& name) {
     if (!client.available() || busy || stopping || deleteApp.active) return;
+    if (int(runningDevice) == deviceTypeTX) {
+        ++deleteGeneration;
+        deleteApp = {};
+        deleteApp.active = true;
+        deleteApp.name = name;
+        removeListedApplication();
+        return;
+    }
     if (QMessageBox::question(this, tr("Delete"), tr("Delete %1 and its data?").arg(name),
                               QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
     deleteApp = {};
@@ -7426,6 +7894,26 @@ void MainWindow::deleteApplication(const QString& name) {
     deleteApp.name = name;
     if (!send("db-list", "wake")) deleteApp = {};
 }
+void MainWindow::removeListedApplication() {
+    const auto [token, names] = applicationListing.value(deleteApp.name);
+    if (token.isEmpty()) {
+        deleteApp = {};
+        appsStale = true;
+        failure(tr("This application can't be deleted. Check the list again."));
+        return;
+    }
+    const auto generation = deleteGeneration;
+    busy = true;
+    const auto agreed = confirmApplication(this, tr("Delete"), tr("Delete these databases?\n%1").arg(names.join('\n')));
+    if (generation != deleteGeneration) return;
+    if (agreed && !stopping && send("applications-remove", token + " confirmed")) return;
+    deleteApp = {};
+    busy = false;
+    refresh();
+    if (agreed && !stopping) failure(tr("Couldn't send the delete request."));
+    else notify(QString());
+}
+
 void MainWindow::deleteLookup(bool ok, const QString& message, const std::vector<runningRules::Database>& all) {
     if (!ok) { deleteApp = {}; failure(message); return; }
     const runningRules::Database* app = nullptr;
@@ -7534,14 +8022,14 @@ bool MainWindow::installDropAllowed() const {
     const auto device = currentDevice();
     return client.running() && ((frondFirmware::palmOs(device) && frondFirmware::guestServices(device)) ||
                                 frondFirmware::installsToCard(device) || frondFirmware::isZaurus(device) ||
-                                frondFirmware::psionLink(device) || frondFirmware::isMde(device) ||
+                                frondFirmware::psionLink(device) || runningRules::phoneLink(device) || frondFirmware::isMde(device) ||
                                 int(device) == deviceTypeAximX51v);
 }
 // Palm databases, or any file for a device that installs onto its SD card.
 QStringList MainWindow::installPaths(const QMimeData* data) const {
     const auto device = currentDevice();
     const bool anyFile = frondFirmware::installsToCard(device);
-    const bool psion = frondFirmware::psionLink(device);
+    const bool sis = frondFirmware::psionLink(device) || runningRules::phoneLink(device);
     const bool zaurus = frondFirmware::isZaurus(device);
     const bool installCab = frondFirmware::isMde(device) || int(device) == deviceTypeAximX51v;
     QStringList out;
@@ -7549,7 +8037,7 @@ QStringList MainWindow::installPaths(const QMimeData* data) const {
         const auto path = url.toLocalFile();
         const auto suffix = QFileInfo(path).suffix().toLower();
         if (path.isEmpty() || !QFileInfo(path).isFile()) continue;
-        if (anyFile || (psion ? suffix == "sis" : zaurus ? suffix == "ipk" :
+        if (anyFile || (sis ? suffix == "sis" : zaurus ? suffix == "ipk" :
                         installCab ? suffix == "cab" : suffix == "prc" || suffix == "pdb" || suffix == "pqa")) out << path;
     }
     if (installCab && out.size() != 1) return {};
@@ -7582,6 +8070,7 @@ bool MainWindow::sendInstall(const QString& path) {
 
 void MainWindow::installFiles(const QStringList& paths) {
     if (paths.isEmpty() || busy || installTotal > 0) return;
+    if (runningRules::phoneLink(runningDevice) && !syncAssigned()) return;
     zaurusInstallSlot.clear();
     if (frondFirmware::isZaurus(runningDevice)) {
         const bool sd = canQueueZaurus(0), cf = canQueueZaurus(compactFlashSlot);
@@ -7676,7 +8165,26 @@ bool MainWindow::sendControl(frondControl::Action action, bool on, const QString
     }
     return send(QString::fromLatin1(request.command), QString::fromStdString(request.argument));
 }
+void MainWindow::stageApplication(const QString& path) {
+    busy = true;
+    refresh();
+    auto* watcher = new QFutureWatcher<std::shared_ptr<ApplicationFile>>(this);
+    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, generation = deleteGeneration] {
+        watcher->deleteLater();
+        if (generation != deleteGeneration) return;
+        stagedApp = watcher->result();
+        if (!stopping && stagedApp && send("applications-install", "- " + stagedApp->path())) return;
+        emit client.result("applications-install", false, "failed", tr("Couldn't prepare the Palm database."));
+    });
+    watcher->setFuture(QtConcurrent::run(&ApplicationFile::copy, path));
+}
+
 bool MainWindow::send(const QString& command, const QString& argument) {
+    if (command == "install" && (int(runningDevice) == deviceTypeTX || int(runningDevice) == deviceTypeIIIx)) {
+        if (!client.available() || stopping) return false;
+        stageApplication(argument);
+        return true;
+    }
     if (!client.request(command, argument)) return false;
     busy = true; refresh(); notify(tr("Working…"));
     const bool msCard = command == "ms-create" || command == "ms-insert" || command == "ms-export";
@@ -7707,15 +8215,19 @@ bool MainWindow::send(const QString& command, const QString& argument) {
         cardProgress->setMinimumDuration(0);
         connect(cardProgress, &QProgressDialog::canceled, this, [this] { client.cancelFiles(); });
         cardProgress->show();
-    } else if (QStringList{"psion-sync", "psion-backup", "psion-restore", "psion-put", "psion-get"}.contains(command)) {
+    } else if (QStringList{"psion-sync", "phone-sync", "psion-backup", "psion-restore", "psion-put", "psion-get", "phone-backup", "phone-restore"}.contains(command) ||
+               (command == "install" && runningRules::phoneLink(runningDevice))) {
         // The core stops these between slices; no percent is reported, so the bar just runs.
         delete cardProgress;
-        cardProgress = new QProgressDialog(command == "psion-sync" ? tr("Syncing…") :
+        cardProgress = new QProgressDialog(command == "psion-sync" || command == "phone-sync" ? tr("Syncing…") :
+                                           command == "phone-backup" ? tr("Backing up…") :
+                                           command == "phone-restore" ? tr("Restoring…") :
+                                           command == "install" ? tr("Installing…") :
                                            command == "psion-backup" ? tr("Backing up C:…") :
                                            command == "psion-restore" ? tr("Restoring C:…") : tr("Copying files…"),
                                            tr("Cancel"), 0, 0, this);
         cardProgress->setObjectName("cardProgress");
-        cardProgress->setWindowTitle(tr("Psion"));
+        cardProgress->setWindowTitle(command == "phone-sync" ? tr("Sync") : runningRules::phoneLink(runningDevice) ? frondFirmware::deviceName(runningDevice) : tr("Psion"));
         cardProgress->setWindowModality(Qt::WindowModal);
         cardProgress->setAutoClose(false); cardProgress->setAutoReset(false);
         cardProgress->setMinimumDuration(500);
@@ -7765,9 +8277,20 @@ void MainWindow::showRitaFlip(const QString& state) {
 
 void MainWindow::showTreoLid(const QString& state) {
     if (state != "open" && state != "closed") return;
+    // The core starts a window for the open view, so only a first answer of closed changes it.
+    const bool turned = frondFirmware::folds(currentDevice()) && state != (treoLid.isEmpty() ? "open" : treoLid);
     treoLid = state;
     treoLidButton->setText(state == "open" ? tr("Close lid") : tr("Open lid"));
     refresh();
+    if (!turned) return;
+    resolvedScale = sizeQuartersFor(runningPreferences, currentDevice());
+    resizeToLayout();
+}
+QString MainWindow::lidCommand() const {
+    return frondFirmware::folds(currentDevice()) ? "fold" : "treo-lid";
+}
+bool MainWindow::foldedShut() const {
+    return frondFirmware::folds(currentDevice()) && treoLid == "closed";
 }
 void MainWindow::showPsionCase(const QString& state) {
     if (state != "open" && state != "closed") return;

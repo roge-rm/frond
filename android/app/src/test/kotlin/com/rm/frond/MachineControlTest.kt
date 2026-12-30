@@ -26,11 +26,18 @@ class MachineControlTest {
             check(Action.Cradle, d.zodiac, "cradle", "attached", "detached")
             check(Action.Flip, d.rita, "rita-flip", "open", "closed")
             check(Action.Case, d.epoc && !d.geofox && !d.netPad, "psion-case", "open", "closed")
-            check(Action.Lid, d.runs(Device.LID), "treo-lid", "open", "closed")
+            check(Action.Lid, d.runs(Device.LID), if (d.nokiaS80) "fold" else "treo-lid", "open", "closed")
             check(Action.BatteryDoor, d.h4350, "ipaq-battery-door", "open", "closed")
             check(Action.Slider, d.hasSlider, "--slider", "open", "closed")
             check(Action.ZaurusDoor, d.zaurus && !d.zaurusTosa, "zaurus-battery-door", "locked", "unlocked")
             check(Action.Battery, true, "battery-state")
+            assertEquals(d.id, d.collie || d.psionWithRecorder || d.osaris || d.geofox || d.hp360lx ||
+                d.sibo || d.ipaq210 || d.jornada, d.externalPower)
+            for (spec in listOf("max battery", "level 0 charging", "host 100 charging")) {
+                check(Action.BatteryLaunch, true, "--battery", spec, spec, spec)
+                check(Action.BatterySet, true, "battery", spec, spec, spec)
+            }
+            assertNull(MachineControl.request(d, Action.BatterySet, value = "max\ncharging"))
             val clamshell = d.zaurus && !d.zaurusTosa && !d.zaurusPoodle
             for (key in listOf("play", "stop", "previous", "next", "volume-down", "volume-up", "mute"))
                 check(Action.Remote, clamshell, "zaurus-remote-key", "$key down", "$key up", key)
@@ -43,9 +50,14 @@ class MachineControlTest {
 
     @Test fun casioControls() {
         val device = Device.entries.first { it.id == "casio-be300" }
-        val expected = setOf(Action.Power, Action.Reset, Action.HardReset, Action.Battery, Action.Screenshot)
+        val expected = setOf(Action.Power, Action.Reset, Action.HardReset, Action.Battery,
+            Action.BatteryLaunch, Action.BatterySet, Action.Screenshot)
         for (action in Action.entries) {
-            val value = if (action == Action.Screenshot) "/capture.png" else ""
+            val value = when (action) {
+                Action.Screenshot -> "/capture.png"
+                Action.BatteryLaunch, Action.BatterySet -> "max battery"
+                else -> ""
+            }
             val result = MachineControl.decide(device.id, action, value = value).result
             assertEquals(action.name, if (action in expected) MachineControl.Result.Ready else MachineControl.Result.Unsupported, result)
         }

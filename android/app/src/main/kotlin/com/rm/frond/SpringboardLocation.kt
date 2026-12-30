@@ -23,12 +23,39 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+internal object LocationSource {
+    init { System.loadLibrary("frondcard") }
+
+    enum class Receiver { Springboard, BuiltIn, Serial }
+    private external fun command(receiver: Int): String
+    fun command(receiver: Receiver) = command(receiver.ordinal)
+
+    external fun remaining(latitude: Double, longitude: Double, sampleMs: Long, nowMs: Long): Long
+    external fun listen(host: Boolean, foreground: Boolean, permitted: Boolean): Boolean
+    external fun argument(host: Boolean, position: String): String?
+}
+
+// A failed query leaves the guest's last selection in effect.
+internal class HostFix {
+    var pending = false
+        private set
+
+    fun selected(source: SpringboardLocation.Source?) {
+        if (source != null) pending = source == SpringboardLocation.Source.HOST
+    }
+
+    fun cleared(ok: Boolean) {
+        if (ok) pending = false
+    }
+}
+
 internal class SpringboardLocation(
     private val context: Context,
     private val scope: CoroutineScope,
     private val link: ControlLink,
-    private val commandName: String = "springboard-location",
-) : LocationListener {
+    receiver: LocationSource.Receiver = LocationSource.Receiver.Springboard,
+) {
+    private val commandName = LocationSource.command(receiver)
     enum class Source { OFF, MANUAL, HOST }
 
     var source by mutableStateOf<Source?>(null)
@@ -49,8 +76,11 @@ internal class SpringboardLocation(
 
     private val commands = Mutex()
     private var foreground = false
-    private var listening = false
+    private val hostFix = HostFix()
+    private var listener: LocationListener? = null
+    private val listening get() = listener != null
     private var providerEnabled = false
+    private var generation = 0L
     private var update: Job? = null
     private var expires: Job? = null
 
@@ -80,7 +110,8 @@ internal class SpringboardLocation(
     }
 
     fun useManual(latitude: Double, longitude: Double) {
-        select(Source.MANUAL, "manual $latitude,$longitude") {
+        val argument = LocationSource.argument(false, "$latitude,$longitude") ?: return
+        select(Source.MANUAL, argument) {
             this.latitude = latitude.toString()
             this.longitude = longitude.toString()
         }
@@ -120,8 +151,9 @@ internal class SpringboardLocation(
 
     @SuppressLint("MissingPermission")
     private fun updateListening() {
+        hostFix.selected(source)
         val gps = manager
-        if (!foreground || source != Source.HOST || gps == null || !hostSupported || !hasPermission) {
+        if (gps == null || !LocationSource.listen(source == Source.HOST, foreground, hostSupported && hasPermission)) {
             stopListening()
             status = if (source == Source.HOST && foreground) {
                 if (hostSupported) "Precise location permission is needed" else "Phone location unavailable"
@@ -129,10 +161,32 @@ internal class SpringboardLocation(
             return
         }
         if (listening) return
+        clearFix()
+        val subscription = object : LocationListener {
+            override fun onLocationChanged(location: Location) {
+                if (listener === this) received(location)
+            }
+
+            override fun onProviderEnabled(provider: String) {
+                if (listener !== this) return
+                providerEnabled = true
+                status = "Waiting for phone location"
+            }
+
+            override fun onProviderDisabled(provider: String) {
+                if (listener !== this) return
+                providerEnabled = false
+                status = "Phone location is off"
+                clearFix()
+            }
+
+            @Suppress("OVERRIDE_DEPRECATION")
+            override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
+        }
         try {
-            gps.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1_000L, 0f, this, Looper.getMainLooper())
-            listening = true
             providerEnabled = gps.isProviderEnabled(LocationManager.GPS_PROVIDER)
+            gps.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1_000L, 0f, subscription, Looper.getMainLooper())
+            listener = subscription
             status = if (providerEnabled) "Waiting for phone location" else "Phone location is off"
         } catch (_: SecurityException) {
             status = "Precise location permission is needed"
@@ -142,33 +196,63 @@ internal class SpringboardLocation(
     }
 
     private fun stopListening() {
-        if (!listening) return
-        listening = false
-        providerEnabled = false
-        manager?.removeUpdates(this)
         clearFix()
-    }
-
-    private fun clearFix() {
-        expires?.cancel()
-        scope.launch {
-            commands.withLock { if (source == Source.HOST) command("unavailable") }
+        val subscription = listener ?: return
+        listener = null
+        providerEnabled = false
+        try {
+            manager?.removeUpdates(subscription)
+        } catch (_: SecurityException) {
+            // Permission was withdrawn while the provider was active.
         }
     }
 
-    override fun onLocationChanged(location: Location) {
-        if (!listening || !providerEnabled || source != Source.HOST || update?.isActive == true) return
-        if (location.latitude !in -90.0..90.0 || location.longitude !in -180.0..180.0) return
-        if (SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos > 15_000_000_000L) return
+    private fun clearFix() {
+        val cleared = ++generation
+        expires?.cancel()
+        scope.launch {
+            while (true) {
+                commands.withLock {
+                    if (generation != cleared || !hostFix.pending) return@launch
+                    val reply = command("unavailable")
+                    hostFix.cleared(reply.ok)
+                    if (reply.code != "timeout" || !hostFix.pending) return@launch
+                }
+                delay(1_000L)
+            }
+        }
+    }
+
+    private fun received(location: Location) {
+        if (!listening || !providerEnabled || source != Source.HOST) return
+        val sampleMs = location.elapsedRealtimeNanos / 1_000_000L
+        fun remaining() = LocationSource.remaining(location.latitude, location.longitude,
+            sampleMs, SystemClock.elapsedRealtime())
+        if (remaining() == 0L) {
+            status = "Waiting for phone location"
+            clearFix()
+            return
+        }
+        if (update?.isActive == true) return
+        val token = ++generation
         update = scope.launch {
             commands.withLock {
-                if (!listening || !providerEnabled || source != Source.HOST) return@withLock
-                val reply = command("fix ${location.latitude},${location.longitude}")
-                if (reply.ok && listening && providerEnabled) {
-                    status = "Using phone location"
-                    expires?.cancel()
-                    expires = scope.launch {
-                        delay(15_000L)
+                if (token != generation || !listening || !providerEnabled || source != Source.HOST) return@withLock
+                val argument = LocationSource.argument(true, "${location.latitude},${location.longitude}")
+                hostFix.selected(source)
+                val reply = if (argument != null && remaining() > 0) command(argument) else null
+                if (token != generation) return@withLock
+                val lifetime = remaining()
+                if (reply?.ok != true || lifetime == 0L) {
+                    status = "Waiting for phone location"
+                    clearFix()
+                    return@withLock
+                }
+                status = "Using phone location"
+                expires?.cancel()
+                expires = scope.launch {
+                    delay(lifetime)
+                    if (token == generation) {
                         status = "Waiting for phone location"
                         clearFix()
                     }
@@ -176,22 +260,6 @@ internal class SpringboardLocation(
             }
         }
     }
-
-    override fun onProviderEnabled(provider: String) {
-        if (!listening) return
-        providerEnabled = true
-        status = "Waiting for phone location"
-    }
-
-    override fun onProviderDisabled(provider: String) {
-        if (!listening) return
-        providerEnabled = false
-        status = "Phone location is off"
-        clearFix()
-    }
-
-    @Suppress("OVERRIDE_DEPRECATION")
-    override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
 
     private suspend fun command(argument: String = "") = withContext(Dispatchers.IO) {
         link.request(commandName, argument, timeoutSeconds = 5)

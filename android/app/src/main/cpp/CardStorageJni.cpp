@@ -18,6 +18,11 @@
 #include "device_profile5.h"
 #include "Peripherals.h"
 #include "MachineControl.h"
+#include "HostAudio.h"
+#include "HostInput.h"
+#include "HostSensors.h"
+#include "HostNotifications.h"
+#include "Location.h"
 #include "Connections.h"
 #include "Firmware.h"
 #include "be300_image.h"
@@ -768,7 +773,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_FirmwareStore_ritaRemove
 extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_MachineControl_nativeRequest(
     JNIEnv* env, jobject, jstring device, jint action, jboolean on, jstring value) {
     using namespace frondControl;
-    if (action < 0 || action > int(Action::Screenshot)) return nullptr;
+    if (action < 0 || action > int(Action::BatterySet)) return nullptr;
     const auto id = utf8(env, device);
     if (id.find('\0') != id.npos) return nullptr;
     const auto control = MachineControl(deviceTypeNamed5(id.c_str()));
@@ -782,6 +787,11 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_MachineControl_nativeRequ
 extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_MachineControl_battery(
     JNIEnv* env, jobject, jstring mode, jint level, jboolean charging, jint host, jboolean plugged, jboolean canCharge) {
     return java(env, frondControl::MachineControl::battery(utf8(env, mode), level, charging, host, plugged, canCharge));
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_MachineControl_externalPowerLabel(
+    JNIEnv* env, jobject, jstring device) {
+    return frondControl::MachineControl(deviceTypeNamed5(utf8(env, device).c_str())).externalPowerLabel();
 }
 
 extern "C" JNIEXPORT jint JNICALL Java_com_rm_frond_MachineControl_batteryFlags(
@@ -834,4 +844,85 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_ConnectionRoute_current(
 extern "C" JNIEXPORT void JNICALL Java_com_rm_frond_ConnectionRoute_release(
     JNIEnv* env, jclass, jstring key, jlong generation) {
     if (auto* owner = hubPort(env, key)) owner->release(generation);
+}
+
+extern "C" JNIEXPORT jlong JNICALL Java_com_rm_frond_LocationSource_remaining(
+    JNIEnv*, jobject, jdouble latitude, jdouble longitude, jlong sample, jlong now) {
+    return frondLocation::remaining(latitude, longitude, sample, now, 15000);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_LocationSource_listen(
+    JNIEnv*, jobject, jboolean host, jboolean foreground, jboolean permitted) {
+    using namespace frondLocation;
+    return listen(host ? Source::Host : Source::Off, foreground, permitted);
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_LocationSource_argument(
+    JNIEnv* env, jobject, jboolean host, jstring value) {
+    using namespace frondLocation;
+    const auto result = argument(host ? Source::Host : Source::Manual, utf8(env, value));
+    return result.empty() ? nullptr : java(env, result);
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_LocationSource_command(
+    JNIEnv* env, jobject, jint receiver) {
+    using namespace frondLocation;
+    if (receiver < 0 || receiver > int(Receiver::Serial)) return nullptr;
+    return java(env, command(Receiver(receiver)));
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_com_rm_frond_HostAudio_flags(JNIEnv* env, jobject, jstring device) {
+    const frondAudio::HostAudio audio(deviceTypeNamed5(utf8(env, device).c_str()));
+    return (audio.speaker ? 1 : 0) | (audio.microphone ? 2 : 0) | (audio.headphones ? 4 : 0) |
+           (audio.refused ? 8 : 0) | (audio.lowLatency(false) ? 16 : 0);
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_HostAudio_jack(JNIEnv* env, jobject, jstring device) {
+    const frondAudio::HostAudio audio(deviceTypeNamed5(utf8(env, device).c_str()));
+    return java(env, audio.jack(true));
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_HostAudio_option(JNIEnv* env, jobject, jboolean qualified) {
+    return java(env, frondAudio::HostAudio::option(qualified));
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_com_rm_frond_HostAudio_speakerphone(JNIEnv*, jobject) {
+    return frondAudio::HostAudio::speakerphone;
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_HostSensors_temperatureArgument(JNIEnv* env, jobject, jstring value) {
+    return java(env, frondSensors::temperatureArgument(utf8(env, value)));
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_HostSensors_supports(JNIEnv* env, jobject, jstring id, jstring command) {
+    return frondSensors::HostSensors(deviceTypeNamed5(utf8(env, id).c_str())).supports(utf8(env, command));
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_com_rm_frond_HostInput_flags(JNIEnv* env, jobject, jstring id) {
+    const frondInput::HostInput input(deviceTypeNamed5(utf8(env, id).c_str()));
+    return input.keyboard | (input.serialKeyboard << 1) | (input.infraredKeyboard << 2) |
+           (input.gamepad << 3) | (input.analogue << 4) | (input.androidRemote << 5) | (input.menuKey << 6);
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_HostInput_buttons(JNIEnv* env, jobject, jstring id) {
+    const int type = deviceTypeNamed5(utf8(env, id).c_str());
+    const auto* p = deviceProfile5(type);
+    if (!p) return java(env, "");
+    const frondInput::HostInput input(*p);
+    // A null override keeps the frontend strip, including a customised layout.
+    return input.layout ? java(env, input.layout) : nullptr;
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_com_rm_frond_HostNotifications_flags(JNIEnv* env, jobject, jstring id) {
+    const frondNotifications::HostNotifications profile(deviceTypeNamed5(utf8(env, id).c_str()));
+    return (profile.colours << 1) | profile.motor();
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_HostNotifications_active(JNIEnv*, jobject, jboolean requested,
+                                                                              jboolean enabled, jboolean foreground) {
+    return frondNotifications::HostNotifications::active(requested, enabled, foreground);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_HostNotifications_update(JNIEnv*, jobject, jlong last, jlong newest) {
+    return frondNotifications::Incoming{last}.update(newest);
 }

@@ -66,8 +66,10 @@ std::string SirfGps::manualPosition() const {
 bool SirfGps::setPosition(const std::string& text, uint64_t now) {
     const auto to = frondGps::ParsePosition(text);
     if (!to) return false;
+    const bool wasHost = from == Source::host;
     from = Source::manual;
     moveTo(to, now);
+    if (wasHost) track(now);
     return true;
 }
 
@@ -191,8 +193,10 @@ void SirfGps::put(const std::vector<uint8_t>& bytes, uint64_t now) {
     if (next == output.size()) {
         output.clear();
         next = 0;
+        hostOutput = false;
         byteAt = now + 10 * second / baud;
     }
+    hostOutput |= from == Source::host;
     if (output.size() + bytes.size() <= maxOutput) output.insert(output.end(), bytes.begin(), bytes.end());
 }
 
@@ -454,5 +458,11 @@ bool SirfGps::stateValid() const {
 }
 
 void SirfGps::loaded(uint64_t now) {
-    if (from == Source::host) moveTo({}, now);
+    hostOutput = false;
+    if (from == Source::host) {
+        // Older saves can contain a partial sentence from the previous host.
+        output.clear();
+        next = 0;
+        moveTo({}, now);
+    }
 }

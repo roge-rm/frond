@@ -33,9 +33,23 @@ class GeofoxModem {
         pins = value;
     }
 
-    bool interrupt() const { return ioEnabled() && uart.Irq(); }
+    // Only the Geofox socket has these test controls. Series 7 drives setPins directly.
+    void setGeofoxPins(GeofoxPcCard::Pins value) {
+        const auto& lab = frondLab::Current();
+        if (generation != lab.cardGeneration) {
+            generation = lab.cardGeneration;
+            reset();
+        }
+        detected = lab.cardOnline;
+        irqEnabled = lab.cardIrq;
+        value.powerEnabled = value.powerEnabled && detected && lab.cardPower;
+        setPins(value);
+    }
+    bool present() const { return detected; }
+    bool interrupt() const { return irqEnabled && ioEnabled() && uart.Irq(); }
     bool ready() const { return pins.powerEnabled && !pins.resetAsserted && !(option & 0x80); }
     uint8_t status() const {
+        if (!detected) return 0x06;
         return 0x18 | (pins.powerEnabled ? 0x60 : 0) |
                ((option & 0x3f) ? (pins.powerEnabled && !interrupt() ? 0x80 : 0) : (ready() ? 0x80 : 0));
     }
@@ -111,6 +125,8 @@ class GeofoxModem {
     HpLx::PcUart uart;
     SerialModem modem;
     GeofoxPcCard::Pins pins{};
+    bool detected = true, irqEnabled = true;
+    uint64_t generation = 0;
     uint64_t nextPoll = 0;
     uint8_t option = 0, control = 0;
 };

@@ -10,5 +10,6 @@ internal object X51vFirmwareNative {
 
     fun inspect(file: File): Status = Status.entries[imageStatus(file.path)]
 
+    @JvmStatic external fun isCandidate(path: String): Boolean
     @JvmStatic private external fun imageStatus(path: String): Int
 }

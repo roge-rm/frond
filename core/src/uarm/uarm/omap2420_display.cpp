@@ -27,6 +27,7 @@ constexpr unsigned rfbiData = 0x54;
 constexpr unsigned rfbiRead = 0x58;
 constexpr unsigned rfbiStatus = 0x5c;
 constexpr unsigned rfbiConfig0 = 0x60;
+constexpr unsigned rfbiConfig1 = 0x78;
 constexpr unsigned rfbiEnable = 1;
 constexpr unsigned rfbiInternalTrigger = 1 << 4;
 
@@ -61,7 +62,11 @@ uint16_t toRgb565(uint32_t rgb888) {
 
 }  // namespace
 
-Omap2420Display::Omap2420Display(bool n810) : screen(width * height), n810(n810) {
+Omap2420Display::Omap2420Display(bool n810)
+    : Omap2420Display(n810 ? Panel::n810 : Panel::n800) {}
+
+Omap2420Display::Omap2420Display(Panel panel)
+    : panel(panel), rows(panel == Panel::e90Inner ? 352 : height), screen(width * rows) {
     // The stock kernel uses the external controller clock and timings left by NOLO.
     reg(dispc, gfxBase + 0x30) = 1;
     reg(dispc, vid1Base + 0x20) = 1;
@@ -73,8 +78,8 @@ Omap2420Display::Omap2420Display(bool n810) : screen(width * height), n810(n810)
     blizzard[epsonMemBankActivate / 2] = 1;
     blizzard[0x2a / 2] = width / 8;
     blizzard[0x2c / 2] = 40;
-    blizzard[0x2e / 2] = height & 0xff;
-    blizzard[0x30 / 2] = height >> 8;
+    blizzard[0x2e / 2] = rows & 0xff;
+    blizzard[0x30 / 2] = rows >> 8;
     blizzard[0x32 / 2] = 16;
     blizzard[0x34 / 2] = 0x94;
     blizzard[0x38 / 2] = 0x83;
@@ -168,8 +173,33 @@ uint32_t Omap2420Display::readRfbi(unsigned offset) const {
     }
 }
 
+unsigned Omap2420Display::rfbiChipSelect() const {
+    // The select field is zero for no device and one or two for CS0 or CS1.
+    return panel == Panel::e90Inner ? (reg(rfbi, control) >> 2) & 3u : 1;
+}
+
+void Omap2420Display::accessRfbiCs1(unsigned offset, uint32_t value) {
+    const bool read = offset == rfbiRead;
+    if (read) rfbiReadData = 0;
+    if (rfbiChipSelect() != 2 || !rfbiCs1) return;
+
+    constexpr std::array<unsigned, 4> busWidths{8, 9, 12, 16};
+    const unsigned bits = busWidths[reg(rfbi, rfbiConfig1) & 3];
+    const unsigned mask = (1u << bits) - 1;
+    const auto cycle = offset == rfbiCommand ? RfbiCycle::command :
+                       offset == rfbiParameter ? RfbiCycle::parameter :
+                       offset == rfbiData ? RfbiCycle::data : RfbiCycle::read;
+    const uint16_t result = rfbiCs1(rfbiCs1Context, cycle, value & mask, bits);
+    if (read) rfbiReadData = result & mask;
+}
+
 void Omap2420Display::writeRfbi(unsigned offset, uint32_t value) {
     if (offset >= rfbi.size() * 4 || offset == 0 || offset == sysStatus) return;
+    if (offset >= rfbiCommand && offset <= rfbiRead && rfbiChipSelect() != 1) {
+        accessRfbiCs1(offset, value);
+        reg(rfbi, offset) = value;
+        return;
+    }
     const bool wide = (reg(rfbi, rfbiConfig0) & 3) == 3;
     switch (offset) {
         case sysConfig:
@@ -183,16 +213,20 @@ void Omap2420Display::writeRfbi(unsigned offset, uint32_t value) {
             }
             value &= ~2u;
             break;
-        case control:
-            if (!(value & rfbiEnable)) {
+        case control: {
+            const auto old = reg(rfbi, control);
+            const unsigned select = (value >> 2) & 3;
+            const bool inner = panel != Panel::e90Inner || select == 1;
+            if (!(value & rfbiEnable) || !inner) {
                 transferPending = false;
                 if (transferActive) transferDeadline = UINT64_MAX;
                 transferActive = false;
-            } else if (!(reg(rfbi, control) & rfbiEnable) || (value & rfbiInternalTrigger)) {
+            } else if (!(old & rfbiEnable) || (value & rfbiInternalTrigger)) {
                 transferPending = true;
             }
             value &= ~rfbiInternalTrigger;
             break;
+        }
         case rfbiCommand:
             blizzardIndex = value & 0xfe;
             if (blizzardIndex == epsonPixelPort) directPixel = 0;
@@ -261,11 +295,11 @@ void Omap2420Display::writePixel(uint16_t value) {
     const unsigned x = out.x + directPixel % out.w;
     const unsigned y = out.y + directPixel / out.w;
     ++directPixel;
-    if (x < width && y < height) screen[y * width + x] = value;
+    if (x < width && y < rows) screen[y * width + x] = value;
 }
 
 void Omap2420Display::scheduleTransfer(uint64_t now, ArmMem* mem) {
-    if (!transferPending || transferDeadline != UINT64_MAX ||
+    if (!transferPending || transferDeadline != UINT64_MAX || rfbiChipSelect() != 1 ||
         (reg(dispc, control) & (lcdRfbi | lcdEnable)) != (lcdRfbi | lcdEnable))
         return;
     const uint32_t count = reg(rfbi, rfbiPixelCount);
@@ -274,7 +308,7 @@ void Omap2420Display::scheduleTransfer(uint64_t now, ArmMem* mem) {
     transferActive = true;
     transferMem = mem;
     // RFBI transfers one 16-bit pixel per external bus beat.
-    transferDeadline = now + 64 + std::min(count, width * height) * 16;
+    transferDeadline = now + 64 + std::min(count, width * rows) * 16;
 }
 
 bool Omap2420Display::irq() const { return reg(dispc, irqStatus) & reg(dispc, irqEnable); }
@@ -356,17 +390,17 @@ void Omap2420Display::transferFrame() {
         return;
 
     const auto out = window(epsonOutputWindow);
-    if (!out.w || !out.h || out.x >= width || out.y >= height) return;
+    if (!out.w || !out.h || out.x >= width || out.y >= rows) return;
 
     const unsigned lcdWidth = std::min((reg(dispc, sizeLcd) & xyMask) + 1, width);
-    const unsigned lcdHeight = std::min(((reg(dispc, sizeLcd) >> 16) & xyMask) + 1, height);
+    const unsigned lcdHeight = std::min(((reg(dispc, sizeLcd) >> 16) & xyMask) + 1, rows);
     const auto count = std::min(reg(rfbi, rfbiPixelCount), lcdWidth * lcdHeight);
     transferPixels.assign(lcdWidth * lcdHeight, toRgb565(reg(dispc, defaultColor)));
     readPlane(gfxBase, lcdWidth, lcdHeight, transferPixels.data());
     readPlane(vid1Base, lcdWidth, lcdHeight, transferPixels.data());
     readPlane(vid2Base, lcdWidth, lcdHeight, transferPixels.data());
 
-    for (unsigned y = 0; y < std::min(out.h, height - out.y); ++y) {
+    for (unsigned y = 0; y < std::min(out.h, rows - out.y); ++y) {
         const unsigned sourceRow = y * lcdHeight / out.h;
         for (unsigned x = 0; x < std::min(out.w, width - out.x); ++x) {
             const unsigned source = sourceRow * lcdWidth + x * lcdWidth / out.w;
@@ -399,7 +433,7 @@ void Omap2420Display::selectPanel(bool selected) {
 }
 
 uint32_t Omap2420Display::exchangePanel(uint32_t tx, unsigned bits, bool read) {
-    if (!panelSelected || (bits != 8 && bits != 9)) return 0;
+    if (panel == Panel::e90Inner || !panelSelected || (bits != 8 && bits != 9)) return 0;
     if (!read) {
         if (bits != 9) return 0;
         if (tx & 0x100) {
@@ -427,8 +461,8 @@ uint32_t Omap2420Display::exchangePanel(uint32_t tx, unsigned bits, bool read) {
     const unsigned index = panelReadIndex++;
     switch (panelCommand) {
         case 0x04:
-            if (index == 0) return n810 ? 0x83 : 0x45;
-            if (index == 1) return n810 ? 0x88 : 0x01;
+            if (index == 0) return panel == Panel::n810 ? 0x83 : 0x45;
+            if (index == 1) return panel == Panel::n810 ? 0x88 : 0x01;
             return 0;
         case 0x07:
         case 0x08:

@@ -1,3 +1,4 @@
+#include "SymbianConnections.h"
 #ifndef FROND_DESKTOP_CONTROL_H
 #define FROND_DESKTOP_CONTROL_H
 
@@ -22,8 +23,9 @@
 #include <unistd.h>
 
 #include "BackgroundJob.h"
+#include "BoardLab.h"
 #include "Commands.h"
-#include "DesktopChannel.h"
+#include "DesktopMatches.h"
 #include "device_profile5.h"
 #include "ReadOnlyGuest.h"
 #include "HostSerial.h"
@@ -42,6 +44,7 @@
 #include "RitaSoc.h"
 #include "jornada_usb_backend.h"
 #include "Nokia770Soc.h"
+#include "HostSensors.h"
 #include "NokiaN8x0Soc.h"
 #include "NokiaN900Soc.h"
 #include "../../common/sync/ActiveSync.h"
@@ -67,8 +70,12 @@
 #include "md5.h"
 #include "GuestExport.h"
 #include "GuestDatabaseOps.h"
+#include "RunningPalmApplications.h"
 #include "GuestFiles.h"
 #include "net/MRouterFileSession.h"
+#include "sync/PhoneBackup.h"
+#include "sync/PhoneSync.h"
+#include "HelenSoc.h"
 #include "FileUtil.h"
 #include "db_backup.h"
 #include "db_installer.h"
@@ -96,7 +103,7 @@ class DesktopControl {
  public:
     // saveOnLoss: the session the launcher saves on close, or empty to quit without saving when it goes.
     DesktopControl(const std::string& path, bool sound, std::string saveOnLoss = {})
-        : channel(path), sound(sound), saveOnLoss(std::move(saveOnLoss)), zaurusPcLink(path) {}
+        : channel(path), sound(sound), saveOnLoss(std::move(saveOnLoss)), zaurusPcLink(path) { EnableDesktopMatches(channel); }
     void event(const char* name, const std::string& message = {}) { channel.Event(name, message); }
     void microphoneChanged(commands::Context& ctx) {
         const auto state = ctx.microphone ? ctx.microphone->State() : "off";
@@ -244,8 +251,8 @@ class DesktopControl {
                 break;
             case DesktopChannel::Poll::request: {
                 const auto& command = request.command;
-                const bool work = command.rfind("magiccap-", 0) == 0 || command == "guest-ready" || command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "db-list" || command == "reset" || command == "hard-reset" || command == "zaurus-update-mode" || command == "launch-app" || (command == "sync-start" && request.argument == "network") || command == "delete-db" || command == "input-replay" || command == "zaurus-install" || (command.rfind("psion-", 0) == 0 && command != "psion-keyboard-state") ||
-                                  command.rfind("pc-files-", 0) == 0 ||
+                const bool work = command.rfind("applications-", 0) == 0 || command.rfind("magiccap-", 0) == 0 || command == "guest-ready" || command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "db-list" || command == "reset" || command == "hard-reset" || command == "zaurus-update-mode" || command == "launch-app" || (command == "sync-start" && request.argument == "network") || command == "delete-db" || command == "input-replay" || command == "zaurus-install" || (command.rfind("psion-", 0) == 0 && command != "psion-keyboard-state") ||
+                                  command.rfind("pc-files-", 0) == 0 || (command.rfind("phone-", 0) == 0 && command != "phone-power" && command != "phone-sim" && command != "phone-signal" && command != "phone-state") ||
                                   command == "tosa-jacket" ||
                                   (command.rfind("jacket-cf-", 0) == 0 && command != "jacket-cf-state") ||
                                   (command.rfind("cf-", 0) == 0 && command != "cf-state" &&
@@ -261,6 +268,8 @@ class DesktopControl {
                     if (ctx.microphone) ctx.microphone->Suspend();
                     ctx.audioDriver.Pause();
                 }
+                if (ctx.stopMotor && (command == "save" || command == "reset" || command == "hard-reset"))
+                    ctx.stopMotor();
                 if (command == "save" && ctx.camera) ctx.camera->Disarm();
                 Reply result;
                 bool deferred = false;
@@ -646,6 +655,186 @@ class DesktopControl {
         }
     }
 
+    // A job over a P800, P900 or P910i's PC link. A cable attached for the job comes off after it.
+    struct PhoneJob {
+        DesktopControl& control;
+        RitaSoc& rita;
+        const std::string id;
+        bool attached{false};
+        std::string shown;
+        std::chrono::steady_clock::time_point next{};
+        ~PhoneJob() {
+            std::string ignored;
+            if (attached) rita.SetPcLink(false, ignored);
+        }
+        bool Connect(std::string& why) {
+            if (rita.PcLink()) return true;
+            return attached = rita.SetPcLink(true, why);
+        }
+        // Runs the guest for a moment and sends the progress each second, without a look at whether the job was stopped.
+        void Run(const std::string& text = {}) {
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= next) {
+                next = now + std::chrono::seconds(1);
+                control.event("file-progress", "");
+                if (!text.empty() && text != shown) control.event("job-progress", shown = text);
+                control.flush();
+            }
+            rita.Run(rita.CoreHz() / 200, 0);
+        }
+        void Pump(const std::string& text = {}) {
+            GuestFiles::CheckCancel([&] { return control.cancelFiles(id); });
+            Run(text);
+        }
+        // The phone takes a few seconds to register once the cable is in.
+        void WaitForLink() {
+            for (int i = 0; i < 30 * 200 && !rita.PcLink()->MRouterRegistered(); ++i) Pump();
+        }
+        // The event is the kind, then the text and each item in hex, with 1 or 0 before an item that is on or off. The
+        // answer is "no", or "yes" with the item chosen or a 1 or 0 for each.
+        frondNet::mRouterFiles::InstallAnswer Ask(const frondNet::mRouterFiles::InstallQuestion& question) {
+            using Kind = frondNet::mRouterFiles::InstallQuestion::Kind;
+            std::string text = question.kind == Kind::notice ? "notice" : question.kind == Kind::confirm ? "confirm" :
+                               question.kind == Kind::choose ? "choose" : "options";
+            text += '\n' + encode(question.text);
+            for (size_t i = 0; i < question.items.size(); ++i)
+                text += '\n' + (question.kind == Kind::options ? std::string(question.on[i] ? "1" : "0") : std::string()) + encode(question.items[i]);
+            control.event("job-question", text);
+            control.flush();
+            std::string answer;
+            while (Pump(), !control.channel.TakeAnswer(id, answer)) {}
+            frondNet::mRouterFiles::InstallAnswer out;
+            out.yes = answer.compare(0, 3, "yes") == 0;
+            const auto rest = answer.size() > 4 ? answer.substr(4) : std::string();
+            if (question.kind == Kind::choose) out.choice = unsigned(std::strtoul(rest.c_str(), nullptr, 10));
+            for (const char c : rest) out.on.push_back(c == '1');
+            return out;
+        }
+    };
+    // The phone as it was before a restore, with its card. Loaded back unless the restore finishes.
+    struct PhoneCheckpoint {
+        RitaSoc& rita;
+        std::vector<uint8_t> state;
+        std::shared_ptr<const CardSnapshot> card;
+        bool cardPinned{false}, protect{false};
+        void Take() {
+            if (!rita.Save()) throw std::runtime_error("The phone couldn't be saved before the restore.");
+            const auto saved = rita.GetSavestate();
+            const auto* bytes = static_cast<const uint8_t*>(saved.data);
+            state.assign(bytes, bytes + saved.size);
+            if (auto* stick = rita.GetMemoryStick(); msCtrlrPresent(stick)) {
+                cardPinned = msCtrlrSaveCheckpoint(stick, card, protect);
+                if (!cardPinned) throw std::runtime_error("The card couldn't be saved before the restore.");
+            }
+        }
+        bool GoBack() {
+            bool ok = rita.Load(state.size(), state.data());
+            if (auto* stick = rita.GetMemoryStick(); cardPinned && msCtrlrPresent(stick))
+                ok = msCtrlrRestoreCheckpoint(stick, card, protect) && ok;
+            rita.SetFramebufferDirty();
+            return ok;
+        }
+    };
+    Reply nokiaPcJob(commands::Context& ctx, HelenSoc& helen, const std::string& id, frondSync::NokiaObex::Service service) {
+        if (!ctx.usb) return {false, "unsupported", "The 9300 USB host is unavailable."};
+        auto& usb = *ctx.usb;
+        const bool attached = !usb.Host();
+        std::string why;
+        if (attached && !usb.StartCable(&helen, why)) return {false, "pc-link", why};
+        bool fine = false;
+        struct Cable {
+            UsbHostBridge& usb;
+            HelenSoc& helen;
+            bool attached;
+            const bool& fine;
+            ~Cable() {
+                if (attached) usb.Stop();
+                else if (!fine) {
+                    std::string ignored;
+                    if (!usb.StartCable(&helen, ignored)) usb.Stop();
+                }
+            }
+        } cable{usb, helen, attached, fine};
+        auto next = std::chrono::steady_clock::time_point{};
+        frondSync::NokiaObex link(*usb.Host(), [&] { return helen.GetUsbPort(); }, [&](bool quick) {
+            GuestFiles::CheckCancel([&] { return cancelFiles(id); });
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= next) {
+                next = now + std::chrono::seconds(1);
+                event("file-progress", "");
+                flush();
+            }
+            if (helen.Halted()) throw std::runtime_error("The 9300 stopped during the PC link.");
+            helen.Run(helen.CoreHz() / (quick ? 100000 : 200), 0);
+        }, service);
+        if (service == frondSync::NokiaObex::Service::sync) {
+            const auto message = frondSync::PhoneSync::RunNokia(link);
+            fine = link.Reusable();
+            return {true, "synced", message};
+        }
+        link.Connect();
+        const auto list = link.Get("x-obex/folder-listing");
+        link.Disconnect();
+        fine = true;
+        return {true, "files", std::string(list.begin(), list.end())};
+    }
+
+    Reply phoneJob(commands::Context& ctx, const std::string& command, const std::string& argument, const std::string& id) {
+        if (auto* helen = dynamic_cast<HelenSoc*>(ctx.soc); helen && command == "phone-sync")
+            return nokiaPcJob(ctx, *helen, id, frondSync::NokiaObex::Service::sync);
+        auto* rita = dynamic_cast<RitaSoc*>(ctx.soc);
+        if (!rita) return {false, "unsupported", "This device has no mRouter PC link."};
+        const auto device = rita->GetDeviceType();
+        PhoneJob job{*this, *rita, id};
+        const frondSync::PhoneBackup::Options options{device == deviceTypeSonyEricssonP800 ? "P800" : device == deviceTypeSonyEricssonP910 ? "P910i" : "P900",
+                                                      msCtrlrInserted(rita->GetMemoryStick())};
+        if (command == "phone-backups") {
+            // Only reads the profile's folder.
+            frondNet::SlirpIp none(nullptr, 1500, frondNet::SlirpIp::Mode::mRouter);
+            std::string text;
+            for (const auto& name : frondSync::PhoneBackup(none, options, {}, {}, {}).List()) text += encode(name) + '\n';
+            return {true, "backups", text};
+        }
+        std::string name, why;
+        frondSync::Bytes sis;
+        if (command == "install") {
+            const auto file = std::filesystem::u8path(argument);
+            name = file.filename().u8string();
+            std::error_code sizeError;
+            const auto size = std::filesystem::file_size(file, sizeError);
+            if (sizeError || size >= (64u << 20) || !frondSync::IsSisFileName(name))
+                return {false, "install", "Choose a readable .sis file up to 64 MB."};
+            sis.resize(size);
+            std::ifstream input(file, std::ios::binary);
+            if (!input.read(reinterpret_cast<char*>(sis.data()), std::streamsize(size))) return {false, "read", "Couldn't read the .sis file."};
+            why = frondSync::SisProblem(sis);
+            if (!why.empty()) return {false, "install", why};
+        }
+        if (!job.Connect(why)) return {false, "pc-link", why};
+        if (command == "phone-sync" || command == "install") {
+            job.WaitForLink();
+            frondSync::PhoneSync sync(*rita->PcLink(), [&] { job.Pump(); }, [&] { job.Run(); },
+                                      [&](const auto& question) { return job.Ask(question); });
+            if (command == "install") return {true, "installed", sync.Install(name, sis)};
+            return {true, "synced", sync.Run()};
+        }
+        frondSync::PhoneBackup backup(*rita->PcLink(), options, [&](const std::string& text) { job.Pump(text); }, [&] { job.Run(); }, [&] { rita->Reset(); });
+        if (command == "phone-backup") return {true, "done", backup.Backup()};
+        PhoneCheckpoint before{*rita};
+        try {
+            return {true, "done", backup.Restore(argument, [&] { before.Take(); })};
+        } catch (const std::exception& error) {
+            const bool cancelled = dynamic_cast<const GuestFiles::Cancelled*>(&error);
+            const std::string message = cancelled ? "Cancelled." : error.what();
+            if (before.state.empty()) {
+                if (cancelled) throw;
+                return {false, "restore", message};
+            }
+            if (!before.GoBack()) return {false, "restore", message + " The phone couldn't be put back as it was. Close the machine without saving."};
+            if (cancelled) throw;
+            return {false, "restore", message + " The phone is back as it was before the restore."};
+        }
+    }
     Reply pcFiles(commands::Context& ctx, const std::string& command, const std::string& argument,
                   const std::string& job) {
         if (auto* be = dynamic_cast<Be300Soc*>(ctx.soc)) return casioFiles(*be, command, argument, job);
@@ -1113,10 +1302,10 @@ class DesktopControl {
         frondNative::SocPsion psion(revo, overInfrared ? &psionIrLink : nullptr);
         const auto printing = [&] { return !overInfrared && ctx.wprtPrinter && ctx.wprtPrinter->Active(); };
         const Reply printerBusy{false, "busy", "Turn off Printer via PC to use the serial link."};
-        // The organiser sync and a program's start, on the link itself.
-        auto run = [&](const frondNative::PsionJob& work, const frondNative::PsionSettle& settle = {}) {
+        // A program's start, on the link itself.
+        auto run = [&](const frondNative::PsionJob& work) {
             if (printing()) return printerBusy;
-            auto r = frondNative::runPsionJob(psion, work, cancelled, settle);
+            auto r = frondNative::runPsionJob(psion, work, cancelled);
             revo.SetFramebufferDirty();
             return Reply{r.ok, r.code, r.message};
         };
@@ -1156,13 +1345,16 @@ class DesktopControl {
         }
         if (command == "psion-sync") {
             if (!path.empty()) return {false, "argument", "This command takes no argument."};
-            using AgendaAlarms = frondPlp::PsionPimSync::AgendaAlarms;
+            if (printing()) return printerBusy;
+            frondDevice::PsionOptions options;
+            options.keepClockAndCalculator = device == deviceTypeOregonOsaris;
             // Closing the Geofox's temporary Agenda process through RPCS raises WSERV 49.
-            frondPlp::PsionPimSync sync(hasContacts, overInfrared,
-                                      device == deviceTypeGeofoxOne ? AgendaAlarms::onOpen : AgendaAlarms::refresh);
-            sync.checkpointed = true;
-            return run([&sync](Remote& remote, std::function<void(JobResult)> done) { sync.Start(remote, std::move(done)); },
-                       [&sync](bool ok, std::string& message) { return sync.Settle(ok, message); });
+            options.agendaAlarmsOnOpen = device == deviceTypeGeofoxOne;
+            options.hasContacts = hasContacts;
+            options.overInfrared = overInfrared;
+            auto r = frondNative::syncPsion(psion, options, cancelled);
+            revo.SetFramebufferDirty();
+            return Reply{r.ok, r.code, r.message};
         }
         if (command == "psion-backup" || command == "psion-restore") {
             if (!frondPosix::IsAbsolutePath(path)) return {false, "argument", "An absolute folder path is required."};
@@ -1337,6 +1529,18 @@ class DesktopControl {
         auto* maemo = dynamic_cast<NokiaN8x0Soc*>(&soc);
         auto* n900 = dynamic_cast<NokiaN900Soc*>(&soc);
         if (!maemo && !n900) return {false, "unsupported", "This control requires an N800, N810 or N900."};
+        if (command == "maemo-temperature" || command == "maemo-light" ||
+            command == "maemo-proximity" || command == "maemo-acceleration") {
+            const auto reply = frondSensors::set(soc.GetDeviceType(), command, argument, [&](const auto& value) {
+                if (command == "maemo-temperature") maemo->SetTemperature(value.x);
+                else if (command == "maemo-light") {
+                    if (n900) n900->SetAmbientLight(value.x, value.y);
+                    else maemo->SetAmbientLight(value.x, value.y);
+                } else if (command == "maemo-proximity") n900->SetProximity(value.x);
+                else n900->SetAcceleration(value.x, value.y, value.z);
+            });
+            return {reply.ok, reply.code, reply.message};
+        }
         if (n900 && (command == "maemo-slide" || command == "maemo-camera-open")) {
             const bool slide = command == "maemo-slide";
             if (!argument.empty()) {
@@ -1345,25 +1549,6 @@ class DesktopControl {
                 else n900->SetCameraCover(argument == "on");
             }
             return {true, "switch", (slide ? n900->SlideOpen() : n900->CameraCoverOpen()) ? "on" : "off"};
-        }
-        if (n900 && command == "maemo-proximity") {
-            if (argument != "near" && argument != "far") return {false, "argument", "Use near or far."};
-            n900->SetProximity(argument == "near");
-            return {true, "proximity", argument};
-        }
-        if (n900 && (command == "maemo-light" || command == "maemo-acceleration")) {
-            const bool light = command == "maemo-light";
-            std::istringstream fields(argument);
-            int x, y, z;
-            char extra;
-            if (!(fields >> x >> y) || (!light && !(fields >> z)) || (fields >> extra) ||
-                (light && (x < 0 || x > 65535 || y < 0 || y > 65535)) ||
-                (!light && (x < -8000 || x > 8000 || y < -8000 || y > 8000 || z < -8000 || z > 8000)))
-                return {false, "argument", light ? "Give the two light readings (0–65535)." :
-                                                 "Give X, Y and Z in milli-g (−8000 to 8000)."};
-            if (light) n900->SetAmbientLight(x, y);
-            else n900->SetAcceleration(x, y, z);
-            return {true, light ? "light" : "acceleration", argument};
         }
         if (n900 && command != "maemo-fm") return {false, "unsupported", "This control is unavailable on the N900."};
         if (command == "maemo-usb-host") {
@@ -1581,7 +1766,30 @@ class DesktopControl {
         return {true, "done", operation == Operation::install ? "Package installed." : "Package deleted."};
     }
 
+    std::unique_ptr<frondNative::RunningPalmApplications> runningApps;
+
     Reply dispatch(commands::Context& ctx, const std::string& command, const std::string& path, const std::string& job) {
+        if (command == "reset" || command == "hard-reset") runningApps.reset();
+        if (command.rfind("applications-", 0) == 0) {
+            if (ctx.soc->GetDeviceType() != deviceTypeTX)
+                return {false, "unsupported", "Unavailable on this handheld."};
+            if (pendingSave || syncPressBridge ||
+                syscallDispatchInProgress(ctx.soc->GetSyscallDispatch()) ||
+                frondSync::SyncManager::Get().Status().state == frondSync::SyncStatus::State::syncing)
+                return {false, "busy", "The handheld is busy."};
+            if (frondNative::guestAsleep(*ctx.soc) &&
+                ((command != "applications-launch" && command != "applications-remove" &&
+                  command != "applications-install") || !GuestDatabaseOps::Wake(*ctx.soc)))
+                return {false, "busy", "The handheld is asleep."};
+            if (!runningApps) runningApps = std::make_unique<frondNative::RunningPalmApplications>(*ctx.soc);
+            try {
+                auto result = frondDevice::applicationCommand(runningApps->api, command, path);
+                return {result.ok, std::move(result.code), std::move(result.message)};
+            } catch (...) {
+                runningApps.reset();
+                return {false, "uncertain", "Check the handheld before trying again."};
+            }
+        }
         if (command.rfind("magiccap-", 0) == 0) {
             auto* board = dynamic_cast<MagicCapSoc*>(ctx.soc);
             return board ? dispatchMagicCap(*board, command, path)
@@ -1962,13 +2170,25 @@ class DesktopControl {
             } else if (!path.empty()) return {false, "argument", "This command takes no argument."};
             return {true, "protection", protectedSlot ? "read-only" : "writable"};
         }
+        if (command == "nokia-pc-files") {
+            if (!path.empty()) return {false, "argument", "This command takes no argument."};
+            if (auto* helen = dynamic_cast<HelenSoc*>(ctx.soc))
+                return nokiaPcJob(ctx, *helen, job, frondSync::NokiaObex::Service::files);
+            return {false, "unsupported", "This device has no Nokia PC Suite link."};
+        }
         if (command.rfind("pc-files-", 0) == 0) return pcFiles(ctx, command, path, job);
+        if (command == "phone-sync" || command == "phone-backup" || command == "phone-backups" || command == "phone-restore") {
+            if (path.empty() != (command != "phone-restore"))
+                return {false, "argument", command == "phone-restore" ? "Choose a backup." : "This command takes no argument."};
+            return phoneJob(ctx, command, path, job);
+        }
         const bool msFilesCommand = command == "ms-files" || command == "ms-get" || command == "ms-put" ||
             command == "ms-mkdir" || command == "ms-delete" || command == "ms-rename";
         const bool fileCommand = command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "sd-insert" || command == "sd-export" || command == "sd2-insert" || command == "sd2-export" || command == "ms-insert" || command == "ms-export" || command == "input-replay";
         if (fileCommand && !frondPosix::IsAbsolutePath(path)) return {false, "argument", "An absolute file path is required."};
-        if (!fileCommand && !msFilesCommand && command != "sd-create" && command != "ms-create" && command != "sd-put-in" && command != "ms-put-in" && command != "sd2-create" && command != "sd2-put-in" && command != "ms-read-only" && command != "launch-app" && command != "delete-db" && command != "db-list" && command != "network-mode" && command != "keyboard-attach" && command != "keyboard-key" && command != "gamepad" && command != "gamepad-key" && command != "controller-map" && command != "rumble" && command != "app-active" && command != "serial-mode" && command != "usb-mode" && command != "irda-mode" && command != "irprinter" && command != "serialprinter" && command != "wprt-printer" && command != "printer" && command != "bluetooth-mode" && command != "pc-link-mode" && command != "sound-mode" && command != "display" && command != "microphone-mode" && command != "camera-mode" && command != "hold" && command != "phone-power" && command != "phone-sim" && command != "phone-signal" && command != "battery" && command != "rita-flip" && command != "zaurus-lid" && command != "treo-lid" && command != "swivel" && command != "zaurus-battery-door" && command != "ipaq-battery-door" && command != "headphones" && command != "headphones-preference" && command != "zaurus-remote" && command != "zaurus-remote-key" && command != "cradle-button" && command != "voice-key" && command != "cradle" && command != "speed" && command != "sync-profile" && command != "sync-start" && command != "activesync-start" && command != "activesync-answer" && !path.empty()) return {false, "argument", "This command takes no argument."};
+        if (!fileCommand && !msFilesCommand && command != "fold" && command != "sd-create" && command != "ms-create" && command != "sd-put-in" && command != "ms-put-in" && command != "sd2-create" && command != "sd2-put-in" && command != "ms-read-only" && command != "launch-app" && command != "delete-db" && command != "db-list" && command != "network-mode" && command != "hardware-lab" && command != "keyboard-attach" && command != "keyboard-key" && command != "gamepad" && command != "gamepad-key" && command != "controller-map" && command != "rumble" && command != "app-active" && command != "serial-mode" && command != "usb-mode" && command != "irda-mode" && command != "irprinter" && command != "serialprinter" && command != "wprt-printer" && command != "printer" && command != "bluetooth-mode" && command != "pc-link-mode" && command != "sound-mode" && command != "display" && command != "microphone-mode" && command != "camera-mode" && command != "hold" && command != "phone-power" && command != "phone-sim" && command != "phone-signal" && command != "battery" && command != "rita-flip" && command != "zaurus-lid" && command != "treo-lid" && command != "swivel" && command != "zaurus-battery-door" && command != "ipaq-battery-door" && command != "headphones" && command != "headphones-preference" && command != "zaurus-remote" && command != "zaurus-remote-key" && command != "cradle-button" && command != "voice-key" && command != "cradle" && command != "speed" && command != "sync-profile" && command != "sync-start" && command != "activesync-start" && command != "activesync-answer" && !path.empty()) return {false, "argument", "This command takes no argument."};
         if (command == "install") {
+            if (dynamic_cast<RitaSoc*>(ctx.soc)) return phoneJob(ctx, command, path, job);
             if (X51v(ctx.soc)) {
                 const auto file = std::filesystem::u8path(path);
                 const auto name = file.filename().u8string();
@@ -2078,6 +2298,16 @@ class DesktopControl {
             else if (!path.empty()) return {false, "argument", "Use open or closed."};
             return {true, "rita-flip", rita->Flip() == RitaBoard::Flip::closed ? "closed" : "open"};
         }
+        if (command == "fold") {
+            // A machine that folds shut, open or closed.
+            if (!ctx.soc->Fold()) return {false, "unsupported", "This device doesn't fold."};
+            if (path == "open" || path == "closed") {
+                ctx.soc->SetFoldOpen(path == "open");
+                return {true, "fold", path};
+            }
+            if (!path.empty()) return {false, "argument", "Use open or closed."};
+            return {true, "fold", ctx.soc->Fold()->open ? "open" : "closed"};
+        }
         if (command == "zaurus-update-state" || command == "zaurus-update-mode") {
             if (!deviceTypeIsZaurus5(ctx.soc->GetDeviceType()))
                 return {false, "unsupported", "This device has no update mode."};
@@ -2147,7 +2377,31 @@ class DesktopControl {
             !(path == "wireless" && (palmWifi || ctx.testPalmWifi)))
             return {false, "unsupported", "This device has no emulated network."};
         const bool ritaLinks = deviceProfile5(ctx.soc->GetDeviceType())->board == DeviceBoard5::rita;
+        const auto device = ctx.soc->GetDeviceType();
+        if (ritaLinks || deviceTypeIsNokiaS80v25(device)) {
+            using Port = DeviceHardware5;
+            if ((command == "irda-mode" && !frond::symbian::routed(device, Port::infrared, path)) ||
+                (command == "bluetooth-mode" && !frond::symbian::routed(device, Port::bluetooth, path)) ||
+                (command == "usb-mode" && !frond::symbian::routed(device, Port::usb, path)))
+                return {false, "unsupported", "This connection is unavailable on this phone."};
+        }
         if (command == "pc-link-mode" || command == "pc-link-state") {
+            if (auto* helen = dynamic_cast<HelenSoc*>(ctx.soc); helen && ctx.usb) {
+                bool attached = false;
+                if (command == "pc-link-mode") {
+                    if (path != "off" && path != "cable" && path != "cable-if-off")
+                        return {false, "argument", "Choose off, cable or cable-if-off."};
+                    if (path == "off") ctx.usb->Stop();
+                    else if (!ctx.usb->Host()) {
+                        std::string why;
+                        if (!ctx.usb->StartCable(helen, why)) return {false, "pc-link", why};
+                        attached = path == "cable-if-off";
+                    }
+                }
+                const auto* host = ctx.usb->Host();
+                return {true, attached ? "attached" : "pc-link",
+                        !host ? "off" : host->GetPhase() == UsbBusHost::Phase::running ? "connected" : "waiting"};
+            }
             auto* rita = dynamic_cast<RitaSoc*>(ctx.soc);
             if (!rita) return {false, "unsupported", "This device has no mRouter PC link."};
             if (command == "pc-link-mode") {
@@ -2421,7 +2675,10 @@ class DesktopControl {
             command == "phone-sim" || command == "phone-signal") {
             const auto phone = [&](auto* soc) -> Reply {
                 bool ok = true;
-                if (command == "phone-power") ok = (path == "on" || path == "off") && soc->SetPhonePower(path == "on");
+                if (command == "phone-power") {
+                    if constexpr (std::is_same_v<decltype(soc), RitaSoc*>) ok = false;
+                    else ok = (path == "on" || path == "off") && soc->SetPhonePower(path == "on");
+                }
                 if (command == "phone-sim") ok = (path == "in" || path == "out") && soc->SetPhoneSim(path == "in");
                 if (command == "phone-signal") {
                     unsigned signal = 32;
@@ -2431,6 +2688,7 @@ class DesktopControl {
                 if (!ok) return {false, "phone", "Phone setting unavailable."};
                 return {true, "phone", soc->PhoneState()};
             };
+            if (auto* rita = dynamic_cast<RitaSoc*>(ctx.soc)) return phone(rita);
             switch (ctx.soc->GetDeviceType()) {
                 case deviceTypePalmTreo600: return phone(static_cast<SocTungstenT*>(ctx.soc));
                 case deviceTypePalmTreo700p:
@@ -2677,6 +2935,11 @@ class DesktopControl {
             cancelReplacedSyncPress(ctx);
             if (!started) return {false, "usb", ctx.usbError};
             return {true, "usb", UsbState(ctx)};
+        }
+        if (command == "hardware-lab") {
+            if (!frondLab::SetBoard(*ctx.soc, ctx.serialUart && !ctx.serialPort, path))
+                return {false, "argument", "Invalid or unavailable hardware test."};
+            return {true, "hardware-lab", path};
         }
         if (command == "network-state") return {true, "network", ctx.soc->networkSimulation.GetModeName()};
         if (command == "network-mode") {

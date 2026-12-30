@@ -127,7 +127,7 @@ struct InstallItem {
     std::string deviceKey;  // empty: the next device in this profile to sync
     std::string fileName;   // as given, for showing
     std::string dbName;
-    std::string target{"ram"};  // ram for Palm databases, cab for Windows Mobile
+    std::string target{"ram"};  // ram for Palm databases, cab for Windows Mobile, sis for Symbian phones
     std::string state{"queued"};  // queued, done, failed
     std::string message;
     std::string sha256;
@@ -135,16 +135,26 @@ struct InstallItem {
     int64_t queuedAt{0}, doneAt{0};
 };
 
-// Whether a queued item applies to a device of this assignment kind (palm or winmo). An empty kind keeps every item.
+// The assignment kind a target installs on: palm, winmo or symbian.
+inline const char* InstallTargetKind(const std::string& target) {
+    return target == "cab" ? "winmo" : target == "sis" ? "symbian" : "palm";
+}
+// Whether a queued item applies to a device of this assignment kind. An empty kind keeps every item.
 inline bool InstallItemFitsKind(const InstallItem& item, const std::string& kind) {
     if (kind.empty()) return true;
-    return (item.target == "cab") == (kind == "winmo");
+    const std::string wanted = InstallTargetKind(item.target);
+    return wanted == "palm" ? kind != "winmo" && kind != "symbian" : kind == wanted;
 }
 
 struct SyncLogEntry {
     std::string deviceKey;
     int64_t time{0};
     std::string text;
+};
+
+struct PimDuplicate {
+    PimRecord a, b;
+    bool exact{false};
 };
 
 struct PimLink {
@@ -168,7 +178,7 @@ struct PimHeld {
     // The number in the item's id on the handheld. An add has the one it was given, which is kept free for its record.
     int64_t guestId{0};
     std::string clientId{};   // the handheld's own id for an add
-    int64_t recordId{0};      // 0 for an add
+    int64_t recordId{0};      // for an add, 0 or the profile record it might match
     int64_t baseRevision{0};  // of the record the change was made to, 0 when that isn't known
     std::string baseHash{}, hash{};  // of the link's view and of the payload
     Bytes payload{};
@@ -176,6 +186,9 @@ struct PimHeld {
     std::string syncKey{};
     int64_t received{0};  // seconds since 1970
 };
+
+// The error of a save or deletion of a record that has another revision by now.
+inline constexpr char pimRecordChanged[] = "The record changed. Open it again.";
 
 class SyncProfile {
    public:
@@ -214,7 +227,7 @@ class SyncProfile {
     bool LoadBackup(const std::string& deviceKey, const std::string& name, Bytes& file);
     bool DeleteBackup(const std::string& deviceKey, const std::string& name, std::string& error);
 
-    // Validates and queues a Palm database or, with target "cab", a Windows Mobile CAB.
+    // Validates and queues a Palm database or, with target "cab" or "sis", a Windows Mobile CAB or a Symbian .sis.
     bool QueueInstall(const std::string& deviceKey, const std::string& fileName, const Bytes& file, InstallItem& out,
                       std::string& error, const std::string& target = "ram");
     // Queues every backup from fromDevice for installing on toDevice, as after a hard reset.
@@ -231,6 +244,17 @@ class SyncProfile {
     std::optional<PimRecord> FindPimRecord(int64_t id);
     bool SavePimRecord(PimRecord& record, std::string& error);
     bool DeletePimRecord(int64_t id, int64_t revision, std::string& error);
+
+    // Live, non-private records. Each exact group pairs the oldest with each of the others.
+    // Exact pairs first. To read the next page, skip the number of pairs already read.
+    bool FindDuplicates(std::vector<PimDuplicate>& pairs, bool& canUndo, std::string& error,
+                        bool* more = nullptr, size_t skip = 0);
+    // Hold the profile sync lock for resolve and undo. Pass the ids, revisions and exact flag from the scan.
+    // Keep a, filling its missing fields from b. Only exact matches can be merged in a batch.
+    bool ResolveDuplicates(const std::vector<PimDuplicate>& pairs, bool keepSeparate, std::string& error);
+    bool UndoDuplicates(std::string& error);
+    // Also used in the transaction that creates a separate copy during sync.
+    bool KeepSeparate(int64_t a, int64_t b, std::string& error);
 
     PimAction GetPimAction(const std::string& deviceKey, PimKind kind);
     // Whether one was ever set for this handheld. Without that it's synchronize.
@@ -303,6 +327,11 @@ int64_t NowSeconds();
 // The platform data folder used when a sync root was not specified.
 std::string DefaultSyncRoot();
 bool IsCabFileName(const std::string& name);
+bool IsSisFileName(const std::string& name);
+// Why a Symbian OS 6 to 8 phone can't be given this .sis, or empty.
+std::string SisProblem(const Bytes& file);
+// The install queue's target for a file: cab, sis or ram.
+std::string InstallTarget(const std::string& name);
 std::string ActiveSyncFilesFolder(const std::string& profileFolder, bool create = false);
 
 inline std::string MachineDeviceKey(const std::string& id) { return "machine:" + id; }

@@ -10,7 +10,13 @@
 // Ending a session: a read-only one, or one that was cancelled, ends as an interrupted HotSync, so the handheld's last
 // successful sync stays what it was. The handheld says so in an alert its user has to tap away.
 //
-// The handheld gives up on a quiet link, so give the session time with Idle every few seconds.
+// The handheld gives up on a quiet link, so give the session time with Idle every few seconds. While a sync's question
+// is open the session keeps it there by itself, between the calls to JobControl's decide. beforeFirstWrite is called
+// once and has to answer in a few seconds.
+//
+// PreviewSync and Sync do contacts, calendar, tasks and memos, in the older or the newer databases. The handheld needs
+// a HotSync user. The profile is locked for as long as they run, so not with a RunHotSync on the same one. In a
+// borrowed session the caller also sets the handheld's last sync computer and ends the HotSync.
 
 #include <cstdint>
 #include <memory>

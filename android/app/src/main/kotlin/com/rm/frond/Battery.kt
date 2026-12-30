@@ -70,6 +70,7 @@ object BatteryText {
 class BatteryControl(
     private val context: Context,
     private val link: ControlLink,
+    private val device: Device,
     private val settings: () -> MachineSettings?,
 ) {
     var info by mutableStateOf(BatteryInfo())
@@ -113,7 +114,8 @@ class BatteryControl(
 
     // Asks until the core answers; the rows stay greyed meanwhile.
     private fun askState() {
-        val reply = link.request("battery-state", timeoutSeconds = 30)
+        val query = MachineControl.request(device, MachineControl.Action.Battery) ?: return
+        val reply = link.request(query.name, timeoutSeconds = 30)
         if (!reply.ok) {
             Log.w(TAG, "battery-state: ${reply.code} ${reply.message}")
             if (reply.code != "closed") post(RETRY_MILLIS) { askState() }
@@ -147,11 +149,12 @@ class BatteryControl(
         val saved = wanted
         val spec = BatteryText.spec(saved.batteryMode, saved.batteryLevel, saved.batteryCharging, host, info.chargingSupported)
         if (spec == sent) return
-        var reply = link.request("battery", spec, timeoutSeconds = 10)
+        val command = MachineControl.request(device, MachineControl.Action.BatterySet, value = spec) ?: return
+        var reply = link.request(command.name, command.argument, timeoutSeconds = 10)
         if (!reply.ok && !stopped) {
             // The core can be busy for a moment; one more try.
             Thread.sleep(500)
-            reply = link.request("battery", spec, timeoutSeconds = 10)
+            reply = link.request(command.name, command.argument, timeoutSeconds = 10)
         }
         if (reply.ok) sent = spec else Log.w(TAG, "battery: ${reply.code} ${reply.message}")
     }

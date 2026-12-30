@@ -23,6 +23,7 @@
 #include "PrinterPanel.h"
 #include "PrintJob.h"
 #include <QTemporaryDir>
+#include <QMap>
 class ConnectionsWindow;
 class CardsWindow;
 class SyncWindow;
@@ -83,6 +84,7 @@ class MainWindow : public QMainWindow {
     void addDevice();
     bool ensureFirmware(frondFirmware::Device device);
     void importSessionDialog();
+    void machineBackup(bool restore);
     // Settings export and import: the app's and each machine's, in the file SettingsFile.h describes.
     void exportSettings();
     void importSettingsDialog();
@@ -126,6 +128,11 @@ class MainWindow : public QMainWindow {
     bool send(const QString& command, const QString& argument = {});
     bool installNext();
     bool canQueueZaurus(int slot) const;
+    std::shared_ptr<struct ApplicationFile> stagedApp;
+    void stageApplication(const QString& path);
+    struct ListedApplication { QString token; QStringList databases; };
+    QMap<QString, ListedApplication> applicationListing;
+    void removeListedApplication();
     bool sendInstall(const QString& path);
     bool installResult(bool ok, const QString& code, const QString& message);
     QString serialArgument() const;
@@ -259,6 +266,12 @@ class MainWindow : public QMainWindow {
     void psionFilesReply(bool ok, const QString& message);
     // Backs C: up to, or restores it from, a folder the user picks.
     void psionBackup(bool restore);
+    // A Sony Ericsson phone's backups, kept in its sync profile.
+    void phoneBackup(bool restore);
+    void phoneBackupsListed(const QString& message);
+    void askJobQuestion(const QString& question);
+    // Asks for the machine's sync profile when it has none. False when there still is none.
+    bool syncAssigned();
     void newtonDock(const QString& action);
     void internalNext();
     void internalReply(bool ok, const QString& message, bool cancelled = false);
@@ -276,6 +289,7 @@ class MainWindow : public QMainWindow {
     // The window scale in quarter steps of the Size choice in prefs; resolvedScale is what the running window uses.
     int sizeQuartersFor(const frondSessions::Preferences& prefs, frondFirmware::Device device) const;
     void followLayout(int oldQuarters, const frondSessions::Preferences& before);
+    void resizeToLayout();
     int resolvedScale{4};
     QString outputFile(const QString& title, const QString& filter, const QString& defaultName);
     DesktopClient client;
@@ -403,7 +417,7 @@ class MainWindow : public QMainWindow {
     GdbRelay gdbRelay;
     QString core, core68k, sessionPath, savingPath, pendingCopy, copyStaging;
     bool hardResetAfterSave{false};
-    std::unique_ptr<QLockFile> sessionLock, copyLock;
+    std::unique_ptr<QLockFile> sessionLock, copyLock, firmwareLaunchLock;
     QComboBox *network, *serial, *usb, *irda;
     QSpinBox* serialPort;
     QSpinBox* usbPort;
@@ -443,12 +457,16 @@ class MainWindow : public QMainWindow {
     QLabel* emptyNote;
     QPushButton* addButton;
     SettingsDialog* settingsDialog;
+    QTimer* autosaveTimer;
+    bool autosaving{false};
     QPushButton *startButton, *stopButton, *forceButton;
     QCheckBox* keyboard;
     frondSessions::Preferences runningPreferences;
     QPlainTextEdit* log;
     QList<QWidget*> runningButtons;
     QAction* importAction;
+    QAction* backupAction;
+    QAction* restoreAction;
     // Installs the bundled FrondBench.prc through the same path as a chosen file.
     void installFrondBench();
     QAction* installBenchAction = nullptr;
@@ -484,6 +502,9 @@ class MainWindow : public QMainWindow {
     QString treoLid;  // open or closed; empty until the core answers
     void showRitaFlip(const QString& state);
     void showTreoLid(const QString& state);
+    // The core's command that opens and closes this device.
+    QString lidCommand() const;
+    bool foldedShut() const;
     void showPsionCase(const QString& state);
     QLabel* zaurusLidLabel{nullptr};
     QComboBox* zaurusLid{nullptr};
@@ -493,6 +514,7 @@ class MainWindow : public QMainWindow {
     void showLocation(const QString& state);
     QString locationSource, locationPosition;  // the source is empty until the core answers
     QCheckBox* zaurusBatteryDoor{nullptr};
+    QPushButton *maemoTemperature{}, *maemoLight{}, *maemoAcceleration{}, *maemoProximity{};
     QCheckBox *maemoCameraOpen{}, *maemoCameraTurn{}, *maemoKeyboardLock{};
     QPushButton *maemoFm{}, *maemoGps{}, *maemoGpsHost{}, *maemoGpsOff{}, *maemoFmOff{};
     QLabel *maemoLiveFm{}, *maemoUsbHighSpeed{}, *maemoGpsInternal{}, *maemoGpsHeading{};
@@ -649,6 +671,8 @@ class MainWindow : public QMainWindow {
     void showSyncStatus(const QString& state);
     // The core's ActiveSync partnership question: shown while the sync waits at it, answered
     // through the background slot once it's free.
+    QPointer<QDialog> matchDialog;
+    void askMatch(const QString& question);
     QPointer<QMessageBox> partnershipBox;
     QString partnershipUnsent;
     bool partnershipAnswered{false};  // until the core leaves the question

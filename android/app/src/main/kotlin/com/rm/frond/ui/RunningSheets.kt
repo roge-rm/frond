@@ -76,6 +76,7 @@ import com.rm.frond.NetRelay
 import com.rm.frond.Peripherals
 import com.rm.frond.PsionFiles
 import com.rm.frond.RunningModel
+import com.rm.frond.HostSensors
 import com.rm.frond.R
 import com.rm.frond.RunningBar
 import com.rm.frond.RunningSheets
@@ -114,7 +115,7 @@ fun BoxScope.SheetLayer(sheet: Sheet, state: RunningBarState, actions: RunningBa
                 Text(RunningSheets.title(sheet, device), style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
                 when (sheet) {
-                    Sheet.APPLICATIONS -> ApplicationsSheet(model, actions)
+                    Sheet.APPLICATIONS -> ApplicationsSheet(model, state, actions)
                     Sheet.CARD -> CardSheet(model, state, actions)
                     Sheet.DISPLAY -> DisplaySheet(model, state, actions)
                     Sheet.CONNECTIONS -> ConnectionsSheet(model, state, actions)
@@ -126,7 +127,7 @@ fun BoxScope.SheetLayer(sheet: Sheet, state: RunningBarState, actions: RunningBa
 }
 
 @Composable
-private fun ApplicationsSheet(model: RunningModel, actions: RunningBarActions) {
+private fun ApplicationsSheet(model: RunningModel, state: RunningBarState, actions: RunningBarActions) {
     if (model.device.os == "newton-os") {
         val install = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) { actions.closeSheet(); model.newtonDock("install", uri) }
@@ -146,6 +147,17 @@ private fun ApplicationsSheet(model: RunningModel, actions: RunningBarActions) {
     if (model.hasMagicCapLink) { MagicCapApplications(model); return }
     if (model.device.zaurus) { ZaurusApplications(model); return }
     model.psion?.let { PsionApplications(it); return }
+    model.phoneJobs?.let { phone ->
+        val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            if (uris.isNotEmpty()) {
+                actions.closeSheet()
+                phone.machine = state.syncMachine
+                phone.install(uris)
+            }
+        }
+        SheetAction("Install…", enabled = model.busy == null) { pick.launch(arrayOf("*/*")) }
+        return
+    }
     if (model.device.epoc) return
     if (model.device.nokiaN8x0 || model.device.nokiaN900) {
         val maemo = if (model.device.nokiaN900) "Fremantle" else "Diablo"
@@ -164,11 +176,11 @@ private fun ApplicationsSheet(model: RunningModel, actions: RunningBarActions) {
         model.loadApps()
         while (true) {
             delay(2000)
-            if (model.appsNote != null) model.loadApps()
+            if (model.retrySleepingList && model.busy == null) model.loadApps(retry = true)
         }
     }
     var exportName by rememberSaveable { mutableStateOf<String?>(null) }
-    var deleting by rememberSaveable { mutableStateOf<String?>(null) }
+    var deleting by remember { mutableStateOf<com.rm.frond.PalmDatabases.Info?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> model.install(uris) }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if (uri != null) model.export(uri, exportName)
@@ -193,7 +205,7 @@ private fun ApplicationsSheet(model: RunningModel, actions: RunningBarActions) {
                         AppAction.EXPORT -> IconButton({ exportName = app.name; save.launch("${app.name}.zip") }) {
                             Icon(painterResource(R.drawable.ic_export), contentDescription = "Export ${app.name}")
                         }
-                        AppAction.DELETE -> IconButton({ deleting = app.name }) {
+                        AppAction.DELETE -> IconButton({ deleting = app }) {
                             Icon(Icons.Default.Delete, contentDescription = "Delete ${app.name}")
                         }
                     }
@@ -202,12 +214,18 @@ private fun ApplicationsSheet(model: RunningModel, actions: RunningBarActions) {
             colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
         )
     }
-    deleting?.let { name ->
+    deleting?.let { app ->
         AlertDialog(
             onDismissRequest = { deleting = null },
-            title = { Text("Delete $name?") },
-            text = { Text("Its data goes too.") },
-            confirmButton = { TextButton(onClick = { deleting = null; model.delete(name) }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
+            title = { Text("Delete ${app.name}?") },
+            text = {
+                Text(when {
+                    app.token == null -> "Its data goes too."
+                    app.related.isEmpty() -> "Only this application will be deleted."
+                    else -> "Also delete:\n" + app.related.joinToString("\n")
+                }, Modifier.verticalScroll(rememberScrollState()))
+            },
+            confirmButton = { TextButton(onClick = { deleting = null; model.delete(app) }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
         )
     }
@@ -713,6 +731,18 @@ private fun InternalRows(model: RunningModel, state: RunningBarState, actions: R
     Header("Internal", Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
     if (InternalRow.FILES in rows) SheetAction("Files…", R.drawable.ic_folder) { model.openInternal() }
     if (InternalRow.BACK_UP in rows && model.canBackUp) PalmBackupRows(model)
+    model.phoneJobs?.let { phone ->
+        SheetAction("Back up…", enabled = model.busy == null) {
+            actions.closeSheet()
+            phone.machine = state.syncMachine
+            phone.backUp()
+        }
+        SheetAction("Restore…", enabled = model.busy == null) {
+            actions.closeSheet()
+            phone.machine = state.syncMachine
+            phone.listBackups()
+        }
+    }
 }
 
 @Composable
@@ -1352,6 +1382,38 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
             }
             if (device.nokiaN8x0 || device.nokiaN900) {
                 val ready = model.busy == null && !model.waitingForGdb
+                val sensors = remember(device.id) { HostSensors.forDevice(device.id) }
+                for (sensor in sensors) {
+                    var editing by remember(model, sensor) { mutableStateOf(false) }
+                    SheetAction(sensor.title + "…", enabled = ready) { editing = true }
+                    if (editing) {
+                        var value by remember { mutableStateOf("") }
+                        val argument = if (sensor.command == "maemo-temperature")
+                            HostSensors.temperatureArgument(value) else value
+                        fun applyReading(reading: String) {
+                            editing = false
+                            model.setSensor(sensor.command, reading)
+                        }
+                        AlertDialog(
+                            onDismissRequest = { editing = false },
+                            title = { Text(sensor.title) },
+                            text = {
+                                if (sensor.command == "maemo-proximity") {
+                                    Row {
+                                        TextButton(enabled = ready, onClick = { applyReading("near") }) { Text("Near") }
+                                        TextButton(enabled = ready, onClick = { applyReading("far") }) { Text("Far") }
+                                    }
+                                } else OutlinedTextField(value, { value = it }, singleLine = true,
+                                    isError = value.isNotBlank() && argument.isEmpty())
+                            },
+                            confirmButton = {
+                                if (sensor.command != "maemo-proximity")
+                                    TextButton(enabled = ready && argument.isNotBlank(), onClick = { applyReading(argument) }) { Text("Set") }
+                            },
+                            dismissButton = { TextButton(onClick = { editing = false }) { Text("Cancel") } }
+                        )
+                    }
+                }
                 val switches = when {
                     device.nokiaN900 -> listOf("Camera cover open" to "maemo-camera-open")
                     device.id == "nokia-n800" -> listOf("Camera open" to "maemo-camera-open", "Turn camera" to "maemo-camera-turn")
@@ -1480,7 +1542,7 @@ private fun PhoneControls(model: RunningModel) {
     val powerTarget = model.phonePowerTarget
     Header("Phone", Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
     MachineSwitchRow("Radio on", powerTarget ?: (phone?.powered == true), true,
-        enabled = enabled && powerTarget == null, onChange = model::changePhonePower)
+        enabled = enabled && model.device.phoneRadioSwitch && powerTarget == null, onChange = model::changePhonePower)
     phone?.simInserted?.let { inserted ->
         MachineSwitchRow("SIM inserted", inserted, true,
             enabled = enabled && !phone.powered && powerTarget == null, onChange = model::changePhoneSim)
@@ -1607,7 +1669,7 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
                         device.ipaq210 && model.usb.mode != BeamMode.Off -> relayText(model.usb)
                         else -> "Off"
                     }
-                    ConnItem(if (device.maemo) "USB cable" else "USB", device.usb, state) { choosing = LinkKind.USB }
+                    ConnItem(if (device.maemo || device.nokiaS80) "USB cable" else "USB", device.usb, state) { choosing = LinkKind.USB }
                 }
                 else ConnItem(if (device.jornada720) "USB serial" else if (device.jornada820) "USB" else "USB HotSync", device.usb,
                     if (device.usb) (if (model.usbSync) "Sync Manager" else relayText(model.usb)) else device.reasonFor(Device.USB)) { choosing = LinkKind.USB }

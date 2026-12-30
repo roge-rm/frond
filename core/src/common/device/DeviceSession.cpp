@@ -191,6 +191,7 @@ frondSync::SyncJudge Session::JudgeFor(const SyncRequest& request, const JobCont
     judge.askAllRemovals = request.askAllRemovals;
     judge.decisions = request.decisions;
     judge.decide = control.decide;
+    judge.decideMatch = control.decideMatch;
     judge.decideRemovals = control.decideRemovals;
     return judge;
 }

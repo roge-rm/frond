@@ -91,6 +91,17 @@ set_source_files_properties(${vo_aac_c} PROPERTIES
     INCLUDE_DIRECTORIES "${vo_aac}/aacenc/basic_op;${vo_aac}/aacenc/inc;${vo_aac}/common/include"
     COMPILE_OPTIONS "-fwrapv;-fvisibility=hidden")
 core_sources("${UARM}" SOURCE_CXX_NATIVE uarm_cxx)
+# The AMR encoder, vendor/opencore-amr, with the flags in the core's Makefile.
+core_sources("${UARM}" OPENCORE_AMR_CXX opencore_amr_cxx)
+set(opencore_amr "${UARM}/../../../vendor/opencore-amr")
+set(opencore_amr_include "${opencore_amr}/oscl"
+    "${opencore_amr}/opencore/codecs_v2/audio/gsm_amr/amr_nb/common/include"
+    "${opencore_amr}/opencore/codecs_v2/audio/gsm_amr/amr_nb/enc/src")
+add_library(opencoreamr OBJECT ${opencore_amr_cxx})
+set_target_properties(opencoreamr PROPERTIES CXX_STANDARD 14 POSITION_INDEPENDENT_CODE ON)
+target_include_directories(opencoreamr PRIVATE ${opencore_amr_include})
+target_compile_options(opencoreamr PRIVATE -O2 -g -w -fwrapv -fvisibility=hidden -Dnorm_l=opencore_norm_l)
+set_source_files_properties("${UARM}/uarm/amr_encoder.cpp" PROPERTIES INCLUDE_DIRECTORIES "${opencore_amr_include}")
 core_sources("${UARM}" SOURCE_CXX_SH3 sh3_cxx)
 core_sources("${UARM}" SOURCE_CXX_MIPS mips_cxx)
 core_sources("${UARM}" SOURCE_CXX_V30 v30_cxx)
@@ -117,13 +128,14 @@ target_compile_options(frondcommon PRIVATE -O2 -g -Wno-unused-parameter)
 set(maemo_board "${UARM}/uarm/soc_OMAP1710.cpp" "${UARM}/uarm/soc_OMAP2420.cpp")
 add_library(frondcore STATIC ${uarm_c} ${uarm_cxx} ${maemo_board} "${UARM}/uarm/omap2420_display.cpp"
     "${UARM}/uarm/soc_OMAP3430.cpp" "${UARM}/maemo-gpu/host.cpp")
+target_sources(frondcore PRIVATE $<TARGET_OBJECTS:opencoreamr>)
 target_link_libraries(frondcore PRIVATE EGL GLESv2)
 target_include_directories(frondcore PUBLIC
     "${UARM}/uarm" "${UARM}" "${FROND_CORE}/src/argparse" "${FROND_CORE}/src/sh3" "${FROND_CORE}/src/v30" "${FROND_CORE}/src/m68k32")
 target_link_libraries(frondcore PUBLIC frondcommon)
-# Audio decoders and the iLBC encoder for the Nokia 770 DSP.
+# Audio decoders and the iLBC encoder for the Nokia 770's DSP, and the decoders for the Nokia 9300's.
 set(maemo_codecs "${FROND_MAEMO_CODECS_ROOT}/${ANDROID_ABI}/install")
-set_source_files_properties(${maemo_board} PROPERTIES
+set_source_files_properties(${maemo_board} "${UARM}/native/HelenDecoders.cpp" PROPERTIES
     INCLUDE_DIRECTORIES "${maemo_codecs}/include"
     COMPILE_DEFINITIONS "FROND_MAEMO_FFMPEG;FROND_MAEMO_ILBC;FROND_MAEMO_FAAD")
 target_link_libraries(frondcore PRIVATE
@@ -286,6 +298,9 @@ if(FROND_JIT_DIFFERENTIAL AND TARGET dynarmic)
     add_executable(p900-boot-probe "${FROND_DEV}/tools/p900-boot-probe.cpp")
     target_compile_options(p900-boot-probe PRIVATE -O2 -g)
     target_link_libraries(p900-boot-probe PRIVATE frondcore log z)
+    add_executable(nokia-9300-boot-probe "${FROND_DEV}/tools/nokia-9300-boot-probe.cpp")
+    target_compile_options(nokia-9300-boot-probe PRIVATE -O2 -g)
+    target_link_libraries(nokia-9300-boot-probe PRIVATE frondcore log z)
     foreach(probe sa1110-boot-probe jornada820-boot-probe)
         add_executable(${probe} "${FROND_DEV}/tools/${probe}.cpp")
         target_include_directories(${probe} PRIVATE "${UARM}/native")

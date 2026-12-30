@@ -23,6 +23,7 @@
 #include "../sync/PalmDb.h"
 #include "../sync/PimRecord.h"
 #include "../sync/Sha256.h"
+#include "PalmPim.h"
 
 namespace frondDevice {
 
@@ -45,7 +46,7 @@ constexpr uint32_t largestMessage = dlpLargestRequest;
 constexpr uint64_t slowCheckMost = 128 << 10;
 constexpr uint8_t dbModeRead = 0x80, dbModeWrite = 0x40, dbModeSecret = 0x10;
 constexpr uint16_t cardNotPresent = 0x2903, enumerationEmpty = 0x290d;
-constexpr uint64_t pingNs = 5000000000;
+constexpr uint64_t pingNs = 5000000000, questionPingNs = 3000000000;
 constexpr char manifestName[] = "backup.txt", manifestHead[] = "frond-palm-backup 1", partialName[] = ".frond-partial";
 
 ErrorCode CodeFor(int rc) {
@@ -624,6 +625,8 @@ class Palm final : public PalmSession {
 
     Result<JobReport> DoBackup(const BackupRequest& request, const JobControl& control) override;
     Result<JobReport> DoRestore(const RestoreRequest& request, const JobControl& control) override;
+    Result<JobReport> DoPreviewSync(const SyncRequest& request, const JobControl& control) override { return RunSync(request, control, true); }
+    Result<JobReport> DoSync(const SyncRequest& request, const JobControl& control) override { return RunSync(request, control, false); }
 
    private:
     // ---- The link
@@ -817,6 +820,8 @@ class Palm final : public PalmSession {
         capabilities.restore = capabilities.databases.replace;
         capabilities.installPackages = capabilities.databases.replace;
         if (capabilities.installPackages) capabilities.packageTypes = {"prc", "pdb", "pqa"};
+        for (const auto kind : {PimKind::contacts, PimKind::calendar, PimKind::tasks, PimKind::memos})
+            capabilities.pim.push_back({kind, writes, writes, true});
         return {};
     }
 
@@ -831,6 +836,7 @@ class Palm final : public PalmSession {
         palm.romVersion = sys.romVersion;
         palm.dlpMajor = sys.dlpMajor, palm.dlpMinor = sys.dlpMinor;
         palm.maxRecordSize = sys.maxRecordSize ? sys.maxRecordSize : largestMessage;
+        owner = user;
         palm.userId = user.userId;
         palm.userName = Utf8(user.name);
         palm.lastSync = user.lastSync ? Micros(user.lastSync) : 0;
@@ -1293,6 +1299,37 @@ class Palm final : public PalmSession {
         mutable uint64_t reached{0};
     };
 
+    Result<JobReport> RunSync(const SyncRequest& request, const JobControl& control, bool preview) {
+        Job job(*this, control);
+        const auto go = [&](Progress::Stage stage, const std::string& item, uint64_t done) {
+            return Dead() ? LostError(item) : job.Go(stage, item, done);
+        };
+        PalmPimSession session{*dlp, owner, palm.maxRecordSize, client != nullptr, SyncKinds(request),
+                               [this](int rc, const std::string& database, bool changing) { return Failed(rc, database, changing); },
+                               go,
+                               [&](bool answered) { return KeepWaiting(job, answered); },
+                               [this](std::vector<DbInfo>& list) { return ListDbs(false, list); },
+                               [&](const DbInfo& about, PalmDb& db) {
+                                   return ReadDb(about, db, [&](const std::string& item, uint64_t done) { return go(Progress::Stage::reading, item, done); }, nullptr);
+                               },
+                               [this](uint8_t handle) { if (!Dead()) dlp->CloseDB(handle); },
+                               [this](bool on) { shielded = on; }};
+        return SyncPalmOrganiser(session, request, control, JudgeFor(request, control), preview);
+    }
+    // While a question is open. A quiet Palm III hangs up after half a minute, also between quick answers.
+    Error KeepWaiting(const Job& job, bool answered) {
+        if (!Dead() && link.NowNs() - asked >= questionPingNs) {
+            uint32_t time = 0;
+            if (const int rc = dlp->GetSysDateTime(time)) return Failed(rc, {});
+        } else if (!Dead() && !answered) {
+            line.Listen(20);
+        }
+        if (Dead()) return LostError({});
+        if (Cancelled()) return Stop({});
+        if (job.end && link.NowNs() >= job.end) return {ErrorCode::timedOut, {}, 0, true, "The job took too long."};
+        return {};
+    }
+
     // Whether the handheld can take it, before anything is written.
     Error Fits(const PalmDb& db) const {
         const auto problem = FindWriteProblem(db, palm.maxRecordSize, largestMessage);
@@ -1622,6 +1659,7 @@ class Palm final : public PalmSession {
     PacketLink* packets{nullptr};    // handheld, or the borrowed client's
     std::unique_ptr<DlpClient> dlp;  // this session's own, through the gate
     std::unique_ptr<DlpVfs> vfs;
+    UserInfo owner;                  // the HotSync user as the handheld has it
     Card card;  // the one the last checked path is on
     std::optional<std::vector<DbInfo>> romList;  // what's built in, for a handheld that can't look up a name
     bool renames{false};  // DLP 1.2: SetDBInfo, FindDB and lists of more than one

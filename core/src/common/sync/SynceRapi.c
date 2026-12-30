@@ -90,6 +90,7 @@ bool FrondRapiOnlyReads(bool legacy, const uint8_t* request, size_t size) {
             case 0x21:  // close it
             case 0x26:  // read a registry value
             case 0x29:  // storage size
+            case 0x38:  // start replication, which only opens two connections
             case 0x39:  // file times
             case 0x3b:  // version
             case 0x44:  // special folder

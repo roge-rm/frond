@@ -11,6 +11,7 @@
 #include "EmSession.h"
 #include "EmTransportSerial.h"
 #include "HostLink.h"
+#include "HardwareLab.h"
 
 // Bytes the guest could have received since the mark at its baud rate (10 bits a byte), up to 64.
 // Time is the guest's system cycles, or the clock passed in.
@@ -47,11 +48,50 @@ class BaudCredit68k {
     uint64_t mark{0};
 };
 
+// Delay in guest cycles for a host link or guest nanoseconds for an infrared peer.
+// Data stays in the original receive queue. A lost byte still uses line time.
+struct LinkConditions68k {
+    uint64_t start{};
+    bool waiting{};
+    unsigned rx{}, tx{};
+
+    uint64_t ReadyAt(uint64_t now, uint64_t ticks) {
+        if (!waiting || now < start) {
+            waiting = true;
+            start = now;
+        }
+        return start + ticks;
+    }
+    static bool Lose(unsigned& fraction, unsigned percent) {
+        fraction += percent;
+        if (fraction < 100) return false;
+        fraction -= 100;
+        return true;
+    }
+    void Received(void* data, long& count, unsigned loss) {
+        if (count > 0) waiting = false;
+        if (!loss) return;
+        auto* bytes = static_cast<uint8_t*>(data);
+        long kept = 0;
+        for (long i = 0; i < count; ++i)
+            if (!Lose(rx, loss)) bytes[kept++] = bytes[i];
+        count = kept;
+    }
+    template<class Send>
+    void Write(const void* data, long count, unsigned loss, Send send) {
+        const auto* bytes = static_cast<const uint8_t*>(data);
+        if (!loss) return send(bytes, size_t(count));
+        for (long i = 0; i < count; ++i)
+            if (!Lose(tx, loss)) send(bytes + i, 1);
+    }
+};
+
 class HostTransport68k : public EmTransportSerial {
    public:
     explicit HostTransport68k(HostLink68k& link) : link(link) {}
 
     bool Open() override {
+        conditions = {};
         open = true;
         link.DropReceived();
         credit.Reset(Now());
@@ -72,10 +112,12 @@ class HostTransport68k : public EmTransportSerial {
         if (link.Available() == 0) waiting = false;
         if (FrameGapOn() && count > 0 && static_cast<uint8_t*>(data)[count - 1] == kIrdaEof)
             idleUntil = Now() + FrameGapCycles();
+        conditions.Received(data, count, Loss());
         return true;
     }
     bool Write(long& count, const void* data) override {
-        if (open && count > 0) link.Send(static_cast<const uint8_t*>(data), size_t(count));
+        if (open && count > 0 && Online())
+            conditions.Write(data, count, Loss(), [&](const uint8_t* bytes, size_t n) { link.Send(bytes, n); });
         return true;
     }
     bool CanRead() override { return open && Allowed() > 0; }
@@ -98,7 +140,11 @@ class HostTransport68k : public EmTransportSerial {
     // load doesn't report; with the port closed, what the host sends is dropped.
     void Service(bool lineDriverOn) {
         if (lineDriverOn != open) lineDriverOn ? Open() : Close();
-        if (!open) link.DropReceived();
+        if (!Online()) {
+            conditions = {};
+            idleUntil = 0;
+            link.DropQueued();
+        } else if (!open) link.DropReceived();
         TrackArrival();
     }
 
@@ -106,16 +152,20 @@ class HostTransport68k : public EmTransportSerial {
     static inline uint64_t (*testClock)() = nullptr;
 
    private:
-    // The host link has no arrival times, so bytes count as arriving when they're first seen
-    // waiting, and credit only builds while some are. A frame sent after a quiet spell then comes
-    // in at the line's rate instead of all at once. Palm OS 3.1's IR framer re-arms its receive
-    // wakeup after its own frame is sent, so a reply that's all in before then is never read.
+    LinkConditions68k conditions;
+    bool Online() const { return frameGap ? frondLab::Current().irOnline : frondLab::Current().serialOnline; }
+    unsigned Loss() const { return frameGap ? frondLab::Current().irLoss : frondLab::Current().serialLoss; }
+    unsigned Delay() const { return frameGap ? frondLab::Current().irDelayMs : frondLab::Current().serialDelayMs; }
+    // The host link has no arrival times. Start counting when bytes first appear
+    // so an idle spell cannot deliver a whole reply before Palm OS re-arms RX.
     void TrackArrival() {
         const bool any = link.Available() > 0;
         if (any && !waiting) {
             waitingSince = Now();
             credit.Reset(waitingSince);
         }
+        if (!any || !Delay()) conditions.waiting = false;
+        else conditions.ReadyAt(Now(), 0);
         waiting = any;
     }
     long Credit() {
@@ -125,6 +175,7 @@ class HostTransport68k : public EmTransportSerial {
     // Credit, held at zero during a frame gap and stopping after the frame's EOF. Credit starts
     // again from the end of the gap, so the next frame comes in at the line's rate after it.
     long Allowed() {
+        if (!Online()) return 0;
         if (FrameGapOn() && idleUntil) {
             const uint64_t now = Now();
             // A gap reaching past a full one from now was set before a load moved the clock back.
@@ -138,7 +189,13 @@ class HostTransport68k : public EmTransportSerial {
             if (waiting) credit.Reset(std::max(idleUntil, waitingSince));
             idleUntil = 0;
         }
-        const long c = Credit();
+        long c = Credit();
+        if (c > 0 && Delay()) {
+            const auto now = Now();
+            if (now < conditions.ReadyAt(now, uint64_t(double(gSession->GetClocksPerSecond()) * Delay() / 1000.0)))
+                return 0;
+            c = 1;
+        }
         if (!FrameGapOn()) return c;
         return std::min<long>(c, long(link.CountThrough(kIrdaEof)));
     }

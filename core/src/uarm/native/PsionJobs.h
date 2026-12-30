@@ -14,7 +14,7 @@
 #undef errNone
 #include "IrPlp.h"
 #include "PsionDeviceJobs.h"
-#include "sync/PsionSync.h"
+#include "sync/PsionBackup.h"
 #pragma pop_macro("errNone")
 #include "soc_Revo.h"
 
@@ -127,14 +127,9 @@ class SocPsion final : public PsionMachine {
     bool detached{false};
 };
 
-// settle runs once the link is gone: with true after a job that worked (false back fails the job, so the checkpoint
-// is loaded), with false after one that didn't, once the checkpoint is loaded.
-using PsionSettle = std::function<bool(bool ok, std::string& message)>;
-
 // Runs job with the link on the machine's port. A failure loads the state from before the job. cancelled is asked
 // between slices.
-inline PsionJobReply runPsionJob(PsionMachine& machine, const PsionJob& job, const std::function<bool()>& cancelled,
-                                 const PsionSettle& settle = {}) {
+inline PsionJobReply runPsionJob(PsionMachine& machine, const PsionJob& job, const std::function<bool()>& cancelled) {
     if (!machine.Save()) return {false, "checkpoint", "The machine couldn't be checkpointed before the job."};
     PsionJobReply reply;
     frondPlp::Host* host = machine.Connect(reply);
@@ -172,12 +167,7 @@ inline PsionJobReply runPsionJob(PsionMachine& machine, const PsionJob& job, con
     // An error reported by a read-only job can leave a healthy connection for the next job.
     machine.Disconnect(finished && host->ncp.Ready());
     remote.reset();
-    if (reply.ok && settle && !settle(true, reply.message)) {
-        reply.ok = false;
-        reply.code = "failed";
-    }
     if (!reply.ok) putPsionBack(machine, reply.message, {});
-    if (!reply.ok && settle) settle(false, reply.message);
     return reply;
 }
 

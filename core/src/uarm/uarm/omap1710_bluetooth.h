@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <deque>
 #include <string>
+#include <utility>
 
 #include "BluetoothBackend.h"
 #include "BluetoothBootstrap.h"
@@ -13,12 +14,15 @@
 
 struct NokiaH4Radio {
     enum class Firmware { ti, csr, bcm };
+    using CsrReply = bool (*)(const uint8_t*, size_t, std::array<uint8_t, 260>&, size_t&);
     static constexpr unsigned resetGpio = 4, hostWakeGpio = 61, wakeMpuio = 2, uart = 2;
     static constexpr std::array<uint8_t, 6> address{0x18, 0x07, 0x77, 0, 0, 0x02};
 
     NokiaH4Radio(uint64_t clockHz = Omap1710::cpuHz, const char* deviceName = "Nokia 770",
-                 std::array<uint8_t, 6> deviceAddress = address, Firmware firmware = Firmware::ti)
-        : pollCycles(clockHz / 1000), deviceName(deviceName), deviceAddress(deviceAddress), firmware(firmware), controllerAddress(deviceAddress) {}
+                 std::array<uint8_t, 6> deviceAddress = address, Firmware firmware = Firmware::ti,
+                 bool setBackendAddress = true, CsrReply csrReply = nullptr)
+        : pollCycles(clockHz / 1000), deviceName(deviceName), deviceAddress(deviceAddress), firmware(firmware),
+          setBackendAddress(setBackendAddress), csrReply(csrReply), controllerAddress(deviceAddress) {}
 
     bool configure(const std::string& endpoint, std::string& error) {
         if (endpoint == path) {
@@ -30,7 +34,7 @@ struct NokiaH4Radio {
         backend.Close();
         nextPoll = UINT64_MAX;
         path = endpoint;
-        failure = powered && stage == active ? "Turn Bluetooth off and on in Maemo" : "";
+        failure = powered && stage == active ? "Turn Bluetooth off and on in the guest" : "";
         return true;
     }
 
@@ -62,6 +66,50 @@ struct NokiaH4Radio {
         if (firmware == Firmware::csr && ctsStage == waitRtsHigh) ctsStage = operationalCts;
     }
 
+    void preserveEndpoint(NokiaH4Radio& previous) {
+        path = std::move(previous.path);
+        previous.backend.Close();
+        if (!path.empty() && powered && stage == active) failure = "Turn Bluetooth off and on in the guest";
+    }
+
+    template <typename Helper>
+    void state(Helper& helper, bool loading, bool localAddressSaved) {
+        uint8_t savedStage = stage, savedCts = ctsStage, savedBytes = bootBytes;
+        std::array<uint8_t, replyLimit> queued{};
+        uint16_t queuedBytes = replies.size();
+        std::copy(replies.begin(), replies.end(), queued.begin());
+        bool external = backend.Connected() || !failure.empty();
+        helper.Do8(savedStage).Do8(savedCts).Do8(savedBytes).DoBool(powered)
+            .DoBuffer(csrBootPacket.data(), csrBootPacket.size())
+            .DoBuffer(controllerAddress.data(), controllerAddress.size())
+            .DoBool(writePadding).DoBool(readPadding).DoBool(external)
+            .Do16(queuedBytes).DoBuffer(queued.data(), queued.size())
+            .DoBuffer(name.data(), name.size()).Do8(scan).Do8(authentication).Do8(encryption);
+        if (localAddressSaved) helper.DoBuffer(deviceAddress.data(), deviceAddress.size());
+        hci.Transfer(helper);
+        if (!loading) return;
+        stage = Startup(savedStage);
+        ctsStage = Cts(savedCts);
+        bootBytes = savedBytes;
+        replies.assign(queued.begin(), queued.begin() + std::min<size_t>(queuedBytes, queued.size()));
+        const bool validQueue = queuedBytes == replies.size();
+        if (!validQueue) bootBytes = csrBootPacket.size();
+        if (external) {
+            readPadding = false;
+            failure = "Turn Bluetooth off and on in the guest";
+        }
+    }
+
+    bool valid() const {
+        return stage <= active && ctsStage <= operationalCts && bootBytes < startupLength() && hci.Valid();
+    }
+
+    const std::array<uint8_t, 6>& localAddress() const { return deviceAddress; }
+    void setLocalAddress(const std::array<uint8_t, 6>& address) {
+        deviceAddress = address;
+        if (!powered) controllerAddress = address;
+    }
+    bool hciRunning() const { return stage == active; }
     bool pending() const { return powered && (readPadding || !replies.empty() || backend.Pending()); }
     uint_fast16_t read() {
         if (!pending()) return 0x100;
@@ -128,17 +176,20 @@ struct NokiaH4Radio {
 
     const uint64_t pollCycles;
     const char* const deviceName;
-    const std::array<uint8_t, 6> deviceAddress;
+    std::array<uint8_t, 6> deviceAddress;
     const Firmware firmware;
+    const bool setBackendAddress;
+    const CsrReply csrReply;
     std::array<uint8_t, 6> controllerAddress;
     bool writePadding = false, readPadding = false, backendFrameOdd = false;
-    enum Startup { negotiation, alive, download, active } stage = negotiation;
-    enum Cts { initialCts, waitRtsLow, waitRtsHigh, operationalCts } ctsStage = initialCts;
+    enum Startup : uint8_t { negotiation, alive, download, active } stage = negotiation;
+    enum Cts : uint8_t { initialCts, waitRtsLow, waitRtsHigh, operationalCts } ctsStage = initialCts;
     std::array<uint8_t, 10> bootPacket{};
     std::array<uint8_t, 12> csrBootPacket{};
     size_t bootBytes = 0;
     BluetoothBootstrap hci{false};
     BluetoothBackend backend;
+    static constexpr size_t replyLimit = 512;
     std::deque<uint8_t> replies;
     std::array<uint8_t, 248> name{};
     uint8_t scan = 0, authentication = 0, encryption = 0;
@@ -156,7 +207,7 @@ struct NokiaH4Radio {
     }
 
     void reply(const uint8_t* data, size_t length) {
-        if (replies.size() + length <= 512) replies.insert(replies.end(), data, data + length);
+        if (replies.size() + length <= replyLimit) replies.insert(replies.end(), data, data + length);
     }
 
     // Bytes in the startup packet the current stage takes; bootBytes stays below it.
@@ -239,7 +290,8 @@ struct NokiaH4Radio {
                     setting = parameters[0];
                 } else result[0] = 0x12;
                 break;
-            case 0x0c01: case 0x0c05: case 0x0c18: case 0x0c24: case 0x0c26:
+            case 0x0c01: case 0x0c05: case 0x0c16: case 0x0c18: case 0x0c24: case 0x0c26:
+            case 0x0c31: case 0x0c33:
                 break;
             case 0x0c23:  // Device class.
                 size = 4;
@@ -276,6 +328,14 @@ struct NokiaH4Radio {
                 // The stock driver writes PSKEY_BDADDR before warm reset.
                 if (size >= 29 && packet[15] == 1 && !packet[16])
                     controllerAddress = {packet[23], packet[24], packet[21], packet[25], packet[27], packet[28]};
+                if (csrReply) {
+                    std::array<uint8_t, 260> response{};
+                    size_t length = 0;
+                    if (csrReply(packet, size, response, length)) {
+                        reply(response.data(), length);
+                        return;
+                    }
+                }
                 // The final warm-reset command has no completion event.
                 if (size >= 13 && !(packet[9] | packet[10]) && packet[11] == 2 && packet[12] == 0x40) return;
                 const uint8_t response[14]{4, 0xff, 11};
@@ -293,7 +353,7 @@ struct NokiaH4Radio {
             return;
         }
         if (!backend.Connected()) {
-            backend.SetAddress(controllerAddress);
+            if (setBackendAddress) backend.SetAddress(controllerAddress);
             if (backend.Open(path, failure)) nextPoll = now + pollCycles;
         }
         if (backend.Connected() && backend.Write(packet, size)) return;

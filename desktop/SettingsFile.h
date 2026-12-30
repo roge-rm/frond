@@ -3,7 +3,7 @@
 
 // The settings export file both apps read and write: JSON, "frondSettings" is the format version.
 //   { "frondSettings": 1,
-//     "app": { "resume", "allowUnsupportedRoms", "debugger", "debuggerPort", "debuggerNetwork", "touchControls",
+//     "app": { "resume", "autosaveMinutes", "allowUnsupportedRoms", "debugger", "debuggerPort", "debuggerNetwork", "touchControls",
 //              "desktop": {...}, "android": {...} },
 //     "machines": [ { "name", "device" (the device id), "settings": {shared keys},
 //                     "desktop": {...}, "android": {...} } ] }
@@ -27,8 +27,8 @@ constexpr int formatVersion = 1;
 inline bool portable(const QString& value) { return !value.contains(':') && value != QLatin1String("pty"); }
 
 inline QJsonObject appObject(bool resume, bool allowUnsupportedRoms, bool debugger, int debuggerPort, bool debuggerNetwork,
-                             const QString& touchControls = QStringLiteral("controller")) {
-    return {{"resume", resume}, {"allowUnsupportedRoms", allowUnsupportedRoms}, {"debugger", debugger},
+                             const QString& touchControls = QStringLiteral("controller"), int autosaveMinutes = 0) {
+    return {{"autosaveMinutes", autosaveMinutes}, {"resume", resume}, {"allowUnsupportedRoms", allowUnsupportedRoms}, {"debugger", debugger},
             {"debuggerPort", debuggerPort}, {"debuggerNetwork", debuggerNetwork}, {"touchControls", touchControls}};
 }
 
@@ -208,7 +208,7 @@ inline QString labelFor(const QString& key) {
         {"bluetooth", "Bluetooth"}, {"usbPort", "USB port"}, {"wifiModule", "Wi-Fi module"}, {"psionModel", "Model"},
         {"gamepad", "Game controller"}, {"deviceEmulator", "Device Emulator"}, {"com1", "COM1"}, {"com2", "COM2"}, {"com3", "COM3"},
         {"usbPort", "USB port"}, {"audioRoute", "Audio route"}, {"wifiModule", "Wi-Fi module"}, {"batteryCharging", "Charging"}, {"controllerMap", "Controls"}, {"scale", "Size"}, {"usb", "USB"},
-        {"resume", "Resume last machine on startup"}, {"allowUnsupportedRoms", "Allow unsupported ROMs"},
+        {"autosaveMinutes", "Autosave (minutes)"}, {"resume", "Resume last machine on startup"}, {"allowUnsupportedRoms", "Allow unsupported ROMs"},
         {"debugger", "Debugger"}, {"debuggerPort", "Debugger port"}, {"debuggerNetwork", "Debugger on the network"}};
     if (labels.contains(key)) return labels.value(key);
     // Any other key as words: "audioRoute" is "Audio route".
@@ -268,6 +268,9 @@ inline QJsonObject appApply(const QJsonObject& before, const QJsonObject& file) 
         if (value.type() == before.value(key).type() && !value.isUndefined()) after.insert(key, value);
     }
     if (!frondSessions::touchControlsValid(after.value("touchControls").toString())) after.insert("touchControls", before.value("touchControls"));
+    const int minutes = after.value("autosaveMinutes").toInt(-1);
+    if (minutes != 0 && minutes != 1 && minutes != 5 && minutes != 10 && minutes != 30)
+        after.insert("autosaveMinutes", before.value("autosaveMinutes"));
     if (after.value("debuggerPort").toInt() < 1 || after.value("debuggerPort").toInt() > 65535) after.insert("debuggerPort", before.value("debuggerPort"));
     return after;
 }

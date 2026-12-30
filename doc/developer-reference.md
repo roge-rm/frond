@@ -48,6 +48,7 @@ The core is in `core/` (based on CloudpilotEmu) and Dynarmic is in `vendor/dynar
 | `--battery SETTING` | Start with `max` (default), `level N` or `host N`, with N from 0 to 100. Quote settings with spaces. Add `charging` or `battery` for the charging state. |
 | `--headphones-in` | Start with headphones plugged in on the T\|X, Tungsten E2/E3, Zire 72, CLIÉ Handheld Engine models or Zaurus. |
 | `--slider open\|closed` | Set the Tungsten T or T2 slider at startup. Defaults to the saved position or open on a cold boot. |
+| `--fold open\|closed` | Start a machine that folds shut open or closed. Defaults to the saved position or open on a cold boot. |
 | `--run-for SECONDS` | Exit after this many wall-clock seconds and print execution diagnostics. Not with `--script` or `--desktop-socket`. |
 | `--framebuffer-output FILE` | Save the unrotated LCD as a PNG at the end of `--run-for`. Needs `--run-for`. |
 | `--input-replay FILE` | Replay timed pen and key events and snapshots, see [Input replay](#input-replay). |
@@ -119,7 +120,7 @@ The core is in `core/` (based on CloudpilotEmu) and Dynarmic is in `vendor/dynar
 | `--sync-machine KEY`, `--sync-profile NAME` | Use the key to remember the handheld's assigned profile, or name a profile for this run. |
 | `--sync-user NAME`, `--sync-network` | Set the name given to a new Palm on its first HotSync, or route Network HotSync to the built-in Sync Manager, respectively. |
 | `--desktop-socket PATH` | Connect to the desktop launcher's control socket, see [Control socket](#control-socket). Not with `--run-for` or `--script`. |
-| `--pc-link-cable` | Attach the virtual PC Suite cable for a Sony Ericsson P-series phone. |
+| `--pc-link-cable` | Attach the virtual PC link cable for a Sony Ericsson P-series phone or Nokia Communicator. |
 | `--test-palm-wifi` | Refuse session saves, for Palm Wi-Fi Card test runs. Needs `--desktop-socket`, not with `--save-on-disconnect`. |
 | `--save-on-disconnect FILE` | Save the session to this absolute path if the control socket closes without a `quit`, then exit, 1 if that save failed. Holds `FILE.core` locked for the run. Needs `--desktop-socket`. |
 | `--script FILE` | Run console commands from a file at start. One per line, `#` starts a comment. |
@@ -345,6 +346,24 @@ Start a PIC-2000 or Envoy 1.0 with its ROM file or a saved session. Envoy pt4 ta
 
 Use `magiccap-card` with `insert`, `package`, `export` or `eject` to manage the two SRAM slots. Use `magiccap-link` to connect the serial helper, list or install packages, make a full backup or sync the assigned profile. The PIC-2000 also supports deleting packages and restoring backups. Suspend before swapping the staging card. Disconnect Frond Link before using raw serial.
 
+## Input API
+
+`frondInput::HostInput(type)` in `core/src/common/HostInput.h` selects the keyboard, controller targets, analogue stick and wired remote from the profile. Android keeps key numbers and desktop keeps SDL names. `frondInput::Pointer` in `SdlInput.h` identifies touch and mouse events and their duplicates on the event thread. The existing handlers own held keys, hit testing and delivery to the guest.
+
+## Audio API
+
+`frondAudio::HostAudio(type)` in `core/src/common/HostAudio.h` gives the speaker, microphone and headphone choices, the jack command and the low-latency options. Android uses the same profile through `HostAudio.Profile`. Volume belongs to the guest. Send its volume keys through the usual controls or use the Zaurus remote through MachineControl.
+
+Boards send playback to AudioQueue. For recording, attach an AudioInputSource and report AudioInputDemand on the emulator thread with the codec route (internal mic, external mic or analogue input) and sample rate. Keep demand active through a call, including silence. The host returns silence until capture starts.
+
+`microphone-state` reports whether capture is armed. The SDL event thread opens the input on demand and closes it after 1.5 seconds idle. Samples are discarded as soon as demand ends. Backgrounding or turning the microphone off disarms it and drops queued samples.
+
+## Location API
+
+Use `frondLocation` in `core/src/common/Location.h` after checking the receiver on the device. `listen` needs a foreground host source and permission. `remaining` takes monotonic times in milliseconds. A stale or invalid sample has no time left. Send `unavailable` for no fix, or an empty argument on `springboard-host-fix`. Keep positions in private command arguments and the live location display.
+
+Manual settings survive a save. A host receiver waits for a fresh fix after reload. Bluetooth GPS reads only a chosen NMEA file, one epoch per second, through `frondGpsReadEpoch` in `LocationReplay.h`. Losing a host fix never starts replay.
+
 ## Machine control API
 
 Use `frondControl::MachineControl(type)` in `core/src/common/MachineControl.h`. Android’s `MachineControl.request` uses the same device profile by ID. These functions only prepare commands. The caller owns the link, checks live state and sends a request only when the control is available.
@@ -352,6 +371,7 @@ Use `frondControl::MachineControl(type)` in `core/src/common/MachineControl.h`. 
 - `supports(action)` checks the profile. `request(action, on, value)` returns a command and argument or `Unsupported` or `Invalid`. Android’s `decide` returns the status and `request` returns null for a refused command. Confirm a destructive hard reset first. If the user chose to save, wait for the save to succeed.
 - Power holds the key for 2,750 ms on the NAND Zaurus models, 250 ms on the HP 360LX and 80 ms elsewhere. The caller writes the replay to a private file and passes its path to `input-replay`. Both apps release a Zaurus remote button 400 ms after a successful press. Desktop retries a busy release after 100 ms.
 - Switches send the requested position. Read the core’s reply before updating the display. Slider selects the startup argument. The board handles key wiring and live display changes.
+- Use `BatteryLaunch` for `--battery`, `Battery` for the live query and `BatterySet` for changes. `externalPowerLabel` selects the switch title. Sleep and wake use the power key. Newton’s `backupBattery` checks the launch option only (0 to 100).
 - `batteryState` reads charging support. `battery` formats a fixed level, maximum or the last host reading. Both apps use 0 to 100 percent in whole numbers. Desktop pages by 10, Android rounds the slider value on release. Host readings and the saved charging choice stay with the app.
 - Both apps replace file name punctuation in the machine label before calling `screenshotName`. It rejects unsafe name components. Desktop quotes the destination in a snapshot replay. Android captures the surface with PixelCopy. Neither app accepts replay line breaks or directory traversal.
 
@@ -373,7 +393,9 @@ Lines are tab separated and end in a newline.
 
 `ID` is 1 to 20 digits and not 0. `HEX` is the UTF-8 argument or message as lowercase hex, empty for none. A zero byte is refused. The input queue is 32 KB. The next request is taken once the last reply is sent. Replies with several lines (`db-list`, `ms-files`) put them in the message. A path is always absolute. A command that takes no argument fails with `argument` if given one.
 
-Two requests with ID 0 get no reply: `cancel-files` (argument is the job ID of a running file job) and `panel-visible` (`on` or `off`).
+Three requests with ID 0 get no reply: `cancel-files` (argument is the job ID of a running file job), `job-answer` (see [Sony Ericsson PC link](#sony-ericsson-pc-link)) and `panel-visible` (`on` or `off`).
+
+During organiser sync, a `sync-match` event asks whether two records are the same. Its JSON has a question `id`, the record `kind`, the fields on the `computer` and `device`, and an array of `allowed` choices. Keep this data out of logs. Send `job-answer` with ID 0 and the argument `match ID CHOICE`, using the question ID and one of `handheld`, `computer`, `both` or `defer`. Closing the question sends `defer`. An empty event closes it without an answer.
 
 Commands that touch files or the guest pause audio while they run and don't catch up the lost time.
 
@@ -416,6 +438,7 @@ Error codes seen across commands: `argument`, `unsupported` (the device lacks it
 | `install` | file (PRC or PDB) | `installed`, or `needs-reset` (reset to finish). Errors: `corrupt`, `memory`, `open`, `overwrite`, `unsupported`, `not-ready`, `read` |
 | `install-copy` | file (any file) | `copied`. Windows CE devices only (`unsupported` elsewhere): copies the file into the top folder of the SD card, which the guest sees taken out and put back. `install` does the same on these devices and replies `autorun` for a CAB, which it also sets to start the guest's installer; `install-copy` never starts one. Errors `no-card`, `folder`, `ejected`, `protected`, `read`, `card`, `card-out` (the card couldn't be put back). |
 | `launch-app` | database name, up to 31 bytes | `launched`; errors `launch`, `not-ready` |
+| `applications-list`, `applications-launch`, `applications-install`, `applications-remove` | T\|X and IIIx (remove on T\|X only). List returns tokens, flags and hex names. Launch takes a token, install takes `- PATH` or a confirmed collision token and path, remove takes `TOKEN confirmed`. | A new list invalidates previous tokens. |
 | `delete-db` | database name, up to 31 bytes | `deleted`; errors `missing`, `rom`, `running` (the open application), `open`, `delete`, `not-ready` |
 | `export` | ZIP file | `exported`: all RAM databases |
 | `export-db` | ZIP file, newline, database name | `exported`: that database |
@@ -461,7 +484,7 @@ State commands take no argument. Mode commands change the setting and reply with
 | `microphone-state`, `microphone-epoch` | | `microphone` |
 | `microphone-mode` | `on`, `off` or `on-return:N` (arm when the Palm app returns to the foreground, N from `microphone-epoch`) | `microphone` |
 | `camera-state` | | `camera`: `pattern`, `picture`, `webcam` or `frames`; `pattern` and why after a failure |
-| `camera-mode` | `pattern`, `picture:PATH` (PNG, JPEG, BMP), `webcam:DEVICE` (V4L2 in YUYV, Linux desktop) or `frames` | `camera`; for `frames` the path of the frames file |
+| `camera-mode` | `pattern`, `picture:PATH` (PNG, JPEG, BMP), `webcam:DEVICE` (V4L2 in YUYV, Linux desktop) or `frames` | `camera`; for `frames` the desktop file path or Android feed number |
 | `display` | words `fit=`(`none` `fit` `whole` `fill`), `smooth=`(`on` `off`), `keyboard=`(`on` `off`, the TG50 and the Revos), `jog=`(`hidden` `screen` `keyboard`), `jog-landscape=`(`hidden` `beside` `under` `over`) | `display`: `queued`, applied once the app is in the foreground |
 | `serial-state`, `usb-state` | | `serial`, `usb`: `off`, `pty PATH waiting\|connected`, `tcp PORT waiting\|connected`, `unix PATH waiting\|connected`, or `off` with an error; frond-68k's modem gives `modem idle\|dialling\|online 33600` |
 | `serial-mode`, `usb-mode`, `irda-mode` | `off`, `pty`, `tcp:PORT` or `unix:PATH`. frond-68k also offers `ppp` for `serial-mode`, `modem` on devices with a snap-on modem and `keyboard` (the Palm Portable Keyboard) on devices with `serial_keyboard`. `irda-mode` offers `phone` with the `irPhone` capability and Palm OS 3.3 or later, `printer`, and `sync` (IR HotSync) on Palm OS 3.3 or later. | the state |
@@ -478,7 +501,9 @@ State commands take no argument. Mode commands change the setting and reply with
 | `usb-port-state` | | `usb-port`: `off`, `printer ` and the `printer status` line, or `wifi powered\|unpowered link=up\|down ip=ADDRESS mac= tx= rx= dropped=`. Every device answers `off` except the Dana |
 | `usb-port` | `off`, `printer` or `wifi` | `usb-port`: the new state. The Dana's one external USB port holds a printer, the Wi-Fi adapter (a Prism 2.5 stick, 045e:006e) or nothing. Choosing what is already there does nothing. `printer attach on` is `usb-port printer`. Other devices answer `unsupported` except for `off` |
 
-The Zire 72 camera starts on the test pattern each run and goes back to it on a save, sleep, reset, a load and leaving the app; its source is never saved. The core crops the centre of each picture to the size the camera asks for and scales it. With `camera-mode frames` the core makes `.camera-frames` in the machine folder (deleted when the core quits) and the frontend writes into it: 64 header bytes, little-endian, then the pixels. The header is `FrondCam`, version 1, capacity (1280 x 960 x 4 bytes), a sequence the writer makes odd before writing and even after, then format (1 RGB24, 2 RGBA, 3 I420, 4 NV21, 5 YUYV), width, height, a clockwise rotation (0, 90, 180, 270) and flags (1 mirror, 2 limited-range YUV). The core reads the newest whole frame each time the camera takes one.
+The host camera API in `core/src/common/Camera.h` defines the camera modes and frame formats. On Android, `camera-mode frames` opens a numbered feed in the SDL process. Camera2 sends whole frames through JNI. The core takes the newest one without waiting. Closing a feed discards pending frames and refuses late callbacks. The adapter saves no pictures. A guest may have copied pixels into its own memory or camera registers.
+
+The Zire 72 camera starts on the test pattern each run and goes back to it on a save, sleep, reset, a load and leaving the app; its source is never saved. The core crops the centre of each picture to the size the camera asks for and scales it. On desktop, with `camera-mode frames` the core makes `.camera-frames` in the machine folder (deleted when the core quits) and the frontend writes into it: 64 header bytes, little-endian, then the pixels. The header is `FrondCam`, version 1, capacity (1280 x 960 x 4 bytes), a sequence the writer makes odd before writing and even after, then format (1 RGB24, 2 RGBA, 3 I420, 4 NV21, 5 YUYV), width, height, a clockwise rotation (0, 90, 180, 270) and flags (1 mirror, 2 limited-range YUV). The core reads the newest whole frame each time the camera takes one.
 
 ### Psion Series 7, netBook and netPad
 
@@ -524,6 +549,15 @@ Start the native core with `--pc-link-cable`, or attach the cable through the co
 | `pc-files-put-replace` | Hex phone path, newline, hex absolute host path | Send a file to the phone and replace the destination after the new file is complete. |
 | `pc-files-mkdir` | Hex phone path | Make a folder. |
 | `pc-files-delete` | Hex phone path with a trailing slash for a folder | Delete a file or empty folder. |
+| `phone-sync` | None | `synced`: Contacts, Calendar and Tasks with the Sync Manager profile. Attaches the cable for the sync if it's off. The message says what moved. Queued `.sis` files are installed after. |
+| `install` | Host `.sis` file | `installed`: queues the file in the profile and gives it to the phone's own installer. |
+| `phone-backup` | None | `done`: everything on C: and the Memory Stick, as a zip in the profile's `Phone backups` folder. Restarts the phone twice. |
+| `phone-backups` | None | `backups`: this model's backups in the profile, newest first, a hex name per line. |
+| `phone-restore` | A name from `phone-backups` | `done`: makes C: the same as the backup and puts its card files back. If it fails or is cancelled, the phone and card go back to how they were. |
+
+`install`, `phone-backup` and `phone-restore` use the profile as `phone-sync` does. While one runs, `job-progress` events have text to show, and the installer's questions come as `job-question` events: `notice`, `confirm`, `choose` or `options`, then the text and each item in hex, a line each, with `1` or `0` before an option for on or off. Answer with a `job-answer` request with ID 0: the job's ID, a space and `no`, or `yes` followed by a space and the chosen item's number or a `1` or `0` for each option.
+
+`phone-sync` needs `--sync-machine`, and uses the profile from `--sync-profile`, else the machine's assignment, else Default. It adds a Frond profile to the phone's Remote sync over ConSvr (TCP 20000) and starts it. The phone then posts SyncML 1.0 messages to `http://169.254.1.1:8080/sync`, one session for each database, and Frond answers as the server. Items are vCard 2.1 and vCalendar 1.0. A session's changes to the profile are kept together when the phone has reported on it, and dropped if it breaks off. `cancel-files` with the job ID stops it.
 
 When reopening a connected save, pass `--pc-link-cable` to attach the cable and let the phone register again. The `pc-link` event reports changes to the link state. File commands take paths such as `C:/Documents/example.jpg`. The `file-progress` event keeps the control request open during a transfer.
 
@@ -536,6 +570,12 @@ The BE-300 supports list, get, put, put-replace and file deletion. Folder creati
 | Command | Argument | Reply |
 | --- | --- | --- |
 | `pc-files-close` | None | Release the BE-300 dock and return `closed`. |
+
+### Nokia 9300
+
+Pass the stock `.c01` file with `--device nokia-9300` for 05.22, or `--device nokia-9300i` or `--device nokia-9500` with the model’s own 06.27 set. Supply the matching flash files with `--nokia-language FILE` and `--nokia-user FILE`. Saved machines include the firmware.
+
+Send `fold` with `open` or `closed` to change views. With no argument it reports the current view. The `fold` event reports a change. Use `pc-link-mode` and `pc-link-state` for the USB cable. `nokia-pc-files` returns the PC Suite root drive listing as XML. `phone-sync` uses the assigned Sync Manager profile and exchanges PIM data over USB OBEX.
 
 ### Psion PLP
 
@@ -558,7 +598,7 @@ The Revo and Series 5mx families, Series 5, Osaris, Geofox One, Series 7, netBoo
 
 `psion-sync` takes no argument. With the profile from `--sync-profile`, else the machine's assignment, else Default (the device key is `--sync-machine`, else `psion:` and the Psion's creation date), it reads `C:\System\Data\Contacts.cdb` and `C:\Documents\Agenda` with Contacts, Agenda and the other programs closed, keeps the Psion's copies in the profile, merges both ways and writes a changed file as `.frond`, deletes the original and renames it in. The profile's changes are kept only once the whole job has worked, programs restarted included. If it fails or is cancelled, the checkpoint loads and the profile goes back too. `cancel-files` with the job ID cancels it. Contacts.cdb has to exist, so a Psion that never opened Contacts says to open it once. The reply message says what moved, for example `Contacts synced: 2 to the Psion, 5 from it, 1 deleted.` and the same for Agenda, or why the Agenda was left as it is.
 
-Contacts map title, names, company, job title, web page, notes, both addresses and the phone and e-mail fields. Birthday, the display name and fields Frond doesn't know stay on the Psion. The Agenda maps timed and untimed entries, events, anniversaries, repeats Palm can express (with exceptions), alarms on timed entries, titles and notes, private as secret, and to-dos as tasks with the list as the category. Formatted titles and notes are read as plain text: they stay as they are while the text doesn't change, and are written plain when it does. Entries over several days, repeating to-dos and the like stay on the Psion only. Calendar, Tasks and Contacts each have their own conduit action in the profile.
+Contacts map title, names, company, job title, web page, notes, birthday, both addresses and the phone and e-mail fields. The display name and fields Frond doesn't know stay on the Psion. The Agenda maps timed and untimed entries, events, anniversaries, repeats Palm can express (with exceptions), alarms on timed entries, titles and notes, private as secret, and to-dos as tasks with the list as the category. Formatted titles and notes are read as plain text: they stay as they are while the text doesn't change, and are written plain when it does. A timed entry can end on a later day unless it repeats. Events over several days, repeating to-dos and the like stay on the Psion only. Calendar, Tasks and Contacts each have their own conduit action in the profile.
 
 ### HP iPAQ h4350
 
@@ -584,7 +624,8 @@ The positional firmware argument accepts a Sharp NAND backup. Use the matching d
 | `maemo-location` | `off`, `manual LAT,LON`, `host`, `fix LAT,LON` or `unavailable` | Sets the N810 serial GPS. An empty argument reads the source. |
 | `maemo-fm` | `off` or `HZ WAV_PATH` | Sets or reads the N800 or N900 FM station audio input. The WAV uses 44.1 kHz, 16-bit stereo PCM. |
 | `maemo-acceleration` | `X Y Z` | Sets the N900 acceleration in milli-g. |
-| `maemo-light` | `BROAD IR` | Sets the two N900 light sensor readings. |
+| `maemo-light` | `BROAD IR` | Sets the N810 or N900 broadband and infrared readings (0–65535 each). |
+| `maemo-temperature` | `MILLI_C` | Sets N800 or N810 temperature in thousandths of a degree Celsius (−55000 to 125000). |
 | `maemo-proximity` | `near` or `far` | Sets the N900 proximity switch. |
 | `maemo-usb-host` | `off`, `keyboard`, `mouse` or an absolute disk image path | Controls the device on the N8x0 USB host connector. An empty argument reads the connection. |
 | `headphones-preference` | `in` or `out` | Same as `headphones`, with the attached CE-RH2 kept in place. |
@@ -833,6 +874,14 @@ Monitor commands:
 Breakpoints and snapshots aren't saved in sessions. On Android, Settings > Debugger > gdb server binds to loopback by default. Turn on **Allow gdb over the network** in the same settings before starting the machine to connect from another computer.
 
 ## 68k Palms (frond-68k)
+
+### Clipboard
+
+`--clipboard` lets Palm apps read and replace host clipboard text while the emulator window has focus. It is off by default. Only enable it for trusted software. The limit is 1,000 Palm bytes. Pasting uses the Western Palm character set and converts line endings to LF. An absent, oversized or unencodable host clip leaves the Palm clipboard alone.
+
+For another host, supply synchronous UTF-8 callbacks in `frondDevice::HostClipboard` (`core/src/common/device/HostClipboard.h`). On the emulator thread set `Feature::SetClipboardIntegration(host.active())` before each `RunEmulation`, then call `frondDevice::ServicePalmClipboard(host)` from `core/src/cloudpilot/frond/PalmClipboard.h` immediately afterwards. The host's `allowed` callback checks user consent and foreground status. Return `std::nullopt` when reading is unavailable. Keep callbacks non-throwing and outside any guest calls. Disable integration at shutdown.
+
+### Running the 68k core
 
 `frond-68k` runs the 68k Palms on the CloudpilotEmu 68k core: the DragonBall EZ ones (Palm IIIx, IIIe, IIIxe, IIIc, V, Vx, m100, m105, Palm OS 3.1 to 4.1), the Palm III (the original DragonBall 328, Palm OS 3.0) and the DragonBall VZ ones (m125, m130, m500, c500, m505, m515, m520, Dana, Palm OS 4.0 and 4.1). It is a separate program from `frond`, built by `make out/frond-68k` (the cloudpilot sources with `FROND_68K=1`, no network proxy, readline or Fast engine) and shipped in the Debian package as `/usr/lib/frond/frond-68k-core` beside `frond-core`. The desktop and Android apps start it for 68k devices. Run it by hand like this:
 
@@ -1094,6 +1143,45 @@ Use `frondRadio::MessagingCentre` in `core/src/common/radio/MessagingCentre.h`.
 - Use `Calls::Reject()` for a second call on a busy line. It leaves the current call’s audio intact. Use `ClearReceivedVoice()` on hold to clear only the incoming samples.
 - Use `Calls` for dialling, answering, hanging up and sending and receiving 8 kHz mono audio. Pass a cellular link for GSM. The default line echoes the CDMA test call.
 - Include `radio/MessagingFax.h` for `Fax`. Use `Publish` for each completed TIFF and `Pages` and `Read` with the machine’s cards folder. These operations also work when the machine is stopped.
+
+## Recovering organiser links
+
+When two unlinked records have the same contents as the handheld stores them, Frond links them one for one. A name, phone number, event title and date, task title or memo heading can suggest a match. A record with no candidate syncs as a new record.
+
+- In a device session, look for `SyncChange::possibleMatch` on a conflict. Set `JobControl::decideMatch` to handle these separately, or use `decide` for all conflicts. Check `allowed` before offering a choice. Private comparisons hide both records and rule out overwriting either one.
+- Return `handheld` or `computer` to use that version, `both` to keep the records separate or `defer` to ask again next time. With several candidates, keeping two separate can lead to another question. A missing answer defers the match. In a preview, pass decisions by change ID with the plan's token.
+- On Windows Mobile 5 and 6 a new or reset partnership can take an extra round. With two-way sync and existing profile records, Frond waits for the handheld's upload before offering unmatched records. A deferred match stays on hold across syncs.
+
+## Finding duplicate organiser records
+
+Sync the handheld first to include its latest changes. In Sync Manager open Find duplicates for that profile. After a merge or undo, sync again to apply the changes to the handheld. Each handheld uses its usual sync settings.
+
+For a client using `SyncProfile`, take the profile's `ProfileSyncLock` for each operation and release it while the user decides.
+
+- `FindDuplicates` returns identical pairs first, then possible matches. It includes records with separate handheld links. It leaves out private, archived and deleted records and records waiting for a sync decision or an unfinished write. A shared note, address and birthday, or time and place can suggest a pair after a name or title changes.
+- Pass `more` and advance `skip` by the number of pairs returned. Each page holds up to 100 pairs or about 8 MiB, with at least one pair when there are results. Start over after a change.
+- Pass a pair to `ResolveDuplicates` with the preferred record in `a`. It fills empty fields from `b` and marks `b` deleted. Only identical pairs can be merged in a batch. Pass true for `keepSeparate` to exclude a pair from later scans. Skipping a pair leaves it for another scan.
+- Offer `UndoDuplicates` when `canUndo` is true. The profile keeps one merge or batch across restarts. Undo checks the records again and refuses to overwrite later edits. If a merge or undo fails because the records changed, scan again.
+
+## Organiser sync on a Palm
+
+`frondDevice::PalmSession` (`core/src/common/device/PalmDevice.h`) previews and syncs contacts, calendar, tasks and memos.
+
+- Open a session with `OpenPalm`, or lend it the client of a HotSync that's running with `BorrowPalm`. The handheld needs a HotSync user, or the sync ends with `refused`.
+- Call `PreviewSync`, show the plan, then call `Sync` with the plan's token in `expected`. If either side changed since, it ends with `changed` and you start again from a new preview.
+- Set `JobControl::decide` for conflicts and kinds with a preview rule. Return nothing until there is an answer, the session keeps the handheld on the line meanwhile. What you defer comes up again on the next sync, and the handheld keeps its own marks for that kind.
+- After `uncertain` or `disconnected`, open a new session and sync again. What did arrive is found there.
+- Set `SyncRequest::linkIdentical` for the first sync of a profile that lost its links. This also checks for contacts with a missing photo and asks about every batch of deletions in `decideRemovals`.
+- With a borrowed session, write the handheld's last sync computer (`WriteUserInfo`) and end the HotSync yourself.
+
+## Organiser sync on a Pocket PC 2003
+
+A Windows Mobile session on the legacy route (`core/src/common/device/WindowsMobileDevice.h`) syncs contacts, calendar, tasks and memos with Pocket Outlook, with the same calls and rules as on a Palm.
+
+- Open a session with `OpenWindowsMobile`. For a lent RAPI client, pass `BorrowWindowsMobile` a `NetworkLink` that listens on port 5678 as `replication`. Without it that session has no organiser sync.
+- `PreviewSync` changes nothing on the handheld. A `Sync` that has something to do sets up this computer's partnership, and ends with `refused` when both places are taken or the user connected as a guest.
+- Memos need a rule or a choice in the profile, or only the handheld's come over. Private ones go only with `privates` in the rule. Notes with a drawing stay on the handheld and count as `unsupported`.
+- `SyncRequest::linkIdentical` isn't needed, identical records are always linked.
 
 ## Treo 650 phone
 
@@ -1413,3 +1501,7 @@ For PC Card controls, slot numbers start at 1. The model and slot determine whic
 | `newton-card-protect SLOT MODE` | Set an ejected storage card to `locked` or `unlocked`. |
 
 For insert and create, prefix `locked` or `unlocked` with `replace-` to replace an ejected storage image after confirming. File paths are absolute.
+
+### Host notifications
+
+`HostNotifications.h` gates vibration by device, user preference and foreground state. Guests drive their own alarms through sound, LEDs and vibration. The Messaging Centre shows one cue for a batch of messages from other machines while the conversation is open. It keeps only the newest incoming row ID in memory. The public Android print notice says “Print ready”.

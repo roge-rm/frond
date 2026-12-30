@@ -6,7 +6,9 @@
 #include <vector>
 
 #include "radio/MessagingCentre.h"
+#include "HostNotifications.h"
 
+class QTimer;
 class QComboBox;
 class QLabel;
 class QListWidget;
@@ -45,6 +47,9 @@ private:
     std::vector<frondRadio::MessagingCentre::Message> shown;
     QByteArray picture;
     QComboBox* to = nullptr;
+    frondNotifications::Incoming incoming;
+    QLabel* cue = nullptr;
+    QTimer* clearCue = nullptr;
     QLabel* error = nullptr;
     QListWidget* list = nullptr;
     QListWidget* faxList = nullptr;

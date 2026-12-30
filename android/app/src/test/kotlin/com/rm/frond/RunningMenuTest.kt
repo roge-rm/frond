@@ -30,6 +30,13 @@ class RunningMenuTest {
         assertEquals(PhoneRadio(true, null, 0), PhoneRadio.parse("on - 0"))
         assertNull(PhoneRadio.parse("on in 32"))
     }
+    @Test fun pSeriesPhoneControls() {
+        for (id in listOf("sonyericsson-p800", "sonyericsson-p900", "sonyericsson-p910")) {
+            val phone = checkNotNull(Device.byId(id)) { id }
+            assertTrue(phone.phoneRadio && !phone.phoneRadioSwitch)
+            assertEquals("Off", rows(phone, RunningMenu.State(phonePowered = false)).first { it.id == RunningMenu.Id.PHONE }.value)
+        }
+    }
     private fun ids(device: Device) = rows(device).map { it.id }
 
     @Test fun everyDeviceGetsTheFixedRowsInOrder() {
@@ -110,13 +117,14 @@ class RunningMenuTest {
         assertTrue(RunningMenu.Id.SYNC_MANAGER in ids(revo))
     }
 
-    @Test fun pSeriesOffersCableFilesInSyncManager() {
+    @Test fun pSeriesSyncsAndOffersCableFilesInSyncManager() {
         for (model in listOf("p800", "p900", "p910")) {
             val phone = Device.byId("sonyericsson-$model")!!
             assertEquals(SyncProtocol.PC_LINK, SyncProtocol.forDevice(phone))
             assertEquals("symbian", SyncProtocol.deviceKind(SyncProtocol.forDevice(phone)))
             assertTrue(RunningMenu.Id.SYNC_MANAGER in ids(phone))
-            assertFalse(SyncProtocol.startsFromBar(phone))
+            assertTrue(SyncProtocol.startsFromBar(phone))
+            assertEquals("phone-sync", SyncProtocol.forDevice(phone)?.startCommand)
             assertFalse(RunningMenu.Id.PC_LINK in ids(phone))
         }
     }
@@ -176,11 +184,13 @@ class RunningMenuTest {
 
     // Hardware a device doesn't have isn't listed; what it has and Frond runs works, with no note.
     @Test fun absentHardwareIsHidden() {
+        // These machines configure mobile data in the guest.
+        val guestNetwork = setOf("palm-tungsten-w", "nokia-9300", "nokia-9300i", "nokia-9500")
         for (device in Device.entries) {
             val byId = rows(device, RunningMenu.State(keyboard = false, network = NetworkMode.DISABLED)).associateBy { it.id }
             assertEquals(device.id, device.has(Device.INFRARED_KEYBOARD), RunningMenu.Id.KEYBOARD in byId)
             assertEquals(device.id, device.has(Device.MICROPHONE), RunningMenu.Id.MICROPHONE in byId)
-            assertEquals(device.id, device.has(Device.NETWORK) && device.id != "palm-tungsten-w", RunningMenu.Id.NETWORK in byId)
+            assertEquals(device.id, device.has(Device.NETWORK) && device.id !in guestNetwork, RunningMenu.Id.NETWORK in byId)
             for (id in listOf(RunningMenu.Id.KEYBOARD, RunningMenu.Id.MICROPHONE, RunningMenu.Id.NETWORK))
                 byId[id]?.let { assertEquals(device.id, it.enabled, it.note == null) }
         }

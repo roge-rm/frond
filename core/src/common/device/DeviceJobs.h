@@ -73,6 +73,8 @@ struct JobControl {
     // under a rule or askAllRemovals is deferred.
     std::function<std::optional<bool>(const SyncRemovals&)> decideRemovals{};
     uint64_t deadlineMs{0};  // for the whole job, 0 for none
+    // For clients that only ask about uncertain links. Otherwise decide gets those too.
+    std::function<std::optional<SyncDecision>(const SyncChange&)> decideMatch{};
 };
 
 struct Skipped {
@@ -127,9 +129,19 @@ struct SyncRequest {
     bool previewAll{false};  // as if every kind had a preview rule
     // Every batch of deletions is asked about, by kind and side, with or without a rule. Nothing else is.
     bool askAllRemovals{false};
+    // Palm only, for a profile that lost its links, as after a recovery. The first time all of a kind was read, records
+    // that say the same on both sides, category and privacy included, are linked one for one where neither has a link.
+    // Every batch of deletions is asked about in that sync.
+    bool linkIdentical{false};
     // What was decided on the preview, by the id of a change or of removals (apply or defer). Needs expected. These go
     // before JobControl's questions.
     std::map<std::string, SyncDecision> decisions{};
+    // For a caller in the middle of a longer sync of its own with this device, on a borrowed session, as Frond's sync
+    // manager. It holds the profile's lock, and does the log, the last sync and an overwrite's recovery copy itself.
+    bool within{false};
+    // Palm only, and only with within: this profile was the last to finish a sync with the handheld, so the marks there
+    // say what changed since and only that is read.
+    bool trustMarks{false};
 };
 
 }  // namespace frondDevice

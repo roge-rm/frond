@@ -1,4 +1,5 @@
 #include "UsbBusHost.h"
+#include "HardwareLab.h"
 
 #include "CPCrc.h"
 #include "RndisHost.h"
@@ -210,6 +211,14 @@ void UsbBusHost::FailBulk(const char* why) {
 bool UsbBusHost::ReadStringDescriptor(uint8_t index,uint16_t language) {
     if(phase!=Phase::running || control.active || inFlight != Token::none || clearHalt) return false;
     StartControl(0x80,6,uint16_t(0x0300|index),language,255, Completion::external);
+    Poke();
+    return true;
+}
+
+bool UsbBusHost::SelectAlternateSetting(uint8_t interface, uint8_t alternate) {
+    if (mode != Mode::enumerationOnly || phase != Phase::running || control.active ||
+        inFlight != Token::none || clearHalt) return false;
+    StartControl(0x01, 11, alternate, interface, 0, Completion::external);
     Poke();
     return true;
 }
@@ -1209,7 +1218,9 @@ void UsbBusHost::FinishTransaction() {
                     return;
                 }
             }
-            const R r = addressed ? u.EpIn(inFlightEndpoint, data, &size) : R::Timeout;
+            const R r = !addressed ? R::Timeout :
+                        std::exchange(frondLab::Current().usb.stall, false) ? R::Stall :
+                        u.EpIn(inFlightEndpoint, data, &size);
             if (r == R::Ack) {
                 bulkTimeouts = 0;
                 if (size > inMps) return FailBulk("oversized bulk IN packet");
@@ -1282,7 +1293,9 @@ void UsbBusHost::FinishTransaction() {
             return;
         }
         case Token::bulkOut: {
-            const R r = addressed ? u.EpOut(inFlightEndpoint, outPacket, outFlightSize) : R::Timeout;
+            const R r = !addressed ? R::Timeout :
+                        std::exchange(frondLab::Current().usb.stall, false) ? R::Stall :
+                        u.EpOut(inFlightEndpoint, outPacket, outFlightSize);
             if (r == R::Ack) {
                 bulkTimeouts = 0;
                 // Give the stock iPAQ USB serial driver time to drain its receive buffer.

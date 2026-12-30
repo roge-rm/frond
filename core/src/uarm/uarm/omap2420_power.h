@@ -1,6 +1,7 @@
 #ifndef FROND_OMAP2420_POWER_H
 #define FROND_OMAP2420_POWER_H
 
+#include "helen_keyboard.h"
 #include "omap2420_audio.h"
 #include "omap2420_camera.h"
 #include "omap2420_input.h"
@@ -28,6 +29,13 @@ public:
         const uint8_t old = registers[0x39];
         registers[0x39] = (old & ~bit) | (open ? 0 : bit);
         if (old != registers[0x39]) registers[0x19] |= bit;
+    }
+
+    // The E90 routes the switch to GPIO33 and Menelaus slot 0. Its interrupt goes to GPIO60.
+    void updateE90CardPins(std::array<omap2420::Gpio, 4>& gpio, bool switchHigh) {
+        setCover(0, !switchHigh);
+        gpio[1].set(33 - 32, switchHigh);
+        gpio[1].set(60 - 32, !irq());
     }
 
     bool irq() const {
@@ -197,6 +205,7 @@ class Omap2420I2c {
 public:
     explicit Omap2420I2c(bool hasMenelaus = false) : hasMenelaus(hasMenelaus) {}
     void attachCodec(NokiaN810Aic33* device) { codec = device; }
+    void attachE90Keyboard(HelenKeyboard* device) { e90Keyboard = device; }
     void attachKeyboard(NokiaN810Keyboard* device) { keyboard = device; }
     void attachTemperature(NokiaN8x0Tmp105* device) { temperature = device; }
     void attachLight(NokiaN810Tsl2563* device) { light = device; }
@@ -275,12 +284,15 @@ private:
         latched = 0;
         active = busy = false;
         selectedKeyboard = keyboard && slaveAddress == NokiaN810Keyboard::address;
+        selectedE90Keyboard = e90Keyboard && slaveAddress == HelenKeyboard::address &&
+                              !e90Keyboard->inReset && !(control & transmitting);
         selectedCodec = codec && slaveAddress == NokiaN810Aic33::address;
         selectedTemperature = temperature && slaveAddress == NokiaN8x0Tmp105::address;
         selectedLight = light && slaveAddress == NokiaN810Tsl2563::address;
         selectedRadio = radio && radio->present() && slaveAddress == NokiaN800Tea5761::address;
         selectedCamera = camera && camera->present() && slaveAddress == NokiaN8x0Tcm825x::address;
-        if (!selectedKeyboard && !selectedCodec && !selectedTemperature && !selectedLight && !selectedRadio && !selectedCamera &&
+        if (!selectedKeyboard && !selectedE90Keyboard && !selectedCodec && !selectedTemperature &&
+            !selectedLight && !selectedRadio && !selectedCamera &&
             !(hasMenelaus && slaveAddress == NokiaN8x0Menelaus::address)) {
             latched = nack;
             return;
@@ -309,6 +321,11 @@ private:
     void transfer(bool write, uint32_t& value, unsigned width) {
         if (!write) value = 0;
         if (!active || write != bool(control & transmitting)) return;
+        if (selectedE90Keyboard && (write || e90Keyboard->inReset)) {
+            active = busy = false;
+            latched = nack;
+            return;
+        }
         const unsigned bytes = std::min<unsigned>(count, width);
         for (unsigned i = 0; i < bytes; ++i) {
             if (write) {
@@ -323,6 +340,7 @@ private:
             } else {
                 uint8_t byte;
                 if (selectedKeyboard) byte = keyboard->receive();
+                else if (selectedE90Keyboard) byte = e90Keyboard->read();
                 else if (selectedCodec) byte = codec->receive();
                 else if (selectedTemperature) byte = temperature->receive();
                 else if (selectedLight) byte = light->receive();
@@ -345,6 +363,8 @@ private:
     const bool hasMenelaus;
     NokiaN8x0Menelaus menelaus;
     NokiaN810Keyboard* keyboard = nullptr;
+    HelenKeyboard* e90Keyboard = nullptr;
+    bool selectedE90Keyboard = false;
     NokiaN810Aic33* codec = nullptr;
     NokiaN8x0Tmp105* temperature = nullptr;
     NokiaN810Tsl2563* light = nullptr;

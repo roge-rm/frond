@@ -209,6 +209,14 @@ class RunningModel(
     // Cancel runs cancel.
     @Volatile private var linkCancel: (() -> Unit)? = null
 
+    fun beginAutosave(): Boolean {
+        if (busy != null || waitingForGdb) return false
+        busy = "Saving"
+        return true
+    }
+
+    fun finishAutosave() { busy = null }
+
     fun beginLinkJob(label: String, newtonDock: Boolean = false, cancel: () -> Unit): Boolean {
         if (busy != null) return false
         busy = label
@@ -604,7 +612,11 @@ class RunningModel(
 
     internal val springboardGps = if ((device.springboard || device.id == "nokia-n810" || device.rx5915) && link != null)
         SpringboardLocation(activity.applicationContext, activity.lifecycleScope, link,
-            if (device.rx5915) "gps-location" else if (device.id == "nokia-n810") "maemo-location" else "springboard-location") else null
+            when {
+                device.rx5915 -> LocationSource.Receiver.BuiltIn
+                device.id == "nokia-n810" -> LocationSource.Receiver.Serial
+                else -> LocationSource.Receiver.Springboard
+            }) else null
 
     private var maemoSwitches by mutableStateOf<Map<String, Boolean>>(emptyMap())
     fun maemoSwitch(command: String): Boolean? = maemoSwitches[command]
@@ -621,6 +633,11 @@ class RunningModel(
             activity.runOnUiThread { maemoSwitches = maemoSwitches + (command to (result.message == "on")) }
             null
         }
+    }
+
+    fun setSensor(command: String, reading: String) = device("Setting sensor", "Couldn't set the sensor", false) { l ->
+        val reply = l.request(command, reading, timeoutSeconds = 5)
+        if (reply.ok) null else reply.message
     }
 
     fun setMaemoFm(hz: Int, uri: Uri?) = device("Changing FM station", "Couldn't use the FM station", false) { l ->
@@ -1166,18 +1183,33 @@ class RunningModel(
     var appsNote by mutableStateOf<String?>(null)
         private set
 
-    fun loadApps() {
+    var retrySleepingList = false
+        private set
+
+    fun loadApps(retry: Boolean = false) {
         val d = databases ?: return
         if (waitingForGdb) return
         activity.lifecycleScope.launch {
             var note: String? = null
+            retrySleepingList = false
+            var asleep = false
             apps = withContext(Dispatchers.IO) {
-                try { RunningSheets.applications(d.list()) } catch (e: Exception) {
-                    Log.w(FrondActivity.TAG, "application list: ${e.message}")
-                    if (e is PalmDatabases.Failed && e.code == "asleep") note = "The device is asleep"
+                try {
+                    if (retry && device.id == "palm-tx" && d.sleepingList("busy")) {
+                        asleep = true
+                        note = "The device is asleep"
+                        emptyList()
+                    } else d.applications()
+                } catch (e: Exception) {
+                    val code = (e as? PalmDatabases.Failed)?.code.orEmpty()
+                    Log.w(FrondActivity.TAG, "Application list failed: ${code.ifEmpty { "invalid" }}")
+                    if (e is PalmDatabases.Failed && device.id == "palm-tx") note = e.message
+                    asleep = d.sleepingList(code)
+                    if (asleep) note = "The device is asleep"
                     emptyList()
                 }
             }
+            retrySleepingList = asleep
             appsNote = note
         }
     }
@@ -1283,10 +1315,10 @@ class RunningModel(
         activity.runOnUiThread { activity.finish() }
     }
 
-    fun delete(name: String) = palm("Deleting", "Couldn't delete") { d ->
+    fun delete(app: PalmDatabases.Info) = palm("Deleting", "Couldn't delete") { d ->
         try {
-            d.deleteApplication(name)
-            activity.runOnUiThread { note = "$name deleted" }
+            d.remove(app)
+            activity.runOnUiThread { note = "${app.name} deleted" }
         } finally {
             activity.runOnUiThread { loadApps() }
         }
@@ -1539,17 +1571,20 @@ class RunningModel(
     var microphone by mutableStateOf("off")
         private set
     private val microphoneOwner = FrondActivity.running
+    private var microphoneRevision = 0L
 
     fun readMicrophone() {
         if (!device.microphone) return
+        val revision = ++microphoneRevision
         activity.lifecycleScope.launch {
             val state = withContext(Dispatchers.IO) { link?.request("microphone-state", timeoutSeconds = 10) }
-            if (state?.ok == true && microphone != "pending") microphone = state.message
+            if (state?.ok == true && revision == microphoneRevision && microphone != "pending") microphone = state.message
         }
     }
 
     fun changeMicrophone(on: Boolean) {
         if (!device.microphone || FrondActivity.running !== microphoneOwner) return
+        microphoneRevision++
         microphoneOwner?.microphoneOnReturn(on)
         val id = sessionId ?: return
         try { Sessions.updateSettings(activity.applicationContext, id) { it.copy(microphone = on) } }
@@ -1563,7 +1598,9 @@ class RunningModel(
 
     // The core's microphone state as it changed, unless a request of ours is waiting.
     fun acceptMicrophone(state: String) {
-        if (device.microphone && microphone != "pending") microphone = state
+        if (!device.microphone) return
+        microphoneRevision++
+        microphone = HostAudio.captureEvent(microphone, state)
     }
 
     // The request has gone to the core: reads what it says now.
@@ -2294,7 +2331,7 @@ class RunningModel(
 
     fun readZaurusRemote() {
         val l = link ?: return
-        if (!device.zaurus || device.zaurusTosa || waitingForGdb || busy != null) return
+        if (!device.hostInput.remote || waitingForGdb || busy != null) return
         zaurusRemoteAttached = null
         activity.lifecycleScope.launch {
             val reply = withContext(Dispatchers.IO) { l.request("zaurus-remote-state", timeoutSeconds = 5) }
@@ -2389,7 +2426,7 @@ class RunningModel(
         val l = link ?: return
         if (!device.runs(Device.LID) || waitingForGdb) return
         activity.lifecycleScope.launch {
-            val reply = withContext(Dispatchers.IO) { l.request("treo-lid", timeoutSeconds = 5) }
+            val reply = withContext(Dispatchers.IO) { l.request(device.lidCommand, timeoutSeconds = 5) }
             if (reply.ok && link === l) treoLid = reply.message
         }
     }
@@ -2798,12 +2835,20 @@ class RunningModel(
         }
     }
 
-    // A Psion's C: drive over the serial PLP link: Files…, Install, Back up and Restore.
-    val psion: PsionFiles? = if (device.epoc && device.serialPort && link != null) PsionFiles(activity, link, object : PsionFiles.Jobs {
+    private fun linkJobs() = object : PsionFiles.Jobs {
         override fun beginLinkJob(label: String, cancel: () -> Unit) = this@RunningModel.beginLinkJob(label, cancel = cancel)
         override fun relabelLinkJob(label: String) { if (linkCancel != null) busy = label }
         override fun endLinkJob() = this@RunningModel.endLinkJob()
-    }) {} else null
+    }
+
+    // A Sony Ericsson phone's Install, Back up and Restore over its PC link.
+    val phoneJobs: PhoneJobs? = if (device.rita && link != null) PhoneJobs(activity, link, linkJobs()) else null
+
+    // A question from the phone's installer, from an install or a sync.
+    fun phoneQuestion(event: String) { if (busy != null) phoneJobs?.ask(event) }
+
+    // A Psion's C: drive over the serial PLP link: Files…, Install, Back up and Restore.
+    val psion: PsionFiles? = if (device.epoc && device.serialPort && link != null) PsionFiles(activity, link, linkJobs()) {} else null
 
     fun openPsion() {
         val p = psion ?: return

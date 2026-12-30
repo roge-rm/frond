@@ -40,6 +40,9 @@ class PrintNotices(private val context: Context, private val device: Device) {
         )
         manager.notify(ID, Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification).setContentTitle(title).setContentText(text)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(Notification.Builder(context, CHANNEL)
+                .setSmallIcon(R.drawable.ic_notification).setContentTitle(publicTitle).build())
             .setContentIntent(open).setAutoCancel(true).build())
     }
 
@@ -48,6 +51,7 @@ class PrintNotices(private val context: Context, private val device: Device) {
     companion object {
         const val CHANNEL = "print"
         const val ID = 41
+        const val publicTitle = "Print ready"
 
         // The notification's title and text for the held jobs, each (printer, bytes); null with none.
         fun text(device: String, held: List<Pair<String, Long>>): Pair<String, String>? = when (held.size) {
