@@ -123,6 +123,7 @@ struct Part {
     // Links that aren't in the profile as they count here, and what is settled by them.
     std::vector<PimLink> added;
     std::vector<int64_t> settled, former;
+    std::set<int64_t> held;  // linked before, and a list that isn't whole doesn't have them, so they can still be there
     bool news{false};  // one of those says something new
     bool chosen{true};
     std::vector<std::string> refused;  // versions the handheld refused, the last one at the end
@@ -401,7 +402,7 @@ class Job {
         const std::string at = ScopeOf(p);
         std::string error;
         p.raws.clear(), p.guests.clear(), p.left.clear(), p.paths.clear(), p.theirs.clear(), p.links.clear(), p.before.clear();
-        p.revisions.clear(), p.added.clear(), p.settled.clear(), p.former.clear(), p.refused.clear();
+        p.revisions.clear(), p.added.clear(), p.settled.clear(), p.former.clear(), p.held.clear(), p.refused.clear();
         p.unsupported = p.privates = 0;
         p.news = false;
         p.chosen = !notes || judge.Rule(PimKind::memos) || profile.PimActionChosen(key, PimKind::memos);
@@ -497,6 +498,9 @@ class Job {
         for (const auto& [record, sent] : pending)
             if (!linked.count(record) && !p.complete)
                 Stop(ErrorCode::incomplete, "The handheld didn't list all of its records, and one of them may be from a sync that was cut short.", p.Of().type);
+        if (!p.complete)
+            for (const auto& [record, was] : former)
+                if (!linked.count(record)) p.held.insert(record);
 
         match([&](uint32_t id) {
             // Files of Notes sync as files, and a private memo's stays what it is.
@@ -722,8 +726,9 @@ class Job {
         bool Direct() const override { return writes; }
         bool Has(uint32_t id) const override { return p.left.count(id) || !p.complete; }
         bool Leaves(const PimRecord& local) const override {
-            return p.Of().notes && (job.Stays(p, local) || (!p.chosen && !p.theirs.count(local.id)) ||
-                                    (p.action == PimAction::handheldOverwrites && !Fits(local)));
+            return p.held.count(local.id) ||
+                   (p.Of().notes && (job.Stays(p, local) || (!p.chosen && !p.theirs.count(local.id)) ||
+                                     (p.action == PimAction::handheldOverwrites && !Fits(local))));
         }
         bool Keeps(uint32_t id) const override {
             const auto raw = p.raws.find(id);
@@ -1036,7 +1041,7 @@ class Job {
         if (!judge.Receipt(kind).deferred) {
             Transaction change(profile);
             for (const auto record : p.former)
-                if (const auto local = profile.FindPimRecord(record); !p.Of().notes || !local || !local->secret)
+                if (const auto local = profile.FindPimRecord(record); !p.held.count(record) && (!p.Of().notes || !local || !local->secret))
                     Must(profile.RemovePimLink(at + "/former", uint32_t(record), error), error);
             change.Commit();
             Must(profile.FinishPimAction(key, kind, p.action, error), error);

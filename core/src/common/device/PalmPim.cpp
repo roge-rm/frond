@@ -145,7 +145,7 @@ class Book final : public PimBook {
     }
 
     bool Put(uint32_t id, const PimRecord& record, uint32_t& newId, std::string& hash, std::string& error) override {
-        newId = 0;
+        newId = put = 0;
         PalmCategories with = categories;
         DlpRecord out;
         std::string why;
@@ -175,7 +175,7 @@ class Book final : public PimBook {
         Sent(s.dlp.WritePimRecord(*handle, out, newId));
         if (id && newId != id) Stop(ErrorCode::badData, p.db.name, "The handheld gave a record another ID.");
         marks[newId] = hash;
-        sent[newId] = HasPalmPhoto(p.db.kind, p.db.format, out.data);
+        sent[put = newId] = HasPalmPhoto(p.db.kind, p.db.format, out.data);
         return true;
     }
     // Which contacts there have a photo now, as far as links say. A change that waits doesn't count yet.
@@ -191,7 +191,13 @@ class Book final : public PimBook {
     }
     const PalmCategories& Categories() const { return categories; }
     bool Linked(const PimRecord& record, std::string& error) override {
-        return !handle || profile.ClearPendingPimWrite(scope, record.id, error);
+        if (!handle) return true;
+        if (!profile.ClearPendingPimWrite(scope, record.id, error)) return false;
+        if (p.db.kind != PimKind::contacts || !put || sent.at(put) == (p.photos.count(put) != 0)) return true;
+        // Saved with the link, so an edit there after a sync that was cut off doesn't pass for a removed photo.
+        if (sent.at(put)) p.photos.insert(put);
+        else p.photos.erase(put);
+        return profile.SetDeviceValue(scope, palmPhotosKey, WritePalmPhotos(p.photos), &error);
     }
     bool Remove(uint32_t id, std::string&) override {
         marks.erase(id);
@@ -243,6 +249,7 @@ class Book final : public PimBook {
     PalmCategories categories;
     std::map<uint32_t, std::string> marks;
     std::map<uint32_t, bool> sent;  // whether with a photo
+    uint32_t put{0};                // the last one, if it was written
     uint32_t made{0xffffffff};  // no real one has more than 24 bits
 };
 
