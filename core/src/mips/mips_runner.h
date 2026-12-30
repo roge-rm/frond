@@ -1041,7 +1041,36 @@ class MipsRunner {
                     block = nullptr;
                     continue;
                 }
+#if defined(FROND_MIPS_DISPATCH) && (defined(__GNUC__) || defined(__clang__))
+                // A failed memory operation can evict the code translation.
+                if (direct && dispatchEnabled && quickDispatch(c) &&
+                    mapped(c, va, pa, 4, false) && uint64_t(pa) + 4 <= ram.size) {
+                    block = nullptr;
+                    unsigned bits;
+                    memcpy(&bits, ram.base + pa, 4);
+                    c.refill = c.uncached = false;
+                    c.cop = 0;
+                    c.timed = true;
+                    c.faultAddress = int32_t(pc);
+                    ++c.cost.cycles;
+                    touch<MipsBus::Fetch>(c, pc, pa, 4);
+                    fault = c.finishSystem(c.decodedStep(bits, 4, bits, mips16::Normal));
+                    ++done;
+                    ++c.jitInstructions;
+                    if (!after(pc, fault, c.cost.cycles - before)) break;
+                    continue;
+                }
+#endif
             }
+#if defined(FROND_MIPS_DISPATCH) && (defined(__GNUC__) || defined(__clang__))
+            if (direct && dispatchEnabled && quickDispatch(c)) {
+                block = nullptr;
+                ++done;
+                auto fault = c.stepSystem();
+                if (!after(pc, fault, c.cost.cycles - before)) break;
+                continue;
+            }
+#endif
             if (direct) p = guard(c, va, pa, size, false, false);
             Op* decoded = nullptr;
             bool dataMiss = false;

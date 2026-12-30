@@ -65,6 +65,17 @@ struct ShiftLoop {
     }
 } shiftLoop{};
 
+static unsigned linesBetween(unsigned first, unsigned last) {
+    return (~0u << ((first & 1023) >> 5)) & (~0u >> (31 - ((last & 1023) >> 5)));
+}
+
+static void loopFetched(MipsCpu& c, unsigned start, unsigned pa, unsigned last, unsigned mask) {
+    auto& fetch = c.cost.recent.instruction[(start >> 10) & 7];
+    unsigned physical = pa & ~1023u;
+    if (fetch.physical != physical || (mask & ~fetch.mask))
+        updateFetch(c, fetch, start, physical, last, mask);
+}
+
 public:
 uint64_t dispatchLoopOps{};
 private:
@@ -72,6 +83,9 @@ private:
                                     DispatchMemory& mem, unsigned room, unsigned& count,
                                     unsigned& clocks, unsigned& last, unsigned& state,
                                     unsigned& pairPc) {
+    bool committed = false;
+    const bool quick = quickDispatch(c) && !tagless;
+again:
     unsigned start = c.pc, gap = last - start;
     if (gap < 72 || gap >= 1024 || (start & 7) || room - count < 19 || (last ^ start) >= 1024) return false;
     auto head = ram.base + mem.physical + (start & 1023);
@@ -80,7 +94,7 @@ private:
     auto& s = shiftLoop;
     // Six instructions precede the shift and two follow its last slot.
     // If a later guard fails, keep the six completed instructions.
-    bool resumed = fast && s.distance && gap == s.distance + 32 && room-count >= 25 &&
+    bool resumed = !committed && fast && s.distance && gap == s.distance + 32 && room-count >= 25 &&
                    resumeShift(c, ram, pa, head, count, clocks, state, pairPc);
     if (resumed) {
         start += 24;
@@ -88,43 +102,48 @@ private:
         gap -= 32;
         last = start - 4;
     }
-    if (gap != s.distance || memcmp(s.code, head, 68) || memcmp(s.code + 17, head + gap - 4, 8)) {
+    if (!committed && (gap != s.distance || memcmp(s.code, head, 68) || memcmp(s.code + 17, head + gap - 4, 8))) {
         unsigned first;
         memcpy(&first, head, 4);
         if (first >> 26 == 6 && gap == 92 && fast && !resumed)
             return dispatchGraphics(mem, head, room, count, clocks, last, state, pairPc);
-        if (first >> 26 != 35 || !s.prepare(head, gap)) return resumed;
+        if (first >> 26 != 35 || !s.prepare(head, gap)) return resumed || committed;
     }
-    if (state != (s.issue[2] & 0x1ffff)) return resumed;
+    if (state != (s.issue[2] & 0x1ffff)) return resumed || committed;
 
     auto& r = c.r;
     unsigned frame = r[s.base] + s.offset, fp;
     if ((frame & 1023) > 1012 || !mapped(c, frame, fp, 4, true) ||
-        uint64_t(fp) + 12 > ram.size || (fp ^ pa) < 1024) return resumed;
+        uint64_t(fp) + 12 > ram.size || (fp ^ pa) < 1024) return resumed || committed;
     unsigned words[3];
     memcpy(words, ram.base + fp, sizeof words);
     unsigned table = words[0] + 4, tp;
-    if (!mapped(c, table, tp, 4, false) || tp >= ram.size) return resumed;
+    if (!mapped(c, table, tp, 4, false) || tp >= ram.size) return resumed || committed;
     // Stop before crossing a mapping or reading any pending frame write.
     unsigned end = std::min({(room-count)/19, (1024-(tp & 1023))/4, (ram.size-tp)/4});
     if (tp < fp) end = std::min(end, (fp-tp)/4);
-    else if (tp-fp < 12) return resumed;
-    if (!end) return resumed;
+    else if (tp-fp < 12) return resumed || committed;
+    if (!end) return resumed || committed;
 
     unsigned current = r[s.acc], remaining = r[s.remaining], stream = words[2];
     unsigned value, limit, i = 0;
     const unsigned tail = start + gap - 4;
+    // Separate 1 KiB regions of an 8 KiB way cannot evict each other.
+    bool separate = quick && ((frame ^ table) & 0x1c00);
     c.uncached = false;
     for (;;) {
         value = (current << 1) | bool(stream & s.mask);
         memcpy(&limit, ram.base + tp + i*4, 4);
         --remaining;
-        touch<MipsBus::Write>(c, frame, fp, 4);
-        if ((frame & 15) >= 8) touch<MipsBus::Write>(c, frame+8, fp+8, 4);
-        touch<MipsBus::Read>(c, table+i*4, tp+i*4, 4);
+        if (!separate) {
+            touch<MipsBus::Write>(c, frame, fp, 4);
+            if ((frame & 15) >= 8) touch<MipsBus::Write>(c, frame+8, fp+8, 4);
+            touch<MipsBus::Read>(c, table+i*4, tp+i*4, 4);
+        }
         bool taken = value >= limit;
         // Two taken branches restore the same predictor order on each trip.
-        if (!i || !taken || !remaining || c.config.branchEntries < 2 || (c.cp0.reg[16] & (1u << 16))) {
+        if (quick) clocks += unsigned(taken) * (1 + unsigned(remaining != 0)) * (vr4130Timing.taken - 1);
+        else if (!i || !taken || !remaining || c.config.branchEntries < 2 || (c.cp0.reg[16] & (1u << 16))) {
             c.pc = start + 60;
             c.predict(taken, tail);
             if (taken) {
@@ -133,7 +152,7 @@ private:
             }
         }
         if (!taken || !remaining) break;
-        touch<MipsBus::Read>(c, frame+4, fp+4, 4);
+        if (!separate) touch<MipsBus::Read>(c, frame+4, fp+4, 4);
         if (i+1 == end) break;
         ++i;
         current = value;
@@ -142,6 +161,12 @@ private:
 
     unsigned exit = value < limit ? 0 : remaining ? 2 : 1;
     unsigned address = table + i*4;
+    if (separate) {
+        quickTouch<MipsBus::Write>(c, frame, fp, 4);
+        if ((frame & 15) >= 8) quickTouch<MipsBus::Write>(c, frame+8, fp+8, 4);
+        for (unsigned j = 0; j <= i; j += 4 - (((tp >> 2) + j) & 3))
+            quickTouch<MipsBus::Read>(c, table+j*4, tp+j*4, 4);
+    }
     words[0] = address;
     words[1] = value;
     words[2] = stream << 1;
@@ -160,11 +185,17 @@ private:
     r[s.difference] = int32_t(address - r[s.origin]);
 
     // All fetches are on one page, so distinct lines use distinct sets.
-    unsigned mask = c.cp0.reg[16] & 32 ? 31 : 15;
-    auto fetch = [&](unsigned pc) { touch<MipsBus::Fetch>(c, pc, (pa & ~1023u) | (pc & 1023), 4); };
-    for (unsigned pc = start; pc <= start+64; pc = (pc | mask)+1) fetch(pc);
-    if (i || exit) fetch(tail);
-    if ((i || exit == 2) && !((tail+4) & mask)) fetch(tail+4);
+    if (quick) {
+        unsigned bits = linesBetween(start, start+64);
+        if (i || exit) bits |= linesBetween(tail, tail + 4*(i || exit == 2));
+        loopFetched(c, start, pa, tail+4, bits);
+    } else {
+        unsigned mask = c.cp0.reg[16] & 32 ? 31 : 15;
+        auto fetch = [&](unsigned pc) { touch<MipsBus::Fetch>(c, pc, (pa & ~1023u) | (pc & 1023), 4); };
+        for (unsigned pc = start; pc <= start+64; pc = (pc | mask)+1) fetch(pc);
+        if (i || exit) fetch(tail);
+        if ((i || exit == 2) && !((tail+4) & mask)) fetch(tail+4);
+    }
 
     c.linked = false;
     c.branchPc = exit == 2 ? tail : start+60;
@@ -178,5 +209,12 @@ private:
     unsigned n = 19*i + 17+exit;
     count += n;
     dispatchLoopOps += n;
+    if (quick && !exit && room-count >= 32 &&
+        dispatchEmit(c, ram, pa, head, start, frame, fp, count, clocks, state, pairPc, last)) {
+        if (!r[s.remaining] || room-count < 19) return true;
+        // Frame and output stores cannot change the code on this page.
+        committed = true;
+        goto again;
+    }
     return true;
 }
