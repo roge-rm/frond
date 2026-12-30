@@ -1184,41 +1184,73 @@ DEFINE_FETCH_MSYS(ARM_MEMORY_SYSTEM_ARM926EJS);
 DEFINE_FETCH_MSYS(ARM_MEMORY_SYSTEM_ARM1136JFS);
 DEFINE_FETCH_MSYS(ARM_MEMORY_SYSTEM_ARM925T);
 
-template <bool arm926, unsigned size>
+template <bool arm926, unsigned size, bool allowFill = false>
 static bool icachePrvArmV4FetchHeld(struct icache* ic, uint32_t va, bool privileged, uint32_t* instr, uint32_t* decoded,
                            icache::Arm920Line** line) {
     if ((va & (size - 1)) || ic->arm920Prefetched || ic->arm920ContinuationCount || ic->arm920LeanWord || !ic->arm920Enabled)
         return false;
     if (va < 0x02000000u && ic->fcsePid) va |= *ic->fcsePid;
-    // icachePrvTranslateV4T's memo and earlier translations only: no walk.
     ArmMmu* const mmu = ic->memorySystem.mmu;
     auto& memo = ic->armV4Translation;
-    if (!(memo.valid && memo.page == va >> 12 && memo.privileged == privileged && memo.tlbWrites == mmu->tlbWrites &&
-          memo.permGen == ic->permGen && memo.ttp == mmu->transTablPA)) {
-        auto& earlier = ic->armV4Translations[(va >> 12) & 15];
-        if (!(earlier.valid && earlier.page == va >> 12 && earlier.privileged == privileged &&
-              earlier.tlbWrites == mmu->tlbWrites && earlier.permGen == ic->permGen && earlier.ttp == mmu->transTablPA))
-            return false;
-        memo = {earlier.page, earlier.paPage, earlier.tlbWrites, earlier.permGen, earlier.ttp, earlier.privileged,
-                earlier.cacheable, true};
+    if constexpr (allowFill) {
+        static_assert(arm926);
+        // A live cacheable TLB entry can supply the fetch without a page walk.
+        if (mmu->transTablPA == MMU_DISABLED_TTP) return false;
+        const auto& entry = mmu->tlb[va >> 12];
+        if (entry.gen != mmu->gen || !entry.c || !mmuArm926Allows(mmu, entry, privileged, false)) return false;
+        memo = {va >> 12, entry.pa, mmu->tlbWrites, ic->permGen, mmu->transTablPA, privileged, true, true};
+    } else {
+        if (!(memo.valid && memo.page == va >> 12 && memo.privileged == privileged && memo.tlbWrites == mmu->tlbWrites &&
+              memo.permGen == ic->permGen && memo.ttp == mmu->transTablPA)) {
+            auto& earlier = ic->armV4Translations[(va >> 12) & 15];
+            if (!(earlier.valid && earlier.page == va >> 12 && earlier.privileged == privileged &&
+                  earlier.tlbWrites == mmu->tlbWrites && earlier.permGen == ic->permGen && earlier.ttp == mmu->transTablPA))
+                return false;
+            memo = {earlier.page, earlier.paPage, earlier.tlbWrites, earlier.permGen, earlier.ttp, earlier.privileged,
+                    earlier.cacheable, true};
+        }
+        if (!memo.cacheable) return false;
     }
-    if (!memo.cacheable) return false;
-    // icachePrvArm920Fetch's line lookup, without the fill.
     const unsigned set = armCacheSet<arm926>(va);
     const unsigned base = armCacheWayBase<arm926>(set);
     constexpr unsigned ways = arm926 ? 4 : 64;
     const uint32_t* tags = ic->arm920Tags[set & 7] + base;
-    unsigned way = ic->arm920Recent[set] & (ways - 1);
-    if (tags[way] != maskLine(va)) {
-        uint8_t& hint = ic->arm920Hint[(va >> 5) & 2047];
-        way = hint & (ways - 1);
-        if (tags[way] != maskLine(va)) {
-            if constexpr (arm926) way = arm926FindTag(tags, maskLine(va));
-            else way = icacheArm920Find(ic, set & 7, maskLine(va));
-            if (way >= ways) return false;
-            hint = uint8_t(way);
+    unsigned way;
+    if constexpr (allowFill) {
+        way = arm926FindTag(tags, maskLine(va));
+        if (way >= ways) {
+            // Only read plain memory here. Single step handles device accesses and faults.
+            const uint32_t pa = (memo.paPage << 12) | (va & 0xfe0);
+            uint32_t words[8];
+            const auto& ram = ic->mem->regions[REGION_RAM];
+            const auto* bytes = pa >= ram.pa && uint64_t(pa) + 32 <= ram.ub
+                ? ramResolveAddress(static_cast<ArmRam*>(ram.uD), pa, 32) : nullptr;
+            if (bytes) {
+                std::memcpy(words, bytes, sizeof(words));
+                for (auto& word : words) word = le32toh(word);
+            } else {
+                if (!memIsBufferRange(ic->mem, pa, 32, false)) return false;
+                for (unsigned i = 0; i < 8; ++i)
+                    if (!memInstructionFetch<4>(ic->mem, pa + 4 * i, words + i)) return false;
+            }
+            icachePrvInstallV4Line<arm926>(ic, va, words);
+            way = ic->arm920Recent[set];
         }
+        ic->arm920Hint[(va >> 5) & 2047] = uint8_t(way);
         ic->arm920Recent[set] = uint8_t(way);
+    } else {
+        way = ic->arm920Recent[set] & (ways - 1);
+        if (tags[way] != maskLine(va)) {
+            uint8_t& hint = ic->arm920Hint[(va >> 5) & 2047];
+            way = hint & (ways - 1);
+            if (tags[way] != maskLine(va)) {
+                if constexpr (arm926) way = arm926FindTag(tags, maskLine(va));
+                else way = icacheArm920Find(ic, set & 7, maskLine(va));
+                if (way >= ways) return false;
+                hint = uint8_t(way);
+            }
+            ic->arm920Recent[set] = uint8_t(way);
+        }
     }
     auto& from = ic->arm920Lines[set & 7][base + way];
     uint32_t word = from.words[(va & 31) / 4];
@@ -1235,7 +1267,11 @@ bool icacheArm920FetchHeld(struct icache* ic, uint32_t va, bool privileged, uint
 }
 
 bool icacheArm926FetchHeld(struct icache* ic, uint32_t va, bool thumb, bool privileged, uint32_t* instr,
-                          uint32_t* decoded, icache::Arm920Line** line) {
+                          uint32_t* decoded, icache::Arm920Line** line, bool allowFill) {
+    if (allowFill) {
+        if (thumb) return icachePrvArmV4FetchHeld<true, 2, true>(ic, va, privileged, instr, decoded, line);
+        return icachePrvArmV4FetchHeld<true, 4, true>(ic, va, privileged, instr, decoded, line);
+    }
     if (thumb) return icachePrvArmV4FetchHeld<true, 2>(ic, va, privileged, instr, decoded, line);
     return icachePrvArmV4FetchHeld<true, 4>(ic, va, privileged, instr, decoded, line);
 }

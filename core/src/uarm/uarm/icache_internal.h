@@ -203,8 +203,9 @@ static FORCE_INLINE unsigned icacheArm920Find(const struct icache* ic, unsigned 
 // fill, a misaligned pc, a prefetch, a continuation or lean words.
 bool icacheArm920FetchHeld(struct icache* ic, uint32_t va, bool privileged, uint32_t* instr, uint32_t* decoded,
                            icache::Arm920Line** line);
+// Fast can also fill a missing line from a known memory mapping at the current PC.
 bool icacheArm926FetchHeld(struct icache*, uint32_t va, bool thumb, bool privileged, uint32_t* instr,
-                          uint32_t* decoded, icache::Arm920Line** line);
+                          uint32_t* decoded, icache::Arm920Line** line, bool allowFill);
 
 // Permissions and privilege a line's fetch was checked under.
 static inline uint32_t icacheFetchKey(const struct icache* ic, bool privileged) {
