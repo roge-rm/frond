@@ -59,6 +59,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MessagingActivity : ComponentActivity() {
+    private var centreVisible by mutableStateOf(false)
+    override fun onResume() {
+        super.onResume()
+        centreVisible = true
+    }
+    override fun onPause() {
+        centreVisible = false
+        super.onPause()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -87,11 +97,22 @@ class MessagingActivity : ComponentActivity() {
             recipients = withContext(Dispatchers.IO) { MessagingCentre.recipients(applicationContext, initial) }
             if (selected.isEmpty()) selected = recipients.firstOrNull()?.id.orEmpty()
         }
-        suspend fun refresh(number: String) {
-            messages = withContext(Dispatchers.IO) { MessagingCentre.messages(applicationContext, number) }
+        val incoming = remember(selected, showFaxes, centreVisible) { HostNotifications.Incoming() }
+        var cue by remember(incoming) { mutableStateOf(0) }
+        LaunchedEffect(cue) {
+            if (cue != 0) {
+                delay(2500)
+                cue = 0
+            }
         }
-        LaunchedEffect(recipient?.number, showFaxes) {
-            if (showFaxes) return@LaunchedEffect
+        suspend fun refresh(number: String) {
+            val rows = withContext(Dispatchers.IO) { MessagingCentre.messages(applicationContext, number) }
+            if (selected != recipient?.id || showFaxes || !centreVisible) return
+            messages = rows
+            if (incoming.refresh(number, rows)) cue++
+        }
+        LaunchedEffect(recipient?.number, incoming) {
+            if (showFaxes || !centreVisible) return@LaunchedEffect
             val number = recipient?.number ?: return@LaunchedEffect
             messages = emptyList()
             while (true) {
@@ -156,6 +177,7 @@ class MessagingActivity : ComponentActivity() {
                         }
                     }
                 }
+                if (cue != 0) Text("New message")
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(messages, key = { it.id }) { row ->
                         fun name(number: String) = when (number) {

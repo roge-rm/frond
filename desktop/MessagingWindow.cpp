@@ -75,6 +75,13 @@ MessagingWindow::MessagingWindow(std::shared_ptr<frondRadio::MessagingCentre> st
     list = new QListWidget(messages);
     list->setObjectName("messageHistory");
     list->setWordWrap(true);
+    cue = new QLabel(tr("New message"), messages);
+    cue->setObjectName("messageCue");
+    cue->hide();
+    clearCue = new QTimer(this);
+    clearCue->setSingleShot(true);
+    connect(clearCue, &QTimer::timeout, cue, &QWidget::hide);
+    layout->addWidget(cue);
     layout->addWidget(list, 1);
     auto* messageButtons = new QHBoxLayout;
     open = new QPushButton(tr("Open attachment"), messages);
@@ -107,6 +114,8 @@ MessagingWindow::MessagingWindow(std::shared_ptr<frondRadio::MessagingCentre> st
     connect(to, &QComboBox::currentIndexChanged, this, [this] {
         picture.clear();
         error->clear();
+        incoming = {};
+        cue->hide();
         shown.clear();
         list->clear();
         refresh();
@@ -152,7 +161,10 @@ MessagingWindow::MessagingWindow(std::shared_ptr<frondRadio::MessagingCentre> st
     connect(faxSave, &QPushButton::clicked, this, &MessagingWindow::saveFax);
     connect(faxList, &QListWidget::itemActivated, this, &MessagingWindow::openFax);
     connect(tabs, &QTabWidget::currentChanged, this, [this, tabs, faxes] {
+        incoming = {};
+        cue->hide();
         if (tabs->currentWidget() == faxes) refreshFaxes();
+        else refresh();
     });
 
     auto* poll = new QTimer(this);
@@ -250,6 +262,16 @@ void MessagingWindow::refresh() {
     const auto index = to->currentIndex();
     if (index < 0) { selectionChanged(); return; }
     auto messages = store->Messages(recipients[index].number.toStdString());
+    const auto number = recipients[index].number.toStdString();
+    int64_t newest = 0;
+    for (const auto& row : messages)
+        if (row.recipient == number && row.sender != number &&
+            row.sender != frondRadio::MessagingCentre::centreNumber && row.id > uint64_t(newest))
+            newest = row.id;
+    if (incoming.update(newest) && list->isVisible()) {
+        cue->show();
+        clearCue->start(2500);
+    }
     bool same = shown.size() == messages.size();
     for (size_t i = 0; same && i < shown.size(); ++i)
         same = shown[i].id == messages[i].id && shown[i].state == messages[i].state &&

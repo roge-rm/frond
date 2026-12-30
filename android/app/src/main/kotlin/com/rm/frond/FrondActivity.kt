@@ -856,13 +856,16 @@ open class FrondActivity : SDLActivity() {
     // the core draws the LED in the button bar, so it is only kept here. lamp is a second lamp output, not shown.
     // The core's latest vibrate state, kept so rumble that is still on comes back when the app does.
     private var guestVibrate = false
+    private fun updateMotor() {
+        rumble?.let { it.set(HostNotifications.active(guestVibrate, it.enabled, foreground && !leaving)) }
+    }
     var guestLedColour = 0
         private set
     @Suppress("UNUSED_PARAMETER")
     fun onGuestAttention(ledColour: Int, vibrate: Boolean, lamp: Boolean) = runOnUiThread {
         guestLedColour = ledColour
         guestVibrate = vibrate
-        if (!leaving && foreground) rumble?.set(vibrate)
+        updateMotor()
     }
 
     // The core's guest thread: a Treo lid or a folding machine moved, from the drawn lid or a command.
@@ -1534,7 +1537,7 @@ open class FrondActivity : SDLActivity() {
         reloadControllerMaps()
         applyImmersive()
         applyTouchOverlay()
-        if (!leaving) rumble?.set(guestVibrate)
+        updateMotor()
         startPendingMicrophone()
         if (!leaving) readKeyboard()
         if (!leaving) applySound()
@@ -1931,7 +1934,7 @@ open class FrondActivity : SDLActivity() {
         runOnUiThread {
             machineSettings = machineSettings.copy(rumble = on)
             rumble?.enabled = on
-            if (on && foreground && !leaving) rumble?.set(guestVibrate)
+            updateMotor()
         }
     }
 
