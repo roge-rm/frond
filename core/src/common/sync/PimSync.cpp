@@ -66,6 +66,7 @@ class Conduit {
         std::string error;
         for (auto& link : profile.PimLinks(scope, error)) links.emplace(link.guestId, std::move(link));
         Check(error.empty(), error);
+        photos = ReadPalmPhotos(profile.DeviceValue(scope, palmPhotosKey));
         const auto pending = profile.PendingPimWrites(scope, error);
         Check(error.empty(), error);
 
@@ -214,7 +215,17 @@ class Conduit {
         ++counts.deleted;
     }
 
+    // Which of the handheld's contacts have a photo there.
+    void SavePhoto(uint32_t uid, bool has) {
+        if (has == bool(photos.count(uid))) return;
+        if (has) photos.insert(uid);
+        else photos.erase(uid);
+        std::string error;
+        Check(profile.SetDeviceValue(scope, palmPhotosKey, WritePalmPhotos(photos), &error), error);
+    }
+
     void RemoveLink(uint32_t uid) {
+        SavePhoto(uid, false);
         std::string error;
         Check(profile.RemovePimLink(scope, uid, error), error);
     }
@@ -225,13 +236,14 @@ class Conduit {
         Check(DecodePalmPim(database.kind, database.format, guest.data, decoded, error), error);
         decoded.category = categories.Name(guest.category);
         decoded.secret = guest.flags & recSecret;
-        ApplyPalmPim(decoded, database.format, local);
+        ApplyPalmPim(decoded, database.format, local, photos.count(guest.uid));
         local.deleted = false;
         local.archived = guest.flags & recArchived;
 
         ProfileChange change(profile);
         Check(profile.SavePimRecord(local, error), error);
         Check(profile.SavePimLink(scope, {guest.uid, local.id, local.revision, GuestHash(guest)}, error), error);
+        SavePhoto(guest.uid, HasPalmPhoto(decoded));
         if (local.archived) ++counts.archived;
         change.Commit();
         matched.insert(local.id);
@@ -295,7 +307,7 @@ class Conduit {
             return;
         }
         DlpRecord projected = BuildOutgoing(local, guest.uid, false);
-        if (RecordHash(projected) == RecordHash(guest)) {
+        if (RecordHash(projected) == RecordHash(guest) || RecordHash(BuildOutgoing(WithoutPalmPhoto(local), guest.uid, false)) == RecordHash(guest)) {
             Remember(local, guest.uid, guest);
             return;
         }
@@ -363,6 +375,7 @@ class Conduit {
     void Remember(const PimRecord& local, uint32_t uid, const DlpRecord& guest) {
         std::string error;
         Check(profile.SavePimLink(scope, {uid, local.id, local.revision, GuestHash(guest)}, error), error);
+        SavePhoto(uid, HasPalmPhoto(database.kind, database.format, guest.data));
     }
 
     void Push(const PimRecord& local, uint32_t uid, const DlpRecord* current = nullptr) {
@@ -396,6 +409,7 @@ class Conduit {
     uint8_t handle{0};
     bool open{false};
     std::map<uint32_t, PimLink> links;
+    std::set<uint32_t> photos;
     std::map<uint32_t, DlpRecord> incoming;
     std::set<uint32_t> present;
     std::set<int64_t> matched;

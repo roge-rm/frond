@@ -34,11 +34,11 @@ struct Kind {
 inline const Kind kindList[]{
     {PimKind::contacts, "Contact", "Contacts", "contacts", "A contact", ApplyRraContact, EditRraContact, {}, nullptr},
     {PimKind::tasks, "Task", "Tasks", "tasks", "A task", ApplyRraTask, EditRraTask,
-     {"startDate", "alarmTime", "alarmDays", "repeatType", "repeatInterval", "repeatOn", "repeatWeekStart", "repeatStart",
+     {"startDate", "dueTime", "alarmTime", "alarmDays", "repeatType", "repeatInterval", "repeatOn", "repeatWeekStart", "repeatStart",
       "repeatUntil", "repeatOccurrences"},
      RraTaskKeepsRepeat},
     {PimKind::calendar, "Appointment", "Calendar", "appointments", "An appointment", ApplyRraAppointment, EditRraAppointment,
-     {"date", "startTime", "endTime", "repeatType", "repeatInterval", "repeatOn", "repeatWeekStart", "repeatUntil",
+     {"date", "startTime", "endTime", "endDate", "repeatType", "repeatInterval", "repeatOn", "repeatWeekStart", "repeatUntil",
       "repeatOccurrences", "exceptions"},
      RraAppointmentKeepsRepeat, true},
     {PimKind::memos, "Ink", "Notes", "notes", "A note", ApplyRraNote, EditRraNote, {}, nullptr, false, true}};
@@ -104,6 +104,11 @@ class Shape {
     std::string Plain(PimRecord view) const {
         view.category.clear();
         return Whole(view);
+    }
+    // For matching records that were never linked: what every handheld has, and then the rest the profile's says.
+    std::string Common(const PimRecord& view) const { return Plain(PimBasics(view)); }
+    bool Matches(const RraRecord& raw, const PimRecord& local) const {
+        return Plain(PimAsSaid(View(raw), local)) == Plain(View(Shown(local)));
     }
     std::string Whole(const PimRecord& view) const {
         if (kind.notes) return MemoText(view);
@@ -176,7 +181,7 @@ class Shape {
     std::string NoteText(const PimRecord& local) const { return NoteOf(Shown(local)); }
     // What the profile has and the handheld won't take, once raw has everything else of it.
     bool KeepsTimes(const RraRecord& raw, const PimRecord& local) const {
-        return kind.keepsRepeat && kind.keepsRepeat(raw) && TimesOf(View(raw)) != TimesOf(local);
+        return kind.keepsRepeat && kind.keepsRepeat(raw) && TimesOf(PimAsSaid(View(raw), local)) != TimesOf(local);
     }
     bool KeepsNote(const RraRecord& raw, const PimRecord& local) const {
         if (!(kind.notes ? RraNoteIsKept(raw) : RraKeepsNote(raw))) return false;
@@ -194,7 +199,7 @@ class Shape {
         return raw;
     }
     // What other handhelds and AirSync have of a record too.
-    std::string Basics(const RraRecord& raw) const { return PimItemHash(Uncategorized(View(raw))); }
+    std::string Basics(const RraRecord& raw) const { return PimItemHash(PimBasics(Uncategorized(View(raw)))); }
     static PimRecord Uncategorized(PimRecord record) {
         record.category.clear();
         return record;

@@ -579,7 +579,7 @@ struct PsionPimSync::Session : std::enable_shared_from_this<Session> {
         if (which == either)
             for (const auto& link : old->next) {
                 const auto entry = found.hashes.find(link.second.guestId);
-                if (entry != found.hashes.end() && entry->second == link.second.guestHash) now.base.push_back(link);
+                if (entry != found.hashes.end() && frondSync::EpocContacts::SameHash(entry->second, link.second.guestHash)) now.base.push_back(link);
             }
         return now.base;
     }

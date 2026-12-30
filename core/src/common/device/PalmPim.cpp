@@ -53,6 +53,7 @@ struct Part {
     std::map<int64_t, int64_t> revisions;  // of the profile's records of this kind, deleted ones too
     // From before the sync: links to save for adds that lost their answer and for identical records.
     std::vector<PimLink> added;
+    std::set<uint32_t> photos;  // contacts there that had a photo at the end of the last sync
     std::vector<int64_t> settled;
     bool first{false};  // the one read that links identical records
     bool sends{false};  // the plan changes records there
@@ -94,8 +95,11 @@ class Handle {
 bool Encode(const Part& p, uint32_t maxRecordSize, const PimRecord& from, PalmCategories& categories, DlpRecord& out) {
     std::string why;
     if (!EncodePalmPim(from, p.db.format, out.data, why)) return false;
+    const auto fits = [&] { return out.data.size() + 16 <= dlpLargestRequest && out.data.size() <= maxRecordSize; };
+    // A photo there's no room for stays in the profile.
+    if (!fits() && !EncodePalmPim(WithoutPalmPhoto(from), p.db.format, out.data, why)) return false;
     // The argument's header and the record's own go around it in the request.
-    if (out.data.size() + 16 > dlpLargestRequest || out.data.size() > maxRecordSize) return false;
+    if (!fits()) return false;
     if (p.db.kind == PimKind::memos && out.data.size() > (p.db.format == PalmPimFormat::classic ? 4096u : 32768u)) return false;
     out.flags = from.secret ? recSecret : 0;
     out.category = categories.Slot(from.category);
@@ -122,7 +126,7 @@ class Book final : public PimBook {
     bool Direct() const override { return handle; }
     bool Has(uint32_t id) const override { return p.unknown.count(id) || (p.unread && !p.deleted.count(id) && !p.guests.count(id)); }
     void Take(const PimGuest& from, PimRecord& to) const override {
-        ApplyPalmPim(from.record, p.db.format, to);
+        ApplyPalmPim(from.record, p.db.format, to, p.photos.count(from.id));
         to.archived = from.record.archived;
     }
 
@@ -162,7 +166,19 @@ class Book final : public PimBook {
         Sent(s.dlp.WritePimRecord(*handle, out, newId));
         if (id && newId != id) Stop(ErrorCode::badData, p.db.name, "The handheld gave a record another ID.");
         marks[newId] = hash;
+        sent[newId] = HasPalmPhoto(p.db.kind, p.db.format, out.data);
         return true;
+    }
+    // Which contacts there have a photo now, as far as links say. A change that waits doesn't count yet.
+    std::set<uint32_t> Photos(const std::vector<PimLink>& links) const {
+        std::set<uint32_t> ids;
+        for (const auto& link : links) {
+            const auto put = sent.find(link.guestId);
+            const auto guest = p.guests.find(link.guestId);
+            const bool taken = guest != p.guests.end() && guest->second.hash == link.guestHash;
+            if (put != sent.end() ? put->second : taken ? HasPalmPhoto(guest->second.record) : p.photos.count(link.guestId) != 0) ids.insert(link.guestId);
+        }
+        return ids;
     }
     bool Linked(const PimRecord& record, std::string& error) override {
         return !handle || profile.ClearPendingPimWrite(scope, record.id, error);
@@ -215,6 +231,7 @@ class Book final : public PimBook {
     bool& changed;
     PalmCategories categories;
     std::map<uint32_t, std::string> marks;
+    std::map<uint32_t, bool> sent;  // whether with a photo
     uint32_t made{0xffffffff};  // no real one has more than 24 bits
 };
 
@@ -351,6 +368,7 @@ class Job {
                 p.unknown.insert(r.uid);
                 continue;
             }
+            guest.id = r.uid;
             guest.record.kind = p.db.kind;
             guest.record.category = p.categories.Name(r.category);
             guest.record.secret = r.flags & recSecret;
@@ -379,6 +397,7 @@ class Job {
                 p.links.emplace(link.guestId, std::move(link));
             }
             Must(error.empty(), error);
+            p.photos = ReadPalmPhotos(profile.DeviceValue(at, palmPhotosKey));
         }
         const auto add = [&](uint32_t id, int64_t record, int64_t revision) {
             p.added.push_back({id, record, revision, p.guests.at(id).hash});
@@ -411,12 +430,17 @@ class Job {
             if (r->deleted || r->archived || linked.count(r->id)) continue;
             PalmCategories with = p.categories;
             DlpRecord out;
-            if (Encode(p, s.maxRecordSize, *r, with, out) && with.Block() == p.categories.Block()) alike[PalmRecordHash(out)].push_back(&*r);
+            if (!Encode(p, s.maxRecordSize, *r, with, out) || with.Block() != p.categories.Block()) continue;
+            alike[PalmRecordHash(out)].push_back(&*r);
+            // The handheld may just not have the photo.
+            if (HasPalmPhoto(p.db.kind, p.db.format, out.data) && Encode(p, s.maxRecordSize, WithoutPalmPhoto(*r), with, out)) alike[PalmRecordHash(out)].push_back(&*r);
         }
         for (const auto& [id, guest] : p.guests) {
             if (!free(id, guest)) continue;
             const auto same = alike.find(recordHash(guest));
-            if (same == alike.end() || same->second.empty()) continue;
+            if (same == alike.end()) continue;
+            while (!same->second.empty() && linked.count(same->second.back()->id)) same->second.pop_back();
+            if (same->second.empty()) continue;
             add(id, same->second.back()->id, same->second.back()->revision);
             same->second.pop_back();
         }
@@ -457,6 +481,10 @@ class Job {
         std::string error;
         judge.Receipt(p.db.kind).unsupported += unsigned(p.unknown.size());
         Must(MergePim(profile, p.db.kind, p.action, ScopeOf(p), p.links, p.guests, book, judge, counts, error), error);
+        if (!handle || p.db.kind != PimKind::contacts) return;
+        const auto photos = book.Photos(profile.PimLinks(ScopeOf(p), error));
+        Must(error.empty(), error);
+        if (photos != p.photos) Must(profile.SetDeviceValue(ScopeOf(p), palmPhotosKey, WritePalmPhotos(photos), &error), error);
     }
     // Something of the kind waits or was passed over. The handheld's own marks for it stay then, as do records it only
     // keeps until the end of a sync.

@@ -480,13 +480,13 @@ class Job {
         match([&](uint32_t id) { return Before(p, id, former, pending, linked, find, keep); });
         std::multimap<std::string, const PimRecord*> plain;
         for (const auto& r : records)
-            if (!others.empty() && !Shape::Gone(r) && !linked.count(r.id) && !Stays(p, r)) plain.emplace(shape.Plain(shape.View(shape.Shown(r))), &r);
+            if (!others.empty() && !Shape::Gone(r) && !linked.count(r.id) && !Stays(p, r)) plain.emplace(shape.Common(shape.View(shape.Shown(r))), &r);
         match([&](uint32_t id) {
             auto& raw = p.raws.at(id);
             const auto all = RraCategories(raw);
-            for (auto [it, end] = plain.equal_range(shape.Plain(shape.View(raw))); it != end; ++it) {
+            for (auto [it, end] = plain.equal_range(shape.Common(shape.View(raw))); it != end; ++it) {
                 const auto& r = *it->second;
-                if (linked.count(r.id) || (all.empty() ? !r.category.empty() : std::find(all.begin(), all.end(), r.category) == all.end())) continue;
+                if (linked.count(r.id) || !shape.Matches(raw, r) || (all.empty() ? !r.category.empty() : std::find(all.begin(), all.end(), r.category) == all.end())) continue;
                 ShowRraCategory(raw, r.category);
                 keep(id, {id, r.id, r.revision, {}, raw});
                 return true;
@@ -619,7 +619,7 @@ class Job {
             }
             auto shown = raw;
             ShowRraCategory(shown, local->category);
-            const auto ours = shape.Shown(Shape::Uncategorized(*local)), theirs = shape.Shown(Shape::Uncategorized(shape.View(raw)));
+            const auto ours = shape.Shown(Shape::Uncategorized(*local)), theirs = shape.Shown(PimAsSaid(Shape::Uncategorized(shape.View(raw)), *local));
             const auto all = RraCategories(shown);
             const bool among = !all.empty() && all.front() == local->category;
             if (shape.Covers(theirs, ours) && (among || local->category.empty())) keep(*it, {0, local->id, local->revision, Pack(ours), ours});

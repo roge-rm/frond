@@ -319,6 +319,7 @@ bool run(const std::string& root, JsonObjectConst in, JsonObject out, std::strin
     }
     if (op == "save") {
         auto record = readRecord(in["record"], kind);
+        if (const auto before = profile.FindPimRecord(record.id)) KeepEditedPim(*before, record);
         return profile.SavePimRecord(record, error);
     }
     if (op == "remove") return profile.DeletePimRecord(in["id"].as<int64_t>(), in["revision"].as<int64_t>(), error);

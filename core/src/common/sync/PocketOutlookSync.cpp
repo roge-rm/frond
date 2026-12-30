@@ -69,7 +69,7 @@ class KindSync : private Shape {
         InBatches(known, [&](uint32_t id) { Known(id); });
         if (!others.empty())
             for (const auto& local : profile.PimRecords(kind.kind))
-                if (!local.archived && !byRecord.count(local.id) && !Stays(local)) localPlain.emplace(Plain(View(Shown(local))), local.id);
+                if (!local.archived && !byRecord.count(local.id) && !Stays(local)) localPlain.emplace(Common(View(Shown(local))), local.id);
         if (kind.notes) InBatches(others, [&](uint32_t id) { SameNumber(id); });
         InBatches(others, [&](uint32_t id) { Match(id); });
         if (kind.notes)
@@ -436,7 +436,7 @@ class KindSync : private Shape {
     bool Move(Linked& link, PimRecord& local) {
         const auto was = View(link.raw), now = View(Here(link.raw));
         bool moved = false;
-        if (action == PimAction::synchronize && !Gone(local) && Times(was) != Times(now) && Times(was) == Times(View(Shown(local)))) {
+        if (action == PimAction::synchronize && !Gone(local) && Times(was) != Times(now) && Times(PimAsSaid(was, local)) == Times(View(Shown(local)))) {
             const bool changed = local.revision != link.revision;
             kind.apply(Here(link.raw), local, &link.raw);
             Save(local);
@@ -503,7 +503,7 @@ class KindSync : private Shape {
             // It can't go in this one, so with another there it becomes a record of its own.
             const auto apart = [&](const auto& ours, const auto& now, const auto& was) { return ours != now && (!link.readable || (now != was && ours != was)); };
             const auto now = View(raw), was = View(link.raw);
-            if (apart(NoteText(*local), NoteText(now), NoteText(was)) || (!kind.more.empty() && apart(TimesOf(*local), TimesOf(now), TimesOf(was)))) {
+            if (apart(NoteText(*local), NoteText(now), NoteText(was)) || (!kind.more.empty() && apart(TimesOf(*local), TimesOf(PimAsSaid(now, *local)), TimesOf(PimAsSaid(was, *local))))) {
                 PimRecord copy = *local;
                 Copy(copy);
                 --counts.fromDevice;
@@ -587,7 +587,7 @@ class KindSync : private Shape {
     // Links a record of the handheld to one the profile has too, exactly the same.
     void Match(uint32_t id) {
         auto raw = incoming.at(id);
-        const auto hash = Hash(raw), plain = Plain(View(raw));
+        const auto hash = Hash(raw), plain = Common(View(raw));
         if (plain.empty()) {
             held.insert(id);
             return Skip("A record from the handheld has nothing that can be shown here.");
@@ -618,7 +618,7 @@ class KindSync : private Shape {
         for (auto [at, end] = localPlain.equal_range(plain); at != end; ++at) {
             if (byRecord.count(at->second)) continue;
             const auto local = profile.FindPimRecord(at->second);
-            if (!local || (all.empty() ? !local->category.empty() : std::find(all.begin(), all.end(), local->category) == all.end())) continue;
+            if (!local || !Matches(raw, *local) || (all.empty() ? !local->category.empty() : std::find(all.begin(), all.end(), local->category) == all.end())) continue;
             ShowRraCategory(raw, local->category);
             TellRepeat(raw, nullptr);
             return Link(id, *local, local->revision, raw);
@@ -647,7 +647,7 @@ class KindSync : private Shape {
             // Which of the two is newer can't be told, so one only goes over the other when nothing is lost by it.
             auto shown = raw;
             ShowRraCategory(shown, local.category);
-            const auto ours = Shown(Uncategorized(local)), theirs = Shown(Uncategorized(View(raw)));
+            const auto ours = Shown(Uncategorized(local)), theirs = Shown(PimAsSaid(Uncategorized(View(raw)), local));
             const auto all = RraCategories(shown);
             const bool among = !all.empty() && all.front() == local.category;
             if (Covers(theirs, ours) && (among || local.category.empty())) return Take(id, local, raw, &ours);

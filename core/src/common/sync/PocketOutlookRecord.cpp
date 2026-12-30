@@ -256,6 +256,18 @@ std::string TaskDate(const RraRecord& record, uint16_t id) {
     const auto* value = Find(record, id, timeType);
     return value && value->data != TimeData(noDate) ? Date(value) : std::string();
 }
+// The time on a task's due date, or empty at midnight.
+std::string DueTime(const RraRecord& record) {
+    const auto* value = Find(record, dueId, timeType);
+    if (!value || TaskDate(record, dueId).empty()) return {};
+    uint64_t ticks = 0;
+    for (auto i = value->data.rbegin(); i != value->data.rend(); ++i) ticks = ticks << 8 | *i;
+    const int minutes = int(ticks % dayTicks / (dayTicks / dayMinutes));
+    if (!minutes) return {};
+    char text[16];
+    std::snprintf(text, sizeof(text), "%02d:%02d", minutes / 60, minutes % 60);
+    return text;
+}
 void SetTaskDate(RraRecord& record, uint16_t id, const std::string& date) {
     auto data = DateData(date);
     Set(record, id, timeType, data.empty() ? TimeData(noDate) : std::move(data));
@@ -466,7 +478,8 @@ Timing ReadTiming(const PimRecord& event) {
     const int from = clock("startTime"), to = clock("endTime");
     out.allDay = from < 0;
     out.start = day * dayMinutes + std::max(from, 0);
-    out.length = out.allDay ? 1 : std::max(to - from, 0);
+    const auto days = PimEndsLater(event) ? *PimDay(Field(event, "endDate")) - *PimDay(Field(event, "date")) : 0;
+    out.length = out.allDay ? 1 : int(std::clamp<int64_t>(days * dayMinutes + to - from, 0, INT32_MAX));
     auto repeat = FieldRepeat(event);
     repeat.start = DateText(day);
     if (!repeat.until.empty() && KeptDate(repeat.until) < repeat.start) repeat.until = repeat.start;
@@ -482,7 +495,7 @@ Timing ReadTiming(const PimRecord& event) {
     return out;
 }
 
-// The fields of the profile that say when it is. The profile has no end on a later day.
+// The fields of the profile that say when it is.
 std::map<std::string, std::string> TimingFields(const Timing& timing) {
     std::map<std::string, std::string> out;
     if (timing.start < 0) return out;
@@ -496,7 +509,8 @@ std::map<std::string, std::string> TimingFields(const Timing& timing) {
     const auto from = timing.start % dayMinutes;
     out["date"] = DateText(timing.start / dayMinutes);
     out["startTime"] = timing.allDay ? "" : clock(from);
-    out["endTime"] = timing.allDay ? "" : clock(std::min<int64_t>(from + timing.length, dayMinutes - 1));
+    out["endTime"] = timing.allDay ? "" : clock((from + timing.length) % dayMinutes);
+    out["endDate"] = timing.allDay || from + timing.length < dayMinutes ? "" : DateText((timing.start + timing.length) / dayMinutes);
     auto& deleted = out["exceptions"];
     for (const auto& date : timing.repeat.deleted) deleted += (deleted.empty() ? "" : ",") + date;
     return out;
@@ -517,6 +531,10 @@ void SetTiming(RraRecord& record, const PimRecord& event) {
     const auto zone = Find(record, rraZoneId, blobType)->data;
     const auto had = ReadTiming(record);
     auto want = ReadTiming(event);
+    // The profile was never told that it ends on a later day: that end stays unless one is set here.
+    if (!event.fields.count("endDate") && had.start >= 0 && !had.allDay && !want.allDay && had.start % dayMinutes + had.length >= dayMinutes &&
+        want.start >= 0 && want.start % dayMinutes + want.length == dayMinutes - 1)
+        want.length = had.length - (want.start % dayMinutes - had.start % dayMinutes);
     const auto before = TimingFields(had), after = TimingFields(want);
     if (want.start < 0 || before == after) return;
     const auto minutes = [](const std::vector<std::string>& dates, int shift) {
@@ -547,10 +565,6 @@ void SetTiming(RraRecord& record, const PimRecord& event) {
         return Set(record, recurrenceId, blobType, std::move(out));
     }
     if (had.start >= 0 && had.allDay && want.allDay) want.length = had.length;
-    // It ends on a later day, which the profile doesn't show: that end stays unless one is set here.
-    if (had.start >= 0 && !had.allDay && !want.allDay && had.start % dayMinutes + had.length >= dayMinutes &&
-        want.start % dayMinutes + want.length == dayMinutes - 1)
-        want.length = had.length - (want.start % dayMinutes - had.start % dayMinutes);
     const auto text = ZoneText(Find(record, rraZoneId, blobType));
     Set(record, beginsId, timeType, TimeData(uint64_t(ToUtc(text, want.start)) * (dayTicks / dayMinutes)));
     SetNumber(record, lengthId, longType, uint32_t(want.length));
@@ -689,6 +703,7 @@ void ApplyRraTask(const RraRecord& in, PimRecord& task, const RraRecord* had) {
     if (!had || Text(in, subjectId) != Text(*had, subjectId)) Store(task, "summary", Text(in, subjectId));
     if (const auto date = TaskDate(in, startId); !had || date != TaskDate(*had, startId)) Store(task, "startDate", date);
     if (const auto date = TaskDate(in, dueId); !had || date != TaskDate(*had, dueId)) f["dueDate"] = date;
+    if (const auto time = DueTime(in); (!had || time != DueTime(*had)) && (!time.empty() || f.count("dueTime"))) f["dueTime"] = time;
     const auto done = [](const RraRecord& record) {
         const bool complete = Number(record, doneId) != 0;
         return std::pair(complete, complete ? TaskDate(record, doneId) : std::string());
@@ -748,9 +763,14 @@ void EditRraTask(RraRecord& record, const PimRecord& task) {
     const auto wants = Reminder(task), reminds = Reminder(record);
     const auto repeat = TaskRepeat(task);
     const auto repeats = TaskRepeat(record);
-    if (start != Field(shown, "startDate") || due != Field(shown, "dueDate")) {
+    // One the profile was never told stays.
+    const auto time = due.empty() ? std::string() : Field(task.fields.count("dueTime") ? task : shown, "dueTime");
+    if (start != Field(shown, "startDate") || due != Field(shown, "dueDate") || time != Field(shown, "dueTime")) {
         SetTaskDate(record, startId, start);
         SetTaskDate(record, dueId, due);
+        int hour = 0, minute = 0;
+        if (std::sscanf(time.c_str(), "%2d:%2d", &hour, &minute) == 2 && hour >= 0 && hour < 24 && minute >= 0 && minute < 60)
+            Set(record, dueId, timeType, TimeData(uint64_t(Days(due)) * dayTicks + uint64_t(hour * 60 + minute) * (dayTicks / dayMinutes)));
         SetNumber(record, 0x0003, shortType, start != due);
     }
     const bool complete = Field(task, "complete") == "1";
@@ -811,10 +831,19 @@ void ApplyRraAppointment(const RraRecord& in, PimRecord& event, const RraRecord*
     for (const auto& [id, field] : {std::pair{subjectId, "summary"}, {placeId, "location"}})
         if (!had || Text(in, id) != Text(*had, id)) Store(event, field, Text(in, id));
     const auto before = had ? TimingFields(ReadTiming(*had)) : std::map<std::string, std::string>();
-    for (const auto& [field, value] : TimingFields(ReadTiming(in))) {
+    const auto now = TimingFields(ReadTiming(in));
+    if (const auto end = [](auto& all) { return all.count("endTime") ? std::pair(all.at("endTime"), all.at("endDate")) : std::pair<std::string, std::string>(); };
+        !now.empty() && (!had || end(before) != end(now))) {
+        f["endTime"] = now.at("endTime");
+        if (!now.at("endDate").empty() || f.count("endDate")) f["endDate"] = now.at("endDate");
+    }
+    // Moved to another day, it ends on the day the handheld says.
+    if (!now.empty() && f.count("endDate") && before.count("date") && before.at("date") != now.at("date")) f["endDate"] = now.at("endDate");
+    for (const auto& [field, value] : now) {
+        if (field == "endTime" || field == "endDate") continue;
         if (const auto at = before.find(field); at != before.end() && at->second == value) continue;
         // An event all day has empty times, and one that repeats without an end an empty end.
-        if (!value.empty() || field == "startTime" || field == "endTime") f[field] = value;
+        if (!value.empty() || field == "startTime") f[field] = value;
         else f.erase(field);
     }
     if (f.count("repeatType") && !f.count("repeatUntil")) f["repeatUntil"] = "";
@@ -827,6 +856,10 @@ void ApplyRraAppointment(const RraRecord& in, PimRecord& event, const RraRecord*
             f["alarmUnit"] = days ? "2" : hours ? "1" : "0";
         } else f.erase("alarmAdvance"), f.erase("alarmUnit");
     }
+    // Busy is what an event is when nobody said.
+    const auto busy = [](const RraRecord& record) { return Number(record, busyId, 2); };
+    if (const int now = busy(in); now >= 0 && now <= 3 && (!had || now != busy(*had)) && (now != 2 || f.count("busyStatus")))
+        f["busyStatus"] = std::to_string(now);
     const auto isPrivate = [](const RraRecord& record) { return Number(record, privateId) != 0; };
     if (!had || isPrivate(in) != isPrivate(*had)) event.secret = isPrivate(in);
     ApplyNote(in, event, had);
@@ -851,6 +884,8 @@ void EditRraAppointment(RraRecord& record, const PimRecord& event) {
     ApplyRraAppointment(record, shown);
     for (const auto& [id, field] : {std::pair{subjectId, "summary"}, {placeId, "location"}})
         if (const auto text = Field(event, field); text != Field(shown, field)) SetText(record, id, text);
+    if (const auto busy = Field(event, "busyStatus"); busy.size() == 1 && busy[0] >= '0' && busy[0] <= '3' && busy[0] - '0' != Number(record, busyId, 2))
+        SetNumber(record, busyId, shortType, uint32_t(busy[0] - '0'));
     SetTiming(record, event);
     if (const auto wants = Alarm(event); wants != Alarm(shown)) {
         SetNumber(record, remindsId, shortType, wants.has_value());

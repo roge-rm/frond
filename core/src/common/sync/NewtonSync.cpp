@@ -406,10 +406,12 @@ class MergeSoup {
     void download(uint32_t id, PimRecord guest, PimRecord local) {
         if (local.id) {
             // Keep metadata and fields supplied by another conduit.
+            const auto before = local;
             local.category = guest.category;
             local.deleted = false;
             for (const auto& key : frondNewton::conduitFields(soup.kind)) local.fields.erase(key);
             local.fields.insert(guest.fields.begin(), guest.fields.end());
+            KeepEditedPim(before, local);
             for (auto& [name, raw] : guest.extras) local.extras[name] = std::move(raw);
         } else {
             local = std::move(guest);

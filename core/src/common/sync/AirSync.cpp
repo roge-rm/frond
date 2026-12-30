@@ -227,42 +227,8 @@ bool ParseUtc(const std::string& text, int64_t& utc) {
     return true;
 }
 
-std::string Base64(const Bytes& data) {
-    static const char digits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    std::string out;
-    for (size_t i = 0; i < data.size(); i += 3) {
-        uint32_t n = uint32_t(data[i]) << 16;
-        if (i + 1 < data.size()) n |= uint32_t(data[i + 1]) << 8;
-        if (i + 2 < data.size()) n |= data[i + 2];
-        out += digits[n >> 18 & 63];
-        out += digits[n >> 12 & 63];
-        out += i + 1 < data.size() ? digits[n >> 6 & 63] : '=';
-        out += i + 2 < data.size() ? digits[n & 63] : '=';
-    }
-    return out;
-}
-
-bool Unbase64(const std::string& text, Bytes& out) {
-    out.clear();
-    uint32_t bits = 0;
-    int count = 0;
-    for (const char c : text) {
-        int v;
-        if (c >= 'A' && c <= 'Z') v = c - 'A';
-        else if (c >= 'a' && c <= 'z') v = c - 'a' + 26;
-        else if (c >= '0' && c <= '9') v = c - '0' + 52;
-        else if (c == '+') v = 62;
-        else if (c == '/') v = 63;
-        else if (c == '=' || c == '\r' || c == '\n') continue;
-        else return false;
-        bits = bits << 6 | uint32_t(v);
-        if ((count += 6) >= 8) {
-            count -= 8;
-            out.push_back(uint8_t(bits >> count));
-        }
-    }
-    return true;
-}
+std::string Base64(const Bytes& data) { return AirSyncBase64(data); }
+bool Unbase64(const std::string& text, Bytes& out) { return AirSyncUnbase64(text, out); }
 
 // The device's wall clock. Profile times are wall-clock times, as on a Palm, so they convert
 // with the device's TIME_ZONE_INFORMATION (172 bytes, as AirSync's TimeZone carries it), or
@@ -658,6 +624,74 @@ void AddRecurrence(WbxmlNode& data, const PimRecord& r, const Civil& start, cons
     if (type == 4 || type == 5) rec.Add(pageCalendar, cal::DayOfMonth, std::to_string(start.day));
 }
 
+bool ValidBusy(const std::string& status) { return status.size() == 1 && status[0] >= '0' && status[0] <= '3'; }
+
+// Whether a repeating event has an occurrence on this day.
+bool Occurs(const PimRecord& r, const Civil& start, int64_t day) {
+    const int type = Number(Field(r, "repeatType")), on = Number(Field(r, "repeatOn"));
+    const int64_t first = DaysFromCivil(start.year, start.month, start.day);
+    const int64_t interval = std::max(1, Number(Field(r, "repeatInterval"), 1));
+    Civil until;
+    if (day < first || (ParseDate(Field(r, "repeatUntil"), until) && day > DaysFromCivil(until.year, until.month, until.day))) return false;
+    if (type == 1) return (day - first) % interval == 0;
+    if (type == 2) {
+        const int dow = DayOfWeekOf(day);
+        return (on >> dow & 1) && ((day - dow) - (first - DayOfWeekOf(first))) / 7 % interval == 0;
+    }
+    const auto at = CivilFromSeconds(day * 86400);
+    const int64_t months = int64_t(at.year - start.year) * 12 + at.month - start.month;
+    if (type < 3 || type > 5 || months % (type == 5 ? interval * 12 : interval) != 0) return false;
+    if (type != 3) return at.day == start.day;
+    if (DayOfWeekOf(day) != on % 7) return false;
+    return on / 7 >= 4 ? at.day + 7 > MonthLength(at.year, at.month) : (at.day - 1) / 7 == on / 7;
+}
+
+// The changed occurrences of a repeating event are kept as an Exceptions element with only those, each as the device
+// sent it, and the zone its times are in at the end.
+Bytes PackMoved(const WbxmlNode& list, const Zone& zone) {
+    WbxmlNode kept(pageCalendar, cal::Exceptions);
+    for (const auto& item : list.children) {
+        int64_t when;
+        if (item.Text(pageCalendar, cal::Deleted) == "1" || !ParseUtc(item.Text(pageCalendar, cal::ExceptionStartTime), when)) continue;
+        auto& own = kept.children.emplace_back(item);
+        own.children.erase(std::remove_if(own.children.begin(), own.children.end(), [](const WbxmlNode& n) {
+            return n.page == pageCalendar && n.tag == cal::DtStamp;
+        }), own.children.end());
+    }
+    if (kept.children.empty()) return {};
+    std::stable_sort(kept.children.begin(), kept.children.end(), [](const WbxmlNode& a, const WbxmlNode& b) {
+        return a.Text(pageCalendar, cal::ExceptionStartTime) < b.Text(pageCalendar, cal::ExceptionStartTime);
+    });
+    kept.Add(pageCalendar, cal::TimeZone, zone.Blob());
+    return EncodeWbxml(kept);
+}
+
+// Those that still belong to an occurrence, in this zone and at the event's time. deleted: days that are gone.
+void AddMoved(std::vector<WbxmlNode>& list, const PimRecord& r, const Civil& start, const Zone& zone, const std::set<std::string>& deleted) {
+    const auto bytes = r.extras.find(pimMovedKey);
+    WbxmlNode kept;
+    std::string error;
+    if (bytes == r.extras.end() || bytes->second.empty() || Field(r, "repeatType").empty() ||
+        !DecodeWbxml(bytes->second.data(), bytes->second.size(), kept, error)) return;
+    const Zone its(kept.Text(pageCalendar, cal::TimeZone));
+    const auto& from = its.Valid() ? its : zone;
+    for (auto item : kept.children) {
+        int64_t when;
+        if (item.tag != cal::Exception || !ParseUtc(item.Text(pageCalendar, cal::ExceptionStartTime), when)) continue;
+        auto day = from.ToLocal(when);
+        if (deleted.count(FormatDate(day)) || !Occurs(r, start, DaysFromCivil(day.year, day.month, day.day))) continue;
+        day.hour = start.hour;
+        day.minute = start.minute;
+        for (auto& n : item.children) {
+            if (n.page != pageCalendar) continue;
+            int64_t at;
+            if (n.tag == cal::ExceptionStartTime) n.text = Compact(zone.ToUtc(day));
+            else if ((n.tag == cal::StartTime || n.tag == cal::EndTime) && ParseUtc(n.text, at)) n.text = Compact(zone.ToUtc(from.ToLocal(at)));
+        }
+        list.push_back(std::move(item));
+    }
+}
+
 // Elements in the order of the MS-ASCMD calendar schema. The stamp is left out of item hashes.
 WbxmlNode CalendarData(const PimRecord& r, const Zone& zone, bool stamp) {
     WbxmlNode data(pageAirSync, as::ApplicationData);
@@ -668,12 +702,17 @@ WbxmlNode CalendarData(const PimRecord& r, const Zone& zone, bool stamp) {
     const bool timed = ParseClock(Field(r, "startTime"), start);
     if (timed) {
         if (!ParseClock(Field(r, "endTime"), end)) end.hour = start.hour, end.minute = start.minute;
+        if (PimEndsLater(r)) {
+            Civil last;
+            if (ParseDate(Field(r, "endDate"), last)) end.year = last.year, end.month = last.month, end.day = last.day;
+        }
     } else {
         start.hour = start.minute = 0;
         end = CivilFromSeconds(UtcSeconds(start) + 86400);
     }
     data.Add(pageCalendar, cal::AllDayEvent, timed ? "0" : "1");
-    data.Add(pageCalendar, cal::BusyStatus, "2");
+    const auto busy = Field(r, "busyStatus");
+    data.Add(pageCalendar, cal::BusyStatus, ValidBusy(busy) ? busy : "2");
     if (stamp) data.Add(pageCalendar, cal::DtStamp, Compact(int64_t(std::time(nullptr))));
     data.Add(pageCalendar, cal::EndTime, Compact(zone.ToUtc(end)));
     AddText(data, pageCalendar, cal::Location, Field(r, "location"));
@@ -693,8 +732,9 @@ WbxmlNode CalendarData(const PimRecord& r, const Zone& zone, bool stamp) {
     AddCategory(data, pageCalendar, cal::Categories, cal::Category, r.category);
     AddRecurrence(data, r, start, zone);
     const auto exceptions = Field(r, "exceptions");
+    std::vector<WbxmlNode> list;
+    std::set<std::string> deleted;
     if (!exceptions.empty()) {
-        auto& list = data.Add(pageCalendar, cal::Exceptions);
         size_t from = 0;
         while (from <= exceptions.size()) {
             const auto comma = std::min(exceptions.find(',', from), exceptions.size());
@@ -702,13 +742,16 @@ WbxmlNode CalendarData(const PimRecord& r, const Zone& zone, bool stamp) {
             if (ParseDate(exceptions.substr(from, comma - from), day)) {
                 day.hour = start.hour;
                 day.minute = start.minute;
-                auto& item = list.Add(pageCalendar, cal::Exception);
+                deleted.insert(FormatDate(day));
+                auto& item = list.emplace_back(pageCalendar, cal::Exception);
                 item.Add(pageCalendar, cal::Deleted, "1");
                 item.Add(pageCalendar, cal::ExceptionStartTime, Compact(zone.ToUtc(day)));
             }
             from = comma + 1;
         }
     }
+    AddMoved(list, r, start, zone, deleted);
+    if (!list.empty() || !exceptions.empty()) data.Add(pageCalendar, cal::Exceptions).children = std::move(list);
     return data;
 }
 
@@ -730,20 +773,28 @@ void ApplyCalendar(const WbxmlNode& data, PimRecord& r, const Zone& zone, const 
     const Civil start = zone.ToLocal(allDay ? startUtc + 12 * 3600 : startUtc);
     Civil end = zone.ToLocal(endUtc);
     if (timingChanged) {
+        const auto was = r;
         r.fields["date"] = FormatDate(start);
         if (allDay) {
             r.fields["startTime"] = "";
             r.fields["endTime"] = "";
         } else {
-            if (FormatDate(end) != FormatDate(start) || endUtc < startUtc) end.hour = 23, end.minute = 59;
+            const bool later = endUtc > startUtc && FormatDate(end) > FormatDate(start);
+            if (!later && (FormatDate(end) != FormatDate(start) || endUtc < startUtc)) end.hour = 23, end.minute = 59;
             r.fields["startTime"] = FormatClock(start);
             r.fields["endTime"] = FormatClock(end);
+            if (later) r.fields["endDate"] = FormatDate(end);
+            else if (r.fields.count("endDate")) r.fields["endDate"] = "";
         }
+        if (allDay) KeepPimEnd(was, r);
     }
     const auto set = [&](const char* field, const std::string& value) {
         if (value.empty()) r.fields.erase(field);
         else r.fields[field] = value;
     };
+    // Busy is what an event is when nobody said.
+    if (const auto busy = data.Text(pageCalendar, cal::BusyStatus); ValidBusy(busy) && (busy != "2" || r.fields.count("busyStatus")))
+        r.fields["busyStatus"] = busy;
     if (updates(cal::Subject)) set("summary", data.Text(pageCalendar, cal::Subject));
     if (updates(cal::Location)) set("location", data.Text(pageCalendar, cal::Location));
     if (updates(cal::Reminder)) {
@@ -809,6 +860,9 @@ void ApplyCalendar(const WbxmlNode& data, PimRecord& r, const Zone& zone, const 
                 exceptions += FormatDate(zone.ToLocal(when));
             }
         }
+        const auto* list = data.Find(pageCalendar, cal::Exceptions);
+        const auto moved = list && !Field(r, "repeatType").empty() ? PackMoved(*list, zone) : Bytes();
+        if (!moved.empty() || r.extras.count(pimMovedKey)) r.extras[pimMovedKey] = moved;
         set("exceptions", exceptions);
     }
     const auto sensitivity = data.Text(pageCalendar, cal::Sensitivity);
@@ -829,6 +883,7 @@ WbxmlNode TaskData(const PimRecord& r, const Zone& zone) {
         data.Add(pageTasks, tk::DateCompleted, Extended(CivilFromSeconds(zone.ToUtc(done))));
     Civil due;
     if (ParseDate(Field(r, "dueDate"), due)) {
+        ParseClock(Field(r, "dueTime"), due);
         data.Add(pageTasks, tk::DueDate, Extended(due));
         data.Add(pageTasks, tk::UtcDueDate, Extended(CivilFromSeconds(zone.ToUtc(due))));
     }
@@ -852,7 +907,15 @@ void ApplyTask(const WbxmlNode& data, PimRecord& r, const Zone& zone, const Supp
     }
     // DueDate is the device's local date written as UTC.
     const auto due = data.Text(pageTasks, tk::DueDate);
-    if (updates(tk::DueDate)) r.fields["dueDate"] = ParseUtc(due, when) ? FormatDate(CivilFromSeconds(when)) : "";
+    if (updates(tk::DueDate)) {
+        const bool dated = ParseUtc(due, when);
+        const auto at = dated ? CivilFromSeconds(when) : Civil();
+        // Windows Mobile keeps only the day, so midnight there says nothing about the time here.
+        const bool same = dated && Field(r, "dueDate") == FormatDate(at);
+        r.fields["dueDate"] = dated ? FormatDate(at) : "";
+        const bool timed = dated && (at.hour || at.minute);
+        if (timed || (!same && r.fields.count("dueTime"))) r.fields["dueTime"] = timed ? FormatClock(at) : "";
+    }
     const int importance = Number(data.Text(pageTasks, tk::Importance), 1);
     // A new record needs it stored even when it is what no priority counts as.
     if (updates(tk::Importance) &&
@@ -1468,6 +1531,15 @@ PimRecord Compared(PimRecord r) {
 }
 std::optional<std::string> ComparedHash(const PimRecord& r, const Zone& zone) { return UnlinkedHash(Compared(r), zone); }
 
+// For matching items that were never linked: by what every device has, and then whether they agree in the rest the
+// record says.
+std::optional<std::string> BasicsHash(const PimRecord& r, const Zone& zone) { return ComparedHash(PimBasics(r), zone); }
+bool Matches(const PimRecord& local, const PimRecord& item, const std::string& basics, const Zone& zone) {
+    auto theirs = PimAsSaid(item, local);
+    if (Field(theirs, "dueTime").empty()) StoreField(theirs, "dueTime", Field(local, "dueTime"));
+    return BasicsHash(local, zone) == basics && ComparedHash(local, zone) == ComparedHash(theirs, zone);
+}
+
 using Details = std::map<Tag, WbxmlNode>;
 Details DetailsOf(const PimRecord& r, const Zone& zone) {
     Details out;
@@ -1492,9 +1564,10 @@ bool Covers(const Details& a, const Details& b, PimKind kind) {
     });
 }
 
-// True when an item has something a record has no room for: an occurrence that was changed, or
-// more phone numbers.
+// True when an item has something a record has no room for or never had: an occurrence that was
+// changed, or more phone numbers.
 bool HoldsMore(const WbxmlNode& data, const PimRecord& r) {
+    if (r.kind == PimKind::calendar && r.extras.count(pimMovedKey)) return false;
     if (const auto* list = r.kind == PimKind::calendar ? data.Find(pageCalendar, cal::Exceptions) : nullptr)
         return std::any_of(list->children.begin(), list->children.end(), [](const WbxmlNode& item) { return item.Text(pageCalendar, cal::Deleted) != "1"; });
     if (r.kind != PimKind::contacts) return false;
@@ -1529,6 +1602,7 @@ Fuller Compare(const WbxmlNode& data, const PimRecord& record, const Zone& zone,
     if (record.kind == PimKind::contacts && !updates(ct::Picture)) StoreField(theirs, "airsyncPicture", Field(ours, "airsyncPicture"));
     if (record.kind == PimKind::calendar && updates(cal::Exceptions) && !data.Find(pageCalendar, cal::Exceptions))
         theirs.fields.erase("exceptions");
+    theirs = PimAsSaid(std::move(theirs), record);
     if (HoldsMore(data, theirs)) return Fuller::neither;
     const auto here = DetailsOf(ours, zone), there = DetailsOf(theirs, zone);
     const bool profile = Covers(here, there, record.kind), device = Covers(there, here, record.kind);
@@ -2168,6 +2242,8 @@ class CollectionSync {
         }
         if (removed(tags.rtf)) WriteRtf(data, tags, {});
         if (folder.kind == PimKind::contacts) {
+            for (const auto& map : contactText)
+                if (IsDate(map) && removed(map.tag)) data.Add(map.page, map.tag);
             if (removed(ct::Picture)) data.Add(tags.page, ct::Picture);
             for (int label = 0; label < 8; ++label)
                 for (const auto tag : PhoneTags(label)) {
@@ -2306,7 +2382,30 @@ class CollectionSync {
         formerViews.clear();
         for (const auto& [id, link] : former)
             if (const auto had = ViewRecord(link))
-                if (const auto hash = ComparedHash(*had, zone)) formerViews[id] = *hash;
+                if (const auto hash = BasicsHash(*had, zone)) formerViews[id] = {*hash, *had};
+    }
+
+    bool WasThere(const PimRecord& item, const std::string& basics) const {
+        return std::any_of(formerViews.begin(), formerViews.end(), [&](const auto& view) {
+            return view.second.first == basics && Matches(view.second.second, item, basics, zone);
+        });
+    }
+
+    // Takes what the device says of an item both sides have and the record never said. False when it may not: then the
+    // record is as it was.
+    // holds: whether the caller keeps the change until then.
+    bool TakeUnsaid(const PimHeld& row, const PimRecord& item, PimRecord& record, bool holds) {
+        if (Dead(record)) return true;
+        const auto was = record;
+        if (!AddUnsaidPim(item, record)) return true;
+        if (AskIn(row, &was, &record, false) != SyncDecision::apply) {
+            if (!holds) review.waiting.erase(NameOf(row));
+            return record = was, false;
+        }
+        std::string error;
+        Must(profile.SavePimRecord(record, error), error);
+        Took(was.revision, record);
+        return true;
     }
 
     // How many of the Adds in this request that aren't an old view have each name.
@@ -2322,8 +2421,7 @@ class CollectionSync {
             } catch (const std::exception&) {
                 continue;
             }
-            const auto hash = ComparedHash(record, zone).value_or("");
-            if (std::none_of(formerViews.begin(), formerViews.end(), [&](const auto& view) { return view.second == hash; }))
+            if (!WasThere(record, BasicsHash(record, zone).value_or("")))
                 ++names[Name(Compared(record))];
         }
     }
@@ -2331,7 +2429,7 @@ class CollectionSync {
     // Joins an uploaded item to the record it was linked to before the device started again.
     // Returns the ServerId to answer with, or nothing for an item that becomes a record of its own.
     // That's a conflict when both sides have something the other hasn't.
-    std::optional<std::string> Rejoin(const WbxmlNode& data, const PimRecord& item, const std::string& hash,
+    std::optional<std::string> Rejoin(const WbxmlNode& data, const PimRecord& item, const std::string& hash, const std::string& basics,
                                       const std::string& clientId, const std::string& droppedId, bool& conflict) {
         std::string error;
         // The device was already sent the record, or it's gone here: the device's own copy goes.
@@ -2343,18 +2441,32 @@ class CollectionSync {
         };
         for (const auto& [id, link] : former) {
             const auto view = formerViews.find(id);
-            if (found.count(id) || view == formerViews.end() || view->second != hash) continue;
+            if (found.count(id) || view == formerViews.end() || view->second.first != basics || !Matches(view->second.second, item, basics, zone)) continue;
             // Unchanged on the device since, so whatever the profile did to it stands.
             auto local = profile.FindPimRecord(id);
             if (!local || ((local->deleted || local->archived) && !ruled)) return drop(id);
+            const auto unsaid = Row(PimHeld::Op::edit, id, local->revision, &data, clientId);
             if (links.count(id)) {
-                if (!CutBeyond(data, *local)) return drop(id);
+                if (!CutBeyond(data, *local)) {
+                    const auto revision = local->revision;
+                    if (TakeUnsaid(unsaid, item, *local, false) && local->revision != revision) return DropCopy(LinkTo(*local), clientId, droppedId), droppedId;
+                    return drop(id);
+                }
                 if (TakeCutNote(data, *local, clientId, droppedId)) return droppedId;
                 conflict = true;
                 return std::nullopt;
             }
             // Deleted here: with its link back the deletion goes out as any other.
-            Relink(link, hash);
+            const bool same = local->revision == link.revision;
+            if (auto held = unsaid; !TakeUnsaid(held, item, *local, true)) {
+                held.baseRevision = link.revision;
+                SetLink(link);
+                Found(id);
+                Hold(held);
+                return ItemId(folder, id);
+            }
+            if (same && local->revision != link.revision) Remember(*local);
+            else Relink(link, hash);
             Commanded(id, clientId);
             Found(id);
             return ItemId(folder, id);
@@ -2407,8 +2519,14 @@ class CollectionSync {
                 DropCopy(LinkTo(*match), clientId, droppedId);
                 return droppedId;
             }
-        } else if (links.count(id)) {
-            return drop(id);
+        } else {
+            const auto before = match->revision;
+            TakeUnsaid(Row(PimHeld::Op::edit, id, before, &data, clientId), item, *match, false);
+            if (links.count(id)) {
+                if (match->revision == before) return drop(id);
+                DropCopy(LinkTo(*match), clientId, droppedId);
+                return droppedId;
+            }
         }
         if (fuller == Fuller::profile) {
             // No revision is 0, so the profile's goes to the device.
@@ -2452,19 +2570,19 @@ class CollectionSync {
 
     // A live profile record with this view that the device may already have: unlinked, as after
     // a new partnership, or just sent as an Add the device hasn't confirmed.
-    std::optional<PimRecord> Same(const std::string& hash, bool sent) {
+    std::optional<PimRecord> Same(const PimRecord& item, const std::string& basics, bool sent) {
         if (sent) {
             auto ids = unconfirmed;
             ids.insert(found.begin(), found.end());
             for (const auto id : ids) {
                 const auto local = profile.FindPimRecord(id);
-                if (local && !local->deleted && !local->archived && links.count(id) && ComparedHash(*local, zone) == hash)
+                if (local && !local->deleted && !local->archived && links.count(id) && Matches(*local, item, basics, zone))
                     return local;
             }
             return std::nullopt;
         }
         for (const auto& local : profile.PimRecords(folder.kind))
-            if (!local.archived && !links.count(local.id) && ComparedHash(local, zone) == hash) return local;
+            if (!local.archived && !links.count(local.id) && Matches(local, item, basics, zone)) return local;
         return std::nullopt;
     }
 
@@ -2557,16 +2675,27 @@ class CollectionSync {
                 }
             }
             // An item both sides already have is linked, not copied.
-            if (const auto same = Same(*hash, false)) {
+            const auto basics = BasicsHash(record, zone).value_or("");
+            if (auto same = Same(record, basics, false)) {
+                auto row = Row(PimHeld::Op::edit, same->id, same->revision, data, clientId);
+                const bool all = TakeUnsaid(row, record, *same, true);
                 Remember(*same);
+                if (!all) {
+                    Found(same->id);
+                    Hold(row);
+                    return Reply(replies, as::Add, clientId, ItemId(folder, same->id), "1");
+                }
                 Commanded(same->id, clientId);
                 Found(same->id);
                 return Reply(replies, as::Add, clientId, ItemId(folder, same->id), "1");
             }
             // The device's own copy of an item it was just sent: the sent one stays.
-            if (auto same = Same(*hash, true)) {
+            if (auto same = Same(record, basics, true)) {
                 const bool cut = CutBeyond(*data, *same);
-                if (!cut) {
+                const auto revision = same->revision;
+                if (!cut && TakeUnsaid(Row(PimHeld::Op::edit, same->id, revision, data, clientId), record, *same, false) && same->revision != revision) {
+                    DropCopy(LinkTo(*same), clientId, droppedId);
+                } else if (!cut) {
                     unconfirmed.erase(same->id);
                     Found(same->id);
                     dropped.push_back(droppedId);
@@ -2574,7 +2703,7 @@ class CollectionSync {
                 if (!cut || TakeCutNote(*data, *same, clientId, droppedId)) return Reply(replies, as::Add, clientId, droppedId, "1");
             }
             if (action == PimAction::synchronize && !former.empty())
-                if (const auto reply = Rejoin(*data, record, *hash, clientId, droppedId, conflict))
+                if (const auto reply = Rejoin(*data, record, *hash, basics, clientId, droppedId, conflict))
                     return Reply(replies, as::Add, clientId, *reply, "1");
             auto row = Row(PimHeld::Op::add, 0, 0, data, clientId);
             if (!agreed && !clashed && AskIn(row, nullptr, &record, false) != SyncDecision::apply) {
@@ -2908,7 +3037,7 @@ class CollectionSync {
         }
         // Edited since: only when no other item of its name could be meant.
         const auto count = names.find(Name(Compared(item)));
-        const bool known = std::any_of(formerViews.begin(), formerViews.end(), [&](const auto& view) { return view.second == hash; });
+        const bool known = WasThere(item, BasicsHash(item, zone).value_or(""));
         if (!same && named && !several && !known && count != names.end() && count->second == 1) same = named;
         if (!same) return std::nullopt;
         auto row = held.at(*same);
@@ -3046,8 +3175,8 @@ class CollectionSync {
             if (AskIn(row, &local, &*item) != SyncDecision::apply) return;
             // One that came here another way meanwhile takes its place on the device, which has two of them otherwise.
             const auto hash = ComparedHash(*item, zone);
-            const auto same = hash && !lacks && !KeptBack(local, true, 0) ? Same(*hash, false) : std::nullopt;
-            if (same && !KeptBack(*same, false, -1)) {
+            const auto same = hash && !lacks && !KeptBack(local, true, 0) ? Same(*item, BasicsHash(*item, zone).value_or(""), false) : std::nullopt;
+            if (auto all = same; same && !AddUnsaidPim(*item, *all) && !KeptBack(*same, false, -1)) {
                 Agree(id, local.revision);
                 Agree(same->id, same->revision);
                 theirs(0);
@@ -3364,7 +3493,7 @@ class CollectionSync {
     std::map<int64_t, PimLink> commanded;  // links as the device's commands in this answer left them
     std::string base;             // the key the last answer was sent for
     int64_t beforeUnconfirmedKey{0}, lostKey{0};
-    std::map<int64_t, std::string> formerViews;  // hashes, read for a request with commands
+    std::map<int64_t, std::pair<std::string, PimRecord>> formerViews;  // with their BasicsHash, read for a request with commands
     std::map<std::string, int> names;            // of this request's Adds
     Outcome outcome{Outcome::none};
     AirSyncCounts sent;  // in this answer
@@ -3467,9 +3596,6 @@ bool AirSyncNewPartnership(SyncProfile& profile, const std::string& deviceKey, s
         if (!profile.SetDeviceValue("airsync:" + deviceKey + "/" + folder.className, "airsync-older", "1", &error)) return false;
     return true;
 }
-
-std::string AirSyncBase64(const Bytes& data) { return Base64(data); }
-bool AirSyncUnbase64(const std::string& text, Bytes& out) { return Unbase64(text, out); }
 
 SyncDecision AirSyncReview::AskNow(SyncChange change, SyncDecision usual, const std::string& key) {
     const auto id = change.id;
