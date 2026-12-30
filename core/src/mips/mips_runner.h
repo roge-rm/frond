@@ -565,8 +565,14 @@ class MipsRunner {
             }
 #endif
 #if defined(FROND_MIPS_DISPATCH) && (defined(__GNUC__) || defined(__clang__))
-            unsigned n = dispatchEnabled ? dispatchPage(c, ram, pa, room, last) : 0;
-            if (!n) n =
+            unsigned n = 0;
+            bool fallback = true;
+            if (dispatchEnabled) {
+                auto available = std::min(left - count, (budget - unsigned(elapsed)) / 6);
+                n = dispatchPage(c, ram, pa, available, last, fallback, pc);
+                if (n) room = available;
+            }
+            if (!n && fallback) n =
 #else
             unsigned n =
 #endif
@@ -585,6 +591,14 @@ class MipsRunner {
             if ((pc ^ c.pc) < 1024) {
                 pa = (pa & ~1023u) | (c.pc & 1023);
                 if (n < room) {
+#if defined(FROND_MIPS_DISPATCH) && (defined(__GNUC__) || defined(__clang__))
+                    if (dispatchEnabled && dispatchMd(c, ram, pa, last)) {
+                        ++count;
+                        if (count == left) break;
+                        pa += 4;
+                        continue;
+                    }
+#endif
                     if (!(c.cp0.reg[12] & 2)) break;
                     if (!refillBlocks) refillBlocks.reset(new RefillBlock[64]);
                     bool returned = false;
@@ -593,9 +607,20 @@ class MipsRunner {
                     if (!k || returned || count == left || !(c.pc & 1023)) break;
                     pa += 4 * k;
                 }
-            } else if (!batchPage(c.pc & ~1023u) || !mapped(c, c.pc, pa, 4, false)) break;
+            } else if (!batchPage(c.pc & ~1023u) || !mappedCode(c, c.pc, pa)) break;
         }
         return count;
+    }
+
+    bool mappedCode(MipsCpu& c, uint32_t va, uint32_t& pa) {
+        if (mapped(c, va, pa, 4, false)) return true;
+#if defined(FROND_MIPS_DISPATCH) && (defined(__GNUC__) || defined(__clang__))
+        // A data access can evict a valid instruction translation from the soft cache.
+        if (dispatchEnabled && clockBudget && batchPage && !(va & 0x80000003u) &&
+            !(c.cp0.reg[12] & 4) && !c.extended() && c.fillTranslation(va) >= 0)
+            return mapped(c, va, pa, 4, false);
+#endif
+        return false;
     }
 
     // No refill or register changes on a failed guard.
@@ -655,6 +680,7 @@ class MipsRunner {
     // Only uncached transfers independent of time, IRQs and the flat RAM window.
     // Rejection must leave all state unchanged for the ordinary bus access.
     bool (*quietRead)(MipsBus&, unsigned, unsigned, uint64_t&){};
+    bool (*quietMappedRead)(MipsBus&, unsigned, unsigned, uint64_t&){};
     bool (*quietWrite)(MipsBus&, unsigned, unsigned, uint64_t){};
 #endif
 #ifdef FROND_MIPS_REGION
@@ -721,7 +747,7 @@ class MipsRunner {
             auto ram = pageRuns && eligible && !compact ? c.bus.flatRam() : MipsBus::FlatRam{};
             bool direct = ram.zeroWait && ram.base;
             auto p = !eligible || direct ? nullptr : guard(c, va, pa, size, false, false);
-            if (direct ? mapped(c, va, pa, size, false)
+            if (direct ? mappedCode(c, va, pa)
                        : (fast || lineRuns) && p && !compact && canBatch && deadline == UINT64_MAX) {
                 MipsCpu::Fault fault = MipsCpu::Ok;
                 unsigned n;

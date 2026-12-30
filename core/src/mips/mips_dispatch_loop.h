@@ -1,0 +1,168 @@
+// Shift a bit into an accumulator, compare against the next table word
+// and loop through a likely branch. The three frame words stay in locals.
+struct ShiftLoop {
+    unsigned code[19], distance{}, issue[3];
+    unsigned base, bits, pointer, acc, doubled, masked, bit, value, shifted;
+    unsigned next, remaining, test, difference, origin;
+    int offset;
+    unsigned mask;
+
+    [[gnu::noinline]] bool prepare(const uint8_t* head, unsigned gap) {
+        distance = 0;
+        memcpy(code, head, 68);
+        memcpy(code + 17, head + gap - 4, 8);
+        auto rs = [&](unsigned i) { return code[i] >> 21 & 31; };
+        auto rt = [&](unsigned i) { return code[i] >> 16 & 31; };
+        auto rd = [&](unsigned i) { return code[i] >> 11 & 31; };
+        base = rs(1);
+        bits = rt(0);
+        pointer = rt(1);
+        acc = rt(2);
+        doubled = rd(2);
+        masked = rt(3);
+        bit = rd(4);
+        value = rd(6);
+        shifted = rd(7);
+        next = rt(8);
+        remaining = rt(13);
+        test = rd(14);
+        difference = rd(16);
+        origin = rt(16);
+        unsigned seen = 1;
+        for (auto r : {base,bits,pointer,acc,doubled,masked,bit,value,shifted,
+                       next,remaining,test,difference,origin}) {
+            if (seen & (1u << r)) return false;
+            seen |= 1u << r;
+        }
+        offset = int16_t(code[1]);
+        if (offset > 32767 - 8) return false;
+        mask = uint16_t(code[3]);
+        auto imm = [](unsigned op, unsigned x, unsigned y, int n) {
+            return op << 26 | x << 21 | y << 16 | uint16_t(n);
+        };
+        auto alu = [](unsigned x, unsigned y, unsigned z, unsigned op) {
+            return x << 21 | y << 16 | z << 11 | op;
+        };
+        unsigned words[] = {
+            imm(35,base,bits,offset+8), imm(35,base,pointer,offset),
+            alu(0,acc,doubled,64), imm(12,bits,masked,mask), alu(0,masked,bit,43),
+            imm(43,base,doubled,offset+4), alu(doubled,bit,value,33), alu(0,bits,shifted,64),
+            imm(9,pointer,next,4), imm(43,base,next,offset), imm(43,base,value,offset+4),
+            imm(43,base,shifted,offset+8), imm(35,next,acc,0), imm(9,remaining,remaining,-1),
+            alu(value,acc,test,43), imm(4,test,0,int(gap / 4)-17), alu(next,origin,difference,35),
+            imm(21,remaining,0,-int(gap / 4)), imm(35,base,acc,offset+4)
+        };
+        if (memcmp(code, words, sizeof words)) return false;
+        // Entry follows the load in the delay slot. Each exit has a fixed
+        // issue cost and outgoing dependencies for an eight-byte aligned head.
+        TraceCost::Issue cost(acc | (acc << 11), 0);
+        for (unsigned i = 0; i < 19; ++i) {
+            auto state = cost.advance(DispatchBlock::decode(code[i]), i < 17 ? 4*i : gap-4*(18-i));
+            if (i >= 16) issue[i-16] = state | (cost.clocks << 17);
+        }
+        distance = gap;
+        return true;
+    }
+} shiftLoop{};
+
+public:
+uint64_t dispatchLoopOps{};
+private:
+[[gnu::noinline]] bool dispatchLoop(MipsCpu& c, MipsBus::FlatRam ram, unsigned pa,
+                                    const uint8_t* page, unsigned room, unsigned& count,
+                                    unsigned& clocks, unsigned& last, unsigned& state,
+                                    unsigned& pairPc) {
+    const unsigned start = c.pc, gap = last - start;
+    if (gap < 72 || gap >= 1024 || (start & 7) || room - count < 19 || (last ^ start) >= 1024) return false;
+    auto head = page + (start & 1023);
+    auto& s = shiftLoop;
+    if (gap != s.distance || memcmp(s.code, head, 68) || memcmp(s.code + 17, head + gap - 4, 8)) {
+        unsigned first;
+        memcpy(&first, head, 4);
+        if (first >> 26 != 35 || !s.prepare(head, gap)) return false;
+    }
+    if (state != (s.issue[2] & 0x1ffff)) return false;
+
+    auto& r = c.r;
+    unsigned frame = r[s.base] + s.offset, fp;
+    if ((frame & 1023) > 1012 || !mapped(c, frame, fp, 4, true) ||
+        uint64_t(fp) + 12 > ram.size || (fp ^ pa) < 1024) return false;
+    unsigned words[3];
+    memcpy(words, ram.base + fp, sizeof words);
+    unsigned table = words[0] + 4, tp;
+    if (!mapped(c, table, tp, 4, false) || tp >= ram.size) return false;
+    // Stop before crossing a mapping or reading any pending frame write.
+    unsigned end = std::min({(room-count)/19, (1024-(tp & 1023))/4, (ram.size-tp)/4});
+    if (tp < fp) end = std::min(end, (fp-tp)/4);
+    else if (tp-fp < 12) return false;
+    if (!end) return false;
+
+    unsigned current = r[s.acc], remaining = r[s.remaining], stream = words[2];
+    unsigned value, limit, i = 0;
+    const unsigned tail = last - 4;
+    c.uncached = false;
+    for (;;) {
+        value = (current << 1) | bool(stream & s.mask);
+        memcpy(&limit, ram.base + tp + i*4, 4);
+        --remaining;
+        touch<MipsBus::Write>(c, frame, fp, 4);
+        if ((frame & 15) >= 8) touch<MipsBus::Write>(c, frame+8, fp+8, 4);
+        touch<MipsBus::Read>(c, table+i*4, tp+i*4, 4);
+        bool taken = value >= limit;
+        // Two taken branches restore the same predictor order on each trip.
+        if (!i || !taken || !remaining || c.config.branchEntries < 2 || (c.cp0.reg[16] & (1u << 16))) {
+            c.pc = start + 60;
+            c.predict(taken, tail);
+            if (taken) {
+                c.pc = tail;
+                c.predict(remaining != 0, start);
+            }
+        }
+        if (!taken || !remaining) break;
+        touch<MipsBus::Read>(c, frame+4, fp+4, 4);
+        if (i+1 == end) break;
+        ++i;
+        current = value;
+        stream <<= 1;
+    }
+
+    unsigned exit = value < limit ? 0 : remaining ? 2 : 1;
+    unsigned address = table + i*4;
+    words[0] = address;
+    words[1] = value;
+    words[2] = stream << 1;
+    memcpy(ram.base + fp, words, sizeof words);
+    r[s.bits] = int32_t(stream);
+    r[s.pointer] = int32_t(address-4);
+    r[s.doubled] = int32_t(current << 1);
+    r[s.masked] = stream & s.mask;
+    r[s.bit] = bool(stream & s.mask);
+    r[s.value] = int32_t(value);
+    r[s.shifted] = int32_t(words[2]);
+    r[s.next] = int32_t(address);
+    r[s.acc] = int32_t(exit == 2 ? value : limit);
+    r[s.remaining] = int32_t(remaining);
+    r[s.test] = value < limit;
+    r[s.difference] = int32_t(address - r[s.origin]);
+
+    // All fetches are on one page, so distinct lines use distinct sets.
+    unsigned mask = c.cp0.reg[16] & 32 ? 31 : 15;
+    auto fetch = [&](unsigned pc) { touch<MipsBus::Fetch>(c, pc, (pa & ~1023u) | (pc & 1023), 4); };
+    for (unsigned pc = start; pc <= start+64; pc = (pc | mask)+1) fetch(pc);
+    if (i || exit) fetch(tail);
+    if ((i || exit == 2) && !((tail+4) & mask)) fetch(tail+4);
+
+    c.linked = false;
+    c.branchPc = exit == 2 ? tail : start+60;
+    c.target = exit == 2 ? start : exit ? tail : start+68;
+    c.pc = exit == 1 ? tail+8 : c.target;
+    c.faultAddress = int32_t(exit == 2 ? frame+4 : address);
+    last = exit ? tail + (exit == 2 ? 4 : 0) : start+64;
+    pairPc = last+4;
+    state = s.issue[exit] & 0x1ffff;
+    clocks += i * (s.issue[2] >> 17) + (s.issue[exit] >> 17);
+    unsigned n = 19*i + 17+exit;
+    count += n;
+    dispatchLoopOps += n;
+    return true;
+}

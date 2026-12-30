@@ -1,5 +1,5 @@
 // Included inside MipsRunner. A physical page has one block per entry PC.
-// Check the code once per grant and refuse writes into this page, including
+// Check the code on each page entry and refuse writes into this page, including
 // through another mapping. No guest memory pointers survive a board callback.
 struct DispatchBlock {
     static constexpr unsigned capacity = 20;
@@ -9,27 +9,35 @@ struct DispatchBlock {
         int32_t imm;
     };
     uint64_t checked;
-    unsigned length, before;
+    unsigned before;
+    uint8_t length, span;
+    bool firstBranch;
     DispatchBlock* taken;
     Operation ops[capacity];
     uint32_t prefix[capacity], words[capacity];
+    struct Hazard {
+        uint32_t inputs;
+        uint8_t bytes;
+        bool alu, store;
+    } hazards[capacity];
 
     static Lite decode(unsigned op) {
         unsigned m = op >> 26, f = op & 63, rt = op >> 16 & 31;
-        bool store = m == 40 || m == 41 || m == 43;
-        bool mem = store || m == 32 || m == 33 || (m >= 35 && m <= 37);
+        bool store = (m >= 40 && m <= 43) || m == 46;
+        bool mem = store || (m >= 32 && m <= 38);
         bool branch = (m == 1 && !(rt & 12)) || (m >= 2 && m <= 7) || (m >= 20 && m <= 23) ||
                       (!m && (f == 8 || f == 9));
         bool alu = (m >= 8 && m <= 15) || m == 25 ||
                    (!m && (f == 0 || f == 2 || f == 3 || f == 4 || f == 6 || f == 7 ||
                            f == 33 || (f >= 35 && f <= 39) || f == 42 || f == 43));
         unsigned inputs = m == 15 || m == 2 || m == 3 ? 0 : 1u << (op >> 21 & 31);
-        if ((!m && !branch) || store || m == 4 || m == 5 || m == 20 || m == 21) inputs |= 1u << rt;
+        if ((!m && !branch) || store || m == 34 || m == 38 ||
+            m == 4 || m == 5 || m == 20 || m == 21) inputs |= 1u << rt;
         unsigned width = mem ? 1u << std::min(2u, m & 3) : 0;
         return {op, inputs & ~1u, uint8_t(m ? rt : op >> 11 & 31), uint8_t(width), alu, branch, store};
     }
 
-    enum : uint8_t { TwoAdd = 44, TwoLoad, TwoStore, CompareBranch, MaskBranch, EqBranch, Skip };
+    enum : uint8_t { TwoAdd = 48, TwoLoad, TwoStore, CompareBranch, MaskBranch, EqBranch, Skip };
     void fuse() {
         for (unsigned i = 0; i + 1 < length; ++i) {
             auto& a = ops[i];
@@ -47,7 +55,7 @@ struct DispatchBlock {
     }
 
     [[gnu::noinline]] void prepare(const uint8_t* code, unsigned pc, DispatchBlock* page) {
-        length = 0;
+        length = span = 0;
         before = ~0u;
         taken = nullptr;
         unsigned limit = std::min(capacity, (1024 - (pc & 1023)) / 4);
@@ -55,7 +63,10 @@ struct DispatchBlock {
         while (length < limit) {
             unsigned op;
             memcpy(&op, code + 4 * length, 4);
+            // Include a rejected word or slot so editing it reopens the block.
+            words[span++] = op;
             auto a = decode(op);
+            if (!length) firstBranch = a.branch;
             if (!(a.alu || a.bytes || a.branch) || (slot && a.branch)) break;
             unsigned m = op >> 26;
             int32_t imm = m ? int16_t(op) : int32_t(op >> 6 & 31);
@@ -69,7 +80,7 @@ struct DispatchBlock {
                     if ((target ^ pc) < 1024) taken = page + ((target & 1023) >> 2);
                 }
             }
-            words[length] = op;
+            hazards[length] = {a.inputs, a.bytes, a.alu, a.store};
             unsigned kind = a.alu && !a.dest && m != 8 ? unsigned(Skip) : m ? m : 64 + (op & 63);
             ops[length++] = {nullptr, uint8_t(kind), uint8_t(op >> 21 & 31),
                              uint8_t(op >> 16 & 31), a.dest, imm};
@@ -86,7 +97,9 @@ struct DispatchBlock {
         before = key;
         TraceCost::Issue issue(key, pc);
         for (unsigned i = 0; i < length; ++i) {
-            auto state = issue.advance(decode(words[i]), pc + i * 4);
+            auto& h = hazards[i];
+            Lite a{words[i], h.inputs, ops[i].dest, h.bytes, h.alu, false, h.store};
+            auto state = issue.advance(a, pc + i * 4);
             prefix[i] = state | issue.clocks << 17;
         }
     }
@@ -110,12 +123,13 @@ struct DispatchMemory {
 
     // Mappings, ASID and the flat RAM window are stable over this grant.
     // Keep read and write permissions separate for a load followed by a store.
-    unsigned mapPage = ~0u, frame = 0;
-    uint8_t* readPage = nullptr;
-    uint8_t* writePage = nullptr;
-    bool uncachedMap = false;
+    struct Mapping {
+        unsigned page = ~0u;
+        unsigned frame;
+        bool writable, bypass, port;
+    } maps[8]{};
 
-    [[gnu::noinline]] bool resolve(unsigned va) {
+    [[gnu::noinline]] bool resolve(unsigned va, Mapping& map) {
         if (va >> 31 ? va >> 30 != 3 || !kernel : c.cp0.reg[12] & 4) return false;
         unsigned i = va >> 10 & 63;
         auto& entry = c.soft[i];
@@ -124,32 +138,37 @@ struct DispatchMemory {
             if (c.fillTranslation(va) < 0 || !entry.valid) return false;
         }
         if (uint64_t(entry.frame) + 1024 > ram.size) {
-            if (!entry.dirty || !entry.uncached || !runner.quietWrite || entry.frame < ram.size) return false;
-            mapPage = va >> 10;
-            frame = entry.frame;
-            readPage = writePage = nullptr;  // Only the board can accept a byte write here.
+            if (!entry.uncached || entry.frame < ram.size) return false;
+            map = {va >> 10, entry.frame, entry.dirty, true, true};
             return true;
         }
-        mapPage = va >> 10;
-        frame = entry.frame;
-        uncachedMap = entry.uncached;
-        readPage = ram.base + frame;
-        writePage = entry.dirty && physical != frame ? readPage : nullptr;
+        map = {va >> 10, entry.frame, entry.dirty, entry.uncached, false};
         return true;
     }
 
-    bool writeByte(unsigned va, unsigned addr, uint64_t data) {
-        if (!runner.quietWrite || !runner.quietWrite(c.bus, addr, 1, data)) return false;
+    [[gnu::noinline]] bool port(unsigned va, unsigned addr, unsigned bytes, uint64_t& data,
+                               bool store, bool sign, bool mapped) {
+        if (store) {
+            if (!runner.quietWrite || !runner.quietWrite(c.bus, addr, bytes, data)) return false;
+            c.linked = false;
+            ++runner.dispatchWrites;
+        } else {
+            auto read = mapped ? runner.quietMappedRead : runner.quietRead;
+            uint64_t value;
+            if (!read || !read(c.bus, addr, bytes, value)) return false;
+            data = bytes == 1 ? (sign ? int8_t(value) : uint8_t(value)) :
+                   bytes == 2 ? (sign ? int16_t(value) : uint16_t(value)) : int32_t(value);
+            ++runner.dispatchReads;
+        }
         c.faultAddress = int32_t(va);
         c.uncached = true;
-        c.linked = false;
-        ++runner.dispatchWrites;
         return true;
     }
 
-    template<unsigned bytes, bool store, bool sign = false>
-    bool transfer(unsigned va, uint64_t& data) {
-        if (va & (bytes - 1)) return false;
+    template<unsigned bytes, bool store, bool sign = false, bool partial = false>
+    bool transfer(unsigned va, uint64_t& data, bool left = false) {
+        unsigned offset = va & (bytes - 1);
+        if (offset && !partial) return false;
         unsigned addr;
         bool bypass;
         uint8_t* p;
@@ -157,30 +176,43 @@ struct DispatchMemory {
             addr = va & 0x1fffffff;
             bypass = uncached || (va & 0x20000000);
             if (addr + bytes > ram.size) {
-                if (store && bytes == 1 && bypass) return writeByte(va, addr, data);
-                uint64_t value;
-                if (store || !bypass || !runner.quietRead ||
-                    !runner.quietRead(c.bus, addr, bytes, value)) return false;
-                data = bytes == 1 ? (sign ? int8_t(value) : uint8_t(value)) :
-                       bytes == 2 ? (sign ? int16_t(value) : uint16_t(value)) : int32_t(value);
-                c.faultAddress = int32_t(va);
-                c.uncached = true;
-                ++runner.dispatchReads;
-                return true;
+                return !partial && bypass && addr >= ram.size &&
+                       port(va, addr, bytes, data, store, sign, false);
             }
             if (store && (addr ^ physical) < 1024) return false;
             p = ram.base + addr;
         } else {
-            if (mapPage != va >> 10 && !resolve(va)) return false;
-            if (!readPage) return store && bytes == 1 && writeByte(va, frame | (va & 1023), data);
-            if (store && !writePage) return false;
-            p = (store ? writePage : readPage) + (va & 1023);
-            addr = frame | (va & 1023);
-            bypass = uncachedMap;
+            unsigned page = va >> 10;
+            auto& map = maps[(page ^ page >> 3) & 7];
+            if (map.page != page && !resolve(va, map)) return false;
+            addr = map.frame | (va & 1023);
+            if (store && (!map.writable || map.frame == physical)) return false;
+            if (map.port) return !partial && port(va, addr, bytes, data, store, sign, true);
+            p = ram.base + addr;
+            bypass = map.bypass;
         }
         c.faultAddress = int32_t(va);
         c.uncached = bypass;
-        if constexpr (store) {
+        unsigned size = bytes;
+        if constexpr (partial) {
+            // A left or right transfer only uses bytes in this aligned word.
+            size = left ? offset + 1 : 4 - offset;
+            unsigned shift = left ? (4 - size) * 8 : 0;
+            if (left) {
+                p -= offset;
+                va -= offset;
+                addr -= offset;
+            }
+            if constexpr (store) {
+                for (unsigned j = 0; j < size; ++j) p[j] = data >> (shift + 8 * j);
+                c.linked = false;
+            } else {
+                unsigned value = 0;
+                for (unsigned j = 0; j < size; ++j) value |= unsigned(p[j]) << (shift + 8 * j);
+                unsigned mask = (~0u >> (32 - 8 * size)) << shift;
+                data = int32_t((data & ~mask) | value);
+            }
+        } else if constexpr (store) {
             p[0] = data;
             if (bytes >= 2) p[1] = data >> 8;
             if (bytes == 4) {
@@ -200,24 +232,54 @@ struct DispatchMemory {
         if (!bypass && (recent != va >> 4 || (store && !dirty))) {
             recent = va >> 4;
             dirty = store;
-            touch<store ? MipsBus::Write : MipsBus::Read>(c, va, addr, bytes);
+            touch<store ? MipsBus::Write : MipsBus::Read>(c, va, addr, size);
         }
         return true;
     }
 };
 
-[[gnu::noinline]] unsigned dispatchPage(MipsCpu& c, MipsBus::FlatRam ram, unsigned pa,
-                                       unsigned room, uint32_t& last) {
+#ifdef FROND_MIPS_DISPATCH_LOOP
+#include "mips_dispatch_loop.h"
+#endif
+
+// The ordinary decoder accounts for outstanding multiply and divide latency.
+// Commit the preceding block first so its issue clocks are visible here.
+[[gnu::noinline]] bool dispatchMd(MipsCpu& c, MipsBus::FlatRam ram, unsigned pa, uint32_t& last) {
+    if (c.delay || (c.pc & 1023) == 1020 || uint64_t(pa) + 4 > ram.size ||
+        c.cost.mdReady > c.cost.cycles + 6 || c.cp0.reg[1] > 31 ||
+        c.cp0.reg[6] > c.cp0.reg[1] || (c.cp0.reg[18] & 3)) return false;
+    unsigned op;
+    memcpy(&op, ram.base + pa, 4);
+    unsigned f = op & 63;
+    if (op >> 26 || !((f >= 16 && f <= 19) || (f >= 24 && f <= 31))) return false;
+    last = c.pc;
+    c.timed = true;
+    c.cop = 0;
+    c.uncached = c.refill = false;
+    c.faultAddress = int32_t(last);
+    ++c.cost.cycles;
+    touch<MipsBus::Fetch>(c, last, pa, 4);
+    c.finishSystem(c.decodedStep(op, 4, op, mips16::Normal));
+    return true;
+}
+
+DispatchBlock* dispatchTable(unsigned physical) {
+    unsigned index = (physical >> 10 ^ physical >> 14 ^ physical >> 18) & 15;
+    return dispatchPages.get() + index * 256;
+}
+
+[[gnu::noinline]] unsigned dispatchPage(MipsCpu& c, MipsBus::FlatRam ram, unsigned& pa,
+                                       unsigned room, uint32_t& last, bool& fallback, unsigned& start) {
     // Index by the primary opcode or SPECIAL function + 64. The fused
-    // operations occupy unused entries starting at 44.
+    // operations occupy unused entries starting at 48.
     static void* const labels[] = {
         nullptr, &&branch, &&branch, &&branch, &&branch, &&branch, &&branch, &&branch,
         &&opAddi, &&opAddiu, &&opSlti, &&opSltiu, &&opAndi, &&opOri, &&opXori, &&opLui,
         nullptr, nullptr, nullptr, nullptr, &&branch, &&branch, &&branch, &&branch,
         nullptr, &&opDaddiu, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
-        &&opLb, &&opLh, nullptr, &&opLw, &&opLbu, &&opLhu, nullptr, nullptr,
-        &&opSb, &&opSh, nullptr, &&opSw, &&twoAdd, &&twoWord, &&twoWord, &&compareBranch,
-        &&compareBranch, &&eqBranch, &&skip, nullptr, nullptr, nullptr, nullptr, nullptr,
+        &&opLb, &&opLh, &&opPartialLoad, &&opLw, &&opLbu, &&opLhu, &&opPartialLoad, nullptr,
+        &&opSb, &&opSh, &&opPartialStore, &&opSw, nullptr, nullptr, &&opPartialStore, nullptr,
+        &&twoAdd, &&twoWord, &&twoWord, &&compareBranch, &&compareBranch, &&eqBranch, &&skip, nullptr,
         nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
         &&opSll, nullptr, &&opSrl, &&opSra, &&opSllv, nullptr, &&opSrlv, &&opSrav,
         &&branch, &&branch, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
@@ -234,10 +296,10 @@ struct DispatchMemory {
         dispatchPages.reset(new DispatchBlock[16 * 256]{});
         dispatchEpoch = 1;
     }
-    auto page = dispatchPages.get() + ((physical >> 10) & 15) * 256;
+    auto page = dispatchTable(physical);
     auto code = ram.base + physical;
     auto block = page + ((pa & 1023) >> 2);
-    unsigned start = c.pc, count = 0, clocks = 0;
+    unsigned count = 0, clocks = 0;
     unsigned shift = v[16] & 32 ? 5 : 4;
     uint64_t fetched = 0;
     auto& r = c.r;
@@ -252,19 +314,23 @@ struct DispatchMemory {
         unsigned pc = c.pc;
         if (block->checked != dispatchEpoch) {
             auto p = code + (pc & 1023);
-            if (!block->length || memcmp(block->words, p, 4 * block->length)) {
+            if (!block->span || memcmp(block->words, p, 4 * block->span)) {
                 block->prepare(p, pc, page);
                 for (unsigned j = 0; j < block->length; ++j)
                     block->ops[j].handler = labels[block->ops[j].kind];
             }
             block->checked = dispatchEpoch;
         }
-        unsigned n = std::min(room - count, block->length);
-        if (!n) break;
+        unsigned n = std::min<unsigned>(room - count, block->length);
+        if (!n) {
+            // Only split branches and CACHE can make more progress in runPage.
+            fallback = block->firstBranch || block->words[0] >> 26 == 47;
+            break;
+        }
         unsigned next = pc + 4 * n;
         if (c.delay) {
             // A previous short grant retired the branch but left its slot.
-            if (DispatchBlock::decode(block->words[0]).branch) break;
+            if (block->firstBranch) break;
             n = 1;
             next = c.target;
         }
@@ -310,6 +376,15 @@ struct DispatchMemory {
             MIPS_DISPATCH_NEXT();
         opLh:
             if (!mem.transfer<2, false, true>(r[op->rs] + op->imm, op->dest ? r[op->dest] : discard)) goto stop;
+            MIPS_DISPATCH_NEXT();
+        opPartialLoad:
+            discard = 0;
+            if (!mem.transfer<4, false, false, true>(r[op->rs] + op->imm,
+                op->dest ? r[op->dest] : discard, op->kind == 34)) goto stop;
+            MIPS_DISPATCH_NEXT();
+        opPartialStore:
+            if (!mem.transfer<4, true, false, true>(r[op->rs] + op->imm,
+                r[op->dest], op->kind == 42)) goto stop;
             MIPS_DISPATCH_NEXT();
         opLw:
             if (!mem.transfer<4, false>(r[op->rs] + op->imm, op->dest ? r[op->dest] : discard)) goto stop;
@@ -441,22 +516,43 @@ struct DispatchMemory {
         c.refill = false;
         c.cop = 0;
         auto kind = block->words[n - 1] >> 26;
-        bool bypass = kind >= 32 && kind <= 43 && c.uncached;
+        bool bypass = kind >= 32 && kind <= 46 && c.uncached;
         c.uncached = false;
         // Different lines in a page cannot evict each other in this I-cache.
         unsigned first = (pc & 1023) >> shift, end = (last & 1023) >> shift;
-        for (unsigned line = first; line <= end; ++line) {
-            uint64_t bit = uint64_t(1) << line;
-            if (!(fetched & bit)) {
-                unsigned offset = line << shift;
-                touch<MipsBus::Fetch>(c, (pc & ~1023u) | offset, physical | offset, 4);
-                fetched |= bit;
-            }
+        uint64_t lines = (~uint64_t(0) << first) & (~uint64_t(0) >> (63 - end));
+        for (auto bits = lines & ~fetched; bits; bits &= bits - 1) {
+            unsigned offset = __builtin_ctzll(bits) << shift;
+            touch<MipsBus::Fetch>(c, (pc & ~1023u) | offset, physical | offset, 4);
         }
+        fetched |= lines;
         c.uncached = bypass;
         count += n;
         dispatchGroups += n > 1;
-        if (incomplete || slot || count == room || (next ^ start) >= 1024 || (next & 3)) break;
+        if (incomplete || slot || count == room || (next & 3)) break;
+        if ((next ^ start) >= 1024) {
+            unsigned translated;
+            if (!batchPage(next & ~1023u) || !mappedCode(c, next, translated) ||
+                uint64_t(translated & ~1023u) + 1024 > ram.size || dispatchEpoch == UINT64_MAX) break;
+            // A store on the preceding page could have changed this code.
+            ++dispatchEpoch;
+            pa = translated;
+            start = next;
+            mem.physical = physical = pa & ~1023u;
+            fetched = 0;
+            page = dispatchTable(physical);
+            code = ram.base + physical;
+            block = page + ((pa & 1023) >> 2);
+            continue;
+        }
+#ifdef FROND_MIPS_DISPATCH_LOOP
+        if (last > next && dispatchLoop(c, ram, pa, code, room, count, clocks, last, state, pairPc)) {
+            if (count == room || (c.pc ^ start) >= 1024) break;
+            next = c.pc;
+            linked = nullptr;
+            mem.recent = ~0u;
+        }
+#endif
         if (last - next == 20 || last - next == 44) {
             unsigned line;
             if (copyLoop(c, ram, pa, code, room, count, clocks, last, state, pairPc, line)) {

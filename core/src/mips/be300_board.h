@@ -469,8 +469,28 @@ struct Be300Board : MipsBus {
         unsigned dst = reg(16) | reg(20) << 16, src = reg(24) | reg(28) << 16;
         int dx = mode & 0x400 ? -2 : 2, dy = mode & 0x800 ? -512 : 512;
         asic[0x234] = 0;
-        if (w > 256 || h > 2048) return;
+        if (!w || w > 256 || !h || h > 2048) return;
+        const unsigned bytes = 2*w, left = dx < 0 ? bytes - 2 : 0;
+        uint8_t fill[512];
+        if ((mode & 3) == 0) {
+            unsigned colour = reg(4);
+            for (unsigned i = 0; i < bytes; i += 2) store(fill+i, 2, colour);
+        }
         for (unsigned y = 0; y < h; ++y) {
+            // Keep row order. Overlapping pixels can read an earlier write on the same row.
+            unsigned dest = (dst & 0xfffff) + y*dy - left;
+            if (dest <= 0x100000 - bytes) {
+                if ((mode & 3) == 0) {
+                    std::memcpy(&asic[frame+dest], fill, bytes);
+                    continue;
+                }
+                unsigned source = (src & 0xfffff) + y*dy - left;
+                if ((mode & 3) == 1 && source <= 0x100000 - bytes &&
+                    (source + bytes <= dest || dest + bytes <= source)) {
+                    std::memcpy(&asic[frame+dest], &asic[frame+source], bytes);
+                    continue;
+                }
+            }
             for (unsigned x = 0; x < w; ++x) {
                 unsigned delta = y*dy + x*dx;
                 unsigned d = (dst & 0xfffff) + delta, s = (src & 0xfffff) + delta;
@@ -536,6 +556,20 @@ struct Be300Board : MipsBus {
     }
     static bool quietWrite(MipsBus& bus, unsigned pa, unsigned n, uint64_t value) {
         return pa - 0x0a00b000u <= 1 && n == 1 && bus.write(pa, n, value);
+    }
+
+    // Drawing completes on the command write and only touches ASIC memory.
+    static bool quietMappedRead(MipsBus& bus, unsigned pa, unsigned n, uint64_t& value) {
+        return n == 4 && (pa == 0x0a000230 || pa == 0x0a000234) && bus.read(pa, n, value);
+    }
+    static bool quietGraphicsWrite(MipsBus& bus, unsigned pa, unsigned n, uint64_t value) {
+        bool reg = n == 4 && !(pa & 3) && pa - 0x0a000200u <= 0x34;
+        bool glyph = n == 2 && !(pa & 1) && pa - (0x0a000000u + frame) < 0x100000 &&
+                     (pa & 511) >= 480;
+        return (reg || glyph) && bus.write(pa, n, value);
+    }
+    static bool quietDispatchWrite(MipsBus& bus, unsigned pa, unsigned n, uint64_t value) {
+        return n == 1 ? quietWrite(bus, pa, n, value) : quietGraphicsWrite(bus, pa, n, value);
     }
 #endif
 
