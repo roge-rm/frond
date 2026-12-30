@@ -548,7 +548,6 @@ struct Be300Board : MipsBus {
         asic[0x1cf4] = valid ? 1 : 2;
     }
 
-#ifdef FROND_MIPS_DISPATCH
     // NAND data transfers advance the buffer without changing RAM,
     // timers or IRQs. Keep the normal transfer and parity updates.
     static bool quietRead(MipsBus& bus, unsigned pa, unsigned n, uint64_t& value) {
@@ -571,7 +570,6 @@ struct Be300Board : MipsBus {
     static bool quietDispatchWrite(MipsBus& bus, unsigned pa, unsigned n, uint64_t value) {
         return n == 1 ? quietWrite(bus, pa, n, value) : quietGraphicsWrite(bus, pa, n, value);
     }
-#endif
 
     FlatRam flatRam() override { return {ram.data(), unsigned(ram.size()), true}; }
     const uint8_t* direct(uint32_t a, unsigned n) const override {

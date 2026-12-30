@@ -263,8 +263,11 @@ struct DispatchMemory {
     return true;
 }
 
+static constexpr unsigned dispatchPageBits = 6;
+
 DispatchBlock* dispatchTable(unsigned physical) {
-    unsigned index = (physical >> 10 ^ physical >> 14 ^ physical >> 18) & 15;
+    // Spread nearby 1 KiB pages across the table, keeping each page together.
+    unsigned index = ((physical >> 10) * 2654435761u) >> (32 - dispatchPageBits);
     return dispatchPages.get() + index * 256;
 }
 
@@ -293,7 +296,7 @@ DispatchBlock* dispatchTable(unsigned physical) {
     if (v[1] > 31 || v[6] > v[1] || (v[18] & 3) ||
         uint64_t(physical) + 1024 > ram.size) return 0;
     if (!dispatchPages || !++dispatchEpoch) {
-        dispatchPages.reset(new DispatchBlock[16 * 256]{});
+        dispatchPages.reset(new DispatchBlock[(1u << dispatchPageBits) * 256]{});
         dispatchEpoch = 1;
     }
     auto page = dispatchTable(physical);

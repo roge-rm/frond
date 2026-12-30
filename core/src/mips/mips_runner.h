@@ -676,6 +676,9 @@ class MipsRunner {
     unsigned batchSize = 1;
     uint64_t batched{};
 #ifdef FROND_MIPS_DISPATCH
+#if defined(__GNUC__) || defined(__clang__)
+    void enableDispatch() { dispatchEnabled = true; }
+#endif
     uint64_t dispatchOps{}, dispatchRuns{}, dispatchGroups{}, dispatchFused{}, dispatchReads{}, dispatchWrites{};
     // Only uncached transfers independent of time, IRQs and the flat RAM window.
     // Rejection must leave all state unchanged for the ordinary bus access.

@@ -7,6 +7,12 @@
 #include "device_profile5.h"
 #include "../../mips/be300_delay.h"
 #include "../../mips/be300_state.h"
+// Only the BE-300 app wrapper selects these defaults. Dispatch uses labels as values.
+#if defined(__GNUC__) || defined(__clang__)
+#define FROND_MIPS_DISPATCH 1
+#define FROND_MIPS_DISPATCH_LOOP 1
+#define FROND_MIPS_MASK_ROM 1
+#endif
 #include "../../mips/mips_runner.h"
 
 namespace {
@@ -53,15 +59,20 @@ struct Be300Soc::Machine {
     Be300Delay delay;
     explicit Machine(bool fast) : runner(fast ? MipsRunner::Engine::Fast : MipsRunner::Engine::Exact) {
         cpu.pclockHz = board.units.hz;
-#ifdef FROND_MIPS_DISPATCH
-        const auto nand = std::getenv("FROND_MIPS_DISPATCH_NAND");
-        if (nand && !std::strcmp(nand, "1")) runner.quietRead = Be300Board::quietRead;
-        const auto writes = std::getenv("FROND_MIPS_DISPATCH_WRITE");
-        if (writes && !std::strcmp(writes, "1")) runner.quietWrite = Be300Board::quietWrite;
-#endif
-#ifdef FROND_MIPS_MASK_ROM
-        const auto rom = std::getenv("FROND_MIPS_MASK_ROM");
-        if (rom && !std::strcmp(rom, "1")) runner.maskRom = board.rom;
+#if defined(__GNUC__) || defined(__clang__)
+        auto enabled = [](const char* name) {
+            const char* value = std::getenv(name);
+            return !value || !std::strcmp(value, "1");
+        };
+        if (!enabled("FROND_MIPS_DISPATCH")) return;
+        runner.enableDispatch();
+        if (enabled("FROND_MIPS_MASK_ROM")) runner.maskRom = board.rom;
+        if (enabled("FROND_MIPS_DISPATCH_NAND")) runner.quietRead = Be300Board::quietRead;
+        const bool nandWrites = enabled("FROND_MIPS_DISPATCH_WRITE");
+        if (enabled("FROND_MIPS_DISPATCH_GRAPHICS")) {
+            runner.quietMappedRead = Be300Board::quietMappedRead;
+            runner.quietWrite = nandWrites ? Be300Board::quietDispatchWrite : Be300Board::quietGraphicsWrite;
+        } else if (nandWrites) runner.quietWrite = Be300Board::quietWrite;
 #endif
     }
 };
