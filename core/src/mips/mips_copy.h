@@ -60,16 +60,19 @@
             if (cached(va)) touch<MipsBus::Write>(c, va, addr, 1);
             ram.base[addr] = value;
         };
-        unsigned done = 0;
+        unsigned x = r[src], y = r[out], z = r[n], p = ring ? r[pos] : 0;
+        const unsigned dict = ring ? r[base] : 0;
+        const uint64_t stop = r[end];
+        const unsigned maxTrips = (limit - count) / length;
+        unsigned trips = 0, value = 0, a = 0, b = 0;
+        bool taken = false;
         do {
-            unsigned x = r[src], y = r[out], z = r[n];
-            unsigned a = ring ? unsigned(r[base]) + (x & mask) : x;
-            unsigned b = ring ? unsigned(r[base] + r[pos]) : y;
-            if (!direct(a) || !writable(y) || (ring && !writable(b)) ||
+            unsigned read = ring ? dict + (x & mask) : x;
+            unsigned write = ring ? dict + p : y;
+            if (!direct(read) || !writable(y) || (ring && !writable(write)) ||
                 (!ring && z == 0x80000000u)) break;
-            // The previous ring write can be uncached even when the output is cached.
-            c.uncached = false;
-            if (!done) {
+            if (!trips) {
+                c.uncached = false;
                 unsigned lm = c.cp0.reg[16] & 32 ? 31 : 15;
                 for (unsigned i = off; i < off + length * 4; i = (i | lm) + 1) {
                     line = i & ~lm;
@@ -78,37 +81,45 @@
                 c.cop = 0;
                 c.refill = c.linked = false;
             }
+            a = read;
+            b = write;
             unsigned addr = a & 0x1fffffff;
             if (cached(a)) touch<MipsBus::Read>(c, a, addr, 1);
-            unsigned value = ram.base[addr];
+            value = ram.base[addr];
             put(y, value);
             if (ring) {
                 put(b, value);
-                r[idx] = x & mask;
-                r[from] = int32_t(a);
-                r[to] = int32_t(b);
-                r[pos] = (r[pos] + 1) & mask;
+                p = (p + 1) & mask;
             }
-            r[byte] = ring ? int(value) : int8_t(value);
-            r[out] = int32_t(y + 1);
-            r[src] = int32_t(x + 1);
-            r[n] = int32_t(ring ? z + 1 : z - 1);
-            c.faultAddress = int32_t(b);
-            c.uncached = ring && !cached(b);
-            c.pc = start + (length - 2) * 4;
-            bool taken = r[n] != r[end];
-            c.predict(taken, start);
-            last = c.pc + 4;
-            c.branchPc = c.pc;
-            c.pc = c.target = taken ? start : last + 4;
-            // Two independent pairs in the dictionary loop. The plain copy
-            // stalls one clock for the loaded byte used by the store.
-            clocks += ring ? 10 : 7;
-            count += length;
-            done += length;
-            if (!taken) break;
-        } while (limit - count >= length);
-        if (!done) return false;
+            ++x;
+            ++y;
+            z = ring ? z + 1 : z - 1;
+            taken = uint64_t(int32_t(z)) != stop;
+        } while (++trips < maxTrips && taken);
+        if (!trips) return false;
+        if (ring) {
+            r[idx] = (x - 1) & mask;
+            r[from] = int32_t(a);
+            r[to] = int32_t(b);
+            r[pos] = p;
+        }
+        r[byte] = ring ? int(value) : int8_t(value);
+        r[out] = int32_t(y);
+        r[src] = int32_t(x);
+        r[n] = int32_t(z);
+        c.faultAddress = int32_t(b);
+        c.uncached = ring && !cached(b);
+        c.pc = c.branchPc = start + (length - 2) * 4;
+        // A taken branch stays first in the history until the loop exits.
+        unsigned repeats = trips - !taken;
+        if (c.config.branchEntries && !(c.cp0.reg[16] & (1u << 16)))
+            repeats = std::min(1u, repeats);
+        for (unsigned i = 0; i < repeats; ++i) c.predict(true, start);
+        if (!taken) c.predict(false, start);
+        last = c.pc + 4;
+        c.pc = c.target = taken ? start : last + 4;
+        clocks += trips * (ring ? 10 : 7);
+        count += trips * length;
         state = ((ring ? byte : out) << 11) | (unsigned(ring) << 10);
         pairPc = last + 4;
         return true;
