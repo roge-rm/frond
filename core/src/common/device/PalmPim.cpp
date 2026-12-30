@@ -55,8 +55,10 @@ struct Part {
     std::vector<PimLink> added;
     std::set<uint32_t> photos;  // contacts there that had a photo at the end of the last sync
     std::vector<int64_t> settled;
+    std::set<uint32_t> clean;  // linked and unmarked, so they weren't read and only have their link's hash
     bool first{false};  // the one read that links identical records
     bool sends{false};  // the plan changes records there
+    bool anySize{false};  // for memos: any the line can carry, as a HotSync always sent them
 };
 
 class Transaction {
@@ -91,22 +93,23 @@ class Handle {
     PalmPimSession& s;
 };
 
-// A record as the handheld would get it. False when it can't hold it. categories gets a new one's name.
-bool Encode(const Part& p, uint32_t maxRecordSize, const PimRecord& from, PalmCategories& categories, DlpRecord& out) {
-    std::string why;
+// A record as the handheld would get it. False when it can't hold it, and why. categories gets a new one's name.
+bool Encode(const Part& p, uint32_t maxRecordSize, const PimRecord& from, PalmCategories& categories, DlpRecord& out, std::string& why) {
     if (!EncodePalmPim(from, p.db.format, out.data, why)) return false;
     const auto fits = [&] { return out.data.size() + 16 <= dlpLargestRequest && out.data.size() <= maxRecordSize; };
     // A photo there's no room for stays in the profile.
     if (!fits() && !EncodePalmPim(WithoutPalmPhoto(from), p.db.format, out.data, why)) return false;
     // The argument's header and the record's own go around it in the request.
+    why = "Palm record is too large to sync";
     if (!fits()) return false;
-    if (p.db.kind == PimKind::memos && out.data.size() > (p.db.format == PalmPimFormat::classic ? 4096u : 32768u)) return false;
+    if (p.db.kind == PimKind::memos && !p.anySize && out.data.size() > (p.db.format == PalmPimFormat::classic ? 4096u : 32768u)) return false;
     out.flags = from.secret ? recSecret : 0;
     out.category = categories.Slot(from.category);
     if (out.category < 16) return true;
     try {
         out.category = categories.Add(from.category);
-    } catch (const std::runtime_error&) {
+    } catch (const std::runtime_error& e) {
+        why = e.what();
         return false;
     }
     return true;
@@ -118,8 +121,9 @@ std::string Mark(const std::string& hash, bool archived) { return archived ? has
 class Book final : public PimBook {
    public:
     // handle is set for the pass that writes.
-    Book(PalmPimSession& s, SyncProfile& profile, SyncJudge& judge, Part& p, std::string scope, const uint8_t* handle, bool& changed)
-        : s(s), profile(profile), judge(judge), p(p), scope(std::move(scope)), handle(handle), changed(changed), categories(p.categories) {
+    // With strict a record that can't be sent ends the sync.
+    Book(PalmPimSession& s, SyncProfile& profile, SyncJudge& judge, Part& p, std::string scope, const uint8_t* handle, bool& changed, bool strict)
+        : s(s), profile(profile), judge(judge), p(p), scope(std::move(scope)), handle(handle), changed(changed), strict(strict), categories(p.categories) {
         for (const auto& [id, guest] : p.guests) marks[id] = Mark(guest.hash, guest.record.archived);
     }
 
@@ -135,15 +139,20 @@ class Book final : public PimBook {
         PalmCategories with = categories;
         DlpRecord out;
         PimRecord as = local;
+        std::string why;
         if (anyCategory) as.category = guest.record.category;
-        return Encode(p, s.maxRecordSize, as, with, out) && PalmGuestHash(out, with) == guest.hash;
+        return Encode(p, s.maxRecordSize, as, with, out, why) && PalmGuestHash(out, with) == guest.hash;
     }
 
     bool Put(uint32_t id, const PimRecord& record, uint32_t& newId, std::string& hash, std::string& error) override {
         newId = 0;
         PalmCategories with = categories;
         DlpRecord out;
-        if (!Encode(p, s.maxRecordSize, record, with, out)) return true;
+        std::string why;
+        if (!Encode(p, s.maxRecordSize, record, with, out, why)) {
+            if (strict) Stop(ErrorCode::unsupported, p.db.name, why);
+            return true;
+        }
         out.uid = id;
         hash = PalmGuestHash(out, with);
         const auto now = marks.find(id);
@@ -176,10 +185,11 @@ class Book final : public PimBook {
             const auto put = sent.find(link.guestId);
             const auto guest = p.guests.find(link.guestId);
             const bool taken = guest != p.guests.end() && guest->second.hash == link.guestHash;
-            if (put != sent.end() ? put->second : taken ? HasPalmPhoto(guest->second.record) : p.photos.count(link.guestId) != 0) ids.insert(link.guestId);
+            if (put != sent.end() ? put->second : taken && !p.clean.count(link.guestId) ? HasPalmPhoto(guest->second.record) : p.photos.count(link.guestId) != 0) ids.insert(link.guestId);
         }
         return ids;
     }
+    const PalmCategories& Categories() const { return categories; }
     bool Linked(const PimRecord& record, std::string& error) override {
         return !handle || profile.ClearPendingPimWrite(scope, record.id, error);
     }
@@ -229,6 +239,7 @@ class Book final : public PimBook {
     const std::string scope;
     const uint8_t* const handle;
     bool& changed;
+    const bool strict;
     PalmCategories categories;
     std::map<uint32_t, std::string> marks;
     std::map<uint32_t, bool> sent;  // whether with a photo
@@ -249,6 +260,7 @@ class Job {
             p.db = db;
             p.action = judge.Action(db.kind, profile.GetPimAction(key, db.kind));
             if (p.action == PimAction::skip) continue;
+            p.anySize = request.within;
             p.about = *std::find_if(list.begin(), list.end(), [&](const DbInfo& d) { return d.name == db.name; });
             Read(p);
             parts.push_back(std::move(p));
@@ -312,7 +324,7 @@ class Job {
             Must(library.CreateProfile(wanted, *chosen, error), error);
         }
         if (!chosen) Stop(ErrorCode::notFound, {}, "The handheld's sync profile is gone. Choose one in Sync.");
-        Must(lock.Acquire(library.Root(), chosen->id, error), error, ErrorCode::busy);
+        if (!request.within) Must(lock.Acquire(library.Root(), chosen->id, error), error, ErrorCode::busy);
         const auto current = library.FindProfile(chosen->id);
         if (!current || current->folder != chosen->folder) Stop(ErrorCode::changed, {}, "The sync profile changed.");
         info = *current;
@@ -323,12 +335,93 @@ class Job {
     void Scope(const Assignment& a) { scope = key + "/" + HexId(s.user.userId) + "/" + a.generation; }
     std::string ScopeOf(const Part& p) const { return scope.empty() ? std::string() : scope + "/" + p.db.name; }
 
-    // Every record of one database, always all of it.
+    // One record as it came.
+    void Keep(Part& p, const DlpRecord& r) {
+        if (!r.uid || p.guests.count(r.uid) || p.deleted.count(r.uid) || p.unknown.count(r.uid))
+            Stop(ErrorCode::badData, p.db.name, "The handheld has two records with the same ID.");
+        if (r.flags & recBusy) Stop(ErrorCode::busy, p.db.name, "A record is in use on the handheld.");
+        p.flagged |= (r.flags & (recDeleted | recArchived | recDirty)) != 0;
+        if ((r.flags & recDeleted) && !(r.flags & recArchived)) {
+            p.deleted.insert(r.uid);
+            return;
+        }
+        PimGuest guest;
+        std::string why;
+        if (!DecodePalmPim(p.db.kind, p.db.format, r.data, guest.record, why)) {
+            // The rest of a HotSync doesn't go on without a record that's new here.
+            if (request.within && !p.links.count(r.uid)) Stop(ErrorCode::unsupported, p.db.name, why);
+            p.unknown.insert(r.uid);
+            return;
+        }
+        guest.id = r.uid;
+        guest.record.kind = p.db.kind;
+        guest.record.category = p.categories.Name(r.category);
+        guest.record.secret = r.flags & recSecret;
+        guest.record.archived = r.flags & recArchived;
+        guest.hash = PalmGuestHash(r, p.categories);
+        p.guests.emplace(r.uid, std::move(guest));
+    }
+
+    // Only what the handheld marked as changed, and what has to be written there. False when that isn't enough.
+    bool ReadMarked(Part& p, uint8_t handle) {
+        const std::string at = ScopeOf(p), item = PimKindName(p.db.kind);
+        if (!request.within || !request.trustMarks || at.empty() || p.action != PimAction::synchronize || p.links.empty()) return false;
+        std::string error;
+        const bool pending = !profile.PendingPimWrites(at, error).empty();
+        Must(error.empty(), error);
+        if (pending || profile.DeviceValue(at, hotSyncCategories) != p.categories.Hash()) return false;
+        std::vector<uint32_t> ids;
+        const auto cant = [](int rc) { return rc == dlpErrNotSupp || rc == dlpErrIllegalReq; };
+        int rc = s.dlp.ReadRecordIds(handle, ids);
+        if (!rc) rc = s.dlp.ResetRecordIndex(handle);
+        if (cant(rc)) return false;
+        Ask(rc, p.db.name);
+        for (size_t i = 0;; ++i) {
+            Must(s.go(Stage::reading, item, 0));
+            DlpRecord r;
+            rc = s.dlp.ReadNextModifiedRecord(handle, r);
+            if (rc == dlpErrNotFound) break;
+            if (cant(rc) || rc == dlpErrSize) return false;
+            Ask(rc, p.db.name);
+            if (i == 65535) Stop(ErrorCode::badData, p.db.name, "Too many Palm records");
+            Keep(p, r);
+        }
+        std::set<uint32_t> there;
+        for (const auto id : ids) {
+            if (!id || !there.insert(id).second) Stop(ErrorCode::badData, p.db.name, "The handheld has two records with the same ID.");
+            if (p.guests.count(id) || p.deleted.count(id) || p.unknown.count(id)) continue;
+            const auto link = p.links.find(id);
+            if (link == p.links.end()) return false;
+            const auto local = profile.FindPimRecord(link->second.recordId);
+            Must(local.has_value(), "Missing mapped profile record");
+            if (local->revision == link->second.revision && !local->deleted && !local->archived) {
+                PimGuest guest;
+                guest.id = id;
+                guest.record.kind = p.db.kind;
+                guest.hash = link->second.guestHash;
+                p.guests.emplace(id, std::move(guest));
+                p.clean.insert(id);
+                continue;
+            }
+            // The one to write goes by what's there now.
+            DlpRecord r;
+            uint16_t index = 0;
+            if (s.dlp.ReadConduitRecord(handle, id, true, false, index, r) || r.uid != id) return false;
+            Keep(p, r);
+        }
+        return true;
+    }
+
+    // Every record of one database, or with a caller that can tell only the changed ones.
     void Read(Part& p) {
         const std::string item = PimKindName(p.db.kind);
         Must(s.go(Stage::reading, item, 0));
-        p.guests.clear(), p.deleted.clear(), p.unknown.clear();
-        p.unread = 0, p.flagged = false;
+        const auto clear = [&] {
+            p.guests.clear(), p.deleted.clear(), p.unknown.clear(), p.clean.clear();
+            p.unread = 0, p.flagged = false;
+        };
+        clear();
+        if (request.within) ReadLinks(p);
         Handle handle(s, p, readMode);
         Bytes block;
         Ask(s.dlp.ReadAppBlock(handle.id, block), p.db.name);
@@ -337,6 +430,8 @@ class Job {
         } catch (const std::runtime_error&) {
             Stop(ErrorCode::badData, p.db.name, "The handheld's category list is damaged.");
         }
+        if (ReadMarked(p, handle.id)) return;
+        clear();
         OpenDbInfo open;
         Ask(s.dlp.ReadOpenDBInfo(handle.id, open), p.db.name);
         uint64_t bytes = 0;
@@ -354,37 +449,27 @@ class Job {
             }
             Ask(rc, p.db.name);
             bytes += r.data.size();
-            if (!r.uid || p.guests.count(r.uid) || p.deleted.count(r.uid) || p.unknown.count(r.uid))
-                Stop(ErrorCode::badData, p.db.name, "The handheld has two records with the same ID.");
-            if (r.flags & recBusy) Stop(ErrorCode::busy, p.db.name, "A record is in use on the handheld.");
-            p.flagged |= (r.flags & (recDeleted | recArchived | recDirty)) != 0;
-            if ((r.flags & recDeleted) && !(r.flags & recArchived)) {
-                p.deleted.insert(r.uid);
-                continue;
-            }
-            PimGuest guest;
-            std::string why;
-            if (!DecodePalmPim(p.db.kind, p.db.format, r.data, guest.record, why)) {
-                p.unknown.insert(r.uid);
-                continue;
-            }
-            guest.id = r.uid;
-            guest.record.kind = p.db.kind;
-            guest.record.category = p.categories.Name(r.category);
-            guest.record.secret = r.flags & recSecret;
-            guest.record.archived = r.flags & recArchived;
-            guest.hash = PalmGuestHash(r, p.categories);
-            p.guests.emplace(r.uid, std::move(guest));
+            Keep(p, r);
         }
         // The profile's records go back to a handheld that's to be overwritten, and those that aren't wanted there go.
         if (p.action == PimAction::desktopOverwrites)
             for (auto it = p.guests.begin(); it != p.guests.end();) it = it->second.record.archived ? p.guests.erase(it) : std::next(it);
     }
 
+    void ReadLinks(Part& p) {
+        p.links.clear();
+        const std::string at = ScopeOf(p);
+        if (at.empty()) return;
+        std::string error;
+        for (auto& link : profile.PimLinks(at, error)) p.links.emplace(link.guestId, std::move(link));
+        Must(error.empty(), error);
+    }
+
     // And the links that are only missing, which the pass that writes saves.
     void ReadProfile(Part& p) {
         std::string error;
-        p.links.clear(), p.revisions.clear(), p.added.clear(), p.settled.clear();
+        ReadLinks(p);
+        p.revisions.clear(), p.added.clear(), p.settled.clear();
         p.first = false;
         std::vector<PimRecord> records;
         Must(profile.ReadPimRecords(p.db.kind, true, records, error), error);
@@ -392,11 +477,7 @@ class Job {
         const std::string at = ScopeOf(p);
         std::set<int64_t> linked;
         if (!at.empty()) {
-            for (auto& link : profile.PimLinks(at, error)) {
-                linked.insert(link.recordId);
-                p.links.emplace(link.guestId, std::move(link));
-            }
-            Must(error.empty(), error);
+            for (const auto& [id, link] : p.links) linked.insert(link.recordId);
             p.photos = ReadPalmPhotos(profile.DeviceValue(at, palmPhotosKey));
         }
         const auto add = [&](uint32_t id, int64_t record, int64_t revision) {
@@ -430,10 +511,11 @@ class Job {
             if (r->deleted || r->archived || linked.count(r->id)) continue;
             PalmCategories with = p.categories;
             DlpRecord out;
-            if (!Encode(p, s.maxRecordSize, *r, with, out) || with.Block() != p.categories.Block()) continue;
+            std::string why;
+            if (!Encode(p, s.maxRecordSize, *r, with, out, why) || with.Block() != p.categories.Block()) continue;
             alike[PalmRecordHash(out)].push_back(&*r);
             // The handheld may just not have the photo.
-            if (HasPalmPhoto(p.db.kind, p.db.format, out.data) && Encode(p, s.maxRecordSize, WithoutPalmPhoto(*r), with, out)) alike[PalmRecordHash(out)].push_back(&*r);
+            if (HasPalmPhoto(p.db.kind, p.db.format, out.data) && Encode(p, s.maxRecordSize, WithoutPalmPhoto(*r), with, out, why)) alike[PalmRecordHash(out)].push_back(&*r);
         }
         for (const auto& [id, guest] : p.guests) {
             if (!free(id, guest)) continue;
@@ -469,18 +551,20 @@ class Job {
         PalmCategories with = p.categories;
         for (const auto& r : records) {
             DlpRecord out;
-            if (!r.archived && !Encode(p, s.maxRecordSize, r, with, out))
-                Stop(ErrorCode::unsupported, p.db.name, "The handheld can't hold every record of the profile, so its own aren't replaced.");
+            std::string why;
+            if (!r.archived && !Encode(p, s.maxRecordSize, r, with, out, why))
+                Stop(ErrorCode::unsupported, p.db.name, request.within ? why : "The handheld can't hold every record of the profile, so its own aren't replaced.");
         }
         if (p.unread || !p.unknown.empty())
             Stop(ErrorCode::unsupported, p.db.name, "Some of the handheld's records can't be read, so they aren't replaced.");
     }
 
     void Merge(Part& p, const uint8_t* handle, PimSyncCounts& counts) {
-        Book book(s, profile, judge, p, ScopeOf(p), handle, report.changed);
+        Book book(s, profile, judge, p, ScopeOf(p), handle, report.changed, request.within);
         std::string error;
         judge.Receipt(p.db.kind).unsupported += unsigned(p.unknown.size());
         Must(MergePim(profile, p.db.kind, p.action, ScopeOf(p), p.links, p.guests, book, judge, counts, error), error);
+        if (handle) p.categories = book.Categories();
         if (!handle || p.db.kind != PimKind::contacts) return;
         const auto photos = book.Photos(profile.PimLinks(ScopeOf(p), error));
         Must(error.empty(), error);
@@ -494,7 +578,7 @@ class Job {
     }
     bool Cleans(const Part& p) {
         const auto* rule = judge.Rule(p.db.kind);
-        return (p.flagged || p.sends) && !Left(p) && (!rule || rule->To(SyncSide::device));
+        return (p.flagged || p.sends || request.within) && !Left(p) && (!rule || rule->To(SyncSide::device));
     }
 
     // The merge with its questions, in a transaction that's taken back.
@@ -541,11 +625,11 @@ class Job {
             for (const auto& link : p.added) Must(profile.SavePimLink(at, link, error), error);
             for (const auto id : p.settled) Must(profile.ClearPendingPimWrite(at, id, error), error);
             if (p.first) Must(profile.SetDeviceValue(at, linkedOnce, "1", &error), error);
-            // The next plain HotSync reads everything too.
+            // The next plain HotSync reads everything too, unless this one gets to its end.
             Must(profile.SetDeviceValue(at, hotSyncCategories, "", &error), error);
             all.Commit();
         }
-        if (p.action == PimAction::desktopOverwrites && p.sends) KeepOld(p);
+        if (p.action == PimAction::desktopOverwrites && p.sends && !request.within) KeepOld(p);
         PimSyncCounts counts;
         Handle handle(s, p, p.sends || Cleans(p) ? writeMode : readMode);
         Merge(p, &handle.id, counts);
@@ -553,6 +637,7 @@ class Job {
             Ask(s.dlp.CleanUpDatabase(handle.id), p.db.name);
             report.changed = true;
             Ask(s.dlp.ResetSyncFlags(handle.id), p.db.name);
+            if (request.within) Must(profile.SetDeviceValue(at, hotSyncCategories, p.categories.Hash(), &error), error);
         }
         if (!judge.Receipt(p.db.kind).deferred) Must(profile.FinishPimAction(key, p.db.kind, p.action, error), error);
     }
@@ -570,7 +655,7 @@ class Job {
 
     void Finish() {
         std::string error;
-        if (const auto now = library.FindAssignment(key); now && now->profileId == info.id && now->generation == assignment.generation) {
+        if (const auto now = library.FindAssignment(key); !request.within && now && now->profileId == info.id && now->generation == assignment.generation) {
             // The next HotSync stays a slow one if it was to be.
             assignment.slowNext = now->slowNext;
             assignment.lastSync = NowSeconds();
@@ -580,7 +665,7 @@ class Job {
         for (const auto& r : judge.Receipts(s.kinds)) to += r.toDevice, from += r.fromDevice, gone += r.deleted, left += r.deferred;
         report.message = std::to_string(to) + " sent, " + std::to_string(from) + " received, " + std::to_string(gone) + " deleted" +
                          (left ? ", " + std::to_string(left) + " waiting." : ".");
-        profile.Log(key, "Organiser sync: " + report.message);
+        if (!request.within) profile.Log(key, "Organiser sync: " + report.message);
         report.message = Joined(report.message);
     }
 

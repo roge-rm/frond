@@ -144,9 +144,11 @@ class ActiveSyncSession {
     // Ends the session with this message, or with hungUpText once the handheld has closed its connection.
     [[noreturn]] void Fail(const std::string& why);
     std::string FailureText(const std::exception& failure);
-    // Serves Desktop AirSync until the guest's sync finishes. Returns the summary.
-    std::string SyncPocketOutlook(FrondRapi* client, SyncProfile& profile, const std::string& key,
-                                  const std::string& guid, const std::vector<PimKind>& kinds);
+    // Has the guest sync Pocket Outlook with the profile (device/WindowsMobilePim.cpp). Returns the summary.
+    std::string SyncPocketOutlook(FrondRapi* client, const SyncLibrary& library, const ProfileInfo& info,
+                                  const std::string& machineKey, const std::string& guid);
+    // Gives the guest's connections to port 26675 to this server, or ends them.
+    void ServeAirSync(AirSyncServer* server);
     // Syncs Pocket Outlook over a legacy handheld's own replication. Returns the summary. files is PocketOutlookCounts'.
     std::string ReplicatePocketOutlook(FrondRapi* client, SyncProfile& profile, const std::string& key,
                                        const std::string& guid, const std::vector<PimKind>& wanted,
@@ -183,6 +185,8 @@ struct DesktopSyncHost {
 };
 std::string RunDesktopSync(FrondRapi* client, AirSyncServer& server, uint32_t pcId, const std::string& guid,
                            const std::vector<PimKind>& kinds, const ActiveSyncSession::Waits& waits, const DesktopSyncHost& host);
+// What the sync manager says about one, once it's over.
+std::string AirSyncSummary(AirSyncServer& server);
 
 }  // namespace frondSync
 

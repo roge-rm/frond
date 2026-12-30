@@ -2,8 +2,8 @@
 #define FROND_PALM_PIM_H
 
 // The organiser sync of a Palm session (PalmDevice.cpp), owned or borrowed. Every record is read first and compared
-// with the links, so nothing depends on the handheld's dirty flags, which it clears when any desktop ends a sync. Links
-// are shared with the HotSync conduit (PimSync.cpp).
+// with the links, so nothing depends on the handheld's dirty flags, which it clears when any desktop ends a sync. Only
+// a caller that knows this profile was the last to sync can have it go by them, as HotSync.cpp does.
 
 #include <functional>
 #include <string>

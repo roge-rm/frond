@@ -55,6 +55,10 @@ Result<std::unique_ptr<Session>> OpenWindowsMobile(NetworkLink& network, const W
 // 5678, the session syncs its organiser too. That's the only port it uses there, and it has to outlive the session.
 std::unique_ptr<Session> BorrowWindowsMobile(FrondRapi* client, uint32_t partSize = 16384, NetworkLink* replication = nullptr);
 
+// The same in Frond's own ActiveSync session on Windows Mobile 5 or 6, for the organiser part of its sync.
+struct ActiveSyncInHand;  // WindowsMobilePim.h
+std::unique_ptr<Session> BorrowWindowsMobile(FrondRapi* client, const ActiveSyncInHand& session);
+
 }  // namespace frondDevice
 
 #endif

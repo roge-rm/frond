@@ -1,8 +1,7 @@
 #ifndef FROND_SYNC_PALM_PIM_DATA_H
 #define FROND_SYNC_PALM_PIM_DATA_H
 
-// What the HotSync conduit (PimSync.cpp) and the device access API's Palm sync (device/PalmPim.cpp) share. Links hold
-// these hashes, so both read each other's.
+// Categories and record hashes for a Palm's organiser sync (device/PalmPim.cpp). Links hold these hashes.
 
 #include <algorithm>
 #include <array>

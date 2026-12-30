@@ -157,6 +157,11 @@ class MobileSession final : public Session {
         info.family = Family::windowsMobile;
         Allow();
     }
+    MobileSession(FrondRapi* client, const ActiveSyncInHand& hand) : Session(Access::readWrite), client(client), borrowed(true), inHand(&hand) {
+        info.family = Family::windowsMobile;
+        guid = hand.guid;
+        Allow();
+    }
     ~MobileSession() override {
         replication.reset();
         if (borrowed) return;
@@ -472,7 +477,7 @@ class MobileSession final : public Session {
         capabilities.stagePackages = capabilities.installPackages = writes;
         if (writes) capabilities.packageTypes = {"cab"};
         // Pocket Outlook connects over the network.
-        if (network && options.route == Route::modern)
+        if ((network || inHand) && options.route == Route::modern)
             for (const auto kind : {PimKind::contacts, PimKind::calendar, PimKind::tasks}) capabilities.pim.push_back({kind, writes, writes});
         // Replication, which lists everything first.
         if (network && options.route == Route::legacy)
@@ -483,7 +488,7 @@ class MobileSession final : public Session {
     Result<JobReport> RunSync(const SyncRequest& request, const JobControl& job, bool preview) {
         if (capabilities.pim.empty()) return {{ErrorCode::unsupported, {}, 0, true, "The handheld can't sync its organiser over this link."}, {}};
         if (options.route == Route::legacy) return Replicate(request, job, preview);
-        MobilePimSession session{*network, client, guid, [this](int ms) { return DoIdle(ms).ok(); }, [this] { return Cancelled(); },
+        MobilePimSession session{network, inHand, client, guid, [this](int ms) { return DoIdle(ms).ok(); }, [this] { return Cancelled(); },
                                  meanwhile, SyncKinds(request)};
         auto r = SyncMobilePim(session, request, job, JudgeFor(request, job), preview);
         if (lost && !r.ok() && r.error.code != ErrorCode::uncertain) r.error = LostError({});
@@ -1141,6 +1146,7 @@ class MobileSession final : public Session {
     std::unique_ptr<ByteLink> control, rapi;
     FrondRapi* client{nullptr};
     const bool borrowed{false};
+    const ActiveSyncInHand* const inHand{nullptr};
     std::string guid;
     std::unique_ptr<OutlookReplication> replication;
     std::function<void()> meanwhile;  // what a sync does between bytes of a call and in Idle
@@ -1168,6 +1174,9 @@ Result<std::unique_ptr<Session>> OpenWindowsMobile(NetworkLink& network, const W
 
 std::unique_ptr<Session> BorrowWindowsMobile(FrondRapi* client, uint32_t partSize, NetworkLink* replication) {
     return std::make_unique<MobileSession>(client, partSize, replication);
+}
+std::unique_ptr<Session> BorrowWindowsMobile(FrondRapi* client, const ActiveSyncInHand& session) {
+    return std::make_unique<MobileSession>(client, session);
 }
 
 }  // namespace frondDevice
