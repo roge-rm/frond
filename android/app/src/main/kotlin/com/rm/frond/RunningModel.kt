@@ -623,6 +623,11 @@ class RunningModel(
         }
     }
 
+    fun setSensor(command: String, reading: String) = device("Setting sensor", "Couldn't set the sensor", false) { l ->
+        val reply = l.request(command, reading, timeoutSeconds = 5)
+        if (reply.ok) null else reply.message
+    }
+
     fun setMaemoFm(hz: Int, uri: Uri?) = device("Changing FM station", "Couldn't use the FM station", false) { l ->
         if (uri == null) {
             val result = l.request("maemo-fm", "off", timeoutSeconds = 5)

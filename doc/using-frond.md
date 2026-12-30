@@ -664,6 +664,8 @@ Run `python3 tools/nokia-n8x0-import.py FIRMWARE MACHINE-FOLDER` on the stock RX
 
 Both have the directional pad, Back, Menu and Home. The N810 also has a slide keyboard. The N800 takes two SD cards. The N810 uses the first slot for its removable miniSD and the second for its 2 GB internal storage. **USB cable** connects the virtual host to Diablo’s USB mass-storage gadget. **USB host** connects a read-only flash drive image, keyboard or mouse to Diablo. Disconnect one USB mode before using the other.
 
+Under **Display**, set the N800 or N810 temperature in thousandths of a degree Celsius, the N810 or N900 light readings or N900 acceleration and proximity. Separate readings with spaces.
+
 ### Nokia N900
 
 The N900 runs on Linux with EGL and OpenGL ES or on Android. Prepare it on Linux from Nokia’s RX-51 PR1.3 combined image and PR1.2 Vanilla eMMC image. The graphics step builds Frond’s guest EGL and GLES libraries and adds the Ubuntu Jaunty armel fbdev 0.4.0-4 driver. Extract `fbdev_drv.so` from the [armel driver package](https://old-releases.ubuntu.com/ubuntu/pool/main/x/xserver-xorg-video-fbdev/xserver-xorg-video-fbdev_0.4.0-4_armel.deb). The build needs an Arm EABI compiler, the EGL, GLES and X11 development headers, fakeroot, ubi-reader and the UBIFS tools.

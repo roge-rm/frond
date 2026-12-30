@@ -76,6 +76,7 @@ import com.rm.frond.NetRelay
 import com.rm.frond.Peripherals
 import com.rm.frond.PsionFiles
 import com.rm.frond.RunningModel
+import com.rm.frond.HostSensors
 import com.rm.frond.R
 import com.rm.frond.RunningBar
 import com.rm.frond.RunningSheets
@@ -1347,6 +1348,35 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
             }
             if (device.nokiaN8x0 || device.nokiaN900) {
                 val ready = model.busy == null && !model.waitingForGdb
+                val sensors = remember(device.id) { HostSensors.forDevice(device.id) }
+                for (sensor in sensors) {
+                    var editing by remember(model, sensor) { mutableStateOf(false) }
+                    SheetAction(sensor.title + "…", enabled = ready) { editing = true }
+                    if (editing) {
+                        var value by remember { mutableStateOf("") }
+                        fun applyReading(reading: String) {
+                            editing = false
+                            model.setSensor(sensor.command, reading)
+                        }
+                        AlertDialog(
+                            onDismissRequest = { editing = false },
+                            title = { Text(sensor.title) },
+                            text = {
+                                if (sensor.command == "maemo-proximity") {
+                                    Row {
+                                        TextButton(enabled = ready, onClick = { applyReading("near") }) { Text("Near") }
+                                        TextButton(enabled = ready, onClick = { applyReading("far") }) { Text("Far") }
+                                    }
+                                } else OutlinedTextField(value, { value = it }, singleLine = true)
+                            },
+                            confirmButton = {
+                                if (sensor.command != "maemo-proximity")
+                                    TextButton(enabled = ready && value.isNotBlank(), onClick = { applyReading(value) }) { Text("Set") }
+                            },
+                            dismissButton = { TextButton(onClick = { editing = false }) { Text("Cancel") } }
+                        )
+                    }
+                }
                 val switches = when {
                     device.nokiaN900 -> listOf("Camera cover open" to "maemo-camera-open")
                     device.id == "nokia-n800" -> listOf("Camera open" to "maemo-camera-open", "Turn camera" to "maemo-camera-turn")

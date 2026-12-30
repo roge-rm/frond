@@ -610,7 +610,8 @@ The positional firmware argument accepts a Sharp NAND backup. Use the matching d
 | `maemo-location` | `off`, `manual LAT,LON`, `host`, `fix LAT,LON` or `unavailable` | Sets the N810 serial GPS. An empty argument reads the source. |
 | `maemo-fm` | `off` or `HZ WAV_PATH` | Sets or reads the N800 or N900 FM station audio input. The WAV uses 44.1 kHz, 16-bit stereo PCM. |
 | `maemo-acceleration` | `X Y Z` | Sets the N900 acceleration in milli-g. |
-| `maemo-light` | `BROAD IR` | Sets the two N900 light sensor readings. |
+| `maemo-light` | `BROAD IR` | Sets the N810 or N900 broadband and infrared readings (0–65535 each). |
+| `maemo-temperature` | `MILLI_C` | Sets N800 or N810 temperature in thousandths of a degree Celsius (−55000 to 125000). |
 | `maemo-proximity` | `near` or `far` | Sets the N900 proximity switch. |
 | `maemo-usb-host` | `off`, `keyboard`, `mouse` or an absolute disk image path | Controls the device on the N8x0 USB host connector. An empty argument reads the connection. |
 | `headphones-preference` | `in` or `out` | Same as `headphones`, with the attached CE-RH2 kept in place. |
