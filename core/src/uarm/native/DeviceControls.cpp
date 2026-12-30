@@ -14062,6 +14062,140 @@ static void paintTosaControls(Canvas& canvas, const DeviceControlProfile& profil
     }
 }
 
+static void paintS60(Canvas& canvas,const DeviceControlProfile& p,DeviceKeyMask pressed) {
+    const bool red=p.style==DeviceControlStyle::nokia7610,blue=p.style==DeviceControlStyle::nokia3650;
+    const bool slide=p.style==DeviceControlStyle::nokia7650;
+    const Rgb silver{220,218,205},dark{38,38,43},white{248,248,250},cream{243,232,220};
+    const Rgb ocean{52,116,158},black{19,20,25},ink{44,41,47};
+    auto fill=[&](int x,int y,int w,int h,float radius,Rgb colour) {
+        canvas.paint(x,y,x+w,y+h,[&](float u,float v) {
+            return canvas.edge(deviceRoundedDistance({x,y,w,h},radius,u,v));
+        },[&](float u,float v,Rgb) {
+            const float t=std::abs(2*(u-x)/w-1);
+            return colour*(1.07f-0.26f*t*t+0.04f*std::cos(v*0.04f))+Rgb{2,2,2}*speckle(u,v);
+        });
+    };
+    fill(0,0,352,p.height,0,slide ? dark : red ? black : blue ? ocean : dark);
+    if(slide) {
+        fill(19,200,314,293,12,{97,91,85});
+        fill(0,-180,352,398,48,silver);
+        fill(49,-188,254,354,124,black);
+    } else if(blue) {
+        fill(41,46,270,270,135,dark);
+        fill(44,49,264,264,132,cream);
+    } else if(!red) {
+        fill(42,-106,268,235,59,white);
+        fill(117,9,118,100,48,white);
+    }
+    const int cy=blue ? 105 : slide ? 85 : red ? 56 : 65;
+    const int radius=blue ? 45 : red ? 42 : slide ? 34 : 32;
+    fill(176-radius,cy-radius,2*radius,2*radius,radius,blue ? ink : silver);
+    fill(178-radius,cy+2-radius,2*radius-4,2*radius-4,radius-2,blue ? cream : black);
+    for(int i=0;i<24;++i) {
+        const auto& b=p.buttons[i];
+        const auto& c=s60Layout(p.style).caps[i];
+        const auto r=b.bounds;
+        const bool held=(pressed&deviceKeyBit(b.key))!=0;
+        const float x=r.x+r.w*0.5f,y=r.y+r.h*0.5f;
+        if(i>=7 && i<=11) {
+            if(i==11) {
+                const int a=blue ? 17 : 21;
+                canvas.paint(x-a,y-a,x+a,y+a,[&](float u,float v) {
+                    return canvas.edge(std::hypot(u-x,v-y)-a);
+                },[&](float u,float v,Rgb) {
+                    float light=clamp01(1-std::hypot(u-x+6,v-y+8)/14);
+                    return blue ? cream : Rgb{56,55,55}+white*(light*light*0.67f);
+                });
+            }
+            if(held)fill(int(x)-9,int(y)-9,18,18,9,{46,151,225});
+            else if(blue && i!=11)fill(int(x)-4,int(y)-4,8,8,4,dark);
+            continue;
+        }
+        const bool scarlet=red && (i==1 || i==14 || i==17);
+        const bool pale=blue || (red ? i==0 || i==6 || i>=18 : slide ? i==4 : i>=12 || i==2 || i==3);
+        const Rgb cap=scarlet ? Rgb{200,32,48} : pale ? (blue ? cream : white) :
+                      slide && i!=2 && i!=3 ? Rgb{107,105,101} : dark;
+        const Rgb mark=pale ? ink : white;
+        const float gap=slide ? 3 : 1.6f;
+        float poly[8][2];
+        for(int j=0;j<c.count;++j) {
+            poly[j][0]=c.points[j].x;poly[j][1]=c.points[j].y;
+        }
+        auto distance=[&](float u,float v) {
+            return b.corner ? deviceRoundedDistance(r,b.corner,u,v) : ngagePolygon(poly,c.count,u,v);
+        };
+        canvas.paint(r.x,r.y,r.x+r.w,r.y+r.h,[&](float u,float v) {
+            return canvas.edge(distance(u,v));
+        },[&](float u,float v,Rgb) {
+            float d=-distance(u,v);
+            float shine=clamp01(1-std::abs(d-gap-1)*0.6f);
+            return mix(black,cap*((held ? 0.61f : 1.04f)-0.14f*(v-r.y)/r.h)+white*(shine*0.18f),
+                       canvas.edge(gap-d));
+        });
+        if(i<4) {
+            const float slope=slide && i>=2 ? 0.12f : blue ? 0.15f : red ? 0 : i<2 && !slide ? 1.6f : 0.3f;
+            const float a=i<2 ? (slope>1 ? 7 : 10) : 19,dy=(i%2 ? -1 : 1)*a*slope;
+            canvas.paint(x-a-5,y-17,x+a+5,y+17,[&](float u,float v) {
+                const float h=slide && i>=2 ? y-4 : y;
+                return canvas.edge(segment(u,v,x-a,h-dy,x+a,h+dy)-3.f);
+            },[&](float,float,Rgb) {
+                return i==0 ? Rgb{28,185,96} : i==1 ? (red ? white : Rgb{218,41,49}) :
+                    slide ? silver : Rgb{79,140,198};
+            });
+        } else if(i<7) {
+            if(i==5)paintMaemoText(canvas,"C",x,y-7,2.3f,mark);
+            else canvas.paint(x-14,y-14,x+14,y+14,[&](float u,float v) {
+                const float size=slide && i==6 ? 1.f : 1.35f;
+                u=(u-x)/size;v=(v-y)/size;
+                if(i==4)return canvas.edge(std::min(ring(u,v,2.6f,-4.2f,2.4f)-1.f,
+                    arc(u,v,-0.6f,2.6f,4.8f,degrees(70),degrees(290))-1.3f));
+                const float a=(u-v)*0.707f,b=(u+v)*0.707f;
+                return canvas.edge(std::min(std::fabs(box(a,b,-5,-2.6f,8,2.6f))-0.75f,
+                                            segment(a,b,-8,0,-6,0)-1.4f));
+            },[&](float,float,Rgb) {return i==4 ? Rgb{93,153,201} : mark;});
+        } else {
+            constexpr const char* letters[]={"","ABC","DEF","GHI","JKL","MNO","PQRS","TUV","WXYZ","","+",""};
+            const bool two=letters[i-12][0];
+            if(slide) {
+                // Centre the whole legend on the key face and follow the outer rows' slope.
+                const int side=(i-12)%3-1;
+                const float cx=x+side*3,cy1=y+(side ? 0 : -2);
+                const float size=2.15f,small=1.13f;
+                const float digits=tg50TextWidth(b.label,size);
+                const char* text=i==21 ? "+" : letters[i-12];
+                const float alpha=i==12 ? 15 : i>=22 ? 11 : tg50TextWidth(text,small);
+                const float direction=side<0 && i!=21 ? -1.f : 1.f;
+                const float digit=-direction*(alpha+4)*0.5f,other=direction*(digits+4)*0.5f;
+                const float slope=-side*0.15f;
+                const float tx=cx+other,ty=cy1+other*slope;
+                paintMaemoText(canvas,b.label,cx+digit,cy1+digit*slope-3*size,size,mark);
+                if(i==12 || i>=22) {
+                    // Voicemail, space and shift.
+                    canvas.paint(tx-10,ty-7,tx+10,ty+7,[&](float u,float v) {
+                        u-=tx;v-=ty;
+                        if(i==12)return canvas.edge(std::min(ring(std::abs(u),v,4,0,3),
+                                                             segment(u,v,-4,3,4,3))-0.75f);
+                        if(i==22)return canvas.edge(std::min(segment(u,v,-5,1,5,1),
+                                                             segment(std::abs(u),v,5,1,5,-1))-0.8f);
+                        const float arrow[][2]={{0,-4},{5,0},{2,0},{2,4},{-2,4},{-2,0},{-5,0}};
+                        return canvas.edge(std::fabs(ngagePolygon(arrow,7,u,v))-0.75f);
+                    },[&](float,float,Rgb) {return mark;});
+                } else paintMaemoText(canvas,text,tx,ty-3*small,small,mark);
+                continue;
+            }
+            if(red && i>=15 && i<=20) {
+                const float cx=x+(i==18 ? 0 : i==19 ? 10 : 4),cy1=y+(i==18 ? 8 : 0);
+                paintMaemoText(canvas,b.label,cx,cy1-11,2.2f,mark);
+                paintMaemoText(canvas,letters[i-12],cx,cy1+5,1,mark);
+                continue;
+            }
+            const float dx=two && !blue ? 12 : 0;
+            paintMaemoText(canvas,b.label,x-dx,y-(two && blue ? 13 : 8),2.6f,mark);
+            if(two)paintMaemoText(canvas,letters[i-12],x+(blue ? 0 : 10),y+(blue ? 6 : -3),1.12f,mark);
+        }
+    }
+}
+
 void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& profile,
                         int width, int height, float scale, DeviceKeyMask pressed,
                         const DeviceControlView& shown, DeviceStick stick, bool stickOnly) {
@@ -14276,6 +14410,10 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::tj25:
         case DeviceControlStyle::tj27:
         case DeviceControlStyle::tj37: paintClieTjControls(canvas,profile,width*u,pressed);break;
+        case DeviceControlStyle::nokia6600:
+        case DeviceControlStyle::nokia7610:
+        case DeviceControlStyle::nokia3650:
+        case DeviceControlStyle::nokia7650: paintS60(canvas,profile,pressed);break;
         default:
             if(communicatorArt(profile.style))paintCommunicatorControls(canvas,profile,pressed);
             else paintTxControls(canvas,profile,width*u,pressed);
