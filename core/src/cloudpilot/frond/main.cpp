@@ -1166,13 +1166,13 @@ struct PalmApplications : frondDevice::ApplicationPort {
     }
 
     bool Ready() {
-        return !Locked() && !SysCurAppDatabase(&card, &current) && current &&
+        return !SysCurAppDatabase(&card, &current) && current &&
                !DmDatabaseInfo(card, current, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
                                nullptr, nullptr, nullptr, nullptr, &creator) && creator != sysFileCSync;
     }
 
     frondDevice::ApplicationCapabilities Can() const override {
-        return {true, true, true, true, true, false, {"prc", "pdb", "pqa"}, {}};
+        return {true, true, true, true, false, false, {"prc", "pdb", "pqa"}, {}};
     }
 
     frondDevice::Result<vector<Row>> Read() override {
@@ -1199,14 +1199,8 @@ struct PalmApplications : frondDevice::ApplicationPort {
         return gSession->LaunchAppByName(row.name) ? Error{} : Error{Code::busy};
     }
 
-    Error Delete(const Row& row) override {
-        if (row.rom) return {Code::refused};
-        // The launcher holds application databases open. Never schedule a
-        // deferred delete which could run against a different listing.
-        if ((row.card == card && row.localId == current) || (creator == sysFileCLauncher && row.application()))
-            return {Code::busy};
-        return DmDeleteDatabase(row.card, row.localId) ? Error{Code::busy} : Error{};
-    }
+    // The launcher can hold applications open until after the current safe point.
+    Error Delete(const Row&) override { return {Code::unsupported}; }
 
     frondDevice::Result<Install> Write(const frondDevice::Package& package, const Row* old) override {
         if (old && (old->card || old->rom || DmFindDatabase(0, old->name.c_str()) != old->localId))
@@ -3442,7 +3436,10 @@ class Runner {
                         desktop->Reply(request.id, false, "unsupported", "Application management is unavailable.");
                     else if (ApplicationBusy(wake)) refuse({});
                     else Guest([this, request, refuse] {
-                        if (ApplicationBusy() || !palmApps.Ready()) return refuse({});
+                        if (ApplicationBusy()) return refuse({});
+                        if (palmApps.Locked())
+                            return desktop->Reply(request.id, false, "locked", "The handheld is locked.");
+                        if (!palmApps.Ready()) return refuse({});
                         if (!applications) applications = make_unique<frondDevice::RunningApplications>(palmApps);
                         const auto result = frondDevice::applicationCommand(*applications, request.command, request.argument);
                         desktop->Reply(request.id, result.ok, result.code, result.message);
