@@ -2,11 +2,10 @@
 #include <cstring>
 #include "vr41xx_units.h"
 
-Vr41xxUnits::Vr41xxUnits(MipsChip chip) {
-    const bool be = chip == MipsChip::VR4131;
-    hz = be ? 165888000 : 150528000;
-    put(0x10, be ? 0x5000 : 0x4000);
-    put(0x14, be ? 0x30c : 0x50c);
+Vr41xxUnits::Vr41xxUnits(MipsChip chip) : vr4131(chip == MipsChip::VR4131) {
+    hz = vr4131 ? 165888000 : 150528000;
+    put(0x10, vr4131 ? 0x5000 : 0x4000);
+    put(0x14, vr4131 ? 0x30c : 0x50c);
     put(0x16, 0x3800);
     put(0xcc, get(0x14) >> 8);
     put(0x144, ~0u, 4);
@@ -31,6 +30,7 @@ bool Vr41xxUnits::read(uint32_t pa, unsigned size, uint64_t& v) const {
     v = 0;
     for (unsigned b = 0; b < size; ++b, ++i) {
         uint8_t byte = regs[i];
+        if (vr4131 && i == 0x145) byte &= ~0x40u;  // GIUPIODL bit 14 reads zero (U15350 §14.2.3).
         if (i >= 0x800 && i < 0x840) {
             unsigned port = (i >> 5) & 1, r = i & 31;
             if (r < 2 && (regs[i | 3] & 128)) byte = divisor[port][r];
@@ -144,6 +144,12 @@ void Vr41xxUnits::advance(MipsCpu& cpu, uint32_t clocks) {
         cpu.setInterrupt(pin, irqPins & (1u << pin));
 }
 
+void Vr41xxUnits::resetCpu(MipsCpu& cpu) const {
+    cpu.reset();
+    cpu.syncVr4131Config(vtDiv());
+    cpu.pclockHz = hz;
+}
+
 bool Vr41xxUnits::wakeAlarm(MipsCpu& cpu) {
     if (cpu.cp0.power != MipsCpu::Hibernate) return false;
     auto ticks = (get(0x108, 6) - elapsed()) & ((1ull << 48) - 1);
@@ -153,8 +159,7 @@ bool Vr41xxUnits::wakeAlarm(MipsCpu& cpu) {
     unsigned d = regs[0xcc] & 7;
     if (d >= 2 && d <= 6) regs[0x15] = d | (regs[0xcc] & 16);
     master = phase = 0;
-    cpu.reset();
-    cpu.pclockHz = hz;
+    resetCpu(cpu);
     return true;
 }
 
@@ -167,6 +172,5 @@ void Vr41xxUnits::restart(MipsCpu& cpu, bool resetSwitch) {
     fresh.regs[0x15] = regs[0x15];
     if (resetSwitch) fresh.regs[0xc0] |= 8;
     *this = fresh;
-    cpu.reset();
-    cpu.pclockHz = hz;
+    resetCpu(cpu);
 }

@@ -43,6 +43,8 @@ class Vr41xxUnits {
     uint64_t elapsed() const { return get(0x100, 6); }
 
     void restart(MipsCpu& cpu, bool resetSwitch);
+    void resetCpu(MipsCpu& cpu) const;
+    unsigned vtDiv() const { return regs[0x15] & 7; }
     template<class A> void state(A& a) {
         a.Fixed32(hz).DoBuffer(regs, sizeof regs).Do64(phase).Do32(master)
             .DoBuffer(divisor, sizeof divisor).Require(phase < hz && (regs[0x15] & 7) >= 2 && (regs[0x15] & 7) <= 6, "RTC phase");
@@ -50,6 +52,7 @@ class Vr41xxUnits {
     }
 
   private:
+    bool vr4131;
     bool irqDirty{true};
     unsigned irqPins{};
     uint8_t regs[0x860]{};

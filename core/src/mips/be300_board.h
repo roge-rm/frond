@@ -357,8 +357,7 @@ struct Be300Board : MipsBus {
         }
         if (resetRequested) {
             resetRequested = false;
-            cpu.reset();
-            cpu.pclockHz = units.hz;
+            units.resetCpu(cpu);
         }
     }
     uint32_t interruptLines{};
@@ -678,8 +677,9 @@ struct Be300Board : MipsBus {
                 ++symbols;
                 parity = (parity << 10) | (v & 1023);
                 if (symbols == 6) {
-                    store(buffer + 520, 8, parity);
-                    result(be300Image::syndromeBits(buffer));
+                    auto bits = be300Image::remainder(buffer, parity);
+                    result(bits);
+                    asic[0xa4c0] = (asic[0xa4c0] & ~1u) | (bits != 0);
                 }
             }
             if (a >= 0xb000 && a < 0xb004) transfer(&asic[a], n, true);

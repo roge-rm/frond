@@ -17,6 +17,13 @@ void MipsCpu::flushTranslations() {
     linked = false;
 }
 
+// Config.IC reports 16 KiB. EC encodes PClock/2 as 1, other divisors directly.
+void MipsCpu::syncVr4131Config(unsigned vtDiv) {
+    if (config.chip != MipsChip::VR4131) return;
+    unsigned ec = vtDiv == 2 ? 1 : vtDiv;
+    cp0.reg[16] = (cp0.reg[16] & ~0x70000e00u) | (ec << 28) | (4u << 9);
+}
+
 void MipsCpu::reset(Reset kind, bool mips16) {
     if (kind == Cold) {
         cp0 = {};
@@ -26,6 +33,7 @@ void MipsCpu::reset(Reset kind, bool mips16) {
         constexpr uint8_t revisions[] = {0, 0x10, 0x50, 0x60, 0x70, 0x80, 0x50, 0x70};
         cp0.reg[15] = 0xc00 | revisions[unsigned(config.chip)];
         cp0.reg[16] = (config.core >= 4120 ? 0x25b00 : 0x24000) | (mips16 << 20);
+        syncVr4131Config(3);  // Initial divider before the PMU latches a new value.
         if (config.chip == MipsChip::VR4181A) cp0.reg[16] |= 0x30;
         cp0.reg[1] = 31;
     }

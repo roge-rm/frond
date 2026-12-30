@@ -54,6 +54,7 @@ class MipsCpu {
     } cp0;
 
     void reset(Reset kind = Cold, bool mips16 = true);
+    void syncVr4131Config(unsigned vtDiv);
     void advanceMasterOut(uint32_t ticks);
     void setInterrupt(unsigned line, bool high);
     void flushTranslations();

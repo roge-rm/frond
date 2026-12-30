@@ -9,7 +9,10 @@ void be300State(A& a, Be300Board& b, MipsCpu& cpu, bool detachStorage = false) {
     a.Do32(version).Require(version >= 1 && version <= 7, "BE-300 version");
     cpu.state(a);
     b.units.state(a);
-    if constexpr (A::loading) b.raw.resize(528 * 32768);
+    if constexpr (A::loading) {
+        cpu.syncVr4131Config(b.units.vtDiv());
+        b.raw.resize(528 * 32768);
+    }
     a.Require(b.raw.size() == 528 * 32768, "BE-300 NAND")
         .DoBuffer(b.rom, sizeof b.rom).DoBuffer(b.raw.data(), b.raw.size())
         .DoBuffer(b.ram.data(), b.ram.size()).DoBuffer(b.asic.data(), b.asic.size())
