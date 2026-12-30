@@ -30,15 +30,20 @@ bool quickDispatch(const MipsCpu& c) const {
     fetch.mask |= lines;
 }
 
+template<MipsBus::Access kind>
+[[gnu::noinline]] static void updateData(MipsCpu& c, unsigned va, unsigned pa, unsigned bytes) {
+    touch<kind>(c, va, pa, bytes);
+}
+
 // Repeating a read or a dirty store cannot change the chosen way. A locked
 // miss also stays a miss until a conflicting access or CACHE changes the set.
 template<MipsBus::Access kind>
-static void quickTouch(MipsCpu& c, unsigned va, unsigned pa, unsigned bytes) {
+[[gnu::always_inline]] static inline void quickTouch(MipsCpu& c, unsigned va, unsigned pa, unsigned bytes) {
     constexpr unsigned valid = 512, dirty = kind == MipsBus::Write ? 128 : 0;
     const unsigned tag = (pa & ~1023u) | valid | dirty;
     auto& recent = c.cost.recent.data[(va & 8191) >> 4];
     if ((recent & (~1023u | valid | dirty)) != tag) {
-        touch<kind>(c, va, pa, bytes);
+        updateData<kind>(c, va, pa, bytes);
         recent = tag;
     }
 }

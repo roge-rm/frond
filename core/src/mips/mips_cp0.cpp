@@ -110,13 +110,8 @@ int MipsCpu::fillTranslation(uint64_t address) {
     const uint64_t page = address >> 10;
     auto& c = soft[page & 63];
     const auto bit = uint64_t(1) << (page & 63);
-    const uint8_t asid = cp0.reg[10];
     int index = probe(address);
     if (index >= 0) {
-        const Entry& e = cp0.tlb[index];
-        const unsigned size = ((e.mask | 2047) + 1) / 2;
-        const unsigned lo = e.lo[!!(address & size)];
-        // EntryLo bit 6 is physical bit 10 on the VR4100 series.
         // Preserve maps already used in this grant. A carried map must
         // refill the soft slot on its first access after an eviction.
         if (softPresent & bit) {
@@ -126,9 +121,8 @@ int MipsCpu::fillTranslation(uint64_t address) {
                 else m.page = ~0u;
             }
         }
-        softPresent = (lo & 2) ? softPresent | bit : softPresent & ~bit;
-        c = {page, ((lo << 4) & ~(size - 1)) | (uint32_t(address) & (size - 1) & ~1023u),
-             asid, bool(lo & 2), bool(lo & 4), ((lo >> 3) & 7) == 2};
+        c = translation(address, cp0.tlb[index]);
+        softPresent = c.valid ? softPresent | bit : softPresent & ~bit;
     }
     return index;
 }

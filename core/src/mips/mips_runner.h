@@ -553,6 +553,11 @@ class MipsRunner {
     unsigned runBudget(MipsCpu& c, MipsBus::FlatRam ram, unsigned pa, unsigned left, uint32_t& last) {
         const unsigned budget = clockBudget();
         const auto start = c.cost.cycles;
+#if defined(FROND_MIPS_DISPATCH) && (defined(__GNUC__) || defined(__clang__)) && !defined(FROND_MIPS_DYNARMIC_TRACE)
+        if (!tagless && (c.cp0.reg[12] & 2) && dispatchEnabled && left >= DispatchRefill::length &&
+            budget >= DispatchRefill::length * 6 && dispatchRefill(c, ram, pa, last))
+            return DispatchRefill::length;
+#endif
         unsigned count = 0;
         for (;;) {
             auto elapsed = c.cost.cycles - start;
@@ -885,5 +890,11 @@ class MipsRunner {
     uint64_t dispatchGraphicsOps{};
    private:
     GraphicsLoop graphicsLoop{};
+#endif
+#if defined(FROND_MIPS_DISPATCH) && (defined(__GNUC__) || defined(__clang__)) && !defined(FROND_MIPS_DYNARMIC_TRACE)
+   public:
+    uint64_t dispatchRefillOps{};
+   private:
+#include "mips_dispatch_refill.h"
 #endif
 };

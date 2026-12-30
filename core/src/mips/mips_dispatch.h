@@ -245,6 +245,37 @@ struct DispatchMemory {
         return true;
     }
 
+    // A cached mapping covers the whole 1 KiB RAM page. Mark each hit for
+    // this grant before the next translation can evict its soft TLB entry.
+    template<bool tracing, bool quick, bool store>
+    [[gnu::always_inline]] inline bool word(unsigned va, uint64_t& data) {
+#if FROND_MIPS_MAPS && !defined(FROND_MIPS_DYNARMIC_TRACE)
+        if constexpr (quick) {
+            unsigned page = va >> 10;
+            auto& m = maps[Mapping::slot(page)];
+            if (!(va & 3) && m.page == page && !m.bypass &&
+                (!store || (m.writable && m.frame != physical))) {
+                m.grant = c.dispatchCache.grant;
+                unsigned addr = m.frame | (va & 1023);
+                c.faultAddress = int32_t(va);
+                c.uncached = false;
+                int32_t value;
+                if constexpr (store) {
+                    value = int32_t(data);
+                    memcpy(ram.base + addr, &value, 4);
+                    c.linked = false;
+                } else {
+                    memcpy(&value, ram.base + addr, 4);
+                    data = value;
+                }
+                if (!tagless) quickTouch<store ? MipsBus::Write : MipsBus::Read>(c, va, addr, 4);
+                return true;
+            }
+        }
+#endif
+        return transfer<tracing, quick, 4, store>(va, data);
+    }
+
     template<bool tracing, bool quick, unsigned bytes, bool store, bool sign = false, bool partial = false>
     bool transfer(unsigned va, uint64_t& data, bool left = false) {
 #if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
@@ -317,12 +348,14 @@ struct DispatchMemory {
                    sign && bytes == 2 ? int16_t(value) : int32_t(value);
         }
 
-        // No changes to mappings or cache controls within the grant.
-        if (!(quick && tagless) && !bypass && (recent != va >> 4 || (store && !dirty))) {
+        // Fast word hits use the per-set tags, so other widths must check
+        // the same tags even when the last transfer here used this line.
+        if constexpr (quick) {
+            if (!tagless && !bypass) quickTouch<store ? MipsBus::Write : MipsBus::Read>(c, va, addr, size);
+        } else if (!bypass && (recent != va >> 4 || (store && !dirty))) {
             recent = va >> 4;
             dirty = store;
-            if constexpr (quick) quickTouch<store ? MipsBus::Write : MipsBus::Read>(c, va, addr, size);
-            else touch<store ? MipsBus::Write : MipsBus::Read>(c, va, addr, size);
+            touch<store ? MipsBus::Write : MipsBus::Read>(c, va, addr, size);
         }
         return true;
     }
@@ -592,7 +625,7 @@ template<bool tracing = false, bool playback = false, bool quick = false>
                 r[op->dest], op->kind == 42)) goto stop;
             MIPS_DISPATCH_NEXT();
         opLw:
-            if (!mem.transfer<tracing, quick, 4, false>(r[op->rs] + op->imm, op->dest ? r[op->dest] : discard)) goto stop;
+            if (!mem.word<tracing, quick, false>(r[op->rs] + op->imm, op->dest ? r[op->dest] : discard)) goto stop;
             MIPS_DISPATCH_NEXT();
         opLbu:
             if (!mem.transfer<tracing, quick, 1, false>(r[op->rs] + op->imm, op->dest ? r[op->dest] : discard)) goto stop;
@@ -607,7 +640,7 @@ template<bool tracing = false, bool playback = false, bool quick = false>
             if (!mem.transfer<tracing, quick, 2, true>(r[op->rs] + op->imm, r[op->dest])) goto stop;
             MIPS_DISPATCH_NEXT();
         opSw:
-            if (!mem.transfer<tracing, quick, 4, true>(r[op->rs] + op->imm, r[op->dest])) goto stop;
+            if (!mem.word<tracing, quick, true>(r[op->rs] + op->imm, r[op->dest])) goto stop;
             MIPS_DISPATCH_NEXT();
 
         twoAdd:
@@ -620,13 +653,13 @@ template<bool tracing = false, bool playback = false, bool quick = false>
             MIPS_DISPATCH_NEXT();
         twoWord: {
             bool store = op->kind == DispatchBlock::TwoStore;
-            if (!(store ? mem.transfer<tracing, quick, 4, true>(r[op->rs] + op->imm, r[op->dest]) :
-                          mem.transfer<tracing, quick, 4, false>(r[op->rs] + op->imm, r[op->dest]))) goto stop;
+            if (!(store ? mem.word<tracing, quick, true>(r[op->rs] + op->imm, r[op->dest]) :
+                          mem.word<tracing, quick, false>(r[op->rs] + op->imm, r[op->dest]))) goto stop;
             if (i + 1 < n) {
                 auto b = block->ops[++i];
                 unsigned va = r[b.rs] + b.imm;
-                if (!(store ? mem.transfer<tracing, quick, 4, true>(va, r[b.dest]) :
-                              mem.transfer<tracing, quick, 4, false>(va, b.dest ? r[b.dest] : discard))) goto stop;
+                if (!(store ? mem.word<tracing, quick, true>(va, r[b.dest]) :
+                              mem.word<tracing, quick, false>(va, b.dest ? r[b.dest] : discard))) goto stop;
                 ++dispatchFused;
             }
             MIPS_DISPATCH_NEXT();

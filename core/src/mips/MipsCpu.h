@@ -112,6 +112,13 @@ class MipsCpu {
     bool extended() const;
     bool kernel() const;
     int probe(uint64_t address) const;
+    Cached translation(uint64_t address, const Entry& e) const {
+        const unsigned size = ((e.mask | 2047) + 1) / 2;
+        const unsigned lo = e.lo[!!(address & size)];
+        // EntryLo bit 6 is physical bit 10 on the VR4100 series.
+        const unsigned frame = ((lo << 4) & ~(size - 1)) | (uint32_t(address) & (size - 1) & ~1023u);
+        return {address >> 10, frame, uint8_t(cp0.reg[10]), bool(lo & 2), bool(lo & 4), ((lo >> 3) & 7) == 2};
+    }
     int fillTranslation(uint64_t address);
     Fault translate(uint64_t address, bool store, uint32_t& physical);
     Fault control(uint32_t op, uint32_t& next);
