@@ -296,10 +296,13 @@ struct Be300Board : MipsBus {
         return (asic[0x8a0] & asic[0x898] & 1) && (asic[0x880] & 8);
     }
     void sound(unsigned clocks) {
-        const bool wave = waveActive();
-        const bool buzz = asic[0x9a0] & asic[0x1128] & 1;
         // The sample clock keeps running through silence, even with no host queue.
         audioClock += uint64_t(clocks) * 44100;
+        if (audioClock >= units.hz) emitSamples();
+    }
+    [[gnu::noinline]] void emitSamples() {
+        const bool wave = waveActive();
+        const bool buzz = asic[0x9a0] & asic[0x1128] & 1;
         while (audioClock >= units.hz) {
             audioClock -= units.hz;
             int left = 0, right = 0;

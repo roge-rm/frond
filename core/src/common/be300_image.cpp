@@ -14,7 +14,8 @@ using Symbols = std::array<unsigned, 6>;
 // In NAND order this is a right shift with feedback at bits 9 and 6.
 struct Field {
     unsigned power[2046]{}, log[1024]{};
-    Symbols generator{1};
+    static constexpr uint64_t mask = (1ull << 60) - 1;
+    uint64_t feedback[4][1024]{};
     explicit Field(bool reflected) {
         unsigned v = 1;
         for (unsigned i = 0; i < 1023; ++i) {
@@ -23,11 +24,21 @@ struct Field {
             if (reflected) v = (v >> 1) ^ ((v & 1) ? 0x240 : 0);
             else v = (v << 1) ^ ((v & 512) ? 0x409 : 0);
         }
+        Symbols generator{1};
         for (unsigned r = 0; r < 6; ++r) {
             for (int i = 5; i > 0; --i)
                 generator[i] = generator[i-1] ^ mul(generator[i], power[r]);
             generator[0] = mul(generator[0], power[r]);
         }
+        // Pack six ten-bit symbols and advance each possible input by up to three zeros.
+        for (unsigned n = 0; n < 1024; ++n)
+            for (unsigned j = 0; j < 6; ++j)
+                feedback[0][n] |= uint64_t(mul(n, generator[j])) << (10 * j);
+        for (unsigned k = 1; k < 4; ++k)
+            for (unsigned n = 0; n < 1024; ++n) {
+                auto bits = feedback[k-1][n];
+                feedback[k][n] = ((bits << 10) & mask) ^ feedback[0][bits >> 50];
+            }
     }
     unsigned mul(unsigned a, unsigned b) const {
         return a && b ? power[log[a]+log[b]] : 0;
@@ -66,14 +77,14 @@ bool flip(uint8_t* p, unsigned exponent, unsigned v) {
 }
 
 uint64_t parity(const uint8_t* page, const Field& field) {
-    Symbols rem{};
-    for (unsigned i = 0; i < 520; ++i) {
-        unsigned v = page[i] ^ rem[5];
-        for (int j = 5; j > 0; --j) rem[j] = rem[j-1] ^ field.mul(v, field.generator[j]);
-        rem[0] = field.mul(v, field.generator[0]);
-    }
     uint64_t bits = 0;
-    for (int j = 5; j >= 0; --j) bits = bits << 10 | rem[j];
+    for (unsigned i = 0; i < 520; i += 4) {
+        bits = ((bits << 40) & Field::mask) ^
+               field.feedback[3][page[i] ^ (bits >> 50)] ^
+               field.feedback[2][page[i+1] ^ ((bits >> 40) & 1023)] ^
+               field.feedback[1][page[i+2] ^ ((bits >> 30) & 1023)] ^
+               field.feedback[0][page[i+3] ^ ((bits >> 20) & 1023)];
+    }
     return bits;
 }
 
