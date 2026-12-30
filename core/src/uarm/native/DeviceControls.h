@@ -48,7 +48,8 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 nokia9000, nokia9000Closed, nokia9110, nokia9110Closed, nokia9210, nokia9210Closed,
                                 nokia9300, nokia9300i, nokia9300Closed, nokia9500, nokia9500Closed, nokiaE90, nokiaE90Closed,
                                 jornada820, newtonMp2x00, collie, tosa, a300, nokia6600, nokia7610, nokia3650, nokia7650,
-                                nokia6630, nokia6680, nokiaN70, nokiaN72, nokiaN90, nokiaE61 };
+                                nokia6630, nokia6680, nokiaN70, nokiaN72, nokiaN90, nokiaE61,
+                                nokiaN93, nokiaN93Twist, nokiaN95, nokiaN95Black, nokiaN95Media, nokiaN95BlackMedia };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -3281,6 +3282,75 @@ struct S60Layout {
                 add(n,{{u-a,v-a},{u+a,v-a},{u+a,bottom},{u-a,bottom}});
             }
         };
+        if(style>=DeviceControlStyle::nokiaN93 && style<=DeviceControlStyle::nokiaN95BlackMedia) {
+            using S=DeviceControlStyle;
+            const bool flip=style==S::nokiaN93 || style==S::nokiaN93Twist;
+            const bool black=style==S::nokiaN95Black || style==S::nokiaN95BlackMedia;
+            const bool media=style==S::nokiaN95Media || style==S::nokiaN95BlackMedia;
+            const int base=flip ? 380 : 190;
+            const int step=flip ? 104 : 68;
+            const int padY=flip ? 176 : 84;
+            const int half=flip ? 21 : 23;
+            auto key=[&](int n,int x,int y,int w,int h,int radius,const char* label=nullptr) {
+                buttons[n]={KeyId(keyIdKeyboard+n),{x,y,w,h},label ? label : names[n],DeviceControlIcon::legend,
+                            float(radius),n>=12 && n<24 && !flip ? DeviceControlSection::keyboard : DeviceControlSection::main};
+            };
+            for(int i=7;i<=11;++i) {
+                const int x=240+(i==9 ? -2 : i==10 ? 2 : 0)*half;
+                const int y=padY+(i==7 ? -2 : i==8 ? 2 : 0)*half;
+                key(i,x-half,y-half,2*half,2*half,i==11 ? 10 : 1);
+            }
+            for(int j=0;j<2;++j) {
+                if(flip) {
+                    key(2+j,j ? 305 : 40,108,135,68,12);
+                    key(j,j ? 305 : 40,176,135,68,12);
+                } else {
+                    key(2+j,j ? 414 : 10,12,56,70,14);
+                    key(j,j ? 414 : 10,83,56,81,14);
+                    key(j ? 24 : 4,j ? 311 : 67,black ? 35 : 18,102,black ? 79 : 96,12);
+                    key(6-j,j ? 311 : 67,115,102,49,7);
+                }
+            }
+            if(flip) {
+                key(6,40,268,99,70,10);key(4,140,268,99,70,10);
+                key(24,240,268,99,70,10);key(5,340,268,99,70,10);
+            }
+            const int stepX=flip ? 136 : 146;
+            for(int j=0;j<12;++j) {
+                const int col=j%3;
+                key(j+12,240-stepX*3/2+stepX*col,base+j/3*step,stepX,step,6);
+            }
+            const int full=base+4*step+22;
+            profile={480,full,buttons,25,{},0,{},style,0,2,0,flip ? 0 : full-180};
+            if(media || style==S::nokiaN93Twist) {
+                // The N93 screen twists above the keypad. The N95 slides out to its left.
+                if(media) {
+                    profile.height=profile.keyboardHeight=0;
+                    profile.lidLeft=98;
+                    profile.lidRight=180;
+                } else {
+                    profile.width=full;
+                    profile.height=480;
+                }
+                for(int i=0;i<25;++i) {
+                    auto& b=buttons[i];
+                    const auto r=b.bounds;
+                    b.bounds={(media ? profile.lidLeft+640 : 0)+r.y,480-r.x-r.w,r.h,r.w};
+                    if(media)b.section=DeviceControlSection::lid;
+                }
+                if(media) {
+                    constexpr const char* labels[]={"Next","Play or pause","Stop","Previous"};
+                    for(int i=0;i<4;++i) {
+                        key(12+i,8,8+116*i,82,116,9,labels[i]);
+                        buttons[12+i].key=KeyId(keyIdKeyboard+25+i);
+                        buttons[12+i].section=DeviceControlSection::lid;
+                    }
+                    buttons[16]=buttons[24];
+                    profile.count=17;
+                }
+            }
+            return;
+        }
         if(style==DeviceControlStyle::nokiaE61) {
             pad(320,56,15);
             auto key=[&](int i,int x,int y,int w,int h,const char* name) {
@@ -3455,6 +3525,12 @@ inline const S60Layout& s60Layout(DeviceControlStyle s) {
     if(s==S::nokiaN72) {static const S60Layout layout(s);return layout;}
     if(s==S::nokiaN90) {static const S60Layout layout(s);return layout;}
     if(s==S::nokiaE61) {static const S60Layout layout(s);return layout;}
+    if(s==S::nokiaN93) {static const S60Layout layout(s);return layout;}
+    if(s==S::nokiaN93Twist) {static const S60Layout layout(s);return layout;}
+    if(s==S::nokiaN95) {static const S60Layout layout(s);return layout;}
+    if(s==S::nokiaN95Black) {static const S60Layout layout(s);return layout;}
+    if(s==S::nokiaN95Media) {static const S60Layout layout(s);return layout;}
+    if(s==S::nokiaN95BlackMedia) {static const S60Layout layout(s);return layout;}
     return s==S::nokia6600 ? a : s==S::nokia7610 ? b : s==S::nokia3650 ? c : d;
 }
 
@@ -4596,6 +4672,13 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::nokiaN90: return s60Layout(DeviceControlStyle::nokiaN90).profile;
         case DeviceArt::nokiaE61: return s60Layout(DeviceControlStyle::nokiaE61).profile;
         case DeviceArt::nokiaN90Closed: return deviceControls(DeviceArt::none,false);
+        case DeviceArt::nokiaN93: return s60Layout(DeviceControlStyle::nokiaN93).profile;
+        case DeviceArt::nokiaN93Twist: return s60Layout(DeviceControlStyle::nokiaN93Twist).profile;
+        case DeviceArt::nokiaN95: return s60Layout(DeviceControlStyle::nokiaN95).profile;
+        case DeviceArt::nokiaN95Black: return s60Layout(DeviceControlStyle::nokiaN95Black).profile;
+        case DeviceArt::nokiaN95Media: return s60Layout(DeviceControlStyle::nokiaN95Media).profile;
+        case DeviceArt::nokiaN95BlackMedia: return s60Layout(DeviceControlStyle::nokiaN95BlackMedia).profile;
+        case DeviceArt::nokiaN93Closed: return deviceControls(DeviceArt::none,false);
         case DeviceArt::ngage: return ngageControls(DeviceControlStyle::ngage);
         case DeviceArt::ngageQd: return ngageControls(DeviceControlStyle::ngageQd);
         case DeviceArt::nokia9210: return nokia9210Controls(false);
@@ -4671,6 +4754,7 @@ inline DeviceArt deviceClosedArt(DeviceArt art) {
         case DeviceArt::nokia9500: return DeviceArt::nokia9500Closed;
         case DeviceArt::nokiaE90: return DeviceArt::nokiaE90Closed;
         case DeviceArt::nokiaN90: return DeviceArt::nokiaN90Closed;
+        case DeviceArt::nokiaN93: return DeviceArt::nokiaN93Closed;
         default: return DeviceArt::none;
     }
 }
@@ -4940,7 +5024,8 @@ inline std::pair<int,int> deviceSideTabKeys(const DeviceControlProfile& profile)
 // Strips scaled to the screen's width: the Zodiac's, the Device Emulator's, whose skins grow
 // with the screen, and the UX's and VZ90's, drawn at real proportions wider than the screen.
 inline bool deviceControlsFitWidth(const DeviceControlProfile& profile) {
-    return profile.style==DeviceControlStyle::zodiac || profile.style==DeviceControlStyle::deviceEmulator ||
+    return profile.style==DeviceControlStyle::nokiaN93Twist ||
+           profile.style==DeviceControlStyle::zodiac || profile.style==DeviceControlStyle::deviceEmulator ||
            profile.style==DeviceControlStyle::deviceEmulatorSmartphone || profile.style==DeviceControlStyle::ux50 ||
            profile.style==DeviceControlStyle::ux40 || profile.style==DeviceControlStyle::vz90;
 }

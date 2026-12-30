@@ -14062,6 +14062,131 @@ static void paintTosaControls(Canvas& canvas, const DeviceControlProfile& profil
     }
 }
 
+static void paintS60Slider(Canvas& canvas,const DeviceControlProfile& p,DeviceKeyMask pressed) {
+    const bool flip=p.style==DeviceControlStyle::nokiaN93,black=p.style==DeviceControlStyle::nokiaN95Black;
+    const Rgb ink{17,18,22},silver{192,189,185},paper{248,246,241},blue{33,165,212},charcoal{41,42,46};
+    auto plate=[&](SDL_Rect r,int radius,Rgb colour) {
+        canvas.paint(r.x,r.y,r.x+r.w,r.y+r.h,[&](float x,float y) {
+            return canvas.edge(deviceRoundedDistance(r,radius,x,y));
+        },[&](float x,float y,Rgb) {
+            const float shine=clamp01(1-std::fabs((x-r.x)/r.w-0.37f)/0.39f);
+            return colour*(0.87f+0.21f*shine)+Rgb{3,3,3}*speckle(x,y);
+        });
+    };
+    plate({0,0,480,p.height},0,black ? ink : flip ? charcoal : silver);
+    if(flip) {
+        plate({0,0,480,77},6,ink);
+        for(int y=2;y<73;++y) {
+            const float u=(y-24)/52.f;
+            const float rim=clamp01(1-std::abs(y-9)/6.f)+clamp01(1-std::abs(y-67)/4.f);
+            plate({6,y,468,1},0,charcoal*(1.8f-u*u)+silver*(rim*0.65f));
+        }
+        plate({344,0,122,77},8,ink);
+        plate({350,3,110,69},8,charcoal);
+        plate({401,33,10,10},5,silver);
+        plate({15,86,450,270},34,silver);
+        plate({15,368,450,445},30,silver);
+        plate({26,373,428,434},26,ink);
+    } else {
+        plate({0,0,480,177},27,black ? charcoal : paper);
+        plate({5,7,470,162},24,ink);
+        plate({14,185,452,p.height-195},26,black ? ink : silver);
+    }
+    const int cy=flip ? 176 : 84,half=flip ? 63 : 69;
+    paintMaemoKey(canvas,240-half,cy-half,240+half,cy+half,30,black ? charcoal : paper,silver,ink,false);
+    if(black) {
+        const SDL_Rect rim{240-half+3,cy-half+3,2*half-6,2*half-6};
+        canvas.paint(rim.x,rim.y,rim.x+rim.w,rim.y+rim.h,[&](float x,float y) {
+            return canvas.edge(deviceRoundedDistance(rim,27,x,y));
+        },[&](float x,float y,Rgb) {
+            const float t=clamp01(0.5f+(x-240+y-cy)/90);
+            return mix(charcoal,paper,t*t);
+        });
+    }
+    for(size_t i=0;i<p.count;++i) {
+        const auto& b=p.buttons[i];
+        const auto r=b.bounds;
+        const bool held=(pressed&deviceKeyBit(b.key))!=0;
+        const float x=r.x+r.w*0.5f,y=r.y+r.h*0.5f;
+        if(i>=7 && i<11) {
+            const bool vertical=i<=8;
+            const int w=held ? 15 : vertical ? 10 : 3,h=held ? 15 : vertical ? 3 : 10;
+            plate({int(x)-w,int(y)-h,2*w,2*h},3,held ? blue : black && i%2 ? paper : ink);
+            continue;
+        }
+        const bool number=i>=12 && i<=23;
+        const bool pale=flip ? i==11 : !black && (number || i==4 || i==24);
+        const Rgb mark=pale ? ink : paper;
+        const Rgb cap=pale ? paper : charcoal;
+        paintMaemoKey(canvas,r.x+1,r.y+1,r.x+r.w-1,r.y+r.h-1,b.corner,cap,cap*0.75f,ink,held);
+        if(i==11)continue;
+        if(number) {
+            constexpr const char* abc[]={"","ABC","DEF","GHI","JKL","MNO","PQRS","TUV","WXYZ","+","",""};
+            // Stack the legends on the N93. Keep the digits on the left across the N95 keypad.
+            const float dx=flip ? 0 : 22;
+            const float top=y-(flip ? 32 : 13);
+            paintMaemoText(canvas,b.label,x-dx,top,flip ? 5.f : 4.25f,mark);
+            if(i==22)plate({int(x-dx)-10,int(top)+(flip ? 36 : 31),20,3},1,mark);
+            const float tx=x+dx,ty=y+(flip ? 22 : 0);
+            if(*abc[i-12])paintMaemoText(canvas,abc[i-12],tx,ty-7,2.4f,mark);
+            else canvas.paint(tx-18,ty-14,tx+18,ty+14,[&](float u,float v) {
+                u=(u-tx)/2;v=(v-ty)/2;
+                if(i==12)return canvas.edge((std::min(ring(std::abs(u),v,4,0,3),
+                                                        segment(u,v,-4,3,4,3))-0.8f)*2);
+                if(i==22)return canvas.edge((std::min(ring(u,v,0,0,6),
+                    std::min(segment(u,v,0,0,0,3),std::hypot(u,v+3)))-1.f)*2);
+                const float arrow[][2]={{0,-5},{5,0},{2,0},{2,4},{-2,4},{-2,0},{-5,0}};
+                return canvas.edge((std::fabs(ngagePolygon(arrow,7,u,v))-0.8f)*2);
+            },[&](float,float,Rgb) {return i==22 ? blue : mark;});
+        } else if(i==5)paintMaemoText(canvas,"C",x,y-11,3.6f,mark);
+        else canvas.paint(x-27,y-24,x+27,y+24,[&](float u,float v) {
+            u=(u-x)/2;v=(v-y)/2;
+            if(i<4) {
+                const float k=i%2 ? 1 : -1,h=i<2 ? 1 : -1;
+                return canvas.edge((std::min(segment(u,v,-8,h*5,8,h*5),
+                                              segment(u,v,k*8,h*5,k*8,-h*6))-1.7f)*2);
+            }
+            if(i==4)return canvas.edge(2*std::min(ring(u,v,2.6f,-4.2f,2.4f)-1.f,
+                arc(u,v,-0.6f,2.6f,4.8f,degrees(70),degrees(290))-1.3f));
+            if(i==24)return canvas.edge(std::abs(std::abs(u)+std::abs(v)-7)-1.8f);
+            const float a=(u-v)*0.707f,b=(u+v)*0.707f;
+            return canvas.edge(2*std::min(std::fabs(box(a,b,-5,-2.6f,8,2.6f))-0.75f,
+                                          segment(a,b,-8,0,-6,0)-1.4f));
+        },[&](float,float,Rgb) {return i==0 ? Rgb{0,174,93} : i==1 ? Rgb{228,44,46} : i<5 ? blue : mark;});
+    }
+}
+
+static void paintS60Landscape(Canvas& canvas,const DeviceControlProfile& p,DeviceKeyMask pressed,bool right) {
+    using S=DeviceControlStyle;
+    if(right) {
+        const auto s=p.style==S::nokiaN93Twist ? S::nokiaN93 :
+                     p.style==S::nokiaN95Media ? S::nokiaN95 : S::nokiaN95Black;
+        canvas.turned=true;
+        canvas.originX=-480;
+        paintS60Slider(canvas,s60Layout(s).profile,pressed);
+        return;
+    }
+    const Rgb body{31,33,38},white{245,246,241};
+    canvas.paint(0,0,98,480,[](float,float) {return 1.f;},[&](float x,float,Rgb) {
+        return p.style==S::nokiaN95Media && (x<7 || x>91) ? Rgb{184,184,186} : body;
+    });
+    for(int i=0;i<4;++i) {
+        const auto& b=p.buttons[i+12];
+        const auto r=b.bounds;
+        const float x=r.x+r.w/2,y=r.y+r.h/2;
+        paintMaemoKey(canvas,r.x,r.y,r.x+r.w,r.y+r.h,10,body*1.75f,body,body,(pressed&deviceKeyBit(b.key))!=0);
+        canvas.paint(x-28,y-20,x+28,y+20,[&](float u,float v) {
+            u-=x;v-=y;
+            if(i==2)return canvas.edge(box(u,v,-10,-10,10,10));
+            if(i==3)u=-u;
+            const float tri[][2]={{-18,-11},{-18,11},{-3,0}};
+            const float a=ngagePolygon(tri,3,u,v);
+            if(i==1)return canvas.edge(std::min(a,box(std::abs(u-10),v,3,-10,8,10)));
+            return canvas.edge(std::min({a,ngagePolygon(tri,3,u-16,v),box(u,v,15,-11,20,11)}));
+        },[&](float,float,Rgb) {return white;});
+    }
+}
+
 static void paintS60Omap(Canvas& canvas,const DeviceControlProfile& p,DeviceKeyMask pressed) {
     using S=DeviceControlStyle;
     const bool e=p.style==S::nokiaE61,flip=p.style==S::nokiaN90,black=p.style==S::nokiaN72;
@@ -14606,6 +14731,10 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::nokiaN90:
         case DeviceControlStyle::nokiaE61:
             paintS60Omap(canvas,profile,pressed);break;
+        case DeviceControlStyle::nokiaN93Twist: paintS60Landscape(canvas,profile,pressed,true);break;
+        case DeviceControlStyle::nokiaN93:
+        case DeviceControlStyle::nokiaN95:
+        case DeviceControlStyle::nokiaN95Black: paintS60Slider(canvas,profile,pressed);break;
         case DeviceControlStyle::nokia6600:
         case DeviceControlStyle::nokia7610:
         case DeviceControlStyle::nokia3650:
@@ -14766,7 +14895,10 @@ void drawDeviceSidebar(SDL_Renderer* renderer, const DeviceControlProfile& profi
             if(x1<=x0 || canvas.w<=0 || canvas.h<=0)continue;
             canvas.pixels.assign(size_t(canvas.w)*canvas.h,Rgb{0,0,0});
             canvas.originX=-x0;
-            paintLidColumn(canvas,profile,pressed,x0,x1,float(screenHeight*u));
+            if(profile.style==DeviceControlStyle::nokiaN95Media ||
+               profile.style==DeviceControlStyle::nokiaN95BlackMedia)
+                paintS60Landscape(canvas,profile,pressed,second);
+            else paintLidColumn(canvas,profile,pressed,x0,x1,float(screenHeight*u));
             if(auto* texture=canvasTexture(renderer,canvas)) {
                 const SDL_Rect dest{second ? right : 0,0,canvas.w,canvas.h};
                 SDL_RenderCopy(renderer,texture,nullptr,&dest);
