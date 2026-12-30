@@ -14,6 +14,7 @@
 #ifndef EmTRGCF_h
 #define EmTRGCF_h
 
+#include <cstdint>
 #include "EmRegs.h"
 #include "EmTRGATA.h"
 #include "EmTRGCFDefs.h"
@@ -58,6 +59,8 @@ class EmRegsCFMemCard : public EmRegs {
     EmRegsCFConfig Config;
     EmRegsCFReset CFReset;
     CFBusManager* fBusMgr;
+    uint64_t generation{};
+    bool BusEnabled();
 };
 
 #endif /* EmTRGCF_h */

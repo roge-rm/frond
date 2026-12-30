@@ -626,6 +626,9 @@ void pxaUartSetBufferedSerialReceive(PxaUart* uart) {
     uart->bufferedSerialReceive = true;
 }
 
+// Called from the receive hook. The current UART tick updates the interrupt.
+void pxaUartReceiveOverrun(PxaUart* uart) { uart->LSR |= UART_LSR_OE; }
+
 bool pxaUartHostReceiveReady(const PxaUart* uart) {
     if (uart->HasModem()) return pxaUartGetModemOutputs(uart) & PXA_UART_RTS;
     return pxaUartReceiverEnabled(uart);

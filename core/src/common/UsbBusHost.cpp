@@ -1,4 +1,5 @@
 #include "UsbBusHost.h"
+#include "HardwareLab.h"
 
 #include "CPCrc.h"
 #include "RndisHost.h"
@@ -1217,7 +1218,9 @@ void UsbBusHost::FinishTransaction() {
                     return;
                 }
             }
-            const R r = addressed ? u.EpIn(inFlightEndpoint, data, &size) : R::Timeout;
+            const R r = !addressed ? R::Timeout :
+                        std::exchange(frondLab::Current().usb.stall, false) ? R::Stall :
+                        u.EpIn(inFlightEndpoint, data, &size);
             if (r == R::Ack) {
                 bulkTimeouts = 0;
                 if (size > inMps) return FailBulk("oversized bulk IN packet");
@@ -1290,7 +1293,9 @@ void UsbBusHost::FinishTransaction() {
             return;
         }
         case Token::bulkOut: {
-            const R r = addressed ? u.EpOut(inFlightEndpoint, outPacket, outFlightSize) : R::Timeout;
+            const R r = !addressed ? R::Timeout :
+                        std::exchange(frondLab::Current().usb.stall, false) ? R::Stall :
+                        u.EpOut(inFlightEndpoint, outPacket, outFlightSize);
             if (r == R::Ack) {
                 bulkTimeouts = 0;
                 // Give the stock iPAQ USB serial driver time to drain its receive buffer.

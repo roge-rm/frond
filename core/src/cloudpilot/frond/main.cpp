@@ -1,4 +1,6 @@
 #include "EmBattery.h"
+#include "HardwareControls.h"
+#include "../emulator/hardware/handera/EmTRGModem.h"
 #include "HostNotifications.h"
 #include "sync/PimRecord.h"
 #include "web/CurlFetcher.h"
@@ -250,6 +252,7 @@ struct Options {
     string sdAttach[2];
     string msAttach, springboardAttach, springboardLocation, workFolder;
     bool cardSwap{false};
+    bool testCfModem{false};
     uint16_t gdbPort{0};
     bool smooth{false};
     optional<string> desktopSocket;
@@ -278,7 +281,7 @@ void usage() {
             "                 [--tone-log] [--serial off|pty|tcp:PORT|unix:PATH|sync|modem|ppp] [--usb off|pty|tcp:PORT|unix:PATH|sync]\n"
             "                 [--irda off|pty|tcp:PORT|unix:PATH|phone|printer|sync] [--modem-sync off|pty|tcp:PORT|unix:PATH|sync]\n"
             "                 [--sync-folder DIR] [--sync-profile NAME] [--sync-machine KEY] [--sync-user NAME] [--sync-network]\n"
-            "                 [--gdb PORT] [--smooth-lcd] [--desktop-socket PATH] [--save-on-disconnect FILE]\n"
+            "                 [--test-cf-modem] [--gdb PORT] [--smooth-lcd] [--desktop-socket PATH] [--save-on-disconnect FILE]\n"
             "                 [--springboard-attach FILE] [--springboard-location LAT,LON|host]\n"
             "                 [--dana-view \"keyboard=auto zoom=2 pointer=touch\"]\n"
             "                 [--window-fit fit|whole|fill|fixed:SCALE] [--window-hidden] [--window-background RRGGBB] [--audio-period FRAMES]\n"
@@ -540,6 +543,10 @@ struct SessionSnapshot {
 
 // Emulation thread.
 bool snapshotSession(const DeviceProfile5& profile, const SessionMetadata& metadata, SessionSnapshot& out) {
+    if (frondCF::Modem::Active()) {
+        cerr << "Session saves are unavailable during a CF modem test." << endl;
+        return false;
+    }
     if(!runtimeCards.CanSave()) {
         cerr << "session save refused: unmanaged or failed external media" << endl;
         return false;
@@ -1741,8 +1748,21 @@ class Runner {
         call.refuse(why);
     }
 
+    bool SetHardwareTest(std::string_view arg) {
+        if (frondCF::Modem::Active() && (arg.substr(0, 9) == "card-irq=" || arg.substr(0, 6) == "modem-")) {
+            if (!frondLab::Current().Set(arg)) return false;
+            frondCF::Socket::active->Notify();
+            return true;
+        }
+        if (!frondLab::Set(profile->deviceType, arg)) return false;
+        if (arg.find("serial-online=") == 0) UpdateSerialCable();
+        if (auto* modem = frondCF::Socket::active) modem->Notify();
+        return true;
+    }
+
     // Runs up to cycles and moves guest time on.
     bool Step(uint32_t cycles) {
+        if (frondCF::Modem::Active()) frondCF::Modem::Service(uint64_t(guestSeconds * 1e9));
         runtimeCards.Service();
         ServiceLinks();
         ServiceUsb();
@@ -2040,7 +2060,8 @@ class Runner {
         usbCable=false;
     }
     void UpdateSerialCable() {
-        const bool attached = serialLink.GetKind() != HostLink68k::Kind::off || serialTransport->DirectMode();
+        const bool attached = frondLab::Current().serialOnline &&
+                              (serialLink.GetKind() != HostLink68k::Kind::off || serialTransport->DirectMode());
         const auto deviceType = profile->deviceType;
         if (deviceTypeIsClieVenice5(deviceType)) {
             auto* venice = dynamic_cast<EmRegsVzPegVenice*>(EmBankRegs::GetSubBank(0xfffff900, 2));
@@ -2801,6 +2822,9 @@ class Runner {
             return void(cout << "unsupported: " << refusal << endl);
         auto argument = [&](string& value) { return bool(words >> quoted(value)) && !value.empty(); };
         string path;
+        if (frondCF::Modem::Active() && (command.rfind("sd-",0)==0 || command.rfind("sd2-",0)==0 ||
+            command == "load-session" || command == "import-portable"))
+            return void(cout << "Card and session changes are unavailable during a CF modem test." << endl);
         if (command.rfind("sd-",0)==0 || command.rfind("sd2-",0)==0) {
             string args; getline(words,args);
             const bool second=command.rfind("sd2-",0)==0;
@@ -3045,6 +3069,11 @@ class Runner {
             cout << "backlight: " << (gSession->IsPowerOn() && EmHAL::GetLCDBacklightOn() ? "on" : "off") << endl;
         } else if (command == "speed-state") {
             cout << "speed: " << SpeedState() << endl;
+        } else if (command == "hardware-lab") {
+            string condition;
+            if (!argument(condition) || !SetHardwareTest(condition))
+                return void(cout << "Invalid or unavailable hardware test." << endl);
+            cout << "hardware-lab: " << condition << endl;
         } else if (command == "network-state") {
             cout << "network: " << NetworkState() << endl;
         } else if (command == "battery" || command == "battery-state") {
@@ -3703,6 +3732,7 @@ class Runner {
             return {reply.rfind("error:",0)!=0,"card",reply};
         }
         if ((command.rfind("sd-",0)==0 || command.rfind("sd2-",0)==0) && runtimeCards.Slots()) {
+            if (frondCF::Modem::Active()) return {false, "test-mode", "Card changes are unavailable during a CF modem test."};
             const bool second=command.rfind("sd2-",0)==0;
             auto reply=runtimeCards.Command(second,command.substr(second?4:3),argument);
             return {reply.rfind("error:",0)!=0,"card",reply};
@@ -3712,7 +3742,7 @@ class Runner {
         static const char* const fileCommands[] = {"save", "install", "restore-databases", "export", "export-db", "input-replay"};
         static const char* const argumentCommands[] = {
             "launch-app",  "delete-db", "db-list", "serial-mode", "irda-mode", "display",   "hold",           "keyboard-attach",
-            "keyboard-key", "network-mode", "sound-mode", "speed", "microphone-mode", "usb-mode",
+            "keyboard-key", "network-mode", "hardware-lab", "sound-mode", "speed", "microphone-mode", "usb-mode",
             "bluetooth-mode", "gdb-start", "usb-port", "printer", "irprinter", "battery", "sync-profile", "sync-start",
             "modem-sync", "rumble", "treo-lid", "swivel", "redwood-key", "camera-rotate", "camera-shutter", "tungsten-w-key"};
         const bool card = command.rfind("sd-", 0) == 0 || command.rfind("ms-", 0) == 0;
@@ -4035,6 +4065,10 @@ class Runner {
         }
 
         // State queries the desktop asks every device, answered as absent.
+        if (command == "hardware-lab") {
+            if (!SetHardwareTest(argument)) return {false, "argument", "Invalid or unavailable hardware test."};
+            return {true, "hardware-lab", argument};
+        }
         if (command == "network-state") return {true, "network", NetworkState()};
         if (command == "hold-state") {
             const auto state = HoldState();
@@ -5597,6 +5631,8 @@ bool parseOptions(int argc, char** argv, Options& options) {
             string path;
             if (!v || !HostLink68k::Parse(v, kind, port, &path)) return false;
             options.modemSync = v;
+        } else if (arg == "--test-cf-modem") {
+            options.testCfModem = true;
         } else if (arg == "--gdb") {
             if (!number(1, 65535, n) || n != int(n)) return false;
             options.gdbPort = uint16_t(n);
@@ -5697,6 +5733,7 @@ int main(int argc, char** argv) {
 #endif
     if (argc == 2 && string(argv[1]) == "--version") return cout << "frond-68k 0.25.0" << endl, 0;
     Options options;
+    frondLab::Current() = {};
     if (!parseOptions(argc, argv, options)) {
         if (options.refused.empty()) return usage(), 2;
         cerr << "frond-68k: " << options.refused << " is not supported: 68k devices have no SD card or Memory Stick slot" << endl;
@@ -5712,6 +5749,11 @@ int main(int argc, char** argv) {
         return 2;
     }
     if (options.runFor > 0) Platform::SetClock(HeadlessClock);
+    if (options.testCfModem && (options.saveOnDisconnect || options.checkOnly || options.cardSwap ||
+        !options.sdAttach[0].empty() || !options.sdAttach[1].empty())) {
+        cerr << "--test-cf-modem needs a disposable run without card attachments or save-on-disconnect" << endl;
+        return 2;
+    }
     if (options.saveOnDisconnect && !options.desktopSocket) {
         cerr << "--save-on-disconnect needs --desktop-socket" << endl;
         return 2;
@@ -5736,6 +5778,10 @@ int main(int argc, char** argv) {
     const DeviceProfile5* profile = nullptr;
     SessionMetadata metadata;
     const bool isSession = isPortable(image) || isLinked(image) || SessionFile5::IsSessionFile(image.size(), image.data());
+    if (isSession && options.testCfModem) {
+        cerr << "--test-cf-modem requires a ROM, not a saved machine." << endl;
+        return 2;
+    }
     if (isSession) {
         if (options.checkOnly) {
             cerr << "--check-rom takes a ROM" << endl;
@@ -5806,6 +5852,25 @@ int main(int argc, char** argv) {
     image.shrink_to_fit();
     cerr << "frond-68k: " << profile->name << " (" << profile->displayName << ") from "
          << (isSession ? "session " : "ROM ") << options.image << endl;
+
+    struct CfTest {
+        ~CfTest() { if (frondCF::Modem::Active()) frondCF::Modem::Stop(); }
+    } cfTest;
+    if (options.testCfModem) {
+        const auto type = profile->deviceType;
+        if ((type != deviceTypeTrgPro && type != deviceTypeHandEra330) || runtimeCards.HasCards() ||
+            gExternalStorage.IsMounted(type == deviceTypeTrgPro ? EmHAL::Slot::sdcard : EmHAL::Slot::sdcard2)) {
+            cerr << "--test-cf-modem needs a TRGpro or HandEra 330 with empty slots" << endl;
+            return 2;
+        }
+        string why;
+        if (!frondCF::Modem::Start(why)) {
+            cerr << "The CF test modem could not start." << endl;
+            return 1;
+        }
+        if (type == deviceTypeHandEra330) frondCF::Socket::active->Pins(false, false);
+        cerr << "CF modem test. Session saving is disabled." << endl;
+    }
 
     // The window is often not the focused one (embedded in the desktop app, or beside it), and SDL
     // drops controller events then; the runner decides when they count.

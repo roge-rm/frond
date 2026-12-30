@@ -2,6 +2,7 @@
 #define _EM_REGS_PEG_EZ_MODENA_H_
 
 #include <functional>
+#include "SonyRemote.h"
 
 #include "EmRegsVZ.h"
 #include "EmSonyEeprom.h"
@@ -38,9 +39,11 @@ class EmRegsVzPegModena : public EmSonyVzClie<EmRegsVZNoScreen> {
     virtual EmSPISlave* GetSPI2Slave(void);
 
    private:
+    void WriteCarrierPin(emuptr address, int size, uint32 value);
     uint32 ReadSj22PortK(emuptr address, int size);
     template <typename T> void SaveBoard(T& state);
 
+    frondRemote::Receiver receiver;
     const bool sj22;
     EmSonyEeprom eeprom;
     uint8 lcdVcom{20};

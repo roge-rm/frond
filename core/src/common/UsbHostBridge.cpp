@@ -1,4 +1,5 @@
 #include "UsbHostBridge.h"
+#include "HardwareLab.h"
 #include <algorithm>
 #include <utility>
 
@@ -17,6 +18,14 @@ struct UsbHostBridge::Impl {
                                   [this] { return link.Connected() ? link.PeerGeneration() + 1 : 0; }}};
     uint64_t lastNow{0}, netPollAt{0}, routeGeneration{0};
     static constexpr uint64_t netPollNs = 1000000;
+    // Suspend freezes USB frame numbers and transfer deadlines. The board and network
+    // callbacks continue to see guest time, including the interval off the bus.
+    bool offline{}, suspended{};
+    uint64_t suspendedAt{}, pausedNs{};
+    uint64_t GuestTime(uint64_t busTime) const {
+        if (!busTime || busTime == UINT64_MAX) return busTime;
+        return busTime + pausedNs;
+    }
     bool replaced{false}, plugPending{false}, lastEnabled{false}, linkKept{false};
     // The cable in with no host endpoint: an RNDIS device's link is the network, not bytes (StartCable).
     bool cableOnly{false}, cableRequest{false};
@@ -32,6 +41,27 @@ struct UsbHostBridge::Impl {
     static void Tick(void* context, uint64_t now) {
         auto& self = *static_cast<Impl*>(context);
         if (!self.host) return;
+        auto& test = frondLab::Current().usb;
+        if (!test.online) {
+            if (!self.offline) {
+                self.offline = true;
+                self.suspended = false;
+                self.pausedNs = 0;
+                self.host->Detach();
+                self.Unplug();
+                self.plugPending = self.replugOut = false;
+                if (self.soc.ethernetDown) self.soc.ethernetDown();
+                if (self.soc.mode != UsbBusHost::Mode::drive) self.link.Clear();
+            }
+            return;
+        }
+        if (self.offline) {
+            self.offline = false;
+            self.plugPending = true;
+            self.plugAt = self.PlugTime(now);
+            self.replugs = 0;
+            if (self.soc.mode != UsbBusHost::Mode::drive) self.link.Clear();
+        }
         if (self.replaced) {
             self.replaced = false;
             self.Unplug();
@@ -46,6 +76,22 @@ struct UsbHostBridge::Impl {
             (again ? self.soc.sync.cable : self.soc.cable)(true);
             self.host->Attach();
         }
+        if (test.suspend) {
+            if (!self.suspended) self.suspendedAt = now;
+            self.suspended = true;
+            return;
+        }
+        if (self.suspended) {
+            self.pausedNs += now - self.suspendedAt;
+            self.suspended = false;
+        }
+        if (test.reset && !self.plugPending && self.soc.attached()) {
+            test.reset = false;
+            self.host->Detach();
+            if (self.soc.ethernetDown) self.soc.ethernetDown();
+            if (self.soc.mode != UsbBusHost::Mode::drive) self.link.Clear();
+            self.host->Attach();
+        }
         self.lastNow = now;
         // RNDIS: frames from the host network enter once a millisecond.
         if (self.host->Rndis() && self.rndis.Up() && self.soc.ethernetPoll && now >= self.netPollAt) {
@@ -55,7 +101,7 @@ struct UsbHostBridge::Impl {
             self.netPollAt = (now / netPollNs + 1) * netPollNs;
         }
         if (self.host->ZaurusNetworkActive() && self.soc.ethernetPoll &&
-            now >= std::max(self.netPollAt, self.host->ZaurusNetworkTxAt())) {
+            now >= std::max(self.netPollAt, self.GuestTime(self.host->ZaurusNetworkTxAt()))) {
             self.soc.ethernetPoll(now, nullptr, uint32_t(self.host->GetCounters().enumerations));
             std::vector<uint8_t> frame;
             if (self.host->ZaurusNetworkCanSend() && self.soc.ethernetIn && self.soc.ethernetIn(frame))
@@ -67,19 +113,23 @@ struct UsbHostBridge::Impl {
             self.netPollAt = (now / netPollNs + 1) * netPollNs;
             if (self.host->LinkWaiting()) self.host->Poke();
         }
-        self.host->Tick(now);
+        self.host->Tick(now - self.pausedNs);
         self.RetrySync(now);
         if (self.soc.ethernetDown && !self.host->ZaurusNetworkActive()) self.soc.ethernetDown();
     }
     static uint64_t Wake(void* context) {
         auto& self = *static_cast<Impl*>(context);
         if (!self.host) return UINT64_MAX;
-        if (self.replaced || self.SyncStuck()) return 0;
-        uint64_t wake = self.host->NextWake();
+        const auto& test = frondLab::Current().usb;
+        if (!test.online) return self.offline ? UINT64_MAX : 0;
+        if (self.offline || self.replaced || self.suspended != test.suspend) return 0;
+        if (self.suspended) return UINT64_MAX;
+        if ((test.reset && !self.plugPending && self.soc.attached()) || self.SyncStuck()) return 0;
+        uint64_t wake = self.GuestTime(self.host->NextWake());
         if (self.host->Rndis() && self.rndis.Up() && self.soc.ethernetPoll)
             wake = std::min(wake, self.netPollAt);
         if (self.host->ZaurusNetworkActive() && self.soc.ethernetPoll)
-            wake = std::min(wake, std::max(self.netPollAt, self.host->ZaurusNetworkTxAt()));
+            wake = std::min(wake, std::max(self.netPollAt, self.GuestTime(self.host->ZaurusNetworkTxAt())));
         if (self.SerialUp()) wake = std::min(wake, self.netPollAt);
         return self.plugPending ? std::min(wake, self.plugAt) : wake;
     }
@@ -87,6 +137,8 @@ struct UsbHostBridge::Impl {
     // Off: a session saved while the bridge had the cable out gets it back in.
     static void Replaced(void* context) {
         auto& self = *static_cast<Impl*>(context);
+        self.offline = self.suspended = false;
+        self.pausedNs = 0;
         self.replaced = true;
         self.netPollAt = 0;
         if (self.host) self.host->Detach();
@@ -250,6 +302,8 @@ void UsbHostBridge::Impl::StopBridge(bool keepLink) {
     impl->config = {};
     impl->cableOnly = false;
     impl->replaced = impl->plugPending = impl->replugOut = false;
+    impl->offline = impl->suspended = false;
+    impl->pausedNs = 0;
     impl->replugs = 0;
 }
 

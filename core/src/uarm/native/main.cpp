@@ -29,6 +29,7 @@
 
 #include "Cli.h"
 #include "HostNotifications.h"
+#include "HardwareControls.h"
 #include "Commands.h"
 #include "DesktopControl.h"
 #include "JornadaSoc.h"
@@ -2637,6 +2638,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     machine->setHeadphones(arg == "in");
                     reply(true, "headphones", arg);
                 }
+            } else if (command == "hardware-lab") {
+                if (arg.find("serial-overrun=") != 0 && frondLab::Set(device, arg)) reply(true, "hardware-lab", arg);
+                else reply(false, "argument", "Invalid or unavailable hardware test.");
             } else if (command == "network-state" || command == "keyboard-state") {
                 reply(true, command, "off");
             } else if (command == "device-state") {
@@ -2657,6 +2661,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             desktop->Flush();
         };
         while (running && !machine->stopped() && machine->clocks() < end) {
+            if (frondLab::Current().serialDelayMs) frondLab::Current().nowNs = uint64_t(__uint128_t(machine->clocks()) * 1000000000 / machine->clockHz());
             serial.Service();
             infrared.Service();
             if (dock.Busy()) {
@@ -3127,6 +3132,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 reply(true, "power");
             } else if (command == "sync-state") {
                 reply(true, "sync", frondSync::SyncManager::Get().Status().Describe());
+            } else if (command == "hardware-lab") {
+                if (arg.find("serial-overrun=") != 0 && frondLab::Set(device, arg)) reply(true, "hardware-lab", arg);
+                else reply(false, "argument", "Invalid or unavailable hardware test.");
             } else if (command == "network-state" || command == "keyboard-state") {
                 reply(true, command, "off");
             } else if (command == "device-state") {
@@ -3147,6 +3155,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             desktop->Flush();
         };
         while (running && machine->clocks() < end && !machine->stopped()) {
+            if (frondLab::Current().serialDelayMs) frondLab::Current().nowNs = uint64_t(__uint128_t(machine->clocks()) * 1000000000 / NewtonRunt::cpuHz);
             serial->Service();
             localTalk.service(machine->clocks());
             infrared.Service();
@@ -3274,6 +3283,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
     }
 
     bool run(const Options& requested) {
+        frondLab::Current() = {};
         frondNative::managedMicrodriveFolder().clear();
         frondNative::microdriveGeneration().clear();
         cfIn = cfSwapped = false;
@@ -6018,10 +6028,17 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 } else waitForPreviewAudio = false;
                 if (hasMicrophone && microphone.Service(soc->MicrophoneDemand())) link.Wake();
                 if (hasCamera) camera.Service();
+                if (frondLab::Current().serialDelayMs) frondLab::Current().nowNs = soc->GetTime();
                 serial.Service();
-                if (h4350) static_cast<SocPXA*>(soc)->SetH4350SerialCableAttached(serial.Connected());
-                if (x51v) static_cast<SocPXA*>(soc)->AximX51vBoard()->SetSerialCradle(
-                    serial.Connected() || static_cast<SocPXA*>(soc)->AximX51vBoard()->SerialActiveSyncAttached());
+                if (h4350 || x51v) {
+                    auto* pxa = static_cast<SocPXA*>(soc);
+                    const bool online = frondLab::Current().serialOnline;
+                    if (h4350) pxa->SetH4350SerialCableAttached(online && serial.Connected());
+                    if (x51v) {
+                        auto* board = pxa->AximX51vBoard();
+                        board->SetSerialCradle(online && (serial.Connected() || board->SerialActiveSyncAttached()));
+                    }
+                }
                 modem.Service();
                 printer.Service();
                 pcPrinter.Service();
@@ -6074,6 +6091,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                         }
                     }
                 }
+                if (frondLab::Current().serialDelayMs) frondLab::Current().nowNs = soc->GetTime();
                 serial.Service();
                 modem.Service();
                 printer.Service();
