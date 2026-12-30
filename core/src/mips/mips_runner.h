@@ -67,6 +67,9 @@ class MipsRunner {
     friend struct TraceCostTest;
 #endif
 #include "mips_trace_cost.h"
+#ifdef FROND_MIPS_REGION_FAST
+#include "mips_region_fast.h"
+#endif
 #include "mips_trace_memory.h"
     struct Trace;
 #include "mips_trace.h"
@@ -530,6 +533,9 @@ class MipsRunner {
     }
 
 #include "mips_trace_refill.h"
+#if defined(FROND_MIPS_REGION) && defined(__linux__) && defined(__aarch64__)
+#include "mips_region.h"
+#endif
 
     unsigned runBudget(MipsCpu& c, MipsBus::FlatRam ram, unsigned pa, unsigned left, uint32_t& last) {
         const unsigned budget = clockBudget();
@@ -542,11 +548,27 @@ class MipsRunner {
             unsigned room = std::min({left - count, (budget - unsigned(elapsed)) / 6, 128u});
             if (!room) break;
             unsigned pc = c.pc;
+#if defined(FROND_MIPS_REGION) && defined(__linux__) && defined(__aarch64__)
+            if (regionEnabled()) {
+                if (unsigned n = regionRun(c,ram,pa,room,last)) {
+                    count += n;
+                    if (count == left || (c.pc & 3) || !batchPage(c.pc & ~1023u) ||
+                        !mapped(c,c.pc,pa,4,false)) break;
+                    continue;
+                }
+            }
+#endif
             unsigned n =
 #if defined(FROND_MIPS_EXPERIMENT) && defined(__linux__) && defined(__aarch64__)
                 traceEnabled() ? runPage<true, true>(c, ram, pa, room, last, true) :
 #endif
                 runPage<true>(c, ram, pa, room, last, true);
+#if defined(FROND_MIPS_REGION) && defined(__linux__) && defined(__aarch64__)
+            if (!regions.empty() && (pc ^ c.pc) >= 1024) {
+                auto& slot = regions[regionSlot(pc)];
+                if (slot.va == (pc & ~1023u) && !slot.code) slot.next = c.pc & ~1023u;
+            }
+#endif
             count += n;
             if (count == left || (c.pc & 3)) break;
             if ((pc ^ c.pc) < 1024) {
@@ -613,6 +635,9 @@ class MipsRunner {
     std::function<unsigned()> clockBudget;
     unsigned batchSize = 1;
     uint64_t batched{};
+#ifdef FROND_MIPS_REGION
+    uint64_t regionAttempts{}, regionAdmitted{}, regionMid{}, regionBuilds{}, regionRuns{}, regionLinks{}, regionCross{}, regionOps{}, regionInvalidations{};
+#endif
     unsigned traceStats[4]{};
     uint64_t traceOps{}, traceLinks{}, traceInvalidations{};
     uint64_t nativeOps{}, nativeLinks{};

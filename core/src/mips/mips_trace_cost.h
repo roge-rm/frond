@@ -6,18 +6,16 @@ struct TraceCost {
     } prefix[64];
     uint64_t fetch[2], data, branches, redundant;
 
-    void prepare(const TraceOp* ops, unsigned n, unsigned state, unsigned pairPc, uint64_t fixed = 0) {
-        unsigned load = state & 31, previous = state >> 5 & 31, dest = state >> 11 & 31;
-        bool store = state & 1024, pair = state & 65536;
+    struct Issue {
+        unsigned load, previous, dest, pairPc;
+        bool store, pair;
         unsigned clocks = 0;
-        uint64_t seen[2]{};
-        unsigned previousLine = ~0u;
-        bool written = false;
-        redundant = 0;
-        fetch[0] = fetch[1] = data = branches = 0;
-        for (unsigned i = 0; i < n; ++i) {
-            const auto& a = ops[i].a;
-            const unsigned pc = ops[i].pc;
+
+        Issue(unsigned state, unsigned pc)
+            : load(state & 31), previous(state >> 5 & 31), dest(state >> 11 & 31),
+              pairPc(pc), store(state & 1024), pair(state & 65536) {}
+
+        unsigned advance(const Lite& a, unsigned pc) {
             bool stall = a.inputs >> load & 1;
             bool delayed = a.inputs >> previous & 1;
             bool paired = pair && pc == pairPc && a.alu && !(a.inputs >> dest & 1)
@@ -30,8 +28,22 @@ struct TraceCost {
             pair = !paired && a.alu && !(pc & 4);
             pairPc = pc + 4;
             dest = a.dest;
-            prefix[i] = {load | previous << 5 | unsigned(store) << 10 | dest << 11 |
-                         unsigned(pair) << 16, uint16_t(clocks)};
+            return load | previous << 5 | unsigned(store) << 10 | dest << 11 | unsigned(pair) << 16;
+        }
+    };
+
+    void prepare(const TraceOp* ops, unsigned n, unsigned state, unsigned pairPc, uint64_t fixed = 0) {
+        Issue issue(state, pairPc);
+        uint64_t seen[2]{};
+        unsigned previousLine = ~0u;
+        bool written = false;
+        redundant = 0;
+        fetch[0] = fetch[1] = data = branches = 0;
+        for (unsigned i = 0; i < n; ++i) {
+            const auto& a = ops[i].a;
+            const unsigned pc = ops[i].pc;
+            prefix[i].state = issue.advance(a, pc);
+            prefix[i].clocks = issue.clocks;
 
             // Distinct lines within a 1 KiB page use distinct instruction sets.
             uint64_t bit = uint64_t(1) << i;
