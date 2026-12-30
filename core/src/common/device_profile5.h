@@ -66,7 +66,8 @@ enum class DeviceArt { none, tx, e2, zire72, m515, iiix, tg50, zodiac, hpIpaq210
                        ngage, ngageQd,
                        nokia9000, nokia9000Closed, nokia9110, nokia9110Closed, nokia9210, nokia9210Closed,
                        nokia9300, nokia9300i, nokia9300Closed, nokia9500, nokia9500Closed, nokiaE90, nokiaE90Closed,
-                       jornada820, newtonMp2x00, collie, tosa, a300, nokia6600, nokia7610, nokia3650, nokia7650 };
+                       jornada820, newtonMp2x00, collie, tosa, a300, nokia6600, nokia7610, nokia3650, nokia7650,
+                                nokia6630, nokia6680, nokiaN70, nokiaN72, nokiaN90, nokiaE61, nokiaN90Closed };
 // Settings and peripherals a device supports; the desktop and core gate on these.
 // backgroundPanel: the device menu keeps the machine running without drawing and fences its audio.
 // modem: a Hayes modem for the serial port, snap-on on the Palms and on the serial cable on the Psions (the core's

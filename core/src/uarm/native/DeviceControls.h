@@ -47,7 +47,8 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 ngage, ngageQd,
                                 nokia9000, nokia9000Closed, nokia9110, nokia9110Closed, nokia9210, nokia9210Closed,
                                 nokia9300, nokia9300i, nokia9300Closed, nokia9500, nokia9500Closed, nokiaE90, nokiaE90Closed,
-                                jornada820, newtonMp2x00, collie, tosa, a300, nokia6600, nokia7610, nokia3650, nokia7650 };
+                                jornada820, newtonMp2x00, collie, tosa, a300, nokia6600, nokia7610, nokia3650, nokia7650,
+                                nokia6630, nokia6680, nokiaN70, nokiaN72, nokiaN90, nokiaE61 };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -3246,18 +3247,18 @@ constexpr bool deviceNxStyle(DeviceControlStyle style) {
     return style==DeviceControlStyle::nx70v || style==DeviceControlStyle::nx73v || style==DeviceControlStyle::nx80v ||
            style==DeviceControlStyle::nz90;
 }
-// Strip coordinates, two units per LCD pixel. The outline also defines the touch target.
+// Strip coordinates, two units per LCD pixel except the N90 at one. The outline also defines the touch target.
 struct S60Cap {
     SDL_Point points[8];
     int count;
 };
 struct S60Layout {
-    DeviceButton buttons[24]{};
-    S60Cap caps[24]{};
+    DeviceButton buttons[50]{};
+    S60Cap caps[50]{};
     DeviceControlProfile profile{};
     explicit S60Layout(DeviceControlStyle style) {
         constexpr const char* names[]={"Call","End","Left soft key","Right soft key","Menu","Clear","Edit",
-            "Up","Down","Left","Right","Select","1","2","3","4","5","6","7","8","9","*","0","#"};
+            "Up","Down","Left","Right","Select","1","2","3","4","5","6","7","8","9","*","0","#","Multimedia"};
         const bool slide=style==DeviceControlStyle::nokia7650;
         int height=0,shown=0;
         auto add=[&](int n,std::initializer_list<SDL_Point> vertices) {
@@ -3280,6 +3281,92 @@ struct S60Layout {
                 add(n,{{u-a,v-a},{u+a,v-a},{u+a,bottom},{u-a,bottom}});
             }
         };
+        if(style==DeviceControlStyle::nokiaE61) {
+            pad(320,56,15);
+            auto key=[&](int i,int x,int y,int w,int h,const char* name) {
+                auto section=y>=110 ? DeviceControlSection::keyboard : DeviceControlSection::main;
+                buttons[i]={KeyId(keyIdGeofoxKeyboard+i),{x,y,w,h},name,DeviceControlIcon::legend,
+                            y>=110 ? 6.f : 11.f,section};
+            };
+            for(int i=7;i<=11;++i)buttons[i].key=KeyId(keyIdGeofoxKeyboard+i);
+            key(0,25,56,159,48,"Call");key(1,456,56,159,48,"End");
+            key(2,25,6,159,48,"Left soft key");key(3,456,6,159,48,"Right soft key");
+            key(4,186,6,79,98,"Menu");key(5,375,6,79,98,"Mail");
+            constexpr const char* labels[]={"Q","W","E","R","T","Y","U","I","O","P",
+                "A","S","D","F","G","H","J","K","L","Backspace",
+                "Z","X","C","V","B","N","M",",",".","Enter",
+                "Shift","&","@","Space","'","Ctrl","Shift","Chr"};
+            for(int i=0;i<30;++i)key(i+12,10+62*(i%10),114+76*(i/10),61,74,labels[i]);
+            key(6,10,342,61,58,"Function");
+            for(int i=0;i<8;++i)key(i+42,72+62*i+(i>3 ? 62 : 0),342,i==3 ? 123 : 61,58,labels[30+i]);
+            profile={640,410,buttons,50,{},0,{},style,0,2,0,300};
+            return;
+        }
+        if(style==DeviceControlStyle::nokia6630 || style==DeviceControlStyle::nokia6680) {
+            const bool wide=style==DeviceControlStyle::nokia6630;
+            const int outer=wide ? 72 : 46,inner=wide ? 136 : 132;
+            const int step=wide ? 38 : 40,drop=wide ? 30 : 18;
+            height=106+4*step+10;
+            pad(176,54,16);
+            for(int side=0;side<2;++side) {
+                auto x=[&](int u) {return side ? 352-u : u;};
+                const int a=x(outer),b=x(inner),c=x(outer-4),d=x(wide ? 24 : 8);
+                add(side,{{d,8},{c,19},{c,wide ? 82 : 105},{d,wide ? 68 : 84}});
+                add(2+side,{{a,8},{x(130),8},{x(126),30},{x(126),78},{x(127),102},{b,102},{a,102-drop}});
+                if(wide) {
+                    if(side) {
+                        add(5,{{d,68},{c,82},{c,134},{d,134}});
+                        add(6,{{d,134},{c,134},{c,196},{x(37),167}});
+                    } else add(4,{{d,68},{c,82},{c,196},{x(37),167}});
+                } else {
+                    if(side) {
+                        add(5,{{d,84},{c,105},{c,163},{d,148}});
+                        add(6,{{d,148},{c,163},{c,238},{d,218}});
+                    } else add(4,{{d,84},{c,105},{c,238},{d,218}});
+                }
+                for(int j=0;j<4;++j) {
+                    const int y=102+j*step;
+                    add(12+3*j+2*side,{{a,y-drop},{b,y},{b,y+step},{a,y-drop+step}});
+                }
+            }
+            for(int j=0;j<4;++j) {
+                const int y=102+j*step;
+                add(13+3*j,{{inner,y},{352-inner,y},{352-inner,y+step},{inner,y+step}});
+            }
+            profile={352,height,buttons,24,{},0,{},style,0,2};
+            return;
+        }
+        if(style==DeviceControlStyle::nokiaN70 || style==DeviceControlStyle::nokiaN72 ||
+           style==DeviceControlStyle::nokiaN90) {
+            const bool flip=style==DeviceControlStyle::nokiaN90;
+            const int top=flip ? 82 : 10,step=flip ? 60 : 46;
+            pad(176,top+(flip ? 65 : 52),flip ? 21 : 17);
+            for(int side=0;side<2;++side) {
+                auto x=[&](int u) {return side ? 352-u : u;};
+                const int a=x(10),b=x(flip ? 104 : 119);
+                const int h=flip ? 64 : 52;
+                for(int j=0;j<2;++j) {
+                    int y=top+h*j;
+                    if(j==0)add(2+side,{{a,y+20},{x(15),y+7},{x(29),y},{b,y},{b,y+h},{a,y+h}});
+                    else add(side,{{a,y},{b,y},{b,y+h},{a,y+h}});
+                }
+                if(flip)add(6-side,{{a,210},{x(120),210},{x(120),266},{a,266}});
+                else {
+                    add(4+side*20,{{a,114},{x(46),114},{x(46),206},{a,206}});
+                    add(6-side,{{a,206},{x(46),206},{x(46),293},{x(22),287},{x(13),278},{a,265}});
+                }
+            }
+            if(flip)add(4,{{120,210},{232,210},{232,266},{120,266}});
+            const int width=flip ? 112 : 86,base=flip ? 266 : 114;
+            for(int j=0;j<12;++j) {
+                const int x=176-width*3/2+(j%3)*width,y=base+(j/3)*step;
+                const int a=!flip && j%3!=0 ? 6 : 0,b=!flip && j%3!=2 ? 6 : 0;
+                add(12+j,{{x,y+a},{x+width,y+b},{x+width,y+b+step},{x,y+a+step}});
+            }
+            profile={352,flip ? 540 : 316,buttons,size_t(flip ? 24 : 25),{},0,{},style,0,flip ? 1 : 2};
+            if(style==DeviceControlStyle::nokiaN72)buttons[24].label="Music";
+            return;
+        }
         if(style==DeviceControlStyle::nokia6600) {
             height=258;
             pad(176,65,12);
@@ -3356,12 +3443,18 @@ struct S60Layout {
                 add(14+j*3,{{352-x,y-8},{372-z,y},{352-z,y+37},{343-x,y+26}});
             }
         }
-        profile={352,height,buttons,std::size(buttons),{},0,{},style,0,2,0,slide ? height-shown : 0};
+        profile={352,height,buttons,24,{},0,{},style,0,2,0,slide ? height-shown : 0};
     }
 };
 inline const S60Layout& s60Layout(DeviceControlStyle s) {
     using S=DeviceControlStyle;
     static const S60Layout a(S::nokia6600),b(S::nokia7610),c(S::nokia3650),d(S::nokia7650);
+    if(s==S::nokia6630) {static const S60Layout layout(s);return layout;}
+    if(s==S::nokia6680) {static const S60Layout layout(s);return layout;}
+    if(s==S::nokiaN70) {static const S60Layout layout(s);return layout;}
+    if(s==S::nokiaN72) {static const S60Layout layout(s);return layout;}
+    if(s==S::nokiaN90) {static const S60Layout layout(s);return layout;}
+    if(s==S::nokiaE61) {static const S60Layout layout(s);return layout;}
     return s==S::nokia6600 ? a : s==S::nokia7610 ? b : s==S::nokia3650 ? c : d;
 }
 
@@ -4496,6 +4589,13 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::nokia7610: return s60Layout(DeviceControlStyle::nokia7610).profile;
         case DeviceArt::nokia3650: return s60Layout(DeviceControlStyle::nokia3650).profile;
         case DeviceArt::nokia7650: return s60Layout(DeviceControlStyle::nokia7650).profile;
+        case DeviceArt::nokia6630: return s60Layout(DeviceControlStyle::nokia6630).profile;
+        case DeviceArt::nokia6680: return s60Layout(DeviceControlStyle::nokia6680).profile;
+        case DeviceArt::nokiaN70: return s60Layout(DeviceControlStyle::nokiaN70).profile;
+        case DeviceArt::nokiaN72: return s60Layout(DeviceControlStyle::nokiaN72).profile;
+        case DeviceArt::nokiaN90: return s60Layout(DeviceControlStyle::nokiaN90).profile;
+        case DeviceArt::nokiaE61: return s60Layout(DeviceControlStyle::nokiaE61).profile;
+        case DeviceArt::nokiaN90Closed: return deviceControls(DeviceArt::none,false);
         case DeviceArt::ngage: return ngageControls(DeviceControlStyle::ngage);
         case DeviceArt::ngageQd: return ngageControls(DeviceControlStyle::ngageQd);
         case DeviceArt::nokia9210: return nokia9210Controls(false);
@@ -4570,6 +4670,7 @@ inline DeviceArt deviceClosedArt(DeviceArt art) {
         case DeviceArt::nokia9300: case DeviceArt::nokia9300i: return DeviceArt::nokia9300Closed;
         case DeviceArt::nokia9500: return DeviceArt::nokia9500Closed;
         case DeviceArt::nokiaE90: return DeviceArt::nokiaE90Closed;
+        case DeviceArt::nokiaN90: return DeviceArt::nokiaN90Closed;
         default: return DeviceArt::none;
     }
 }
@@ -5170,7 +5271,7 @@ inline KeyId deviceControlAt(const DeviceControlProfile& profile, int screenWidt
         bool on=false;
         // A keyboard's key numbers can be the pad's too. The pad is never in a keyboard section.
         const bool pad=clieGamepadKey(b.key) && (panel || b.section==DeviceControlSection::below);
-        if(profile.style>=DeviceControlStyle::nokia6600 && profile.style<=DeviceControlStyle::nokia7650) {
+        if(profile.style>=DeviceControlStyle::nokia6600 && profile.style<=DeviceControlStyle::nokiaE61) {
             const auto& c=s60Layout(profile.style).caps[i];
             if(b.corner)on=deviceRoundedDistance(r,b.corner,bx,by)<=0;
             else for(int j=0,k=c.count-1;j<c.count;k=j++) {

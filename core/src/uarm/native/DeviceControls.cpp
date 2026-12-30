@@ -14062,6 +14062,195 @@ static void paintTosaControls(Canvas& canvas, const DeviceControlProfile& profil
     }
 }
 
+static void paintS60Omap(Canvas& canvas,const DeviceControlProfile& p,DeviceKeyMask pressed) {
+    using S=DeviceControlStyle;
+    const bool e=p.style==S::nokiaE61,flip=p.style==S::nokiaN90,black=p.style==S::nokiaN72;
+    const bool fan=p.style==S::nokia6630,round=fan || p.style==S::nokia6680;
+    const bool light=!black && !flip;
+    const Rgb ink{24,25,32},silver{203,203,201},paper{246,247,248},blue{63,109,146};
+    const Rgb body=black ? ink : e ? Rgb{199,191,171} : fan ? paper : silver;
+    auto plate=[&](SDL_Rect r,float radius,Rgb colour) {
+        canvas.paint(r.x,r.y,r.x+r.w,r.y+r.h,[&](float x,float y) {
+            return canvas.edge(deviceRoundedDistance(r,radius,x,y));
+        },[&](float x,float y,Rgb) {
+            float shine=clamp01(1-std::abs(x/p.width-0.4f)/0.35f);
+            return colour*(0.91f+shine*0.16f)+Rgb{3,3,3}*speckle(x,y);
+        });
+    };
+    plate({0,0,p.width,p.height},0,body);
+    if(flip) {
+        plate({0,0,352,63},3,ink);
+        for(int y=3;y<60;++y) {
+            float v=(y-26)/33.f;
+            plate({3,y,346,1},0,silver*(0.92f-v*v*0.78f));
+        }
+        plate({117,0,118,76},7,ink);
+        plate({123,4,106,62},5,{64,65,67});
+        plate({6,78,340,431},29,ink);
+    } else if(!e && !round) {
+        plate({1,0,350,311},34,black ? silver : ink);
+        plate({8,7,336,298},28,ink);
+    }
+    const auto stick=p.buttons[11].bounds;
+    const int mx=p.width/2,my=stick.y+stick.h/2,a=stick.w*3/2;
+    const float radius=round || flip ? a : a*0.39f;
+    plate({mx-a-2,my-a-2,2*a+4,2*a+4},radius+2,ink);
+    plate({mx-a+2,my-a+2,2*a-4,2*a-4},radius-2,silver);
+    if(!round && !e)plate({mx-a+9,my-a+9,2*a-18,2*a-18},radius*0.8f,black || flip ? ink : paper);
+    for(size_t i=0;i<p.count;++i) {
+        const auto& b=p.buttons[i];
+        const auto r=b.bounds;
+        const bool held=(pressed&deviceKeyBit(b.key))!=0;
+        const float x=r.x+r.w*0.5f,y=r.y+r.h*0.5f;
+        if(i>=7 && i<=11) {
+            if(i==11) {
+                const int k=stick.w/2;
+                paintMaemoKey(canvas,x-k,y-k,x+k,y+k,round ? k : 9,e ? Rgb{96,86,77} : paper,
+                              e ? ink : silver,ink,held);
+            } else {
+                const bool vertical=i<=8;
+                const int w=held ? 10 : vertical ? 7 : 2,h=held ? 10 : vertical ? 2 : 7;
+                plate({int(x)-w,int(y)-h,2*w,2*h},2,held ? blue : black || flip ? paper : ink);
+            }
+            continue;
+        }
+        const bool side=black && (i==24 || (i>=4 && i<=6));
+        const Rgb cap=e ? Rgb{236,228,206} : side || fan ? paper : light ? Rgb{230,227,227} :
+                      flip && i%3==1 ? Rgb{21,22,24} : Rgb{47,47,51};
+        const Rgb mark=light || side ? ink : paper;
+        if(e)paintMaemoKey(canvas,r.x+2,r.y+2,r.x+r.w-2,r.y+r.h-2,b.corner,cap,cap*0.87f,ink,held);
+        else {
+            const auto& c=s60Layout(p.style).caps[i];
+            float poly[8][2];
+            for(int j=0;j<c.count;++j) {
+                poly[j][0]=c.points[j].x;poly[j][1]=c.points[j].y;
+            }
+            canvas.paint(r.x,r.y,r.x+r.w,r.y+r.h,[&](float u,float v) {
+                return canvas.edge(ngagePolygon(poly,c.count,u,v));
+            },[&](float u,float v,Rgb) {
+                const float z=(v-r.y)/r.h;
+                float d=-ngagePolygon(poly,c.count,u,v);
+                const float glint=clamp01(1-std::fabs(d-2.5f)/1.4f);
+                return mix(ink,cap*((held ? 0.62f : 1.08f)-0.19f*z)+paper*(glint*0.19f),canvas.edge(1.3f-d));
+            });
+        }
+        auto line=[&](float u,float v,float dx,float dy,float w,Rgb colour) {
+            canvas.paint(x+std::min(u,dx)-w-1,y+std::min(v,dy)-w-1,x+std::max(u,dx)+w+1,y+std::max(v,dy)+w+1,
+                [&](float a,float b) {return canvas.edge(segment(a-x,b-y,u,v,dx,dy)-w);},
+                [&](float,float,Rgb) {return colour;});
+        };
+        if(i<4) {
+            const int sign=i%2 ? -1 : 1;
+            const Rgb colour=i==0 ? Rgb{0,153,83} : i==1 ? Rgb{207,49,46} : light ? blue : paper;
+            if(i<2 && round) {
+                line(0,-15,0,15,3,colour);line(0,-15,6*sign,-12,3,colour);line(0,15,6*sign,12,3,colour);
+            } else {
+                const float h=i<2 ? 5 : -5,k=e ? 32 : 17;
+                if(round) {
+                    const float centre=x-sign*(fan ? 6 : 4);
+                    const float end=centre+sign*14;
+                    canvas.paint(centre-18,28,centre+18,45,[&](float u,float v) {
+                        return canvas.edge(std::min(segment(u,v,centre-sign*14,32,end,32),
+                                                     segment(u,v,end,32,end,41))-2.2f);
+                    },[&](float,float,Rgb) {return colour;});
+                    continue;
+                }
+                line(-k,h,k,h,3,colour);line(-sign*k,h,-sign*k,-h,3,colour);
+            }
+        } else if(e && (i==6 || i>=12)) {
+            constexpr const char* alt[]={"!","\"","-","1","2","3","*","+","=","?",
+                "%","$","_","4","5","6","#","<",">","",
+                "","","","7","8","9","0",";",":",""};
+            const bool number=i>=12 && i<42 && (i-12)%10>=3 && (i-12)%10<=6;
+            if(i==6 || i==42 || i==48) {
+                if(i==6) {
+                    line(-10,9,9,-10,3,blue);line(-2,-10,9,-10,3,blue);line(9,1,9,-10,3,blue);
+                } else {
+                    line(0,11,0,-11,3,ink);line(0,-11,-7,-3,2,ink);line(0,-11,7,-3,2,ink);
+                }
+            } else if(i==31 || i==41) {
+                line(-11,0,10,0,2,ink);line(-11,0,-3,-6,2,ink);line(-11,0,-3,6,2,ink);
+                if(i==41)line(10,0,10,-12,2,ink);
+            } else if(i==45) {
+                line(-25,3,25,3,2,ink);line(-25,3,-25,-2,2,ink);line(25,3,25,-2,2,ink);
+            } else if(i<42) {
+                if(number)plate({r.x+7,r.y+7,r.w-14,28},2,blue);
+                if(*alt[i-12])paintMaemoText(canvas,alt[i-12],x+10,y-25,3,number ? paper : blue);
+                paintMaemoText(canvas,b.label,x-9,y+(i==39 || i==40 ? -4 : 3),3.6f,ink);
+            } else if(i==43 || i==44 || i==46) {
+                paintMaemoText(canvas,i==43 ? "(" : i==44 ? ")" : "/",x-11,y-13,2.6f,blue);
+                paintMaemoText(canvas,b.label,x+9,y-4,3,ink);
+            } else paintMaemoText(canvas,b.label,x,y-8,2.55f,ink);
+        } else if(i==4 || i==6) {
+            canvas.paint(x-18,y-19,x+18,y+15,[&](float u,float v) {
+                const float size=round && i==6 ? 1.12f : 1.5f;
+                u=(u-x-(fan && i==6 ? -5 : fan && i==4 ? 7 : 0))/size;v=(v-y+(fan && i==6 ? 8 : 0))/size;
+                if(i==4)return canvas.edge(std::min(ring(u,v,2.6f,-4.2f,2.4f)-1.f,
+                    arc(u,v,-0.6f,2.6f,4.8f,degrees(70),degrees(290))-1.3f));
+                const float a=(u-v)*0.707f,b=(u+v)*0.707f;
+                return canvas.edge(std::min(std::fabs(box(a,b,-5,-2.6f,8,2.6f))-0.75f,
+                                            segment(a,b,-8,0,-6,0)-1.4f));
+            },[&](float,float,Rgb) {return i==4 ? blue : mark;});
+        } else if(i==5 && e) {
+            for(int sign:{-1,1}) {
+                line(-17,sign*11,17,sign*11,1.5f,blue);
+                line(sign*17,-11,sign*17,11,1.5f,blue);
+                line(sign*17,-11,0,2,1.5f,blue);
+            }
+        } else if(i==5)paintMaemoText(canvas,"C",x,y-8,2.7f,mark);
+        else if(i==24) {
+            if(black)canvas.paint(x-16,y-16,x+16,y+16,[&](float u,float v) {
+                return canvas.edge(iconDistance(DeviceControlIcon::music,u-x,v-y)-0.7f);
+            },[&](float,float,Rgb) {return ink;});
+            else for(int sign:{-1,1}) {
+                line(0,10*sign,10,0,1.8f,mark);line(0,10*sign,-10,0,1.8f,mark);
+            }
+        } else {
+            constexpr const char* abc[]={"","ABC","DEF","GHI","JKL","MNO","PQRS","TUV","WXYZ","+","_",""};
+            const int col=(i-12)%3;
+            const float size=flip ? 3.6f : fan ? 2.4f : 2.65f,small=flip ? 1.6f : 1.26f;
+            const float slope=(1-col)*(fan ? 30.f/64 : round ? 0.21f : flip ? 0.f : 0.07f);
+            const float dir=col==2 ? -1 : 1;
+            const bool symbol=i==12 || i==22 || i==23;
+            const float digit=dir*((symbol ? 13 : tg50TextWidth(abc[i-12],small))+6)*-0.5f;
+            const float text=dir*(tg50TextWidth(b.label,size)+6)*0.5f;
+            // The 6630's legends follow the angle of the whole key.
+            const float cosine=fan ? 1/std::hypot(1.f,slope) : 1,sine=fan ? slope*cosine : 0;
+            auto label=[&](const char* str,float offset,float scale) {
+                const float tx=x+offset*cosine,ty=y+offset*cosine*slope;
+                if(!fan) {
+                    paintMaemoText(canvas,str,tx,ty-3*scale,scale,mark);
+                    return;
+                }
+                canvas.paint(tx-19,ty-18,tx+19,ty+18,[&](float u,float v) {
+                    u-=tx;v-=ty;
+                    return canvas.edge(tg50TextDistance(str,u*cosine+v*sine,v*cosine-u*sine+3*scale,scale)
+                                       -0.26f*scale-0.15f);
+                },[&](float,float,Rgb) {return mark;});
+            };
+            label(b.label,digit,size);
+            if(symbol) {
+                const float tx=x+text*cosine,ty=y+text*cosine*slope;
+                canvas.paint(tx-11,ty-10,tx+11,ty+10,[&](float u,float v) {
+                    u-=tx;v-=ty;
+                    const float along=u*cosine+v*sine;
+                    v=v*cosine-u*sine;u=along;
+                    if(i==12)return canvas.edge(std::min(ring(std::abs(u),v,4,0,3),
+                                                        segment(u,v,-4,3,4,3))-0.85f);
+                    if(i==22)return canvas.edge(std::min(ring(u,v,0,0,6),
+                        std::min(segment(u,v,0,0,0,3),std::hypot(u,v+3)))-1.2f);
+                    const float arrow[][2]={{0,-5},{5,0},{2,0},{2,4},{-2,4},{-2,0},{-5,0}};
+                    return canvas.edge(std::fabs(ngagePolygon(arrow,7,u,v))-0.9f);
+                },[&](float,float,Rgb) {return i==22 ? blue : mark;});
+                if(i==22) {
+                    if(fan)line(-3,9,5,9,1,mark);
+                    else line(digit-6,12,digit+6,12,1,mark);
+                }
+            } else label(abc[i-12],text,small);
+        }
+    }
+}
+
 static void paintS60(Canvas& canvas,const DeviceControlProfile& p,DeviceKeyMask pressed) {
     const bool red=p.style==DeviceControlStyle::nokia7610,blue=p.style==DeviceControlStyle::nokia3650;
     const bool slide=p.style==DeviceControlStyle::nokia7650;
@@ -14410,6 +14599,13 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::tj25:
         case DeviceControlStyle::tj27:
         case DeviceControlStyle::tj37: paintClieTjControls(canvas,profile,width*u,pressed);break;
+        case DeviceControlStyle::nokia6630:
+        case DeviceControlStyle::nokia6680:
+        case DeviceControlStyle::nokiaN70:
+        case DeviceControlStyle::nokiaN72:
+        case DeviceControlStyle::nokiaN90:
+        case DeviceControlStyle::nokiaE61:
+            paintS60Omap(canvas,profile,pressed);break;
         case DeviceControlStyle::nokia6600:
         case DeviceControlStyle::nokia7610:
         case DeviceControlStyle::nokia3650:
