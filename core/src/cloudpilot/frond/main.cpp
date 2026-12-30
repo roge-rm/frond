@@ -114,6 +114,7 @@
 #include "EmSubroutine.h"
 #include "Marshal.h"
 #include "device/ApplicationCommands.h"
+#include "device/ReplacementGuard.h"
 #include "ExternalStorage.h"
 #include "RuntimeCards.h"
 #include "EmRegsSpringboard.h"
@@ -1212,10 +1213,17 @@ struct PalmApplications : frondDevice::ApplicationPort {
             return {{Code::changed}};
         if (old && old->card == card && old->localId == current) return {{Code::busy}};
         auto data = package.data;
-        const auto result = installDatabase(data);
+        const auto name = installName(data);
+        frondDevice::ReplacementGuard guard(old ? old->card : 0, old ? old->localId : 0);
+        RestoreDatabaseMemory checkpoint;
+        const auto result = DbInstaller(data.size(), data.data()).Install(&guard);
+        if (guard.refused) return {{old ? Code::changed : Code::alreadyExists}};
         if (result != DbInstaller::Result::success && result != DbInstaller::Result::needsReboot)
-            return {{Code::uncertain, {}, 0, false}};
+            return {{Code::failed}};
+        checkpoint.Commit();
+        if (result == DbInstaller::Result::success) finishDatabaseInstall(name);
         Install installed;
+        installed.needsReset = result == DbInstaller::Result::needsReboot;
         installed.state = Install::State::installed;
         installed.report.changed = true;
         return {{}, installed};
@@ -3430,7 +3438,8 @@ class Runner {
                         desktop->Reply(id, false, "busy", "Palm OS is busy.");
                     };
                     const bool wake = request.command != "applications-list";
-                    if (gSystemState.OSMajorVersion() < 3) desktop->Reply(request.id, false, "unsupported", "Requires Palm OS 3 or later.");
+                    if (profile->deviceType != deviceTypeIIIx || gSystemState.OSMajorVersion() < 3)
+                        desktop->Reply(request.id, false, "unsupported", "Application management is unavailable.");
                     else if (ApplicationBusy(wake)) refuse({});
                     else Guest([this, request, refuse] {
                         if (ApplicationBusy() || !palmApps.Ready()) return refuse({});

@@ -6,6 +6,8 @@
 #include "EmCommon.h"
 #include "EmPalmStructs.h"
 
+namespace frondDevice { class ReplacementGuard; }
+
 class DbInstaller {
    public:
     enum class Result : int {
@@ -22,7 +24,7 @@ class DbInstaller {
    public:
     DbInstaller(size_t bufferSize, uint8* buffer);
 
-    Result Install();
+    Result Install(frondDevice::ReplacementGuard* guard = nullptr);
 
    private:
     void PreprocessDb();
