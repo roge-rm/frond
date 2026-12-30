@@ -332,10 +332,16 @@ struct Be300Board : MipsBus {
                 (uint32_t(uint16_t(std::clamp(right,-32768,32767))) << 16));
         }
     }
+    // Fast can group silent samples and cross a tick which cannot fire an RTC event.
+    bool batchSilent{};
+    bool silent() const {
+        return batchSilent && !(asic[0x8a0] & asic[0x898] & 1) && !(asic[0x9a0] & asic[0x1128] & 1);
+    }
     unsigned clockBudget(const MipsCpu& cpu, uint64_t remaining) const {
         if (cf.link || dock || cf.camera.running() || resetRequested || !remaining ||
             audioClock >= units.hz) return 0;
-        auto end = std::min(remaining, (units.hz - audioClock - 1) / 44100 + 1);
+        bool group = silent();
+        auto end = group ? remaining : std::min(remaining, (units.hz - audioClock - 1) / 44100 + 1);
 #if FROND_BE300_POLL
         if (copyBusy) end = std::min(end, copyBusy);
 #endif
@@ -349,7 +355,7 @@ struct Be300Board : MipsBus {
             if (scan >= period) return 0;
             end = std::min<uint64_t>(end, period - scan);
         }
-        return std::min(unsigned(end - 1), units.clockBudget(cpu));
+        return std::min<uint64_t>(end - 1, units.clockBudget(cpu, group));
     }
     bool quiet(const MipsCpu& cpu, unsigned clocks) const {
 #if FROND_BE300_POLL
@@ -358,9 +364,10 @@ struct Be300Board : MipsBus {
 #if FROND_BE300_NAND_TIMING
         if ((nandBusy && clocks >= nandBusy) || (dmaBusy && clocks >= dmaBusy)) return false;
 #endif
+        bool group = silent();
         return !cf.link && !dock && !cf.camera.running() && !resetRequested && (!watchdog || watchdog > clocks) &&
                (!down || scan + clocks < units.hz * 9 / 200) &&
-               audioClock + uint64_t(clocks) * 44100 < units.hz && units.quiet(cpu, clocks);
+               (group || audioClock + uint64_t(clocks) * 44100 < units.hz) && units.quiet(cpu, clocks, group);
     }
 
     void advance(MipsCpu& cpu, unsigned clocks) {

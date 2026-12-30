@@ -17,7 +17,7 @@ bool quickDispatch(const MipsCpu& c) const {
            c.config.dataKiB == 16 && (c.cp0.reg[16] & 0x10030) == 0x10020;
 }
 
-// The Fast grant covers both fills and evictions with zero bus waits.
+// Experimental grants include refill stalls. The regular runner assumes zero waits.
 // The caller records each touched set. Leave locked misses to the CPU.
 template<MipsBus::Access kind>
 static inline void quickLine(MipsCpu& c, unsigned va, unsigned pa, unsigned bytes) {
@@ -37,12 +37,20 @@ static inline void quickLine(MipsCpu& c, unsigned va, unsigned pa, unsigned byte
         b |= lru;
     } else if ((a | b) & lock) {
         c.access(kind, va, pa, bytes);
-    } else if ((a & valid) && (!(b & valid) || (a & lru))) {
-        a &= ~lru;
-        b = expected | dirty;
     } else {
-        a = expected | lru | dirty;
-        b |= lru;
+#if FROND_BE300_SDRAM
+        if (c.fillCost) {
+            constexpr unsigned line = 1u << shift;
+            c.cost.cycles += c.fillCost(c.bus, kind, pa & ~(line - 1), line, c.cp0.reg[16]);
+        }
+#endif
+        if ((a & valid) && (!(b & valid) || (a & lru))) {
+            a &= ~lru;
+            b = expected | dirty;
+        } else {
+            a = expected | lru | dirty;
+            b |= lru;
+        }
     }
 }
 

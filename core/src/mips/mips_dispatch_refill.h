@@ -138,6 +138,13 @@ struct DispatchRefill {
     c.target = pc + 84;
 
     bool cached = !mapping.uncached;
+#if FROND_BE300_READS
+    // The directory, mask and both saved words use this mapping.
+    if (c.fillCost && !cached) {
+        for (unsigned va : {directory, s.mask, s.save, s.save + 4})
+            c.cost.cycles += c.bus.readStall(mappedWord(va), 4);
+    }
+#endif
     if (cached) {
         quickTouch<MipsBus::Write>(c, s.save, mappedWord(s.save), 4);
         quickTouch<MipsBus::Read>(c, directory, mappedWord(directory), 4);

@@ -1,4 +1,5 @@
 #pragma once
+#include <initializer_list>
 
 #include "MipsCpu.h"
 
@@ -11,11 +12,19 @@ class Vr41xxUnits {
     void gpio(unsigned bit, bool high);
     void advance(MipsCpu& cpu, uint32_t clocks);
     unsigned beforeRtcTick() const { return (hz - phase - 1) / 32768; }
+    unsigned beforeRtcEvent(bool group) const {
+        unsigned one = beforeRtcTick();
+        // Check timer registers only near a short grant. At most one tick can pass.
+        if (!group || !vr4131 || one >= 300 || alarmTicks() == 1) return one;
+        for (unsigned o : {0x110u, 0x118u})
+            if ((get(o, 4) & 0xffffff) && get(o + 4, 4) <= 1) return one;
+        return (2ull * hz - phase - 1) / 32768;
+    }
     unsigned masterTicks(unsigned clocks) const {
         return (master + clocks) / ((regs[0x15] & 7) * (regs[0x15] & 16 ? 16 : 8));
     }
-    // PClocks strictly before the next RTC tick, Compare match or VTClock expiry.
-    unsigned clockBudget(const MipsCpu& cpu) const {
+    // PClocks strictly before the next RTC boundary, Compare match or VTClock expiry.
+    unsigned clockBudget(const MipsCpu& cpu, bool group = false) const {
         if (irqDirty) return 0;
         unsigned div = regs[0x15] & 7;
         auto compare = uint32_t(cpu.cp0.reg[11] - cpu.cp0.reg[9]);
@@ -26,10 +35,11 @@ class Vr41xxUnits {
         }
         if (edge <= master) return 0;
         auto clocks = edge - master - 1;
-        return clocks < beforeRtcTick() ? unsigned(clocks) : beforeRtcTick();
+        auto rtc = beforeRtcEvent(group);
+        return clocks < rtc ? unsigned(clocks) : rtc;
     }
-    bool quiet(const MipsCpu& cpu, unsigned clocks) const {
-        if (irqDirty || clocks > beforeRtcTick()) return false;
+    bool quiet(const MipsCpu& cpu, unsigned clocks, bool group = false) const {
+        if (irqDirty || clocks > beforeRtcEvent(group)) return false;
         auto compare = uint32_t(cpu.cp0.reg[11] - cpu.cp0.reg[9]);
         if (compare <= masterTicks(clocks)) return false;
         if (!(get(0x120,4) & 0x1ffffff)) return true;

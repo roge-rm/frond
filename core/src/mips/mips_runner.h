@@ -688,12 +688,32 @@ class MipsRunner {
         if (!dispatchEnabled || !clockBudget || !canBatch || !batchPage || c.trace || irq ||
             c.config.core != 4130 || !batchPage(c.pc & ~1023u)) return 0;
         // Six issue clocks and at most one 32-byte fill per cache.
-        unsigned room = std::min(left, clockBudget() / (6 + 22 + 22));
+        unsigned budget = clockBudget();
+        unsigned room = std::min(left, budget / (6 + 22 + 22));
         unsigned pa;
         auto ram = c.bus.flatRam();
         if (!room || !ram.base || !ram.zeroWait || !mappedCode(c, c.pc, pa)) return 0;
         unsigned start = c.pc;
         bool fallback = false;
+        if (!tagless && quickDispatch(c)) {
+#if !defined(FROND_MIPS_DYNARMIC_TRACE)
+            // Five instruction lines, ten data transfers and 29 issue costs fit in 512 clocks.
+            if ((v[12] & 2) && left >= DispatchRefill::length && budget >= 512 &&
+                dispatchRefill(c, ram, pa, last)) return DispatchRefill::length;
+#endif
+            if (uint64_t(pa & ~1023u) + 1024 <= ram.size && !(v[18] & 3) && !c.delay) {
+                unsigned op = ram.base[pa+3] >> 2;
+                // Only CACHE can enter the index invalidate loop in runPage.
+                if (op == 47 && c.kernel() && room >= 4) {
+                    if (lite.empty()) lite.resize(4096, Lite{0,0,0,0,true,false,false});
+                    return runPage<true>(c, ram, pa, room, last, true);
+                }
+                if (!op && dispatchMd(c, ram, pa, last)) return 1;
+            }
+            // With streaming, eight fetch clocks plus 22 for data and six to issue.
+            if (!(v[16] >> 31)) room = std::min(left, budget / 36);
+            return dispatchPage<false, false, true>(c, ram, pa, room, last, fallback, start, left, budget);
+        }
         return dispatchPage(c, ram, pa, room, last, fallback, start);
     }
 #endif
@@ -914,7 +934,7 @@ class MipsRunner {
     unsigned run(MipsCpu& c, unsigned limit, After after, uint64_t deadline = UINT64_MAX) {
         unsigned done = 0;
 #if FROND_BE300_SDRAM
-        // Only ordinary dispatch accounts for both fills within its grant.
+        // Use grants that include both cache fills.
         if (auto fill = fast ? c.bus.fillCost() : nullptr) {
             while (done < limit && c.cp0.power == MipsCpu::Running && c.cost.cycles < deadline) {
                 auto before = c.cost.cycles;

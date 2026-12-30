@@ -419,7 +419,14 @@ DispatchBlock* dispatchTable(unsigned physical) {
 
 template<bool tracing = false, bool playback = false, bool quick = false>
 [[gnu::noinline]] unsigned dispatchPage(MipsCpu& c, MipsBus::FlatRam ram, unsigned& pa,
-                                       unsigned room, uint32_t& last, bool& fallback, unsigned& start) {
+                                       unsigned room, uint32_t& last, bool& fallback, unsigned& start
+#if FROND_BE300_SDRAM
+                                       , unsigned left = 0, unsigned budget = 0
+#endif
+                                       ) {
+#if FROND_BE300_SDRAM
+    auto initial = c.cost.cycles;
+#endif
     // Index by the primary opcode or SPECIAL function + 64. The fused
     // operations occupy unused entries starting at 48.
     static void* const labels[] = {
@@ -830,7 +837,21 @@ template<bool tracing = false, bool playback = false, bool quick = false>
         c.uncached = bypass;
         count += n;
         dispatchGroups += n > 1;
+#if FROND_BE300_SDRAM
+        if (incomplete || slot || (next & 3)) break;
+        // Recover unused refill clocks as the next block nears the end of the grant.
+        if constexpr (quick) {
+            if (room < left && room - count < 20) {
+                unsigned used = unsigned(t.cycles - initial) + clocks;
+                if (used >= budget) break;
+                unsigned slots = (v[16] >> 31) ? (budget - used) / 50 : (budget - used) / 36;
+                room = count + std::min(left - count, slots);
+            }
+        }
+        if (count == room) break;
+#else
         if (incomplete || slot || count == room || (next & 3)) break;
+#endif
         if (!advance(next, linked)) break;
     }
 #if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
