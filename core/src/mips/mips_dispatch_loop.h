@@ -72,34 +72,46 @@ private:
                                     const uint8_t* page, unsigned room, unsigned& count,
                                     unsigned& clocks, unsigned& last, unsigned& state,
                                     unsigned& pairPc) {
-    const unsigned start = c.pc, gap = last - start;
+    unsigned start = c.pc, gap = last - start;
     if (gap < 72 || gap >= 1024 || (start & 7) || room - count < 19 || (last ^ start) >= 1024) return false;
     auto head = page + (start & 1023);
+    if (gap == 144 && fast && dispatchStream(c, ram, pa, head, room, count, clocks, last, state, pairPc))
+        return true;
     auto& s = shiftLoop;
+    // Six instructions precede the shift and two follow its last slot.
+    // If a later guard fails, keep the six completed instructions.
+    bool resumed = fast && s.distance && gap == s.distance + 32 && room-count >= 25 &&
+                   resumeShift(c, ram, pa, head, count, clocks, state, pairPc);
+    if (resumed) {
+        start += 24;
+        head += 24;
+        gap -= 32;
+        last = start - 4;
+    }
     if (gap != s.distance || memcmp(s.code, head, 68) || memcmp(s.code + 17, head + gap - 4, 8)) {
         unsigned first;
         memcpy(&first, head, 4);
-        if (first >> 26 != 35 || !s.prepare(head, gap)) return false;
+        if (first >> 26 != 35 || !s.prepare(head, gap)) return resumed;
     }
-    if (state != (s.issue[2] & 0x1ffff)) return false;
+    if (state != (s.issue[2] & 0x1ffff)) return resumed;
 
     auto& r = c.r;
     unsigned frame = r[s.base] + s.offset, fp;
     if ((frame & 1023) > 1012 || !mapped(c, frame, fp, 4, true) ||
-        uint64_t(fp) + 12 > ram.size || (fp ^ pa) < 1024) return false;
+        uint64_t(fp) + 12 > ram.size || (fp ^ pa) < 1024) return resumed;
     unsigned words[3];
     memcpy(words, ram.base + fp, sizeof words);
     unsigned table = words[0] + 4, tp;
-    if (!mapped(c, table, tp, 4, false) || tp >= ram.size) return false;
+    if (!mapped(c, table, tp, 4, false) || tp >= ram.size) return resumed;
     // Stop before crossing a mapping or reading any pending frame write.
     unsigned end = std::min({(room-count)/19, (1024-(tp & 1023))/4, (ram.size-tp)/4});
     if (tp < fp) end = std::min(end, (fp-tp)/4);
-    else if (tp-fp < 12) return false;
-    if (!end) return false;
+    else if (tp-fp < 12) return resumed;
+    if (!end) return resumed;
 
     unsigned current = r[s.acc], remaining = r[s.remaining], stream = words[2];
     unsigned value, limit, i = 0;
-    const unsigned tail = last - 4;
+    const unsigned tail = start + gap - 4;
     c.uncached = false;
     for (;;) {
         value = (current << 1) | bool(stream & s.mask);

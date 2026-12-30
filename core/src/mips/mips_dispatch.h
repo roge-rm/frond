@@ -272,6 +272,7 @@ struct DispatchMemory {
 #endif
 #ifdef FROND_MIPS_DISPATCH_LOOP
 #include "mips_dispatch_loop.h"
+#include "mips_dispatch_stream.h"
 #endif
 
 // The ordinary decoder accounts for outstanding multiply and divide latency.
@@ -372,7 +373,7 @@ template<bool tracing = false, bool playback = false>
                 dynRecorder->finish(*this);
         }
 #endif
-        if (last > next && dispatchLoop(c, ram, pa, code, room, count, clocks, last, state, pairPc)) {
+        if (int32_t(last - next) >= 72 && dispatchLoop(c, ram, pa, code, room, count, clocks, last, state, pairPc)) {
 #if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
             if constexpr (tracing) dynRecorder->finish(*this);
 #endif
