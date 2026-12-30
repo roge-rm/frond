@@ -1079,7 +1079,7 @@ class MipsRunner {
                     c.timed = true;
                     c.faultAddress = int32_t(pc);
                     ++c.cost.cycles;
-                    touch<MipsBus::Fetch>(c, pc, pa, 4);
+                    scalarFetch(c, pc, pa);
                     fault = c.finishSystem(c.decodedStep(bits, 4, bits, mips16::Normal));
                     ++done;
                     ++c.jitInstructions;

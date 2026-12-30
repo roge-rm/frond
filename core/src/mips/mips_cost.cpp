@@ -6,6 +6,24 @@ void MipsCpu::issue(uint32_t op) {
     auto& c = cost;
     const auto& t = config.core == 4130 ? vr4130Timing : config.core >= 4120 ? vr4120Timing : vr4110Timing;
     unsigned m = op >> 26, rs = op >> 21 & 31, rt = op >> 16 & 31, rd = op >> 11 & 31, f = op & 63;
+    if (config.core == 4130 && (m == 16 || (m >= 32 && m <= 47))) {
+        bool load = m >= 32 && m <= 39;
+        bool store = m >= 40 && m <= 46;
+        bool move = m == 16 && (rs == 4 || rs == 5);
+        unsigned inputs = (m == 16 ? 0u : 1u << rs) |
+                          (move || store || m == 34 || m == 38 ? 1u << rt : 0u);
+        inputs &= ~1u;
+        bool stall = (inputs >> c.load) & 1;
+        c.cycles += stall ? 2 : ((inputs >> c.previousLoad & 1) || (c.store && load));
+        if (move && (rd == 12 || rd == 16)) ++c.cycles;
+        c.pair = false;
+        c.pairPc = pc + 4;
+        c.pairDest = rt;
+        c.previousLoad = stall ? 0 : c.load;
+        c.load = (load || (m == 16 && rs < 2)) ? rt : 0;
+        c.store = store;
+        return;
+    }
     bool load = m == 26 || m == 27 || (m >= 32 && m <= 39) || m == 48 || m == 52 || m == 55;
     bool store = (m >= 40 && m <= 46) || m == 56 || m == 60 || m == 63;
     bool useRs = m != 2 && m != 3 && m != 15 && m != 16 && m != 29;

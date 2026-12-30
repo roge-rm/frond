@@ -412,6 +412,15 @@ struct DispatchMemory {
 #include "mips_dispatch_stream.h"
 #endif
 
+// Keep the current fetch line warm across single instructions.
+static void scalarFetch(MipsCpu& c, unsigned pc, unsigned pa) {
+    auto& fetch = c.cost.recent.instruction[(pc >> 10) & 7];
+    unsigned physical = pa & ~1023u;
+    unsigned line = 1u << ((pc >> 5) & 31);
+    if (fetch.physical != physical || !(fetch.mask & line))
+        updateFetch(c, fetch, pc, physical, pc, line);
+}
+
 // The preceding block has committed its issue clocks. Fast can wait for
 // HI or LO through the end of the grant and handle stable CP0 registers.
 [[gnu::noinline]] bool dispatchSpecial(MipsCpu& c, MipsBus::FlatRam ram, unsigned pa,
@@ -444,7 +453,8 @@ struct DispatchMemory {
     c.uncached = c.refill = false;
     c.faultAddress = int32_t(last);
     ++c.cost.cycles;
-    touch<MipsBus::Fetch>(c, last, pa, 4);
+    if (end && quickDispatch(c)) scalarFetch(c, last, pa);
+    else touch<MipsBus::Fetch>(c, last, pa, 4);
     c.finishSystem(c.decodedStep(op, 4, op, mips16::Normal));
     return true;
 }
