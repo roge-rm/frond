@@ -53,6 +53,16 @@ struct Be300Soc::Machine {
     Be300Delay delay;
     explicit Machine(bool fast) : runner(fast ? MipsRunner::Engine::Fast : MipsRunner::Engine::Exact) {
         cpu.pclockHz = board.units.hz;
+#ifdef FROND_MIPS_DISPATCH
+        const auto nand = std::getenv("FROND_MIPS_DISPATCH_NAND");
+        if (nand && !std::strcmp(nand, "1")) runner.quietRead = Be300Board::quietRead;
+        const auto writes = std::getenv("FROND_MIPS_DISPATCH_WRITE");
+        if (writes && !std::strcmp(writes, "1")) runner.quietWrite = Be300Board::quietWrite;
+#endif
+#ifdef FROND_MIPS_MASK_ROM
+        const auto rom = std::getenv("FROND_MIPS_MASK_ROM");
+        if (rom && !std::strcmp(rom, "1")) runner.maskRom = board.rom;
+#endif
     }
 };
 

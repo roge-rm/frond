@@ -74,6 +74,9 @@ class MipsRunner {
     struct Trace;
 #include "mips_trace.h"
 #include "mips_copy.h"
+#if defined(FROND_MIPS_DISPATCH) && (defined(__GNUC__) || defined(__clang__))
+#include "mips_dispatch.h"
+#endif
 
     // Link branches inside one translated page. Recheck each word after stores.
     template<bool direct, bool tracing = false, bool capture = false>
@@ -532,6 +535,9 @@ class MipsRunner {
         return matches(*tags) || (two && matches(tags[span >> shift]));
     }
 
+#ifdef FROND_MIPS_MASK_ROM
+#include "mips_rom.h"
+#endif
 #include "mips_trace_refill.h"
 #if defined(FROND_MIPS_REGION) && defined(__linux__) && defined(__aarch64__)
 #include "mips_region.h"
@@ -558,7 +564,12 @@ class MipsRunner {
                 }
             }
 #endif
+#if defined(FROND_MIPS_DISPATCH) && (defined(__GNUC__) || defined(__clang__))
+            unsigned n = dispatchEnabled ? dispatchPage(c, ram, pa, room, last) : 0;
+            if (!n) n =
+#else
             unsigned n =
+#endif
 #if defined(FROND_MIPS_EXPERIMENT) && defined(__linux__) && defined(__aarch64__)
                 traceEnabled() ? runPage<true, true>(c, ram, pa, room, last, true) :
 #endif
@@ -631,10 +642,21 @@ class MipsRunner {
     // After canBatch approves the full interval, allow all PCs in this 1 KiB page.
     std::function<bool(uint32_t)> batchPage;
     // Opt in to combining runs across stop-free pages. Return safe PClocks
-    // from the last callback. No I/O or CP0 reads may precede the next callback.
+    // from the last callback. No CP0 reads or I/O except the quiet port hooks below.
     std::function<unsigned()> clockBudget;
+#ifdef FROND_MIPS_MASK_ROM
+    // Immutable 16 KiB ROM at physical 0x1fc00000, stable during run().
+    const uint8_t* maskRom{};
+#endif
     unsigned batchSize = 1;
     uint64_t batched{};
+#ifdef FROND_MIPS_DISPATCH
+    uint64_t dispatchOps{}, dispatchRuns{}, dispatchGroups{}, dispatchFused{}, dispatchReads{}, dispatchWrites{};
+    // Only uncached transfers independent of time, IRQs and the flat RAM window.
+    // Rejection must leave all state unchanged for the ordinary bus access.
+    bool (*quietRead)(MipsBus&, unsigned, unsigned, uint64_t&){};
+    bool (*quietWrite)(MipsBus&, unsigned, unsigned, uint64_t){};
+#endif
 #ifdef FROND_MIPS_REGION
     uint64_t regionAttempts{}, regionAdmitted{}, regionMid{}, regionBuilds{}, regionRuns{}, regionLinks{}, regionCross{}, regionOps{}, regionInvalidations{};
 #endif
@@ -680,6 +702,22 @@ class MipsRunner {
             // Let stepSystem finish a pending slot and sample the IRQ before its target.
             bool irq = (v[12] & 7) == 1 && (v[12] & v[13] & 0xff00);
             bool eligible = !single && !c.trace && !irq && (!compact || (v[16] & (1 << 20)));
+#ifdef FROND_MIPS_MASK_ROM
+            if ((pc & 0xdfffc000u) == 0x9fc00000u && maskRom && pageRuns && eligible && clockBudget && batchPage &&
+                (compact || maskRom[(pc & 0x3ffcu) + 3] >> 2 != 16)) {
+                MipsCpu::Fault fault = MipsCpu::Ok;
+                if (unsigned n = runRom(c, limit - done, pc, fault)) {
+                    batchSize = n;
+                    done += n;
+                    batched += n - 1;
+                    bool more = after(pc, fault, c.cost.cycles - before);
+                    batchSize = 1;
+                    if (!more) break;
+                    block = nullptr;
+                    continue;
+                }
+            }
+#endif
             auto ram = pageRuns && eligible && !compact ? c.bus.flatRam() : MipsBus::FlatRam{};
             bool direct = ram.zeroWait && ram.base;
             auto p = !eligible || direct ? nullptr : guard(c, va, pa, size, false, false);

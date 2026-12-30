@@ -67,6 +67,8 @@
             unsigned b = ring ? unsigned(r[base] + r[pos]) : y;
             if (!direct(a) || !writable(y) || (ring && !writable(b)) ||
                 (!ring && z == 0x80000000u)) break;
+            // The previous ring write can be uncached even when the output is cached.
+            c.uncached = false;
             if (!done) {
                 unsigned lm = c.cp0.reg[16] & 32 ? 31 : 15;
                 for (unsigned i = off; i < off + length * 4; i = (i | lm) + 1) {
