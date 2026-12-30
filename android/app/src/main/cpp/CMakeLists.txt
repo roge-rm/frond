@@ -396,6 +396,9 @@ endif()
 # stub. Its main() is renamed so android_main.cpp can set up the process first.
 add_library(main SHARED android_main.cpp CliNone.cpp ZodiacMidiJni.cpp ShareDocumentsJni.cpp ${front_end})
 target_include_directories(main PRIVATE "${UARM}/native" "${network}/include" "${FROND_REPO}/print")
+if(TARGET dynarmic)
+    target_include_directories(main PRIVATE "${FROND_DYNARMIC}/src")
+endif()
 set_source_files_properties("${UARM}/native/main.cpp" PROPERTIES
     COMPILE_DEFINITIONS "SDL_MAIN_HANDLED;main=frond_core_main")
 target_compile_options(main PRIVATE -O2 -g

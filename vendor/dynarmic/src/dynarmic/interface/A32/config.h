@@ -19,6 +19,10 @@
 
 namespace Dynarmic {
 class ExclusiveMonitor;
+namespace IR {
+class Block;
+class LocationDescriptor;
+}  // namespace IR
 }  // namespace Dynarmic
 
 namespace Dynarmic {
@@ -511,6 +515,10 @@ struct UserConfig {
 
     /// Internal use only
     bool very_verbose_debugging_output = false;
+
+    // Frond: alternate frontend for synchronous, self-linked blocks.
+    // ReturnToDispatch exits Run even with ticks left.
+    IR::Block (*frond_translate)(IR::LocationDescriptor, UserCallbacks*) = nullptr;
 };
 
 }  // namespace A32

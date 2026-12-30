@@ -11,6 +11,10 @@
 #include <cstring>
 #include <vector>
 
+#if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DISPATCH) && (defined(__GNUC__) || defined(__clang__))
+#include "dynarmic/interface/MIPS/mips.h"
+#endif
+
 class MipsRunner {
     struct Op {
         uint32_t bits{}, expanded{};

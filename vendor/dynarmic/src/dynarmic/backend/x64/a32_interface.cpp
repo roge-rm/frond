@@ -500,7 +500,9 @@ private:
         options.be32_word_invariant = conf.be32_word_invariant;
         options.frond_memory_runs = conf.frond_memory_runs;
         options.frond_fetch_lines = conf.frond_late_log && conf.frond_late_fetch_lines;
-        IR::Block ir_block = A32::Translate(A32::LocationDescriptor{descriptor}, tcb, options);
+        IR::Block ir_block = conf.frond_translate
+                ? conf.frond_translate(descriptor, conf.callbacks)
+                : A32::Translate(A32::LocationDescriptor{descriptor}, tcb, options);
         Optimization::PolyfillPass(ir_block, polyfill_options);
         if (conf.HasOptimization(OptimizationFlag::GetSetElimination)) {
             Optimization::A32GetSetElimination(ir_block, {.convert_nz_to_nzc = true, .memory_barriers = conf.check_halt_on_memory_access});

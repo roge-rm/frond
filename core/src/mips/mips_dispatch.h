@@ -1,6 +1,9 @@
 // Included inside MipsRunner. A physical page has one block per entry PC.
 // Check the code on each page entry and refuse writes into this page, including
 // through another mapping. No guest memory pointers survive a board callback.
+#ifdef FROND_DYNARMIC
+struct DynLoop;
+#endif
 struct DispatchBlock {
     static constexpr unsigned capacity = 20;
     struct Operation {
@@ -12,6 +15,10 @@ struct DispatchBlock {
     unsigned before;
     uint8_t length, span;
     bool firstBranch;
+#ifdef FROND_DYNARMIC
+    uint8_t backEdges;
+    std::unique_ptr<DynLoop> loop;
+#endif
     DispatchBlock* taken;
     Operation ops[capacity];
     uint32_t prefix[capacity], words[capacity];
@@ -56,6 +63,10 @@ struct DispatchBlock {
 
     [[gnu::noinline]] void prepare(const uint8_t* code, unsigned pc, DispatchBlock* page) {
         length = span = 0;
+#ifdef FROND_DYNARMIC
+        backEdges = 0;
+        loop.reset();
+#endif
         before = ~0u;
         taken = nullptr;
         unsigned limit = std::min(capacity, (1024 - (pc & 1023)) / 4);
@@ -238,6 +249,9 @@ struct DispatchMemory {
     }
 };
 
+#ifdef FROND_DYNARMIC
+#include "mips_dynarmic.h"
+#endif
 #ifdef FROND_MIPS_DISPATCH_LOOP
 #include "mips_dispatch_loop.h"
 #endif
@@ -565,6 +579,14 @@ DispatchBlock* dispatchTable(unsigned physical) {
                 mem.recent = ~0u;
             }
         }
+#ifdef FROND_DYNARMIC
+        if (linked == block && fast && dynarmicEnabled &&
+            dynarmicLoop(*block, mem, room, count, clocks, state)) {
+            if (count == room || (c.pc ^ start) >= 1024) break;
+            next = c.pc;
+            linked = nullptr;
+        }
+#endif
         block = linked ? linked : page + ((next & 1023) >> 2);
     }
     if (count) {

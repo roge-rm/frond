@@ -301,7 +301,9 @@ IR::Block A32AddressSpace::GenerateIR(IR::LocationDescriptor descriptor, A32::Tr
     options.be32_word_invariant = conf.be32_word_invariant;
     options.frond_memory_runs = conf.frond_memory_runs;
     options.frond_fetch_lines = conf.frond_late_log && conf.frond_late_fetch_lines;
-    IR::Block ir_block = A32::Translate(A32::LocationDescriptor{descriptor}, tcb, options);
+    IR::Block ir_block = conf.frond_translate
+            ? conf.frond_translate(descriptor, conf.callbacks)
+            : A32::Translate(A32::LocationDescriptor{descriptor}, tcb, options);
 
     Optimization::PolyfillPass(ir_block, {});
     Optimization::NamingPass(ir_block);
