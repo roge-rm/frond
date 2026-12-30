@@ -58,7 +58,7 @@ object Firmware {
         if (device.ipaq210) return ipaq210Update(primary)
         if (device.clieSplit) return clieHheZip(primary)
         if (device.palmUpdater) return PalmUpdater.stored(primary)
-        if (device.aximX51v) return x51vStoredImage(primary)
+        if (device.aximX51v) return x51vStoredImage(primary, anyFirmware)
         // Checked whole at import and by the core at start.
         if (device.rx5915) return Rx5915FirmwareNative.accepted(primary.path, false)
         if (device.jornada) {
@@ -118,13 +118,17 @@ object Firmware {
     private const val X51V_OTHER = "This Axim X51v image needs Allow unsupported ROMs in Settings."
 
     // Import and native start validate the image. Readiness only reads the stored header.
-    private fun x51vStoredImage(file: File): Boolean =
-        (file.length() == X51V_DISK_BYTES && startsWith(file, X51V_DISK_MAGIC, 512)) ||
-            (file.length() in 4..X51V_MAX_IMAGE_BYTES && startsWith(file, ZIP_MAGIC))
+    private fun x51vStoredImage(file: File, anyFirmware: Boolean): Boolean {
+        val size = file.length()
+        if (size !in 4..X51V_MAX_IMAGE_BYTES) return false
+        if (startsWith(file, ZIP_MAGIC)) return true
+        return (size == X51V_DISK_BYTES || (anyFirmware && size < X51V_DISK_BYTES)) &&
+            startsWith(file, X51V_DISK_MAGIC, 512) && X51vFirmwareNative.isCandidate(file.path)
+    }
 
     private fun x51vStatus(file: File): X51vFirmwareNative.Status = when {
         file.length() in 4..X51V_MAX_IMAGE_BYTES &&
-            (file.length() >= (32L shl 20) || startsWith(file, ZIP_MAGIC)) ->
+            (file.length() >= (32L shl 20) || startsWith(file, ZIP_MAGIC) || startsWith(file, X51V_DISK_MAGIC, 512)) ->
             X51vFirmwareNative.inspect(file)
         else -> X51vFirmwareNative.Status.UNRELATED
     }

@@ -143,6 +143,44 @@ class RunningSheetsTest {
         assertEquals("This firmware is for the Dell Axim X51v.", Firmware.check(other, firmware, null))
     }
 
+    @Test fun x51vShortImageNeedsCompletePartitionsAndPermission() {
+        val device = checkNotNull(Device.byId("dell-axim-x51v"))
+        val image = java.nio.ByteBuffer.allocate(8192).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        fun partition(slot: Int, type: Int, start: Int, sectors: Int) {
+            val at = 446 + 16 * slot
+            image.put(at + 4, type.toByte()).putInt(at + 8, start).putInt(at + 12, sectors)
+        }
+        partition(0, 0x20, 2, 2)
+        partition(1, 0x23, 4, 8)
+        partition(2, 0x25, 12, 4)
+        image.putShort(510, 0xaa55.toShort())
+        "MSFLSH50".encodeToByteArray().copyInto(image.array(), 512)
+        val kernel = 2048
+        val base = 0x8c200000.toInt()
+        "ECEC".encodeToByteArray().copyInto(image.array(), kernel + 0x40)
+        image.putInt(kernel + 0x44, base + 0x100).putInt(kernel + 0x48, 0x100)
+        image.putInt(kernel + 0x108, base).putInt(kernel + 0x10c, base + 0x500).putInt(kernel + 0x110, 1)
+        "Dell Axim X51v \u0000A02     ENG".encodeToByteArray().copyInto(image.array(), kernel + 0x200)
+        image.putInt(6144, 0x9d2cacf8.toInt()).putInt(6148, 0x4d2bd4e3)
+        image.putInt(6152, 0x6e9130bd).putInt(6156, 0xdc314fd8.toInt())
+        val file = java.io.File.createTempFile("x51v", ".nb0")
+        try {
+            file.writeBytes(image.array())
+            assertEquals(device, Firmware.detect(file))
+            assertFalse(Firmware.ready(device, file, file))
+            assertTrue(Firmware.ready(device, file, file, anyFirmware = true))
+            assertTrue(Firmware.check(device, file, null)!!.contains("Allow unsupported ROMs"))
+            val unsupported = Firmware.Unsupported(true)
+            assertNull(Firmware.check(device, file, null, anyFirmware = true, unsupported = unsupported))
+            assertTrue(unsupported.used)
+            file.writeBytes(image.array().copyOf(7680))
+            assertFalse(Firmware.ready(device, file, file, anyFirmware = true))
+            assertTrue(Firmware.check(device, file, null, true, Firmware.Unsupported(true)) != null)
+        } finally {
+            file.delete()
+        }
+    }
+
     @Test fun treoOffersApplicationsAndBackups() {
         val device = checkNotNull(Device.byId("palm-treo650"))
         assertEquals(listOf(Sheet.APPLICATIONS, Sheet.CARD), RunningSheets.barSheets(device))

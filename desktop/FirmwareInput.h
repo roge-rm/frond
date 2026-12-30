@@ -153,8 +153,8 @@ inline x51vImage::Status aximX51vImage(QFile& file) {
     const auto size = file.size();
     if (size < 4 || size > qint64(x51vImage::maxInputBytes) || !file.seek(0))
         return x51vImage::Status::unrelated;
-    const auto header = file.peek(4);
-    if (header.size() != 4 || !x51vImage::IsCandidate(reinterpret_cast<const uint8_t*>(header.constData()), size_t(size)))
+    const auto header = file.peek(x51vImage::probeBytes);
+    if (!x51vImage::IsCandidate(reinterpret_cast<const uint8_t*>(header.constData()), header.size(), size_t(size)))
         return x51vImage::Status::unrelated;
     const auto bytes = file.readAll();
     return x51vImage::Inspect(reinterpret_cast<const uint8_t*>(bytes.constData()), size_t(bytes.size()));

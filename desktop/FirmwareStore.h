@@ -317,6 +317,13 @@ inline bool takesZodiacUpdate(Device device) {
     return device == Device::automatic || isZodiac(device);
 }
 
+// The Zodiac update probe treats any ZIP as a possible update.
+inline bool aximX51vArchive(QFile& file) {
+    if (!file.seek(0) || file.peek(4) != "PK\x03\x04") return false;
+    const auto status = aximX51vImage(file);
+    return status == x51vImage::Status::accepted || status == x51vImage::Status::otherFirmware;
+}
+
 // Rebuild firmware archives in scratch before the normal NOR checks.
 inline QString norFile(const QString& path, Device device, QTemporaryDir& scratch, QString* error = nullptr) {
     if (!QFileInfo(path).isFile() || treoArchive(path) != Device::automatic) return path;
@@ -343,7 +350,8 @@ inline QString norFile(const QString& path, Device device, QTemporaryDir& scratc
     if (!takesZodiacUpdate(device) || isTungstenSlider(device)) return path;
     if (device == Device::automatic) {
         QFile archive(path);
-        if (archive.open(QIODevice::ReadOnly) && isClieSplit(clieArchive(archive).device)) return path;
+        if (archive.open(QIODevice::ReadOnly) &&
+            (isClieSplit(clieArchive(archive).device) || aximX51vArchive(archive))) return path;
     }
     QFile possibleBootFlash(path);
     if (device == Device::automatic && possibleBootFlash.open(QIODevice::ReadOnly) && netBookBootFlash(possibleBootFlash))
@@ -376,6 +384,7 @@ inline Device detectPicked(const QString& path) {
         const auto clie = clieArchive(archive).device;
         // One that isn't offered yet stays unknown here, and validateFiles names it.
         if (isClieSplit(clie)) return pickerOffers(int(clie)) ? clie : Device::automatic;
+        if (aximX51vArchive(archive)) return aximX51vDevice;
     }
     const auto splitDevice = Device(frondImages::model(frondImages::identify(path.toStdString())));
     if (splitDevice != Device::automatic && profile(splitDevice).frontend.available) return splitDevice;
