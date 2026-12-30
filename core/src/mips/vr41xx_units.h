@@ -14,11 +14,18 @@ class Vr41xxUnits {
     unsigned beforeRtcTick() const { return (hz - phase - 1) / 32768; }
     unsigned beforeRtcEvent(bool group) const {
         unsigned one = beforeRtcTick();
-        // Check timer registers only near a short grant. At most one tick can pass.
-        if (!group || !vr4131 || one >= 300 || alarmTicks() == 1) return one;
-        for (unsigned o : {0x110u, 0x118u})
-            if ((get(o, 4) & 0xffffff) && get(o + 4, 4) <= 1) return one;
-        return (2ull * hz - phase - 1) / 32768;
+        if (!group || !vr4131) return one;
+        // A Fast grant can cross up to 31 ticks with no timer event.
+        // Reading live counters ends the grant before the read.
+        auto ticks = alarmTicks();
+        if (!ticks || ticks > 32) ticks = 32;
+        for (unsigned o : {0x110u, 0x118u}) {
+            if (!(get(o, 4) & 0xffffff)) continue;
+            unsigned count = get(o + 4, 4);
+            if (count <= 1) return one;
+            if (count < ticks) ticks = count;
+        }
+        return (ticks * hz - phase - 1) / 32768;
     }
     unsigned masterTicks(unsigned clocks) const {
         return (master + clocks) / ((regs[0x15] & 7) * (regs[0x15] & 16 ? 16 : 8));
@@ -69,7 +76,11 @@ class Vr41xxUnits {
     uint64_t phase{};
     uint32_t master{};
     uint8_t divisor[2][2]{};
-    uint64_t get(unsigned i, unsigned n = 2) const;
+    uint64_t get(unsigned i, unsigned n = 2) const {
+        uint64_t v = 0;
+        while (n) v = v * 256 + regs[i + --n];
+        return v;
+    }
     void put(unsigned i, uint64_t v, unsigned n = 2);
     void tick(uint64_t ticks);
 };

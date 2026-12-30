@@ -660,6 +660,11 @@ struct Be300Board : MipsBus {
     // NAND data transfers advance the buffer without changing RAM,
     // timers or IRQs. Keep the normal transfer and parity updates.
     static bool quietRead(MipsBus& bus, unsigned pa, unsigned n, uint64_t& value) {
+        // VR timer period, masks and control stay fixed until written.
+        // Leave the live counters and pending interrupts to single steps.
+        if (n == 2 && (pa == 0x0f000118 || pa == 0x0f00008c ||
+                       pa == 0x0f000046 || pa == 0x0f0000a6) &&
+            static_cast<Be300Board&>(bus).batchSilent) return bus.read(pa, n, value);
         if (n == 4 && quietWord(bus, pa)) return bus.read(pa, n, value);
         return pa == 0x0a00b000 && (n == 1 || n == 2 || n == 4) && bus.read(pa, n, value);
     }

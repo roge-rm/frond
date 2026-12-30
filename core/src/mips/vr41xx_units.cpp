@@ -11,12 +11,6 @@ Vr41xxUnits::Vr41xxUnits(MipsChip chip) : vr4131(chip == MipsChip::VR4131) {
     put(0x144, ~0u, 4);
 }
 
-uint64_t Vr41xxUnits::get(unsigned i, unsigned n) const {
-    uint64_t v = 0;
-    while (n) v = v * 256 + regs[i + --n];
-    return v;
-}
-
 void Vr41xxUnits::put(unsigned i, uint64_t v, unsigned n) {
     while (n--) {
         regs[i++] = v;
