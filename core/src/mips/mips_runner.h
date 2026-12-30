@@ -762,6 +762,102 @@ class MipsRunner {
     }
    public:
 #endif
+#if FROND_BE300_NAND_TIMING
+    bool pollNand{};
+    uint64_t readyLaps{}, dmaLaps{};
+   private:
+    unsigned nandPoll(MipsCpu& c, unsigned left, uint64_t deadline, uint32_t& last) {
+        auto& t = c.cost;
+        auto& v = c.cp0.reg;
+        const unsigned pc = c.pc;
+        // At the ANDI after the status load, both loops have a taken BNE behind them.
+        bool dma = t.load == 8;
+        unsigned length = dma ? 10 : 8;
+        if (left < length || c.delay || t.pair || c.branchPc != pc - 28 || c.target != pc - 4 ||
+            (pc & 31) != (dma ? 0u : 4u) || (pc & 1023) < 44 ||
+            (dma ? c.r[8] != 1 : t.load != 25 || c.r[25]) ||
+            c.config.chip != MipsChip::VR4131 || (v[16] & 0x10020) != 0x10020 ||
+            (v[12] & 4) || (v[18] & 3) || v[1] > 31 || v[6] > v[1] ||
+            ((v[12] & 7) == 1 && (v[12] & v[13] & 0xff00)) || c.trace ||
+            !clockBudget || !canBatch || !batchPage || !batchPage(pc & ~1023u)) return 0;
+        unsigned addr = dma ? c.r[3] + 16 : c.r[18] + 64;
+        unsigned slot = (addr >> 10) & 63;
+        auto& page = c.soft[slot];
+        if ((addr & 0x80000003u) || !(c.softPresent & (uint64_t(1) << slot)) ||
+            page.page != addr >> 10 || page.asid != uint8_t(v[10]) || !page.uncached) return 0;
+        unsigned port = page.frame | (addr & 1023);
+        if (port != (dma ? 0x0a001cd0u : 0x0a00a440u)) return 0;
+        uint64_t busy = c.bus.nandPollClocks(port);
+        if (!busy) return 0;
+
+        // Only take whole laps before completion, timeout, sleep or another event.
+        unsigned period = (dma ? 19 : 12) + c.bus.readStall(port, 4);
+        auto room = std::min({busy - 1, deadline - t.cycles, uint64_t(clockBudget())});
+        unsigned laps = std::min<uint64_t>(left / length, room / period);
+        unsigned pa;
+        auto ram = c.bus.flatRam();
+        if (!laps || !ram.zeroWait || !ram.base || !mapped(c, pc, pa, 4, false) ||
+            uint64_t(pa) + 12 > ram.size) return 0;
+        unsigned stack = c.r[29] + 24, data = 0, counter = 0;
+        if (dma) {
+            constexpr uint32_t inc[] = {0x24580001,0xafb80018,0x8fb90018,0x2b2103e9,0x14200005,0x3c04019a};
+            constexpr uint32_t test[] = {0x8c680010,0x31090001,0x5520fff3,0x8fa20018};
+            if (memcmp(ram.base + pa - 44, inc, sizeof inc) ||
+                memcmp(ram.base + pa - 4, test, sizeof test) ||
+                !mapped(c, stack, data, 4, true) || !hit(c, stack, data, true) ||
+                uint64_t(data) + 4 > ram.size || (data ^ pa) < 1024) return 0;
+            memcpy(&counter, ram.base + data, 4);
+            if (counter >= 1000) return 0;
+            laps = std::min(laps, 1000 - counter);
+        } else {
+            constexpr uint32_t inc[] = {0x2e010bb9,0x5020000c,0x00001025,0x16330005,0x3c01019a};
+            constexpr uint32_t test[] = {0x8e590040,0x33280001,0x5100fff4,0x26100001};
+            if (memcmp(ram.base + pa - 40, inc, sizeof inc) ||
+                memcmp(ram.base + pa - 4, test, sizeof test) ||
+                c.r[16] >= 3000 || c.r[17] == c.r[19]) return 0;
+            counter = c.r[16];
+            laps = std::min(laps, 3000 - counter);
+        }
+        if (!laps || (!canBatch(pc - 44, laps * period) &&
+                      (!--laps || !canBatch(pc - 44, laps * period)))) return 0;
+        for (unsigned d : {0u, 32u, 64u})
+            if (!hit(c, pc - d, pa - d, false)) return 0;
+        for (unsigned d : {0u, 32u, 64u})
+            touch<MipsBus::Fetch>(c, pc - d, pa - d, 4);
+        counter += laps;
+        if (dma) {
+            touch<MipsBus::Write>(c, stack, data, 4);
+            memcpy(ram.base + data, &counter, 4);
+            c.linked = false;
+            c.r[1] = c.r[9] = 1;
+            c.r[2] = counter - 1;
+            c.r[4] = 0x019a0000;
+            c.r[24] = c.r[25] = counter;
+            dmaLaps += laps;
+        } else {
+            c.r[1] = 0x019a0000;
+            c.r[8] = 0;
+            c.r[16] = counter;
+            readyLaps += laps;
+        }
+        c.r[0] = 0;
+        c.faultAddress = addr;
+        c.uncached = true;
+        c.cop = 0;
+        c.refill = false;
+        t.pairPc = pc;
+        t.pairDest = t.load;
+        t.pair = t.store = false;
+        t.previousLoad = 0;
+        t.cycles += period * laps;
+        unsigned n = length * laps;
+        v[1] = 31 - (31 - unsigned(v[1]) + n) % (32 - unsigned(v[6]));
+        c.retired += n;
+        last = pc - 4;
+        return n;
+    }
+   public:
+#endif
     // Opt-in clients guarantee no events for the run and consume one combined
     // callback at the final PC. All other clients keep per-step callbacks.
     std::function<bool(uint32_t,unsigned)> canBatch;
@@ -829,12 +925,21 @@ class MipsRunner {
 #if FROND_BE300_POLL
                 n = graphicsPoll(c, limit - done, deadline, pc);
 #endif
+#if FROND_BE300_NAND_TIMING
+                if (!n && pollNand) n = nandPoll(c, limit - done, deadline, pc);
+#endif
 #if defined(FROND_MIPS_DISPATCH) && (defined(__GNUC__) || defined(__clang__))
                 if (!n && deadline == UINT64_MAX) n = dispatchFills(c, limit - done, pc);
 #endif
                 c.jitInstructions += n;
                 if (!n) {
+#if FROND_BE300_NAND_TIMING
+                    c.bus.timeNand = true;
+#endif
                     fault = c.stepSystem();
+#if FROND_BE300_NAND_TIMING
+                    c.bus.timeNand = false;
+#endif
                     n = 1;
                 }
                 c.fillCost = nullptr;

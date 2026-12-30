@@ -159,14 +159,35 @@ struct Be300Board : MipsBus {
         while (n--) { *p++ = v; v >>= 8; }
     }
 
+#if FROND_BE300_NAND_TIMING
+    // Probe only. The transfer itself is immediate and pending waits are local to a run.
+    unsigned nandProgramUs{}, nandEraseUs{}, nandReadUs{}, nandByteNs{};
+    uint64_t nandBusy{}, readBusy{}, dmaBusy{};
+    uint64_t nandClocks(unsigned us) const {
+        return (uint64_t(us) * units.hz + 999999) / 1000000;
+    }
+    uint64_t nandPollClocks(uint32_t pa) const override {
+        if (pa == 0x0a00a440 && load(&asic[0xa440], 4) == 1) return nandBusy;
+        if (pa == 0x0a001cd0 && !load(&asic[0x1cd0], 4)) return dmaBusy;
+        return 0;
+    }
+#endif
     void latch(uint8_t byte) {
         if (asic[0xa414] == 3) {
             if (raw.size() == 528 * 32768) {
                 auto p = raw.data() + page * 528;
-                if (byte == 0x10 && command == 0x80 && addressBytes == 3)
+                if (byte == 0x10 && command == 0x80 && addressBytes == 3) {
+#if FROND_BE300_NAND_TIMING
+                    if (timeNand) nandBusy = nandClocks(nandProgramUs);
+#endif
                     for (unsigned i = 0; i < 528; ++i) p[i] &= buffer[i];
-                if (byte == 0xd0 && command == 0x60 && addressBytes == 2)
+                }
+                if (byte == 0xd0 && command == 0x60 && addressBytes == 2) {
+#if FROND_BE300_NAND_TIMING
+                    if (timeNand) nandBusy = nandClocks(nandEraseUs);
+#endif
                     std::memset(raw.data() + (page & ~31u) * 528, 255, 32 * 528);
+                }
             }
             command = byte;
             address = addressBytes = 0;
@@ -178,6 +199,10 @@ struct Be300Board : MipsBus {
                 page = address >> 8 & 32767;
                 column = (address & 255) + (command == 0x50 ? 512 : command == 1 ? 256 : 0);
                 std::memset(buffer, 255, sizeof buffer);
+#if FROND_BE300_NAND_TIMING
+                if (timeNand) readBusy = (command == 0 || command == 1 || command == 0x50) ?
+                    nandClocks(nandReadUs) : 0;
+#endif
                 if (command != 0x80 && raw.size() == 528 * 32768)
                     std::memcpy(buffer, raw.data() + page * 528, sizeof buffer);
             }
@@ -314,6 +339,10 @@ struct Be300Board : MipsBus {
 #if FROND_BE300_POLL
         if (copyBusy) end = std::min(end, copyBusy);
 #endif
+#if FROND_BE300_NAND_TIMING
+        if (nandBusy) end = std::min(end, nandBusy);
+        if (dmaBusy) end = std::min(end, dmaBusy);
+#endif
         if (watchdog) end = std::min(end, watchdog);
         if (down) {
             unsigned period = units.hz * 9 / 200;
@@ -325,6 +354,9 @@ struct Be300Board : MipsBus {
     bool quiet(const MipsCpu& cpu, unsigned clocks) const {
 #if FROND_BE300_POLL
         if (copyBusy && clocks >= copyBusy) return false;
+#endif
+#if FROND_BE300_NAND_TIMING
+        if ((nandBusy && clocks >= nandBusy) || (dmaBusy && clocks >= dmaBusy)) return false;
 #endif
         return !cf.link && !dock && !cf.camera.running() && !resetRequested && (!watchdog || watchdog > clocks) &&
                (!down || scan + clocks < units.hz * 9 / 200) &&
@@ -352,6 +384,10 @@ struct Be300Board : MipsBus {
 #if FROND_BE300_POLL
         copyBusy -= std::min<uint64_t>(copyBusy, clocks);
 #endif
+#if FROND_BE300_NAND_TIMING
+        for (auto pending : {&nandBusy, &dmaBusy, &readBusy})
+            *pending -= std::min<uint64_t>(*pending, clocks);
+#endif
         if (cf.link && (asic[0xa000]&1) && cf.link->advance(clocks,units.hz)) cfIrq();
         if (cf.camera.inserted && (asic[0xa000]&1) && cf.camera.advance(clocks,units.hz)) cfIrq();
         sound(clocks);
@@ -368,6 +404,9 @@ struct Be300Board : MipsBus {
             resetRequested = false;
 #if FROND_BE300_POLL
             copyBusy = 0;
+#endif
+#if FROND_BE300_NAND_TIMING
+            nandBusy = dmaBusy = readBusy = 0;
 #endif
             units.resetCpu(cpu);
         }
@@ -386,6 +425,9 @@ struct Be300Board : MipsBus {
         units.read(0xf000144,2,pins);
 #if FROND_BE300_POLL
         if (reset) copyBusy = 0;
+#endif
+#if FROND_BE300_NAND_TIMING
+        if (reset) nandBusy = dmaBusy = readBusy = 0;
 #endif
         units.restart(cpu,reset);
         if (reset && dock) {
@@ -569,6 +611,13 @@ struct Be300Board : MipsBus {
         const unsigned n = load(&asic[0x1cd8], 4);
         bool valid = offset <= ram.size() && n <= ram.size() - offset &&
                      column <= 528 && n <= 528 - column;
+#if FROND_BE300_NAND_TIMING
+        if (timeNand && valid && n && !(asic[0x1cd4] & 1)) {
+            uint64_t ns = uint64_t(n) * nandByteNs;
+            dmaBusy = readBusy + ns / 1000000000 * units.hz +
+                (ns % 1000000000 * units.hz + 999999999) / 1000000000;
+        }
+#endif
         if (valid) transfer(ram.data() + offset, n, asic[0x1cd4] & 1);
         asic[0x1cd0] = 0;
         asic[0x1cf4] = valid ? 1 : 2;
@@ -675,6 +724,10 @@ struct Be300Board : MipsBus {
             else v = load(&asic[a], n);
 #if FROND_BE300_POLL
             if (a == 0x234 && copyBusy) v |= 1;
+#endif
+#if FROND_BE300_NAND_TIMING
+            if (a == 0xa440 && nandBusy) v &= ~1ull;
+            if (a == 0x1cd0 && dmaBusy) v |= 1;
 #endif
             if (a == 0x300) v = (v & ~0x3c00u) | (down ? 0x2000 : (v & 2) ? 0x1000 : 0x400);
             if (a == 0xa008 && (cf.camera.irq || (cf.link && cf.link->irq()))) v &= ~uint64_t(1);
