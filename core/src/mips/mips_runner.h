@@ -681,6 +681,23 @@ class MipsRunner {
         return guard(c, va, pa, size, true, m >= 40 && m != 55);
     }
 
+#if FROND_BE300_SDRAM && defined(FROND_MIPS_DISPATCH) && (defined(__GNUC__) || defined(__clang__))
+    unsigned dispatchFills(MipsCpu& c, unsigned left, uint32_t& last) {
+        auto& v = c.cp0.reg;
+        bool irq = (v[12] & 7) == 1 && (v[12] & v[13] & 0xff00);
+        if (!dispatchEnabled || !clockBudget || !canBatch || !batchPage || c.trace || irq ||
+            c.config.core != 4130 || !batchPage(c.pc & ~1023u)) return 0;
+        // Six issue clocks and at most one 32-byte fill per cache.
+        unsigned room = std::min(left, clockBudget() / (6 + 22 + 22));
+        unsigned pa;
+        auto ram = c.bus.flatRam();
+        if (!room || !ram.base || !ram.zeroWait || !mappedCode(c, c.pc, pa)) return 0;
+        unsigned start = c.pc;
+        bool fallback = false;
+        return dispatchPage(c, ram, pa, room, last, fallback, start);
+    }
+#endif
+
    public:
     // Opt-in clients guarantee no events for the run and consume one combined
     // callback at the final PC. All other clients keep per-step callbacks.
@@ -737,6 +754,34 @@ class MipsRunner {
     template<class After>
     unsigned run(MipsCpu& c, unsigned limit, After after, uint64_t deadline = UINT64_MAX) {
         unsigned done = 0;
+#if FROND_BE300_SDRAM
+        // Only ordinary dispatch accounts for both fills within its grant.
+        if (auto fill = fast ? c.bus.fillCost() : nullptr) {
+            while (done < limit && c.cp0.power == MipsCpu::Running && c.cost.cycles < deadline) {
+                auto before = c.cost.cycles;
+                auto pc = c.pc;
+                c.fillCost = fill;
+                auto fault = MipsCpu::Ok;
+                unsigned n = 0;
+#if defined(FROND_MIPS_DISPATCH) && (defined(__GNUC__) || defined(__clang__))
+                if (deadline == UINT64_MAX) n = dispatchFills(c, limit - done, pc);
+                c.jitInstructions += n;
+#endif
+                if (!n) {
+                    fault = c.stepSystem();
+                    n = 1;
+                }
+                c.fillCost = nullptr;
+                done += n;
+                batchSize = n;
+                batched += n - 1;
+                bool more = after(pc, fault, c.cost.cycles - before);
+                batchSize = 1;
+                if (!more) break;
+            }
+            return done;
+        }
+#endif
         if (native) native->publish();
         const bool pageRuns = !single && canBatch && c.config.core == 4130 && deadline == UINT64_MAX;
         if (pageRuns && lite.empty()) lite.resize(4096, Lite{0,0,0,0,true,false,false});

@@ -25,6 +25,10 @@ struct MipsBus {
     enum Access { Fetch, Read, Write };
     // Additional PClock cycles for an uncached transfer, refill or writeback.
     virtual unsigned waitCycles(Access, uint32_t, unsigned) { return 0; }
+#if FROND_BE300_SDRAM
+    using FillCost = unsigned (*)(const MipsBus&, Access, uint32_t, unsigned, uint32_t);
+    virtual FillCost fillCost() const { return nullptr; }
+#endif
     // Little endian, physical addresses. Partial stores write only the selected bytes.
     virtual bool read(uint32_t address, unsigned bytes, uint64_t& value) = 0;
     virtual bool write(uint32_t address, unsigned bytes, uint64_t value) = 0;
@@ -124,6 +128,9 @@ class MipsCpu {
     Fault control(uint32_t op, uint32_t& next);
     void pending();
     MipsBus& bus;
+#if FROND_BE300_SDRAM
+    MipsBus::FillCost fillCost{};
+#endif
     bool linked{};
     uint32_t reservation{};
     Fault execute(uint32_t op, uint32_t& next);

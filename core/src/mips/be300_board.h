@@ -573,6 +573,18 @@ struct Be300Board : MipsBus {
         return n == 1 ? quietWrite(bus, pa, n, value) : quietGraphicsWrite(bus, pa, n, value);
     }
 
+#if FROND_BE300_SDRAM
+    FillCost fillCost() const override {
+        return [](const MipsBus& bus, Access kind, uint32_t pa, unsigned bytes, uint32_t config) {
+            if (uint64_t(pa) + bytes > static_cast<const Be300Board&>(bus).ram.size()) return 0u;
+            // Stock SDRAMCNTREG 0x2642 and SDRAMMODEREG 0x29. Two PClocks per VTClock.
+            // Assume a 32-bit bus, consecutive beats and the requested instruction first.
+            bool streaming = kind == Fetch && !(config >> 31);
+            unsigned beats = streaming ? 1 : bytes / 4;
+            return 2 * (2 + 2 + beats - 1);  // ACT to READ, CAS, remaining beats.
+        };
+    }
+#endif
     FlatRam flatRam() override { return {ram.data(), unsigned(ram.size()), true}; }
     const uint8_t* direct(uint32_t a, unsigned n) const override {
         return uint64_t(a) + n <= ram.size() ? ram.data() + a : nullptr;

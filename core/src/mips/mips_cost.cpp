@@ -152,6 +152,9 @@ void MipsCpu::access(MipsBus::Access kind, uint32_t va, uint32_t pa, unsigned by
     if (!hit) {
         if (data) writeback();
         cost.cycles += bus.waitCycles(data ? MipsBus::Read : kind, pa & ~(line - 1), line);
+#if FROND_BE300_SDRAM
+        if (fillCost) cost.cycles += fillCost(bus, kind, pa & ~(line - 1), line, cp0.reg[16]);
+#endif
         tag = (pa & mask) | valid;
     }
     touch();

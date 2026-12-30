@@ -474,6 +474,13 @@ template<bool tracing = false, bool playback = false, bool quick = false>
             block = page + ((pa & 1023) >> 2);
             return true;
         }
+#if FROND_BE300_SDRAM
+        // Loop shortcuts may combine accesses to the same cache set.
+        if (c.fillCost) {
+            block = linked ? linked : page + ((next & 1023) >> 2);
+            return true;
+        }
+#endif
 #ifdef FROND_MIPS_DISPATCH_LOOP
 #if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
         // A longer grant can take the shift shortcut even if recording could
