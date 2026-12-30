@@ -1870,7 +1870,7 @@ class Runner {
             return false;
         }
         modemSyncLink.SetSyncTransport(int(frondSync::Transport::modem));
-        if (kind != HostLink68k::Kind::off && !profile->capabilities.modem) {
+        if (kind != HostLink68k::Kind::off && !profile->capabilities.modem && !frondCF::Modem::Active()) {
             error = string(profile->displayName) + " has no modem";
             return false;
         }
@@ -1879,6 +1879,10 @@ class Runner {
 
     // The serial port's mode: a host link, or modem for the snap-on modem on a device that has one.
     bool SetSerial(const string& mode, string& error) {
+        if (mode == "modem" && frondCF::Modem::Active()) {
+            error = "The CF modem owns the modem link.";
+            return false;
+        }
         if (mode != "off" && !profile->capabilities.serial) {
             error = "Transport is not qualified for this device.";
             return false;
@@ -2315,6 +2319,10 @@ class Runner {
     void ServiceLinks() {
         if (hostCamera.CurrentMode() != HostCamera::Mode::pattern && !gSession->IsPowerOn()) hostCamera.Disarm();
         if (auto* slot = Springboard()) slot->Service(UsbTime());
+        if (frondCF::Modem::Active()) {
+            modemSyncLink.Poll();
+            ModemTransport68k::PumpHotSync(frondCF::Modem::Sync(), modemSyncLink, cfPeerSeen);
+        }
         if (serialLink.GetKind() == HostLink68k::Kind::off && irLink.GetKind() == HostLink68k::Kind::off &&
             !serialTransport->ModemMode() && !serialTransport->DirectMode() && !serialTransport->KeyboardMode() &&
             !irTransport->PeerMode())
@@ -2323,7 +2331,7 @@ class Runner {
         irLink.SetAsleep(!on);
         serialLink.Poll();
         irLink.Poll();
-        modemSyncLink.Poll();
+        if (!frondCF::Modem::Active()) modemSyncLink.Poll();
         serialTransport->Service(on && EmHAL::GetLineDriverState(kUARTSerial));
         irTransport->Service(on && EmHAL::GetLineDriverState(kUARTIR));
     }
@@ -5532,6 +5540,7 @@ class Runner {
     bool syncUsbPending{false};  // sync-start waits for USB enumeration
     bool syncUsbButtonPressed{false};
     std::chrono::steady_clock::time_point syncUsbReadyBy;
+    bool cfPeerSeen{false};
     HostLink68k serialLink, irLink, modemSyncLink;
     ModemTransport68k* serialTransport{nullptr};
     IrPhoneTransport68k* irTransport{nullptr};

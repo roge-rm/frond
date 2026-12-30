@@ -13,10 +13,11 @@ class Modem final : public Socket {
             return false;
         }
         std::unique_ptr<Modem> test(new Modem);
-        if (!test->card.start(error)) return false;
+        if (!test->card.start(error, &test->sync)) return false;
         active = test.release();
         return true;
     }
+    static frondModem::PipeLine& Sync() { return static_cast<Modem*>(active)->sync; }
     static bool Active() { return active != nullptr; }
     static void Stop() {
         delete static_cast<Modem*>(active);
@@ -67,6 +68,7 @@ class Modem final : public Socket {
 
     uint64_t now{}, generation{};
     GeofoxPcCard::Pins pins{true, false};
+    frondModem::PipeLine sync;
     GeofoxModem card;
 };
 }

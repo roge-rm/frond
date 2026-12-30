@@ -12,7 +12,9 @@ class GeofoxModem {
     GeofoxModem(void* clock, uint64_t (*time)(void*)) : uart(clock, time) {}
     ~GeofoxModem() { modem.Stop(); }
 
-    bool start(std::string& error) { return modem.Start(&uart, error); }
+    bool start(std::string& error, frondModem::PipeLine* sync = nullptr) {
+        return modem.Start(&uart, error, sync);
+    }
     std::string describe() const {
         auto state = modem.Describe();
         if (const auto* ppp = modem.Ppp(); ppp && ppp->IpcpOpen()) state += " ppp";
