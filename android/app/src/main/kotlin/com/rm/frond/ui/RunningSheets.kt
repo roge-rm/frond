@@ -176,11 +176,11 @@ private fun ApplicationsSheet(model: RunningModel, state: RunningBarState, actio
         model.loadApps()
         while (true) {
             delay(2000)
-            if (model.appsNote != null) model.loadApps()
+            if (model.retrySleepingList && model.busy == null) model.loadApps(retry = true)
         }
     }
     var exportName by rememberSaveable { mutableStateOf<String?>(null) }
-    var deleting by rememberSaveable { mutableStateOf<String?>(null) }
+    var deleting by remember { mutableStateOf<com.rm.frond.PalmDatabases.Info?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> model.install(uris) }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if (uri != null) model.export(uri, exportName)
@@ -205,7 +205,7 @@ private fun ApplicationsSheet(model: RunningModel, state: RunningBarState, actio
                         AppAction.EXPORT -> IconButton({ exportName = app.name; save.launch("${app.name}.zip") }) {
                             Icon(painterResource(R.drawable.ic_export), contentDescription = "Export ${app.name}")
                         }
-                        AppAction.DELETE -> IconButton({ deleting = app.name }) {
+                        AppAction.DELETE -> IconButton({ deleting = app }) {
                             Icon(Icons.Default.Delete, contentDescription = "Delete ${app.name}")
                         }
                     }
@@ -214,12 +214,18 @@ private fun ApplicationsSheet(model: RunningModel, state: RunningBarState, actio
             colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
         )
     }
-    deleting?.let { name ->
+    deleting?.let { app ->
         AlertDialog(
             onDismissRequest = { deleting = null },
-            title = { Text("Delete $name?") },
-            text = { Text("Its data goes too.") },
-            confirmButton = { TextButton(onClick = { deleting = null; model.delete(name) }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
+            title = { Text("Delete ${app.name}?") },
+            text = {
+                Text(when {
+                    app.token == null -> "Its data goes too."
+                    app.related.isEmpty() -> "Only this application will be deleted."
+                    else -> "Also delete:\n" + app.related.joinToString("\n")
+                }, Modifier.verticalScroll(rememberScrollState()))
+            },
+            confirmButton = { TextButton(onClick = { deleting = null; model.delete(app) }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
         )
     }
