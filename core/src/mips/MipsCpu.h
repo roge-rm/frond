@@ -25,6 +25,10 @@ struct MipsBus {
     enum Access { Fetch, Read, Write };
     // Additional PClock cycles for an uncached transfer, refill or writeback.
     virtual unsigned waitCycles(Access, uint32_t, unsigned) { return 0; }
+#if FROND_BE300_POLL
+    // Remaining PClocks for which an uncached word read returns 1.
+    virtual uint64_t pollClocks(uint32_t) const { return 0; }
+#endif
 #if FROND_BE300_SDRAM
     using FillCost = unsigned (*)(const MipsBus&, Access, uint32_t, unsigned, uint32_t);
     virtual FillCost fillCost() const { return nullptr; }

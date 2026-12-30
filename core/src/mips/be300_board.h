@@ -311,6 +311,9 @@ struct Be300Board : MipsBus {
         if (cf.link || dock || cf.camera.running() || resetRequested || !remaining ||
             audioClock >= units.hz) return 0;
         auto end = std::min(remaining, (units.hz - audioClock - 1) / 44100 + 1);
+#if FROND_BE300_POLL
+        if (copyBusy) end = std::min(end, copyBusy);
+#endif
         if (watchdog) end = std::min(end, watchdog);
         if (down) {
             unsigned period = units.hz * 9 / 200;
@@ -320,6 +323,9 @@ struct Be300Board : MipsBus {
         return std::min(unsigned(end - 1), units.clockBudget(cpu));
     }
     bool quiet(const MipsCpu& cpu, unsigned clocks) const {
+#if FROND_BE300_POLL
+        if (copyBusy && clocks >= copyBusy) return false;
+#endif
         return !cf.link && !dock && !cf.camera.running() && !resetRequested && (!watchdog || watchdog > clocks) &&
                (!down || scan + clocks < units.hz * 9 / 200) &&
                audioClock + uint64_t(clocks) * 44100 < units.hz && units.quiet(cpu, clocks);
@@ -343,6 +349,9 @@ struct Be300Board : MipsBus {
             clocks += wait;
             sample(wait);
         }
+#if FROND_BE300_POLL
+        copyBusy -= std::min<uint64_t>(copyBusy, clocks);
+#endif
         if (cf.link && (asic[0xa000]&1) && cf.link->advance(clocks,units.hz)) cfIrq();
         if (cf.camera.inserted && (asic[0xa000]&1) && cf.camera.advance(clocks,units.hz)) cfIrq();
         sound(clocks);
@@ -357,6 +366,9 @@ struct Be300Board : MipsBus {
         }
         if (resetRequested) {
             resetRequested = false;
+#if FROND_BE300_POLL
+            copyBusy = 0;
+#endif
             units.resetCpu(cpu);
         }
     }
@@ -372,6 +384,9 @@ struct Be300Board : MipsBus {
     void restart(MipsCpu& cpu, bool reset) {
         uint64_t pins{};
         units.read(0xf000144,2,pins);
+#if FROND_BE300_POLL
+        if (reset) copyBusy = 0;
+#endif
         units.restart(cpu,reset);
         if (reset && dock) {
             uart = {};
@@ -463,6 +478,14 @@ struct Be300Board : MipsBus {
             ? load(&asic[frame + 512*y + 2*x], 2) : 0;
     }
 
+#if FROND_BE300_POLL
+    // Probe only. Pixels move immediately, the busy interval is local to this run.
+    unsigned copyPixelClocks{};
+    uint64_t copyBusy{};
+    uint64_t pollClocks(uint32_t pa) const override {
+        return pa == 0x0a000234 && !load(&asic[0x234], 4) ? copyBusy : 0;
+    }
+#endif
     void draw() {
         auto reg = [&](unsigned i) { return unsigned(load(&asic[0x200 + i], 2)); };
         unsigned mode = reg(0), w = reg(8), h = reg(12);
@@ -470,6 +493,9 @@ struct Be300Board : MipsBus {
         int dx = mode & 0x400 ? -2 : 2, dy = mode & 0x800 ? -512 : 512;
         asic[0x234] = 0;
         if (!w || w > 256 || !h || h > 2048) return;
+#if FROND_BE300_POLL
+        if ((mode & 3) == 1) copyBusy = uint64_t(copyPixelClocks) * w * h;
+#endif
         const unsigned bytes = 2*w, left = dx < 0 ? bytes - 2 : 0;
         uint8_t fill[512];
         if ((mode & 3) == 0) {
@@ -559,12 +585,19 @@ struct Be300Board : MipsBus {
 
     // Drawing completes on the command write and only touches ASIC memory.
     static bool quietMappedRead(MipsBus& bus, unsigned pa, unsigned n, uint64_t& value) {
+#if FROND_BE300_POLL
+        if (pa == 0x0a000234 && static_cast<Be300Board&>(bus).copyBusy) return false;
+#endif
         return n == 4 && (pa == 0x0a000230 || pa == 0x0a000234) && bus.read(pa, n, value);
     }
     static bool canWriteGlyph(MipsBus&, unsigned pa) {
         return !(pa & 1) && pa - (0x0a000000u + frame) < 0x100000 && (pa & 511) >= 480;
     }
     static bool quietGraphicsWrite(MipsBus& bus, unsigned pa, unsigned n, uint64_t value) {
+#if FROND_BE300_POLL
+        // Start a timed command at an instruction boundary.
+        if (pa == 0x0a000234 && static_cast<Be300Board&>(bus).copyPixelClocks) return false;
+#endif
         bool reg = n == 4 && !(pa & 3) && pa - 0x0a000200u <= 0x34;
         bool glyph = n == 2 && canWriteGlyph(bus, pa);
         return (reg || glyph) && bus.write(pa, n, value);
@@ -627,6 +660,9 @@ struct Be300Board : MipsBus {
                 v = load(data, n);
             } else if (a == 0xa420 && command == 0x70) v = status;
             else v = load(&asic[a], n);
+#if FROND_BE300_POLL
+            if (a == 0x234 && copyBusy) v |= 1;
+#endif
             if (a == 0x300) v = (v & ~0x3c00u) | (down ? 0x2000 : (v & 2) ? 0x1000 : 0x400);
             if (a == 0xa008 && (cf.camera.irq || (cf.link && cf.link->irq()))) v &= ~uint64_t(1);
             if (a == 0x1b10) v |= 0x40;  // No PC Card jacket (nk 8007b134)

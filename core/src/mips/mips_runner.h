@@ -699,6 +699,65 @@ class MipsRunner {
 #endif
 
    public:
+#if FROND_BE300_POLL
+    bool pollGraphics{};
+    uint64_t pollLaps{};
+   private:
+    unsigned graphicsPoll(MipsCpu& c, unsigned left, uint64_t deadline, uint32_t& last) {
+        auto& t = c.cost;
+        auto& v = c.cp0.reg;
+        const unsigned pc = c.pc;
+        // Resume just after a taken BNEL and its uncached LW delay slot.
+        if (!pollGraphics || !fast || c.delay || t.pair || t.load != 24 || c.r[24] != 1 || c.r[25] != 1 ||
+            c.branchPc != pc + 4 || c.target != pc || left < 3 || (pc & 31) > 20 ||
+            c.config.chip != MipsChip::VR4131 || (v[16] & 0x10020) != 0x10020 ||
+            (v[12] & 4) || (v[18] & 3) || v[1] > 31 || v[6] > v[1] ||
+            ((v[12] & 7) == 1 && (v[12] & v[13] & 0xff00)) ||
+            c.trace || !clockBudget || !canBatch || !batchPage || !batchPage(pc & ~1023u)) return 0;
+        unsigned addr = c.r[2] + 0x34;
+        unsigned slot = (addr >> 10) & 63;
+        auto& page = c.soft[slot];
+        if ((addr & 0x80000003u) || !(c.softPresent & (uint64_t(1) << slot)) ||
+            page.page != addr >> 10 || page.asid != uint8_t(v[10]) || !page.uncached) return 0;
+        uint64_t busy = c.bus.pollClocks(page.frame | (addr & 1023));
+        if (!busy) return 0;
+        // Three issues, two load-use stalls and one taken branch clock.
+        auto room = std::min({busy - 1, deadline - t.cycles, uint64_t(clockBudget())});
+        unsigned laps = std::min<uint64_t>(left / 3, room / 6);
+        if (!laps) return 0;
+        // Some clients reserve eight extra clocks at the end of a batch.
+        if (!canBatch(pc, laps * 6)) {
+            if (laps <= 2 || !canBatch(pc, (laps - 2) * 6)) return 0;
+            laps -= 2;
+        }
+        unsigned pa;
+        if (!mapped(c, pc, pa, 4, false) || !hit(c, pc, pa, false)) return 0;
+        auto ram = c.bus.flatRam();
+        if (!ram.zeroWait || !ram.base || uint64_t(pa) + 12 > ram.size) return 0;
+        constexpr uint32_t loop[] = {0x33190001, 0x5720fffe, 0x8c580034};
+        if (memcmp(ram.base + pa, loop, sizeof loop)) return 0;
+
+        // One warm instruction line. The last load leaves the same dependency.
+        touch<MipsBus::Fetch>(c, pc, pa, 4);
+        c.faultAddress = addr;
+        c.uncached = true;
+        c.cop = 0;
+        c.refill = false;
+        c.r[0] = 0;
+        t.pairPc = pc + 12;
+        t.pairDest = 24;
+        t.pair = t.store = false;
+        t.previousLoad = 0;
+        t.cycles += 6 * laps;
+        unsigned n = 3 * laps;
+        v[1] = 31 - (31 - unsigned(v[1]) + n) % (32 - unsigned(v[6]));
+        c.retired += n;
+        pollLaps += laps;
+        last = pc + 8;
+        return n;
+    }
+   public:
+#endif
     // Opt-in clients guarantee no events for the run and consume one combined
     // callback at the final PC. All other clients keep per-step callbacks.
     std::function<bool(uint32_t,unsigned)> canBatch;
@@ -763,10 +822,13 @@ class MipsRunner {
                 c.fillCost = fill;
                 auto fault = MipsCpu::Ok;
                 unsigned n = 0;
-#if defined(FROND_MIPS_DISPATCH) && (defined(__GNUC__) || defined(__clang__))
-                if (deadline == UINT64_MAX) n = dispatchFills(c, limit - done, pc);
-                c.jitInstructions += n;
+#if FROND_BE300_POLL
+                n = graphicsPoll(c, limit - done, deadline, pc);
 #endif
+#if defined(FROND_MIPS_DISPATCH) && (defined(__GNUC__) || defined(__clang__))
+                if (!n && deadline == UINT64_MAX) n = dispatchFills(c, limit - done, pc);
+#endif
+                c.jitInstructions += n;
                 if (!n) {
                     fault = c.stepSystem();
                     n = 1;
@@ -792,6 +854,19 @@ class MipsRunner {
         while (done < limit && c.cp0.power == MipsCpu::Running && c.cost.cycles < deadline) {
             auto before = c.cost.cycles;
             uint32_t pc = c.pc, pa = 0, va = pc & ~1u;
+#if FROND_BE300_POLL
+            if (unsigned n = graphicsPoll(c, limit - done, deadline, pc)) {
+                done += n;
+                c.jitInstructions += n;
+                batchSize = n;
+                batched += n - 1;
+                bool more = after(pc, MipsCpu::Ok, c.cost.cycles - before);
+                batchSize = 1;
+                if (!more) break;
+                block = nullptr;
+                continue;
+            }
+#endif
             bool compact = pc & 1, slot = c.delay;
             unsigned size = compact ? 2 : 4;
             auto& v = c.cp0.reg;
