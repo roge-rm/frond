@@ -14,19 +14,8 @@ class Vr41xxUnits {
     void advance(MipsCpu& cpu, uint32_t clocks);
     unsigned beforeRtcTick() const { return (hz - phase - 1) / 32768; }
     unsigned beforeRtcEvent(bool group) const {
-        unsigned one = beforeRtcTick();
-        if (!group || !vr4131) return one;
-        // A Fast grant can cross up to 31 ticks with no timer event.
-        // Reading live counters ends the grant before the read.
-        auto ticks = alarmTicks();
-        if (!ticks || ticks > 32) ticks = 32;
-        for (unsigned o : {0x110u, 0x118u}) {
-            if (!(get(o, 4) & 0xffffff)) continue;
-            unsigned count = get(o + 4, 4);
-            if (count <= 1) return one;
-            if (count < ticks) ticks = count;
-        }
-        return (ticks * hz - phase - 1) / 32768;
+        if (!group || !vr4131) return beforeRtcTick();
+        return (uint64_t(rtcTicks) * hz - phase - 1) / 32768;
     }
     unsigned masterTicks(unsigned clocks) const {
         return (master + clocks) / ((regs[0x15] & 7) * (regs[0x15] & 16 ? 16 : 8));
@@ -66,7 +55,10 @@ class Vr41xxUnits {
     template<class A> void state(A& a) {
         a.Fixed32(hz).DoBuffer(regs, sizeof regs).Do64(phase).Do32(master)
             .DoBuffer(divisor, sizeof divisor).Require(phase < hz && (regs[0x15] & 7) >= 2 && (regs[0x15] & 7) <= 6, "RTC phase");
-        if constexpr (A::loading) irqDirty = true;
+        if constexpr (A::loading) {
+            irqDirty = true;
+            rtcTicks = nextRtcEvent();
+        }
     }
 
   private:
@@ -90,4 +82,18 @@ class Vr41xxUnits {
     }
     void put(unsigned i, uint64_t v, unsigned n = 2);
     void tick(uint64_t ticks);
+    unsigned rtcTicks{32};
+    unsigned nextRtcEvent() const {
+        // A Fast grant can cross up to 31 ticks with no timer event.
+        // Reading live counters ends the grant before the read.
+        auto ticks = alarmTicks();
+        if (!ticks || ticks > 32) ticks = 32;
+        for (unsigned o : {0x110u, 0x118u}) {
+            if (!(get(o, 4) & 0xffffff)) continue;
+            unsigned count = get(o + 4, 4);
+            if (count <= 1) return 1;
+            if (count < ticks) ticks = count;
+        }
+        return ticks;
+    }
 };

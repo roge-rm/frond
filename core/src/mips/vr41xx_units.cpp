@@ -60,6 +60,7 @@ bool Vr41xxUnits::write(uint32_t pa, unsigned size, uint64_t v) {
     }
     for (unsigned o : {0x110u, 0x118u, 0x120u})
         if (pa - base <= o + 2 && i > o + 2) put(o + 4, get(o, 4), 4);
+    if (pa - base < 0x120 && i > 0x100) rtcTicks = nextRtcEvent();
     return true;
 }
 
@@ -88,6 +89,7 @@ void Vr41xxUnits::tick(uint64_t ticks) {
         } else count -= ticks;
         put(o + 4, count, 4);
     }
+    rtcTicks = nextRtcEvent();
 }
 
 void Vr41xxUnits::advance(MipsCpu& cpu, uint32_t clocks) {
@@ -163,6 +165,7 @@ void Vr41xxUnits::restart(MipsCpu& cpu, bool resetSwitch) {
     std::memcpy(fresh.regs + 0xc0, regs + 0xc0, 0x20);
     std::memcpy(fresh.regs + 0x100, regs + 0x100, 0x40);
     fresh.phase = phase;
+    fresh.rtcTicks = rtcTicks;
     fresh.regs[0x15] = regs[0x15];
     if (resetSwitch) fresh.regs[0xc0] |= 8;
     *this = fresh;
