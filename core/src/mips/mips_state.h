@@ -29,6 +29,7 @@ void MipsCpu::state(A& a) {
     a.DoBuffer32(cost.data, std::size(cost.data));
     for (auto& p : cost.history) a.Do32(p.pc).Do32(p.target).DoBool(p.valid);
     if constexpr (A::loading) {
+        cost.recent = {};
         flushTranslations();
         jitInstructions = 0;
     }

@@ -24,6 +24,7 @@ void MipsCpu::flushTranslations() {
 
 void MipsCpu::clearSoftTranslations() {
     softPresent = 0;
+    dispatchCache.changed = true;
     ++cp0.decodeEpoch;
     linked = false;
 }
@@ -116,6 +117,15 @@ int MipsCpu::fillTranslation(uint64_t address) {
         const unsigned size = ((e.mask | 2047) + 1) / 2;
         const unsigned lo = e.lo[!!(address & size)];
         // EntryLo bit 6 is physical bit 10 on the VR4100 series.
+        // Preserve maps already used in this grant. A carried map must
+        // refill the soft slot on its first access after an eviction.
+        if (softPresent & bit) {
+            auto& m = dispatchCache.maps[DispatchMap::slot(page)];
+            if (m.page == c.page) {
+                if (m.grant == dispatchCache.grant) dispatchCache.changed = true;
+                else m.page = ~0u;
+            }
+        }
         softPresent = (lo & 2) ? softPresent | bit : softPresent & ~bit;
         c = {page, ((lo << 4) & ~(size - 1)) | (uint32_t(address) & (size - 1) & ~1023u),
              asid, bool(lo & 2), bool(lo & 4), ((lo >> 3) & 7) == 2};

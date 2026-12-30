@@ -45,7 +45,9 @@ class MipsRunner {
         constexpr bool data = kind != MipsBus::Fetch;
         unsigned shift = c.cp0.reg[16] & (data ? 16 : 32) ? 5 : 4;
         unsigned span = (data ? c.config.dataKiB : c.config.instructionKiB) * 512;
-        auto ways = (data ? c.cost.data : c.cost.instruction) + ((va & (span - 1)) >> shift);
+        unsigned index = (va & (span - 1)) >> shift;
+        c.cost.recent.invalidate(data, index, shift);
+        auto ways = (data ? c.cost.data : c.cost.instruction) + index;
         auto& a = ways[0];
         auto& b = ways[span >> shift];
         constexpr unsigned valid = 512, dirty = 128, lru = 16, mask = ~1023u;
@@ -79,6 +81,7 @@ class MipsRunner {
 #include "mips_trace.h"
 #include "mips_copy.h"
 #if defined(FROND_MIPS_DISPATCH) && (defined(__GNUC__) || defined(__clang__))
+#include "mips_dispatch_timing.h"
 #include "mips_dispatch.h"
 #endif
 
@@ -580,7 +583,9 @@ class MipsRunner {
                         : dispatchPage<false, true>(c, ram, pa, available, last, fallback, pc);
                 } else
 #endif
-                    n = dispatchPage(c, ram, pa, available, last, fallback, pc);
+                if (quickDispatch(c))
+                    n = dispatchPage<false, false, true>(c, ram, pa, available, last, fallback, pc);
+                else n = dispatchPage(c, ram, pa, available, last, fallback, pc);
                 if (n) room = available;
             }
             if (!n && fallback) n =
@@ -689,6 +694,7 @@ class MipsRunner {
 #ifdef FROND_MIPS_DISPATCH
 #if defined(__GNUC__) || defined(__clang__)
     void enableDispatch() { dispatchEnabled = true; }
+    void enableFastTiming() { fastTiming = true; }
 #endif
     uint64_t dispatchOps{}, dispatchRuns{}, dispatchGroups{}, dispatchFused{}, dispatchReads{}, dispatchWrites{};
     // Only uncached transfers independent of time, IRQs and the flat RAM window.

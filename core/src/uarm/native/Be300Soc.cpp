@@ -11,6 +11,8 @@
 #if defined(__GNUC__) || defined(__clang__)
 #define FROND_MIPS_DISPATCH 1
 #define FROND_MIPS_DISPATCH_LOOP 1
+#define FROND_MIPS_MAPS 1
+#define FROND_MIPS_COMPACT 1
 #define FROND_MIPS_MASK_ROM 1
 #endif
 #include "../../mips/mips_runner.h"
@@ -66,6 +68,7 @@ struct Be300Soc::Machine {
         };
         if (!enabled("FROND_MIPS_DISPATCH")) return;
         runner.enableDispatch();
+        if (fast && enabled("FROND_MIPS_FAST_TIMING")) runner.enableFastTiming();
         if (enabled("FROND_MIPS_MASK_ROM")) runner.maskRom = board.rom;
         if (enabled("FROND_MIPS_DISPATCH_NAND")) runner.quietRead = Be300Board::quietRead;
         const bool nandWrites = enabled("FROND_MIPS_DISPATCH_WRITE");

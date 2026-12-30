@@ -15,22 +15,36 @@ struct DispatchBlock {
     unsigned before;
     uint8_t length, span;
 #if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
-    bool firstBranch : 1, traceHandlers : 1, traceReady : 1;
+    bool firstBranch : 1, quickHandlers : 1, traceHandlers : 1, traceReady : 1;
 #else
-    bool firstBranch;
+    bool firstBranch : 1, quickHandlers : 1;
 #endif
 #ifdef FROND_DYNARMIC
     uint8_t backEdges;
     std::unique_ptr<DynLoop> loop;
 #endif
+    uint32_t fetchMask, memoryMask;
     DispatchBlock* taken;
     Operation ops[capacity];
+#if FROND_MIPS_COMPACT
+    // Keep the first timing entries beside the first instruction words.
+    struct Prefix {
+        uint32_t values[capacity];
+        uint32_t& operator[](unsigned i) { return values[capacity - 1 - i]; }
+    } prefix;
+    uint32_t words[capacity];
+    struct Hazard {
+        uint8_t rs : 1, rt : 1, bytes : 3;
+        bool alu : 1, store : 1;
+    } hazards[capacity];
+#else
     uint32_t prefix[capacity], words[capacity];
     struct Hazard {
         uint32_t inputs;
         uint8_t bytes;
         bool alu, store;
     } hazards[capacity];
+#endif
 
     static Lite decode(unsigned op) {
         unsigned m = op >> 26, f = op & 63, rt = op >> 16 & 31;
@@ -72,6 +86,7 @@ struct DispatchBlock {
         loop.reset();
 #endif
         before = ~0u;
+        memoryMask = 0;
         taken = nullptr;
         unsigned limit = std::min(capacity, (1024 - (pc & 1023)) / 4);
         bool slot = false;
@@ -95,7 +110,15 @@ struct DispatchBlock {
                     if ((target ^ pc) < 1024) taken = page + ((target & 1023) >> 2);
                 }
             }
+            if (a.bytes) memoryMask |= 1u << length;
+#if FROND_MIPS_COMPACT
+            // The register numbers are already in the decoded operation.
+            auto rs = op >> 21 & 31, rt = op >> 16 & 31;
+            hazards[length] = {bool(a.inputs >> rs & 1), bool(a.inputs >> rt & 1),
+                               a.bytes, a.alu, a.store};
+#else
             hazards[length] = {a.inputs, a.bytes, a.alu, a.store};
+#endif
             unsigned kind = a.alu && !a.dest && m != 8 ? unsigned(Skip) : m ? m : 64 + (op & 63);
             ops[length++] = {nullptr, uint8_t(kind), uint8_t(op >> 21 & 31),
                              uint8_t(op >> 16 & 31), a.dest, imm};
@@ -108,14 +131,30 @@ struct DispatchBlock {
 
     // The low bits record outgoing dependencies, the high bits cumulative
     // issue clocks. Preserve every prefix for a short grant or memory fault.
+    template<bool quick = false>
     [[gnu::noinline]] void timing(unsigned key, unsigned pc) {
+        const bool prepared = before != ~0u;
         before = key;
         TraceCost::Issue issue(key, pc);
         for (unsigned i = 0; i < length; ++i) {
             auto& h = hazards[i];
-            Lite a{words[i], h.inputs, ops[i].dest, h.bytes, h.alu, false, h.store};
+#if FROND_MIPS_COMPACT
+            unsigned inputs = (unsigned(h.rs) << ops[i].rs) | (unsigned(h.rt) << ops[i].rt);
+#else
+            unsigned inputs = h.inputs;
+#endif
+            Lite a{words[i], inputs, ops[i].dest, h.bytes, bool(h.alu), false, bool(h.store)};
             auto state = issue.advance(a, pc + i * 4);
-            prefix[i] = state | issue.clocks << 17;
+            auto next = state | issue.clocks << 17;
+            if constexpr (quick) {
+                // Once the dependencies match, only the cumulative clocks can differ.
+                if (prepared && (prefix[i] & 0x1ffff) == state) {
+                    if (unsigned diff = next - prefix[i])
+                        for (; i < length; ++i) prefix[i] += diff;
+                    return;
+                }
+            }
+            prefix[i] = next;
         }
     }
 };
@@ -136,17 +175,34 @@ struct DispatchMemory {
     unsigned recent = ~0u;
     bool dirty = false;
 
-    // Mappings, ASID and the flat RAM window are stable over this grant.
-    // Keep read and write permissions separate for a load followed by a store.
-    struct Mapping {
-        unsigned page = ~0u;
-        unsigned frame;
-        bool writable, bypass, port;
-    } maps[8]{};
+    using Mapping = MipsCpu::DispatchMap;
+#if FROND_MIPS_MAPS && !defined(FROND_MIPS_DYNARMIC_TRACE)
+    Mapping* maps = c.dispatchCache.maps;
+
+    void begin() {
+        auto& cache = c.dispatchCache;
+        unsigned context = uint8_t(c.cp0.reg[10]) | unsigned(kernel) << 8 |
+                           (unsigned(c.cp0.reg[12]) & 4) << 7;
+        if (!++cache.grant || !runner.fast || cache.changed ||
+            cache.context != context || cache.size != ram.size) {
+            for (auto& m : cache.maps) m.page = ~0u;
+            cache.context = context;
+            cache.size = ram.size;
+            cache.changed = false;
+        }
+    }
+#else
+    // Traces need a private copy to roll back speculative translations.
+    Mapping maps[8]{};
+#endif
 
     Mapping& mapping(unsigned va) {
         unsigned page = va >> 10;
-        return maps[(page ^ page >> 3) & 7];
+        auto& m = maps[Mapping::slot(page)];
+#if FROND_MIPS_MAPS && !defined(FROND_MIPS_DYNARMIC_TRACE)
+        if (m.page == page) m.grant = c.dispatchCache.grant;
+#endif
+        return m;
     }
 
     [[gnu::noinline]] bool resolve(unsigned va, Mapping& map) {
@@ -159,10 +215,10 @@ struct DispatchMemory {
         }
         if (uint64_t(entry.frame) + 1024 > ram.size) {
             if (!entry.uncached || entry.frame < ram.size) return false;
-            map = {va >> 10, entry.frame, entry.dirty, true, true};
-            return true;
+            map = {va >> 10, entry.frame, entry.dirty, true, true, c.dispatchCache.grant};
+        } else {
+            map = {va >> 10, entry.frame, entry.dirty, entry.uncached, false, c.dispatchCache.grant};
         }
-        map = {va >> 10, entry.frame, entry.dirty, entry.uncached, false};
         return true;
     }
 
@@ -189,7 +245,7 @@ struct DispatchMemory {
         return true;
     }
 
-    template<bool tracing, unsigned bytes, bool store, bool sign = false, bool partial = false>
+    template<bool tracing, bool quick, unsigned bytes, bool store, bool sign = false, bool partial = false>
     bool transfer(unsigned va, uint64_t& data, bool left = false) {
 #if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
         if constexpr (tracing) {
@@ -262,10 +318,11 @@ struct DispatchMemory {
         }
 
         // No changes to mappings or cache controls within the grant.
-        if (!bypass && (recent != va >> 4 || (store && !dirty))) {
+        if (!(quick && tagless) && !bypass && (recent != va >> 4 || (store && !dirty))) {
             recent = va >> 4;
             dirty = store;
-            touch<store ? MipsBus::Write : MipsBus::Read>(c, va, addr, size);
+            if constexpr (quick) quickTouch<store ? MipsBus::Write : MipsBus::Read>(c, va, addr, size);
+            else touch<store ? MipsBus::Write : MipsBus::Read>(c, va, addr, size);
         }
         return true;
     }
@@ -310,7 +367,7 @@ DispatchBlock* dispatchTable(unsigned physical) {
     return dispatchPages.get() + index * 256;
 }
 
-template<bool tracing = false, bool playback = false>
+template<bool tracing = false, bool playback = false, bool quick = false>
 [[gnu::noinline]] unsigned dispatchPage(MipsCpu& c, MipsBus::FlatRam ram, unsigned& pa,
                                        unsigned room, uint32_t& last, bool& fallback, unsigned& start) {
     // Index by the primary opcode or SPECIAL function + 64. The fused
@@ -351,6 +408,9 @@ template<bool tracing = false, bool playback = false>
                      t.pairDest << 11 | unsigned(t.pair) << 16;
     unsigned pairPc = t.pairPc;
     DispatchMemory mem{*this, c, ram, physical, c.kernel(), (v[16] & 7) == 2};
+#if FROND_MIPS_MAPS && !defined(FROND_MIPS_DYNARMIC_TRACE)
+    mem.begin();
+#endif
     r[0] = 0;
 
     // Replay and ordinary dispatch share page changes and loop shortcuts.
@@ -444,6 +504,15 @@ template<bool tracing = false, bool playback = false>
             auto p = code + (pc & 1023);
             bool changed = !block->span || memcmp(block->words, p, 4 * block->span);
             if (changed) block->prepare(p, pc, page);
+            changed |= block->quickHandlers != quick;
+            block->quickHandlers = quick;
+            if constexpr (quick && !tagless) {
+                if (changed && block->length) {
+                    unsigned first = (pc & 1023) >> 5;
+                    unsigned end = ((pc & 1023) + 4 * (block->length - 1)) >> 5;
+                    block->fetchMask = (~0u << first) & (~0u >> (31 - end));
+                }
+            }
 #if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
             // Labels belong to a particular dispatchPage instantiation.
             if constexpr (playback) {
@@ -508,37 +577,37 @@ template<bool tracing = false, bool playback = false>
         opSltu: r[op->dest] = r[op->rs] < r[op->rt]; MIPS_DISPATCH_NEXT();
 
         opLb:
-            if (!mem.transfer<tracing, 1, false, true>(r[op->rs] + op->imm, op->dest ? r[op->dest] : discard)) goto stop;
+            if (!mem.transfer<tracing, quick, 1, false, true>(r[op->rs] + op->imm, op->dest ? r[op->dest] : discard)) goto stop;
             MIPS_DISPATCH_NEXT();
         opLh:
-            if (!mem.transfer<tracing, 2, false, true>(r[op->rs] + op->imm, op->dest ? r[op->dest] : discard)) goto stop;
+            if (!mem.transfer<tracing, quick, 2, false, true>(r[op->rs] + op->imm, op->dest ? r[op->dest] : discard)) goto stop;
             MIPS_DISPATCH_NEXT();
         opPartialLoad:
             discard = 0;
-            if (!mem.transfer<tracing, 4, false, false, true>(r[op->rs] + op->imm,
+            if (!mem.transfer<tracing, quick, 4, false, false, true>(r[op->rs] + op->imm,
                 op->dest ? r[op->dest] : discard, op->kind == 34)) goto stop;
             MIPS_DISPATCH_NEXT();
         opPartialStore:
-            if (!mem.transfer<tracing, 4, true, false, true>(r[op->rs] + op->imm,
+            if (!mem.transfer<tracing, quick, 4, true, false, true>(r[op->rs] + op->imm,
                 r[op->dest], op->kind == 42)) goto stop;
             MIPS_DISPATCH_NEXT();
         opLw:
-            if (!mem.transfer<tracing, 4, false>(r[op->rs] + op->imm, op->dest ? r[op->dest] : discard)) goto stop;
+            if (!mem.transfer<tracing, quick, 4, false>(r[op->rs] + op->imm, op->dest ? r[op->dest] : discard)) goto stop;
             MIPS_DISPATCH_NEXT();
         opLbu:
-            if (!mem.transfer<tracing, 1, false>(r[op->rs] + op->imm, op->dest ? r[op->dest] : discard)) goto stop;
+            if (!mem.transfer<tracing, quick, 1, false>(r[op->rs] + op->imm, op->dest ? r[op->dest] : discard)) goto stop;
             MIPS_DISPATCH_NEXT();
         opLhu:
-            if (!mem.transfer<tracing, 2, false>(r[op->rs] + op->imm, op->dest ? r[op->dest] : discard)) goto stop;
+            if (!mem.transfer<tracing, quick, 2, false>(r[op->rs] + op->imm, op->dest ? r[op->dest] : discard)) goto stop;
             MIPS_DISPATCH_NEXT();
         opSb:
-            if (!mem.transfer<tracing, 1, true>(r[op->rs] + op->imm, r[op->dest])) goto stop;
+            if (!mem.transfer<tracing, quick, 1, true>(r[op->rs] + op->imm, r[op->dest])) goto stop;
             MIPS_DISPATCH_NEXT();
         opSh:
-            if (!mem.transfer<tracing, 2, true>(r[op->rs] + op->imm, r[op->dest])) goto stop;
+            if (!mem.transfer<tracing, quick, 2, true>(r[op->rs] + op->imm, r[op->dest])) goto stop;
             MIPS_DISPATCH_NEXT();
         opSw:
-            if (!mem.transfer<tracing, 4, true>(r[op->rs] + op->imm, r[op->dest])) goto stop;
+            if (!mem.transfer<tracing, quick, 4, true>(r[op->rs] + op->imm, r[op->dest])) goto stop;
             MIPS_DISPATCH_NEXT();
 
         twoAdd:
@@ -551,13 +620,13 @@ template<bool tracing = false, bool playback = false>
             MIPS_DISPATCH_NEXT();
         twoWord: {
             bool store = op->kind == DispatchBlock::TwoStore;
-            if (!(store ? mem.transfer<tracing, 4, true>(r[op->rs] + op->imm, r[op->dest]) :
-                          mem.transfer<tracing, 4, false>(r[op->rs] + op->imm, r[op->dest]))) goto stop;
+            if (!(store ? mem.transfer<tracing, quick, 4, true>(r[op->rs] + op->imm, r[op->dest]) :
+                          mem.transfer<tracing, quick, 4, false>(r[op->rs] + op->imm, r[op->dest]))) goto stop;
             if (i + 1 < n) {
                 auto b = block->ops[++i];
                 unsigned va = r[b.rs] + b.imm;
-                if (!(store ? mem.transfer<tracing, 4, true>(va, r[b.dest]) :
-                              mem.transfer<tracing, 4, false>(va, b.dest ? r[b.dest] : discard))) goto stop;
+                if (!(store ? mem.transfer<tracing, quick, 4, true>(va, r[b.dest]) :
+                              mem.transfer<tracing, quick, 4, false>(va, b.dest ? r[b.dest] : discard))) goto stop;
                 ++dispatchFused;
             }
             MIPS_DISPATCH_NEXT();
@@ -579,7 +648,8 @@ template<bool tracing = false, bool playback = false>
 #if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
             if constexpr (tracing) branchTaken = taken;
 #endif
-            c.predict(taken, target);
+            if constexpr (quick) clocks += taken * (vr4130Timing.taken - 1);
+            else c.predict(taken, target);
             branched = true;
             c.target = taken ? target : here + 8;
             slot = i + 1 == n;
@@ -620,7 +690,8 @@ template<bool tracing = false, bool playback = false>
 #if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
             if constexpr (tracing) branchTaken = taken;
 #endif
-            c.predict(taken, target);
+            if constexpr (quick) clocks += taken * (vr4130Timing.taken - 1);
+            else c.predict(taken, target);
             if (!taken && likely) {
                 next = here + 8;
                 n = i + 1;
@@ -653,7 +724,7 @@ template<bool tracing = false, bool playback = false>
 
         // The prior ALU destination only matters if the first op can pair.
         unsigned key = pc == pairPc && (state & 65536) ? state : state & 0x7ff;
-        if (block->before != key) block->timing(key, pc);
+        if (block->before != key) block->timing<quick>(key, pc);
         auto prefix = block->prefix[n - 1];
         state = prefix & 0x1ffff;
         clocks += prefix >> 17;
@@ -663,17 +734,27 @@ template<bool tracing = false, bool playback = false>
         c.pc = next;
         c.refill = false;
         c.cop = 0;
-        auto kind = block->words[n - 1] >> 26;
-        bool bypass = kind >= 32 && kind <= 46 && c.uncached;
+        bool bypass;
+        if constexpr (quick) bypass = (block->memoryMask >> (n - 1)) & c.uncached;
+        else {
+            auto kind = block->words[n - 1] >> 26;
+            bypass = kind >= 32 && kind <= 46 && c.uncached;
+        }
         c.uncached = false;
         // Different lines in a page cannot evict each other in this I-cache.
-        unsigned first = (pc & 1023) >> shift, end = (last & 1023) >> shift;
-        uint64_t lines = (~uint64_t(0) << first) & (~uint64_t(0) >> (63 - end));
-        for (auto bits = lines & ~fetched; bits; bits &= bits - 1) {
-            unsigned offset = __builtin_ctzll(bits) << shift;
-            touch<MipsBus::Fetch>(c, (pc & ~1023u) | offset, physical | offset, 4);
+        if constexpr (quick && !tagless) {
+            auto& fetch = t.recent.instruction[(pc >> 10) & 7];
+            if (fetch.physical != physical || (block->fetchMask & ~fetch.mask))
+                updateFetch(c, fetch, pc, physical, last, block->fetchMask);
+        } else if constexpr (!quick) {
+            unsigned first = (pc & 1023) >> shift, end = (last & 1023) >> shift;
+            uint64_t lines = (~uint64_t(0) << first) & (~uint64_t(0) >> (63 - end));
+            for (auto bits = lines & ~fetched; bits; bits &= bits - 1) {
+                unsigned offset = __builtin_ctzll(bits) << shift;
+                touch<MipsBus::Fetch>(c, (pc & ~1023u) | offset, physical | offset, 4);
+            }
+            fetched |= lines;
         }
-        fetched |= lines;
         c.uncached = bypass;
         count += n;
         dispatchGroups += n > 1;

@@ -85,6 +85,20 @@ class MipsCpu {
         bool valid{}, dirty{}, uncached{};
     } soft[64]{};
     uint64_t softPresent{};  // Clear all cached translations in one store.
+    // Zero-based offsets only. The board supplies a new RAM view each grant.
+    struct DispatchMap {
+        unsigned page = ~0u;
+        unsigned frame;
+        bool writable, bypass, port;
+        uint8_t grant{};
+        static unsigned slot(unsigned page) { return (page ^ page >> 3) & 7; }
+    };
+    struct {
+        DispatchMap maps[8]{};
+        unsigned context{}, size{};
+        uint8_t grant{};
+        bool changed = true;
+    } dispatchCache;
     // Host lookup only. Scan each slot until its first indexed write after a flush.
     uint32_t tlbBuckets[64]{}, unindexed = ~0u;
     void clearSoftTranslations();

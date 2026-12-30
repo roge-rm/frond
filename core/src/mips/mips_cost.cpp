@@ -84,7 +84,9 @@ void MipsCpu::access(MipsBus::Access kind, uint32_t va, uint32_t pa, unsigned by
     auto tags = data ? cost.data : cost.instruction;
     unsigned span = size / (two ? 2 : 1);
     unsigned shift = line == 32 ? 5 : 4;
-    auto first = tags + ((va & (span - 1)) >> shift);
+    unsigned index = (va & (span - 1)) >> shift;
+    cost.recent.invalidate(data, index, shift);
+    auto first = tags + index;
     unsigned stride = span >> shift;
     auto matches = [&](unsigned value) {
         return (value & valid) && (value & mask) == (pa & mask);

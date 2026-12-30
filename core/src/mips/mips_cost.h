@@ -25,4 +25,19 @@ struct MipsCost {
         uint32_t pc{}, target{};
         bool valid{};
     } history[8]{};
+
+    // Last physical tag used in each VR4131 set with 32-byte I and 16-byte D lines.
+    // CACHE and other line sizes can change the same tag slots between grants.
+    struct Recent {
+        struct Fetch {
+            uint32_t physical, mask;
+        } instruction[8]{};
+        uint32_t data[512]{};
+        void invalidate(bool writeOrRead, unsigned index, unsigned shift) {
+            if (writeOrRead) {
+                data[index & 511] = 0;
+                if (shift == 5) data[(index & 255) + 256] = 0;
+            } else instruction[(index >> 5) & 7].mask &= ~(1u << (index & 31));
+        }
+    } recent;
 };
