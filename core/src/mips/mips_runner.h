@@ -722,12 +722,16 @@ class MipsRunner {
         uint64_t busy = c.bus.pollClocks(page.frame | (addr & 1023));
         if (!busy) return 0;
         // Three issues, two load-use stalls and one taken branch clock.
+        unsigned period = 6;
+#if FROND_BE300_READS
+        if (c.fillCost) period += c.bus.readStall(page.frame | (addr & 1023), 4);
+#endif
         auto room = std::min({busy - 1, deadline - t.cycles, uint64_t(clockBudget())});
-        unsigned laps = std::min<uint64_t>(left / 3, room / 6);
+        unsigned laps = std::min<uint64_t>(left / 3, room / period);
         if (!laps) return 0;
         // Some clients reserve eight extra clocks at the end of a batch.
-        if (!canBatch(pc, laps * 6)) {
-            if (laps <= 2 || !canBatch(pc, (laps - 2) * 6)) return 0;
+        if (!canBatch(pc, laps * period)) {
+            if (laps <= 2 || !canBatch(pc, (laps - 2) * period)) return 0;
             laps -= 2;
         }
         unsigned pa;
@@ -748,7 +752,7 @@ class MipsRunner {
         t.pairDest = 24;
         t.pair = t.store = false;
         t.previousLoad = 0;
-        t.cycles += 6 * laps;
+        t.cycles += period * laps;
         unsigned n = 3 * laps;
         v[1] = 31 - (31 - unsigned(v[1]) + n) % (32 - unsigned(v[6]));
         c.retired += n;

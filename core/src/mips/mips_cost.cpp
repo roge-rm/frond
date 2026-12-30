@@ -74,6 +74,9 @@ void MipsCpu::predict(bool taken, uint32_t destination) {
 void MipsCpu::access(MipsBus::Access kind, uint32_t va, uint32_t pa, unsigned bytes, int action) {
     if (action < 0 && uncached) {
         cost.cycles += bus.waitCycles(kind, pa, bytes);
+#if FROND_BE300_READS
+        if (fillCost && kind != MipsBus::Write) cost.cycles += bus.readStall(pa, bytes);
+#endif
         return;
     }
     bool data = kind != MipsBus::Fetch;

@@ -607,6 +607,19 @@ struct Be300Board : MipsBus {
     }
 
 #if FROND_BE300_SDRAM
+#if FROND_BE300_READS
+    bool ramReadTiming{}, ioReadTiming{};
+    unsigned readStall(uint32_t pa, unsigned bytes) const override {
+        // Stock 32-bit bus, two PClocks per VTClock. Count the last word touched.
+        unsigned extra = ((pa & 3) + bytes - 1) / 4;
+        if (ramReadTiming && uint64_t(pa) + bytes <= ram.size())
+            return 2 * (2 + 2 + extra);  // TRCD and CAS, consecutive SDRAM beats.
+        if (ioReadTiming && pa >= 0x0a000000 && uint64_t(pa) + bytes <= 0x0a000000 + asic.size())
+            // IO0SPEEDREG 0x1242. Assume IORDY, overlap the final two hold clocks.
+            return 2 * (3 + 3 + 5 + 13 * extra);
+        return 0;
+    }
+#endif
     FillCost fillCost() const override {
         return [](const MipsBus& bus, Access kind, uint32_t pa, unsigned bytes, uint32_t config) {
             if (uint64_t(pa) + bytes > static_cast<const Be300Board&>(bus).ram.size()) return 0u;

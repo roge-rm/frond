@@ -29,6 +29,13 @@ struct MipsBus {
     // Remaining PClocks for which an uncached word read returns 1.
     virtual uint64_t pollClocks(uint32_t) const { return 0; }
 #endif
+#if FROND_BE300_READS
+#if !FROND_BE300_SDRAM
+#error "BE-300 read timing needs the SDRAM runner"
+#endif
+    // Fast uncached reads. A dispatched word or smaller takes at most 22 extra PClocks.
+    virtual unsigned readStall(uint32_t, unsigned) const { return 0; }
+#endif
 #if FROND_BE300_SDRAM
     using FillCost = unsigned (*)(const MipsBus&, Access, uint32_t, unsigned, uint32_t);
     virtual FillCost fillCost() const { return nullptr; }

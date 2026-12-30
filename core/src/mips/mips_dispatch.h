@@ -242,6 +242,9 @@ struct DispatchMemory {
             if (!read || !read(c.bus, addr, bytes, value)) return false;
             data = bytes == 1 ? (sign ? int8_t(value) : uint8_t(value)) :
                    bytes == 2 ? (sign ? int16_t(value) : uint16_t(value)) : int32_t(value);
+#if FROND_BE300_READS
+            if (c.fillCost) c.cost.cycles += c.bus.readStall(addr, bytes);
+#endif
             ++runner.dispatchReads;
         }
         c.faultAddress = int32_t(va);
@@ -359,6 +362,9 @@ struct DispatchMemory {
                    sign && bytes == 2 ? int16_t(value) : int32_t(value);
         }
 
+#if FROND_BE300_READS
+        if (!store && bypass && c.fillCost) c.cost.cycles += c.bus.readStall(addr, size);
+#endif
         // Fast word hits use the per-set tags, so other widths must check
         // the same tags even when the last transfer here used this line.
         if constexpr (quick) {
