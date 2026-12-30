@@ -35,6 +35,7 @@
 #include <QAction>
 #include "ControlsEditor.h"
 #include "SettingsFile.h"
+#include "MachineBackup.h"
 #include <QInputDialog>
 #include <QCheckBox>
 #include <QCloseEvent>
@@ -272,9 +273,43 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     auto* displayLayout = panels->addPage(tr("Settings"));
     auto* connectionsLayout = panels->addPage(tr("Connections"));
     settingsDialog = new SettingsDialog(this);
+    autosaveTimer = new QTimer(this);
+    autosaveTimer->setObjectName("autosaveTimer");
+    auto* interval = settingsDialog->autosave;
+    interval->setCurrentIndex(std::max(0, interval->findData(settings.value("autosaveMinutes", 0).toInt())));
+    const auto schedule = [this, interval] {
+        autosaveTimer->stop();
+        const int minutes = interval->currentData().toInt();
+        if (minutes && client.running()) autosaveTimer->start(minutes * 60000);
+    };
+    connect(interval, &QComboBox::currentIndexChanged, this, [this, interval, schedule] {
+        settings.setValue("autosaveMinutes", interval->currentData());
+        schedule();
+    });
+    connect(&client, &DesktopClient::started, this, schedule);
+    connect(&client, &DesktopClient::finished, this, [this] {
+        autosaveTimer->stop();
+        autosaving = false;
+    });
+    connect(autosaveTimer, &QTimer::timeout, this, [this] {
+        if (!client.available() || busy || stopping || autosaving || sessionPath.isEmpty() ||
+            syncRunning || exchangeStage != ExchangeStage::None || cardMove.stage != CardMove::None ||
+            !startCards.isEmpty() || internalJob.active || palmBackup.active || deleteApp.active ||
+            QApplication::activeModalWidget() || QApplication::activePopupWidget()) return;
+        autosaving = true;
+        savingPath = sessionPath;
+        if (!send("save", sessionPath)) {
+            autosaving = false;
+            savingPath.clear();
+        }
+    });
     settingsDialog->resume->setChecked(settings.value("resume", true).toBool());
     connect(settingsDialog->resume, &QCheckBox::toggled, this, [this](bool enabled) { settings.setValue("resume", enabled); });
     settingsDialog->allowUnsupportedRoms->setChecked(settings.value("allowUnsupportedRoms", false).toBool());
+    settingsDialog->palmClipboard->setChecked(settings.value("palmClipboard", false).toBool());
+    connect(settingsDialog->palmClipboard, &QCheckBox::toggled, this, [this](bool enabled) {
+        settings.setValue("palmClipboard", enabled);
+    });
     settingsDialog->touchControls->setCurrentIndex(std::max(0, settingsDialog->touchControls->findData(appTouchControls())));
     connect(settingsDialog->touchControls, &QComboBox::currentIndexChanged, this, [this] {
         settings.setValue("touchControls", settingsDialog->touchControls->currentData().toString());
@@ -2101,6 +2136,10 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     auto* file = menuBar()->addMenu(tr("&File"));
     importAction = file->addAction(tr("&Import machine…"), this, &MainWindow::importSessionDialog);
     importAction->setShortcut(QKeySequence::Open);
+    backupAction = file->addAction(tr("Back up machines…"), this, [this] { machineBackup(false); });
+    restoreAction = file->addAction(tr("Restore machines…"), this, [this] { machineBackup(true); });
+    backupAction->setObjectName("backupMachines");
+    restoreAction->setObjectName("restoreMachines");
     file->addAction(tr("Export settings…"), this, &MainWindow::exportSettings)->setObjectName("exportSettingsAction");
     file->addAction(tr("Import settings…"), this, &MainWindow::importSettingsDialog)->setObjectName("importSettingsAction");
     file->addAction(tr("C&ards…"), this, [this] { showCards(); })->setObjectName("cardsAction");
@@ -2109,7 +2148,10 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     file->addAction(tr("Sync Manager…"), this, &MainWindow::showSyncManager)->setObjectName("syncManagerAction");
     file->addAction(tr("&Firmware…"), this, [this] { showFirmware(); });
     file->addAction(tr("S&tored firmware…"), this, [this] { showStoredFirmware(this, firmwareRoot(), sessionFolder()); })->setObjectName("storedFirmware");
-    file->addAction(tr("&Settings…"), this, [this] { settingsDialog->exec(); });
+    file->addAction(tr("&Settings…"), this, [this] {
+        settingsDialog->palmClipboard->setEnabled(!client.running() || !frondFirmware::runs68k(runningDevice));
+        settingsDialog->exec();
+    });
     file->addSeparator();
     file->addAction(tr("&Quit"), QKeySequence::Quit, this, &QWidget::close);
     auto* help = menuBar()->addMenu(tr("&Help"));
@@ -2342,6 +2384,13 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(&client, &DesktopClient::jobQuestion, this, &MainWindow::askJobQuestion);
     connect(&client, &DesktopClient::result, this, [this](QString command, bool ok, QString code, QString message) {
         if (client.property("danaCardRequest").toString()==command) return;
+        if (command == "save" && autosaving) {
+            autosaving = false;
+            if (!ok) {
+                autosaveTimer->stop();
+                message = tr("Autosave stopped for this session. %1").arg(message);
+            }
+        }
         // While stopping, a result that leaves the request slot free goes on to the save, whichever branch takes it.
         // The save and quit results lead the stop on themselves, as do a Files exchange and a card move.
         const auto saveWhenFree = qScopeGuard([this, command] {
@@ -3666,6 +3715,8 @@ void MainWindow::refresh() {
     for (QWidget* w : {static_cast<QWidget*>(holdLabel), static_cast<QWidget*>(holdToggle)})
         w->setToolTip(frontend.holdSupported ? QString() : frondFirmware::hardwareReason());
     importAction->setEnabled(!running && !busy);
+    backupAction->setEnabled(!running && !busy);
+    restoreAction->setEnabled(!running && !busy);
     network->setEnabled(enabled && supportsNetwork);
     const frondPeripheral::Peripherals peripherals{int(currentDevice())};
     keyboard->setEnabled(enabled && peripherals.keyboard(true, !keyboard->isChecked(), irda->currentData() != "off"));
@@ -5347,6 +5398,52 @@ QString MainWindow::importSession(const QString& path) {
     }
     return error;
 }
+void MainWindow::machineBackup(bool restore) {
+    if (client.running() || busy) return;
+    const auto folder = sessionFolder();
+    const auto filter = tr("Frond machine backups (*.zip)");
+    QList<frondSessions::Info> machines;
+    QString path;
+    if (restore) {
+        path = QFileDialog::getOpenFileName(this, tr("Restore machines"), {}, filter);
+        if (path.isEmpty() || !confirmVerb(this, tr("Restore machines"),
+            tr("Restore all machines as new copies? Existing machines will stay as they are."), tr("Restore"))) return;
+    } else {
+        QStringList skipped;
+        for (const auto& info : frondSessions::list(folder)) {
+            if (info.saved && !info.old) machines << info;
+            else skipped << info.name;
+        }
+        if (machines.isEmpty()) return failure(tr("There are no saved machines to back up."));
+        auto question = tr("Back up %1 saved machines with their settings and attached cards?").arg(machines.size());
+        if (!skipped.isEmpty()) question += "\n\n" + tr("Unsaved or older machines will be skipped.") + "\n" + skipped.join('\n');
+        if (!confirmVerb(this, tr("Back up machines"), question, tr("Back up"))) return;
+        path = QFileDialog::getSaveFileName(this, tr("Back up machines"),
+            QDir::homePath() + "/Frond " + QDate::currentDate().toString(Qt::ISODate) + ".zip", filter);
+        if (path.isEmpty()) return;
+        if (!path.endsWith(".zip", Qt::CaseInsensitive)) return failure(tr("Choose a ZIP file."));
+    }
+    if (client.running() || busy) return;
+    int count = machines.size();
+    busy = true;
+    refresh();
+    const auto error = runCardJob(this, restore ? tr("Restoring machines…") : tr("Backing up machines…"),
+        [&](const frondSessions::CopyProgress& progress) {
+            return restore ? frondBackup::restore(folder, path, count, progress)
+                           : frondBackup::save(machines, path, progress);
+        });
+    busy = false;
+    if (restore) {
+        frondCards::reconcile(folder);
+        refreshSessions();
+        if (cardsWindow) cardsWindow->refresh();
+    }
+    refresh();
+    if (error == frondSessions::cancelledText()) return;
+    if (!error.isEmpty()) failure(error);
+    else notify((restore ? tr("Machines restored: %1") : tr("Machines backed up: %1")).arg(count));
+}
+
 void MainWindow::importSessionDialog() {
     if (client.running()) return;
     const auto path = QFileDialog::getOpenFileName(this, tr("Import machine"), {}, tr("Frond machines (*.frond *.session *.zip);;All files (*)"));
@@ -5371,10 +5468,12 @@ QList<ControlsSource> MainWindow::controlsSources(const QString& excludePath, fr
 QJsonObject MainWindow::appSettingsObject() const {
     return frondSettingsFile::appObject(settings.value("resume", true).toBool(), settings.value("allowUnsupportedRoms", false).toBool(),
                                         settings.value("gdbServer", false).toBool(), settings.value("gdbPort", 2159).toInt(),
-                                        settings.value("gdbNetwork", false).toBool(), appTouchControls());
+                                        settings.value("gdbNetwork", false).toBool(), appTouchControls(),
+                                        settingsDialog->autosave->currentData().toInt());
 }
 void MainWindow::applyAppSettings(const QJsonObject& object) {
     // The dialog's boxes write the settings as they change.
+    settingsDialog->autosave->setCurrentIndex(settingsDialog->autosave->findData(object.value("autosaveMinutes").toInt()));
     settingsDialog->resume->setChecked(object.value("resume").toBool());
     settingsDialog->allowUnsupportedRoms->setChecked(object.value("allowUnsupportedRoms").toBool());
     settingsDialog->gdbServer->setChecked(object.value("debugger").toBool());
@@ -5969,6 +6068,7 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     if (m68k) {
         if (runningPreferences.contrastSet && frondFirmware::lcdContrast(startDevice))
             arguments << "--contrast" << QString::number(runningPreferences.contrast);
+        if (settingsDialog->palmClipboard->isChecked()) arguments << "--clipboard";
     } else if (runningPreferences.fastEngine && frondFirmware::engineChoice(startDevice)) arguments << "--engine" << "fast";
     else if (frondFirmware::coreDefaultsFast(startDevice)) arguments << "--engine" << "exact";
     if (const auto speed = frondSessions::speedForCore(runningPreferences, m68k); speed != "original") arguments << "--speed" << speed;

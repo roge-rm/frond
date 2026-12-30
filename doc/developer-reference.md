@@ -864,6 +864,14 @@ Breakpoints and snapshots aren't saved in sessions. On Android, Settings > Debug
 
 ## 68k Palms (frond-68k)
 
+### Clipboard
+
+`--clipboard` lets Palm apps read and replace host clipboard text while the emulator window has focus. It is off by default. Only enable it for trusted software. The limit is 1,000 Palm bytes. Pasting uses the Western Palm character set and converts line endings to LF. An absent, oversized or unencodable host clip leaves the Palm clipboard alone.
+
+For another host, supply synchronous UTF-8 callbacks in `frondDevice::HostClipboard` (`core/src/common/device/HostClipboard.h`). On the emulator thread set `Feature::SetClipboardIntegration(host.active())` before each `RunEmulation`, then call `frondDevice::ServicePalmClipboard(host)` from `core/src/cloudpilot/frond/PalmClipboard.h` immediately afterwards. The host's `allowed` callback checks user consent and foreground status. Return `std::nullopt` when reading is unavailable. Keep callbacks non-throwing and outside any guest calls. Disable integration at shutdown.
+
+### Running the 68k core
+
 `frond-68k` runs the 68k Palms on the CloudpilotEmu 68k core: the DragonBall EZ ones (Palm IIIx, IIIe, IIIxe, IIIc, V, Vx, m100, m105, Palm OS 3.1 to 4.1), the Palm III (the original DragonBall 328, Palm OS 3.0) and the DragonBall VZ ones (m125, m130, m500, c500, m505, m515, m520, Dana, Palm OS 4.0 and 4.1). It is a separate program from `frond`, built by `make out/frond-68k` (the cloudpilot sources with `FROND_68K=1`, no network proxy, readline or Fast engine) and shipped in the Debian package as `/usr/lib/frond/frond-68k-core` beside `frond-core`. The desktop and Android apps start it for 68k devices. Run it by hand like this:
 
 ```sh

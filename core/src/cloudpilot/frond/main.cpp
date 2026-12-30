@@ -124,6 +124,7 @@
 #include "savestate/SavestateLoader.h"
 #include "EmSystemState.h"
 #include "Feature.h"
+#include "PalmClipboard.h"
 #include "GdbStub.h"
 #include "HostLink.h"
 #include "../../common/build_flags.h"
@@ -234,6 +235,7 @@ struct Options {
     float windowScale{2};
     bool sound{true};
     bool disableRumble{false};
+    bool clipboard{false};
     optional<string> controllerMap;  // --controller-map, as ControllerMap.h encodes it
     optional<string> audioOutput;
     bool toneLog{false};
@@ -275,7 +277,7 @@ struct Options {
 void usage() {
     cerr << "usage: frond-68k [--rom] FILE [--device NAME] [--check-rom] [--run-for SECONDS]\n"
             "                 [--framebuffer-output PNG] [--input-replay FILE] [--speed original|1.5x|2x|3x|4x|uncapped]\n"
-            "                 [--contrast 0-100] [--window-scale 1-8] [--hide-buttons] [--no-sound] [--no-rumble] [--audio-output WAV]\n"
+            "                 [--contrast 0-100] [--window-scale 1-8] [--hide-buttons] [--no-sound] [--no-rumble] [--clipboard] [--audio-output WAV]\n"
             "                 [--controller-map KEY:BUTTON,...|none]\n"
             "                 [--pa1-trace NEW_CSV] [--trace-ir-remote]\n"
             "                 [--tone-log] [--serial off|pty|tcp:PORT|unix:PATH|sync|modem|ppp] [--usb off|pty|tcp:PORT|unix:PATH|sync]\n"
@@ -1303,6 +1305,7 @@ class Runner {
     }
 
     ~Runner() {
+        Feature::SetClipboardIntegration(false);
         if (options.irRemoteTrace) {
             if (auto* board = ModenaBoard()) board->TraceInfraredCarrier({});
         }
@@ -1760,6 +1763,22 @@ class Runner {
         return true;
     }
 
+    frondDevice::HostClipboard clipboard{
+        [this] {
+            return options.clipboard && window && !hidden && SDL_GetKeyboardFocus() == window &&
+                   !(SDL_GetWindowFlags(window) & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED));
+        },
+        []() -> optional<string> {
+            unique_ptr<char, decltype(&SDL_free)> text(SDL_GetClipboardText(), SDL_free);
+            if (!text || !*text) return {};
+            size_t n = 0;
+            while (n < 3 * cbdMaxTextLength && text.get()[n]) ++n;
+            if (text.get()[n]) return {};
+            return string(text.get(), n);
+        },
+        [](const string& text) { return SDL_SetClipboardText(text.c_str()) == 0; }
+    };
+
     // Runs up to cycles and moves guest time on.
     bool Step(uint32_t cycles) {
         if (frondCF::Modem::Active()) frondCF::Modem::Service(uint64_t(guestSeconds * 1e9));
@@ -1767,7 +1786,9 @@ class Runner {
         ServiceLinks();
         ServiceUsb();
         if(usbBridge.Host()) cycles=std::min(cycles,std::max(1u,uint32_t(gSession->GetClocksPerSecond()/100000)));
+        if (options.clipboard) Feature::SetClipboardIntegration(clipboard.active());
         const uint32_t done = gSession->RunEmulation(cycles);
+        if (options.clipboard && frondDevice::ServicePalmClipboard(clipboard) && !done) return true;
         if (!done) {
             if (gDebugger.IsStopped() && gdb) return true;
             if (gDebugger.IsStopped()) {
@@ -5589,6 +5610,8 @@ bool parseOptions(int argc, char** argv, Options& options) {
             options.windowScale = float(n);
         } else if (arg == "--no-sound" || arg == "-q") {
             options.sound = false;
+        } else if (arg == "--clipboard") {
+            options.clipboard = true;
         } else if (arg == "--no-rumble") {
             options.disableRumble = true;
         } else if (arg == "--no-web-pages") {

@@ -224,8 +224,50 @@ open class FrondActivity : SDLActivity() {
     @Volatile private var psionKeyboardLayout: String? = null
     @Volatile private var stopped = false
     val inBackground get() = stopped
-    // One save at a time: the background save and the save on back.
+    // Serialize periodic, background and final saves.
     private val saveLock = Any()
+    private val autosaveHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var autosaveFailed = false
+    private val autosaveTick = Runnable { autosave() }
+
+    private fun scheduleAutosave() {
+        autosaveHandler.removeCallbacks(autosaveTick)
+        if (!foreground || leaving || destroyed || autosaveFailed || !::settings.isInitialized) return
+        val minutes = settings.autosave.minutes
+        if (minutes > 0) autosaveHandler.postDelayed(autosaveTick, minutes * 60_000L)
+    }
+
+    private fun autosave() {
+        val path = sessionPath ?: return
+        val model = menuModel
+        if (!foreground || leaving || destroyed || model == null || !link.connectedOnce ||
+            bar.sheet != null || bar.menuOpen || bar.syncStarting || bar.syncRunning ||
+            SdCard.editing != null || !model.beginAutosave()) {
+            scheduleAutosave()
+            return
+        }
+        Thread({
+            val error = try {
+                synchronized(saveLock) {
+                    if (!foreground || leaving || destroyed) null else {
+                        val reply = link.request("save", path)
+                        if (reply.ok) { savedMachine(); null } else reply.message
+                    }
+                }
+            } catch (e: Exception) {
+                e.message ?: "Couldn't save the machine."
+            }
+            runOnUiThread {
+                model.finishAutosave()
+                if (error != null && !destroyed && !leaving) {
+                    autosaveFailed = true
+                    android.widget.Toast.makeText(this, "Autosave stopped for this session. $error",
+                        android.widget.Toast.LENGTH_LONG).show()
+                }
+                scheduleAutosave()
+            }
+        }, "FrondAutosave").start()
+    }
     // Sound as last sent to the core; Settings can change it while the Palm runs. UI thread only.
     @Volatile private var sound = true
     // Sends sound and display changes to the core in order.
@@ -578,6 +620,7 @@ open class FrondActivity : SDLActivity() {
         if (launchDevice().aximX51v) arguments += machineSettings.hostGpu3dArguments()
         if (launchDevice().webPages) arguments += machineSettings.webPagesArguments(machineFolder())
         arguments += listOf("--window-background", BACKGROUND_HEX)
+        if (device.runs68k && settings.palmClipboard) arguments += "--clipboard"
         // The core turns the Zodiac's view with its OS only when the app turns with it too.
         if (launchDevice().zodiac && !followsProgram()) arguments += listOf("--view-turn", "window")
         arguments += machineSettings.audioArguments(launchDevice().lowLatencyAudio, audioPeriod()) { fastAudioQualified() }
@@ -1123,6 +1166,7 @@ open class FrondActivity : SDLActivity() {
 
     override fun onPause() {
         foreground = false
+        autosaveHandler.removeCallbacks(autosaveTick)
         microphoneResume++
         pendingMicrophone = false
         if (launchDevice().hostAudio.microphone && link.connectedOnce) {
@@ -1537,6 +1581,7 @@ open class FrondActivity : SDLActivity() {
     override fun onResume() {
         super.onResume()
         foreground = true
+        scheduleAutosave()
         finishCameraPermission()
         reloadControllerMaps()
         applyImmersive()

@@ -205,6 +205,14 @@ class RunningModel(
     // Cancel runs cancel.
     @Volatile private var linkCancel: (() -> Unit)? = null
 
+    fun beginAutosave(): Boolean {
+        if (busy != null || waitingForGdb) return false
+        busy = "Saving"
+        return true
+    }
+
+    fun finishAutosave() { busy = null }
+
     fun beginLinkJob(label: String, newtonDock: Boolean = false, cancel: () -> Unit): Boolean {
         if (busy != null) return false
         busy = label

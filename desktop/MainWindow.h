@@ -84,6 +84,7 @@ class MainWindow : public QMainWindow {
     void addDevice();
     bool ensureFirmware(frondFirmware::Device device);
     void importSessionDialog();
+    void machineBackup(bool restore);
     // Settings export and import: the app's and each machine's, in the file SettingsFile.h describes.
     void exportSettings();
     void importSettingsDialog();
@@ -456,12 +457,16 @@ class MainWindow : public QMainWindow {
     QLabel* emptyNote;
     QPushButton* addButton;
     SettingsDialog* settingsDialog;
+    QTimer* autosaveTimer;
+    bool autosaving{false};
     QPushButton *startButton, *stopButton, *forceButton;
     QCheckBox* keyboard;
     frondSessions::Preferences runningPreferences;
     QPlainTextEdit* log;
     QList<QWidget*> runningButtons;
     QAction* importAction;
+    QAction* backupAction;
+    QAction* restoreAction;
     // Installs the bundled FrondBench.prc through the same path as a chosen file.
     void installFrondBench();
     QAction* installBenchAction = nullptr;

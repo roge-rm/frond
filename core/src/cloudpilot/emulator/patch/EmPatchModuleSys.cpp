@@ -27,7 +27,7 @@
 #include "SuspendContextClipboardCopy.h"
 #include "SuspendContextClipboardPaste.h"
 #include "SuspendManager.h"
-#include "encoding.h"
+#include "sync/PimRecord.h"
 
 // #define LOGGING
 #ifdef LOGGING
@@ -174,7 +174,9 @@ namespace {
         EmAssert(gSession);
 
         if (Feature::GetClipboardIntegration() && !gSession->IsNested()) {
-            SuspendManager::Suspend<SuspendContextClipboardPaste>();
+            CALLED_SETUP("emuptr", "const ClipboardFormatType format, UInt16* length");
+            CALLED_GET_PARAM_VAL(ClipboardFormatType, format);
+            if (format == clipboardText) SuspendManager::Suspend<SuspendContextClipboardPaste>();
         }
 
         return kExecuteROM;
@@ -488,22 +490,22 @@ namespace {
     }
 
     void DispatchCopyClipboard() {
-        UInt16 length;
+        UInt16 length = 0;
         emuptr dataHdl = ClipboardGetItem(clipboardText, &length);
 
+        if (length > cbdMaxTextLength) return;
         if (length > 0) {
+            if (!dataHdl) return;
             emuptr dataPtr = MemHandleLock(dataHdl);
 
             if (dataPtr) {
-                unique_ptr<char[]> dataCopy = make_unique<char[]>(length + 1);
-                dataCopy[length] = 0;
-
-                EmMem_memcpy(static_cast<void*>(dataCopy.get()), dataPtr, length);
+                frondSync::Bytes dataCopy(length);
+                EmMem_memcpy(static_cast<void*>(dataCopy.data()), dataPtr, length);
 
                 MemHandleUnlock(dataHdl);
 
-                SuspendManager::Suspend<SuspendContextClipboardCopy>(
-                    Isolatin1ToUtf8(dataCopy.get()));
+                const auto text = frondSync::PalmPimText(dataCopy);
+                if (text.find('\0') == string::npos) SuspendManager::Suspend<SuspendContextClipboardCopy>(text);
             }
         } else {
             SuspendManager::Suspend<SuspendContextClipboardCopy>("");
@@ -512,14 +514,18 @@ namespace {
 
     void TailpatchClipboardAddItem() {
         EmAssert(gSession);
-
-        if (Feature::GetClipboardIntegration() && !gSession->IsNested()) DispatchCopyClipboard();
+        if (!Feature::GetClipboardIntegration() || gSession->IsNested()) return;
+        CALLED_SETUP("void", "const ClipboardFormatType format, const void* ptr, UInt16 length");
+        CALLED_GET_PARAM_VAL(ClipboardFormatType, format);
+        if (format == clipboardText) DispatchCopyClipboard();
     }
 
     void TailpatchClipboardAppendItem() {
         EmAssert(gSession);
-
-        if (Feature::GetClipboardIntegration() && !gSession->IsNested()) DispatchCopyClipboard();
+        if (!Feature::GetClipboardIntegration() || gSession->IsNested()) return;
+        CALLED_SETUP("void", "const ClipboardFormatType format, const void* ptr, UInt16 length");
+        CALLED_GET_PARAM_VAL(ClipboardFormatType, format);
+        if (format == clipboardText) DispatchCopyClipboard();
     }
 
     CallROMType HeadpatchHwrIRQ4Handler() {

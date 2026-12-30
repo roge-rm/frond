@@ -814,13 +814,22 @@ Choose **Virtual Wi-Fi** under **Network**. In the Zaurus Network settings, add 
 
 For **PC Link**, open the Zaurus PC Link settings and choose **USB – TCP/IP (advanced)**. PC Link in Frond gives you access to mounted cards. You can attach the expansion jacket and import its CompactFlash image in the machine's storage controls.
 
+## Back up and restore machines
+
+Save and stop your machines. Choose **Back up machines…** from the File menu on desktop or the ⋮ menu on Android. Pick a new ZIP file. Frond includes saved machines it can open, their portable settings and the cards in their slots. A linked card returned to the drawer is included as an independent copy. Frond skips unsaved machines and saves from incompatible versions.
+
+Keep the ZIP private. It can contain firmware and personal data. Keep separate copies of unused cards, sync profiles and files outside the machines. Use **Export settings…** for app preferences.
+
+Choose **Restore machines…** and open the ZIP on either platform. Frond adds new copies and gives them free names. Existing machines stay as they are. If a machine fails to restore, the ones already restored stay in the list. Android needs temporary space for the ZIP as well as the restored machines.
+
 ## Running a machine
 
 On Linux the window shows the running machine's controls instead of the list, and the title is its name. Double-click a row, press Enter or click **Start** to start it.
 
 - **Save** (Ctrl+S) saves the machine. **Save a copy…** writes a separate snapshot and leaves the machine as it is.
 - **Save and stop** saves and goes back to the list. Closing the window saves too, and the next launch resumes the last machine if **Resume last machine on startup** is on (File → Settings…). On Android, leaving the machine saves it.
-- If saving fails Frond stays open and offers Retry, Cancel or Discard. There is no autosave, so a crash or power loss loses everything since the last save.
+- In Frond's **Settings**, set **Autosave** to every 1, 5, 10 or 30 minutes. It starts off. Each save updates the current machine. Frond skips a turn while busy, for example during sync. On Android the timer runs in the foreground. If an autosave fails, Frond tells you and stops the timer for that session. Save manually before closing.
+- **Share clipboard text with 68k Palms** is off by default. Turn it on in Frond's **Settings** before starting a machine. While its window has focus, apps on that Palm can read and replace your computer's or phone's clipboard text. Use this only with apps you trust. Sharing is limited to text that fits the Western Palm character set and 1,000 Palm bytes. Frond keeps this choice on the host when you export settings.
 - **Emulator log** shows the core's messages. It has a Copy button.
 - **Force stop…** shows up if the emulator stops answering (Linux only). It stops without saving.
 - **Rotate** turns the view, and the button bar stays under the screen.
