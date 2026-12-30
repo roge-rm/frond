@@ -1,8 +1,7 @@
 #ifndef FROND_POCKET_OUTLOOK_KIND_H
 #define FROND_POCKET_OUTLOOK_KIND_H
 
-// What both syncs of Pocket Outlook's records share (PocketOutlookSync.cpp and device/PocketOutlookPim.cpp): the kinds,
-// how a link keeps a record, and how records compare.
+// Pocket Outlook's record kinds, how a link keeps a record and how records compare.
 
 #include <algorithm>
 #include <map>
@@ -58,7 +57,8 @@ inline std::optional<RraRecord> Unpack(const std::string& text) {
 }
 inline std::string Pack(const RraRecord& raw) { return AirSyncBase64(EncodeRraRecord(raw)); }
 
-// A former link of the same handheld keeps the id it had there in front of the record, as "id:".
+// A former link keeps the handheld id as "id:". After a reset "?id:" is only a hint.
+// "!id:" means another match confirmed the numbering before an incomplete list ended.
 inline std::string Record(const std::string& text) { return text.substr(text.find(':') + 1); }
 inline uint32_t FormerId(const std::string& text) {
     return text.find(':') == std::string::npos ? 0 : uint32_t(std::strtoul(text.c_str(), nullptr, 10));

@@ -394,6 +394,8 @@ Lines are tab separated and end in a newline.
 
 Three requests with ID 0 get no reply: `cancel-files` (argument is the job ID of a running file job), `job-answer` (see [Sony Ericsson PC link](#sony-ericsson-pc-link)) and `panel-visible` (`on` or `off`).
 
+During organiser sync, a `sync-match` event asks whether two records are the same. Its JSON has a question `id`, the record `kind`, the fields on the `computer` and `device`, and an array of `allowed` choices. Keep this data out of logs. Send `job-answer` with ID 0 and the argument `match ID CHOICE`, using the question ID and one of `handheld`, `computer`, `both` or `defer`. Closing the question sends `defer`. An empty event closes it without an answer.
+
 Commands that touch files or the guest pause audio while they run and don't catch up the lost time.
 
 Error codes seen across commands: `argument`, `unsupported` (the device lacks it), `not-ready` (the Palm isn't at a point where it can take the call, try again), `asleep` (the Palm is asleep, see above), `busy`, `empty`, `cancelled`, `timeout`, `command` (unknown) and `failed`.
@@ -1123,6 +1125,25 @@ Use `frondRadio::MessagingCentre` in `core/src/common/radio/MessagingCentre.h`.
 - Use `Calls` for dialling, answering, hanging up and sending and receiving 8 kHz mono audio. Pass a cellular link for GSM. The default line echoes the CDMA test call.
 - Include `radio/MessagingFax.h` for `Fax`. Use `Publish` for each completed TIFF and `Pages` and `Read` with the machine’s cards folder. These operations also work when the machine is stopped.
 
+## Recovering organiser links
+
+When two unlinked records have the same contents as the handheld stores them, Frond links them one for one. A name, phone number, event title and date, task title or memo heading can suggest a match. A record with no candidate syncs as a new record.
+
+- In a device session, look for `SyncChange::possibleMatch` on a conflict. Set `JobControl::decideMatch` to handle these separately, or use `decide` for all conflicts. Check `allowed` before offering a choice. Private comparisons hide both records and rule out overwriting either one.
+- Return `handheld` or `computer` to use that version, `both` to keep the records separate or `defer` to ask again next time. With several candidates, keeping two separate can lead to another question. A missing answer defers the match. In a preview, pass decisions by change ID with the plan's token.
+- On Windows Mobile 5 and 6 a new or reset partnership can take an extra round. With two-way sync and existing profile records, Frond waits for the handheld's upload before offering unmatched records. A deferred match stays on hold across syncs.
+
+## Finding duplicate organiser records
+
+Sync the handheld first to include its latest changes. In Sync Manager open Find duplicates for that profile. After a merge or undo, sync again to apply the changes to the handheld. Each handheld uses its usual sync settings.
+
+For a client using `SyncProfile`, take the profile's `ProfileSyncLock` for each operation and release it while the user decides.
+
+- `FindDuplicates` returns identical pairs first, then possible matches. It includes records with separate handheld links. It leaves out private, archived and deleted records and records waiting for a sync decision or an unfinished write. A shared note, address and birthday, or time and place can suggest a pair after a name or title changes.
+- Pass `more` and advance `skip` by the number of pairs returned. Each page holds up to 100 pairs or about 8 MiB, with at least one pair when there are results. Start over after a change.
+- Pass a pair to `ResolveDuplicates` with the preferred record in `a`. It fills empty fields from `b` and marks `b` deleted. Only identical pairs can be merged in a batch. Pass true for `keepSeparate` to exclude a pair from later scans. Skipping a pair leaves it for another scan.
+- Offer `UndoDuplicates` when `canUndo` is true. The profile keeps one merge or batch across restarts. Undo checks the records again and refuses to overwrite later edits. If a merge or undo fails because the records changed, scan again.
+
 ## Organiser sync on a Palm
 
 `frondDevice::PalmSession` (`core/src/common/device/PalmDevice.h`) previews and syncs contacts, calendar, tasks and memos.
@@ -1131,7 +1152,7 @@ Use `frondRadio::MessagingCentre` in `core/src/common/radio/MessagingCentre.h`.
 - Call `PreviewSync`, show the plan, then call `Sync` with the plan's token in `expected`. If either side changed since, it ends with `changed` and you start again from a new preview.
 - Set `JobControl::decide` for conflicts and kinds with a preview rule. Return nothing until there is an answer, the session keeps the handheld on the line meanwhile. What you defer comes up again on the next sync, and the handheld keeps its own marks for that kind.
 - After `uncertain` or `disconnected`, open a new session and sync again. What did arrive is found there.
-- Set `SyncRequest::linkIdentical` for the first sync of a profile that lost its links. Identical records are linked one for one, and each batch of deletions is asked about in `decideRemovals`.
+- Set `SyncRequest::linkIdentical` for the first sync of a profile that lost its links. This also checks for contacts with a missing photo and asks about every batch of deletions in `decideRemovals`.
 - With a borrowed session, write the handheld's last sync computer (`WriteUserInfo`) and end the HotSync yourself.
 
 ## Organiser sync on a Pocket PC 2003

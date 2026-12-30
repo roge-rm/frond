@@ -73,6 +73,8 @@ struct JobControl {
     // under a rule or askAllRemovals is deferred.
     std::function<std::optional<bool>(const SyncRemovals&)> decideRemovals{};
     uint64_t deadlineMs{0};  // for the whole job, 0 for none
+    // For clients that only ask about uncertain links. Otherwise decide gets those too.
+    std::function<std::optional<SyncDecision>(const SyncChange&)> decideMatch{};
 };
 
 struct Skipped {

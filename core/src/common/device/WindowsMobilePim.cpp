@@ -238,6 +238,7 @@ class Job {
     SyncPlan MakePlan(AirSyncServer& server) {
         SyncJudge planned = judge;
         planned.decide = nullptr;
+        planned.decideMatch = nullptr;
         planned.decideRemovals = nullptr;
         planned.decisions.clear();
         SyncPlan plan;
@@ -278,6 +279,7 @@ class Job {
     void Run(AirSyncServer& server, JobReport& report) {
         Questions questions;
         judge.decide = questions.Wrap(judge.decide);
+        judge.decideMatch = questions.Wrap(judge.decideMatch);
         judge.decideRemovals = questions.Wrap(judge.decideRemovals);
         judge.wait = [&](bool answered) { return questions.Wait(answered); };
         server.SetJudge(judge);

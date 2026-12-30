@@ -67,6 +67,8 @@ struct AirSyncCounts {
 // question waits, and a record edited meanwhile is a new question.
 struct AirSyncReview {
     SyncJudge* judge{nullptr};
+    bool uploadFirst{false};
+    std::set<PimKind> collecting;  // folders awaiting the device's first upload
     std::map<std::string, SyncDecision> answers;  // by change id, a line end, and what it was asked about
     std::set<std::string> agreed;                 // records on their way to the device by an earlier answer
     std::map<std::string, std::string> batches;   // the deletions last asked about, by kind and side
@@ -148,7 +150,9 @@ class AirSyncServer {
     bool Finished() const;
     // The guest ends its whole sync when a folder's key or the folder list's is no longer known, and
     // starts that one again in its next sync. True, once for each, when it should be asked to.
-    bool StartAgain();
+    bool StartAgain(bool ended = false);
+    // A desktop connection can ask for a second round once the device has sent its own items.
+    void UploadFirst();
     void SetEmptyEstimateQuiet(std::chrono::milliseconds time) { emptyEstimateQuiet = time; }
     // Time since the guest last sent or took anything; the time since construction before the first one.
     std::chrono::steady_clock::duration Idle() const;
@@ -174,6 +178,7 @@ class AirSyncServer {
     bool ForgetOver(PimKind kind, std::string& error);
     void Trace(const std::string& text);
     void Active();
+    bool RoundFinished() const;
     // The folder's PIM action, read once per connection.
     PimAction Action(PimKind kind);
 

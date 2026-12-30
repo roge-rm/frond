@@ -26,6 +26,8 @@
 
 namespace frondSync {
 
+class SyncJudge;
+
 struct SyncMlStore {
     std::string name;            // the PC's name for the database, which the phone is set up with
     std::vector<PimKind> kinds;  // what the phone's database holds
@@ -46,6 +48,7 @@ class SyncMlServer {
     SyncMlServer(SyncProfile& profile, std::string deviceKey, std::string scope, std::vector<SyncMlStore> stores,
                  Progress progress = {});
     ~SyncMlServer();
+    SyncJudge* decisions{nullptr};  // optional answers for possible matches, borrowed during Handle
     // The reply to one message. Throws std::runtime_error, with the session's changes dropped.
     std::string Handle(const std::string& request);
     // Whether a store's session has ended and its changes are in the profile.

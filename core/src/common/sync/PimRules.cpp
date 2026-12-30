@@ -1,4 +1,5 @@
 #include "PimRules.h"
+#include "Sha256.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -24,6 +25,36 @@ void Blank(std::optional<PimRecord>& r) {
     r = left;
 }
 }  // namespace
+
+bool PossiblePimMatch(const PimRecord& local, const PimRecord& device) {
+    if (local.kind != device.kind) return false;
+    const auto keys = PimMatchKeys(local);
+    for (const auto& key : PimMatchKeys(device))
+        if (std::find(keys.begin(), keys.end(), key) != keys.end()) return true;
+    return false;
+}
+
+SyncChange PossibleChange(const PimRecord& local, const PimRecord& device, uint32_t id) {
+    SyncChange c;
+    c.kind = local.kind;
+    c.what = SyncChange::What::conflict;
+    c.possibleMatch = true;
+    c.computer = local;
+    c.device = device;
+    std::string data;
+    const auto append = [&](const auto& value) {
+        data += std::to_string(value.size()) + ":";
+        data.append(value.begin(), value.end());
+    };
+    append(device.category);
+    data += device.secret ? "1" : "0";
+    for (const auto& [key, value] : device.fields) append(key), append(value);
+    data += "|";
+    for (const auto& [key, value] : device.extras) append(key), append(value);
+    c.id = std::string(PimKindName(c.kind)) + ":match:" + std::to_string(local.id) + ":" + std::to_string(local.revision) +
+           ":" + std::to_string(id) + ":" + Sha256Hex(reinterpret_cast<const uint8_t*>(data.data()), data.size());
+    return c;
+}
 
 std::string SyncRemovalsId(PimKind kind, SyncSide from) {
     return std::string(PimKindName(kind)) + (from == SyncSide::device ? ":remove-device" : ":remove-computer");
@@ -157,13 +188,19 @@ SyncDecision SyncJudge::Choose(const SyncChange& c, SyncDecision usual) {
     const auto given = decisions.find(c.id);
     if (given != decisions.end()) return given->second;
     if (agreed) return usual;
+    if (c.possibleMatch && decideMatch) return Await(decideMatch, c);
     if (decide && (wanted || c.what == What::conflict)) return Await(decide, c);
     return wanted ? SyncDecision::defer : usual;
 }
 
 SyncDecision SyncJudge::Ask(SyncChange change, SyncDecision usual) {
+    if (change.possibleMatch) usual = SyncDecision::defer;
     Limit(change, Rule(change.kind));
     if ((change.computer && change.computer->secret) || (change.device && change.device->secret)) {
+        if (change.possibleMatch) {
+            for (auto d : {SyncDecision::handheld, SyncDecision::computer})
+                change.allowed.erase(std::remove(change.allowed.begin(), change.allowed.end(), d), change.allowed.end());
+        }
         Blank(change.computer);
         Blank(change.device);
     }

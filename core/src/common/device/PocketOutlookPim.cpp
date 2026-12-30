@@ -31,7 +31,7 @@ constexpr int sliceMs = 50;
 constexpr size_t readAtOnce = 16;           // records, between two looks for a cancel
 constexpr size_t mostBytes = 64 << 20;      // of one kind
 constexpr int mostRefusals = 2;             // each one ends the connections
-// Beside the partnership and per kind, as PocketOutlookSync's session keeps them (ActiveSync.cpp).
+// Beside the partnership and per kind in the profile.
 constexpr char markKey[] = "replication-mark", cutKey[] = "replication-cut", refusedKey[] = "refused", theirsKey[] = "theirs";
 // The records the handheld was given in the sync that has this mark, with what it had before.
 constexpr char sentKey[] = "sent";
@@ -48,7 +48,7 @@ void Must(bool ok, const std::string& why, ErrorCode code = ErrorCode::failed) {
 class Replication final : public OutlookReplication {
    public:
     Replication(const OutlookPimSession& s, std::unique_ptr<ByteLink> first, std::unique_ptr<ByteLink> second)
-        : alive(s.alive), givenUp(s.givenUp), network(s.network), command(*this, std::move(first)), data(*this, std::move(second)),
+        : alive(s.alive), givenUp(s.givenUp), network(*s.network), command(*this, std::move(first)), data(*this, std::move(second)),
           rra(command, data, {int(mobilePimWaits.answer.count()), int(mobilePimWaits.listed.count())}) {}
 
    private:
@@ -87,6 +87,7 @@ class Replication final : public OutlookReplication {
     Stream command, data;
 
    public:
+    RraClient& Client() override { return rra; }
     RraClient rra;
 };
 
@@ -107,9 +108,14 @@ struct Part {
 
     Shape shape;
     uint32_t type;
+    unsigned connection{0};
     PimAction action;
     std::map<uint32_t, Bytes> objects;  // each record as the handheld sent it
     std::map<uint32_t, bool> cut;       // and whether it left some of it out
+    std::map<uint32_t, std::string> unchanged;  // id and note path, if any
+    std::set<uint32_t> vanished;
+    unsigned untyped{0}, heldBack{0}, occurrences{0};
+    bool unfinished{false}, deletesWait{false};
     bool complete{false};               // it listed all it has
     std::map<uint32_t, RraRecord> raws;  // of the guests
     std::map<uint32_t, PimGuest> guests;
@@ -121,9 +127,10 @@ struct Part {
     std::map<uint32_t, RraRecord> before;  // what the links' records were
     std::map<int64_t, int64_t> revisions;  // of the profile's records of this kind, deleted ones too
     // Links that aren't in the profile as they count here, and what is settled by them.
-    std::vector<PimLink> added;
+    std::vector<PimLink> added, heldLinks;
     std::vector<int64_t> settled, former;
     std::set<int64_t> held;  // linked before, and a list that isn't whole doesn't have them, so they can still be there
+    bool writes{false};
     bool news{false};  // one of those says something new
     bool chosen{true};
     std::vector<std::string> refused;  // versions the handheld refused, the last one at the end
@@ -152,12 +159,13 @@ class Transaction {
 class Job {
    public:
     Job(OutlookPimSession& s, const SyncRequest& request, const JobControl& control, SyncJudge& judge, JobReport& report)
-        : s(s), request(request), control(control), judge(judge), report(report) {
-        if (control.deadlineMs) deadline = s.network.NowNs() + control.deadlineMs * 1000000;
+        : s(s), request(request), control(control), judge(judge), report(report), profile(s.hand ? s.hand->profile : ownProfile) {
+        if (control.deadlineMs) deadline = NowNs() + control.deadlineMs * 1000000;
     }
 
     void Run(bool preview) {
         Open();
+        incremental = !preview && !request.expected && !control.beforeFirstWrite;
         std::vector<const Kind*> wanted;
         for (const auto& kind : kindList)
             if (judge.Action(kind.kind, profile.GetPimAction(key, kind.kind)) != PimAction::skip) wanted.push_back(&kind);
@@ -165,20 +173,37 @@ class Job {
         if (!preview && !wanted.empty() && pairing.empty())
             Stop(ErrorCode::refused, "The handheld was connected as a guest. Ask for a partnership in Sync first.");
         if (!wanted.empty()) {
+            for (const auto* kind : wanted) subscribed.push_back(kind->kind);
             ReadMark();
             Reuse();
             Rra();
         }
-        for (const auto* kind : wanted) {
+        // A preview and a sync bound to its token must cover the same kinds.
+        const auto failed = [&](const Kind& kind, const Error& error) {
+            if (preview || request.expected || !s.alive() || error.code == ErrorCode::cancelled || error.code == ErrorCode::timedOut ||
+                error.code == ErrorCode::disconnected) throw Fail{error};
+            if (failure.ok()) failure = error;
+            if (s.hand && wanted.size() > 1) profile.Log(key, std::string("ActiveSync: Pocket Outlook: ") + kind.folder + ": " + error.message);
+        };
+        for (const auto* kind : wanted) try {
             const auto type = TypeOf(Rra(), *kind);
-            if (!type) continue;
+            if (!type) {
+                if (!kind->notes) Stop(ErrorCode::unsupported, std::string("The handheld doesn't sync ") + kind->plural + ".");
+                continue;
+            }
             std::optional<RraValue> zone;
             if (kind->zoned && !(zone = RraZone(ReadActiveSyncTimeZone(s.client))))
                 Stop(s.alive() ? ErrorCode::badData : ErrorCode::disconnected, "Couldn't read the handheld's time zone.");
-            parts.emplace_back(*kind, *type, judge.Action(kind->kind, profile.GetPimAction(key, kind->kind)), std::move(zone));
-            Read(parts.back());
+            Part part(*kind, *type, judge.Action(kind->kind, profile.GetPimAction(key, kind->kind)), std::move(zone));
+            Read(part);
+            ReadProfile(part);
+            parts.push_back(std::move(part));
+        } catch (const Fail& f) {
+            failed(*kind, f.error);
+        } catch (const std::runtime_error&) {
+            failed(*kind, {ErrorCode::failed, {}, 0, true, "Couldn't read the handheld's organiser."});
         }
-        for (auto& p : parts) ReadProfile(p);
+        if (parts.empty() && !failure.ok()) throw Fail{failure};
         const std::string token = Token();
         if (!preview && request.expected && *request.expected != token)
             Stop(ErrorCode::changed, "The handheld or the profile changed since the preview.");
@@ -202,38 +227,65 @@ class Job {
         s.shield(true);
         std::string error;
         // Refused while changes from the handheld wait in the other profile.
-        Must(library.Assign(key, info.id, error, "winmo"), error, ErrorCode::refused);
+        if (!request.within) Must(library.Assign(key, info.id, error, "winmo"), error, ErrorCode::refused);
         if (report.plan->writes) Prepare();
-        for (auto& p : parts) Write(p);
-        if (report.plan->writes) {
-            SetMark(true);
-            for (const auto& p : parts) SetCut(p.Of().kind, false);
+        for (auto& p : parts) {
+            try {
+                refusals = 0;
+                Write(p);
+                if (s.hand) Count(p);
+            } catch (const Fail& f) {
+                if (s.hand && f.error.code == ErrorCode::refused && refusals > mostRefusals) {
+                    p.unfinished = true;
+                    ++judge.Receipt(p.Of().kind).unsupported;
+                    Count(p);
+                    continue;
+                }
+                if (f.error.code == ErrorCode::uncertain) throw;
+                failed(p.Of(), f.error);
+                continue;
+            }
+            if (p.writes) {
+                SetMark(true);
+                SetCut(p.Of().kind, false);
+            }
         }
         Finish();
+        if (!failure.ok()) throw Fail{failure};
     }
     bool began{false};  // the pass that writes
 
    private:
     std::string Joined(std::string text) {
+        if (request.within) return text;
         const std::string note = profile.UpgradeNote();
         return note.empty() ? text : text + " " + note;
+    }
+    uint64_t NowNs() const {
+        if (s.network) return s.network->NowNs();
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
     }
     void Go(Stage stage, const std::string& item = {}, uint64_t done = 0) {
         if (!s.alive()) Stop(ErrorCode::disconnected, "The link to the handheld is gone.");
         if (began) return;
         if (control.progress) control.progress({stage, item, done, {}});
         if (s.cancelled()) Stop(ErrorCode::cancelled, "Cancelled.");
-        if (deadline && s.network.NowNs() >= deadline) Stop(ErrorCode::timedOut, "The sync took too long.");
+        if (deadline && NowNs() >= deadline) Stop(ErrorCode::timedOut, "The sync took too long.");
     }
     // While a question is open. The connections for replication need nothing, a handheld leaves them open while they're quiet.
     void Wait(bool answered) {
         const bool up = s.idle(answered ? 0 : 20);
         if (s.cancelled()) Stop(ErrorCode::cancelled, "Cancelled.");
         if (!up) Stop(ErrorCode::disconnected, "The link to the handheld is gone.");
-        if (deadline && s.network.NowNs() >= deadline) Stop(ErrorCode::timedOut, "The sync took too long.");
+        if (deadline && NowNs() >= deadline) Stop(ErrorCode::timedOut, "The sync took too long.");
     }
 
     void Open() {
+        if (s.hand) {
+            if (!request.within) Stop(ErrorCode::refused, "This sync has to go on within the one in hand.");
+            key = s.hand->key;
+            return;
+        }
         std::string error;
         Must(library.Open(request.root.empty() ? SyncManager::Get().Root() : request.root, error), error);
         if (s.guid.empty()) Stop(ErrorCode::refused, "The handheld has no id of its own, so it can't have a partnership.");
@@ -246,7 +298,7 @@ class Job {
             Must(library.CreateProfile(wanted, *chosen, error), error);
         }
         if (!chosen) Stop(ErrorCode::notFound, "The handheld's sync profile is gone. Choose one in Sync.");
-        Must(lock.Acquire(library.Root(), chosen->id, error), error, ErrorCode::busy);
+        if (!request.within) Must(lock.Acquire(library.Root(), chosen->id, error), error, ErrorCode::busy);
         const auto current = library.FindProfile(chosen->id);
         if (!current || current->folder != chosen->folder) Stop(ErrorCode::changed, "The sync profile changed.");
         info = *current;
@@ -261,8 +313,16 @@ class Job {
     // ---- The connections
 
     RraClient& Rra() {
-        if (s.replication) return static_cast<Replication&>(*s.replication).rra;
-        const auto listener = s.network.Listen(replicationPort);
+        if (s.replication && s.replication->Ended()) s.replication.reset();
+        if (s.replication) return s.replication->Client();
+        ++connection;
+        if (s.hand) {
+            s.replication = s.hand->connect();
+            auto& rra = s.replication->Client();
+            On([&] { PocketOutlookSubscribe(rra, subscribed); });
+            return rra;
+        }
+        const auto listener = s.network->Listen(replicationPort);
         if (!listener) Stop(ErrorCode::busy, "Port 5678 is in use.");
         uint32_t started = 0;
         if (!FrondRapiStartReplication(s.client, &started) || !started) {
@@ -270,10 +330,10 @@ class Job {
             Stop(ErrorCode::failed, "The handheld didn't start its organiser sync.");
         }
         std::unique_ptr<ByteLink> made[2];
-        const uint64_t end = s.network.NowNs() + uint64_t(mobilePimWaits.replication.count()) * 1000000;
+        const uint64_t end = NowNs() + uint64_t(mobilePimWaits.replication.count()) * 1000000;
         for (int have = 0; have < 2;) {
             Go(Stage::preparing);
-            if (s.network.NowNs() >= end) Stop(ErrorCode::timedOut, "The handheld didn't connect for its organiser sync.");
+            if (NowNs() >= end) Stop(ErrorCode::timedOut, "The handheld didn't connect for its organiser sync.");
             if ((made[have] = listener->Accept(20))) ++have;
         }
         auto fresh = std::make_unique<Replication>(s, std::move(made[0]), std::move(made[1]));
@@ -321,20 +381,23 @@ class Job {
     // ---- Reading
 
     void ReadMark() {
-        ours = FindLegacyPartnership(s.client, profile.PcId(), s.guid) == LegacyPartnership::ours;
+        ours = s.hand ? s.hand->pairedBefore : FindLegacyPartnership(s.client, profile.PcId(), s.guid) == LegacyPartnership::ours;
         const auto mark = ours ? LegacySyncMark(s.client, profile.PcId(), s.guid) : std::nullopt;
         const auto stored = "," + profile.DeviceValue(key, markKey) + ",";
         // With any other mark, or none, its records may not be the ones that were linked, as after a reset.
         known = mark && stored.find("," + std::to_string(*mark) + ",") != std::string::npos;
+        restored = mark && !known && stored != ",,";
         current = known ? mark : std::nullopt;
         const auto cut = profile.DeviceValue(key, cutKey);
         for (const auto& kind : kindList)
             if (cut == "1" || ("," + cut).find("," + std::string(kind.folder) + ",") != std::string::npos) wasCut.insert(kind.kind);
     }
 
-    // Every record the handheld lists of a kind, and any other that's linked.
+    // Trust the change list only for the same partnership after a completed sync. Previews
+    // read everything so their token also catches changes the handheld didn't announce.
     void Read(Part& p) {
         auto& rra = Rra();
+        p.connection = connection;
         const std::string item = PimKindName(p.Of().kind);
         On([&] { rra.Listed(p.type), rra.Seen(p.type); });
         p.objects.clear(), p.cut.clear();
@@ -353,14 +416,37 @@ class Job {
             }
         };
         const auto& listed = rra.Ids(p.type);
-        read({listed.begin(), listed.end()});
-        std::vector<uint32_t> others;
+        std::set<uint32_t> wanted = listed;
+        std::vector<uint32_t> missing;
+        p.unchanged.clear();
         std::string error;
-        if (known)
-            for (const auto& link : profile.PimLinks(ScopeOf(p), error))
-                if (!p.objects.count(link.guestId)) others.push_back(link.guestId);
-        Must(error.empty(), error);
-        read(others);
+        if (known) {
+            const auto at = ScopeOf(p);
+            const bool useMarks = incremental && p.action == PimAction::synchronize && !wasCut.count(p.Of().kind) &&
+                                  profile.PendingPimWrites(at, error).empty() && profile.PimLinks(at + "/former", error).empty();
+            Must(error.empty(), error);
+            for (const auto& link : profile.PimLinks(at, error)) {
+                const auto id = link.guestId;
+                if (!listed.count(id)) {
+                    missing.push_back(id);
+                    continue;
+                }
+                if (!useMarks || rra.Changed(p.type).count(id)) continue;
+                auto raw = Unpack(link.guestHash);
+                if (!raw || p.shape.Elsewhere(*raw)) continue;
+                const auto local = profile.FindPimRecord(link.recordId);
+                if (!local || Shape::Gone(*local) || local->revision != link.revision) continue;
+                wanted.erase(id);
+                p.unchanged.emplace(id, p.Of().notes ? RraNoteKey(RraNotePath(*raw)) : std::string());
+            }
+            Must(error.empty(), error);
+        }
+        read({wanted.begin(), wanted.end()});
+        // An unknown number can suppress the whole reply, so never mix it with listed records.
+        read(missing);
+        p.vanished.clear();
+        for (const auto id : wanted)
+            if (!p.objects.count(id)) p.vanished.insert(id);
         p.complete = rra.Complete(p.type);
     }
 
@@ -402,10 +488,17 @@ class Job {
         const std::string at = ScopeOf(p);
         std::string error;
         p.raws.clear(), p.guests.clear(), p.left.clear(), p.paths.clear(), p.theirs.clear(), p.links.clear(), p.before.clear();
-        p.revisions.clear(), p.added.clear(), p.settled.clear(), p.former.clear(), p.held.clear(), p.refused.clear();
-        p.unsupported = p.privates = 0;
+        p.revisions.clear(), p.added.clear(), p.heldLinks.clear(), p.settled.clear(), p.former.clear(), p.held.clear(), p.refused.clear();
+        p.unsupported = p.privates = p.untyped = p.heldBack = p.occurrences = 0;
+        p.unfinished = !p.vanished.empty();
+        p.deletesWait = p.action == PimAction::handheldOverwrites && wasCut.count(p.Of().kind);
+        p.left.insert(p.vanished.begin(), p.vanished.end());
+        for (const auto& [id, path] : p.unchanged) {
+            p.left.insert(id);
+            if (notes) p.paths.insert(path);
+        }
         p.news = false;
-        p.chosen = !notes || judge.Rule(PimKind::memos) || profile.PimActionChosen(key, PimKind::memos);
+        p.chosen = !notes || judge.Rule(PimKind::memos) || (s.hand && s.hand->sendMemos ? *s.hand->sendMemos : profile.PimActionChosen(key, PimKind::memos));
 
         std::vector<PimRecord> records;
         Must(profile.ReadPimRecords(p.Of().kind, true, records, error), error);
@@ -416,14 +509,23 @@ class Job {
         std::map<uint32_t, PimLink> stored;
         std::map<uint32_t, Was> links;
         std::map<int64_t, Was> former, pending;
+        std::map<uint32_t, int64_t> hints;
         for (const auto& link : profile.PimLinks(at + "/former", error)) {
+            const bool hint = link.guestHash.find_first_of("?!") == 0;
+            const auto id = FormerId(hint ? link.guestHash.substr(1) : link.guestHash);
+            if (id) hints[id] = link.recordId;
             former[link.recordId] = Known(known ? FormerId(link.guestHash) : 0, link.recordId, link.revision, link.guestHash);
             p.former.push_back(link.recordId);
         }
         for (auto& link : profile.PimLinks(at, error)) {
             auto was = Known(link.guestId, link.recordId, link.revision, link.guestHash);
             if (known) links[link.guestId] = std::move(was), stored[link.guestId] = std::move(link);
-            else was.id = 0, p.former.push_back(link.recordId), former[link.recordId] = std::move(was);
+            else {
+                hints[was.id] = was.record;
+                was.id = 0;
+                p.former.push_back(link.recordId);
+                former[link.recordId] = std::move(was);
+            }
         }
         for (const auto& sent : profile.PendingPimWrites(at, error)) {
             pending[sent.recordId] = Known(0, sent.recordId, sent.revision, sent.guestHash);
@@ -457,6 +559,8 @@ class Job {
             if (raw && notes) p.paths.insert(RraNoteKey(RraNotePath(*raw)));
             if (!raw) {
                 p.left.insert(id);
+                if (p.action == PimAction::handheldOverwrites && (!notes || p.cut.at(id))) p.unfinished = true;
+                if (notes && shown) ++p.untyped;
                 p.unsupported += shown;
                 bool unknown = false;
                 RraObject object;
@@ -464,6 +568,7 @@ class Job {
                 if (const auto note = notes ? ReadRraNote(object, unknown) : std::nullopt) p.paths.insert(RraNoteKey(RraNotePath(*note)));
                 continue;
             }
+            if (p.Of().kind == PimKind::calendar) p.occurrences += RraChangedOccurrences(*raw, was);
             p.raws.emplace(id, std::move(*raw));
             if (link == links.end()) others.push_back(id);
         }
@@ -494,13 +599,54 @@ class Job {
             }
             return false;
         });
-        Renamed(p, others, records, former, pending, linked, keep);
+        // A reset can reuse numbers. Look for another record that kept both its number and its contents.
+        bool confirmed = false;
+        for (const auto& [id, link] : links) {
+            if (confirmed || hints.empty()) break;
+            const auto hint = hints.find(id);
+            if (hint == hints.end() || hint->second != link.record || stored.count(id)) continue;
+            const auto& old = former.at(link.record).raw;
+            const auto current = p.raws.find(id);
+            if (current != p.raws.end() && old && shape.Same(*old, current->second)) confirmed = true;
+        }
+        // Only the old partnership or a match against a former link counts. A record added in
+        // the first sync after a reset says nothing about the numbers before the reset.
+        const auto trusted = [&](const Was& was) {
+            if (restored) return false;
+            return confirmed || (known ? was.text.find('!') == 0 : ours && was.text.find(':') == was.text.npos);
+        };
+        Renamed(p, others, records, former, pending, linked, hints, trusted, keep);
         for (const auto& [record, sent] : pending)
             if (!linked.count(record) && !p.complete)
                 Stop(ErrorCode::incomplete, "The handheld didn't list all of its records, and one of them may be from a sync that was cut short.", p.Of().type);
         if (!p.complete)
             for (const auto& [record, was] : former)
                 if (!linked.count(record)) p.held.insert(record);
+        // A renumbered edit on a short list may belong to one of the missing links.
+        if (!p.complete && !p.held.empty()) {
+            std::set<std::string> waiting;
+            for (const auto record : p.held)
+                if (const auto* local = find(record))
+                    for (const auto& name : PimMatchKeys(*local)) waiting.insert(name);
+            match([&](uint32_t id) {
+                for (const auto& name : PimMatchKeys(shape.View(p.raws.at(id))))
+                    if (waiting.count(name)) {
+                        p.left.insert(id);
+                        ++p.unsupported;
+                        return true;
+                    }
+                return false;
+            });
+        }
+        // Save an uncertain number before a new partnership could make it look like a known one.
+        if (!known && !ours && !former.empty()) p.news = true;
+        // Keep the evidence for a record missing from a short list.
+        if (!p.complete)
+            for (const auto& [id, record] : hints) {
+                const auto& was = former.at(record);
+                if (p.held.count(record) && trusted(was))
+                    p.heldLinks.push_back({uint32_t(record), record, was.revision, "!" + std::to_string(id) + ":" + Record(was.text)});
+            }
 
         match([&](uint32_t id) {
             // Files of Notes sync as files, and a private memo's stays what it is.
@@ -521,6 +667,10 @@ class Job {
             p.news |= !p.links.count(id);
         if (notes && !judge.Rule(PimKind::memos) && p.chosen)
             for (const auto& r : records) p.privates += r.secret && !Shape::Gone(r) && !linked.count(r.id);
+        if (notes && s.hand)
+            for (const auto& r : records)
+                if (!Shape::Gone(r) && !linked.count(r.id) && !IsFile(p, r) &&
+                    (r.secret || (!p.chosen && s.hand->sendMemos && !p.theirs.count(r.id)))) ++p.heldBack;
         for (const auto& version : Split(profile.DeviceValue(at, refusedKey), ','))
             if (Current(p, version)) p.refused.push_back(version);
     }
@@ -542,10 +692,14 @@ class Job {
         for (auto it = links.begin(); it != links.end();) {
             const auto given = sent.find(it->second.record);
             const auto now = p.objects.find(it->first);
-            // Frond's own sync doesn't say what it gave.
+            // With no record of what was sent, the missing copy may never have reached the handheld.
             if (now == p.objects.end() && (!ours || (given != sent.end() && given->second.empty()))) {
-                it = links.erase(it);
-                continue;
+                if (p.complete && !p.vanished.count(it->first)) {
+                    it = links.erase(it);
+                    continue;
+                }
+                // Until a complete list arrives, keep the link and treat the profile copy as unsent.
+                it->second.revision = 0;
             }
             if (now != p.objects.end() && ours && given != sent.end() && given->second == Digest(now->second)) {
                 bool shown = true;
@@ -584,9 +738,10 @@ class Job {
 
     // One that was changed on one side since it was linked, or that has less on one side. Only when no other can be meant,
     // and when nothing is lost by it.
-    template <class Keep>
+    template <class Trusted, class Keep>
     void Renamed(Part& p, std::vector<uint32_t>& others, const std::vector<PimRecord>& records, const std::map<int64_t, Was>& former,
-                 const std::map<int64_t, Was>& pending, const std::set<int64_t>& linked, const Keep& keep) {
+                 const std::map<int64_t, Was>& pending, const std::set<int64_t>& linked, const std::map<uint32_t, int64_t>& hints,
+                 const Trusted& trusted, const Keep& keep) {
         const auto& shape = p.shape;
         if (others.empty() || p.action != PimAction::synchronize) return;
         std::map<std::string, int> names, basics;
@@ -616,6 +771,32 @@ class Job {
         };
         for (auto it = others.begin(); it != others.end();) {
             auto& raw = p.raws.at(*it);
+            // With an unchanged profile, a unique name and the former number, a handheld edit can
+            // use the old link. Leave both sides alone until we can tell which record it is.
+            const auto hint = hints.find(*it);
+            if (hint != hints.end() && !linked.count(hint->second) && !pending.count(hint->second)) {
+                const auto& was = former.at(hint->second);
+                const auto name = shape.NameOf(shape.View(raw));
+                if (was.raw && !name.empty() && names[name] == 1 && localNames[name].size() == 1 &&
+                    localNames[name].front()->id == was.record && localNames[name].front()->revision == was.revision &&
+                    shape.NameOf(shape.View(*was.raw)) == name && !(p.Of().notes && RraNoteIsFile(RraNotePath(raw)))) {
+                    if (trusted(was) && p.complete) {
+                        auto link = was;
+                        link.text = Record(link.text);
+                        keep(*it, std::move(link));
+                    } else if (p.complete) {
+                        // A reused number is only a possible match. Let the merge ask about it.
+                        ++it;
+                        continue;
+                    } else {
+                        p.held.insert(was.record);
+                        p.left.insert(*it);
+                        ++p.unsupported;
+                    }
+                    it = others.erase(it);
+                    continue;
+                }
+            }
             const auto* local = meant(raw);
             if (!local || linked.count(local->id)) {
                 ++it;
@@ -677,6 +858,8 @@ class Job {
                 p.guests.emplace(id, PimGuest{shape.View(raw), std::move(hash), id});
             }
         }
+        // An old link can include the revision of an edit that a drawing or repeat kept off the handheld.
+        if (!p.raws.count(id) && !p.left.count(id) && !dead && link.raw && shape.Waits(*link.raw, local)) link.revision = 0;
         if (link.raw) p.before[id] = *link.raw;
         p.links[id] = {id, link.record, link.revision, link.text};
         const auto old = stored.find(id);
@@ -724,9 +907,12 @@ class Job {
         Book(Job& job, Part& p, bool writes) : job(job), p(p), shape(p.shape), writes(writes), paths(p.paths) {}
 
         bool Direct() const override { return writes; }
-        bool Has(uint32_t id) const override { return p.left.count(id) || !p.complete; }
+        bool WaitForList() const {
+            return p.action == PimAction::handheldOverwrites && (!p.complete || p.unfinished || p.deletesWait);
+        }
+        bool Has(uint32_t id) const override { return p.left.count(id) || !p.complete || WaitForList(); }
         bool Leaves(const PimRecord& local) const override {
-            return p.held.count(local.id) ||
+            return WaitForList() || p.held.count(local.id) ||
                    (p.Of().notes && (job.Stays(p, local) || (!p.chosen && !p.theirs.count(local.id)) ||
                                      (p.action == PimAction::handheldOverwrites && !Fits(local))));
         }
@@ -789,8 +975,9 @@ class Job {
             try {
                 job.On([&] { newId = job.Rra().Write(p.type, id, bytes); }, &receipt());
             } catch (const RraRefused&) {
+                if (!profile().ClearPendingPimWrite(scope, record.id, error)) return false;
                 Refuse(version, id);
-                return profile().ClearPendingPimWrite(scope, record.id, error);
+                return true;
             }
             Settle(newId, raw);
             Forgive(version);
@@ -850,7 +1037,13 @@ class Job {
        private:
         SyncProfile& profile() const { return job.profile; }
         SyncReceipt& receipt() const { return job.judge.Receipt(p.Of().kind); }
-        [[noreturn]] void Changed() const { Stop(ErrorCode::changed, "The handheld or the profile changed during the sync. Sync again.", p.Of().type); }
+        [[noreturn]] void Changed() const {
+            if (job.s.hand && !job.request.expected) {
+                p.unfinished = true;
+                throw RetryRecord{};
+            }
+            Stop(ErrorCode::changed, "The handheld or the profile changed during the sync. Sync again.", p.Of().type);
+        }
         bool Fits(const PimRecord& local) const {
             auto raw = shape.Shown(local);
             NameRraNote(raw, raw, [](const std::string&) { return false; }, false);
@@ -945,6 +1138,7 @@ class Job {
             if (!p.links.count(link.guestId)) Must(profile.RemovePimLink(at, link.guestId, error), error);
         Must(error.empty(), error);
         for (const auto& link : p.added) Must(profile.SavePimLink(at, link, error), error);
+        for (const auto& link : p.heldLinks) Must(profile.SavePimLink(at + "/former", link, error), error);
     }
 
     // The merge with its questions, in a transaction that's taken back.
@@ -958,7 +1152,9 @@ class Job {
             const auto kind = p.Of().kind;
             plan.parts.push_back({{kind}, counts.uploaded, counts.downloaded, counts.deleted, counts.conflicts});
             // Any of these changes the partnership's mark there.
-            plan.writes |= !judge.Receipt(kind).touched.empty() || p.news || (known && wasCut.count(kind)) || (p.action != PimAction::synchronize && !judge.Receipt(kind).deferred);
+            p.writes = !judge.Receipt(kind).touched.empty() || p.news || (known && wasCut.count(kind)) ||
+                       (p.action != PimAction::synchronize && !judge.Receipt(kind).deferred);
+            plan.writes |= p.writes;
             if (!p.complete) plan.complete = false;
             if (p.unsupported)
                 plan.note += (plan.note.empty() ? "" : " ") + std::to_string(p.unsupported) + " of the handheld's " + PimKindName(kind) + " can't be shown here and stay as they are.";
@@ -996,10 +1192,12 @@ class Job {
     // The partnership, the links as they count now, and then the mark that says so.
     void Prepare() {
         std::string error;
-        partner = EnsureLegacyPartnership(s.client, profile.PcId(), s.guid);
-        if (!partner) Stop(ErrorCode::refused, "Both partnerships on the handheld belong to other computers. Delete one there to sync Pocket Outlook.");
-        report.changed |= !ours;
-        Must(profile.ConfirmActiveSyncPairing(key, error), error);
+        if (!s.hand) {
+            partner = EnsureLegacyPartnership(s.client, profile.PcId(), s.guid);
+            if (!partner) Stop(ErrorCode::refused, "Both partnerships on the handheld belong to other computers. Delete one there to sync Pocket Outlook.");
+            report.changed |= !ours;
+            Must(profile.ConfirmActiveSyncPairing(key, error), error);
+        }
         if (!known) {
             std::vector<PimKind> all;
             for (const auto& kind : kindList) all.push_back(kind.kind);
@@ -1009,7 +1207,6 @@ class Job {
         for (auto& p : parts) {
             Relink(p);
             for (const auto id : p.settled) Must(profile.ClearPendingPimWrite(ScopeOf(p), id, error), error);
-            SetCut(p.Of().kind, false);
         }
         change.Commit();
         report.changed = true;
@@ -1017,7 +1214,7 @@ class Job {
     }
 
     void Write(Part& p) {
-        if (!report.plan->writes) {
+        if (!p.writes) {
             PimSyncCounts counts;
             return Merge(p, true, counts);
         }
@@ -1033,12 +1230,15 @@ class Job {
         // Only now is it safe to say what is stored. What waits or stays there is listed as changed again.
         std::vector<uint32_t> stored;
         auto& rra = Rra();
-        for (const auto& link : profile.PimLinks(at, error))
-            if (const auto raw = p.raws.find(link.guestId); rra.Changed(p.type).count(link.guestId) && raw != p.raws.end() && Pack(raw->second) == link.guestHash)
-                stored.push_back(link.guestId);
-        Must(error.empty(), error);
-        On([&] { rra.Mark(p.type, stored); });
-        if (!judge.Receipt(kind).deferred) {
+        // A new connection has no history of changes since the read. Leave those flags for the next sync.
+        if (connection == p.connection && !p.unfinished) {
+            for (const auto& link : profile.PimLinks(at, error))
+                if (const auto raw = p.raws.find(link.guestId); rra.Changed(p.type).count(link.guestId) && raw != p.raws.end() && Pack(raw->second) == link.guestHash)
+                    stored.push_back(link.guestId);
+            Must(error.empty(), error);
+            On([&] { rra.Mark(p.type, stored); });
+        }
+        if (!judge.Receipt(kind).deferred && !p.unfinished && !p.deletesWait && p.complete) {
             Transaction change(profile);
             for (const auto record : p.former)
                 if (const auto local = profile.FindPimRecord(record); !p.held.count(record) && (!p.Of().notes || !local || !local->secret))
@@ -1048,9 +1248,39 @@ class Job {
         }
     }
 
+    void Count(const Part& p) {
+        auto& counts = s.hand->counts;
+        const auto& receipt = judge.Receipt(p.Of().kind);
+        counts.toDevice += receipt.toDevice;
+        counts.fromDevice += receipt.fromDevice;
+        counts.deleted += receipt.deleted;
+        counts.conflicts += receipt.conflicts;
+        counts.skipped += receipt.skipped + receipt.unsupported - p.untyped;
+        counts.heldBack += p.heldBack;
+        counts.untyped += p.untyped;
+        counts.changedOccurrences += p.occurrences;
+        counts.unfinished |= p.unfinished || !p.complete;
+        counts.deletesWait |= p.deletesWait;
+        if (p.occurrences) profile.Log(key, "Pocket Outlook: Changed occurrences stay on the handheld.");
+        if (receipt.unsupported > p.untyped) profile.Log(key, std::string("Pocket Outlook: Skipped records in ") + p.Of().folder + ".");
+        if (!p.Of().notes || !p.complete || p.unfinished || p.deletesWait) return;
+        std::string error;
+        std::set<std::string> files;
+        for (const auto& link : profile.PimLinks(ScopeOf(p), error)) {
+            const auto raw = Unpack(link.guestHash);
+            if (!raw) return;
+            const auto path = RraNotePath(*raw);
+            if (RraNoteIsFile(path)) files.insert(RraNoteFile(path));
+        }
+        Must(error.empty(), error);
+        counts.files = std::move(files);
+    }
+
     void Finish() {
         std::string error;
-        if (auto now = library.FindAssignment(key); now && now->profileId == info.id) {
+        if (!request.within && failure.ok()) {
+            auto now = library.FindAssignment(key);
+            if (!now || now->profileId != info.id) Stop(ErrorCode::changed, "The sync profile changed.");
             now->lastSync = NowSeconds();
             if (partner) now->userId = partner;
             Must(library.FinishAssignment(*now, error), error);
@@ -1059,7 +1289,7 @@ class Job {
         for (const auto& r : judge.Receipts(s.kinds)) to += r.toDevice, from += r.fromDevice, removed += r.deleted, left += r.deferred;
         report.message = std::to_string(to) + " sent, " + std::to_string(from) + " received, " + std::to_string(removed) + " deleted" +
                          (left ? ", " + std::to_string(left) + " waiting." : ".");
-        profile.Log(key, "Organiser sync: " + report.message);
+        if (!request.within) profile.Log(key, "Organiser sync: " + report.message + (failure.ok() ? "" : " " + failure.message));
         report.message = Joined(report.message);
     }
 
@@ -1071,16 +1301,22 @@ class Job {
     uint64_t deadline{0};
     SyncLibrary library;
     ProfileSyncLock lock;
-    SyncProfile profile;
+    SyncProfile ownProfile;
+    SyncProfile& profile;
+    Error failure;
     ProfileInfo info;
     std::string key;
     std::vector<Part> parts;
+    std::vector<PimKind> subscribed;
+    bool incremental{false};
     bool ours{false};                 // our partnership was there
     bool known{false};                // its records are the ones that were linked
+    bool restored{false};             // two different marks, as with an older saved state
     std::optional<uint32_t> current;  // the mark it has
     std::set<PimKind> wasCut;
     std::string sent;
     uint32_t partner{0};
+    unsigned connection{0};
     int refusals{0};
 };
 

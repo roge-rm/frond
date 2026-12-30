@@ -304,6 +304,10 @@ open class FrondActivity : SDLActivity() {
                     if (path.startsWith(cacheDir.absolutePath + File.separator)) File(path).delete()
                 }
             }
+            if (name == "sync-match") {
+                val match = if (state.isEmpty()) null else runCatching { SyncMatch(org.json.JSONObject(state)) }.getOrNull()
+                runOnUiThread { bar.match = match }
+            }
             if (name == "sync") runOnUiThread { syncState(state) }
             if (name == "winmo-apps" || name == "winmo-apps-error") runOnUiThread {
                 menuModel?.acceptInstalledPrograms(name == "winmo-apps", state)
@@ -1610,6 +1614,7 @@ open class FrondActivity : SDLActivity() {
                         openSheet = { openSheet(it) }, closeSheet = { openSheet(null) }, filesOpen = { filesOpen(it) },
                         startSync = ::startSync, syncMachines = { Sessions.list(this@FrondActivity) },
                         answerPartnership = ::answerPartnership,
+                        answerMatch = ::answerMatch,
                         browsePhoneFiles = { folder ->
                             menuModel?.openPcLink(false, { sound }, File(folder)) {
                                 if (!leaving) barView?.visibility =
@@ -1754,6 +1759,16 @@ open class FrondActivity : SDLActivity() {
 
     // Answered once per question; the core moving on (or the session ending) closes it.
     private var partnershipAnswered = false
+
+    private fun answerMatch(id: String, choice: String) {
+        if (bar.match?.id != id) return
+        val scope = barOwner?.lifecycleScope ?: return
+        bar.match = null
+        scope.launch {
+            val sent = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { link.answerMatch(id, choice) }
+            if (!sent) menuModel?.note = "Could not send your sync choice."
+        }
+    }
 
     private fun answerPartnership(setUp: Boolean) {
         if (!bar.partnershipQuestion) return

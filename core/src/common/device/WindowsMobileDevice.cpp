@@ -157,7 +157,7 @@ class MobileSession final : public Session {
         info.family = Family::windowsMobile;
         Allow();
     }
-    MobileSession(FrondRapi* client, const ActiveSyncInHand& hand) : Session(Access::readWrite), client(client), borrowed(true), inHand(&hand) {
+    MobileSession(FrondRapi* client, const ActiveSyncInHand& hand) : Session(Access::readWrite), options(Older(hand.outlook)), client(client), borrowed(true), inHand(&hand) {
         info.family = Family::windowsMobile;
         guid = hand.guid;
         Allow();
@@ -480,7 +480,7 @@ class MobileSession final : public Session {
         if ((network || inHand) && options.route == Route::modern)
             for (const auto kind : {PimKind::contacts, PimKind::calendar, PimKind::tasks}) capabilities.pim.push_back({kind, writes, writes});
         // Replication, which lists everything first.
-        if (network && options.route == Route::legacy)
+        if ((network || inHand) && options.route == Route::legacy)
             for (const auto kind : {PimKind::contacts, PimKind::calendar, PimKind::tasks, PimKind::memos})
                 capabilities.pim.push_back({kind, writes, writes, true});
     }
@@ -496,13 +496,14 @@ class MobileSession final : public Session {
     }
     Result<JobReport> Replicate(const SyncRequest& request, const JobControl& job, bool preview) {
         std::string id = info.stableId.value_or("");
-        if (borrowed) try {
+        if (inHand) id = guid;
+        else if (borrowed) try {
             id = frondSync::ReadActiveSyncGuid(client);
         } catch (const std::exception&) {
             if (Lost()) return {LostError({}), {}};  // else it has none
         }
-        OutlookPimSession session{*network, client, replication, id, SyncKinds(request),
-                                  [this] { return borrowed ? !Lost() : Service(); },
+        OutlookPimSession session{network, inHand ? inHand->outlook : nullptr, client, replication, id, SyncKinds(request),
+                                  [this] { return borrowed ? !Lost() && (!inHand || !inHand->ended()) : Service(); },
                                   [this] {
                                       if (!Cancelled() || shielded) return drain.reset(), false;
                                       if (!drain) drain = NowNs();

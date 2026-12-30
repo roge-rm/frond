@@ -99,3 +99,54 @@ internal enum class SyncKind(val wire: String, val label: String) {
     TASKS("tasks", "Tasks"),
     MEMOS("memos", "Memos")
 }
+
+internal class SyncMatch(json: JSONObject) {
+    val id = json.getString("id")
+    val kind = json.getString("kind")
+    val allowed = json.getJSONArray("allowed").let { array ->
+        (0 until array.length()).map { array.getString(it) }.toSet()
+    }
+
+    class Field(val key: String, val device: String?, val computer: String?) {
+        val differs get() = device != computer
+    }
+
+    val fields = compare(json.getJSONObject("device"), json.getJSONObject("computer"))
+
+    companion object {
+        fun compare(left: JSONObject, right: JSONObject): List<Field> {
+            val keys = (left.keys().asSequence() + right.keys().asSequence()).toSortedSet()
+            return keys.map { key ->
+                Field(key, if (left.has(key)) left.getString(key) else null, if (right.has(key)) right.getString(key) else null)
+            }
+        }
+    }
+}
+
+internal class DuplicatePair(row: JSONObject) {
+    private val a = row.getLong("a")
+    private val b = row.getLong("b")
+    private val revA = row.getLong("revA")
+    private val revB = row.getLong("revB")
+    val key = "$a/$revA/$b/$revB"
+    val exact = row.getBoolean("exact")
+    val kind = SyncKind.entries.first { it.wire == row.getString("kind") }
+    private val left = row.getJSONObject("left")
+    val fields = SyncMatch.compare(left, if (exact) left else row.getJSONObject("right"))
+
+    fun decision(right: Boolean = false) = JSONObject()
+        .put("a", if (right) b else a).put("revA", if (right) revB else revA)
+        .put("b", if (right) a else b).put("revB", if (right) revA else revB)
+        .put("exact", exact)
+}
+
+internal class DuplicateScan(json: JSONObject) {
+    val undo = json.getBoolean("undo")
+    val more = json.optBoolean("more")
+    val pairs = json.rows().map(::DuplicatePair)
+    val identical = pairs.filter { it.exact }
+    val possible = pairs.filterNot { it.exact }
+    fun bulk(skipped: Set<String> = emptySet()) = JSONArray().apply {
+        identical.forEach { if (it.key !in skipped) put(it.decision()) }
+    }
+}

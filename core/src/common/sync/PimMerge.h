@@ -45,6 +45,8 @@ class PimBook {
     virtual bool Direct() const { return false; }
     // Before each write, on either side: throws when the device's record (0 for none) or the profile's (id 0 for none)
     // isn't as it was read.
+    // A live sync can leave this record for the next pass if it changed before the write.
+    struct RetryRecord {};
     virtual void Still(uint32_t, const PimRecord&) {}
     // In the step that saves the link of a record the device was given.
     virtual bool Linked(const PimRecord&, std::string&) { return true; }

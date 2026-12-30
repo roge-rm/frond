@@ -2464,7 +2464,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return false;
         };
         std::unique_ptr<DesktopChannel> desktop;
-        if (options.desktopSocket) desktop = std::make_unique<DesktopChannel>(*options.desktopSocket);
+        if (options.desktopSocket) {
+            desktop = std::make_unique<DesktopChannel>(*options.desktopSocket);
+            EnableDesktopMatches(*desktop);
+        }
         std::string desktopDock;
         uint64_t lastDockProgress = 0;
         bool closedByLauncher = false;
@@ -2997,7 +3000,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return false;
         };
         std::unique_ptr<DesktopChannel> desktop;
-        if (options.desktopSocket) desktop = std::make_unique<DesktopChannel>(*options.desktopSocket);
+        if (options.desktopSocket) {
+            desktop = std::make_unique<DesktopChannel>(*options.desktopSocket);
+            EnableDesktopMatches(*desktop);
+        }
         std::string desktopDock;
         uint64_t lastDockProgress = 0;
         bool closedByLauncher = false;

@@ -2,6 +2,8 @@ package com.rm.frond.ui
 
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,6 +57,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -68,6 +72,7 @@ import com.rm.frond.RunningMenu
 import com.rm.frond.RunningSheets
 import com.rm.frond.SdCard
 import com.rm.frond.Session
+import com.rm.frond.SyncMatch
 import com.rm.frond.SyncProtocol
 import com.rm.frond.supportsNetworkHotSync
 
@@ -112,6 +117,7 @@ class RunningBarState {
     internal var syncManager by mutableStateOf(false)
     internal var syncSettings by mutableStateOf(false)
     internal var syncAssignment by mutableStateOf(false)
+    internal var match by mutableStateOf<SyncMatch?>(null)
     // The core's ActiveSync partnership question is open and not yet answered.
     internal var partnershipQuestion by mutableStateOf(false)
 }
@@ -137,6 +143,7 @@ class RunningBarActions(
     val startSync: () -> Unit,
     val syncMachines: () -> List<Session>,
     val browsePhoneFiles: (String) -> Unit,
+    val answerMatch: (String, String) -> Unit,
     // true sets up an ActiveSync partnership, false connects as a guest.
     val answerPartnership: (Boolean) -> Unit,
 )
@@ -147,7 +154,7 @@ fun RunningBarView(state: RunningBarState, actions: RunningBarActions) {
         val menuOpen = state.menuOpen
         val pcLinkOpen = state.model?.pcLink != null
         val overlayOpen = state.sheet != null || pcLinkOpen
-        val dialogOpen = state.dialog != null || state.syncManager || state.syncSettings || state.syncAssignment || state.partnershipQuestion ||
+        val dialogOpen = state.dialog != null || state.syncManager || state.syncSettings || state.syncAssignment || state.partnershipQuestion || state.match != null ||
             state.model?.let { it.busy != null || it.path != null || it.log != null } == true
         if (RunningBar.autoHides(state.mode, state.shown, menuOpen, overlayOpen, dialogOpen)) {
             LaunchedEffect(state.touches, menuOpen, overlayOpen, dialogOpen) {
@@ -168,6 +175,11 @@ fun RunningBarView(state: RunningBarState, actions: RunningBarActions) {
             state.model?.takeIf { it.device.zaurus || it.device.a300 }?.let { ZaurusPcLinkScreen(it) }
         }
         MenuDialogs(state, actions)
+        state.match?.let { match ->
+            androidx.compose.runtime.key(match.id) {
+                MatchDialog(match) { actions.answerMatch(match.id, it) }
+            }
+        }
     }
 }
 
@@ -326,7 +338,7 @@ private fun MenuDialogs(state: RunningBarState, actions: RunningBarActions) {
         val machines = remember { actions.syncMachines() }
         Dialog({ state.syncManager = false }, DialogProperties(usePlatformDefaultWidth = false)) {
             Surface(Modifier.fillMaxSize()) {
-                val start: (() -> Unit)? = if (state.syncProtocol == SyncProtocol.NEWTON && state.syncButton &&
+                val start: (() -> Unit)? = if (state.syncButton &&
                     !state.syncStarting && !state.syncRunning && model.busy == null) {
                     {
                         state.syncManager = false
@@ -464,5 +476,42 @@ private fun Handle(actions: RunningBarActions, modifier: Modifier = Modifier) {
         ) {
             Box(Modifier.width(28.dp).height(3.dp).background(MaterialTheme.colorScheme.onSurfaceVariant, RoundedCornerShape(2.dp)))
         }
+    }
+}
+
+@Composable
+private fun MatchDialog(match: SyncMatch, answer: (String) -> Unit) {
+    Dialog({ answer("defer") }, DialogProperties(dismissOnClickOutside = false)) {
+        Surface(shape = MaterialTheme.shapes.large) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
+                Text("Possible match in ${match.kind}", style = MaterialTheme.typography.titleLarge)
+                ComparisonFields(match.fields, "Handheld", "Computer")
+                for ((choice, label) in listOf("handheld" to "Use handheld", "computer" to "Use computer",
+                        "both" to "Keep both", "defer" to "Decide later")) {
+                    if (choice == "defer" || choice in match.allowed)
+                        TextButton({ answer(choice) }, Modifier.fillMaxWidth()) { Text(label) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ComparisonFields(fields: List<SyncMatch.Field>, left: String, right: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+        Text(left, Modifier.weight(1f), fontWeight = FontWeight.Bold)
+        Text(right, Modifier.weight(1f), fontWeight = FontWeight.Bold)
+    }
+    fields.forEach { field ->
+        val weight = if (field.differs) FontWeight.Bold else FontWeight.Normal
+        val colour = if (field.differs) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
+        Column(Modifier.fillMaxWidth().background(colour).padding(4.dp)) {
+            Text(field.key, style = MaterialTheme.typography.labelMedium, fontWeight = weight)
+            Row {
+                Text(field.device ?: "(missing)", Modifier.weight(1f).padding(end = 4.dp), fontWeight = weight)
+                Text(field.computer ?: "(missing)", Modifier.weight(1f), fontWeight = weight)
+            }
+        }
+        HorizontalDivider()
     }
 }

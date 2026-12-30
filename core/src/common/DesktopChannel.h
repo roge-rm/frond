@@ -13,6 +13,7 @@
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
+#include <functional>
 #include <stdexcept>
 #include <string>
 #include <sys/file.h>
@@ -84,6 +85,8 @@ class DesktopChannel {
         output += id + (ok ? "\tok\t" : "\terror\t") + code + "\t" + Encode(message) + "\n";
     }
 
+    std::function<void()> matches;
+
     // Reads what has arrived and takes at most one line. A new request is only taken once the
     // last reply is sent, so a large reply stays the only thing queued and a slow reader can't
     // grow the output without limit.
@@ -100,6 +103,7 @@ class DesktopChannel {
             sentScale = scale;
             Event("window-scale", std::to_string(scale));
         }
+        if (matches) matches();
         if (input.size() > 32768 || !Flush()) return Poll::closed;
         const auto end = output.empty() ? input.find('\n') : std::string::npos;
         if (end == std::string::npos) return Poll::idle;
@@ -143,6 +147,10 @@ class DesktopChannel {
             if (first < end && first + 6 <= end && input.compare(first + 1, 5, "quit\t") == 0) return true;
         }
         return false;
+    }
+    // Leave a cancellation for the running job to take when its question closes.
+    bool CancelPending() const {
+        return input.rfind("0\tcancel-files\t", 0) == 0 || input.find("\n0\tcancel-files\t") != std::string::npos;
     }
     bool PanelVisible() const { return panelVisible; }
 

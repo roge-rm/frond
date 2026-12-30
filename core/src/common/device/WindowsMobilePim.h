@@ -28,6 +28,7 @@ struct ActiveSyncInHand {
     // last of them is over.
     std::function<void(frondSync::AirSyncServer* server)> serve;
     std::function<bool()> ended;  // the link is gone
+    const struct OutlookInHand* outlook{nullptr};  // Pocket PC 2003, in place of serve
 };
 
 // What it needs of the session, all on the session's thread.

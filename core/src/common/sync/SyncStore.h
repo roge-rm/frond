@@ -152,6 +152,11 @@ struct SyncLogEntry {
     std::string text;
 };
 
+struct PimDuplicate {
+    PimRecord a, b;
+    bool exact{false};
+};
+
 struct PimLink {
     uint32_t guestId{0};
     int64_t recordId{0};
@@ -173,7 +178,7 @@ struct PimHeld {
     // The number in the item's id on the handheld. An add has the one it was given, which is kept free for its record.
     int64_t guestId{0};
     std::string clientId{};   // the handheld's own id for an add
-    int64_t recordId{0};      // 0 for an add
+    int64_t recordId{0};      // for an add, 0 or the profile record it might match
     int64_t baseRevision{0};  // of the record the change was made to, 0 when that isn't known
     std::string baseHash{}, hash{};  // of the link's view and of the payload
     Bytes payload{};
@@ -239,6 +244,17 @@ class SyncProfile {
     std::optional<PimRecord> FindPimRecord(int64_t id);
     bool SavePimRecord(PimRecord& record, std::string& error);
     bool DeletePimRecord(int64_t id, int64_t revision, std::string& error);
+
+    // Live, non-private records. Each exact group pairs the oldest with each of the others.
+    // Exact pairs first. To read the next page, skip the number of pairs already read.
+    bool FindDuplicates(std::vector<PimDuplicate>& pairs, bool& canUndo, std::string& error,
+                        bool* more = nullptr, size_t skip = 0);
+    // Hold the profile sync lock for resolve and undo. Pass the ids, revisions and exact flag from the scan.
+    // Keep a, filling its missing fields from b. Only exact matches can be merged in a batch.
+    bool ResolveDuplicates(const std::vector<PimDuplicate>& pairs, bool keepSeparate, std::string& error);
+    bool UndoDuplicates(std::string& error);
+    // Also used in the transaction that creates a separate copy during sync.
+    bool KeepSeparate(int64_t a, int64_t b, std::string& error);
 
     PimAction GetPimAction(const std::string& deviceKey, PimKind kind);
     // Whether one was ever set for this handheld. Without that it's synchronize.

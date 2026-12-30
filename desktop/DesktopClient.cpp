@@ -114,6 +114,11 @@ bool DesktopClient::cancelFiles() {
     const auto line = QByteArray("0\tcancel-files\t") + QByteArray::number(pendingId).toHex() + '\n';
     return socket->write(line) == line.size();
 }
+bool DesktopClient::answerMatch(const QString& id, const QString& choice) {
+    if (!socket) return false;
+    const auto line = QByteArray("0\tjob-answer\t") + ("match " + id + ' ' + choice).toUtf8().toHex() + '\n';
+    return socket->write(line) == line.size();
+}
 bool DesktopClient::answerJob(const QString& answer) {
     if (!socket || pending.isEmpty()) return false;
     const auto line = QByteArray("0\tjob-answer\t") + (QByteArray::number(pendingId) + ' ' + answer.toUtf8()).toHex() + '\n';
@@ -131,7 +136,7 @@ void DesktopClient::receive() {
         if (fields[0] == "0" && fields[1] == "event") {
             // An event name from a newer core is skipped; a known one that is malformed or out of order fails.
             static const QList<QByteArray> knownEvents{"ready", "close", "shortcut", "pointer-press", "slider", "microphone", "camera", "serial", "usb",
-                                                       "infrared", "bluetooth", "dana-view", "card", "rumble", "sd-progress", "file-progress", "job-progress", "job-question", "attention", "sync",
+                                                       "infrared", "bluetooth", "dana-view", "card", "rumble", "sd-progress", "file-progress", "job-progress", "job-question", "attention", "sync", "sync-match",
                                                        "winmo-apps", "winmo-apps-error", "controller", "treo-lid", "fold", "rita-flip", "newton-card", "palm-net-fetch", "palm-net-mail"};
             if (!knownEvents.contains(fields[2])) continue;
             if (fields[2] == "ready" && !ready) { ready = true; deadline.stop(); emit started(); }
@@ -169,6 +174,11 @@ void DesktopClient::receive() {
             else if (fields[2] == "usb" && ready && fields[3].size() % 2 == 0 &&
                      QByteArray::fromHex(fields[3]).toHex() == fields[3])
                 emit usbState(QString::fromUtf8(QByteArray::fromHex(fields[3])));
+            else if (fields[2] == "sync-match" && ready && fields[3].size() % 2 == 0 &&
+                     QByteArray::fromHex(fields[3]).toHex() == fields[3]) {
+                if (!pending.isEmpty()) deadline.start(3600000);
+                emit syncMatch(QString::fromUtf8(QByteArray::fromHex(fields[3])));
+            }
             else if (fields[2] == "sync" && ready && fields[3].size() % 2 == 0 &&
                      QByteArray::fromHex(fields[3]).toHex() == fields[3])
                 emit syncState(QString::fromUtf8(QByteArray::fromHex(fields[3])));

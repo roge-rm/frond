@@ -151,7 +151,7 @@ class ActiveSyncSession {
     void ServeAirSync(AirSyncServer* server);
     // Syncs Pocket Outlook over a legacy handheld's own replication. Returns the summary. files is PocketOutlookCounts'.
     std::string ReplicatePocketOutlook(FrondRapi* client, SyncProfile& profile, const std::string& key,
-                                       const std::string& guid, const std::vector<PimKind>& wanted,
+                                       const std::string& guid, bool pairedBefore,
                                        std::optional<bool> sendMemos, std::optional<std::set<std::string>>& files);
     std::mutex replicationMutex;
     std::vector<std::shared_ptr<SyncPipe>> replicationPipes;

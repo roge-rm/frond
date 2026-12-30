@@ -28,6 +28,7 @@
 #include <QCoreApplication>
 #include <QFileSystemWatcher>
 #include <QJsonObject>
+#include <QJsonDocument>
 #include <QListWidget>
 #include <QMenu>
 #include <QPainter>
@@ -2216,6 +2217,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         zaurusRemoteKey.clear();
         syncMachineId.clear(); syncMachineError.clear(); syncRunning = false; voiceWanted = voiceSent = false;
         askPartnership(false);
+        askMatch({});
         if (exchangeDialog) exchangeDialog->reject();
         else endExchange();
         if (cardProgress) { cardProgress->hide(); cardProgress->deleteLater(); cardProgress = nullptr; }
@@ -2289,6 +2291,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     });
     connect(&client, &DesktopClient::serialState, this, [this](const QString& state) { showSerial(state); });
     connect(&client, &DesktopClient::usbState, this, [this](const QString& state) { showUsb(state); });
+    connect(&client, &DesktopClient::syncMatch, this, &MainWindow::askMatch);
     connect(&client, &DesktopClient::syncState, this, &MainWindow::showSyncStatus);
     connect(&client, &DesktopClient::bluetoothState, this, &MainWindow::showBluetooth);
     connect(&client, &DesktopClient::controllerState, this, [this](bool connected) {
@@ -6450,7 +6453,7 @@ void MainWindow::showSyncManager() {
     // Opened during a session: only what applies to that device's kind.
     const auto protocol = client.running() && !emateDiagnostics ?
         frondDesktopSync::protocol(runningDevice) : frondDesktopSync::Protocol::none;
-    syncWindow->setPhoneMachine(protocol == frondDesktopSync::Protocol::pcLink ? syncMachineId : QString());
+    syncWindow->setRunningMachine(protocol != frondDesktopSync::Protocol::none ? syncMachineId : QString());
     syncWindow->setDeviceKind(protocol == frondDesktopSync::Protocol::hotSync      ? "palm"
                               : protocol == frondDesktopSync::Protocol::activeSync ? "winmo"
                               : protocol == frondDesktopSync::Protocol::psion      ? "psion"
@@ -6573,6 +6576,80 @@ void MainWindow::showSyncStatus(const QString& state) {
         if (!failed && panels->current() == 0) { appsStale = true; listApps(); }
         if (syncWindow && !QApplication::activeModalWidget()) syncWindow->refresh();
     } else if (state == "off" && wasRunning) notify({}, 0);
+}
+
+void MainWindow::askMatch(const QString& question) {
+    if (auto* old = matchDialog.data()) {
+        matchDialog = nullptr;
+        old->close();
+    }
+    if (question.isEmpty() || stopping) return;
+    const auto data = QJsonDocument::fromJson(question.toUtf8()).object();
+    const auto id = data["id"].toString();
+    if (id.isEmpty()) return;
+    const auto computer = data["computer"].toObject(), device = data["device"].toObject();
+    auto* dialog = new QDialog(cardProgress ? static_cast<QWidget*>(cardProgress) : this);
+    matchDialog = dialog;
+    dialog->setObjectName("syncMatch");
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(tr("Possible match in %1").arg(data["kind"].toString()));
+    auto* layout = new QVBoxLayout(dialog);
+    auto* area = new QScrollArea(dialog);
+    area->setWidgetResizable(true);
+    auto* content = new QWidget;
+    auto* grid = new QGridLayout(content);
+    auto cell = [&](int row, int column, const QString& text, bool highlight) {
+        auto* label = new QLabel(content);
+        label->setTextFormat(Qt::PlainText);
+        label->setText(text);
+        label->setWordWrap(true);
+        label->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        label->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+        auto font = label->font();
+        font.setBold(highlight);
+        label->setFont(font);
+        grid->addWidget(label, row, column);
+    };
+    cell(0, 1, tr("Handheld"), true);
+    cell(0, 2, tr("Computer"), true);
+    auto keys = computer.keys() + device.keys();
+    keys.removeDuplicates();
+    int row = 1;
+    for (const auto& key : keys) {
+        const bool differs = computer.value(key) != device.value(key);
+        cell(row, 0, key, differs);
+        cell(row, 1, device.value(key).toString(tr("(missing)")), differs);
+        cell(row++, 2, computer.value(key).toString(tr("(missing)")), differs);
+    }
+    grid->setColumnStretch(1, 1);
+    grid->setColumnStretch(2, 1);
+    grid->setRowStretch(row, 1);
+    area->setWidget(content);
+    layout->addWidget(area);
+    auto* buttons = new QDialogButtonBox(dialog);
+    layout->addWidget(buttons);
+    auto add = [&](const QString& choice, const QString& text) {
+        if (choice != "defer" && !data["allowed"].toArray().contains(choice)) return;
+        auto* button = buttons->addButton(text, QDialogButtonBox::ActionRole);
+        button->setAutoDefault(false);
+        if (choice == "defer") button->setDefault(true);
+        connect(button, &QPushButton::clicked, dialog, [dialog, choice] {
+            dialog->setProperty("choice", choice);
+            dialog->accept();
+        });
+    };
+    add("handheld", tr("Use handheld"));
+    add("computer", tr("Use computer"));
+    add("both", tr("Keep both"));
+    add("defer", tr("Decide later"));
+    connect(dialog, &QDialog::finished, this, [this, dialog, id](int result) {
+        if (matchDialog != dialog) return;
+        matchDialog = nullptr;
+        if (!client.answerMatch(id, result == QDialog::Accepted ? dialog->property("choice").toString() : "defer"))
+            failure(tr("Could not send your sync choice."));
+    });
+    dialog->resize(700, 420);
+    dialog->open();
 }
 
 // Opened without a nested event loop, like failure(). Closing it (Esc) connects as a guest, as

@@ -6,6 +6,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <vector>
 
 #include "PalmDb.h"
 
@@ -33,6 +34,8 @@ struct PimRecord {
     std::map<std::string, Bytes> extras;  // Format-specific fields with no common representation.
 };
 
+// An index of possible matches. Sharing a key alone never proves identity.
+std::vector<std::string> PimMatchKeys(const PimRecord& record);
 const char* PimKindName(PimKind kind);
 const char* PimActionName(PimAction action);
 bool ParsePimKind(const std::string& name, PimKind& kind);

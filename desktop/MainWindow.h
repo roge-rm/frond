@@ -664,6 +664,8 @@ class MainWindow : public QMainWindow {
     void showSyncStatus(const QString& state);
     // The core's ActiveSync partnership question: shown while the sync waits at it, answered
     // through the background slot once it's free.
+    QPointer<QDialog> matchDialog;
+    void askMatch(const QString& question);
     QPointer<QMessageBox> partnershipBox;
     QString partnershipUnsent;
     bool partnershipAnswered{false};  // until the core leaves the question

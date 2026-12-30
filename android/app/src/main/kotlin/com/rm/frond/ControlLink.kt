@@ -181,6 +181,15 @@ class ControlLink(val path: File, private val onEvent: (String, String) -> Unit)
         }
     } catch (_: Exception) { false }
 
+    fun answerMatch(id: String, choice: String): Boolean = try {
+        val out = output
+        if (out == null) false else synchronized(this) {
+            out.write("0\tjob-answer\t${encode("match $id $choice")}\n".toByteArray(Charsets.US_ASCII))
+            out.flush()
+            true
+        }
+    } catch (_: Exception) { false }
+
     // Answers the running job's question.
     fun answerJob(answer: String): Boolean = try {
         val out = output

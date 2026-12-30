@@ -22,7 +22,7 @@
 
 #include "BackgroundJob.h"
 #include "Commands.h"
-#include "DesktopChannel.h"
+#include "DesktopMatches.h"
 #include "device_profile5.h"
 #include "ReadOnlyGuest.h"
 #include "HostSerial.h"
@@ -100,7 +100,7 @@ class DesktopControl {
  public:
     // saveOnLoss: the session the launcher saves on close, or empty to quit without saving when it goes.
     DesktopControl(const std::string& path, bool sound, std::string saveOnLoss = {})
-        : channel(path), sound(sound), saveOnLoss(std::move(saveOnLoss)), zaurusPcLink(path) {}
+        : channel(path), sound(sound), saveOnLoss(std::move(saveOnLoss)), zaurusPcLink(path) { EnableDesktopMatches(channel); }
     void event(const char* name, const std::string& message = {}) { channel.Event(name, message); }
     void microphoneChanged(commands::Context& ctx) {
         const auto state = ctx.microphone ? ctx.microphone->State() : "off";

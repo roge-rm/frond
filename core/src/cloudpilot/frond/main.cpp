@@ -94,7 +94,7 @@
 #include "DbBackup.h"
 #include "DbExporter.h"
 #include "DbInstaller.h"
-#include "DesktopChannel.h"
+#include "DesktopMatches.h"
 #include "radio/PalmNetCml.h"
 #include "EmBankROM.h"
 #include "EmBusTiming.h"
@@ -1554,6 +1554,7 @@ class Runner {
         if (soundOn) OpenAudio();
         if (options.desktopSocket) {
             desktop = make_unique<DesktopChannel>(*options.desktopSocket);
+            EnableDesktopMatches(*desktop);
             if (auto* gateway = PalmNetGateway()) {
                 const bool i705 = profile->deviceType == deviceTypePalmI705;
                 gateway->Enable(true, i705);
