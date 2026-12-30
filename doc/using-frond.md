@@ -204,9 +204,11 @@ These models run in `frond-68k` with the Exact engine. Both apps offer these mod
 
 For USB HotSync on the CLIÉ S300 and Acer s11, choose Frond's **HotSync** button to prepare the USB link. In Palm OS, set up a USB profile in **Connection** preferences, select it in the **HotSync** app and tap the HotSync icon.
 
-The S360 wired remote, the T6xx infrared remote and the TRGpro’s optional CompactFlash modem are unavailable. The SL10 runs on AAA cells.
+The S360 wired remote and the T6xx infrared remote are unavailable. The SL10 runs on AAA cells.
 
-The HandEra 330 has independent SD and CompactFlash slots. Use **Storage** to pick the slot. HandEra VoicePad records from the microphone. CompactFlash modem and Ethernet cards are unavailable.
+On the TRGpro and HandEra 330, remove CompactFlash storage before inserting the CompactFlash modem. For Modem HotSync, dial 4687962. Loading a save ends the call.
+
+The HandEra 330 has independent SD and CompactFlash slots. Use **Storage** to pick the slot. HandEra VoicePad records from the microphone. CompactFlash Ethernet is unavailable.
 
 The Legend P168 plays MP3 files from `/PALM/AUDIOPLY` on the card. In **Voice Memo**, tap **Internal** to switch to SD before recording. The recordings are WAV files under `/PALM/VOICEMEM`. The internal music store is empty. USB, infrared and headphone switching are unavailable.
 

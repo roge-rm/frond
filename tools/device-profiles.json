@@ -10809,7 +10809,8 @@
       "hardware_supported": [
         "serial",
         "infrared",
-        "compact-flash"
+        "compact-flash",
+        "compact-flash-modem"
       ],
       "colour_lcd": false,
       "os": "palm-os",
@@ -10923,7 +10924,8 @@
         "serial",
         "infrared",
         "microphone",
-        "compact-flash"
+        "compact-flash",
+        "compact-flash-modem"
       ],
       "colour_lcd": false,
       "os": "palm-os",

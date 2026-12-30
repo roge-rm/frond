@@ -357,6 +357,38 @@ class RunningModel(
         if (reply.ok) null else reply.message
     }
 
+    var cfModem by mutableStateOf<String?>(null)
+        private set
+
+    fun readCfModem() {
+        if (RunningSheets.cfModemSlot(device) < 0 || busy != null || waitingForGdb) return
+        val l = link ?: return
+        cfModem = null
+        activity.lifecycleScope.launch {
+            val reply = withContext(Dispatchers.IO) { l.request("cf-modem", timeoutSeconds = 10) }
+            if (link !== l || busy != null) return@launch
+            if (reply.ok) cfModem = reply.message
+            else alert = "Couldn't read the CompactFlash modem" to reply.message
+        }
+    }
+
+    fun changeCfModem(insert: Boolean) {
+        val slot = RunningSheets.cfModemSlot(device)
+        if (slot < 0) return
+        val command = Peripherals.card(device.id, "modem", insert, cfModem.orEmpty(), "", "", "",
+            stateOf(slot) != SdCard.State.NONE) ?: return
+        device("Changing CompactFlash modem", "Couldn't change the CompactFlash modem", false) { l ->
+            val reply = l.request(command, if (insert) "in" else "out", timeoutSeconds = 10)
+            if (!reply.ok) return@device reply.message
+            activity.runOnUiThread { cfModem = reply.message }
+            if (sessionId != null) {
+                val sync = l.request("modem-sync", if (insert) "sync" else "off", timeoutSeconds = 30)
+                if (!sync.ok) return@device sync.message
+            }
+            null
+        }
+    }
+
     var geofoxModem by mutableStateOf<String?>(null)
         private set
 

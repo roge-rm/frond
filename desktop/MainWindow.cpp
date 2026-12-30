@@ -1348,6 +1348,13 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             [this](bool on) { if (!send("hp-pc-card", on ? "modem" : "off")) refresh(); });
     connect(hpPcEthernet, &QCheckBox::clicked, this,
             [this](bool on) { if (!send("hp-pc-card", on ? "ethernet" : "off")) refresh(); });
+    cfModem = new QCheckBox(tr("CompactFlash modem"), root);
+    cfModem->setObjectName("cfModem");
+    connectionsLayout->addWidget(cfModem);
+    connect(cfModem, &QCheckBox::clicked, this, [this](bool on) {
+        const auto command = cardChange("modem", on);
+        if (command.isEmpty() || !send(command, on ? "in" : "out")) refresh();
+    });
     psionPcModem = new QCheckBox(tr("PC Card modem"), root);
     psionPcModem->setObjectName("psionPcModem");
     connectionsLayout->addWidget(psionPcModem);
@@ -2250,6 +2257,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         hpPcCardState.clear();
         waveLanState.clear();
         netPadGsmState.clear();
+        cfModemState.clear();
+        cfModemStartup = false;
         psionPcModemState.clear();
         netBookEthernetState.clear();
         geofoxModemState.clear();
@@ -2506,6 +2515,16 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             if (ok) netPadGsmState = message;
             else if (command == "netpad-gsm-card" && !stopping) failure(message);
             refresh();
+            return;
+        }
+        if (command == "cf-modem") {
+            const bool startup = cfModemStartup;
+            cfModemStartup = false;
+            if (ok) cfModemState = message.section(' ', 0, 0);
+            else if (!stopping) failure(message);
+            refresh();
+            if (stopping) save();
+            else if (startup) send(cardCommand("state", 0));
             return;
         }
         if (command == "series7-modem" || command == "series7-modem-state" ||
@@ -3188,7 +3207,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         bool firstDone = false;
         if (firstStartPending && !stopping && (command == cardCommand("state", 0) || command == cardCommand("put-in", 0))) {
             if (command == cardCommand("state", 0)) {
-                const auto argument = cardPresent ? QString() : frondCards::startAttachArgument(sessionFolder(), runningMachineDir(), 0);
+                const auto argument = cardPresent || cfModemBlocks(0) ? QString() : frondCards::startAttachArgument(sessionFolder(), runningMachineDir(), 0);
                 if (!argument.isEmpty() && send(cardCommand("put-in", 0), argument)) return;
             }
             firstStartPending = false;
@@ -3208,7 +3227,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             return;
         }
         // A changed card that the core left out of slot 2 goes in after startup.
-        if (secondStartPending && command == "sd2-state" && !stopping && !card2Present) {
+        if (secondStartPending && command == "sd2-state" && !stopping && !card2Present && !cfModemBlocks(1)) {
             const auto argument = m68k ? frondCards::startAttachArgument(sessionFolder(), runningMachineDir(), 1)
                                        : frondCards::secondPutIn(sessionFolder(), runningMachineDir());
             if (!argument.isEmpty() && send(cardCommand("put-in", 1), argument)) return;
@@ -3436,6 +3455,11 @@ void MainWindow::refresh() {
     const bool waveLanIn = waveLanState == "inserted" || waveLanState == "connected";
     const bool pcSlotFree = sdKnown && !cardInserted && psionPcModemState == "off" &&
                            (!netBook || (netBookEthernetState == "off" && waveLanState == "off"));
+    const bool cfAvailable = frondFirmware::runs(currentDevice(), DeviceHardware5::compactFlashModem);
+    cfModem->setVisible(cfAvailable);
+    cfModem->setChecked(cfModemState == "modem");
+    cfModem->setEnabled(cfAvailable && useConnection && exchangeStage == ExchangeStage::None &&
+                        cardMove.stage == CardMove::None && !cardChange("modem", !cfModem->isChecked()).isEmpty());
     psionPcModem->setVisible(pcCard);
     psionPcModem->setChecked(modemIn);
     psionPcModem->setEnabled(useConnection && !cardChange("modem", !modemIn).isEmpty());
@@ -4035,6 +4059,9 @@ void MainWindow::refresh() {
         if (!supported) b->setVisible(false);
         b->setEnabled(enabled && supported);
     }
+    if (cfModemBlocks(0)) {
+        for (auto* b : {cardPick, sdImport, sdReinsert, linkedInsert}) b->setEnabled(false);
+    }
     if (zaurus && cardInserted) cardPick->setEnabled(false);
     if (palmWifiInserted) {
         sdStatus->hide();
@@ -4085,6 +4112,9 @@ void MainWindow::refresh() {
     sd2Unlink->setVisible(second && known2 && !slot2.link.isEmpty());
     sd2Unlink->setEnabled(enabled);
     for (auto* b : {card2Pick, sd2Import, sd2Reinsert, sd2Exchange, sd2Eject, sd2Export, sd2Retry, linked2Insert}) b->setEnabled(enabled && second);
+    if (cfModemBlocks(1)) {
+        for (auto* b : {card2Pick, sd2Import, sd2Reinsert, linked2Insert}) b->setEnabled(false);
+    }
     if (oldPlace(1)) { for (auto* b : {card2Pick, sd2Exchange, sd2Import}) b->setEnabled(false); sd2Unlink->setVisible(false); }
     if (n810) for (auto* b : {card2Pick, sd2Import, sd2Reinsert, sd2Exchange, sd2Eject, sd2Export,
                               sd2Retry, linked2Insert, sd2Unlink}) b->hide();
@@ -4637,6 +4667,10 @@ void MainWindow::afterIrSync() {
     afterCradle();
 }
 void MainWindow::afterCradle() {
+    if (frondFirmware::runs(runningDevice, DeviceHardware5::compactFlashModem) && send("cf-modem")) {
+        cfModemStartup = true;
+        return;
+    }
     if (deviceTypeIsNewton5(int(runningDevice)) && send("newton-card-state")) return;
     if (frondFirmware::isSibo(runningDevice) && send("sibo-ssd-state")) return;
     if (frondFirmware::isHp360lx(runningDevice) && send("hp-cf-socket")) return;
@@ -5897,7 +5931,8 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
         (serialArgument() != "keyboard" || frondPeripheral::Peripherals(int(startDevice)).keyboard(false, true, faxFitted)))
         arguments << "--serial" << serialArgument();
     // Calls to the HotSync number go to the machine's Sync Manager profile, or to a PTY without one.
-    if (caps.modem && frondFirmware::runs68k(startDevice)) arguments << "--modem-sync" << modemSyncArgument();
+    if ((caps.modem || frondFirmware::runs(startDevice, DeviceHardware5::compactFlashModem)) &&
+        frondFirmware::runs68k(startDevice)) arguments << "--modem-sync" << modemSyncArgument();
     if (frondFirmware::runs(startDevice, DeviceHardware5::usb) && usbArgument() != "off") arguments << "--usb" << usbArgument();
     frondLink::setInfraredPrinterChoice(irda, frondFirmware::infraredPrinter(startDevice),
             frondFirmware::isRita(startDevice) ? frondFirmware::hardwareReason() : QString());
@@ -6496,7 +6531,9 @@ bool MainWindow::editSyncSettings(const QString& session, QWidget* parent) {
                                        int(device) != deviceTypePsionSeries5 && int(device) != deviceTypeOregonOsaris && !frondFirmware::isGeofox(device),
                                        frondFirmware::isMde(device) || int(device) == deviceTypeIpaq210)) return false;
     if (syncWindow) syncWindow->refresh();
-    if (client.available() && frondFirmware::capabilities(runningDevice).modem && frondFirmware::runs68k(runningDevice)) send("modem-sync", modemSyncArgument());
+    if (client.available() && frondFirmware::runs68k(runningDevice) &&
+        (frondFirmware::capabilities(runningDevice).modem || frondFirmware::runs(runningDevice, DeviceHardware5::compactFlashModem)))
+        send("modem-sync", modemSyncArgument());
     if (client.running()) attachBluetooth();
     return true;
 }
@@ -6690,7 +6727,18 @@ void MainWindow::sendPartnershipAnswer() {
     if (client.requestBackground("activesync-answer", partnershipUnsent)) partnershipUnsent.clear();
 }
 
+bool MainWindow::cfModemBlocks(int slot) const {
+    return frondFirmware::runs(runningDevice, DeviceHardware5::compactFlashModem) &&
+           slot == int(secondSlot()) && cfModemState != "off";
+}
+
 QString MainWindow::cardChange(const char* name, bool insert) const {
+    if (frondFirmware::runs(currentDevice(), DeviceHardware5::compactFlashModem)) {
+        const bool occupied = secondSlot() ? !sd2Known || card2Present : !sdKnown || cardPresent;
+        const auto change = frondPeripheral::Peripherals(int(currentDevice())).card(name,
+            {cfModemState.toStdString(), {}, {}, {}, occupied}, insert);
+        return QString::fromLatin1(change.command);
+    }
     const auto change = frondPeripheral::Peripherals(int(currentDevice())).card(name,
         {psionPcModemState.toStdString(), netBookEthernetState.toStdString(), waveLanState.toStdString(),
          netPadGsmState.toStdString(), !sdKnown || cardInserted}, insert);
@@ -8210,7 +8258,7 @@ bool MainWindow::putInStartCard() {
     while (!startCards.isEmpty()) {
         const int n = frondCards::slotCount - int(startCards.size());
         const auto id = startCards.takeFirst();
-        if (id.isEmpty() || present(n) || (n ? !sd2Known : !sdKnown)) continue;
+        if (id.isEmpty() || present(n) || cfModemBlocks(n) || (n ? !sd2Known : !sdKnown)) continue;
         cardSlot = n;
         changeCard(id);
         if (cardMove.stage != CardMove::None) return true;
@@ -8429,6 +8477,7 @@ void MainWindow::importIntoSlot(int n) {
     pickCard(n, id);
 }
 void MainWindow::pickCard(int n, const QString& start) {
+    if (cfModemBlocks(n)) return;
     if (!client.available() || busy || stopping || exchangeStage != ExchangeStage::None || cardMove.stage != CardMove::None) return;
     if (!n && deviceTypeIsPsionThera5(int(runningDevice))) {
         if (cardInserted || psionPcModemState == "modem" || netBookEthernetState == "ethernet" ||

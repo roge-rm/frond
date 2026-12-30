@@ -67,7 +67,10 @@ public:
         const bool series = type == deviceTypePsionSeries7;
         const char* command;
         std::string_view current;
-        if (name == "modem" && (series || book)) {
+        if (name == "modem" && hardware(DeviceHardware5::compactFlashModem) == Availability::Ready) {
+            command = "cf-modem";
+            current = state.modem;
+        } else if (name == "modem" && (series || book)) {
             command = "series7-modem";
             current = state.modem;
         } else if (name == "ethernet" && book) {

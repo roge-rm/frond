@@ -94,6 +94,14 @@ void EmRegsCFMemCard::Save(SavestateProbe<ChunkType>& state) { SaveState(state);
 
 template <typename T>
 void EmRegsCFMemCard::SaveState(T& state) {
+    if (auto* modem = frondCF::Socket::active) {
+        auto* chunk = state.GetChunk(ChunkType::cfModem);
+        if (!chunk) return;
+        auto bytes = modem->Snapshot();
+        chunk->Put32(1);
+        chunk->Put32(bytes.size());
+        chunk->PutBuffer(bytes.data(), bytes.size());
+    }
     if (!splitMemoryWindow) return;
     BusEnabled();
     auto* chunk = state.GetChunk(ChunkType::regsTrgCf);

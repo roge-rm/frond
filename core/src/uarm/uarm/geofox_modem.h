@@ -102,6 +102,12 @@ class GeofoxModem {
         return true;
     }
 
+    GeofoxPcCard::Pins socketPins() const { return pins; }
+    template <class A> void cfState(A& a) {
+        state(a);
+        uart.ModemStatus(a);
+    }
+
     template <class A> void state(A& a) {
         a.DoBool(pins.powerEnabled).DoBool(pins.resetAsserted).Do8(option).Do8(control);
         a.Require(!(control & ~0x7c), "Geofox modem control");

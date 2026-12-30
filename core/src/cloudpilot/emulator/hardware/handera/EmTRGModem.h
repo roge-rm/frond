@@ -1,12 +1,13 @@
 #pragma once
 
 #include "EmTRGModemSocket.h"
+#include "../../../../uarm/uarm/machine_state_archive.h"
 #include "../../../../uarm/uarm/geofox_modem.h"
 
 namespace frondCF {
 class Modem final : public Socket {
    public:
-    // Start only after the runner has checked the slot is empty and barred mounts and saves.
+    // The runner checks the slot before inserting the card.
     static bool Start(std::string& error) {
         if (active) {
             error = "The CF modem is already running.";
@@ -18,6 +19,25 @@ class Modem final : public Socket {
         return true;
     }
     static frondModem::PipeLine& Sync() { return static_cast<Modem*>(active)->sync; }
+    std::vector<uint8_t> Snapshot() override {
+        std::vector<uint8_t> bytes;
+        StateWriter writer(bytes);
+        card.cfState(writer);
+        return bytes;
+    }
+    static bool Restore(const std::vector<uint8_t>& bytes) {
+        std::unique_ptr<Modem> next(new Modem);
+        StateReader reader(bytes.data(), bytes.size());
+        next->card.cfState(reader);
+        if (!reader.complete()) return false;
+        next->pins = next->card.socketPins();
+        next->generation = frondLab::Current().cardGeneration;
+        std::string error;
+        if (!next->card.start(error, &next->sync)) return false;
+        Stop();
+        active = next.release();
+        return true;
+    }
     static bool Active() { return active != nullptr; }
     static void Stop() {
         delete static_cast<Modem*>(active);

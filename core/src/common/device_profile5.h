@@ -2816,6 +2816,7 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
            bit(x51v || deviceTypeIsClieNx73Board5(p.deviceType) || p.deviceType == deviceTypeIpaq210 || p.deviceType == deviceTypeClieVZ90 ||
                p.deviceType == deviceTypeTrgPro || p.deviceType == deviceTypeZaurusCollie || p.deviceType == deviceTypeHandEra330 || p.deviceType == deviceTypeTosa,
                DeviceHardware5::compactFlash) |
+           bit(p.deviceType == deviceTypeTrgPro || p.deviceType == deviceTypeHandEra330, DeviceHardware5::compactFlashModem) |
            bit(p.deviceType == deviceTypeIpaq210 || p.deviceType == deviceTypeTosa || deviceTypeIsN8x05(p.deviceType),
                DeviceHardware5::usbHost) |
            bit(nx || deviceTypeIsNokiaS80v25(p.deviceType) || deviceTypeIsTreoPhone5(p.deviceType), DeviceHardware5::lid) |
@@ -3033,7 +3034,6 @@ inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
         pending |= uint64_t(DeviceHardware5::usb) | uint64_t(DeviceHardware5::headphones) |
                    uint64_t(DeviceHardware5::infrared);
     if (p.deviceType == deviceTypeHandEra330) pending |= uint64_t(DeviceHardware5::network);
-    if (p.deviceType == deviceTypeTrgPro || p.deviceType == deviceTypeHandEra330) pending |= uint64_t(DeviceHardware5::compactFlashModem);
     if (p.cohort == DeviceCohort5::clieHhe)
         pending |= uint64_t(DeviceHardware5::atrac) | uint64_t(DeviceHardware5::smaf);
     if (p.cohort == DeviceCohort5::clieTj)

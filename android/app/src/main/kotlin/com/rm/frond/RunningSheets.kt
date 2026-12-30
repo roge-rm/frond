@@ -110,6 +110,12 @@ object RunningSheets {
         return rows
     }
 
+    fun cfModemSlot(device: Device): Int =
+        if (device.runs(Device.COMPACT_FLASH_MODEM)) device.storageSlots.indexOfFirst { it.kind == "pc-card" } else -1
+
+    fun canInsertCfModem(state: SdCard.State, modem: String?) =
+        modem == "off" && state == SdCard.State.NONE
+
     // The card row opens the picker when the card state is known and nothing is running.
     fun slotUsable(state: SdCard.State, busy: Boolean, pending: Boolean) = state != SdCard.State.UNKNOWN && state != SdCard.State.PALM_WIFI && !busy && !pending
 

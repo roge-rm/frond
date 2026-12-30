@@ -421,7 +421,8 @@ open class FrondActivity : SDLActivity() {
         }
         val serialLink = serialWired || serialModem || serialPpp || serialSync || serialKeyboard || serialListen || serialPrinter
         val bluetoothLink = machineSettings.bluetooth != BluetoothChoice.OFF && launchDevice().bluetooth
-        if (infraredLink || serialLink || bluetoothLink) {
+        val cfModem = launchDevice().runs(Device.COMPACT_FLASH_MODEM)
+        if (infraredLink || serialLink || bluetoothLink || cfModem) {
             if ((infraredLink && !infraredPhone && !infraredPrinter && !infraredSync && !infraredListen) || serialWired || InfraredChoice.linkId(machineSettings.bluetooth) != null) askLocalNetwork()
             link.whenConnected {
                 Thread({
@@ -434,6 +435,14 @@ open class FrondActivity : SDLActivity() {
                         SerialLink.apply(applicationContext, link, machineSettings.serial, name, launchDevice(),
                         modemSync = session != null && launchDevice().runs68k)
                         ?.let { Log.w(TAG, "serial: connection failed") }
+                    if (cfModem && session != null) {
+                        val state = link.request("cf-modem", timeoutSeconds = 10)
+                        val reply = if (state.ok && state.message == "modem")
+                            link.request("modem-sync", "sync", timeoutSeconds = 30) else state
+                        if (!reply.ok) runOnUiThread {
+                            if (!leaving) android.widget.Toast.makeText(this, reply.message, android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }
                     if (serialKeyboard) runOnUiThread { if (!leaving) readKeyboard() }
                     if (bluetoothLink && (!launchDevice().clieHhe ||
                             link.readBluetoothState()?.message != "unavailable")) BluetoothLink.apply(applicationContext, link, machineSettings.bluetooth, name, launchDevice(), session?.id)
