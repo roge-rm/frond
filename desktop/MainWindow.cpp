@@ -2,6 +2,7 @@
 #include "Peripherals.h"
 #include "ConnectionRoute.h"
 #include "HostBattery.h"
+#include "HostSensors.h"
 #include "GpsdPosition.h"
 #include <QFutureWatcher>
 #include <QtConcurrent>
@@ -76,6 +77,7 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QStandardPaths>
+#include "ApplicationFile.h"
 #include <QStatusBar>
 #include <QTimer>
 #include <QSaveFile>
@@ -132,6 +134,14 @@ static QString locationCommand(frondLocation::Receiver receiver) {
 static QString manualFix(const QStringList& coordinates) {
     return QString::fromStdString(frondLocation::argument(frondLocation::Source::Manual,
                                                         coordinates.join(',').toStdString()));
+}
+
+static bool confirmApplication(QWidget* parent, const QString& title, const QString& question) {
+    QMessageBox box(QMessageBox::Question, title, {}, QMessageBox::Yes | QMessageBox::No, parent);
+    box.setTextFormat(Qt::PlainText);
+    box.setText(question);
+    box.setDefaultButton(QMessageBox::No);
+    return box.exec() == QMessageBox::Yes;
 }
 
 MainWindow::MainWindow(const QString& core, const QString& core68k)
@@ -1703,7 +1713,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     });
     connect(rumbleToggle, &QCheckBox::clicked, this, [this] {
         liveDisplay("rumble");
-        palmHolder->setRumble(runningPreferences.rumble && rumbleCue);
+        palmHolder->setRumble(frondNotifications::HostNotifications::active(rumbleCue, runningPreferences.rumble, !stopping));
     });
     connect(fastAudioToggle, &QCheckBox::clicked, this, [this, savedSetting](bool on) {
         savedSetting([on](auto& prefs) { prefs.fastAudio = on; });
@@ -1812,6 +1822,41 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     maemoCameraTurn = maemoSwitch(tr("Turn camera"), "maemo-camera-turn", 19);
     maemoKeyboardLock = maemoSwitch(tr("Keyboard lock"), "maemo-keyboard-lock", 20);
     displayGrid->addWidget(cliePendingRow(root, "nokiaPendingDisplay"), 21, 0, 1, 3);
+    const auto sensor = [&](const QString& title, const char* command, int row) {
+        auto* action = button(title + "…", command);
+        displayGrid->addWidget(action, row, 0, 1, 3);
+        connect(action, &QPushButton::clicked, this, [this, command, title] {
+            const auto type = currentDevice();
+            QString value;
+            if (QString(command) == "maemo-proximity") {
+                QMessageBox choice(QMessageBox::NoIcon, title, title, QMessageBox::Cancel, this);
+                auto* nearButton = choice.addButton(tr("Near"), QMessageBox::ActionRole);
+                auto* farButton = choice.addButton(tr("Far"), QMessageBox::ActionRole);
+                choice.setDefaultButton(QMessageBox::Cancel);
+                choice.exec();
+                if (choice.clickedButton() == nearButton) value = "near";
+                else if (choice.clickedButton() == farButton) value = "far";
+                else return;
+            } else {
+                bool ok = false;
+                value = QInputDialog::getText(this, title, title, QLineEdit::Normal, {}, &ok);
+                if (!ok) return;
+                if (QString(command) == "maemo-temperature") {
+                    value = QString::fromStdString(frondSensors::temperatureArgument(value.toStdString()));
+                    if (value.isEmpty()) {
+                        failure(tr("Enter a temperature from −55 to 125 °C."));
+                        return;
+                    }
+                }
+            }
+            if (currentDevice() == type) send(command, value);
+        });
+        return action;
+    };
+    maemoTemperature = sensor(tr("Temperature (°C)"), "maemo-temperature", 22);
+    maemoLight = sensor(tr("Light (broadband and infrared counts)"), "maemo-light", 23);
+    maemoAcceleration = sensor(tr("Acceleration (X Y Z in milli-g)"), "maemo-acceleration", 24);
+    maemoProximity = sensor(tr("Proximity"), "maemo-proximity", 25);
     maemoFm = button(tr("FM station audio…"), "maemoFm");
     maemoFmOff = button(tr("Disconnect FM station"), "maemoFmOff");
     maemoGpsHeading = new QLabel(tr("Serial GPS"), root);
@@ -2161,6 +2206,8 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         else send("device-state");
     });
     connect(&client, &DesktopClient::finished, this, [this] {
+        rumbleCue = false;
+        palmHolder->setRumble(false);
         firmwareLaunchLock.reset();
         phonePowered.reset(); phoneSimIn.reset(); phonePowerTarget.reset(); ++phoneOperation;
         gdbRelay.stop();
@@ -2178,6 +2225,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         mipsTimer->stop();
         batteryTimer->stop();
         palmHolder->release(); embedded = embedWanted = embedTried = panelWasOpen = fitOffPending = showPending = false;
+        applicationListing.clear(); stagedApp.reset(); ++deleteGeneration;
         appsStale = false; deleteApp = {}; knownDatabases.clear(); appsPanel->setDatabases({});
         magicCapInstalled->clear();
         magicCapCardApps->clear();
@@ -2247,7 +2295,10 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         controllerConnected = connected;
         applyTouchControls();
     });
-    connect(&client, &DesktopClient::rumbleState, this, [this](bool on) { rumbleCue = on; palmHolder->setRumble(on && runningPreferences.rumble); });
+    connect(&client, &DesktopClient::rumbleState, this, [this](bool on) {
+        rumbleCue = on;
+        palmHolder->setRumble(frondNotifications::HostNotifications::active(on, runningPreferences.rumble, !stopping));
+    });
     connect(&client,&DesktopClient::infraredState,this,[this](const QString& state){showIrda(state);});
     // A Bluetooth switch waiting for the core to be free goes once the current request is done.
     connect(&client, &DesktopClient::result, this, [this] { QTimer::singleShot(0, this, [this] {
@@ -2286,7 +2337,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         if (cardProgress) cardProgress->setLabelText(text + QStringLiteral("…"));
     });
     connect(&client, &DesktopClient::jobQuestion, this, &MainWindow::askJobQuestion);
-    connect(&client, &DesktopClient::result, this, [this](const QString& command, bool ok, const QString& code, const QString& message) {
+    connect(&client, &DesktopClient::result, this, [this](QString command, bool ok, QString code, QString message) {
         if (client.property("danaCardRequest").toString()==command) return;
         // While stopping, a result that leaves the request slot free goes on to the save, whichever branch takes it.
         // The save and quit results lead the stop on themselves, as do a Files exchange and a card move.
@@ -2315,6 +2366,70 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
             if (appsStale) listApps();
             sendPartnershipAnswer();
         });
+        if (command == "applications-list") {
+            if (stopping) return;
+            applicationListing.clear();
+            if (!ok) { appsPanel->setDatabases({}, message); return; }
+            std::vector<runningRules::Database> rows;
+            for (const auto& row : message.split('\n', Qt::SkipEmptyParts)) {
+                const auto fields = row.split(' ');
+                if (fields.size() < 3 || !fields.at(1).contains('R')) continue;
+                ListedApplication entry{fields.first(), {}};
+                for (const auto& field : fields.mid(2))
+                    entry.databases << QString::fromLatin1(QByteArray::fromHex(field.toLatin1()));
+                const auto name = entry.databases.first();
+                if (applicationListing.contains(name)) {
+                    applicationListing[name].token.clear();
+                    continue;
+                }
+                applicationListing.insert(name, entry);
+                rows.push_back({name, "appl", {}, true});
+            }
+            std::stable_sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) {
+                return a.name.compare(b.name, Qt::CaseInsensitive) < 0;
+            });
+            appsPanel->setDatabases(rows);
+            return;
+        }
+        if (command == "applications-remove") {
+            if (!deleteApp.active || stopping) { deleteApp = {}; return; }
+            deleteApp = {};
+            appsStale = true;
+            if (ok) notify(tr("Application deleted."));
+            else failure(message);
+            return;
+        }
+        if (command == "applications-install") {
+            if (!ok && code == "alreadyExists") {
+                const auto file = stagedApp;
+                busy = true;
+                if (!stopping && file && !message.isEmpty() &&
+                    confirmApplication(this, tr("Replace"), tr("Replace %1?").arg(file->name))) {
+                    if (file != stagedApp) return;
+                    if (!stopping && send("applications-install", message + " " + file->path())) return;
+                    code = "failed";
+                    message = tr("Couldn't send the replacement.");
+                } else {
+                    if (file != stagedApp) return;
+                    code = "cancelled";
+                    message = tr("Cancelled.");
+                }
+                busy = false;
+                refresh();
+            }
+            if (!ok && (code == "changed" || code == "notFound"))
+                message = tr("The application changed. Choose the file again.");
+            if (ok && code == "needs-reset" && !stopping) {
+                if (internalJob.active) internalJob.restoreNeedsReset = true;
+                else {
+                    auto* box = new QMessageBox(QMessageBox::Information, tr("Install"), message, QMessageBox::Ok, this);
+                    box->setAttribute(Qt::WA_DeleteOnClose);
+                    box->open();
+                }
+            }
+            stagedApp.reset();
+            command = "install";
+        }
         // The answer is the map the core now uses, already saved; nothing to show.
         if (command == "controller-map" || command == "rumble") {
             if (!ok) log->appendPlainText(command + ": " + message);
@@ -3197,6 +3312,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     });
     networkTip = network->toolTip(); keyboardTip = keyboard->toolTip(); serialTip = serial->toolTip();
     usbTip = usb->toolTip(); irdaTip=irda->toolTip();
+    ApplicationFile::clean();
     frondCards::startUp(sessionFolder(), QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/dana-cards"));
     refreshSessions();
     notify(tr("Ready. Machines save automatically on close."));
@@ -3466,7 +3582,7 @@ void MainWindow::refresh() {
     keyboardShow->setText(slider ? tr("Open slider")
                          : bareReason.isEmpty() ? tr("Show keyboard") : tr("Show keyboard (%1)").arg(bareReason));
     shown(currentDevice() == frondFirmware::deviceFromId("psion-revo-plus"), {psionModelLabel, psionModelBox});
-    shown(caps.vibrate, {rumbleToggle});
+    shown(frondNotifications::HostNotifications(int(currentDevice())).vibrate, {rumbleToggle});
     rumbleToggle->setText(frondFirmware::profile(currentDevice()).board == DeviceBoard5::imx1Zodiac ? tr("Rumble") : tr("Vibrate"));
     shown(frondAudio::lowLatencyAvailable(currentDevice()) ||
           (!rowTraits.listsPresentOnly && !frondAudio::lowLatencyRefused(currentDevice())), {fastAudioToggle});
@@ -3513,6 +3629,11 @@ void MainWindow::refresh() {
     maemoCameraOpen->setText(n900 ? tr("Camera cover open") : tr("Camera open"));
     shown(n800 || n900, {maemoCameraOpen, maemoFm, maemoFmOff, maemoLiveFm});
     shown(n800, {maemoCameraTurn});
+    const frondSensors::HostSensors sensors{int(currentDevice())};
+    shown(sensors.temperature, {maemoTemperature});
+    shown(sensors.light, {maemoLight});
+    shown(sensors.acceleration, {maemoAcceleration});
+    shown(sensors.proximity, {maemoProximity});
     shown(n810, {maemoKeyboardLock, maemoGpsHeading, maemoGps, maemoGpsHost, maemoGpsOff});
     shown(n810 || n900, {maemoGpsInternal});
     maemoGpsInternal->setToolTip(n900 ? QString() : tr("Use Serial GPS for virtual fixes."));
@@ -3522,6 +3643,7 @@ void MainWindow::refresh() {
     location->setEnabled(enabled && location->currentIndex() >= 0);
     shown(n800 || n810 || n900, {maemoUsbHighSpeed});
     for (QWidget* row : std::initializer_list<QWidget*>{
+            maemoTemperature, maemoLight, maemoAcceleration, maemoProximity,
             maemoFm, maemoFmOff, maemoGps, maemoGpsHost, maemoGpsOff})
         row->setEnabled(enabled);
     for (auto* box : {maemoCameraOpen, maemoCameraTurn, maemoKeyboardLock})
@@ -6962,7 +7084,11 @@ void MainWindow::databasesReply(bool ok, const QString& code, const QString& mes
     }
     appsRetries = 0;
     knownDatabases = all;
-    appsPanel->setDatabases(all);
+    if (int(runningDevice) == deviceTypeTX && panels->current() == 0 && !stopping) {
+        if (!send("applications-list")) appsStale = true;
+        return;
+    }
+    if (int(runningDevice) != deviceTypeTX) appsPanel->setDatabases(all);
 }
 void MainWindow::retryApps() {
     if (!appsRetryTimer) {
@@ -7467,6 +7593,7 @@ void MainWindow::internalDone() {
         if (job.restoreNeedsReset) message += ". " + tr("Reset the Palm to finish installation.");
     } else if (job.kind == "install" || job.kind == "add") {
         message = tr("%1 added").arg(job.done);
+        if (job.restoreNeedsReset) message += ". " + tr("Reset the Palm to finish installation.");
     } else if (job.kind == "get") {
         message = job.done == 1 ? tr("1 file copied") : tr("%1 files copied").arg(job.done);
     } else if (job.kind == "mkdir" || job.kind == "rename") {
@@ -7505,6 +7632,14 @@ void MainWindow::internalDone() {
 // the core refuses it (ROM, running, open) nothing else is touched.
 void MainWindow::deleteApplication(const QString& name) {
     if (!client.available() || busy || stopping || deleteApp.active) return;
+    if (int(runningDevice) == deviceTypeTX) {
+        ++deleteGeneration;
+        deleteApp = {};
+        deleteApp.active = true;
+        deleteApp.name = name;
+        removeListedApplication();
+        return;
+    }
     if (QMessageBox::question(this, tr("Delete"), tr("Delete %1 and its data?").arg(name),
                               QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
     deleteApp = {};
@@ -7513,6 +7648,26 @@ void MainWindow::deleteApplication(const QString& name) {
     deleteApp.name = name;
     if (!send("db-list", "wake")) deleteApp = {};
 }
+void MainWindow::removeListedApplication() {
+    const auto [token, names] = applicationListing.value(deleteApp.name);
+    if (token.isEmpty()) {
+        deleteApp = {};
+        appsStale = true;
+        failure(tr("This application can't be deleted. Check the list again."));
+        return;
+    }
+    const auto generation = deleteGeneration;
+    busy = true;
+    const auto agreed = confirmApplication(this, tr("Delete"), tr("Delete these databases?\n%1").arg(names.join('\n')));
+    if (generation != deleteGeneration) return;
+    if (agreed && !stopping && send("applications-remove", token + " confirmed")) return;
+    deleteApp = {};
+    busy = false;
+    refresh();
+    if (agreed && !stopping) failure(tr("Couldn't send the delete request."));
+    else notify(QString());
+}
+
 void MainWindow::deleteLookup(bool ok, const QString& message, const std::vector<runningRules::Database>& all) {
     if (!ok) { deleteApp = {}; failure(message); return; }
     const runningRules::Database* app = nullptr;
@@ -7764,7 +7919,26 @@ bool MainWindow::sendControl(frondControl::Action action, bool on, const QString
     }
     return send(QString::fromLatin1(request.command), QString::fromStdString(request.argument));
 }
+void MainWindow::stageApplication(const QString& path) {
+    busy = true;
+    refresh();
+    auto* watcher = new QFutureWatcher<std::shared_ptr<ApplicationFile>>(this);
+    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, generation = deleteGeneration] {
+        watcher->deleteLater();
+        if (generation != deleteGeneration) return;
+        stagedApp = watcher->result();
+        if (!stopping && stagedApp && send("applications-install", "- " + stagedApp->path())) return;
+        emit client.result("applications-install", false, "failed", tr("Couldn't prepare the Palm database."));
+    });
+    watcher->setFuture(QtConcurrent::run(&ApplicationFile::copy, path));
+}
+
 bool MainWindow::send(const QString& command, const QString& argument) {
+    if (command == "install" && (int(runningDevice) == deviceTypeTX || int(runningDevice) == deviceTypeIIIx)) {
+        if (!client.available() || stopping) return false;
+        stageApplication(argument);
+        return true;
+    }
     if (!client.request(command, argument)) return false;
     busy = true; refresh(); notify(tr("Working…"));
     const bool msCard = command == "ms-create" || command == "ms-insert" || command == "ms-export";

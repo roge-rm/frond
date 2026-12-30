@@ -23,6 +23,7 @@
 #include "PrinterPanel.h"
 #include "PrintJob.h"
 #include <QTemporaryDir>
+#include <QMap>
 class ConnectionsWindow;
 class CardsWindow;
 class SyncWindow;
@@ -126,6 +127,11 @@ class MainWindow : public QMainWindow {
     bool send(const QString& command, const QString& argument = {});
     bool installNext();
     bool canQueueZaurus(int slot) const;
+    std::shared_ptr<struct ApplicationFile> stagedApp;
+    void stageApplication(const QString& path);
+    struct ListedApplication { QString token; QStringList databases; };
+    QMap<QString, ListedApplication> applicationListing;
+    void removeListedApplication();
     bool sendInstall(const QString& path);
     bool installResult(bool ok, const QString& code, const QString& message);
     QString serialArgument() const;
@@ -503,6 +509,7 @@ class MainWindow : public QMainWindow {
     void showLocation(const QString& state);
     QString locationSource, locationPosition;  // the source is empty until the core answers
     QCheckBox* zaurusBatteryDoor{nullptr};
+    QPushButton *maemoTemperature{}, *maemoLight{}, *maemoAcceleration{}, *maemoProximity{};
     QCheckBox *maemoCameraOpen{}, *maemoCameraTurn{}, *maemoKeyboardLock{};
     QPushButton *maemoFm{}, *maemoGps{}, *maemoGpsHost{}, *maemoGpsOff{}, *maemoFmOff{};
     QLabel *maemoLiveFm{}, *maemoUsbHighSpeed{}, *maemoGpsInternal{}, *maemoGpsHeading{};

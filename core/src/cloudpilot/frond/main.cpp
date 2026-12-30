@@ -1,5 +1,5 @@
 #include "EmBattery.h"
-#include "AttentionState.h"
+#include "HostNotifications.h"
 #include "sync/PimRecord.h"
 #include "web/CurlFetcher.h"
 #include "web/WebService.h"
@@ -110,6 +110,11 @@
 #include "EmPatchMgr.h"
 #include "EmROMReader.h"
 #include "EmSession.h"
+#include "ROMStubs.h"
+#include "EmSubroutine.h"
+#include "Marshal.h"
+#include "device/ApplicationCommands.h"
+#include "device/ReplacementGuard.h"
 #include "ExternalStorage.h"
 #include "RuntimeCards.h"
 #include "EmRegsSpringboard.h"
@@ -1140,6 +1145,85 @@ constexpr int64_t kHeadlessEpoch = 1792972800;
 const double* headlessGuestSeconds = nullptr;
 int64 HeadlessClock() { return kHeadlessEpoch + (headlessGuestSeconds ? int64_t(*headlessGuestSeconds) : 0); }
 
+// Called only at the Palm UI safe point. No guest events run between the
+// identity check and the following database operation.
+struct PalmApplications : frondDevice::ApplicationPort {
+    using Row = frondDevice::RunningDatabase;
+    using Code = frondDevice::ErrorCode;
+    using Install = frondDevice::ApplicationInstall;
+    using Error = frondDevice::Error;
+
+    UInt16 card{};
+    LocalID current{};
+    UInt32 creator{};
+
+    static UInt32 Locked() {
+        CALLER_SETUP("UInt32", "UInt8 choice");
+        UInt8 choice = 12;  // prefDeviceLocked, a byte enum on the Palm stack
+        CALLER_PUT_PARAM_VAL(UInt8, choice);
+        sub.Call(sysTrapPrefGetPreference);
+        RETURN_RESULT_VAL(UInt32);
+    }
+
+    bool Ready() {
+        return !SysCurAppDatabase(&card, &current) && current &&
+               !DmDatabaseInfo(card, current, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                               nullptr, nullptr, nullptr, nullptr, &creator) && creator != sysFileCSync;
+    }
+
+    frondDevice::ApplicationCapabilities Can() const override {
+        return {true, true, true, true, false, false, {"prc", "pdb", "pqa"}, {}};
+    }
+
+    frondDevice::Result<vector<Row>> Read() override {
+        frondDevice::Result<vector<Row>> result;
+        const auto cards = MemNumCards();
+        for (UInt16 c = 0; c < cards; ++c) {
+            const auto count = DmNumDatabases(c);
+            for (UInt16 i = 0; i < count; ++i) {
+                const auto id = DmGetDatabase(c, i);
+                Char name[32]{};
+                UInt16 attributes{};
+                UInt32 created{}, type{}, owner{};
+                if (!id || DmDatabaseInfo(c, id, name, &attributes, nullptr, &created, nullptr, nullptr,
+                                         nullptr, nullptr, nullptr, &type, &owner) || name[31])
+                    return {{Code::busy}};
+                result.value.push_back({name, type, owner, created, id, c, bool(attributes & 1), !(id & 1)});
+            }
+        }
+        return result;
+    }
+
+    Error Launch(const Row& row) override {
+        if (row.card || DmFindDatabase(0, row.name.c_str()) != row.localId) return {Code::notFound};
+        return gSession->LaunchAppByName(row.name) ? Error{} : Error{Code::busy};
+    }
+
+    // The launcher can hold applications open until after the current safe point.
+    Error Delete(const Row&) override { return {Code::unsupported}; }
+
+    frondDevice::Result<Install> Write(const frondDevice::Package& package, const Row* old) override {
+        if (old && (old->card || old->rom || DmFindDatabase(0, old->name.c_str()) != old->localId))
+            return {{Code::changed}};
+        if (old && old->card == card && old->localId == current) return {{Code::busy}};
+        auto data = package.data;
+        const auto name = installName(data);
+        frondDevice::ReplacementGuard guard(old ? old->card : 0, old ? old->localId : 0);
+        RestoreDatabaseMemory checkpoint;
+        const auto result = DbInstaller(data.size(), data.data()).Install(&guard);
+        if (guard.refused) return {{old ? Code::changed : Code::alreadyExists}};
+        if (result != DbInstaller::Result::success && result != DbInstaller::Result::needsReboot)
+            return {{Code::failed}};
+        checkpoint.Commit();
+        if (result == DbInstaller::Result::success) finishDatabaseInstall(name);
+        Install installed;
+        installed.needsReset = result == DbInstaller::Result::needsReboot;
+        installed.state = Install::State::installed;
+        installed.report.changed = true;
+        return {{}, installed};
+    }
+};
+
 class Runner {
    public:
     Runner(const Options& options, const DeviceProfile5& profile, const SessionMetadata& metadata, FILE* pa1Trace)
@@ -1506,6 +1590,7 @@ class Runner {
             // without drawing or sound until it is done, and so does an IR print job coming in or
             // an IR printer link up, which only the guest ends.
             if (hidden && !guestCall && !deferredDelete && !PrinterNeedsGuest()) {
+                StopMotor();
                 emulatedMs = wallMs();
                 SDL_Delay(50);
                 continue;
@@ -1562,6 +1647,29 @@ class Runner {
         double wakeDeadline;  // guest seconds; 0 when the Palm was awake
     };
     optional<GuestCall> guestCall;
+    PalmApplications palmApps;
+    unique_ptr<frondDevice::RunningApplications> applications;
+    optional<DesktopChannel::Request> heldRequest;
+
+    static bool ApplicationCommand(const string& name) {
+        return name == "applications-list" || name == "applications-launch" ||
+               name == "applications-install" || name == "applications-remove";
+    }
+
+    bool ApplicationBusy(bool wake = false) const {
+        return !gSystemState.IsUIInitialized() || (!wake && !gSession->IsPowerOn()) || gDebugger.IsStopped() ||
+               syncUsbPending || frondSync::SyncManager::Get().Status().state == frondSync::SyncStatus::State::syncing;
+    }
+
+    void PollBusy() {
+        if (heldRequest) return;
+        DesktopChannel::Request request;
+        const auto poll = desktop->Receive(request);
+        if (poll == DesktopChannel::Poll::closed) return DesktopLost();
+        if (poll != DesktopChannel::Poll::request) return;
+        if (ApplicationCommand(request.command)) desktop->Reply(request.id, false, "busy", "Palm OS is busy.");
+        else heldRequest = std::move(request);
+    }
 
     static constexpr const char* kAsleep = "the Palm is asleep";
 
@@ -2405,12 +2513,14 @@ class Runner {
     }
 
     void ResetGuest(EmSession::ResetType type) {
+        StopMotor();
         if (type == EmSession::ResetType::hard)
             if (auto* gateway = PalmNetGateway()) gateway->SetMailCursor({});
         ReleaseInput();
         UsbReplaced();
         irTransport->DeviceReset();
         hostCamera.Disarm();
+        applications.reset();
         gSession->Reset(type);
         if (deviceTypeIsDana5(profile->deviceType)) SetSpeed(speed);
         piezo.Restart(gSession->GetSystemCycles());
@@ -3072,22 +3182,30 @@ class Runner {
     }
 
     void UpdateAttention() {
-        const auto& caps = profile->capabilities;
-        const bool vibrates = caps.vibrate || deviceTypeHasSpringboard5(profile->deviceType);
-        if (!caps.ledColours && !vibrates) return;
-        const AttentionState current{
-            uint8_t(caps.ledColours ? EmHAL::GetLEDState() & caps.ledColours : 0),
-            vibrates && EmHAL::GetVibrateOn(),
-        };
+        const frondNotifications::HostNotifications notices(profile->deviceType);
+        if (!notices.colours && !notices.motor()) return;
+        ShowAttention({uint8_t(notices.colours ? EmHAL::GetLEDState() & notices.colours : 0),
+                       notices.motor() && EmHAL::GetVibrateOn()});
+    }
+
+    void StopMotor() {
+        if (attention.stopMotor()) ReportAttention(attention.Shown());
+    }
+
+    void ShowAttention(const AttentionState& current) {
         bool changed = false;
         const uint8_t previousColour = attention.Shown().ledColour;
         const auto nowUsec = chrono::duration_cast<chrono::microseconds>(Clock::now().time_since_epoch()).count();
         const auto& shown = attention.Update(current, nowUsec, changed);
         if (previousColour != shown.ledColour) controlsDirty = true;
+        if (changed) ReportAttention(shown);
+    }
+
+    void ReportAttention(const AttentionState& shown) {
 #ifdef __ANDROID__
-        if (changed) frondGuestAttentionChanged(shown.ledColour, shown.vibrate, shown.led);
+        frondGuestAttentionChanged(shown.ledColour, shown.vibrate, shown.led);
 #else
-        if (desktop && changed) desktop->Event("attention", shown.Describe());
+        if (desktop) desktop->Event("attention", shown.Describe());
 #endif
     }
 
@@ -3276,14 +3394,25 @@ class Runner {
         // A save writing in the background answers when it's done; requests after it wait.
         if (pendingSave) {
             if (!saveJob.Finished()) {
-                if (!desktop->Flush()) DesktopLost();
+                PollBusy();
+                if (!quit && !desktop->Flush()) DesktopLost();
                 return;
             }
             FinishSave();
         }
         DesktopChannel::Request request;
         // One request at a time: the next waits while one waits for the guest's event loop.
-        switch (guestCall || deferredDelete ? DesktopChannel::Poll::idle : desktop->Receive(request)) {
+        if (guestCall || deferredDelete) {
+            PollBusy();
+            if (!quit && !desktop->Flush()) DesktopLost();
+            return;
+        }
+        const bool held = heldRequest.has_value();
+        if (held) {
+            request = std::move(*heldRequest);
+            heldRequest.reset();
+        }
+        switch (held ? DesktopChannel::Poll::request : desktop->Receive(request)) {
             case DesktopChannel::Poll::closed: return DesktopLost();
             case DesktopChannel::Poll::handled:
             case DesktopChannel::Poll::idle: break;
@@ -3296,6 +3425,25 @@ class Runner {
                         desktop->Reply(request.id, false, "argument", "An absolute file path is required.");
                     else if (!StartSave(request.argument, request.id))
                         desktop->Reply(request.id, false, "save", "Could not save device state.");
+                    break;
+                }
+                if (ApplicationCommand(request.command)) {
+                    auto refuse = [this, id = request.id](const string&) {
+                        desktop->Reply(id, false, "busy", "Palm OS is busy.");
+                    };
+                    const bool wake = request.command != "applications-list";
+                    if (profile->deviceType != deviceTypeIIIx || gSystemState.OSMajorVersion() < 3)
+                        desktop->Reply(request.id, false, "unsupported", "Application management is unavailable.");
+                    else if (ApplicationBusy(wake)) refuse({});
+                    else Guest([this, request, refuse] {
+                        if (ApplicationBusy()) return refuse({});
+                        if (palmApps.Locked())
+                            return desktop->Reply(request.id, false, "locked", "The handheld is locked.");
+                        if (!palmApps.Ready()) return refuse({});
+                        if (!applications) applications = make_unique<frondDevice::RunningApplications>(palmApps);
+                        const auto result = frondDevice::applicationCommand(*applications, request.command, request.argument);
+                        desktop->Reply(request.id, result.ok, result.code, result.message);
+                    }, refuse, wake);
                     break;
                 }
                 // Before the UI is up the command itself answers not-ready.
@@ -3376,6 +3524,7 @@ class Runner {
     // A save request: the snapshot here, then the session encoded and written on saveJob while the
     // guest runs. False when the snapshot failed and nothing was started.
     bool StartSave(const string& path, const string& id) {
+        StopMotor();
         hostCamera.Disarm();
         // Tests: the whole save on this thread to FROND_SAVE_REFERENCE first, at the same instant,
         // to compare with what the background write gives.
@@ -3626,6 +3775,7 @@ class Runner {
             return {true, "loaded", "Input replay loaded."};
         }
         if (command == "save") {
+            StopMotor();
             vector<uint8_t> data;
             if (!serializeSession(*profile, Saving(), data) || !writeFile(argument, data.data(), data.size()))
                 return {false, "save", "Could not save device state."};
@@ -4148,6 +4298,7 @@ class Runner {
 
     // Checks the file first; a session that fails after that puts the old machine back.
     void LoadSession(const string& path) {
+        applications.reset();
         vector<uint8_t> data;
         string folder;
         if (!readSessionInput(path, data,folder)) return void(cout << "session refused: cannot read " << path << "; machine unchanged" << endl);
@@ -5261,7 +5412,7 @@ class Runner {
     DeviceControlView view{};
     WindowLayout layout;
     float pixelsX{1}, pixelsY{1}, artScale{1};
-    AttentionThrottle attention;
+    frondNotifications::Output attention;
     bool controlsDirty{true};
     DeviceKeyMask treoMatrixKeys{};
     bool treoOption{false}, treoShift{false};

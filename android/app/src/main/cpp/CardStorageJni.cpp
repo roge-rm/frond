@@ -20,6 +20,8 @@
 #include "MachineControl.h"
 #include "HostAudio.h"
 #include "HostInput.h"
+#include "HostSensors.h"
+#include "HostNotifications.h"
 #include "Location.h"
 #include "Connections.h"
 #include "Firmware.h"
@@ -879,6 +881,14 @@ extern "C" JNIEXPORT jint JNICALL Java_com_rm_frond_HostAudio_speakerphone(JNIEn
     return frondAudio::HostAudio::speakerphone;
 }
 
+extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_HostSensors_temperatureArgument(JNIEnv* env, jobject, jstring value) {
+    return java(env, frondSensors::temperatureArgument(utf8(env, value)));
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_HostSensors_supports(JNIEnv* env, jobject, jstring id, jstring command) {
+    return frondSensors::HostSensors(deviceTypeNamed5(utf8(env, id).c_str())).supports(utf8(env, command));
+}
+
 extern "C" JNIEXPORT jint JNICALL Java_com_rm_frond_HostInput_flags(JNIEnv* env, jobject, jstring id) {
     const frondInput::HostInput input(deviceTypeNamed5(utf8(env, id).c_str()));
     return input.keyboard | (input.serialKeyboard << 1) | (input.infraredKeyboard << 2) |
@@ -892,4 +902,18 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_HostInput_buttons(JNIEnv*
     const frondInput::HostInput input(*p);
     // A null override keeps the frontend strip, including a customised layout.
     return input.layout ? java(env, input.layout) : nullptr;
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_com_rm_frond_HostNotifications_flags(JNIEnv* env, jobject, jstring id) {
+    const frondNotifications::HostNotifications profile(deviceTypeNamed5(utf8(env, id).c_str()));
+    return (profile.colours << 1) | profile.motor();
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_HostNotifications_active(JNIEnv*, jobject, jboolean requested,
+                                                                              jboolean enabled, jboolean foreground) {
+    return frondNotifications::HostNotifications::active(requested, enabled, foreground);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_HostNotifications_update(JNIEnv*, jobject, jlong last, jlong newest) {
+    return frondNotifications::Incoming{last}.update(newest);
 }

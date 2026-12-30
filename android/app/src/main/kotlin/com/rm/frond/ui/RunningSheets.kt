@@ -76,6 +76,7 @@ import com.rm.frond.NetRelay
 import com.rm.frond.Peripherals
 import com.rm.frond.PsionFiles
 import com.rm.frond.RunningModel
+import com.rm.frond.HostSensors
 import com.rm.frond.R
 import com.rm.frond.RunningBar
 import com.rm.frond.RunningSheets
@@ -175,11 +176,11 @@ private fun ApplicationsSheet(model: RunningModel, state: RunningBarState, actio
         model.loadApps()
         while (true) {
             delay(2000)
-            if (model.appsNote != null) model.loadApps()
+            if (model.retrySleepingList && model.busy == null) model.loadApps(retry = true)
         }
     }
     var exportName by rememberSaveable { mutableStateOf<String?>(null) }
-    var deleting by rememberSaveable { mutableStateOf<String?>(null) }
+    var deleting by remember { mutableStateOf<com.rm.frond.PalmDatabases.Info?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> model.install(uris) }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if (uri != null) model.export(uri, exportName)
@@ -204,7 +205,7 @@ private fun ApplicationsSheet(model: RunningModel, state: RunningBarState, actio
                         AppAction.EXPORT -> IconButton({ exportName = app.name; save.launch("${app.name}.zip") }) {
                             Icon(painterResource(R.drawable.ic_export), contentDescription = "Export ${app.name}")
                         }
-                        AppAction.DELETE -> IconButton({ deleting = app.name }) {
+                        AppAction.DELETE -> IconButton({ deleting = app }) {
                             Icon(Icons.Default.Delete, contentDescription = "Delete ${app.name}")
                         }
                     }
@@ -213,12 +214,18 @@ private fun ApplicationsSheet(model: RunningModel, state: RunningBarState, actio
             colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
         )
     }
-    deleting?.let { name ->
+    deleting?.let { app ->
         AlertDialog(
             onDismissRequest = { deleting = null },
-            title = { Text("Delete $name?") },
-            text = { Text("Its data goes too.") },
-            confirmButton = { TextButton(onClick = { deleting = null; model.delete(name) }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
+            title = { Text("Delete ${app.name}?") },
+            text = {
+                Text(when {
+                    app.token == null -> "Its data goes too."
+                    app.related.isEmpty() -> "Only this application will be deleted."
+                    else -> "Also delete:\n" + app.related.joinToString("\n")
+                }, Modifier.verticalScroll(rememberScrollState()))
+            },
+            confirmButton = { TextButton(onClick = { deleting = null; model.delete(app) }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
         )
     }
@@ -1347,6 +1354,38 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
             }
             if (device.nokiaN8x0 || device.nokiaN900) {
                 val ready = model.busy == null && !model.waitingForGdb
+                val sensors = remember(device.id) { HostSensors.forDevice(device.id) }
+                for (sensor in sensors) {
+                    var editing by remember(model, sensor) { mutableStateOf(false) }
+                    SheetAction(sensor.title + "…", enabled = ready) { editing = true }
+                    if (editing) {
+                        var value by remember { mutableStateOf("") }
+                        val argument = if (sensor.command == "maemo-temperature")
+                            HostSensors.temperatureArgument(value) else value
+                        fun applyReading(reading: String) {
+                            editing = false
+                            model.setSensor(sensor.command, reading)
+                        }
+                        AlertDialog(
+                            onDismissRequest = { editing = false },
+                            title = { Text(sensor.title) },
+                            text = {
+                                if (sensor.command == "maemo-proximity") {
+                                    Row {
+                                        TextButton(enabled = ready, onClick = { applyReading("near") }) { Text("Near") }
+                                        TextButton(enabled = ready, onClick = { applyReading("far") }) { Text("Far") }
+                                    }
+                                } else OutlinedTextField(value, { value = it }, singleLine = true,
+                                    isError = value.isNotBlank() && argument.isEmpty())
+                            },
+                            confirmButton = {
+                                if (sensor.command != "maemo-proximity")
+                                    TextButton(enabled = ready && argument.isNotBlank(), onClick = { applyReading(argument) }) { Text("Set") }
+                            },
+                            dismissButton = { TextButton(onClick = { editing = false }) { Text("Cancel") } }
+                        )
+                    }
+                }
                 val switches = when {
                     device.nokiaN900 -> listOf("Camera cover open" to "maemo-camera-open")
                     device.id == "nokia-n800" -> listOf("Camera open" to "maemo-camera-open", "Turn camera" to "maemo-camera-turn")

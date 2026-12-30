@@ -733,12 +733,14 @@ namespace {
     void CmdReset(vector<string> args, cli::CommandEnvironment& env, void* context) {
         auto ctx = reinterpret_cast<commands::Context*>(context);
 
+        if (ctx->stopMotor) ctx->stopMotor();
         ctx->soc->Reset();
     }
 
     void CmdResetNoExtensions(vector<string> args, cli::CommandEnvironment& env, void* context) {
         auto ctx = reinterpret_cast<commands::Context*>(context);
 
+        if (ctx->stopMotor) ctx->stopMotor();
         ctx->soc->JamKey(keyIdUp, 2000);
         ctx->soc->Reset();
     }
@@ -749,6 +751,8 @@ namespace {
             cout << "not available on this device" << endl;
             return;
         }
+        auto* ctx = reinterpret_cast<commands::Context*>(context);
+        if (ctx->stopMotor) ctx->stopMotor();
         soc->HardReset();
     }
 
@@ -763,6 +767,7 @@ namespace {
 
         auto ctx = reinterpret_cast<commands::Context*>(context);
 
+        if (ctx->stopMotor) ctx->stopMotor();
         if (!frondNative::saveMachine(args[0], *ctx->soc, ctx->sessionPath, ctx->sessionFolder)) {
             cout << "failed to save session" << endl;
             return;

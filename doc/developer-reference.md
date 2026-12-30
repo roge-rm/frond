@@ -435,6 +435,7 @@ Error codes seen across commands: `argument`, `unsupported` (the device lacks it
 | `install` | file (PRC or PDB) | `installed`, or `needs-reset` (reset to finish). Errors: `corrupt`, `memory`, `open`, `overwrite`, `unsupported`, `not-ready`, `read` |
 | `install-copy` | file (any file) | `copied`. Windows CE devices only (`unsupported` elsewhere): copies the file into the top folder of the SD card, which the guest sees taken out and put back. `install` does the same on these devices and replies `autorun` for a CAB, which it also sets to start the guest's installer; `install-copy` never starts one. Errors `no-card`, `folder`, `ejected`, `protected`, `read`, `card`, `card-out` (the card couldn't be put back). |
 | `launch-app` | database name, up to 31 bytes | `launched`; errors `launch`, `not-ready` |
+| `applications-list`, `applications-launch`, `applications-install`, `applications-remove` | T\|X and IIIx (remove on T\|X only). List returns tokens, flags and hex names. Launch takes a token, install takes `- PATH` or a confirmed collision token and path, remove takes `TOKEN confirmed`. | A new list invalidates previous tokens. |
 | `delete-db` | database name, up to 31 bytes | `deleted`; errors `missing`, `rom`, `running` (the open application), `open`, `delete`, `not-ready` |
 | `export` | ZIP file | `exported`: all RAM databases |
 | `export-db` | ZIP file, newline, database name | `exported`: that database |
@@ -610,7 +611,8 @@ The positional firmware argument accepts a Sharp NAND backup. Use the matching d
 | `maemo-location` | `off`, `manual LAT,LON`, `host`, `fix LAT,LON` or `unavailable` | Sets the N810 serial GPS. An empty argument reads the source. |
 | `maemo-fm` | `off` or `HZ WAV_PATH` | Sets or reads the N800 or N900 FM station audio input. The WAV uses 44.1 kHz, 16-bit stereo PCM. |
 | `maemo-acceleration` | `X Y Z` | Sets the N900 acceleration in milli-g. |
-| `maemo-light` | `BROAD IR` | Sets the two N900 light sensor readings. |
+| `maemo-light` | `BROAD IR` | Sets the N810 or N900 broadband and infrared readings (0–65535 each). |
+| `maemo-temperature` | `MILLI_C` | Sets N800 or N810 temperature in thousandths of a degree Celsius (−55000 to 125000). |
 | `maemo-proximity` | `near` or `far` | Sets the N900 proximity switch. |
 | `maemo-usb-host` | `off`, `keyboard`, `mouse` or an absolute disk image path | Controls the device on the N8x0 USB host connector. An empty argument reads the connection. |
 | `headphones-preference` | `in` or `out` | Same as `headphones`, with the attached CE-RH2 kept in place. |
@@ -1459,3 +1461,7 @@ For PC Card controls, slot numbers start at 1. The model and slot determine whic
 | `newton-card-protect SLOT MODE` | Set an ejected storage card to `locked` or `unlocked`. |
 
 For insert and create, prefix `locked` or `unlocked` with `replace-` to replace an ejected storage image after confirming. File paths are absolute.
+
+### Host notifications
+
+`HostNotifications.h` gates vibration by device, user preference and foreground state. Guests drive their own alarms through sound, LEDs and vibration. The Messaging Centre shows one cue for a batch of messages from other machines while the conversation is open. It keeps only the newest incoming row ID in memory. The public Android print notice says “Print ready”.

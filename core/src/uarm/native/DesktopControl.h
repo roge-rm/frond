@@ -41,6 +41,7 @@
 #include "RitaSoc.h"
 #include "jornada_usb_backend.h"
 #include "Nokia770Soc.h"
+#include "HostSensors.h"
 #include "NokiaN8x0Soc.h"
 #include "NokiaN900Soc.h"
 #include "../../common/sync/ActiveSync.h"
@@ -66,6 +67,7 @@
 #include "md5.h"
 #include "GuestExport.h"
 #include "GuestDatabaseOps.h"
+#include "RunningPalmApplications.h"
 #include "GuestFiles.h"
 #include "net/MRouterFileSession.h"
 #include "sync/PhoneBackup.h"
@@ -244,7 +246,7 @@ class DesktopControl {
                 break;
             case DesktopChannel::Poll::request: {
                 const auto& command = request.command;
-                const bool work = command.rfind("magiccap-", 0) == 0 || command == "guest-ready" || command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "db-list" || command == "reset" || command == "hard-reset" || command == "zaurus-update-mode" || command == "launch-app" || (command == "sync-start" && request.argument == "network") || command == "delete-db" || command == "input-replay" || command == "zaurus-install" || (command.rfind("psion-", 0) == 0 && command != "psion-keyboard-state") ||
+                const bool work = command.rfind("applications-", 0) == 0 || command.rfind("magiccap-", 0) == 0 || command == "guest-ready" || command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "db-list" || command == "reset" || command == "hard-reset" || command == "zaurus-update-mode" || command == "launch-app" || (command == "sync-start" && request.argument == "network") || command == "delete-db" || command == "input-replay" || command == "zaurus-install" || (command.rfind("psion-", 0) == 0 && command != "psion-keyboard-state") ||
                                   command.rfind("pc-files-", 0) == 0 || (command.rfind("phone-", 0) == 0 && command != "phone-power" && command != "phone-sim" && command != "phone-signal" && command != "phone-state") ||
                                   command == "tosa-jacket" ||
                                   (command.rfind("jacket-cf-", 0) == 0 && command != "jacket-cf-state") ||
@@ -261,6 +263,8 @@ class DesktopControl {
                     if (ctx.microphone) ctx.microphone->Suspend();
                     ctx.audioDriver.Pause();
                 }
+                if (ctx.stopMotor && (command == "save" || command == "reset" || command == "hard-reset"))
+                    ctx.stopMotor();
                 if (command == "save" && ctx.camera) ctx.camera->Disarm();
                 Reply result;
                 bool deferred = false;
@@ -1379,6 +1383,18 @@ class DesktopControl {
         auto* maemo = dynamic_cast<NokiaN8x0Soc*>(&soc);
         auto* n900 = dynamic_cast<NokiaN900Soc*>(&soc);
         if (!maemo && !n900) return {false, "unsupported", "This control requires an N800, N810 or N900."};
+        if (command == "maemo-temperature" || command == "maemo-light" ||
+            command == "maemo-proximity" || command == "maemo-acceleration") {
+            const auto reply = frondSensors::set(soc.GetDeviceType(), command, argument, [&](const auto& value) {
+                if (command == "maemo-temperature") maemo->SetTemperature(value.x);
+                else if (command == "maemo-light") {
+                    if (n900) n900->SetAmbientLight(value.x, value.y);
+                    else maemo->SetAmbientLight(value.x, value.y);
+                } else if (command == "maemo-proximity") n900->SetProximity(value.x);
+                else n900->SetAcceleration(value.x, value.y, value.z);
+            });
+            return {reply.ok, reply.code, reply.message};
+        }
         if (n900 && (command == "maemo-slide" || command == "maemo-camera-open")) {
             const bool slide = command == "maemo-slide";
             if (!argument.empty()) {
@@ -1387,25 +1403,6 @@ class DesktopControl {
                 else n900->SetCameraCover(argument == "on");
             }
             return {true, "switch", (slide ? n900->SlideOpen() : n900->CameraCoverOpen()) ? "on" : "off"};
-        }
-        if (n900 && command == "maemo-proximity") {
-            if (argument != "near" && argument != "far") return {false, "argument", "Use near or far."};
-            n900->SetProximity(argument == "near");
-            return {true, "proximity", argument};
-        }
-        if (n900 && (command == "maemo-light" || command == "maemo-acceleration")) {
-            const bool light = command == "maemo-light";
-            std::istringstream fields(argument);
-            int x, y, z;
-            char extra;
-            if (!(fields >> x >> y) || (!light && !(fields >> z)) || (fields >> extra) ||
-                (light && (x < 0 || x > 65535 || y < 0 || y > 65535)) ||
-                (!light && (x < -8000 || x > 8000 || y < -8000 || y > 8000 || z < -8000 || z > 8000)))
-                return {false, "argument", light ? "Give the two light readings (0–65535)." :
-                                                 "Give X, Y and Z in milli-g (−8000 to 8000)."};
-            if (light) n900->SetAmbientLight(x, y);
-            else n900->SetAcceleration(x, y, z);
-            return {true, light ? "light" : "acceleration", argument};
         }
         if (n900 && command != "maemo-fm") return {false, "unsupported", "This control is unavailable on the N900."};
         if (command == "maemo-usb-host") {
@@ -1623,7 +1620,30 @@ class DesktopControl {
         return {true, "done", operation == Operation::install ? "Package installed." : "Package deleted."};
     }
 
+    std::unique_ptr<frondNative::RunningPalmApplications> runningApps;
+
     Reply dispatch(commands::Context& ctx, const std::string& command, const std::string& path, const std::string& job) {
+        if (command == "reset" || command == "hard-reset") runningApps.reset();
+        if (command.rfind("applications-", 0) == 0) {
+            if (ctx.soc->GetDeviceType() != deviceTypeTX)
+                return {false, "unsupported", "Unavailable on this handheld."};
+            if (pendingSave || syncPressBridge ||
+                syscallDispatchInProgress(ctx.soc->GetSyscallDispatch()) ||
+                frondSync::SyncManager::Get().Status().state == frondSync::SyncStatus::State::syncing)
+                return {false, "busy", "The handheld is busy."};
+            if (frondNative::guestAsleep(*ctx.soc) &&
+                ((command != "applications-launch" && command != "applications-remove" &&
+                  command != "applications-install") || !GuestDatabaseOps::Wake(*ctx.soc)))
+                return {false, "busy", "The handheld is asleep."};
+            if (!runningApps) runningApps = std::make_unique<frondNative::RunningPalmApplications>(*ctx.soc);
+            try {
+                auto result = frondDevice::applicationCommand(runningApps->api, command, path);
+                return {result.ok, std::move(result.code), std::move(result.message)};
+            } catch (...) {
+                runningApps.reset();
+                return {false, "uncertain", "Check the handheld before trying again."};
+            }
+        }
         if (command.rfind("magiccap-", 0) == 0) {
             auto* board = dynamic_cast<MagicCapSoc*>(ctx.soc);
             return board ? dispatchMagicCap(*board, command, path)

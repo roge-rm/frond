@@ -856,13 +856,16 @@ open class FrondActivity : SDLActivity() {
     // the core draws the LED in the button bar, so it is only kept here. lamp is a second lamp output, not shown.
     // The core's latest vibrate state, kept so rumble that is still on comes back when the app does.
     private var guestVibrate = false
+    private fun updateMotor() {
+        rumble?.let { it.set(HostNotifications.active(guestVibrate, it.enabled, foreground && !leaving)) }
+    }
     var guestLedColour = 0
         private set
     @Suppress("UNUSED_PARAMETER")
     fun onGuestAttention(ledColour: Int, vibrate: Boolean, lamp: Boolean) = runOnUiThread {
         guestLedColour = ledColour
         guestVibrate = vibrate
-        if (!leaving && foreground) rumble?.set(vibrate)
+        updateMotor()
     }
 
     // The core's guest thread: a Treo lid or a folding machine moved, from the drawn lid or a command.
@@ -1534,7 +1537,7 @@ open class FrondActivity : SDLActivity() {
         reloadControllerMaps()
         applyImmersive()
         applyTouchOverlay()
-        if (!leaving) rumble?.set(guestVibrate)
+        updateMotor()
         startPendingMicrophone()
         if (!leaving) readKeyboard()
         if (!leaving) applySound()
@@ -1576,10 +1579,11 @@ open class FrondActivity : SDLActivity() {
         barOwner = owner
         val results = BarResults(this)
         barResults = results
+        PalmDatabases.clearStage(cacheDir, device.id)
         val model = RunningModel(
             ModelHost(this, owner.lifecycleScope, { runOnUiThread(it) }, {}, ::syncState),
             device, SdCard(this, link, sessionPath, device),
-            PalmDatabases(this, link), link, session?.name ?: device.label,
+            PalmDatabases(this, link, device.id, ::confirmApplication), link, session?.name ?: device.label,
         )
         menuModel = model
         // Once per launch: a recreated activity's intent no longer has them.
@@ -1931,7 +1935,7 @@ open class FrondActivity : SDLActivity() {
         runOnUiThread {
             machineSettings = machineSettings.copy(rumble = on)
             rumble?.enabled = on
-            if (on && foreground && !leaving) rumble?.set(guestVibrate)
+            updateMotor()
         }
     }
 
@@ -2304,7 +2308,25 @@ open class FrondActivity : SDLActivity() {
         if (hasWindowFocus()) SDLActivity.nativeFocusChanged(true)
     }
 
+    private var replacement: AlertDialog? = null
+
+    // Only the install worker waits. Closing the activity cancels its question.
+    private fun confirmApplication(name: String): Boolean {
+        val answer = java.util.concurrent.CompletableFuture<Boolean>()
+        runOnUiThread {
+            if (destroyed || leaving || isFinishing || replacement != null) answer.complete(false)
+            else replacement = AlertDialog.Builder(this)
+                .setTitle("Replace $name?")
+                .setPositiveButton("Replace") { _, _ -> answer.complete(true) }
+                .setNegativeButton("Cancel", null)
+                .setOnDismissListener { replacement = null; answer.complete(false) }
+                .show()
+        }
+        return answer.get()
+    }
+
     override fun onDestroy() {
+        replacement?.dismiss()
         // Android recreates the activity for a change the manifest doesn't take. SDL would quit the
         // core, and a second core can't start in this process, so save the session and end the
         // process instead; the next start loads the save.
