@@ -1,5 +1,6 @@
 #pragma once
 #include <initializer_list>
+#include <cstring>
 
 #include "MipsCpu.h"
 
@@ -78,6 +79,12 @@ class Vr41xxUnits {
     uint8_t divisor[2][2]{};
     uint64_t get(unsigned i, unsigned n = 2) const {
         uint64_t v = 0;
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+        if (n == 2 || n == 4 || n == 6) {
+            std::memcpy(&v, regs + i, n);
+            return v;
+        }
+#endif
         while (n) v = v * 256 + regs[i + --n];
         return v;
     }

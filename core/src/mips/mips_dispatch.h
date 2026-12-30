@@ -4,6 +4,7 @@
 #ifdef FROND_DYNARMIC
 struct DynLoop;
 #endif
+unsigned retryPc = 1;
 struct DispatchSlot;
 struct DispatchBlock {
     static constexpr unsigned capacity = 20;
@@ -843,6 +844,8 @@ template<bool tracing = false, bool playback = false, bool quick = false>
         }
 #endif
         if (incomplete) {
+            // A rejected access or ADDI can be handled directly after the callback.
+            if constexpr (quick) retryPc = pc + i*4;
             if (!i) break;
             n = i;
             next = pc + n * 4;

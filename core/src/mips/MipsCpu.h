@@ -131,8 +131,13 @@ class MipsCpu {
     void access(MipsBus::Access kind, uint32_t va, uint32_t pa, unsigned bytes, int action = -1);
     unsigned cop{};
     uint64_t faultAddress{};
-    bool extended() const;
-    bool kernel() const;
+    bool extended() const {
+        return cp0.reg[12] & (kernel() ? 128 : (cp0.reg[12] & 8) ? 64 : 32);
+    }
+    bool kernel() const {
+        const unsigned status = cp0.reg[12];
+        return (status & (4 | 2)) || !(status & 24);  // ERL or EXL forces kernel mode.
+    }
     int probe(uint64_t address) const;
     Cached translation(uint64_t address, const Entry& e) const {
         const unsigned size = ((e.mask | 2047) + 1) / 2;

@@ -61,11 +61,6 @@ void MipsCpu::reset(Reset kind, bool mips16) {
     flushTranslations();
 }
 
-bool MipsCpu::kernel() const {
-    const unsigned status = cp0.reg[12];
-    return (status & (ERL | EXL)) || !(status & 24);
-}
-
 void MipsCpu::pending() {
     cp0.reg[13] = (cp0.reg[13] & ~0xfc00u) | (cp0.external << 8) | (cp0.timer << 15);
     if (cp0.power == Suspend && config.chip == MipsChip::VR4131 &&
@@ -87,10 +82,6 @@ void MipsCpu::advanceMasterOut(uint32_t ticks) {
         cp0.timer = true;
         pending();
     }
-}
-
-bool MipsCpu::extended() const {
-    return cp0.reg[12] & (kernel() ? 128 : (cp0.reg[12] & 8) ? 64 : 32);
 }
 
 int MipsCpu::probe(uint64_t address) const {

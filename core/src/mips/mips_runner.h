@@ -989,6 +989,11 @@ class MipsRunner {
         while (done < limit && c.cp0.power == MipsCpu::Running && c.cost.cycles < deadline) {
             auto before = c.cost.cycles;
             uint32_t pc = c.pc, pa = 0, va = pc & ~1u;
+#if defined(FROND_MIPS_DISPATCH) && (defined(__GNUC__) || defined(__clang__))
+            // Try once in this run. Fetch again after checking IRQs and mappings.
+            const bool retry = done && retryPc == pc;
+            retryPc = 1;
+#endif
 #if FROND_BE300_POLL
             if (unsigned n = graphicsPoll(c, limit - done, deadline, pc)) {
                 done += n;
@@ -1035,7 +1040,7 @@ class MipsRunner {
 #if defined(FROND_MIPS_DISPATCH) && (defined(__GNUC__) || defined(__clang__))
                     // Skip block lookup for CP0 instructions that must run alone.
                     // Leave Status, Compare reads and refill handlers to the batcher.
-                    bool scalar = false;
+                    bool scalar = retry && dispatchEnabled && quickDispatch(c);
                     if (uint64_t(pa) + 4 <= ram.size) {
                         unsigned bits;
                         memcpy(&bits, ram.base + pa, 4);
