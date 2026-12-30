@@ -641,9 +641,26 @@ struct Be300Board : MipsBus {
         asic[0x1cf4] = valid ? 1 : 2;
     }
 
+    // Fast can group NAND commands and parity, DMA setup and passive ASIC
+    // registers. The DMA trigger at 0x1cd0 can change RAM during dispatch.
+    static bool quietWord(MipsBus& bus, unsigned pa) {
+#if FROND_BE300_NAND_TIMING || FROND_BE300_READS
+        (void)bus;
+        (void)pa;
+        return false;
+#else
+        unsigned a = pa - 0x0a000000u;
+        if (a >= 0x10000 || (a & 3)) return false;
+        if ((a >= 0xa400 && a <= 0xa4c0) || (a >= 0x1cc0 && a <= 0x1cf4 && a != 0x1cd0) ||
+            a == 0x1120 || a == 0x112c || a == 0x1134 || a == 0x1b20 || a == 0x1b10 || a == 0x1b50)
+            return static_cast<Be300Board&>(bus).batchSilent;
+        return false;
+#endif
+    }
     // NAND data transfers advance the buffer without changing RAM,
     // timers or IRQs. Keep the normal transfer and parity updates.
     static bool quietRead(MipsBus& bus, unsigned pa, unsigned n, uint64_t& value) {
+        if (n == 4 && quietWord(bus, pa)) return bus.read(pa, n, value);
         return pa == 0x0a00b000 && (n == 1 || n == 2 || n == 4) && bus.read(pa, n, value);
     }
     static bool quietWrite(MipsBus& bus, unsigned pa, unsigned n, uint64_t value) {
@@ -655,7 +672,7 @@ struct Be300Board : MipsBus {
 #if FROND_BE300_POLL
         if (pa == 0x0a000234 && static_cast<Be300Board&>(bus).copyBusy) return false;
 #endif
-        return n == 4 && (pa == 0x0a000230 || pa == 0x0a000234) && bus.read(pa, n, value);
+        return n == 4 && (pa == 0x0a000230 || pa == 0x0a000234 || quietWord(bus, pa)) && bus.read(pa, n, value);
     }
     static bool canWriteGlyph(MipsBus&, unsigned pa) {
         return !(pa & 1) && pa - (0x0a000000u + frame) < 0x100000 && (pa & 511) >= 480;
@@ -670,6 +687,7 @@ struct Be300Board : MipsBus {
         return (reg || glyph) && bus.write(pa, n, value);
     }
     static bool quietDispatchWrite(MipsBus& bus, unsigned pa, unsigned n, uint64_t value) {
+        if (n == 4 && quietWord(bus, pa)) return bus.write(pa, n, value);
         return n == 1 ? quietWrite(bus, pa, n, value) : quietGraphicsWrite(bus, pa, n, value);
     }
 
