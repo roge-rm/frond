@@ -9,6 +9,20 @@ import org.junit.rules.TemporaryFolder
 class PalmApplicationsTest {
     @get:Rule val tmp = TemporaryFolder()
 
+    @Test fun busyListChecksPowerWithoutWaking() {
+        var state = "asleep wakes=3"
+        val commands = mutableListOf<String>()
+        val client = PalmApplications({ command, _ ->
+            commands += command
+            ControlLink.Reply(true, "power", state)
+        }, { error("Unexpected confirmation") })
+        assertFalse(client.sleeping("locked"))
+        assertTrue(client.sleeping("busy"))
+        state = "awake wakes=4"
+        assertFalse(client.sleeping("busy"))
+        assertEquals(listOf("power-state", "power-state"), commands)
+    }
+
     @Test fun removalUsesListedIdAndRelatedNames() {
         val commands = mutableListOf<String>()
         val client = PalmApplications({ command, argument ->

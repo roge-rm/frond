@@ -1174,7 +1174,7 @@ class RunningModel(
     var retrySleepingList = false
         private set
 
-    fun loadApps() {
+    fun loadApps(retry: Boolean = false) {
         val d = databases ?: return
         if (waitingForGdb) return
         activity.lifecycleScope.launch {
@@ -1182,10 +1182,18 @@ class RunningModel(
             retrySleepingList = false
             var asleep = false
             apps = withContext(Dispatchers.IO) {
-                try { d.applications() } catch (e: Exception) {
+                try {
+                    if (retry && device.id == "palm-tx" && d.sleepingList("busy")) {
+                        asleep = true
+                        note = "The device is asleep"
+                        emptyList()
+                    } else d.applications()
+                } catch (e: Exception) {
+                    val code = (e as? PalmDatabases.Failed)?.code.orEmpty()
+                    Log.w(FrondActivity.TAG, "Application list failed: ${code.ifEmpty { "invalid" }}")
                     if (e is PalmDatabases.Failed && device.id == "palm-tx") note = e.message
-                    asleep = e is PalmDatabases.Failed && e.code == "asleep" && device.id != "palm-tx"
-                    if (e is PalmDatabases.Failed && e.code == "asleep") note = "The device is asleep"
+                    asleep = d.sleepingList(code)
+                    if (asleep) note = "The device is asleep"
                     emptyList()
                 }
             }

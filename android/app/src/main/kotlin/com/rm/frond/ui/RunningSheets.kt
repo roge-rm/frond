@@ -176,7 +176,7 @@ private fun ApplicationsSheet(model: RunningModel, state: RunningBarState, actio
         model.loadApps()
         while (true) {
             delay(2000)
-            if (model.retrySleepingList && model.busy == null) model.loadApps()
+            if (model.retrySleepingList && model.busy == null) model.loadApps(retry = true)
         }
     }
     var exportName by rememberSaveable { mutableStateOf<String?>(null) }

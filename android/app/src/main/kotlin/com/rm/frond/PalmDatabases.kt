@@ -16,6 +16,8 @@ class PalmDatabases(private val context: Context, private val link: ControlLink,
     private val applications = PalmApplications({ cmd, arg -> link.request(cmd, arg) }, confirm)
     private val guarded = machine == "palm-tx" || machine == "palm-iiix"
 
+    fun sleepingList(code: String) = code == "asleep" || (machine == "palm-tx" && applications.sleeping(code))
+
     fun applications() = if (machine == "palm-tx") applications.list() else RunningSheets.applications(list())
 
     fun remove(app: Info) {

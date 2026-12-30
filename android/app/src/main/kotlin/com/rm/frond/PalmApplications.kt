@@ -7,6 +7,13 @@ internal class PalmApplications(
     private val request: (String, String) -> ControlLink.Reply,
     private val confirm: (String) -> Boolean,
 ) {
+    // The T|X reports both sleep and an occupied guest call as busy.
+    fun sleeping(code: String): Boolean {
+        if (code != "busy") return false
+        val state = request("power-state", "")
+        return state.ok && state.message.substringBefore(' ') == "asleep"
+    }
+
     fun list(): List<PalmDatabases.Info> {
         val reply = request("applications-list", "")
         if (!reply.ok) throw PalmDatabases.Failed(reply.message, reply.code)
