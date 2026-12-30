@@ -1031,9 +1031,24 @@ class MipsRunner {
                        : (fast || lineRuns) && p && !compact && canBatch && deadline == UINT64_MAX) {
                 MipsCpu::Fault fault = MipsCpu::Ok;
                 unsigned n;
-                if (direct && clockBudget && batchPage && batchPage(pc & ~1023u))
-                    n = runBudget(c, ram, pa, limit - done, pc);
-                else if (direct) n = runPage<true>(c, ram, pa, limit - done, pc);
+                if (direct && clockBudget && batchPage && batchPage(pc & ~1023u)) {
+#if defined(FROND_MIPS_DISPATCH) && (defined(__GNUC__) || defined(__clang__))
+                    // Skip block lookup for CP0 instructions that must run alone.
+                    // Leave Status, Compare reads and refill handlers to the batcher.
+                    bool scalar = false;
+                    if (uint64_t(pa) + 4 <= ram.size) {
+                        unsigned bits;
+                        memcpy(&bits, ram.base + pa, 4);
+                        if (bits >> 26 == 16 && dispatchEnabled && quickDispatch(c)) {
+                            unsigned rd = bits >> 11 & 31;
+                            scalar = slot || (!(v[12] & 2) && rd != 12 && (rd != 11 || (bits >> 21 & 31)));
+                        }
+                    }
+                    if (scalar) n = 0;
+                    else
+#endif
+                        n = runBudget(c, ram, pa, limit - done, pc);
+                } else if (direct) n = runPage<true>(c, ram, pa, limit - done, pc);
                 else if (fast && c.config.core == 4130) n = runPage<false>(c, ram, pa, limit - done, pc);
                 else n = runLine(c, pa, limit - done, pc, fault);
                 if (n) {
