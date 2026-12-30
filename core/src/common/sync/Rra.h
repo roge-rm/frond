@@ -78,6 +78,8 @@ class RraClient {
     const std::set<uint32_t>& Changed(uint32_t type) const;
     // Those added or changed on the handheld since its lists.
     const std::set<uint32_t>& Fresh(uint32_t type) const;
+    // From here on only for what changes next. Right before all of them are read again.
+    void Seen(uint32_t type) { listings[type].fresh.clear(); }
     // Reads these records. each gets them in the order they come. One the handheld no longer has is left out.
     // Nothing is marked as synced.
     void Read(uint32_t type, const std::vector<uint32_t>& ids, const std::function<void(RraObject)>& each);

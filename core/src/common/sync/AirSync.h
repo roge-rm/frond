@@ -219,8 +219,6 @@ bool AirSyncNewPartnership(SyncProfile& profile, const std::string& deviceKey, s
 // Call before a partnership is made on the device. The device can still have the folder list of one it
 // lost and then syncs no folder, so the old list's key stops counting and it starts again from 0.
 bool AirSyncNewFolderList(SyncProfile& profile, const std::string& deviceKey, std::string& error);
-std::string AirSyncBase64(const Bytes& data);
-bool AirSyncUnbase64(const std::string& text, Bytes& out);
 
 }  // namespace frondSync
 

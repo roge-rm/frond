@@ -800,7 +800,7 @@ private fun SyncRecordEditor(
             }
         },
         confirmButton = { TextButton(enabled = !busy, onClick = {
-            error = validateFields(kind, fields)
+            error = validateFields(kind, fields, original.optString("endDate") > original.optString("date"))
             if (error == null) {
                 val fresh = JSONObject(record.toString())
                 val changed = JSONObject(original.toString())
@@ -818,12 +818,12 @@ private fun SyncRecordEditor(
     )
 }
 
-private fun validateFields(kind: SyncKind, fields: Map<String, String>): String? {
+private fun validateFields(kind: SyncKind, fields: Map<String, String>, endsLater: Boolean): String? {
     val start = fields["startTime"].orEmpty()
     val end = fields["endTime"].orEmpty()
     if (kind == SyncKind.CALENDAR) {
         if (fields["date"].isNullOrEmpty()) return "Enter a date for the event."
-        if (start.isEmpty() != end.isEmpty() || end < start) return "Enter both times in order, or leave both empty for an all-day event."
+        if (start.isEmpty() != end.isEmpty() || (end < start && !endsLater)) return "Enter both times in order, or leave both empty for an all-day event."
     }
     for (key in listOf("date", "birthday", "dueDate", "completionDate")) {
         val value = fields[key]?.takeIf(String::isNotEmpty) ?: continue

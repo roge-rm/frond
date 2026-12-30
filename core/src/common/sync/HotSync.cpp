@@ -4,6 +4,7 @@
 #include <ctime>
 #include <random>
 
+#include "../device/PalmDevice.h"
 #include "PalmConduit.h"
 #include "Sha256.h"
 
@@ -280,8 +281,18 @@ struct Session {
         std::string error;
         if (!profile.SetDeviceValue(scope, "pim-sync-date", "", &error)) throw Failure(error);
         const auto ram = ListRam();
-        for (const auto& database : SelectPalmPimDatabases(ram)) {
+        const auto databases = SelectPalmPimDatabases(ram);
+        if (databases.empty()) return;
+        frondDevice::PalmOptions access;
+        access.access = frondDevice::Access::readWrite;
+        auto handheld = frondDevice::BorrowPalm(dlp, access);
+        if (!handheld.ok()) throw Failure(Why(handheld.error));
+        for (const auto& database : databases) {
             Stage(PimKindName(database.kind));
+            if (profile.GetPimAction(result.deviceKey, database.kind) == PimAction::skip) {
+                if (!profile.SetDeviceValue(scope + "/" + database.name, "pim-categories", "", &error)) throw Failure(error);
+                continue;
+            }
             if (profile.GetPimAction(result.deviceKey, database.kind) == PimAction::desktopOverwrites) {
                 const auto existing = std::find_if(ram.begin(), ram.end(), [&](const DbInfo& entry) { return entry.name == database.name; });
                 PalmDb original;
@@ -289,9 +300,35 @@ struct Session {
                 if (!SaveRecovery(*existing, original, recovery, error))
                     throw Failure("Could not save a recovery copy of " + database.name + ": " + error);
             }
-            if (!SyncPalmPim(dlp, profile, result.deviceKey, scope, database, fast, result.pim, error))
-                throw Failure(error);
+            // One kind at a time, by the profile's action for it.
+            frondDevice::SyncRequest request;
+            request.root = library.Root();
+            request.profile = info.name;
+            request.deviceKey = options.machineKey;
+            request.within = true;
+            request.trustMarks = fast;
+            for (const auto kind : {PimKind::contacts, PimKind::calendar, PimKind::tasks, PimKind::memos})
+                if (kind != database.kind) request.rules[kind].direction = SyncDirection::off;
+            const auto done = handheld.value->Sync(request);
+            for (const auto& receipt : done.value.receipts) Count(receipt);
+            if (!done.ok()) throw Failure(database.name + ": " + Why(done.error));
         }
+    }
+    std::string Why(const frondDevice::Error& error) const { return dlp.LinkError().empty() ? error.message : dlp.LinkError(); }
+    // Its log on the handheld counts a record that was deleted there with a copy kept here as received.
+    void Count(const SyncReceipt& receipt) {
+        unsigned here = 0;
+        for (const auto& touched : receipt.touched) {
+            if (touched.to != SyncSide::computer) continue;
+            const auto record = profile.FindPimRecord(touched.record);
+            if (!record || record->deleted) continue;
+            ++here;
+            if (record->archived) ++result.pim.archived;
+        }
+        result.pim.downloaded += here;
+        result.pim.uploaded += receipt.toDevice;
+        result.pim.deleted += receipt.fromDevice + receipt.deleted - here;
+        result.pim.conflicts += receipt.conflicts;
     }
 
     void SyncVendorConduits(const std::atomic<bool>* stop) {

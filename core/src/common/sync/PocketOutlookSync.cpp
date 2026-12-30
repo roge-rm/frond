@@ -7,49 +7,19 @@
 #include <stdexcept>
 #include <vector>
 
-#include "PocketOutlookNote.h"
-#include "PocketOutlookRecord.h"
+#include "PocketOutlookKind.h"
 #include "PwiNote.h"
 
 namespace frondSync {
+
+using namespace pocketOutlook;
+
 namespace {
-
-struct Kind {
-    PimKind kind;
-    const char* type;    // the handheld's name for it
-    const char* folder;  // in the profile's scope
-    const char* plural;
-    const char* one;
-    void (*apply)(const RraRecord& in, PimRecord& record, const RraRecord* had);
-    void (*edit)(RraRecord& record, const PimRecord& from);
-    // The fields only replication has, which PimItemHash doesn't look at.
-    std::vector<const char*> more;
-    bool (*keepsRepeat)(const RraRecord& raw);
-    bool zoned{false};  // whether its records need the handheld's zone
-    bool notes{false};  // files of Notes, which PocketOutlookNote.h turns into records
-};
-const Kind kindList[]{
-    {PimKind::contacts, "Contact", "Contacts", "contacts", "A contact", ApplyRraContact, EditRraContact, {}, nullptr},
-    {PimKind::tasks, "Task", "Tasks", "tasks", "A task", ApplyRraTask, EditRraTask,
-     {"startDate", "alarmTime", "alarmDays", "repeatType", "repeatInterval", "repeatOn", "repeatWeekStart", "repeatStart",
-      "repeatUntil", "repeatOccurrences"},
-     RraTaskKeepsRepeat},
-    {PimKind::calendar, "Appointment", "Calendar", "appointments", "An appointment", ApplyRraAppointment, EditRraAppointment,
-     {"date", "startTime", "endTime", "repeatType", "repeatInterval", "repeatOn", "repeatWeekStart", "repeatUntil",
-      "repeatOccurrences", "exceptions"},
-     RraAppointmentKeepsRepeat, true},
-    {PimKind::memos, "Ink", "Notes", "notes", "A note", ApplyRraNote, EditRraNote, {}, nullptr, false, true}};
-
-// Beside a record as it's kept, and never sent: it went to the handheld with a category that isn't known to be there. When
-// the handheld shows none, that says nothing about the profile's.
-constexpr uint16_t unseenCategoryId = 0xfff1;
 
 // Records read before anything is done with them.
 constexpr size_t mostBytes = 64 << 20;
 // Records stored at a time, before the handheld is told.
 constexpr size_t batch = 32;
-
-std::string Scope(const std::string& deviceKey, const Kind& kind) { return "replication:" + deviceKey + "/" + kind.folder; }
 
 void Must(bool ok, const std::string& error) {
     if (!ok) throw std::runtime_error(error.empty() ? "Could not update sync profile" : error);
@@ -83,37 +53,12 @@ struct Linked {
     bool readable{false};
 };
 
-std::optional<RraRecord> Unpack(const std::string& text) {
-    Bytes bytes;
-    RraRecord out;
-    std::string error;
-    if (!AirSyncUnbase64(text, bytes) || !DecodeRraRecord(bytes, out, error)) return std::nullopt;
-    return out;
-}
-std::string Pack(const RraRecord& raw) { return AirSyncBase64(EncodeRraRecord(raw)); }
-
-// A former link of the same handheld keeps the id it had there in front of the record, as "id:".
-std::string Record(const std::string& text) { return text.substr(text.find(':') + 1); }
-uint32_t FormerId(const std::string& text) {
-    return text.find(':') == std::string::npos ? 0 : uint32_t(std::strtoul(text.c_str(), nullptr, 10));
-}
-
-std::vector<std::string> Split(const std::string& text, char by) {
-    std::vector<std::string> out;
-    for (size_t from = 0; from < text.size();) {
-        const auto end = std::min(text.find(by, from), text.size());
-        if (end > from) out.push_back(text.substr(from, end - from));
-        from = end + 1;
-    }
-    return out;
-}
-
-class KindSync {
+class KindSync : private Shape {
    public:
     KindSync(RraClient& handheld, SyncProfile& profile, const std::string& deviceKey, const Kind& kind, uint32_t type,
              PocketOutlookCounts& counts, bool deletes, std::optional<RraValue> zone, std::optional<bool> sendMemos)
-        : handheld(handheld), profile(profile), deviceKey(deviceKey), kind(kind), scope(Scope(deviceKey, kind)), type(type),
-          action(profile.GetPimAction(deviceKey, kind.kind)), counts(counts), deletes(deletes), zone(std::move(zone)), sendMemos(sendMemos) {}
+        : Shape(kind, std::move(zone)), handheld(handheld), profile(profile), deviceKey(deviceKey), scope(Scope(deviceKey, kind)), type(type),
+          action(profile.GetPimAction(deviceKey, kind.kind)), counts(counts), deletes(deletes), sendMemos(sendMemos) {}
 
     void Run() {
         Load();
@@ -124,7 +69,7 @@ class KindSync {
         InBatches(known, [&](uint32_t id) { Known(id); });
         if (!others.empty())
             for (const auto& local : profile.PimRecords(kind.kind))
-                if (!local.archived && !byRecord.count(local.id) && !Stays(local)) localPlain.emplace(Plain(View(Shown(local))), local.id);
+                if (!local.archived && !byRecord.count(local.id) && !Stays(local)) localPlain.emplace(Common(View(Shown(local))), local.id);
         if (kind.notes) InBatches(others, [&](uint32_t id) { SameNumber(id); });
         InBatches(others, [&](uint32_t id) { Match(id); });
         if (kind.notes)
@@ -310,7 +255,6 @@ class KindSync {
                 if (!byRecord.count(record) && (was.id == id || (was.readable && (SamePath(was.raw, note) || NoteOf(was.raw) == NoteOf(note))))) return true;
         return false;
     }
-    static bool SamePath(const RraRecord& a, const RraRecord& b) { return RraNoteKey(RraNotePath(a)) == RraNoteKey(RraNotePath(b)); }
     void SaveAlone() {
         const auto& ids = handheld.Ids(type);
         for (auto at = alone.begin(); at != alone.end();) at = incoming.count(at->first) || (handheld.Complete(type) && !ids.count(at->first)) ? alone.erase(at) : std::next(at);
@@ -400,86 +344,6 @@ class KindSync {
         }
     }
 
-    PimRecord View(const RraRecord& raw) const {
-        PimRecord out;
-        out.kind = kind.kind;
-        kind.apply(raw, out, nullptr);
-        return out;
-    }
-    // What the profile can show of a record, for telling whether it changed. All its categories count, in any order.
-    std::string Hash(const RraRecord& raw) const {
-        auto view = View(raw);
-        auto all = RraCategories(raw);
-        std::sort(all.begin(), all.end());
-        view.category.clear();
-        for (const auto& one : all) view.category += one + ",";
-        return kind.notes ? view.category + "\n" + Whole(view) : Whole(view);
-    }
-    // The same without categories, for finding a record in the profile that was never linked.
-    std::string Plain(PimRecord view) const {
-        view.category.clear();
-        return Whole(view);
-    }
-    std::string Whole(const PimRecord& view) const {
-        if (kind.notes) return MemoText(view);
-        auto out = PimItemHash(view);
-        for (const char* field : kind.more)
-            if (const auto at = view.fields.find(field); !out.empty() && at != view.fields.end() && !at->second.empty())
-                out += std::string(",") + field + "=" + at->second;
-        return out;
-    }
-    static std::string MemoText(const PimRecord& view) {
-        const auto at = view.fields.find("text");
-        return at == view.fields.end() ? std::string() : at->second;
-    }
-    // What a record is called: enough to look for it, not to say it is the same one. A memo has its first line.
-    std::string NameOf(const PimRecord& view) const {
-        if (!kind.notes) return PimItemName(view);
-        const auto text = MemoText(view);
-        const auto from = text.find_first_not_of(" \t\r\n");
-        return from == text.npos ? std::string() : text.substr(from, text.find_first_of("\r\n", from) - from) + "\n";
-    }
-    // At least half of the lines are the same.
-    bool Alike(const PimRecord& a, const PimRecord& b) const {
-        if (!kind.notes) return PimItemsAlike(a, b);
-        const auto mine = Split(MemoText(a), '\n');
-        auto other = Split(MemoText(b), '\n');
-        const auto all = std::max(mine.size(), other.size());
-        size_t same = 0;
-        for (const auto& line : mine)
-            if (const auto at = std::find(other.begin(), other.end(), line); at != other.end()) ++same, other.erase(at);
-        return same && all - same <= same;
-    }
-    bool Same(const RraRecord& a, const RraRecord& b) const { return Hash(a) == Hash(b); }
-    static bool Holds(const RraRecord& raw, uint16_t id) {
-        return std::any_of(raw.values.begin(), raw.values.end(), [&](const RraValue& value) { return value.id == id; });
-    }
-    static void Drop(RraRecord& raw, uint16_t id) {
-        raw.values.erase(std::remove_if(raw.values.begin(), raw.values.end(), [&](const RraValue& value) { return value.id == id; }), raw.values.end());
-    }
-    // Drops it once the handheld has shown a category.
-    void SetUnseen(RraRecord& raw, bool unseen) const {
-        if (kind.notes) return;  // a folder is always there
-        Drop(raw, unseenCategoryId);
-        if (unseen) raw.values.push_back({unseenCategoryId, 2, {1, 0}});
-    }
-    // The record with the handheld's zone as it is now, and whether it was another.
-    RraRecord Here(RraRecord raw) const {
-        Drop(raw, rraZoneId);
-        if (zone) raw.values.push_back(*zone);
-        return raw;
-    }
-    bool Elsewhere(const RraRecord& raw) const {
-        return zone && std::none_of(raw.values.begin(), raw.values.end(), [&](const RraValue& value) { return value.id == rraZoneId && value.data == zone->data; });
-    }
-    // The record as the handheld would show it.
-    RraRecord Shown(const PimRecord& local) const {
-        auto out = Here({});
-        kind.edit(out, local);
-        return out;
-    }
-    static bool Gone(const PimRecord& record) { return record.deleted || record.archived; }
-
     void Link(uint32_t id, const PimRecord& local, int64_t revision, RraRecord raw) {
         std::string error;
         if (const auto old = byRecord.find(local.id); old != byRecord.end() && old->second != id) Unlink(old->second);
@@ -567,19 +431,12 @@ class KindSync {
         if (kind.kind == PimKind::calendar) counts.changedOccurrences += RraChangedOccurrences(raw, had);
     }
 
-    // The fields that say when it is and how it repeats.
-    std::map<std::string, std::string> Times(const PimRecord& view) const {
-        std::map<std::string, std::string> out;
-        for (const char* field : kind.more)
-            if (const auto at = view.fields.find(field); at != view.fields.end() && !at->second.empty()) out.insert(*at);
-        return out;
-    }
     // The handheld is in another zone than when this was linked, so what it shows has moved. The profile's moves along,
     // unless its times were changed here. Returns whether it did.
     bool Move(Linked& link, PimRecord& local) {
         const auto was = View(link.raw), now = View(Here(link.raw));
         bool moved = false;
-        if (action == PimAction::synchronize && !Gone(local) && Times(was) != Times(now) && Times(was) == Times(View(Shown(local)))) {
+        if (action == PimAction::synchronize && !Gone(local) && Times(was) != Times(now) && Times(PimAsSaid(was, local)) == Times(View(Shown(local)))) {
             const bool changed = local.revision != link.revision;
             kind.apply(Here(link.raw), local, &link.raw);
             Save(local);
@@ -589,28 +446,9 @@ class KindSync {
         return moved;
     }
 
-    // The times and the note as they'd come back from the handheld, so both sides can be compared.
-    std::map<std::string, std::string> TimesOf(const PimRecord& local) const { return Times(View(Shown(local))); }
-    std::string NoteText(const PimRecord& local) const { return NoteOf(Shown(local)); }
-
-    // What the profile has and the handheld won't take, once raw has everything else of it.
-    bool KeepsTimes(const RraRecord& raw, const PimRecord& local) const {
-        return kind.keepsRepeat && kind.keepsRepeat(raw) && TimesOf(View(raw)) != TimesOf(local);
-    }
-    bool KeepsNote(const RraRecord& raw, const PimRecord& local) const {
-        if (!(kind.notes ? RraNoteIsKept(raw) : RraKeepsNote(raw))) return false;
-        return NoteText(View(raw)) != NoteText(local) || (kind.notes && RraNoteMoves(raw, local));
-    }
-    // An edit that was made here and stays here, logged once.
-    bool Waits(const RraRecord& raw, const PimRecord& local) const { return KeepsTimes(raw, local) || KeepsNote(raw, local); }
     void TellKept(const PimRecord& local) {
         Log(Called(local) + (kind.notes ? " can't change on the handheld, where it has a drawing or more than text."
                                         : " can't change its note on the handheld, which has a drawing or more than text."));
-    }
-    std::string NoteOf(const RraRecord& raw) const {
-        const auto view = View(raw);
-        const auto at = view.fields.find(kind.notes ? "text" : "note");
-        return at == view.fields.end() ? std::string() : at->second;
     }
     // Puts the times the handheld keeps in the profile's record. Returns whether they were others.
     bool TakeTimes(const RraRecord& raw, PimRecord& local) {
@@ -665,7 +503,7 @@ class KindSync {
             // It can't go in this one, so with another there it becomes a record of its own.
             const auto apart = [&](const auto& ours, const auto& now, const auto& was) { return ours != now && (!link.readable || (now != was && ours != was)); };
             const auto now = View(raw), was = View(link.raw);
-            if (apart(NoteText(*local), NoteText(now), NoteText(was)) || (!kind.more.empty() && apart(TimesOf(*local), TimesOf(now), TimesOf(was)))) {
+            if (apart(NoteText(*local), NoteText(now), NoteText(was)) || (!kind.more.empty() && apart(TimesOf(*local), TimesOf(PimAsSaid(now, *local)), TimesOf(PimAsSaid(was, *local))))) {
                 PimRecord copy = *local;
                 Copy(copy);
                 --counts.fromDevice;
@@ -696,11 +534,6 @@ class KindSync {
         ++counts.conflicts;
     }
 
-    RraRecord Edited(RraRecord raw, const PimRecord& local) const {
-        kind.edit(raw, local);
-        return raw;
-    }
-
     // How many of the handheld's records without a link share each name, to tell which can be found by it.
     void Recount(const std::vector<uint32_t>& ids) {
         for (const auto id : ids) ++names[NameOf(View(incoming.at(id)))];
@@ -712,8 +545,6 @@ class KindSync {
         for (const auto& local : profile.PimRecords(kind.kind))
             if (!local.archived && !byRecord.count(local.id)) localBasics[Basics(Shown(local))].push_back(local.id);
     }
-    // What other handhelds and AirSync have of a record too.
-    std::string Basics(const RraRecord& raw) const { return PimItemHash(Uncategorized(View(raw))); }
 
     // Links a note to the memo it had before, and goes on from what they were then.
     void Adopt(uint32_t id, int64_t record) {
@@ -756,7 +587,7 @@ class KindSync {
     // Links a record of the handheld to one the profile has too, exactly the same.
     void Match(uint32_t id) {
         auto raw = incoming.at(id);
-        const auto hash = Hash(raw), plain = Plain(View(raw));
+        const auto hash = Hash(raw), plain = Common(View(raw));
         if (plain.empty()) {
             held.insert(id);
             return Skip("A record from the handheld has nothing that can be shown here.");
@@ -787,7 +618,7 @@ class KindSync {
         for (auto [at, end] = localPlain.equal_range(plain); at != end; ++at) {
             if (byRecord.count(at->second)) continue;
             const auto local = profile.FindPimRecord(at->second);
-            if (!local || (all.empty() ? !local->category.empty() : std::find(all.begin(), all.end(), local->category) == all.end())) continue;
+            if (!local || !Matches(raw, *local) || (all.empty() ? !local->category.empty() : std::find(all.begin(), all.end(), local->category) == all.end())) continue;
             ShowRraCategory(raw, local->category);
             TellRepeat(raw, nullptr);
             return Link(id, *local, local->revision, raw);
@@ -816,7 +647,7 @@ class KindSync {
             // Which of the two is newer can't be told, so one only goes over the other when nothing is lost by it.
             auto shown = raw;
             ShowRraCategory(shown, local.category);
-            const auto ours = Shown(Uncategorized(local)), theirs = Shown(Uncategorized(View(raw)));
+            const auto ours = Shown(Uncategorized(local)), theirs = Shown(PimAsSaid(Uncategorized(View(raw)), local));
             const auto all = RraCategories(shown);
             const bool among = !all.empty() && all.front() == local.category;
             if (Covers(theirs, ours) && (among || local.category.empty())) return Take(id, local, raw, &ours);
@@ -838,43 +669,6 @@ class KindSync {
             if (local.secret && IsFile(local) && (NoteText(local) == text || (was != local.extras.end() && std::string(was->second.begin(), was->second.end()) == text))) return true;
         }
         return false;
-    }
-
-    static PimRecord Uncategorized(PimRecord record) {
-        record.category.clear();
-        return record;
-    }
-    // Whether a has every value b has. When an appointment is, how one repeats and whether it's private have to be the
-    // same, as an empty one of those says something too: all day, or no end.
-    bool Covers(const RraRecord& a, const RraRecord& b) const {
-        const auto whole = View(a), part = View(b);
-        if (kind.notes) return MemoText(whole).compare(0, MemoText(part).size(), MemoText(part)) == 0;
-        if (!kind.more.empty()) {
-            if (whole.secret != part.secret) return false;
-            const auto text = [](const PimRecord& view, const char* field) {
-                const auto at = view.fields.find(field);
-                return at == view.fields.end() ? std::string() : at->second;
-            };
-            const bool repeat = !text(whole, "repeatType").empty() && !text(part, "repeatType").empty();
-            for (const char* field : kind.more) {
-                // A count only goes with the end date, and doesn't have to be there.
-                const std::string name = field;
-                if (name != "repeatOccurrences" && (kind.kind == PimKind::calendar || (repeat && name.rfind("repeat", 0) == 0)) &&
-                    text(whole, field) != text(part, field)) return false;
-            }
-            return std::all_of(part.fields.begin(), part.fields.end(), [&](const auto& field) {
-                const auto at = whole.fields.find(field.first);
-                return field.second.empty() || (at != whole.fields.end() && at->second == field.second);
-            });
-        }
-        // The same text can be kept with a drawing on one side.
-        const auto typed = part.fields.find("note"), other = whole.fields.find("note");
-        const bool sameNote = typed != part.fields.end() && other != whole.fields.end() && typed->second == other->second;
-        return std::all_of(b.values.begin(), b.values.end(), [&](const RraValue& value) {
-            return value.type & rraEmpty || (value.id == rraNoteId && sameNote) || std::any_of(a.values.begin(), a.values.end(), [&](const RraValue& each) {
-                return each.id == value.id && each.type == value.type && each.data == value.data;
-            });
-        });
     }
 
     // The profile's record this one was linked or sent as before one of them changed. Only one the profile left
@@ -1094,19 +888,6 @@ class KindSync {
         written.clear();
     }
 
-    // What a change says of it: what's different, as the handheld keeps the rest, and the categories, which it would
-    // drop. It loses every property after a blob with an odd size, so one of those goes last.
-    static RraRecord Sent(const RraRecord& raw, const RraRecord& had) {
-        auto out = raw;
-        out.values.erase(std::remove_if(out.values.begin(), out.values.end(), [&](const RraValue& value) {
-            return value.id == rraZoneId || value.id == unseenCategoryId || (value.id != rraCategoriesId && std::any_of(had.values.begin(), had.values.end(), [&](const RraValue& each) {
-                return each.id == value.id && each.type == value.type && each.data == value.data;
-            }));
-        }), out.values.end());
-        std::stable_partition(out.values.begin(), out.values.end(), [](const RraValue& value) { return value.type != 65 || value.data.size() % 2 == 0; });
-        return out;
-    }
-
     // Adds a record to the handheld (id 0), or changes the one it was last seen with.
     void Put(PimRecord& local, uint32_t id, const RraRecord& had) {
         std::string error;
@@ -1178,13 +959,11 @@ class KindSync {
     RraClient& handheld;
     SyncProfile& profile;
     const std::string deviceKey;
-    const Kind& kind;
     const std::string scope;
     const uint32_t type;
     const PimAction action;
     PocketOutlookCounts& counts;
     const bool deletes;
-    const std::optional<RraValue> zone;
     const std::optional<bool> sendMemos;
     std::map<uint32_t, Linked> links;  // by the handheld's id
     std::map<int64_t, uint32_t> byRecord;
@@ -1251,12 +1030,6 @@ bool PocketOutlookStartAgain(SyncProfile& profile, const std::string& deviceKey,
         if (!ok) return profile.RollBackPimChange(), false;
     }
     return profile.CommitPimChange(error);
-}
-
-static std::optional<uint32_t> TypeOf(const RraClient& handheld, const Kind& kind) {
-    for (const auto& each : handheld.KnownTypes())
-        if (each.name == kind.type) return each.id;
-    return std::nullopt;
 }
 
 void PocketOutlookSubscribe(RraClient& handheld, const std::vector<PimKind>& kinds) {

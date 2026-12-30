@@ -1159,10 +1159,10 @@ class DesktopControl {
         frondNative::SocPsion psion(revo, overInfrared ? &psionIrLink : nullptr);
         const auto printing = [&] { return !overInfrared && ctx.wprtPrinter && ctx.wprtPrinter->Active(); };
         const Reply printerBusy{false, "busy", "Turn off Printer via PC to use the serial link."};
-        // The organiser sync and a program's start, on the link itself.
-        auto run = [&](const frondNative::PsionJob& work, const frondNative::PsionSettle& settle = {}) {
+        // A program's start, on the link itself.
+        auto run = [&](const frondNative::PsionJob& work) {
             if (printing()) return printerBusy;
-            auto r = frondNative::runPsionJob(psion, work, cancelled, settle);
+            auto r = frondNative::runPsionJob(psion, work, cancelled);
             revo.SetFramebufferDirty();
             return Reply{r.ok, r.code, r.message};
         };
@@ -1202,13 +1202,16 @@ class DesktopControl {
         }
         if (command == "psion-sync") {
             if (!path.empty()) return {false, "argument", "This command takes no argument."};
-            using AgendaAlarms = frondPlp::PsionPimSync::AgendaAlarms;
+            if (printing()) return printerBusy;
+            frondDevice::PsionOptions options;
+            options.keepClockAndCalculator = device == deviceTypeOregonOsaris;
             // Closing the Geofox's temporary Agenda process through RPCS raises WSERV 49.
-            frondPlp::PsionPimSync sync(hasContacts, overInfrared,
-                                      device == deviceTypeGeofoxOne ? AgendaAlarms::onOpen : AgendaAlarms::refresh);
-            sync.checkpointed = true;
-            return run([&sync](Remote& remote, std::function<void(JobResult)> done) { sync.Start(remote, std::move(done)); },
-                       [&sync](bool ok, std::string& message) { return sync.Settle(ok, message); });
+            options.agendaAlarmsOnOpen = device == deviceTypeGeofoxOne;
+            options.hasContacts = hasContacts;
+            options.overInfrared = overInfrared;
+            auto r = frondNative::syncPsion(psion, options, cancelled);
+            revo.SetFramebufferDirty();
+            return Reply{r.ok, r.code, r.message};
         }
         if (command == "psion-backup" || command == "psion-restore") {
             if (!frondPosix::IsAbsolutePath(path)) return {false, "argument", "An absolute folder path is required."};

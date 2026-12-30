@@ -19,6 +19,7 @@
 #include "device/PsionDevice.h"
 #include "plp/PlpServices.h"
 #include "sync/PsionBackup.h"
+#include "sync/SyncManager.h"
 #pragma pop_macro("errNone")
 
 namespace frondNative {
@@ -141,6 +142,8 @@ inline PsionJobReply runPsionDeviceJob(PsionMachine& machine, frondDevice::Psion
     } line(machine, cancelled, expectedBytes);
     options.openMs = psionAnswerMs;
     options.checkpointed = changes;
+    std::function<void(std::string)> syncFailed;
+    if (changes) options.syncFailed = [&](auto end) { syncFailed = std::move(end); };
     std::string detail;  // what the adapter says of a file it couldn't finish
     {
         auto session = frondDevice::OpenPsion(*host, line, options);
@@ -163,7 +166,30 @@ inline PsionJobReply runPsionDeviceJob(PsionMachine& machine, frondDevice::Psion
     }
     machine.Disconnect(!line.closed && host->ncp.Ready());
     if (!reply.ok && changes) putPsionBack(machine, reply.message, detail);
+    if (syncFailed) syncFailed(reply.message);
     return reply;
+}
+
+// The sync window's sync, with the sync manager's folder, profile and machine.
+inline PsionJobReply syncPsion(PsionMachine& machine, frondDevice::PsionOptions options, const std::function<bool()>& cancelled) {
+    using frondDevice::ErrorCode;
+    options.access = frondDevice::Access::readWrite;
+    options.idleMs = 3600000;  // JobLimitNs is what ends this one
+    return runPsionDeviceJob(machine, options, [&](frondDevice::Session& session, std::string& message) -> frondDevice::Error {
+        const auto chosen = frondSync::SyncManager::Get().Options();
+        if (options.hasContacts == false && chosen.machineKey.empty())
+            return {ErrorCode::failed, {}, 0, true, "Choose a machine in Sync settings before syncing Agenda."};
+        frondDevice::SyncRequest request;
+        request.root = chosen.root;
+        request.profile = chosen.profile;
+        request.deviceKey = chosen.machineKey;
+        auto done = session.Sync(request);
+        if (done.ok()) return message = done.value.message, done.error;
+        // The checkpoint takes back whatever was half done, so only the reason counts.
+        if (done.error.code == ErrorCode::uncertain || done.error.code == ErrorCode::incomplete) done.error.code = ErrorCode::failed;
+        if (!done.value.message.empty()) done.error.message = done.value.message;
+        return done.error;
+    }, cancelled);
 }
 
 // ---- The jobs on C:, with paths as psionPath takes them

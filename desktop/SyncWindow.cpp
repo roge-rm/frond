@@ -266,7 +266,7 @@ class RecordEditor : public QDialog {
         }
         if (fresh.kind == PimKind::calendar) {
             const auto start = field(fresh, "startTime"), end = field(fresh, "endTime");
-            if (start.isEmpty() != end.isEmpty() || (!start.isEmpty() && end < start)) {
+            if (start.isEmpty() != end.isEmpty() || (!start.isEmpty() && end < start && !frondSync::PimEndsLater(record))) {
                 showError(this, tr("Enter both times in order, or leave both empty for an all-day event."));
                 return;
             }
@@ -291,6 +291,7 @@ class RecordEditor : public QDialog {
                 if (!ok || value > 127) { showError(this, tr("Enter a priority from 0 to 127.")); return; }
             }
         }
+        frondSync::KeepEditedPim(record, fresh);
         record = std::move(fresh);
         accept();
     }

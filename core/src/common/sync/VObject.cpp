@@ -777,7 +777,7 @@ bool WriteEvent(const PimRecord& r, const VObject& before, bool readable, const 
     if (!ParseDay(Field(r, "date"), when.day)) return false;
     when.timed = ParseClock(Field(r, "startTime"), when.start);
     if (!when.timed) when.start = 0;
-    else if (!ParseClock(Field(r, "endTime"), when.end) || when.end < when.start) when.end = when.start;
+    else if (!ParseClock(PimDayEnd(r), when.end) || when.end < when.start) when.end = when.start;
     const auto same = [&](std::initializer_list<const char*> keys) {
         return std::all_of(keys.begin(), keys.end(), [&](const char* key) { return Field(r, key) == Field(old, key); });
     };
@@ -786,7 +786,7 @@ bool WriteEvent(const PimRecord& r, const VObject& before, bool readable, const 
     // The phone refuses an entry with no summary property.
     if (out.properties.empty()) out.properties.push_back({"SUMMARY", {}, "", false});
     write.Put("DESCRIPTION", same({"note"}), Escape(Field(r, "note")));
-    const bool sameTime = same({"date", "startTime", "endTime"});
+    const bool sameTime = same({"date", "startTime", "endTime", "endDate"});
     write.Put("DTSTART", sameTime, Moment(when.day, when.start));
     write.Put("DTEND", sameTime, Moment(when.day, when.timed ? when.end : 1440));
     const int type = NumberField(r, "repeatType", 0);
@@ -1059,6 +1059,7 @@ std::string VItemDeviceKey(const PimRecord& r) {
 }
 
 void ApplyVItem(const PimRecord& from, PimRecord& to, const PimRecord* before) {
+    const auto was = to;
     to.kind = from.kind;
     const auto take = [&](const std::string& key) {
         if (before && Normal(Field(*before, key)) == Normal(Field(from, key))) return;
@@ -1074,6 +1075,9 @@ void ApplyVItem(const PimRecord& from, PimRecord& to, const PimRecord* before) {
     if (!before || before->secret != from.secret) to.secret = from.secret;
     if (from.kind == PimKind::calendar) {
         for (const char* field : eventFields) take(field);
+        // The phone has the end on the same day.
+        if (Field(to, "endTime") == "23:59" && Field(was, "endTime") != "23:59") KeepPimEnd(was, to);
+        else KeepEditedPim(was, to);
         if (Field(from, "repeatType").empty()) to.fields.erase("repeatWeekStart");
         else to.fields.insert({"repeatWeekStart", "0"});
     } else {

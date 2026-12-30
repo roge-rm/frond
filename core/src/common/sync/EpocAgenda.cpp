@@ -899,13 +899,15 @@ bool EpocAgenda::Map(const Entry& e, PimRecord& r) const {
         return true;
     }
     r.kind = PimKind::calendar;
-    if (e.startDate != e.endDate || e.startDate > lastPalmDay) return false;
+    const bool later = e.type == appointment && !(e.flags & (dayNote | repeats)) && e.endDate > e.startDate;
+    if ((e.startDate != e.endDate && !later) || e.startDate > lastPalmDay || e.endDate > lastPalmDay) return false;
     r.fields["date"] = DateText(e.startDate);
     const bool timed = e.type == appointment && !(e.flags & dayNote);
     if (timed) {
-        if (e.startTime >= 1440 || e.endTime >= 1440 || e.endTime < e.startTime) return false;
+        if (e.startTime >= 1440 || e.endTime >= 1440 || (e.endTime < e.startTime && !later)) return false;
         r.fields["startTime"] = TimeText(e.startTime);
         r.fields["endTime"] = TimeText(e.endTime);
+        if (later) r.fields["endDate"] = DateText(e.endDate);
     } else {
         r.fields["startTime"] = "";
         r.fields["endTime"] = "";
@@ -1044,12 +1046,16 @@ bool EpocAgenda::SetText(Entry& e, const std::string& title, const std::string* 
 bool EpocAgenda::ApplyCalendar(const PimRecord& r, const Entry& before, Entry& e, PutNote& note) const {
     uint16_t date;
     if (!ParseDate(Field(r, "date"), date)) return false;
-    const std::string start = Field(r, "startTime"), end = Field(r, "endTime");
+    // One that repeats ends on the same day here.
+    uint16_t last = date;
+    const bool later = PimEndsLater(r) && Number(r, "repeatType", 0) == 0 && ParseDate(Field(r, "endDate"), last) && last <= lastPalmDay;
+    if (!later) last = date;
+    const std::string start = Field(r, "startTime"), end = later ? Field(r, "endTime") : PimDayEnd(r);
     const bool timed = !start.empty();
     uint16_t from = 0, to = 0;
     if (timed) {
         if (!ParseTime(start, from)) return false;
-        if (!ParseTime(end, to) || to < from) to = from;
+        if (!ParseTime(end, to) || (to < from && !later)) to = from;
     }
     const bool repeat = r.fields.count("repeatType") && Number(r, "repeatType", 0) != 0;
     Repeat rule;
@@ -1070,7 +1076,8 @@ bool EpocAgenda::ApplyCalendar(const PimRecord& r, const Entry& before, Entry& e
         made.extension = e.extension;
         e = std::move(made);
     }
-    e.startDate = e.endDate = date;
+    e.startDate = date;
+    e.endDate = e.type == appointment ? last : date;
     if (e.type == appointment) {
         if (timed) {
             e.flags &= uint16_t(~(dayNote | dateOnly));
@@ -1282,6 +1289,7 @@ void EpocAgenda::ApplyMapped(const PimRecord& from, PimRecord& to, const std::se
                                                "repeatWeekStart", "exceptions", "summary", "note"};
     static const char* const taskKeys[] = {"dueDate", "priority", "complete", "summary", "note"};
     std::map<std::string, std::string> alarm;
+    const auto before = to;
     if (from.kind == PimKind::tasks) {
         for (const auto* k : taskKeys) to.fields.erase(k);
         // A task filed under a category with no to-do list of its name keeps it.
@@ -1298,6 +1306,13 @@ void EpocAgenda::ApplyMapped(const PimRecord& from, PimRecord& to, const std::se
     for (const auto& [k, v] : alarm) to.fields[k] = v;
     to.kind = from.kind;
     to.secret = from.secret;
+    if (from.kind == PimKind::tasks) {
+        if (Field(to, "dueDate").empty() && to.fields.count("dueTime")) to.fields["dueTime"] = "";
+    } else if (!from.fields.count("endDate") && before.fields.count("endDate")) {
+        // Only a repeating event has its end cut to the day here.
+        if (from.fields.count("repeatType") || Field(from, "startTime").empty()) KeepPimEnd(before, to);
+        else to.fields["endDate"] = "";
+    }
 }
 
 namespace {
@@ -1308,7 +1323,7 @@ class AgendaBook final : public PimBook {
         return book.Put(id, record, newId, hash, error);
     }
     bool Remove(uint32_t id, std::string&) override { return book.Remove(id), true; }
-    void Take(const PimRecord& from, PimRecord& to) const override { EpocAgenda::ApplyMapped(from, to, &lists); }
+    void Take(const PimGuest& from, PimRecord& to) const override { EpocAgenda::ApplyMapped(from.record, to, &lists); }
     bool Has(uint32_t id) const override { return book.Has(id); }
 
    private:

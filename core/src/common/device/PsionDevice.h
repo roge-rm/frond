@@ -41,6 +41,12 @@ struct PsionOptions {
     // emulator with a checkpoint. A replaced file with no room for a second copy is then written in place, and an
     // error can leave it cut short. Off, it fails with noSpace and the old file stays.
     bool checkpointed{false};
+    // Whether it has Contacts, for a caller that knows the model. Not set, its programs say so.
+    std::optional<bool> hasContacts;
+    bool overInfrared{false};  // what the sync's status says it goes over
+    // Takes the end of a failed sync, for a caller that puts the whole Psion back. It calls what it gets once that's
+    // done, with the text for the profile's log and the status, and no file is written back over the link.
+    std::function<void(std::function<void(std::string message)> end)> syncFailed;
 };
 
 // Connects and reads who it is. Close the link from another thread to give up early.

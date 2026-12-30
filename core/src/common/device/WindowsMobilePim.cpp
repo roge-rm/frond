@@ -152,11 +152,12 @@ class Job {
    public:
     Job(MobilePimSession& session, const SyncRequest& request, const JobControl& control, SyncJudge& judge)
         : session(session), request(request), control(control), judge(judge) {
-        if (control.deadlineMs) deadline = session.network.NowNs() + control.deadlineMs * 1000000;
-        clock.Update(session.network.NowNs());
+        if (control.deadlineMs) deadline = NowNs() + control.deadlineMs * 1000000;
+        clock.Update(NowNs());
     }
 
     void Preview(JobReport& report) {
+        if (session.inHand) Fail(ErrorCode::unsupported, "A sync in hand has no preview.");
         Open(true);
         AirSyncServer server(profile, key, kinds, &clock);
         report.plan = MakePlan(server);
@@ -164,8 +165,9 @@ class Job {
     }
 
     void Sync(JobReport& report) {
+        Must(!session.inHand || request.within, "This sync has to go on within the one in hand.", ErrorCode::refused);
         Open(false);
-        AirSyncServer server(profile, key, kinds, &clock);
+        AirSyncServer server(profile, key, kinds, session.inHand ? &session.inHand->clock : &clock);
         report.plan = MakePlan(server);
         if (request.expected && *request.expected != report.plan->token)
             Fail(ErrorCode::changed, "The profile changed since the preview.");
@@ -178,16 +180,23 @@ class Job {
             Fail(ErrorCode::cancelled, "Stopped before the first write.");
         std::string error;
         // Refused while changes from the handheld wait in the other profile.
-        Must(library.Assign(key, info.id, error, "winmo"), error, ErrorCode::refused);
-        Partner(report);
+        if (!request.within) {
+            Must(library.Assign(key, info.id, error, "winmo"), error, ErrorCode::refused);
+            Partner(report);
+        }
         Tell(Progress::Stage::preparing);
         server.SetDeviceTimeZone(frondSync::ReadActiveSyncTimeZone(session.client));
+        if (session.inHand && !FrondRapiConnected(session.client)) Fail(ErrorCode::disconnected, "Windows Mobile disconnected.");
         Run(server, report);
     }
 
     bool lost{false};
 
    private:
+    uint64_t NowNs() const {
+        return session.network ? session.network->NowNs()
+                               : uint64_t(std::chrono::nanoseconds(session.inHand->clock.Now().time_since_epoch()).count());
+    }
     static std::string Joined(std::string text, const std::string& more) { return more.empty() ? text : text + " " + more; }
     void Tell(Progress::Stage stage) {
         if (control.progress) control.progress({stage, {}, 0, {}});
@@ -196,7 +205,7 @@ class Job {
     void Stopped() {
         if (lost || !FrondRapiConnected(session.client)) Fail(ErrorCode::disconnected, "The link to the handheld is gone.");
         if (session.cancelled()) Fail(ErrorCode::cancelled, "Cancelled.");
-        if (deadline && session.network.NowNs() >= deadline) Fail(ErrorCode::timedOut, "The sync took too long.");
+        if (deadline && NowNs() >= deadline) Fail(ErrorCode::timedOut, "The sync took too long.");
     }
 
     void Open(bool preview) {
@@ -204,7 +213,7 @@ class Job {
         std::string error;
         Must(library.Open(request.root.empty() ? manager.Root() : request.root, error), error);
         const bool known = session.guid.find_first_not_of('0') != std::string::npos;
-        if (request.deviceKey.empty() && !known) Fail(ErrorCode::refused, "The handheld has no id of its own, so give it a key.");
+        if (request.deviceKey.empty() && !known && !request.within) Fail(ErrorCode::refused, "The handheld has no id of its own, so give it a key.");
         key = request.deviceKey.empty() ? "winmo:" + session.guid : frondSync::MachineDeviceKey(request.deviceKey);
         const auto assigned = library.FindAssignment(key);
         const std::string wanted = !request.profile.empty() ? request.profile : assigned ? std::string() : "Default";
@@ -214,7 +223,7 @@ class Job {
             Must(library.CreateProfile(wanted, *chosen, error), error);
         }
         if (!chosen) Fail(ErrorCode::notFound, "The device's sync profile is gone. Choose one in Sync.");
-        Must(lock.Acquire(library.Root(), chosen->id, error), error, ErrorCode::busy);
+        if (!request.within) Must(lock.Acquire(library.Root(), chosen->id, error), error, ErrorCode::busy);
         const auto current = library.FindProfile(chosen->id);
         if (!current || current->folder != chosen->folder) Fail(ErrorCode::changed, "The sync profile changed.");
         info = *current;
@@ -272,7 +281,8 @@ class Job {
         judge.decideRemovals = questions.Wrap(judge.decideRemovals);
         judge.wait = [&](bool answered) { return questions.Wait(answered); };
         server.SetJudge(judge);
-        const auto listener = session.network.Listen(airSyncPort);
+        if (session.inHand) return Serve(server, questions, report);
+        const auto listener = session.network->Listen(airSyncPort);
         if (!listener) Fail(ErrorCode::busy, "Port 26675 is in use.");
         std::vector<std::unique_ptr<Connection>> open;
         struct Meanwhile {
@@ -280,7 +290,7 @@ class Job {
             ~Meanwhile() { run = nullptr; }
         } meanwhile{session.meanwhile};
         session.meanwhile = [&] {
-            clock.Update(session.network.NowNs());
+            clock.Update(NowNs());
             if (auto made = listener->Accept(0)) open.push_back(std::make_unique<Connection>(server, std::move(made)));
             for (size_t i = 0; i < open.size();)
                 if (open[i]->Pump()) ++i;
@@ -310,14 +320,7 @@ class Job {
         questions.End();
         open.clear();
         session.meanwhile = nullptr;
-        server.FinishReceipts();
-        for (const auto kind : kinds) {
-            const auto& receipt = judge.Receipt(kind);
-            report.changed |= receipt.toDevice || receipt.unconfirmed ||
-                              std::any_of(receipt.touched.begin(), receipt.touched.end(),
-                                          [](const auto& t) { return t.to == SyncSide::device; });
-            unsure |= receipt.unconfirmed != 0;
-        }
+        Finish(server, report);
         if (!server.LastError().empty()) profile.Log(key, "ActiveSync: Pocket Outlook: " + server.LastError());
         if (stopped || !failure.empty()) {
             Error error = stopped.value_or(Error{ErrorCode::failed, {}, 0, true, failure});
@@ -342,6 +345,50 @@ class Job {
         if (unsure) report.message += " The handheld didn't confirm everything, sync again to finish.";
         report.message = Joined(report.message, profile.UpgradeNote());
         profile.Log(key, "ActiveSync: " + report.message);
+    }
+    // The session in hand has the connections and its own link's end, log and words.
+    void Serve(AirSyncServer& server, Questions& questions, JobReport& report) {
+        const auto& hand = *session.inHand;
+        std::optional<Error> stopped;
+        const frondSync::DesktopSyncHost host{
+            [&] { return hand.clock.Now(); },
+            [&] {
+                if (hand.ended()) return true;
+                if (session.cancelled()) stopped = Error{ErrorCode::cancelled, {}, 0, true, "Cancelled."};
+                else if (deadline && NowNs() >= deadline) stopped = Error{ErrorCode::timedOut, {}, 0, true, "The sync took too long."};
+                return stopped.has_value();
+            },
+            [&](Millis time) {
+                for (const auto end = std::chrono::steady_clock::now() + time;;) {
+                    questions.Serve();
+                    const auto left = end - std::chrono::steady_clock::now();
+                    if (left <= left.zero()) return;
+                    std::this_thread::sleep_for(std::min<std::chrono::steady_clock::duration>(left, Millis(20)));
+                }
+            }};
+        Tell(Progress::Stage::reading);
+        hand.serve(&server);
+        const auto failure = frondSync::RunDesktopSync(session.client, server, profile.PcId(), session.guid, kinds, hand.waits, host);
+        server.Stop();
+        questions.End();
+        hand.serve(nullptr);
+        if (!server.LastError().empty()) profile.Log(key, "ActiveSync: Pocket Outlook: " + server.LastError());
+        Finish(server, report);
+        if (stopped) throw Failure{*stopped};
+        if (!failure.empty()) Fail(hand.ended() ? ErrorCode::disconnected : ErrorCode::failed, failure);
+        std::string error;
+        Must(server.FinishActions(error), error);
+        report.message = frondSync::AirSyncSummary(server);
+    }
+    void Finish(AirSyncServer& server, JobReport& report) {
+        server.FinishReceipts();
+        for (const auto kind : kinds) {
+            const auto& receipt = judge.Receipt(kind);
+            report.changed |= receipt.toDevice || receipt.unconfirmed ||
+                              std::any_of(receipt.touched.begin(), receipt.touched.end(),
+                                          [](const auto& t) { return t.to == SyncSide::device; });
+            unsure |= receipt.unconfirmed != 0;
+        }
     }
 
     MobilePimSession& session;
@@ -373,7 +420,7 @@ Result<JobReport> SyncMobilePim(MobilePimSession& session, const SyncRequest& re
         r.error = failure.error;
     } catch (const std::exception& failure) {
         const bool up = FrondRapiConnected(session.client);
-        r.error = {up ? ErrorCode::failed : ErrorCode::disconnected, {}, 0, true, up ? failure.what() : "The link to the handheld is gone."};
+        r.error = {up ? ErrorCode::failed : ErrorCode::disconnected, {}, 0, true, up || session.inHand ? failure.what() : "The link to the handheld is gone."};
     }
     if (!r.ok() && r.value.changed) r.value.rollback = JobReport::Rollback::notPossible;
     if (!preview) r.value.receipts = judge.Receipts(session.kinds, r.ok());

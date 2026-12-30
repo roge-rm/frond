@@ -585,7 +585,7 @@ The Revo and Series 5mx families, Series 5, Osaris, Geofox One, Series 7, netBoo
 
 `psion-sync` takes no argument. With the profile from `--sync-profile`, else the machine's assignment, else Default (the device key is `--sync-machine`, else `psion:` and the Psion's creation date), it reads `C:\System\Data\Contacts.cdb` and `C:\Documents\Agenda` with Contacts, Agenda and the other programs closed, keeps the Psion's copies in the profile, merges both ways and writes a changed file as `.frond`, deletes the original and renames it in. The profile's changes are kept only once the whole job has worked, programs restarted included. If it fails or is cancelled, the checkpoint loads and the profile goes back too. `cancel-files` with the job ID cancels it. Contacts.cdb has to exist, so a Psion that never opened Contacts says to open it once. The reply message says what moved, for example `Contacts synced: 2 to the Psion, 5 from it, 1 deleted.` and the same for Agenda, or why the Agenda was left as it is.
 
-Contacts map title, names, company, job title, web page, notes, both addresses and the phone and e-mail fields. Birthday, the display name and fields Frond doesn't know stay on the Psion. The Agenda maps timed and untimed entries, events, anniversaries, repeats Palm can express (with exceptions), alarms on timed entries, titles and notes, private as secret, and to-dos as tasks with the list as the category. Formatted titles and notes are read as plain text: they stay as they are while the text doesn't change, and are written plain when it does. Entries over several days, repeating to-dos and the like stay on the Psion only. Calendar, Tasks and Contacts each have their own conduit action in the profile.
+Contacts map title, names, company, job title, web page, notes, birthday, both addresses and the phone and e-mail fields. The display name and fields Frond doesn't know stay on the Psion. The Agenda maps timed and untimed entries, events, anniversaries, repeats Palm can express (with exceptions), alarms on timed entries, titles and notes, private as secret, and to-dos as tasks with the list as the category. Formatted titles and notes are read as plain text: they stay as they are while the text doesn't change, and are written plain when it does. A timed entry can end on a later day unless it repeats. Events over several days, repeating to-dos and the like stay on the Psion only. Calendar, Tasks and Contacts each have their own conduit action in the profile.
 
 ### HP iPAQ h4350
 
@@ -1122,6 +1122,26 @@ Use `frondRadio::MessagingCentre` in `core/src/common/radio/MessagingCentre.h`.
 - Use `Calls::Reject()` for a second call on a busy line. It leaves the current call’s audio intact. Use `ClearReceivedVoice()` on hold to clear only the incoming samples.
 - Use `Calls` for dialling, answering, hanging up and sending and receiving 8 kHz mono audio. Pass a cellular link for GSM. The default line echoes the CDMA test call.
 - Include `radio/MessagingFax.h` for `Fax`. Use `Publish` for each completed TIFF and `Pages` and `Read` with the machine’s cards folder. These operations also work when the machine is stopped.
+
+## Organiser sync on a Palm
+
+`frondDevice::PalmSession` (`core/src/common/device/PalmDevice.h`) previews and syncs contacts, calendar, tasks and memos.
+
+- Open a session with `OpenPalm`, or lend it the client of a HotSync that's running with `BorrowPalm`. The handheld needs a HotSync user, or the sync ends with `refused`.
+- Call `PreviewSync`, show the plan, then call `Sync` with the plan's token in `expected`. If either side changed since, it ends with `changed` and you start again from a new preview.
+- Set `JobControl::decide` for conflicts and kinds with a preview rule. Return nothing until there is an answer, the session keeps the handheld on the line meanwhile. What you defer comes up again on the next sync, and the handheld keeps its own marks for that kind.
+- After `uncertain` or `disconnected`, open a new session and sync again. What did arrive is found there.
+- Set `SyncRequest::linkIdentical` for the first sync of a profile that lost its links. Identical records are linked one for one, and each batch of deletions is asked about in `decideRemovals`.
+- With a borrowed session, write the handheld's last sync computer (`WriteUserInfo`) and end the HotSync yourself.
+
+## Organiser sync on a Pocket PC 2003
+
+A Windows Mobile session on the legacy route (`core/src/common/device/WindowsMobileDevice.h`) syncs contacts, calendar, tasks and memos with Pocket Outlook, with the same calls and rules as on a Palm.
+
+- Open a session with `OpenWindowsMobile`. For a lent RAPI client, pass `BorrowWindowsMobile` a `NetworkLink` that listens on port 5678 as `replication`. Without it that session has no organiser sync.
+- `PreviewSync` changes nothing on the handheld. A `Sync` that has something to do sets up this computer's partnership, and ends with `refused` when both places are taken or the user connected as a guest.
+- Memos need a rule or a choice in the profile, or only the handheld's come over. Private ones go only with `privates` in the rule. Notes with a drawing stay on the handheld and count as `unsupported`.
+- `SyncRequest::linkIdentical` isn't needed, identical records are always linked.
 
 ## Treo 650 phone
 

@@ -182,6 +182,9 @@ struct PimHeld {
     int64_t received{0};  // seconds since 1970
 };
 
+// The error of a save or deletion of a record that has another revision by now.
+inline constexpr char pimRecordChanged[] = "The record changed. Open it again.";
+
 class SyncProfile {
    public:
     static constexpr int schemaVersion = 4;
