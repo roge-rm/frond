@@ -15,9 +15,9 @@ struct DispatchBlock {
     unsigned before;
     uint8_t length, span;
 #if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
-    bool firstBranch : 1, quickHandlers : 1, traceHandlers : 1, traceReady : 1;
+    bool firstBranch : 1, quickHandlers : 1, extended : 1, traceHandlers : 1, traceReady : 1;
 #else
-    bool firstBranch : 1, quickHandlers : 1;
+    bool firstBranch : 1, quickHandlers : 1, extended : 1;
 #endif
 #ifdef FROND_DYNARMIC
     uint8_t backEdges;
@@ -73,13 +73,16 @@ struct DispatchBlock {
             else if ((b.kind == 4 || b.kind == 5) && a.dest &&
                      (a.kind == 106 || a.kind == 107 || a.kind == 12)) {
                 a.kind = a.kind == 12 ? MaskBranch : CompareBranch;
+                ++i;  // Leave the delay slot as a separate operation.
             } else if (a.kind == 4 || a.kind == 5) a.kind = EqBranch;
             else continue;
             ++i;
         }
     }
 
-    [[gnu::noinline]] void prepare(const uint8_t* code, unsigned pc, DispatchBlock* page) {
+    [[gnu::noinline]] void prepare(const uint8_t* code, unsigned pc, DispatchBlock* page,
+                                   bool extend) {
+        extended = extend;
         length = span = 0;
 #ifdef FROND_DYNARMIC
         backEdges = 0;
@@ -89,7 +92,8 @@ struct DispatchBlock {
         memoryMask = 0;
         taken = nullptr;
         unsigned limit = std::min(capacity, (1024 - (pc & 1023)) / 4);
-        bool slot = false;
+        // Fast can follow the untaken path of a BEQ or BNE.
+        bool slot = false, join = false;
         while (length < limit) {
             unsigned op;
             memcpy(&op, code + 4 * length, 4);
@@ -107,7 +111,9 @@ struct DispatchBlock {
                 else {
                     imm = 4 + imm * 4;
                     unsigned target = here + imm;
-                    if ((target ^ pc) < 1024) taken = page + ((target & 1023) >> 2);
+                    // A block with several branches has no single taken edge.
+                    if (!extend && (target ^ pc) < 1024)
+                        taken = page + ((target & 1023) >> 2);
                 }
             }
             if (a.bytes) memoryMask |= 1u << length;
@@ -122,8 +128,9 @@ struct DispatchBlock {
             unsigned kind = a.alu && !a.dest && m != 8 ? unsigned(Skip) : m ? m : 64 + (op & 63);
             ops[length++] = {nullptr, uint8_t(kind), uint8_t(op >> 21 & 31),
                              uint8_t(op >> 16 & 31), a.dest, imm};
-            if (slot) { fuse(); return; }
+            if (slot && !join) { fuse(); return; }
             slot = a.branch;
+            join = extend && ((m == 4 && (op >> 21 & 31) != (op >> 16 & 31)) || m == 5);
         }
         if (slot) --length;  // Let the ordinary runner handle a split branch.
         fuse();
@@ -253,8 +260,12 @@ struct DispatchMemory {
         if constexpr (quick) {
             unsigned page = va >> 10;
             auto& m = maps[Mapping::slot(page)];
-            if (!(va & 3) && m.page == page && !m.bypass &&
-                (!store || (m.writable && m.frame != physical))) {
+            if (va & 3) return false;
+            if (m.page != page) {
+                if (va >> 30 == 2) return transfer<tracing, quick, 4, store>(va, data);
+                if (!resolve(va, m)) return false;
+            }
+            if (!m.bypass && (!store || (m.writable && m.frame != physical))) {
                 m.grant = c.dispatchCache.grant;
                 unsigned addr = m.frame | (va & 1023);
                 c.faultAddress = int32_t(va);
@@ -536,8 +547,12 @@ template<bool tracing = false, bool playback = false, bool quick = false>
         if (block->checked != dispatchEpoch) {
             auto p = code + (pc & 1023);
             bool changed = !block->span || memcmp(block->words, p, 4 * block->span);
-            if (changed) block->prepare(p, pc, page);
-            changed |= block->quickHandlers != quick;
+            bool extend = quick;
+#ifdef FROND_DYNARMIC
+            extend &= !dynarmicEnabled;
+#endif
+            changed |= block->quickHandlers != quick || block->extended != extend;
+            if (changed) block->prepare(p, pc, page, extend);
             block->quickHandlers = quick;
             if constexpr (quick && !tagless) {
                 if (changed && block->length) {
@@ -573,11 +588,12 @@ template<bool tracing = false, bool playback = false, bool quick = false>
             next = c.target;
         }
         DispatchBlock* linked = nullptr;
-        bool slot = false, branched = false;
-        unsigned i = 0;
+        bool slot = false;
+        unsigned delay = 0;  // Index of the most recent delay slot, or zero before any branch.
+        auto end = block->ops + n;
         auto op = block->ops;
         uint64_t discard;  // Loads into $zero still access memory.
-#define MIPS_DISPATCH_NEXT() do { if (++i == n) goto stop; op = block->ops + i; goto *op->handler; } while (0)
+#define MIPS_DISPATCH_NEXT() do { if (++op == end) goto stop; goto *op->handler; } while (0)
         goto *op->handler;
         skip: MIPS_DISPATCH_NEXT();
         opAddi: {
@@ -645,8 +661,8 @@ template<bool tracing = false, bool playback = false, bool quick = false>
 
         twoAdd:
             r[op->dest] = int32_t(r[op->rs] + op->imm);
-            if (i + 1 < n) {
-                auto b = block->ops[++i];
+            if (op + 1 != end) {
+                auto b = *++op;
                 r[b.dest] = int32_t(r[b.rs] + b.imm);
                 ++dispatchFused;
             }
@@ -655,8 +671,8 @@ template<bool tracing = false, bool playback = false, bool quick = false>
             bool store = op->kind == DispatchBlock::TwoStore;
             if (!(store ? mem.word<tracing, quick, true>(r[op->rs] + op->imm, r[op->dest]) :
                           mem.word<tracing, quick, false>(r[op->rs] + op->imm, r[op->dest]))) goto stop;
-            if (i + 1 < n) {
-                auto b = block->ops[++i];
+            if (op + 1 != end) {
+                auto b = *++op;
                 unsigned va = r[b.rs] + b.imm;
                 if (!(store ? mem.word<tracing, quick, true>(va, r[b.dest]) :
                               mem.word<tracing, quick, false>(va, b.dest ? r[b.dest] : discard))) goto stop;
@@ -666,40 +682,48 @@ template<bool tracing = false, bool playback = false, bool quick = false>
         }
         compareBranch:
             if (op->kind == DispatchBlock::MaskBranch) r[op->dest] = r[op->rs] & op->imm;
-            else r[op->dest] = (block->words[i] & 1) ? r[op->rs] < r[op->rt] : int64_t(r[op->rs]) < int64_t(r[op->rt]);
-            if (i + 1 == n) MIPS_DISPATCH_NEXT();
-            ++i;
+            else r[op->dest] = (block->words[op - block->ops] & 1)
+                ? r[op->rs] < r[op->rt] : int64_t(r[op->rs]) < int64_t(r[op->rt]);
+            if (op + 1 == end) MIPS_DISPATCH_NEXT();
+            ++op;
             ++dispatchFused;
             goto eqBranch;
         eqBranch: {
-            auto b = block->ops[i];
+            unsigned i = op - block->ops;
+            auto b = *op;
             unsigned here = pc + i * 4;
             unsigned target = here + b.imm;
             bool taken = (r[b.rs] != r[b.rt]) == bool(block->words[i] >> 26 & 1);
-            if (taken) linked = block->taken;
+            if (taken) {
+                linked = block->taken;
+                if constexpr (quick) {
+                    if (op + 1 != end) end = op + 2;
+                }
+            }
             c.pc = c.branchPc = here;
 #if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
             if constexpr (tracing) branchTaken = taken;
 #endif
             if constexpr (quick) clocks += taken * (vr4130Timing.taken - 1);
             else c.predict(taken, target);
-            branched = true;
+            delay = i + 1;
             c.target = taken ? target : here + 8;
-            slot = i + 1 == n;
-            next = slot ? here + 4 : c.target;
+            slot = op + 1 == end;
+            next = slot ? here + 4 : (taken ? target : next);
             if (slot) MIPS_DISPATCH_NEXT();
-            auto s = block->ops[i + 1];
+            auto s = op[1];
             if (s.kind != DispatchBlock::Skip) {
                 if (s.kind == 9) r[s.dest] = int32_t(r[s.rs] + s.imm);
                 else if (s.kind == 101) r[s.dest] = r[s.rs] | r[s.rt];
                 else if (s.kind == 99) r[s.dest] = int32_t(r[s.rs] - r[s.rt]);
                 else MIPS_DISPATCH_NEXT();
             }
-            ++i;
+            ++op;
             ++dispatchFused;
             MIPS_DISPATCH_NEXT();
         }
         branch: {
+            unsigned i = op - block->ops;
             unsigned here = pc + i * 4;
             unsigned target = here + op->imm;
             bool taken = true, likely = op->kind >= 20;
@@ -727,20 +751,22 @@ template<bool tracing = false, bool playback = false, bool quick = false>
             else c.predict(taken, target);
             if (!taken && likely) {
                 next = here + 8;
-                n = i + 1;
+                end = op + 1;
             } else {
-                branched = true;
+                delay = i + 1;
                 c.branchPc = here;
                 c.target = taken ? target : here + 8;
-                slot = i + 1 == n;
+                slot = op + 1 == end;
                 next = slot ? here + 4 : c.target;
                 // Fold a NOP slot into the branch handler.
-                if (!slot && !block->words[i + 1]) { ++i; ++dispatchFused; }
+                if (!slot && !block->words[i + 1]) { ++op; ++dispatchFused; }
             }
             MIPS_DISPATCH_NEXT();
         }
 #undef MIPS_DISPATCH_NEXT
     stop:
+        n = end - block->ops;
+        unsigned i = op - block->ops;
         bool incomplete = i < n;
 #if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
         if constexpr (tracing) {
@@ -752,7 +778,7 @@ template<bool tracing = false, bool playback = false, bool quick = false>
             if (!i) break;
             n = i;
             next = pc + n * 4;
-            slot = branched;
+            slot = delay == i;
         }
 
         // The prior ALU destination only matters if the first op can pair.
