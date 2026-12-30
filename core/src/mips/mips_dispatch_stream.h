@@ -234,13 +234,21 @@ struct ShiftInput {
     memcpy(ram.base + fp + 8, &value, 4);
     memcpy(&acc, ram.base + fp + 4, 4);
     r[s.acc] = int32_t(acc);
-    touch<MipsBus::Read>(c, src, sp, 1);
-    touch<MipsBus::Write>(c, frame+16, fp+16, 4);
-    touch<MipsBus::Write>(c, frame+8, fp+8, 4);
-    touch<MipsBus::Read>(c, frame+4, fp+4, 4);
-    unsigned mask = c.cp0.reg[16] & 32 ? 31 : 15;
-    for (unsigned pc = c.pc; pc < c.pc+24; pc = (pc | mask)+1)
-        touch<MipsBus::Fetch>(c, pc, (pa & ~1023u) | (pc & 1023), 4);
+    if (quickDispatch(c) && !tagless) {
+        quickTouch<MipsBus::Read>(c, src, sp, 1);
+        quickTouch<MipsBus::Write>(c, frame+16, fp+16, 4);
+        quickTouch<MipsBus::Write>(c, frame+8, fp+8, 4);
+        quickTouch<MipsBus::Read>(c, frame+4, fp+4, 4);
+        loopFetched(c, c.pc, pa, c.pc+20, linesBetween(c.pc, c.pc+20));
+    } else {
+        touch<MipsBus::Read>(c, src, sp, 1);
+        touch<MipsBus::Write>(c, frame+16, fp+16, 4);
+        touch<MipsBus::Write>(c, frame+8, fp+8, 4);
+        touch<MipsBus::Read>(c, frame+4, fp+4, 4);
+        unsigned mask = c.cp0.reg[16] & 32 ? 31 : 15;
+        for (unsigned pc = c.pc; pc < c.pc+24; pc = (pc | mask)+1)
+            touch<MipsBus::Fetch>(c, pc, (pa & ~1023u) | (pc & 1023), 4);
+    }
     c.linked = false;
     c.pc += 24;
     c.faultAddress = int32_t(frame+4);

@@ -86,7 +86,7 @@ private:
     bool committed = false;
     const bool quick = quickDispatch(c) && !tagless;
 again:
-    unsigned start = c.pc, gap = last - start;
+    unsigned start = c.pc, gap = committed ? shiftLoop.distance : last - start;
     if (gap < 72 || gap >= 1024 || (start & 7) || room - count < 19 || (last ^ start) >= 1024) return false;
     auto head = ram.base + mem.physical + (start & 1023);
     if (gap == 144 && fast && dispatchStream(c, ram, pa, head, room, count, clocks, last, state, pairPc))
@@ -211,10 +211,37 @@ again:
     dispatchLoopOps += n;
     if (quick && !exit && room-count >= 32 &&
         dispatchEmit(c, ram, pa, head, start, frame, fp, count, clocks, state, pairPc, last)) {
-        if (!r[s.remaining] || room-count < 19) return true;
+        if (!r[s.remaining]) goto reload;
+        if (room-count < 19) return true;
         // Frame and output stores cannot change the code on this page.
         committed = true;
         goto again;
     }
-    return true;
+    if (!quick || exit != 1) return true;
+reload:
+    // The annulled slot left no dependencies. Follow the backwards branch
+    // and its pointer load only if the whole reload stays on this page.
+    if (room-count < 27 || (start & 1023) < 24 || (start & 1023)+gap > 1012 ||
+        (frame & 1023) > 1004 || uint64_t(fp)+20 > ram.size || state || s.offset > 32767-16) return true;
+    unsigned branch[2];
+    memcpy(branch, head+gap+4, 8);
+    if (branch[0] != (0x10000000u | uint16_t(-int(gap/4)-8)) ||
+        branch[1] != (0x8c000000u | (s.base<<21) | (s.value<<16) | uint16_t(s.offset+16))) return true;
+    unsigned src;
+    memcpy(&src, ram.base+fp+16, 4);
+    quickTouch<MipsBus::Read>(c, frame+16, fp+16, 4);
+    loopFetched(c, start, pa, start+gap+8, linesBetween(start+gap+4, start+gap+8));
+    r[s.value] = int32_t(src);
+    c.pc = c.target = start-24;
+    c.branchPc = start+gap+4;
+    c.faultAddress = int32_t(frame+16);
+    last = c.branchPc+4;
+    pairPc = last+4;
+    state = s.value | (s.value<<11);
+    clocks += 1+vr4130Timing.taken;
+    count += 2;
+    if (!resumeShift(c, ram, pa, head-24, count, clocks, state, pairPc)) return true;
+    last = start - 4;
+    committed = true;
+    goto again;
 }

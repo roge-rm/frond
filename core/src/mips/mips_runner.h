@@ -588,8 +588,12 @@ class MipsRunner {
                         : dispatchPage<false, true>(c, ram, pa, available, last, fallback, pc);
                 } else
 #endif
-                if (quickDispatch(c))
+                if (quickDispatch(c)) {
+                    // One issue, two load stalls and a taken branch at most.
+                    // Leave six clocks for the last op, which can use dispatchSpecial.
+                    available = std::min(left - count, 1 + (budget - unsigned(elapsed) - 6) / 4);
                     n = dispatchPage<false, false, true>(c, ram, pa, available, last, fallback, pc);
+                }
                 else n = dispatchPage(c, ram, pa, available, last, fallback, pc);
                 if (n) room = available;
             }
