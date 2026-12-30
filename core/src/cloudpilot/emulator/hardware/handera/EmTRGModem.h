@@ -52,11 +52,11 @@ class Modem final : public Socket {
     uint16_t Access(uint32_t offset, unsigned bytes, bool swapped, bool write, uint16_t value) override {
         Refresh();
         if (bytes != 1 && bytes != 2) return 0xffff;
-        // Assume direct byte addressing. Words follow the CF bus swap latch.
+        // CF16550 uses byte ports at 0x800 + the CIS port. Words follow the CF bus swap latch.
         uint8_t data[2]{uint8_t(value), uint8_t(value >> 8)};
         if (bytes == 2 && swapped) std::swap(data[0], data[1]);
-        const bool io = offset >= 0x1000 && offset < 0x2000;
-        card.accessWindow(offset < 0x800, io, io ? offset - 0x1000 : offset, bytes, write, data);
+        const bool io = offset >= 0x800 && offset < 0x1000;
+        card.accessWindow(offset < 0x800, io, io ? offset - 0x800 : offset, bytes, write, data);
         // A reset detached the UART. The driver can send AT in the same slice as COR.
         if (write && offset == 0x200 && card.ready()) card.service(now);
         Notify();
