@@ -11,12 +11,24 @@ import java.nio.file.Files
 // Installs, launches and exports Palm databases in the running core, like the desktop's File menu
 // (install, launch-app, delete-db, export and export-db on the control socket). Files pass through private
 // copies in the app cache, as the core only takes paths. Every call blocks; run them off the main thread.
-class PalmDatabases(private val context: Context, private val link: ControlLink) {
+class PalmDatabases(private val context: Context, private val link: ControlLink,
+                    private val machine: String = "", confirm: (String) -> Boolean = { false }) {
+    private val applications = PalmApplications({ cmd, arg -> link.request(cmd, arg) }, confirm)
+    private val guarded = machine == "palm-tx" || machine == "palm-iiix"
+
+    fun applications() = if (machine == "palm-tx") applications.list() else RunningSheets.applications(list())
+
+    fun remove(app: Info) {
+        if (machine == "palm-tx") applications.remove(requireNotNull(app.token))
+        else deleteApplication(app.name)
+    }
+
     // code is the core's reply code, e.g. asleep, when the core refused the command.
     class Failed(message: String, val code: String = "") : Exception(message)
 
     // A RAM database as the core lists it, from its database header.
-    data class Info(val name: String, val type: String, val creator: String, val resource: Boolean) {
+    data class Info(val name: String, val type: String, val creator: String, val resource: Boolean,
+                    val token: String? = null, val related: List<String> = emptyList()) {
         val application get() = resource && type == "appl"
     }
 
@@ -36,6 +48,17 @@ class PalmDatabases(private val context: Context, private val link: ControlLink)
     // The same from any stream, like a file in a picked folder.
     fun install(name: String? = null, copyOnly: Boolean = false, open: () -> java.io.InputStream?): String {
         folder.mkdirs()
+        if (guarded && !copyOnly && name == null) {
+            val stage = File(context.cacheDir, "install-$machine")
+            stage.mkdirs()
+            val copy = Files.createTempFile(stage.toPath(), "package-", ".pdb").toFile()
+            try {
+                copyIn(open, copy)
+                return applications.install(copy)
+            } finally {
+                copy.delete()
+            }
+        }
         val copy = File(folder, name?.let { cardName(it) } ?: "install.pdb")
         try {
             copyIn(open, copy)
@@ -145,6 +168,17 @@ class PalmDatabases(private val context: Context, private val link: ControlLink)
     }
 
     companion object {
+        // Each emulator process has its own staging directory.
+        private val started = mutableSetOf<String>()
+
+        @Synchronized fun clearStage(cache: File, machine: String) {
+            if (machine != "palm-tx" && machine != "palm-iiix") return
+            if (!started.add(machine)) return
+            File(cache, "install-$machine").listFiles()?.forEach {
+                if (it.name.startsWith("package-") && it.name.endsWith(".pdb") && it.isFile) it.delete()
+            }
+        }
+
         // dmHdrAttrResDB: a resource database (.prc).
         private const val RESOURCE = 0x0001
 

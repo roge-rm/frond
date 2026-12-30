@@ -1171,18 +1171,25 @@ class RunningModel(
     var appsNote by mutableStateOf<String?>(null)
         private set
 
+    var retrySleepingList = false
+        private set
+
     fun loadApps() {
         val d = databases ?: return
         if (waitingForGdb) return
         activity.lifecycleScope.launch {
             var note: String? = null
+            retrySleepingList = false
+            var asleep = false
             apps = withContext(Dispatchers.IO) {
-                try { RunningSheets.applications(d.list()) } catch (e: Exception) {
-                    Log.w(FrondActivity.TAG, "application list: ${e.message}")
+                try { d.applications() } catch (e: Exception) {
+                    if (e is PalmDatabases.Failed && device.id == "palm-tx") note = e.message
+                    asleep = e is PalmDatabases.Failed && e.code == "asleep" && device.id != "palm-tx"
                     if (e is PalmDatabases.Failed && e.code == "asleep") note = "The device is asleep"
                     emptyList()
                 }
             }
+            retrySleepingList = asleep
             appsNote = note
         }
     }
@@ -1288,10 +1295,10 @@ class RunningModel(
         activity.runOnUiThread { activity.finish() }
     }
 
-    fun delete(name: String) = palm("Deleting", "Couldn't delete") { d ->
+    fun delete(app: PalmDatabases.Info) = palm("Deleting", "Couldn't delete") { d ->
         try {
-            d.deleteApplication(name)
-            activity.runOnUiThread { note = "$name deleted" }
+            d.remove(app)
+            activity.runOnUiThread { note = "${app.name} deleted" }
         } finally {
             activity.runOnUiThread { loadApps() }
         }
