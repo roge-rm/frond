@@ -47,7 +47,7 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 ngage, ngageQd,
                                 nokia9000, nokia9000Closed, nokia9110, nokia9110Closed, nokia9210, nokia9210Closed,
                                 nokia9300, nokia9300i, nokia9300Closed, nokia9500, nokia9500Closed, nokiaE90, nokiaE90Closed,
-                                jornada820, newtonMp2x00, collie, tosa, a300 };
+                                jornada820, newtonMp2x00, collie, tosa, a300, nokia6600, nokia7610, nokia3650, nokia7650 };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -3246,6 +3246,125 @@ constexpr bool deviceNxStyle(DeviceControlStyle style) {
     return style==DeviceControlStyle::nx70v || style==DeviceControlStyle::nx73v || style==DeviceControlStyle::nx80v ||
            style==DeviceControlStyle::nz90;
 }
+// Strip coordinates, two units per LCD pixel. The outline also defines the touch target.
+struct S60Cap {
+    SDL_Point points[8];
+    int count;
+};
+struct S60Layout {
+    DeviceButton buttons[24]{};
+    S60Cap caps[24]{};
+    DeviceControlProfile profile{};
+    explicit S60Layout(DeviceControlStyle style) {
+        constexpr const char* names[]={"Call","End","Left soft key","Right soft key","Menu","Clear","Edit",
+            "Up","Down","Left","Right","Select","1","2","3","4","5","6","7","8","9","*","0","#"};
+        const bool slide=style==DeviceControlStyle::nokia7650;
+        int height=0,shown=0;
+        auto add=[&](int n,std::initializer_list<SDL_Point> vertices) {
+            auto& c=caps[n];
+            int l=352,t=600,r=0,b=0;
+            for(auto p:vertices) {
+                c.points[c.count++]=p;
+                l=std::min(l,p.x);r=std::max(r,p.x);
+                t=std::min(t,p.y);b=std::max(b,p.y);
+            }
+            buttons[n]={KeyId(keyIdKeyboard+n),{l,t,r-l,b-t},names[n],DeviceControlIcon::legend,0,
+                slide && t>=shown && shown ? DeviceControlSection::keyboard : DeviceControlSection::main};
+        };
+        auto pad=[&](int x,int y,int a) {
+            for(int n=7;n<=11;++n) {
+                const int u=x+(n==9 ? -2 : n==10 ? 2 : 0)*a;
+                const int v=y+(n==7 ? -2 : n==8 ? 2 : 0)*a;
+                // The 6600's 2 key starts at row 94, just under the stick.
+                const int bottom=style==DeviceControlStyle::nokia6600 && n==8 ? 94 : v+a;
+                add(n,{{u-a,v-a},{u+a,v-a},{u+a,bottom},{u-a,bottom}});
+            }
+        };
+        if(style==DeviceControlStyle::nokia6600) {
+            height=258;
+            pad(176,65,12);
+            add(0,{{8,4},{39,29},{48,70},{13,60}});
+            add(1,{{344,4},{313,29},{304,70},{339,60}});
+            add(2,{{44,28},{105,48},{122,62},{130,93},{54,72}});
+            add(3,{{308,28},{247,48},{230,62},{222,93},{298,72}});
+            add(4,{{14,65},{48,76},{60,141},{21,120}});
+            add(5,{{338,65},{304,76},{296,125},{332,105}});
+            add(6,{{23,126},{61,147},{69,197},{32,171}});
+            for(int j=0;j<4;++j) {
+                int y=94+38*j,x=54+j*9,z=130+j*3;
+                add(12+j*3,{{x,y-20},{z,y},{z+3,y+38},{x+9,y+18}});
+                add(13+j*3,{{z,y},{352-z,y},{349-z,y+38},{z+3,y+38}});
+                add(14+j*3,{{352-x,y-20},{352-z,y},{349-z,y+38},{343-x,y+18}});
+            }
+        } else if(style==DeviceControlStyle::nokia7610) {
+            height=292;
+            pad(176,56,14);
+            add(0,{{4,5},{40,5},{58,86},{6,97}});
+            add(1,{{310,5},{348,5},{348,84},{298,94}});
+            add(2,{{40,5},{119,5},{126,61},{58,86}});
+            add(3,{{234,5},{310,5},{302,47},{228,57}});
+            add(4,{{58,86},{126,61},{141,93},{81,155}});
+            add(5,{{228,57},{302,47},{295,94},{216,105}});
+            add(6,{{6,97},{58,86},{81,155},{15,187}});
+            add(12,{{81,155},{141,93},{153,105},{216,105},{198,153},{128,158}});
+            add(13,{{216,105},{295,94},{280,141},{198,153}});
+            add(14,{{295,94},{348,84},{348,130},{280,141}});
+            add(15,{{81,155},{128,158},{198,153},{165,199},{121,197},{94,178}});
+            add(16,{{198,153},{280,141},{263,188},{165,199}});
+            add(17,{{280,141},{348,130},{348,178},{263,188}});
+            add(18,{{47,172},{81,155},{94,178},{121,197},{165,199},{123,242},{86,225}});
+            add(19,{{165,199},{263,188},{243,235},{123,242}});
+            add(20,{{263,188},{348,178},{348,222},{243,235}});
+            add(21,{{15,187},{47,172},{86,225},{123,242},{85,279},{61,267},{42,249},{26,222}});
+            add(22,{{123,242},{243,235},{221,283},{137,286},{85,279}});
+            add(23,{{243,235},{348,222},{348,271},{221,283}});
+        } else if(style==DeviceControlStyle::nokia3650) {
+            height=330;
+            pad(176,105,15);
+            add(2,{{58,8},{134,10},{154,42},{90,36}});
+            add(3,{{294,8},{218,10},{198,42},{262,36}});
+            auto round=[&](int n,int x,int y,int r) {
+                add(n,{{x-r,y-r},{x+r,y+r}});
+                buttons[n].corner=r;
+            };
+            round(0,49,65,23);round(1,303,65,23);
+            round(6,35,117,16);round(5,317,117,16);
+            round(4,176,229,25);
+            add(21,{{106,149},{140,171},{140,195},{110,216}});
+            add(23,{{246,149},{212,171},{212,195},{242,216}});
+            for(int j=0;j<10;++j) {
+                auto point=[&](float a,int r) {
+                    return SDL_Point{176+int(std::lround(r*std::sin(a))),181+int(std::lround(r*std::cos(a)))};
+                };
+                const float a=(j-5)*0.455f,b=a+0.455f;
+                add(j==9 ? 22 : 12+j,{point(a,84),point(a,132),point((a+b)/2,132),point(b,132),point(b,84)});
+            }
+        } else {
+            height=496;shown=218;
+            pad(176,85,15);
+            add(2,{{72,24},{174,24},{174,38},{96,57}});
+            add(3,{{280,24},{178,24},{178,38},{256,57}});
+            add(4,{{39,66},{69,61},{95,122},{54,137}});
+            add(0,{{102,232},{169,235},{176,272},{128,268}});
+            add(1,{{250,232},{183,235},{176,272},{224,268}});
+            add(5,{{267,232},{319,220},{312,253},{258,269}});
+            add(6,{{85,232},{33,220},{40,253},{94,269}});
+            for(int j=0;j<4;++j) {
+                int y=281+47*j,x=39+j*7,z=123+j*4;
+                add(12+j*3,{{x,y-8},{z-20,y},{z,y+37},{x+9,y+26}});
+                add(13+j*3,{{z,y+2},{352-z,y+2},{334-z,y+39},{z+18,y+39}});
+                add(14+j*3,{{352-x,y-8},{372-z,y},{352-z,y+37},{343-x,y+26}});
+            }
+        }
+        profile={352,height,buttons,std::size(buttons),{},0,{},style,0,2,0,slide ? height-shown : 0};
+    }
+};
+inline const S60Layout& s60Layout(DeviceControlStyle s) {
+    using S=DeviceControlStyle;
+    static const S60Layout a(S::nokia6600),b(S::nokia7610),c(S::nokia3650),d(S::nokia7650);
+    return s==S::nokia6600 ? a : s==S::nokia7610 ? b : s==S::nokia3650 ? c : d;
+}
+
 inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     // App keys hit their whole pocket; the five-way entries place the direction parts. The TX's
     // key row is 1.21 times the LCD's width, so the bar is drawn at 260 units per LCD width: a thin
@@ -4373,6 +4492,10 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::p800: return p900Controls(DeviceControlStyle::p800);
         case DeviceArt::p910: return p900Controls(DeviceControlStyle::p910);
         case DeviceArt::p910Open: return p910OpenControls();
+        case DeviceArt::nokia6600: return s60Layout(DeviceControlStyle::nokia6600).profile;
+        case DeviceArt::nokia7610: return s60Layout(DeviceControlStyle::nokia7610).profile;
+        case DeviceArt::nokia3650: return s60Layout(DeviceControlStyle::nokia3650).profile;
+        case DeviceArt::nokia7650: return s60Layout(DeviceControlStyle::nokia7650).profile;
         case DeviceArt::ngage: return ngageControls(DeviceControlStyle::ngage);
         case DeviceArt::ngageQd: return ngageControls(DeviceControlStyle::ngageQd);
         case DeviceArt::nokia9210: return nokia9210Controls(false);
@@ -5047,7 +5170,14 @@ inline KeyId deviceControlAt(const DeviceControlProfile& profile, int screenWidt
         bool on=false;
         // A keyboard's key numbers can be the pad's too. The pad is never in a keyboard section.
         const bool pad=clieGamepadKey(b.key) && (panel || b.section==DeviceControlSection::below);
-        if(pad) {
+        if(profile.style>=DeviceControlStyle::nokia6600 && profile.style<=DeviceControlStyle::nokia7650) {
+            const auto& c=s60Layout(profile.style).caps[i];
+            if(b.corner)on=deviceRoundedDistance(r,b.corner,bx,by)<=0;
+            else for(int j=0,k=c.count-1;j<c.count;k=j++) {
+                auto a=c.points[j],z=c.points[k];
+                if((a.y>by)!=(z.y>by) && bx<a.x+(by-a.y)*(z.x-a.x)/(z.y-a.y))on=!on;
+            }
+        } else if(pad) {
             if(b.shape.w>0) {
                 // Exactly on a diagonal both arrows claim the point as their own.
                 const int at=deviceGamepadDishAt(b,bx,by);
