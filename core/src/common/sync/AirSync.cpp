@@ -3792,7 +3792,7 @@ Bytes AirSyncServer::Sync(const AirSyncRequest& frame, int& status) {
     const bool replayable = commands && commands->children.size() == 1 &&
                             commands->children.front().page == pageAirSync &&
                             commands->children.front().tag == as::Delete;
-    const auto identity = replayable ?
+    const auto digest = replayable ?
         Sha256Hex(reinterpret_cast<const uint8_t*>(frame.target.data()), frame.target.size()) +
         Sha256Hex(body.data(), body.size()) : std::string();
 
@@ -3833,6 +3833,15 @@ Bytes AirSyncServer::Sync(const AirSyncRequest& frame, int& status) {
                 const auto key = collection.Text(pageAirSync, as::SyncKey, "0");
                 const auto action = Action(folder->kind);
                 const char actionCode = '0' + int(action);
+                // The reply only holds under the rules it was made with. Under others the request is worked through.
+                std::string identity;
+                if (replayable) {
+                    SyncJudge policy;
+                    policy.previewAll = review.judge->previewAll;
+                    policy.askAllRemovals = review.judge->askAllRemovals;
+                    if (const auto* rule = review.judge->Rule(folder->kind)) policy.rules[folder->kind] = *rule;
+                    identity = digest + ":" + policy.Text() + ";";
+                }
                 if (replayable && Digits(key) && key != "0" && prior.compare(0, identity.size(), identity) == 0 &&
                     prior.size() > identity.size() + 3 && prior.size() <= identity.size() + 3 + maxReplayResponse &&
                     profile.DeviceValue(scope, "airsync-synckey") == std::to_string(std::stoll(key) + 1)) {
