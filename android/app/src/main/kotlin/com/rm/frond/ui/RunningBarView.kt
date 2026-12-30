@@ -426,7 +426,11 @@ private fun MenuDialogs(state: RunningBarState, actions: RunningBarActions) {
             state.dialog = null
             model.hardReset(saveFirst)
         }
-        RunningMenu.Id.NETWORK -> NetworkDialog(model.network, NetworkMode.offered(device.networkWifiOnly), { state.dialog = null }) { mode ->
+        RunningMenu.Id.NETWORK -> NetworkDialog(
+            model.network, NetworkMode.offered(device.networkWifiOnly), { state.dialog = null },
+            model.settings.wifiSecurity.takeIf { device.secureWifi },
+            { state.dialog = null; model.changeWifiSecurity(it) },
+        ) { mode ->
             state.dialog = null
             model.changeNetwork(mode)
         }

@@ -14,6 +14,7 @@ LibertasGspi::LibertasGspi(Bus bus, Version version, std::function<uint64_t()> c
 
 void LibertasGspi::pins(bool powered, bool running, bool selected) {
     if ((powered && running) != chip.live) {
+        if (security) security->Disconnect();
         chip = {};
         chip.live = powered && running;
         if (chip.live) {
@@ -142,7 +143,7 @@ constexpr uint8_t signalOverNoise = 50, noise = 90;
 
 // Firmware 5 takes and gives scans in fixed fields where later ones have TLVs, with the signal strengths, the records'
 // size and their count in front of the records.
-std::vector<uint8_t> scan(const std::vector<uint8_t>& command, bool network, bool& associated) {
+std::vector<uint8_t> scan(const std::vector<uint8_t>& command, bool network, bool& associated, libertas::Security* security) {
     constexpr size_t type = 10, bssid = 11, ssid = 17, channels = 52, end = 66, header = 11;
     constexpr size_t strengths = 14, recordsSize = 30, recordCount = 32, records = 33;
     if (command.size() < end) return libertas::Reply(command, false, associated);
@@ -158,7 +159,7 @@ std::vector<uint8_t> scan(const std::vector<uint8_t>& command, bool network, boo
     later.insert(later.end(), {1, 1, uint8_t(list.size()), 0});
     later.insert(later.end(), list.begin(), list.end());
 
-    const auto reply = libertas::Reply(later, network, associated);
+    const auto reply = libertas::Reply(later, network, associated, false, false, security);
     std::vector<uint8_t> out(reply.begin(), reply.begin() + 8);
     out.resize(records);
     out[strengths] = uint8_t(signalOverNoise - noise);
@@ -207,14 +208,14 @@ void LibertasGspi::tick(uint64_t now) {
     chip.running.clear();
     const auto size = unsigned(command.size());
     const unsigned id = le16(command, 0);
-    if (trace) {
+    if (trace && id != 0x5e) {
         std::fprintf(stderr, "WIFI command %04x, %u bytes:", id, size);
         for (unsigned i = 8; i < std::min(size, 72u); ++i) std::fprintf(stderr, " %02x", command[i]);
         std::fprintf(stderr, "\n");
     }
     const bool was = chip.associated;
-    chip.reply = id == 6 ? scan(command, network, chip.associated)
-                         : libertas::Reply(command, network, chip.associated);
+    chip.reply = id == 6 ? scan(command, network, chip.associated, security)
+                         : libertas::Reply(command, network, chip.associated, false, false, security);
     // The association reply ends in the length of the access point's IEs, none.
     if (le16(chip.reply, 0) == 0x8012) {
         chip.reply.resize(16);
@@ -243,7 +244,8 @@ void LibertasGspi::send() {
     const unsigned length = le16(chip.data, 12);
     if (trace) std::fprintf(stderr, "WIFI sent %u bytes\n", length);
     if (chip.associated && network && ethernetOut && offset >= 16 && length >= 14 && length <= 1518 &&
-        offset <= chip.data.size() && length <= chip.data.size() - offset)
+        offset <= chip.data.size() && length <= chip.data.size() - offset &&
+        (!security || security->Send(chip.data.data() + offset, length)))
         ethernetOut(chip.data.data() + offset, length);
     chip.data.clear();
     raise(txReady);
@@ -251,8 +253,22 @@ void LibertasGspi::send() {
 
 void LibertasGspi::ethernetIn(const uint8_t* frame, size_t size) {
     if (!chip.live || !chip.associated || !network || size < 14 || size > 1518 || chip.received.size() >= maxQueue) return;
+    if (security && !security->Receive(frame)) return;
     if (trace) std::fprintf(stderr, "WIFI received %zu bytes\n", size);
     chip.received.push_back(receiveFrame(frame, size));
+    if (chip.received.size() == 1) offerFrame();
+}
+
+void LibertasGspi::pollSecurity(uint64_t now) {
+    if (!security || !chip.associated) return;
+    if (security->Lost(now)) {
+        dropLink();
+        return;
+    }
+    if (!security->Protected() || chip.received.size() >= maxQueue) return;
+    const auto packet = security->Next();
+    if (packet.empty()) return;
+    chip.received.push_back(receiveFrame(packet.data(), packet.size()));
     if (chip.received.size() == 1) offerFrame();
 }
 
@@ -263,10 +279,21 @@ void LibertasGspi::offerFrame() {
     raise(rxReady);
 }
 
+void LibertasGspi::dropLink() {
+    chip.data.clear();
+    chip.received.clear();
+    reg(scratch1) = 0;
+    reg(hostStatus) &= ~rxReady;
+    const bool on = network;
+    setNetwork(false);
+    setNetwork(on);
+}
+
 void LibertasGspi::setNetwork(bool on) {
     network = on;
     if (on || !chip.associated) return;
     chip.associated = false;
+    if (security) security->Disconnect();
     chip.received.clear();
     reg(scratch3) = 3;  // The link is lost.
     reg(scratch3 + 2) = 0;

@@ -597,6 +597,11 @@ SocS3C2442* SocS3C2442::CreateRx5915(Rx5915Loader loader, const uint8_t* dump, s
         return nullptr;
     }
     soc->rx5915 = std::make_unique<Rx5915Board>(*soc->machine, soc->nand, std::move(loader));
+    soc->rx5915->attachWifiSecurity(soc->networkSimulation.wifi);
+    soc->networkSimulation.AttachWifi(soc.get(), [s = soc.get()] {
+        s->router.reset();
+        s->rx5915->dropWifiLink();
+    });
     soc->ConnectMachine();
     // The first boot formats the root store.
     if (dump && !soc->rx5915->start(Rx5915Boot::formatStore, error)) return nullptr;

@@ -145,7 +145,9 @@ class MachineSettings : public QWidget {
     QComboBox* bluetooth;
     QLineEdit* bluetoothSocket;
     // Network: the emulated network's mode, for a device that has one.
-    QComboBox* network;
+    QComboBox *network, *wifiSecurity;
+    QLabel *wifiLabel, *wifiPassword;
+    void showWifiSecurity();
     // Treo 180, 180g, 270 and 300: Blazer's web pages, and local sites blocked.
     QCheckBox *webPages, *webBlockLocal;
     void showPeripherals(bool shown);

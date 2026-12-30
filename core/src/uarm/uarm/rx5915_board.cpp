@@ -15,7 +15,7 @@
 
 namespace {
     constexpr uint32_t secBoard = 0x35395852;  // "RX95"
-    constexpr uint32_t boardStateVersion = 10;
+    constexpr uint32_t boardStateVersion = 11;
 
     // A halfword on the flash's bus in HCLKs, from the bootloader's BANKCON0 0x640: Tacc 10 and Tcoh 1.
     constexpr uint64_t flashBusClocks = 11;
@@ -228,12 +228,17 @@ Rx5915Board::Rx5915Board(S3c2442Machine& machine, NAND* nand, Rx5915Loader loade
     };
     machine.resetLoader = [this] { boot(); };
     machine.saveOwnerSections = [this](StateContainerWriter& file) {
-        auto a = file.begin(secBoard, boardStateVersion);
+        const bool secure = security && security->Protected();
+        auto a = file.begin(secBoard, secure ? boardStateVersion : 10);
         Rx5915Doc::UniqueId id{};
         uniqueId(id);
         uint32_t next = uint32_t(nextBoot);
         auto host = usb.CaptureControllerState();
         boardState(a, id, next, this->loader.language, host, panel, doc, gauge, codec, gps, spi, wifi, bluetooth, flashHalfwords, bluetoothStart, boardStateVersion);
+        if (secure) {
+            auto bytes = security->Save();
+            a.DoVector(bytes, 65536);
+        }
         file.end();
     };
 }
@@ -595,6 +600,7 @@ void Rx5915Board::bluetoothPins() {
 
 void Rx5915Board::setWifiNetwork(bool on) {
     wifi.setNetwork(on);
+    if (on && wifi.associated()) wifi.pollSecurity(machine.nanoseconds());
     wifiLine();
 }
 
@@ -748,6 +754,15 @@ bool Rx5915Board::loadState(const uint8_t* data, size_t size, std::string& why) 
     LibertasGspi radio(wifiBus, wifiFirmware, nullptr);
     Bcm2045Usb bluetoothChip;
     boardState(a, savedId, next, language, host, screen, saved, monitor, sound, receiver, port, radio, bluetoothChip, savedHalfwords, savedStart, section->version);
+    libertas::Security restored;
+    if (section->version >= 11) {
+        std::vector<uint8_t> bytes;
+        a.DoVector(bytes, 65536);
+        if (!security || !a.complete() || !restored.Load(bytes)) {
+            why = "the saved Wi-Fi security state doesn't fit";
+            return false;
+        }
+    }
     if (!a.complete() || !monitor.stateValid() || !sound.stateValid() || !receiver.stateValid() || !port.stateValid() || !radio.stateValid() || !bluetoothChip.stateValid() || !knownBoot(next) || !saved.StateValid() || !screen.stateValid() ||
         !checked.RestoreControllerState(host)) {
         why = "the saved flash chip, panel, GPS, Wi-Fi, Bluetooth or USB host doesn't fit";
@@ -769,6 +784,7 @@ bool Rx5915Board::loadState(const uint8_t* data, size_t size, std::string& why) 
     gpsPins();
     spi = port;
     wifi.take(radio);
+    if (security) *security = std::move(restored);
     wifiPins(machine.gpio.con[S3cGpio::h], machine.gpio.dat[S3cGpio::h]);
     wifiLineWas = wifi.interruptLine();
     bluetooth.take(bluetoothChip, bluetoothPowered(machine.gpio.con[S3cGpio::j], machine.gpio.dat[S3cGpio::j]));

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstring>
 #include <vector>
+#include "LibertasSecurity.h"
 
 namespace libertas {
 inline uint16_t le16(const std::vector<uint8_t>& b, size_t at) {
@@ -38,8 +39,49 @@ inline bool FixedScanMatches(const std::vector<uint8_t>& command) {
     return (anyZero || anyBroadcast || ours) && channel && (!named || !std::memcmp(command.data() + 17, ssid, 32));
 }
 
+// Association uses firmware TLVs after BSSID, capability, listen and beacon intervals and DTIM.
+inline std::vector<uint8_t> Association(const std::vector<uint8_t>& command) {
+    std::vector<uint8_t> ies;
+    for (size_t pos = 21; pos + 4 <= command.size();) {
+        const auto id = le16(command, pos), length = le16(command, pos + 2);
+        pos += 4;
+        if (length > command.size() - pos) return {};
+        if ((id == 0xdd || id == 0x30) && length <= 255) {
+            ies.push_back(id);
+            ies.push_back(length);
+            ies.insert(ies.end(), command.begin() + pos, command.begin() + pos + length);
+        }
+        pos += length;
+    }
+    return ies;
+}
+
+inline bool Keys(Security& security, const std::vector<uint8_t>& command) {
+    // Check the entire key set before applying any part of it.
+    if (command.size() <= 10) return false;
+    for (size_t pos = 10; pos < command.size();) {
+        const auto length = le16(command, pos + 2);
+        if (le16(command, pos) != 0x100 || length < 6 || pos + 4 + length > command.size()) return false;
+        const auto type = le16(command, pos + 4), flags = le16(command, pos + 6), size = le16(command, pos + 8);
+        if (flags != 1 && flags != 2 && flags != 5 && flags != 6) return false;
+        if (type != 1 && type != 2) return false;
+        if (size != (type == 1 ? 32 : 16) && (size || (flags & 4))) return false;
+        if (length != 6 + size && length != 38) return false;
+        pos += 4 + length;
+    }
+    for (size_t pos = 10; pos < command.size();) {
+        const auto length = le16(command, pos + 2), flags = le16(command, pos + 6);
+        const auto size = le16(command, pos + 8);
+        if (flags & 4) security.Install(flags & 1, command.data() + pos + 10, size);
+        else security.Install(flags & 1, nullptr, 0);
+        pos += 4 + length;
+    }
+    return true;
+}
+
 inline std::vector<uint8_t> Reply(const std::vector<uint8_t>& command, bool wireless,
-                                  bool& associated, bool sd8686 = false, bool fixedScan = false) {
+                                  bool& associated, bool sd8686 = false, bool fixedScan = false,
+                                  Security* security = nullptr) {
     const auto id = le16(command, 0);
     std::vector<uint8_t> response = command;
     put16(response, 0, id | 0x8000);
@@ -99,6 +141,11 @@ inline std::vector<uint8_t> Reply(const std::vector<uint8_t>& command, bool wire
         const uint8_t ies[] = {0, 5,    'F',  'r',  'o',  'n', 'd', 1,
                                4, 0x82, 0x84, 0x8b, 0x96, 3,   1,   6};
         desc.insert(desc.end(), ies, ies + sizeof(ies));
+        if (security && security->Protected()) {
+            put16(desc, 19, 0x11);
+            const auto elements = security->Elements();
+            desc.insert(desc.end(), elements.begin(), elements.end());
+        }
         put16(desc, 0, desc.size() - 2);
         if (fixedScan) {
             desc.erase(desc.begin() + 8);
@@ -123,6 +170,10 @@ inline std::vector<uint8_t> Reply(const std::vector<uint8_t>& command, bool wire
             const uint8_t tsf[] = {0x13, 0x01, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0};
             response.insert(response.end(), tsf, tsf + sizeof(tsf));
         }
+    } else if (security && security->Protected() && id == 0x2f) {
+        if (le16(command, 8) == 1) security->Enable(le16(command, 10) != 0);
+    } else if (security && security->Protected() && id == 0x5e) {
+        if (le16(command, 8) == 1 && !Keys(*security, command)) put16(response, 6, 1);
     } else if (id == 0x4d) {
         response.resize(16);
         std::copy(mac, mac + 6, response.begin() + 10);
@@ -130,7 +181,7 @@ inline std::vector<uint8_t> Reply(const std::vector<uint8_t>& command, bool wire
         response.resize(14);
         std::fill(response.begin() + 8, response.end(), 0);
         put16(response, 0, 0x8012);
-        if (wireless) {
+        if (wireless && (!security || security->Join(Association(command)))) {
             put16(response, 12, 1);
             associated = true;
         } else {
@@ -144,6 +195,7 @@ inline std::vector<uint8_t> Reply(const std::vector<uint8_t>& command, bool wire
         put16(response, 10, 6);  // the channel in use
     }
     if (id == 0x24 || id == 0x26) {
+        if (security) security->Disconnect();
         associated = false;
     }
     put16(response, 2, response.size());

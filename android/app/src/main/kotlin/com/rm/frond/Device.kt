@@ -16,6 +16,19 @@ enum class NetworkMode(val id: String, val label: String) {
     }
 }
 
+enum class WifiSecurity(val id: String, val label: String) {
+    OPEN("open", "Open"), WPA("wpa", "WPA (TKIP)"), WPA2("wpa2", "WPA2 (CCMP)"), MIXED("mixed", "WPA + WPA2");
+
+    val title get() = if (this == OPEN) "Wi-Fi security" else "Wi-Fi security (password FrondWifi)"
+
+    fun arguments(device: Device) =
+        if (device.secureWifi && this != OPEN) listOf("--wifi-security", id) else emptyList()
+
+    companion object {
+        fun byId(id: String) = entries.firstOrNull { it.id == id }
+    }
+}
+
 data class FirmwareVariant(
     val id: String, val norSize: Long, val headerOffset: Long,
     val cardName: String, val manufacturer: String,
@@ -248,6 +261,7 @@ data class Device internal constructor(
     // Blazer 2 on these Treos reaches web pages through Frond's SPIN proxy (the Web pages setting).
     val webPages: Boolean get() = id == "treo-180" || id == "treo-180g" || id == "treo-270" || id == "treo-300"
     // The Network modes this device offers, none without an emulated network.
+    val secureWifi: Boolean get() = (id == "palm-tx" || ipaq210 || rx5915) && NetworkMode.WIRELESS in networkModes
     val networkModes: List<NetworkMode> get() = if (networkSupported && id != "palm-tungsten-w" && !nokiaS80) NetworkMode.offered(networkWifiOnly) else emptyList()
     val networkWifiOnly: Boolean get() = wifiOnlyNetwork || (palmWifiCard && !network)
     private val zire31: Boolean get() = id == "palm-zire-31"

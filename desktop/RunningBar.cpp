@@ -263,7 +263,7 @@ void RunningBar::apply(const runningRules::Traits& traits, const runningRules::S
         action->setToolTip(!row.enabled && !row.reason.isEmpty() ? row.reason : row.value);
         if (row.id == Id::Network) {
             // Built once, so a menu that is open isn't replaced under the pointer.
-            if (networkMenu->actions().size() != networks.size()) {
+            if (networkMenu->actions().size() != networks.size() + (wifiMenu ? 1 : 0)) {
                 networkMenu->clear();
                 auto* group = new QActionGroup(networkMenu);
                 for (const auto& [mode, label] : networks) {
@@ -276,6 +276,25 @@ void RunningBar::apply(const runningRules::Traits& traits, const runningRules::S
                 }
             }
             for (auto* item : networkMenu->actions()) item->setChecked(item->data().toString() == row.value);
+            if (!state.wifiSecurity.isEmpty() && !wifiMenu) {
+                wifiMenu = new QMenu(tr("Wi-Fi security"), networkMenu);
+                auto* group = new QActionGroup(wifiMenu);
+                for (const auto& mode : frondFirmware::wifiModes) {
+                    auto* item = wifiMenu->addAction(frondFirmware::wifiLabel(mode));
+                    item->setData(mode);
+                    item->setCheckable(true);
+                    group->addAction(item);
+                    connect(item, &QAction::triggered, this, [this, mode] { emit wifiSecurityChosen(mode); });
+                }
+                wifiMenu->addAction(tr("Password: FrondWifi"))->setEnabled(false);
+            }
+            if (wifiMenu) {
+                if (!networkMenu->actions().contains(wifiMenu->menuAction())) networkMenu->addMenu(wifiMenu);
+                wifiMenu->menuAction()->setVisible(!state.wifiSecurity.isEmpty());
+                for (auto* item : wifiMenu->actions())
+                    if (item->isCheckable()) item->setChecked(item->data().toString() == state.wifiSecurity);
+                wifiMenu->actions().last()->setVisible(state.wifiSecurity != "open");
+            }
             for (const auto& [mode, label] : networks)
                 if (mode == row.value) networkMenu->menuAction()->setText(row.label + QStringLiteral(": ") + label);
         }

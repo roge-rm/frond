@@ -541,6 +541,7 @@ open class FrondActivity : SDLActivity() {
         if (device.coreDefaultsFast && machineSettings.engine == Engine.EXACT) arguments += listOf("--engine", "exact")
         val slider = MachineControl.request(device, MachineControl.Action.Slider, machineSettings.showKeyboard)
         if (slider != null) arguments += listOf(slider.name, slider.argument)
+        arguments += machineSettings.wifiSecurity.arguments(device)
         arguments += machineSettings.arguments(
             soundSupported = device.sound, tg50Controls = device.hostInput.keyboard && !device.hasSlider, jogControls = device.jogControls,
             gamepadSupported = device.hostInput.gamepad, m68k = device.runs68k, colourLcd = device.colourLcd,

@@ -47,6 +47,7 @@ import com.rm.frond.ShareGrants
 import com.rm.frond.BluetoothChoice
 import com.rm.frond.InfraredChoice
 import com.rm.frond.NetworkMode
+import com.rm.frond.WifiSecurity
 import com.rm.frond.SyncProtocol
 import com.rm.frond.supportsNetworkHotSync
 import com.rm.frond.LinkStore
@@ -562,6 +563,12 @@ fun MachineSettingsScreen(model: HomeModel) {
                     val modes = draft.device.networkModes
                     Choice("Network", draft.settings.network.takeIf { it in modes } ?: NetworkMode.DISABLED, modes, { it.label }) {
                         model.changeMachineSettings(draft.settings.copy(network = it))
+                    }
+                    if (draft.device.secureWifi && draft.settings.network == NetworkMode.WIRELESS) {
+                        val security = draft.settings.wifiSecurity
+                        Choice(security.title, security, WifiSecurity.entries, { it.label }) {
+                            model.changeMachineSettings(draft.settings.copy(wifiSecurity = it))
+                        }
                     }
                 }
                 if (draft.device.webPages) MachineWebPagesRows(draft.settings, false) { model.changeMachineSettings(it) }

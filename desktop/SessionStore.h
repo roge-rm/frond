@@ -243,6 +243,7 @@ struct Preferences {
     bool headphonesIn{false};
     // Network mode of an emulated network (the core's network-mode names), applied at every start.
     QString network{"disabled"};
+    QString wifiSecurity{"open"};
     // Treo 180, 180g, 270 and 300: Blazer's web pages through Frond (SPIN), and whether sites on this
     // computer and the home network are refused. Applied at start.
     bool webPages{true}, webBlockLocal{false};
@@ -279,10 +280,16 @@ inline bool dropAbsentPeripherals(frondFirmware::Device device, Preferences* pre
     if (prefs->serial == QLatin1String("keyboard") && !frondFirmware::runs(device, DeviceHardware5::serialKeyboard))
         prefs->serial = off, changed = true;
     if (prefs->microphone && !frondFirmware::has(device, DeviceHardware5::microphone)) prefs->microphone = false, changed = true;
+    if (prefs->wifiSecurity != "open" && !frondFirmware::secureWifi(device))
+        prefs->wifiSecurity = QStringLiteral("open"), changed = true;
     // A mode the device doesn't offer is disabled.
     if (prefs->network != "disabled" && !frondFirmware::networkModes(device).contains(prefs->network))
         prefs->network = QStringLiteral("disabled"), changed = true;
     return changed;
+}
+inline QStringList wifiArguments(frondFirmware::Device device, const Preferences& prefs) {
+    if (!frondFirmware::secureWifi(device) || prefs.wifiSecurity == "open" || !frondFirmware::wifiModes.contains(prefs.wifiSecurity)) return {};
+    return {"--wifi-security", prefs.wifiSecurity};
 }
 // The core's arguments for the Music output setting: none for FM, or for a choice with nothing picked.
 inline QStringList musicArguments(const Preferences& prefs) {
@@ -362,6 +369,7 @@ inline bool readPreferences(const QString& path, Preferences* result, bool defau
     result->batteryLevel = std::clamp(object.value("batteryLevel").toInt(100), 0, 100);
     result->batteryCharging = object.value("batteryCharging").toBool(true);
     result->headphonesIn = object.value("headphonesIn").toBool(false);
+    if (const auto mode = object.value("wifiSecurity").toString(); frondFirmware::wifiModes.contains(mode)) result->wifiSecurity = mode;
     if (const auto mode = object.value("network").toString(); networkModeValid(mode)) result->network = mode;
     result->rumble = object.value("rumble").toBool(true);
     result->directStick = object.value("directStick").toBool(true);
@@ -449,6 +457,7 @@ inline QString writePreferences(const QString& path, const Preferences& prefs) {
     if (prefs.batteryLevel != 100) object.insert("batteryLevel", std::clamp(prefs.batteryLevel, 0, 100));
     if (!prefs.batteryCharging) object.insert("batteryCharging", false);
     if (prefs.headphonesIn) object.insert("headphonesIn", true);
+    if (prefs.wifiSecurity != "open") object.insert("wifiSecurity", prefs.wifiSecurity);
     if (prefs.network != "disabled") object.insert("network", prefs.network);
     if (!prefs.rumble) object.insert("rumble", false);
     if (!prefs.directStick) object.insert("directStick", false);

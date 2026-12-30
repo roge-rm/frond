@@ -933,7 +933,10 @@ void SocIpaq210::Load(SavestateLoader<ChunkType>& loader) {
     pxaLcdSetBrightness(board->Lcd(), BacklightLevel());
 }
 
-bool SocIpaq210::Save() { return savestate->Save(*this); }
+bool SocIpaq210::Save() {
+    if (networkSimulation.RefreshWifiLayout()) savestate->Reset();
+    return savestate->Save(*this);
+}
 
 bool SocIpaq210::Load(size_t size, void* data) {
     if (!size || !data) return !size && !data;
@@ -990,6 +993,7 @@ bool SocIpaq210::Load(size_t size, void* data) {
 
 void SocIpaq210::Reset() {
     const uint64_t elapsed = ticks, phase = timerPhase;
+    const std::string security = networkSimulation.GetWifiSecurity();
     const std::string networkMode = networkSimulation.GetModeName();
     const bool inserted = cardInserted;
     const auto cfNetwork = GetCfNetwork();
@@ -1014,6 +1018,7 @@ void SocIpaq210::Reset() {
     bluetoothAddress = radioAddress;
     bluetooth->StateReplaced(BluetoothPowered(), bluetoothAddress);
     networkSimulation.SetMode(networkMode);
+    networkSimulation.SetWifiSecurity(security);
     wifi->DropHost();
     timerPhase = phase;
     SavestateLoader<ChunkType> rtcLoader;

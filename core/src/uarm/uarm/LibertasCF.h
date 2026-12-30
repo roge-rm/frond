@@ -28,7 +28,11 @@ constexpr LibertasCFWiring libertasCFLifeDrive{0x30000000, 0x38000000, 36, 36, 8
 class LibertasCF {
    public:
     LibertasCF(ArmMem*, PxaGpio*, Reschedule, GetEmuTime, NetworkSimulation*, const LibertasCFWiring& = libertasCFTx);
+    ~LibertasCF() { network->DetachWifi(this); }
     void Poll();
+    void DropNextCommandReply() { dropCommand = true; }
+    void DropNextTxDone() { dropTxDone = true; }
+    void DropNextDataFrame() { dropData = true; }
     template <class S>
     void Save(S& state) {
         auto* chunk = state.GetChunk(ChunkType::libertasCF, 0);
@@ -48,10 +52,12 @@ class LibertasCF {
     Reschedule schedule;
     GetEmuTime clock;
     bool associated{};
+    bool dropCommand{}, dropTxDone{}, dropData{};
     std::unique_ptr<frondNet::WifiRouter> router;
     std::deque<std::vector<uint8_t>> rx;
     size_t rxPosition{};
     void Send();
+    void DropLink();
     bool irqDirty{};
     void Dirty();
     bool power1{}, power2{}, reset{}, configured{};

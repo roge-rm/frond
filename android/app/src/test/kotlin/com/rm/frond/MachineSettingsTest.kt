@@ -11,6 +11,27 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 class MachineSettingsTest {
+    @Test fun wifiSecuritySettingsAndLaunch() {
+        assertFalse(MachineSettings().json().has("wifiSecurity"))
+        assertEquals(WifiSecurity.OPEN, MachineSettings.from(MachineSettings().json().put("wifiSecurity", "unknown")).wifiSecurity)
+        for (mode in WifiSecurity.entries) {
+            val saved = MachineSettings.from(MachineSettings(wifiSecurity = mode).json())
+            assertEquals(mode, saved.wifiSecurity)
+            val entry = SettingsFile.machineEntry("TX", Device.TX.id, saved.copy(network = NetworkMode.WIRELESS), null)
+            val imported = SettingsFile.applyMachine(MachineSettings(), entry, Device.TX)
+            assertEquals(mode, imported.wifiSecurity)
+            assertEquals(NetworkMode.WIRELESS, imported.network)
+            for (device in listOf(Device.TX, Device.byId("hp-ipaq-rx5915")!!, Device.byId("hp-ipaq-210")!!)) {
+                assertEquals(mode, saved.forDevice(device).wifiSecurity)
+                val args = if (mode == WifiSecurity.OPEN) emptyList() else listOf("--wifi-security", mode.id)
+                assertEquals(args, mode.arguments(device))
+            }
+            val zire = Device.byId("palm-zire-72")!!
+            assertTrue(mode.arguments(zire).isEmpty())
+            assertEquals(WifiSecurity.OPEN, saved.forDevice(zire).wifiSecurity)
+        }
+    }
+
     @get:Rule val tmp = TemporaryFolder()
 
     private val legacy = MachineSettings(ScreenSize.WHOLE, smoothing = true, sound = false, fastAudio = true)

@@ -375,6 +375,16 @@ inline bool folds(Device device) { return device != Device::automatic && deviceT
 inline bool splitFirmware(Device device) { return isRita(device) || folds(device); }
 // The Network modes a device offers, as the core's network-mode names: none when it has no emulated network,
 // Disabled and Virtual Wi-Fi when it is Wi-Fi only (the Palm modes do nothing there), else all of them.
+inline bool secureWifi(Device device) {
+    return (device == Device::tx || isIpaq210(device) || isRx5915(device)) && runs(device, DeviceHardware5::network);
+}
+inline const QStringList wifiModes{"open", "wpa", "wpa2", "mixed"};
+inline QString wifiLabel(const QString& mode) {
+    if (mode == "wpa") return QStringLiteral("WPA (TKIP)");
+    if (mode == "wpa2") return QStringLiteral("WPA2 (CCMP)");
+    if (mode == "mixed") return QStringLiteral("WPA + WPA2");
+    return QStringLiteral("Open");
+}
 inline QStringList networkModes(Device device) {
     // The Tungsten W and Nokia configure their mobile data in the guest.
     if (!runs(device, DeviceHardware5::network) || int(device) == deviceTypePalmTungstenW || folds(device)) return {};

@@ -48,6 +48,7 @@ inline QJsonObject sharedMachine(const frondSessions::Preferences& p) {
                   {"siboRamKib", p.siboRamKib}, {"workaboutSerial", p.workaboutSerial}, {"workaboutNicd", p.workaboutNicd}, {"sienaLanguage", p.sienaLanguage}, {"romLanguage", p.romLanguage},
                   {"osarisRamMib", p.osarisRamMib}, {"geofoxRamMib", p.geofoxRamMib}, {"geofoxKeyboard", p.geofoxKeyboard}};
     if (p.contrastSet) o.insert("contrast", p.contrast);
+    if (p.wifiSecurity != "open") o.insert("wifiSecurity", p.wifiSecurity);
     if (p.network != "disabled") o.insert("network", p.network);
     if (p.gamepadSet) o.insert("gamepad", p.gamepad);
     const bool mde = !p.mdeScreen.isEmpty() || p.mdeRamMib || p.mdeStorageMib || p.mdeNetwork != "off" || p.mdeBar != "phone" ||
@@ -146,6 +147,7 @@ inline frondSessions::Preferences applyMachine(frondSessions::Preferences p, con
     boolean("barShown", p.barShown); boolean("showMips", p.showMips); boolean("rumble", p.rumble);
     boolean("directStick", p.directStick); boolean("hostGpu3d", p.hostGpu3d); boolean("headphonesIn", p.headphonesIn);
     boolean("webPages", p.webPages); boolean("webBlockLocal", p.webBlockLocal);
+    oneOf("wifiSecurity", {"open", "wpa", "wpa2", "mixed"}, p.wifiSecurity);
     oneOf("network", {"disabled", "wireless", "internet", "connected", "timeout", "disconnected"}, p.network);
     boolean("batteryCharging", p.batteryCharging); boolean("wifiModule", p.wifiModule); boolean("workaboutNicd", p.workaboutNicd);
     oneOf("sienaLanguage", {"", "us", "swedish", "spanish"}, p.sienaLanguage);
@@ -203,7 +205,7 @@ inline QString labelFor(const QString& key) {
         {"showKeyboard", "Show keyboard"}, {"screenOnly", "Screen only"}, {"touchControls", "Touch controls"}, {"barMode", "Top bar"}, {"jogControls", "Jog controls"},
         {"jogControlsLandscape", "Jog controls in landscape"}, {"engine", "Engine"}, {"speed", "Speed"},
         {"contrast", "Contrast"}, {"barShown", "Bar"}, {"showMips", "CPU speed readout"}, {"rumble", "Rumble"},
-        {"directStick", "Direct stick"}, {"hostGpu3d", "Host GPU 3D"}, {"webPages", "Web pages"}, {"webBlockLocal", "Block local sites"}, {"headphonesIn", "Headphones"}, {"network", "Network"}, {"batteryMode", "Battery"},
+        {"directStick", "Direct stick"}, {"hostGpu3d", "Host GPU 3D"}, {"webPages", "Web pages"}, {"webBlockLocal", "Block local sites"}, {"headphonesIn", "Headphones"}, {"network", "Network"}, {"wifiSecurity", "Wi-Fi security"}, {"batteryMode", "Battery"},
         {"batteryLevel", "Battery level"}, {"batteryCharging", "Charging"}, {"infrared", "Infrared"}, {"serial", "Serial port"},
         {"bluetooth", "Bluetooth"}, {"usbPort", "USB port"}, {"wifiModule", "Wi-Fi module"}, {"psionModel", "Model"},
         {"gamepad", "Game controller"}, {"deviceEmulator", "Device Emulator"}, {"com1", "COM1"}, {"com2", "COM2"}, {"com3", "COM3"},

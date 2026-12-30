@@ -1,6 +1,7 @@
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
 
 #include "Commands.h"
+#include "WifiSecurity.h"
 #include "GuestExport.h"
 #include "SerialPrinter.h"
 #include "GuestDatabaseOps.h"
@@ -241,6 +242,25 @@ namespace {
 
     void CmdEnableAudio(vector<string> args, cli::CommandEnvironment& env, void* context) {
         static_cast<commands::Context*>(context)->audioDriver.Start();
+    }
+
+    void CmdWifiSecurity(vector<string> args, cli::CommandEnvironment& env, void* context) {
+        auto& soc = *static_cast<commands::Context*>(context)->soc;
+        if (!supportsWifiSecurity(soc.GetDeviceType())) {
+            cout << "Wi-Fi security unavailable on this machine." << endl;
+            return;
+        }
+        if (args.size() > 1 || (!args.empty() && !soc.networkSimulation.SetWifiSecurity(args.front())))
+            return env.PrintUsage();
+        cout << "wifi-security: " << soc.networkSimulation.GetWifiSecurity() << endl;
+    }
+
+    void CmdWifiFault(vector<string> args, cli::CommandEnvironment& env, void* context) {
+        auto& soc = *static_cast<commands::Context*>(context)->soc;
+        if (args.size() != 1) return env.PrintUsage();
+        const auto result = wifiFault(soc, args.front());
+        if (result == WifiTestResult::argument) return env.PrintUsage();
+        if (result == WifiTestResult::unavailable) cout << "Wi-Fi test unavailable." << endl;
     }
 
     void CmdNetworkMode(vector<string> args, cli::CommandEnvironment& env, void* context) {
@@ -1132,6 +1152,15 @@ namespace {
           .usage = "input-replay <file>",
           .description = "Load pen/key/snapshot events relative to now.",
           .cmd = CmdInputReplay},
+         {.name = "wifi-security", .usage = "wifi-security [open|wpa|wpa2|mixed]",
+          .description = "Show or set Virtual Wi-Fi security.", .cmd = CmdWifiSecurity},
+         {.name = "wifi-security-state", .usage = "wifi-security-state",
+          .description = "Show Virtual Wi-Fi security.", .cmd = [](vector<string> args, cli::CommandEnvironment& env, void* context) {
+              if (!args.empty()) return env.PrintUsage();
+              CmdWifiSecurity({}, env, context);
+          }},
+         {.name = "wifi-fault", .usage = "wifi-fault rekey|command|tx-done|data",
+          .description = "Rekey or drop the next T|X command reply, transmit interrupt or data frame.", .cmd = CmdWifiFault},
          {.name = "network-mode", .usage = "network-mode [disabled|wireless]",
           .description = "Show or set the Virtual Wi-Fi mode.", .cmd = CmdNetworkMode},
          {.name = "save-nand",

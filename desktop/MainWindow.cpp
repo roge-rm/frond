@@ -2094,6 +2094,9 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(runningBar->menu(), &QMenu::aboutToShow, this, [this] { pollGamepad(); pollPhone(); });
     connect(runningBar, &RunningBar::pressed, this, &MainWindow::barPressed);
     connect(runningBar, &RunningBar::recordHeld, this, [this](bool down) { voiceWanted = down; sendVoiceKey(); });
+    connect(runningBar, &RunningBar::wifiSecurityChosen, this, [this](const QString& mode) {
+        if (!send("wifi-security", mode)) notify(tr("Wait a moment and try again."));
+    });
     connect(runningBar, &RunningBar::networkChosen, this, [this](const QString& mode) {
         if (const auto index = network->findData(mode); index >= 0 && network->isEnabled()) { network->setCurrentIndex(index); emit network->activated(index); }
     });
@@ -3090,6 +3093,12 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
                 }
                 if (send("network-state")) return;
             }
+        }
+        if (command == "wifi-security" && frondFirmware::wifiModes.contains(message)) {
+            runningPreferences.wifiSecurity = message;
+            savePeripherals();
+            refresh();
+            return;
         }
         if (command == "network-state" || command == "network-mode") {
             const auto index = network->findData(message);
@@ -4102,6 +4111,8 @@ void MainWindow::refresh() {
     state.beamOff = irda->currentData() == "off";
     state.microphone = microphoneArmed ? "on" : microphoneState->text().isEmpty() ? "off" : "off " + microphoneState->text();
     state.network = network->currentData().toString();
+    if (state.network == "wireless" && frondFirmware::secureWifi(currentDevice()))
+        state.wifiSecurity = runningPreferences.wifiSecurity;
     state.pcLinkUse = deviceTypeIsSpitz5(int(runningDevice)) && zaurusUsbDriveAttached ? tr("USB flash drive inserted")
                     : zaurusUsbCableAttached ? tr("USB cable connected") : QString();
     const bool runningPoodle = deviceTypeIsPoodle5(int(runningDevice));
@@ -5934,6 +5945,7 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
             frondControl::Action::BatteryLaunch, false, batterySent.toStdString()))
         arguments << power.command << QString::fromStdString(power.argument);
     else if (!batterySent.isEmpty()) qWarning("Skipping invalid battery launch setting");
+    arguments << frondSessions::wifiArguments(runningDevice, runningPreferences);
     if (runningPreferences.headphonesIn && frondFirmware::headphonesSupported(runningDevice))
         arguments << "--headphones-in";
     powerSupported = frondAudio::powerButtonSupported(startDevice, sourceSession, frondFirmware::storedPrimaryFirmware(firmwareRoot(), startDevice));

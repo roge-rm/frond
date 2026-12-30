@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "s3c2442_blocks.h"
+#include "LibertasSecurity.h"
 
 class LibertasGspi final : public S3cSpiDevice {
    public:
@@ -38,6 +39,9 @@ class LibertasGspi final : public S3cSpiDevice {
 
     // Whether Frond's network is on the air. Taking it off drops the link.
     void setNetwork(bool on);
+    void dropLink();
+    void attachSecurity(libertas::Security& ap) { security = &ap; }
+    void pollSecurity(uint64_t now);
     bool networkOn() const { return network; }
     bool associated() const { return chip.associated; }
     // A frame from the network, taken while associated.
@@ -122,6 +126,7 @@ class LibertasGspi final : public S3cSpiDevice {
     std::function<uint64_t()> clock;
     bool network = false, trace;
     Chip chip;
+    libertas::Security* security{};
 };
 
 #endif
