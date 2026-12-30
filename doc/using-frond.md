@@ -664,7 +664,7 @@ Run `python3 tools/nokia-n8x0-import.py FIRMWARE MACHINE-FOLDER` on the stock RX
 
 Both have the directional pad, Back, Menu and Home. The N810 also has a slide keyboard. The N800 takes two SD cards. The N810 uses the first slot for its removable miniSD and the second for its 2 GB internal storage. **USB cable** connects the virtual host to Diablo’s USB mass-storage gadget. **USB host** connects a read-only flash drive image, keyboard or mouse to Diablo. Disconnect one USB mode before using the other.
 
-Under **Display**, set the N800 or N810 temperature in thousandths of a degree Celsius, the N810 or N900 light readings or N900 acceleration and proximity. Separate readings with spaces.
+Under **Display**, set temperature in degrees Celsius on the N800 and N810, light on the N810 and N900, and tilt and proximity on the N900.
 
 ### Nokia N900
 

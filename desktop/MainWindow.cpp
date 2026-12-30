@@ -1832,12 +1832,19 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
                 bool ok = false;
                 value = QInputDialog::getText(this, title, title, QLineEdit::Normal, {}, &ok);
                 if (!ok) return;
+                if (QString(command) == "maemo-temperature") {
+                    value = QString::fromStdString(frondSensors::temperatureArgument(value.toStdString()));
+                    if (value.isEmpty()) {
+                        failure(tr("Enter a temperature from −55 to 125 °C."));
+                        return;
+                    }
+                }
             }
             if (currentDevice() == type) send(command, value);
         });
         return action;
     };
-    maemoTemperature = sensor(tr("Temperature (m°C)"), "maemo-temperature", 22);
+    maemoTemperature = sensor(tr("Temperature (°C)"), "maemo-temperature", 22);
     maemoLight = sensor(tr("Light (broadband and infrared counts)"), "maemo-light", 23);
     maemoAcceleration = sensor(tr("Acceleration (X Y Z in milli-g)"), "maemo-acceleration", 24);
     maemoProximity = sensor(tr("Proximity"), "maemo-proximity", 25);
@@ -3561,6 +3568,7 @@ void MainWindow::refresh() {
     location->setEnabled(enabled && location->currentIndex() >= 0);
     shown(n800 || n810 || n900, {maemoUsbHighSpeed});
     for (QWidget* row : std::initializer_list<QWidget*>{
+            maemoTemperature, maemoLight, maemoAcceleration, maemoProximity,
             maemoFm, maemoFmOff, maemoGps, maemoGpsHost, maemoGpsOff})
         row->setEnabled(enabled);
     for (auto* box : {maemoCameraOpen, maemoCameraTurn, maemoKeyboardLock})

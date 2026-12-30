@@ -2,6 +2,8 @@
 
 #include "device_profile5.h"
 
+#include <cmath>
+#include <locale>
 #include <sstream>
 #include <string>
 
@@ -26,6 +28,18 @@ struct HostSensors {
     }
 };
 
+// The control socket uses integer thousandths of a degree.
+inline std::string temperatureArgument(std::string text) {
+    if (text.find_first_not_of(" +-0123456789.,") != std::string::npos) return {};
+    for (auto& c : text) if (c == ',') c = '.';
+    std::istringstream fields(text);
+    fields.imbue(std::locale::classic());
+    double degrees;
+    char extra;
+    if (!(fields >> degrees) || fields >> extra || degrees < -55 || degrees > 125) return {};
+    return std::to_string(std::lround(degrees * 1000));
+}
+
 struct Reading {
     int x{}, y{}, z{};
 
@@ -34,7 +48,7 @@ struct Reading {
         char extra;
         if (command == "maemo-temperature") {
             if (!(fields >> x) || fields >> extra || x < -55000 || x > 125000)
-                return "Give the temperature in thousandths of a degree Celsius (−55000 to 125000).";
+                return "Enter a temperature from −55 to 125 °C.";
         } else if (command == "maemo-light") {
             if (!(fields >> x >> y) || fields >> extra || x < 0 || x > 65535 || y < 0 || y > 65535)
                 return "Give the two light readings (0–65535).";

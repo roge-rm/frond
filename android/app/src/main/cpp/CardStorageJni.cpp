@@ -881,6 +881,10 @@ extern "C" JNIEXPORT jint JNICALL Java_com_rm_frond_HostAudio_speakerphone(JNIEn
     return frondAudio::HostAudio::speakerphone;
 }
 
+extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_HostSensors_temperatureArgument(JNIEnv* env, jobject, jstring value) {
+    return java(env, frondSensors::temperatureArgument(utf8(env, value)));
+}
+
 extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_HostSensors_supports(JNIEnv* env, jobject, jstring id, jstring command) {
     return frondSensors::HostSensors(deviceTypeNamed5(utf8(env, id).c_str())).supports(utf8(env, command));
 }

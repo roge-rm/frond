@@ -1354,6 +1354,8 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
                     SheetAction(sensor.title + "…", enabled = ready) { editing = true }
                     if (editing) {
                         var value by remember { mutableStateOf("") }
+                        val argument = if (sensor.command == "maemo-temperature")
+                            HostSensors.temperatureArgument(value) else value
                         fun applyReading(reading: String) {
                             editing = false
                             model.setSensor(sensor.command, reading)
@@ -1367,11 +1369,12 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
                                         TextButton(enabled = ready, onClick = { applyReading("near") }) { Text("Near") }
                                         TextButton(enabled = ready, onClick = { applyReading("far") }) { Text("Far") }
                                     }
-                                } else OutlinedTextField(value, { value = it }, singleLine = true)
+                                } else OutlinedTextField(value, { value = it }, singleLine = true,
+                                    isError = value.isNotBlank() && argument.isEmpty())
                             },
                             confirmButton = {
                                 if (sensor.command != "maemo-proximity")
-                                    TextButton(enabled = ready && value.isNotBlank(), onClick = { applyReading(value) }) { Text("Set") }
+                                    TextButton(enabled = ready && argument.isNotBlank(), onClick = { applyReading(argument) }) { Text("Set") }
                             },
                             dismissButton = { TextButton(onClick = { editing = false }) { Text("Cancel") } }
                         )
