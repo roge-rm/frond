@@ -1,6 +1,11 @@
 #include "MipsCpu.h"
 
 namespace {
+// Hash bits 13 to 24. Entries masking any of those bits stay in every search.
+unsigned tlbBucket(uint64_t address) {
+    return ((address >> 13) ^ (address >> 19)) & 63;
+}
+
 constexpr unsigned IE = 1, EXL = 2, ERL = 4, BEV = 0x400000, SR = 0x100000;
 constexpr unsigned exceptionCode[] = {0, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 0, 1, 2, 3, 23};
 constexpr uint32_t writable[] = {
@@ -12,6 +17,12 @@ constexpr uint32_t writable[] = {
 }
 
 void MipsCpu::flushTranslations() {
+    for (auto& bits : tlbBuckets) bits = 0;
+    unindexed = ~0u;
+    clearSoftTranslations();
+}
+
+void MipsCpu::clearSoftTranslations() {
     softPresent = 0;
     ++cp0.decodeEpoch;
     linked = false;
@@ -82,9 +93,13 @@ bool MipsCpu::extended() const {
 }
 
 int MipsCpu::probe(uint64_t address) const {
-    for (unsigned i = 0; i < 32; ++i) {
+    const uint64_t vpnMask = extended() ? 0xc00000fffffff800ULL : 0xfffff800ULL;
+    // Resolve overlaps and even invalid matches in TLB slot order.
+    uint32_t candidates = tlbBuckets[tlbBucket(address)] | unindexed;
+    for (; candidates; candidates &= candidates - 1) {
+        unsigned i = __builtin_ctz(candidates);
         const Entry& e = cp0.tlb[i];
-        if (!e.present || ((address ^ e.hi) & (extended() ? 0xc00000fffffff800ULL : 0xfffff800ULL) & ~uint64_t(e.mask))) continue;
+        if (((address ^ e.hi) & vpnMask & ~uint64_t(e.mask)) || !e.present) continue;
         if ((e.lo[0] & e.lo[1] & 1) || uint8_t(e.hi) == uint8_t(cp0.reg[10])) return i;
     }
     return -1;
@@ -180,7 +195,7 @@ MipsCpu::Fault MipsCpu::control(uint32_t op, uint32_t& next) {
         if (rd == 11) cp0.timer = false;
         if (rd == 10 || (rd == 16 && config.core == 4130))
             for (auto& entry : cost.history) entry = {};
-        if (rd == 10 || rd == 16) flushTranslations();
+        if (rd == 10 || rd == 16) clearSoftTranslations();
         pending();
         return Ok;
     }
@@ -194,16 +209,25 @@ MipsCpu::Fault MipsCpu::control(uint32_t op, uint32_t& next) {
             v[3] = e.lo[1];
             v[5] = e.mask;
             for (auto& entry : cost.history) entry = {};
-            flushTranslations();
+            clearSoftTranslations();
             break;
         }
         case 6: index = v[1]; [[fallthrough]];
         case 2: {
+            Entry& e = cp0.tlb[index];
+            uint32_t bit = 1u << index;
+            tlbBuckets[tlbBucket(e.hi)] &= ~bit;
             uint32_t g = v[2] & v[3] & 1;
-            cp0.tlb[index] = {v[10] & ~v[5], {(uint32_t(v[2]) & ~1u) | g,
-                               (uint32_t(v[3]) & ~1u) | g}, uint32_t(v[5]), true};
+            e = {v[10] & ~v[5], {(uint32_t(v[2]) & ~1u) | g,
+                 (uint32_t(v[3]) & ~1u) | g}, uint32_t(v[5]), true};
+            if (e.mask & 0x01ffe000) {
+                unindexed |= bit;
+            } else {
+                tlbBuckets[tlbBucket(e.hi)] |= bit;
+                unindexed &= ~bit;
+            }
             for (auto& entry : cost.history) entry = {};
-            flushTranslations();
+            clearSoftTranslations();
             break;
         }
         case 8: {

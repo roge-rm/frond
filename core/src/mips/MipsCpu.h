@@ -85,6 +85,9 @@ class MipsCpu {
         bool valid{}, dirty{}, uncached{};
     } soft[64]{};
     uint64_t softPresent{};  // Clear all cached translations in one store.
+    // Host lookup only. Scan each slot until its first indexed write after a flush.
+    uint32_t tlbBuckets[64]{}, unindexed = ~0u;
+    void clearSoftTranslations();
     bool refill{};
     bool timed{}, uncached{};
     void issue(uint32_t op);
