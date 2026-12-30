@@ -691,6 +691,12 @@ struct Be300Board : MipsBus {
         bool glyph = n == 2 && canWriteGlyph(bus, pa);
         return (reg || glyph) && bus.write(pa, n, value);
     }
+    static bool quietNandPair(MipsBus& bus, unsigned pa, uint8_t low, uint8_t high) {
+        if (pa != 0x0a00b000) return false;
+        bus.write(pa, 1, low);
+        bus.write(pa+1, 1, high);
+        return true;
+    }
     static bool quietDispatchWrite(MipsBus& bus, unsigned pa, unsigned n, uint64_t value) {
         if (n == 4 && quietWord(bus, pa)) return bus.write(pa, n, value);
         return n == 1 ? quietWrite(bus, pa, n, value) : quietGraphicsWrite(bus, pa, n, value);

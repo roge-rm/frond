@@ -75,6 +75,9 @@ struct Be300Soc::Machine {
         if (enabled("FROND_MIPS_MASK_ROM")) runner.maskRom = board.rom;
         if (enabled("FROND_MIPS_DISPATCH_NAND")) runner.quietRead = Be300Board::quietRead;
         const bool nandWrites = enabled("FROND_MIPS_DISPATCH_WRITE");
+#ifdef FROND_MIPS_DISPATCH_LOOP
+        if (nandWrites) runner.quietPair = Be300Board::quietNandPair;
+#endif
         if (enabled("FROND_MIPS_DISPATCH_GRAPHICS")) {
             runner.quietMappedRead = Be300Board::quietMappedRead;
 #ifdef FROND_MIPS_DISPATCH_LOOP

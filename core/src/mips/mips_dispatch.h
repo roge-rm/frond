@@ -513,6 +513,14 @@ template<bool tracing = false, bool playback = false, bool quick = false>
     // Replay and ordinary dispatch share page changes and loop shortcuts.
     auto advance = [&](unsigned next, DispatchSlot* linked) __attribute__((always_inline)) {
         if ((next ^ start) >= 1024) {
+#if defined(FROND_MIPS_DISPATCH_LOOP) && !FROND_BE300_SDRAM
+            if constexpr (quick && !tagless) {
+                if (r[6] == 2 && next == unsigned(r[31]) && (last & 31) == 28) {
+                    repeatPort(mem, start, room, count, clocks, state, pairPc, last);
+                    if (count == room) return false;
+                }
+            }
+#endif
             unsigned translated;
             if (!batchPage(next & ~1023u) || !mappedCode(c, next, translated) ||
                 uint64_t(translated & ~1023u) + 1024 > ram.size || dispatchEpoch == UINT64_MAX) return false;

@@ -1184,6 +1184,8 @@ class MipsRunner {
     }
 
 #if defined(FROND_MIPS_DISPATCH) && defined(FROND_MIPS_DISPATCH_LOOP) && (defined(__GNUC__) || defined(__clang__))
+    // Write both bytes in order to a port without changing RAM, or neither on refusal.
+    bool (*quietPair)(MipsBus&, unsigned, uint8_t, uint8_t){};
     // A side-effect-free check for halfwords the active quietWrite accepts.
     bool (*canQuietHalfword)(MipsBus&, unsigned){};
     uint64_t dispatchGraphicsOps{};

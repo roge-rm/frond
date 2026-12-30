@@ -245,3 +245,92 @@ reload:
     committed = true;
     goto again;
 }
+
+#if !FROND_BE300_SDRAM
+// After a two-byte copy returns, repeat the caller, import stub and copy
+// while the source is uncached RAM and both output bytes go to a quiet port.
+[[gnu::noinline]] void repeatPort(DispatchMemory& mem, unsigned start, unsigned room,
+                                   unsigned& count, unsigned& clocks, unsigned state,
+                                   unsigned pairPc, unsigned last) {
+    auto& c = mem.c;
+    auto& r = c.r;
+    unsigned pc = c.pc, body = last - 636, dest = r[17];
+    if (!quietPair || (dest >> 29) != 5 || r[17] != uint64_t(int32_t(dest)) ||
+        c.delay || c.branchPc != last-4 || c.target != pc || r[31] != uint64_t(int32_t(pc)) ||
+        c.uncached || pairPc != last+4 || (body & 31) || (body & 1023) > 384 ||
+        (pc & 7) != 4 || (pc & 1023) < 12 || (pc & 1023) > 1012 ||
+        !c.kernel() || (c.cp0.reg[12] & 4) || room-count < 36 || state || !quietWrite ||
+        (body ^ start) >= 1024 || !batchPage(pc & ~1023u)) return;
+    auto ram = mem.ram;
+    auto get = [&](unsigned va, unsigned& addr) {
+        return mapped(c, va, addr, 4, false) && uint64_t(addr & ~1023u)+1024 <= ram.size;
+    };
+    auto word = [&](unsigned addr) {
+        unsigned v;
+        memcpy(&v, ram.base+addr, 4);
+        return v;
+    };
+    unsigned cp, tp, ip, bp;
+    // A source load can evict the code translation before the next call.
+    if (!get(pc, cp) || !get(body, bp) || bp != mem.physical + (body & 1023)) return;
+    // ADDIU, BNEL back to ADDU, JAL with the byte count in its slot.
+    unsigned call = word(cp-8);
+    if (word(cp) != 0x26100002 || word(cp+4) != 0x5612fffb || word(cp+8) != 0x02202025 ||
+        word(cp-12) != 0x02702821 || call >> 26 != 3 || word(cp-4) != 0x24060002) return;
+    unsigned thunk = (pc & 0xf0000000) | ((call & 0x3ffffff) << 2);
+    if ((thunk & 7) || (thunk & 1023) > 1008 || !batchPage(thunk & ~1023u) || !get(thunk, tp)) return;
+    unsigned hi = word(tp), lo = word(tp+4);
+    if (hi >> 16 != 0x3c08 || lo >> 16 != 0x8d08 || word(tp+8) != 0x01000008 || word(tp+12)) return;
+    unsigned imported = (hi << 16) + int16_t(lo);
+    if (!get(imported, ip) || word(ip) != body) return;
+
+    // Check the forward short-copy path, including both delay slots and JR.
+    static constexpr unsigned head[] = {
+        0x00801025,0x00a4082b,0x10200005,0,0x00a64021,0x0088082b,0x142000eb,0,0x2cc80004,0x1408008c,0};
+    static constexpr unsigned tail[] = {
+        0x00865021,0x10060006,0,0x80a80000,0x24840001,0xa088ffff,0x148afffc,0x24a50001,0x03e00008,0};
+    auto ptr = ram.base + mem.physical + (body & 1023);
+    if (memcmp(ptr, head, sizeof head) || memcmp(ptr+600, tail, sizeof tail)) return;
+    // The return NOP restores the same dependency state on every lap.
+    static const unsigned cost = [] {
+        TraceCost::Issue issue(0, 0);
+        auto add = [&](unsigned op, unsigned at) { issue.advance(DispatchBlock::decode(op), at); };
+        add(0x26100002,12); add(0x5612fffb,16); add(0x02202025,20);
+        add(0x02702821,0); add(0x0c000000,4); add(0x24060002,8);
+        add(0x3c080000,0); add(0x8d080000,4); add(0x01000008,8); add(0,12);
+        for (unsigned i = 0; i < 26; ++i) {
+            unsigned j = i < 11 ? i : i < 19 ? i-11 : i-16;
+            add(i < 11 ? head[j] : tail[j], j*4 + (i < 11 ? 0 : 600));
+        }
+        return issue.clocks + 6*(vr4130Timing.taken-1);
+    }();
+    while (room-count >= 36) {
+        unsigned n = r[16]+2, src = r[19]+n;
+        unsigned ix = src >> 10 & 63;
+        auto& line = c.soft[ix];
+        if (uint64_t(int32_t(n)) == r[18] || src >= 0x7ffffffdu || (src & 1023) == 1023 ||
+            !(c.softPresent >> ix & 1) || line.page != src >> 10 || line.asid != uint8_t(c.cp0.reg[10]) ||
+            !line.valid || !line.uncached || uint64_t(line.frame)+1024 > ram.size) return;
+        auto bytes = ram.base + (line.frame | (src & 1023));
+        uint8_t a = bytes[0], b = bytes[1];
+        if (!quietPair(c.bus, dest & 0x1fffffffu, a, b)) return;
+        loopFetched(c, pc, cp, pc+8, linesBetween(pc-12, pc+8));
+        loopFetched(c, thunk, tp, thunk+12, linesBetween(thunk, thunk+12));
+        loopFetched(c, body, mem.physical, last, linesBetween(body, body+40) | linesBetween(body+600, last));
+        quickTouch<MipsBus::Read>(c, imported, ip, 4);
+        r[8] = int8_t(b);
+        dispatchWrites += 2;
+        r[16] = int32_t(n);
+        r[1] = 0;
+        r[2] = r[17];
+        r[4] = r[17]+2;
+        r[5] = src+2;
+        r[6] = 2;
+        r[10] = r[4];
+        c.faultAddress = int32_t(dest+1);
+        c.linked = false;
+        count += 36;
+        clocks += cost;
+    }
+}
+#endif
