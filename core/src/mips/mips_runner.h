@@ -573,7 +573,14 @@ class MipsRunner {
             bool fallback = true;
             if (dispatchEnabled) {
                 auto available = std::min(left - count, (budget - unsigned(elapsed)) / 6);
-                n = dispatchPage(c, ram, pa, available, last, fallback, pc);
+#if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
+                if (fast && dynTraceEnabled) {
+                    n = dynSample(available)
+                        ? dispatchPage<true, true>(c, ram, pa, available, last, fallback, pc)
+                        : dispatchPage<false, true>(c, ram, pa, available, last, fallback, pc);
+                } else
+#endif
+                    n = dispatchPage(c, ram, pa, available, last, fallback, pc);
                 if (n) room = available;
             }
             if (!n && fallback) n =

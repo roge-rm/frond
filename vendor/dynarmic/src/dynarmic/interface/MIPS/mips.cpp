@@ -20,6 +20,13 @@ struct Jit::Impl final : A32::UserCallbacks {
     std::array<u8*, A32::UserConfig::NUM_PAGE_TABLE_ENTRIES> pages{};
     std::vector<u32> mapped;
     std::unordered_map<u32, std::vector<u32>> blocks;
+    struct Trace {
+        std::vector<TraceStep> steps;
+        std::vector<u32> memory;
+    };
+    std::vector<Trace> traces;
+    std::unordered_multimap<u32, u32> trace_indices;
+    std::array<u32, MAX_TRACE_STEPS> saved;
     u32 budget{};
     A32::Jit jit{Config()};
 
@@ -37,9 +44,16 @@ struct Jit::Impl final : A32::UserCallbacks {
     static IR::Block TranslateBlock(IR::LocationDescriptor location, A32::UserCallbacks* callbacks) {
         const auto& self = *static_cast<Impl*>(callbacks);
         const auto pc = A32::LocationDescriptor{location}.PC();
-        const auto& words = self.blocks.at(pc);
         IR::Block block{location};
-        if (Translate(block, pc, words.data(), words.size())) {
+        bool translated;
+        if (pc & 2) {
+            const auto& steps = self.traces.at(pc >> 2).steps;
+            translated = TranslateTrace(block, steps.data(), steps.size());
+        } else {
+            const auto& words = self.blocks.at(pc);
+            translated = Translate(block, pc, words.data(), words.size());
+        }
+        if (translated) {
             // The caller validates the whole block by entry PC. Track only
             // that word for invalidation, including when the end PC wraps.
             block.SetEndLocation(A32::LocationDescriptor{location}.SetPC(pc + 4));
@@ -85,6 +99,8 @@ void Jit::MapPage(u32 virtual_address, u8* page_base) {
 void Jit::ClearCache() {
     impl->jit.ClearCache();
     impl->blocks.clear();
+    impl->traces.clear();
+    impl->trace_indices.clear();
 }
 
 u32 Jit::Run(u32 pc, const u32* words, std::size_t count, u64* gpr, u32 budget, u32& next_pc, bool& taken) {
@@ -125,6 +141,69 @@ u32 Jit::Run(u32 pc, const u32* words, std::size_t count, u64* gpr, u32 budget, 
         taken = regs[0] != 0;
     }
     return regs[2];
+}
+
+bool Jit::RunTrace(const TraceStep* steps, std::size_t count, u64* gpr, u8* const* pages, u32* addresses) {
+    if (!steps || !count || count > MAX_TRACE_STEPS || !gpr || !impl->mapped.empty()) return false;
+
+    // Multiple paths can start at one PC. Each gets a private code key
+    // with bit 1 set, outside the word-aligned PC space used by Run.
+    if (impl->traces.size() >= 2048) ClearCache();
+    const auto [first, last] = impl->trace_indices.equal_range(steps[0].pc);
+    auto match = first;
+    for (; match != last; ++match) {
+        const auto& path = impl->traces[match->second].steps;
+        if (path.size() == count && !std::memcmp(path.data(), steps, count * sizeof(TraceStep))) break;
+    }
+    const u32 index = match == last ? static_cast<u32>(impl->traces.size()) : match->second;
+    if (match == last) {
+        auto& trace = impl->traces.emplace_back();
+        trace.steps.assign(steps, steps + count);
+        for (u32 i = 0; i < count; ++i) {
+            const u32 major = steps[i].word >> 26;
+            if (major >= 32 && major <= 43 && (major & 3) != 2) trace.memory.push_back(i);
+        }
+        impl->trace_indices.emplace(steps[0].pc, index);
+    }
+
+    static_assert(TRACE_PAGE_SIZE == 1 << A32::UserConfig::PAGE_BITS);
+    static_assert(MAX_TRACE_STEPS * sizeof(u32) <= TRACE_PAGE_SIZE);
+    const auto& memory = impl->traces[index].memory;
+    SCOPE_EXIT {
+        for (u32 i : memory) impl->pages[i] = nullptr;
+        impl->pages[TRACE_ADDRESSES / TRACE_PAGE_SIZE] = nullptr;
+        impl->pages[TRACE_SAVED / TRACE_PAGE_SIZE] = nullptr;
+    };
+    for (u32 i : memory) {
+        if (!pages || !pages[i] || !addresses) return false;
+        impl->pages[i] = pages[i];
+    }
+    impl->pages[TRACE_ADDRESSES / TRACE_PAGE_SIZE] = reinterpret_cast<u8*>(addresses);
+    impl->pages[TRACE_SAVED / TRACE_PAGE_SIZE] = reinterpret_cast<u8*>(impl->saved.data());
+
+    auto& jit = impl->jit;
+    impl->budget = 1;
+    auto& regs = jit.Regs();
+    regs[15] = (index << 2) | 2;
+    regs[2] = 0;
+    auto& ext = jit.ExtRegs();
+    std::memcpy(ext.data(), gpr, sizeof(ext));
+    jit.Run();
+    if (!regs[2]) return false;
+    if (regs[0]) {
+        // Overlapping stores and aliases must unwind in reverse order,
+        // including stores whose addresses were clamped by a failed guard.
+        for (auto it = memory.rbegin(); it != memory.rend(); ++it) {
+            const u32 i = *it;
+            const u32 major = steps[i].word >> 26;
+            if (major < 40) continue;
+            const u32 mask = major & 3;
+            std::memcpy(pages[i] + (addresses[i] & 1023 & ~mask), &impl->saved[i], mask + 1);
+        }
+        return false;
+    }
+    std::memcpy(gpr, ext.data(), sizeof(ext));
+    return true;
 }
 
 }  // namespace Dynarmic::MIPS

@@ -24,7 +24,7 @@ public:
         regs[0] = Imm64(0);
     }
 
-    bool Instruction(u32 op) {
+    bool Instruction(u32 op, const TraceStep* step = nullptr, u32 index = 0) {
         const u32 major = op >> 26;
         const u32 rs = (op >> 21) & 31;
         const u32 rt = (op >> 16) & 31;
@@ -43,9 +43,12 @@ public:
             break;
         case 25: Set(rt, Add(Get(rs), Imm64(imm))); break;  // DADDIU
         case 32: case 33: case 35: case 36: case 37: case 39:
-        case 40: case 41: case 43:
-            Memory(major, Add(Word(rs), Imm32(imm)), rt);
+        case 40: case 41: case 43: {
+            auto address = Add(Word(rs), Imm32(imm));
+            if (step) address = GuardMemory(major, address, step->expected, index);
+            Memory(major, address, rt);
             break;
+        }
         default: return false;
         }
         return true;
@@ -53,7 +56,7 @@ public:
 
     // Resolve the branch before the slot can overwrite its inputs. Link writes
     // are visible to the slot, including on a REGIMM branch that falls through.
-    bool Branch(u32 op, u32 pc, u32 start) {
+    bool Branch(u32 op, u32 pc, u32 start, const TraceStep* step = nullptr) {
         const u32 major = op >> 26;
         const u32 rs = (op >> 21) & 31;
         const u32 rt = (op >> 16) & 31;
@@ -68,6 +71,10 @@ public:
             next = Word(rs);
             if (fn == 9) Set(rd, link);
             taken = Imm32(1);
+            if (step) {
+                if (!step->taken) return false;
+                Guard(next, Imm32(step->expected));
+            }
             return true;
         }
         case 1:  // BLTZ, BGEZ, BLTZAL, BGEZAL
@@ -91,6 +98,13 @@ public:
             break;
         default: return false;
         }
+        if (step) {
+            if (step->expected != (step->taken ? target : pc + 8)) return false;
+            if (cond == Cond::AL) return step->taken != 0;
+            // Check the decision even when both paths reach the same PC.
+            Guard(ConditionalSelect(cond, Imm32(1), Imm32(0)), Imm32(step->taken));
+            return true;
+        }
         repeat = target == start;
         if (cond == Cond::AL) {
             taken = Imm32(1);
@@ -102,10 +116,26 @@ public:
         return true;
     }
 
+    bool TraceBranch(const TraceStep& step, bool& annul) {
+        u32 op = step.word;
+        const u32 major = op >> 26;
+        const bool likely = (major >= 20 && major <= 23) || (major == 1 && (op & (2 << 16)));
+        if (likely) op ^= major == 1 ? 2 << 16 : 16 << 26;
+        if (step.taken > 1 || (step.expected & 3)) return false;
+        annul = likely && !step.taken;
+        return Branch(op, step.pc, 0, &step);
+    }
+
+    void FinishTrace() {
+        Flush();
+        SetRegister(A32::Reg::R0, failed.IsEmpty() ? Imm32(0) : failed);
+        SetRegister(A32::Reg::R2, Imm32(1));
+        block.SetTerminal(IR::Term::ReturnToDispatch{});
+        block.CycleCount() = 1;
+    }
+
     void Finish(u32 end) {
-        for (std::size_t i = 1; i < regs.size(); ++i) {
-            if (dirty[i]) SetExtendedRegister(A32::ExtReg::D0 + i, regs[i]);
-        }
+        Flush();
         SetRegister(A32::Reg::R0, taken.IsEmpty() ? Imm32(0) : taken);
         SetRegister(A32::Reg::R1, next.IsEmpty() ? Imm32(end) : next);
         SetRegister(A32::Reg::R2, Add(GetRegister(A32::Reg::R2), Imm32(1)));
@@ -120,6 +150,35 @@ public:
     }
 
 private:
+    void Flush() {
+        for (std::size_t i = 1; i < regs.size(); ++i) {
+            if (dirty[i]) SetExtendedRegister(A32::ExtReg::D0 + i, regs[i]);
+        }
+    }
+
+    void Guard(U32 actual, U32 expected) {
+        const auto mismatch = Eor(actual, expected);
+        failed = failed.IsEmpty() ? mismatch : Or(failed, mismatch);
+    }
+
+    U32 GuardMemory(u32 major, U32 address, u32 page, u32 index) {
+        constexpr auto access = IR::AccType::NORMAL;
+        // Even after a guard fails, only touch aligned offsets in this step's
+        // checked RAM. Save each store's previous value before writing it.
+        const u32 alignment_mask = major & 3;
+        const auto offset = And(address, Imm32(1023 & ~alignment_mask));
+        Guard(address, Or(Imm32(page & ~1023u), offset));
+        WriteMemory32(Imm32(TRACE_ADDRESSES + index * 4), address, access);
+        const auto mapped = Or(Imm32(index * TRACE_PAGE_SIZE), offset);
+        if (major >= 40) {
+            const auto old = major == 40 ? ZeroExtendToWord(ReadMemory8(mapped, access))
+                           : major == 41 ? ZeroExtendToWord(ReadMemory16(mapped, access))
+                                         : ReadMemory32(mapped, access);
+            WriteMemory32(Imm32(TRACE_SAVED + index * 4), old, access);
+        }
+        return mapped;
+    }
+
     U64 Get(u32 r) {
         if (regs[r].IsEmpty()) regs[r] = GetExtendedRegister(A32::ExtReg::D0 + r);
         return regs[r];
@@ -198,12 +257,40 @@ private:
 
     std::array<U64, 32> regs;
     std::bitset<32> dirty;
+    U32 failed;
     U32 taken;
     U32 next;
     bool repeat = false;
 };
 
 }  // namespace
+
+bool TranslateTrace(IR::Block& block, const TraceStep* steps, std::size_t count) {
+    Emitter ir{block};
+    u32 pc = steps[0].pc;
+    for (u32 i = 0; i < count; ++i) {
+        const auto& step = steps[i];
+        if (step.pc != pc || (pc & 3)) return false;
+        block.frond_pc = pc;
+        ir.current_location = ir.current_location.SetPC(pc);
+        if (ir.Instruction(step.word, &step, i)) {
+            pc += 4;
+            continue;
+        }
+        bool annul = false;
+        if (!ir.TraceBranch(step, annul)) return false;
+        if (!annul) {
+            pc += 4;
+            if (++i == count || steps[i].pc != pc) return false;
+            block.frond_pc = pc;
+            ir.current_location = ir.current_location.SetPC(pc);
+            if (!ir.Instruction(steps[i].word, &steps[i], i)) return false;
+        }
+        pc = step.expected;
+    }
+    ir.FinishTrace();
+    return true;
+}
 
 bool Translate(IR::Block& block, u32 pc, const u32* words, std::size_t count) {
     if (!words || !count || (pc & 3)) return false;

@@ -14,7 +14,11 @@ struct DispatchBlock {
     uint64_t checked;
     unsigned before;
     uint8_t length, span;
+#if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
+    bool firstBranch : 1, traceHandlers : 1, traceReady : 1;
+#else
     bool firstBranch;
+#endif
 #ifdef FROND_DYNARMIC
     uint8_t backEdges;
     std::unique_ptr<DynLoop> loop;
@@ -157,6 +161,7 @@ struct DispatchMemory {
         return true;
     }
 
+    template<bool tracing>
     [[gnu::noinline]] bool port(unsigned va, unsigned addr, unsigned bytes, uint64_t& data,
                                bool store, bool sign, bool mapped) {
         if (store) {
@@ -173,11 +178,20 @@ struct DispatchMemory {
         }
         c.faultAddress = int32_t(va);
         c.uncached = true;
+#if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
+        if constexpr (tracing) runner.dynRecorder->reject = true;
+#endif
         return true;
     }
 
-    template<unsigned bytes, bool store, bool sign = false, bool partial = false>
+    template<bool tracing, unsigned bytes, bool store, bool sign = false, bool partial = false>
     bool transfer(unsigned va, uint64_t& data, bool left = false) {
+#if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
+        if constexpr (tracing) {
+            auto& log = *runner.dynRecorder;
+            log.va[log.n++] = va;
+        }
+#endif
         unsigned offset = va & (bytes - 1);
         if (offset && !partial) return false;
         unsigned addr;
@@ -188,7 +202,7 @@ struct DispatchMemory {
             bypass = uncached || (va & 0x20000000);
             if (addr + bytes > ram.size) {
                 return !partial && bypass && addr >= ram.size &&
-                       port(va, addr, bytes, data, store, sign, false);
+                       port<tracing>(va, addr, bytes, data, store, sign, false);
             }
             if (store && (addr ^ physical) < 1024) return false;
             p = ram.base + addr;
@@ -198,12 +212,15 @@ struct DispatchMemory {
             if (map.page != page && !resolve(va, map)) return false;
             addr = map.frame | (va & 1023);
             if (store && (!map.writable || map.frame == physical)) return false;
-            if (map.port) return !partial && port(va, addr, bytes, data, store, sign, true);
+            if (map.port) return !partial && port<tracing>(va, addr, bytes, data, store, sign, true);
             p = ram.base + addr;
             bypass = map.bypass;
         }
         c.faultAddress = int32_t(va);
         c.uncached = bypass;
+#if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
+        if constexpr (tracing) runner.dynRecorder->reject |= bypass || partial;
+#endif
         unsigned size = bytes;
         if constexpr (partial) {
             // A left or right transfer only uses bytes in this aligned word.
@@ -251,6 +268,7 @@ struct DispatchMemory {
 
 #ifdef FROND_DYNARMIC
 #include "mips_dynarmic.h"
+#include "mips_dynarmic_trace.h"
 #endif
 #ifdef FROND_MIPS_DISPATCH_LOOP
 #include "mips_dispatch_loop.h"
@@ -285,6 +303,7 @@ DispatchBlock* dispatchTable(unsigned physical) {
     return dispatchPages.get() + index * 256;
 }
 
+template<bool tracing = false, bool playback = false>
 [[gnu::noinline]] unsigned dispatchPage(MipsCpu& c, MipsBus::FlatRam ram, unsigned& pa,
                                        unsigned room, uint32_t& last, bool& fallback, unsigned& start) {
     // Index by the primary opcode or SPECIAL function + 64. The fused
@@ -327,12 +346,105 @@ DispatchBlock* dispatchTable(unsigned physical) {
     DispatchMemory mem{*this, c, ram, physical, c.kernel(), (v[16] & 7) == 2};
     r[0] = 0;
 
+    // Replay and ordinary dispatch share page changes and loop shortcuts.
+    auto advance = [&](unsigned next, DispatchBlock* linked) __attribute__((always_inline)) {
+        if ((next ^ start) >= 1024) {
+            unsigned translated;
+            if (!batchPage(next & ~1023u) || !mappedCode(c, next, translated) ||
+                uint64_t(translated & ~1023u) + 1024 > ram.size || dispatchEpoch == UINT64_MAX) return false;
+            // A store on the preceding page could have changed this code.
+            ++dispatchEpoch;
+            pa = translated;
+            start = next;
+            mem.physical = physical = pa & ~1023u;
+            fetched = 0;
+            page = dispatchTable(physical);
+            code = ram.base + physical;
+            block = page + ((pa & 1023) >> 2);
+            return true;
+        }
+#ifdef FROND_MIPS_DISPATCH_LOOP
+#if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
+        // A longer grant can take the shift shortcut even if recording could
+        // only fit its 18-op exit. Let dispatch handle a fall-through across pages.
+        if constexpr (tracing) {
+            if ((last & 1023) == 1020 && !(next & 7) && last - next >= 72)
+                dynRecorder->finish(*this);
+        }
+#endif
+        if (last > next && dispatchLoop(c, ram, pa, code, room, count, clocks, last, state, pairPc)) {
+#if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
+            if constexpr (tracing) dynRecorder->finish(*this);
+#endif
+            if (count == room || (c.pc ^ start) >= 1024) return false;
+            next = c.pc;
+            linked = nullptr;
+            mem.recent = ~0u;
+        }
+#endif
+        if (last - next == 20 || last - next == 44) {
+            unsigned line;
+            if (copyLoop(c, ram, pa, code, room, count, clocks, last, state, pairPc, line)) {
+#if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
+                if constexpr (tracing) dynRecorder->finish(*this);
+#endif
+                if (count == room || (c.pc ^ start) >= 1024) return false;
+                next = c.pc;
+                linked = nullptr;
+                mem.recent = ~0u;
+            }
+        }
+#ifdef FROND_DYNARMIC
+        if (linked == block && fast && dynarmicEnabled &&
+            dynarmicLoop(*block, mem, room, count, clocks, state)) {
+#ifdef FROND_MIPS_DYNARMIC_TRACE
+            if constexpr (tracing) dynRecorder->finish(*this);
+#endif
+            if (count == room || (c.pc ^ start) >= 1024) return false;
+            next = c.pc;
+            linked = nullptr;
+        }
+#endif
+        block = linked ? linked : page + ((next & 1023) >> 2);
+        return true;
+    };
+
     for (;;) {
         unsigned pc = c.pc;
+#if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
+        if (playback && (tracing || block->traceReady)) {
+            if (!dynRecorder->active && !c.delay && room - count >= DynPath::minimum &&
+                c.config.chip == MipsChip::VR4131 &&
+                dynTrace(tracing, *block, mem, room - count, count, clocks, state, pairPc,
+                         last, fetched, pa, start)) {
+                if (count == room || (c.pc & 3)) break;
+                if (physical != mem.physical) {
+                    physical = mem.physical;
+                    page = dispatchTable(physical);
+                    code = ram.base + physical;
+                }
+                if (!advance(c.pc, nullptr)) break;
+                continue;
+            }
+        }
+        if constexpr (tracing) {
+            dynRecorder->n = 0;
+            dynRecorder->reject = false;
+        }
+        [[maybe_unused]] bool branchTaken = false;
+#endif
         if (block->checked != dispatchEpoch) {
             auto p = code + (pc & 1023);
-            if (!block->span || memcmp(block->words, p, 4 * block->span)) {
-                block->prepare(p, pc, page);
+            bool changed = !block->span || memcmp(block->words, p, 4 * block->span);
+            if (changed) block->prepare(p, pc, page);
+#if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
+            // Labels belong to a particular dispatchPage instantiation.
+            if constexpr (playback) {
+                changed |= block->traceHandlers != tracing;
+                block->traceHandlers = tracing;
+            }
+#endif
+            if (changed) {
                 for (unsigned j = 0; j < block->length; ++j)
                     block->ops[j].handler = labels[block->ops[j].kind];
             }
@@ -389,37 +501,37 @@ DispatchBlock* dispatchTable(unsigned physical) {
         opSltu: r[op->dest] = r[op->rs] < r[op->rt]; MIPS_DISPATCH_NEXT();
 
         opLb:
-            if (!mem.transfer<1, false, true>(r[op->rs] + op->imm, op->dest ? r[op->dest] : discard)) goto stop;
+            if (!mem.transfer<tracing, 1, false, true>(r[op->rs] + op->imm, op->dest ? r[op->dest] : discard)) goto stop;
             MIPS_DISPATCH_NEXT();
         opLh:
-            if (!mem.transfer<2, false, true>(r[op->rs] + op->imm, op->dest ? r[op->dest] : discard)) goto stop;
+            if (!mem.transfer<tracing, 2, false, true>(r[op->rs] + op->imm, op->dest ? r[op->dest] : discard)) goto stop;
             MIPS_DISPATCH_NEXT();
         opPartialLoad:
             discard = 0;
-            if (!mem.transfer<4, false, false, true>(r[op->rs] + op->imm,
+            if (!mem.transfer<tracing, 4, false, false, true>(r[op->rs] + op->imm,
                 op->dest ? r[op->dest] : discard, op->kind == 34)) goto stop;
             MIPS_DISPATCH_NEXT();
         opPartialStore:
-            if (!mem.transfer<4, true, false, true>(r[op->rs] + op->imm,
+            if (!mem.transfer<tracing, 4, true, false, true>(r[op->rs] + op->imm,
                 r[op->dest], op->kind == 42)) goto stop;
             MIPS_DISPATCH_NEXT();
         opLw:
-            if (!mem.transfer<4, false>(r[op->rs] + op->imm, op->dest ? r[op->dest] : discard)) goto stop;
+            if (!mem.transfer<tracing, 4, false>(r[op->rs] + op->imm, op->dest ? r[op->dest] : discard)) goto stop;
             MIPS_DISPATCH_NEXT();
         opLbu:
-            if (!mem.transfer<1, false>(r[op->rs] + op->imm, op->dest ? r[op->dest] : discard)) goto stop;
+            if (!mem.transfer<tracing, 1, false>(r[op->rs] + op->imm, op->dest ? r[op->dest] : discard)) goto stop;
             MIPS_DISPATCH_NEXT();
         opLhu:
-            if (!mem.transfer<2, false>(r[op->rs] + op->imm, op->dest ? r[op->dest] : discard)) goto stop;
+            if (!mem.transfer<tracing, 2, false>(r[op->rs] + op->imm, op->dest ? r[op->dest] : discard)) goto stop;
             MIPS_DISPATCH_NEXT();
         opSb:
-            if (!mem.transfer<1, true>(r[op->rs] + op->imm, r[op->dest])) goto stop;
+            if (!mem.transfer<tracing, 1, true>(r[op->rs] + op->imm, r[op->dest])) goto stop;
             MIPS_DISPATCH_NEXT();
         opSh:
-            if (!mem.transfer<2, true>(r[op->rs] + op->imm, r[op->dest])) goto stop;
+            if (!mem.transfer<tracing, 2, true>(r[op->rs] + op->imm, r[op->dest])) goto stop;
             MIPS_DISPATCH_NEXT();
         opSw:
-            if (!mem.transfer<4, true>(r[op->rs] + op->imm, r[op->dest])) goto stop;
+            if (!mem.transfer<tracing, 4, true>(r[op->rs] + op->imm, r[op->dest])) goto stop;
             MIPS_DISPATCH_NEXT();
 
         twoAdd:
@@ -432,13 +544,13 @@ DispatchBlock* dispatchTable(unsigned physical) {
             MIPS_DISPATCH_NEXT();
         twoWord: {
             bool store = op->kind == DispatchBlock::TwoStore;
-            if (!(store ? mem.transfer<4, true>(r[op->rs] + op->imm, r[op->dest]) :
-                          mem.transfer<4, false>(r[op->rs] + op->imm, r[op->dest]))) goto stop;
+            if (!(store ? mem.transfer<tracing, 4, true>(r[op->rs] + op->imm, r[op->dest]) :
+                          mem.transfer<tracing, 4, false>(r[op->rs] + op->imm, r[op->dest]))) goto stop;
             if (i + 1 < n) {
                 auto b = block->ops[++i];
                 unsigned va = r[b.rs] + b.imm;
-                if (!(store ? mem.transfer<4, true>(va, r[b.dest]) :
-                              mem.transfer<4, false>(va, b.dest ? r[b.dest] : discard))) goto stop;
+                if (!(store ? mem.transfer<tracing, 4, true>(va, r[b.dest]) :
+                              mem.transfer<tracing, 4, false>(va, b.dest ? r[b.dest] : discard))) goto stop;
                 ++dispatchFused;
             }
             MIPS_DISPATCH_NEXT();
@@ -457,6 +569,9 @@ DispatchBlock* dispatchTable(unsigned physical) {
             bool taken = (r[b.rs] != r[b.rt]) == bool(block->words[i] >> 26 & 1);
             if (taken) linked = block->taken;
             c.pc = c.branchPc = here;
+#if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
+            if constexpr (tracing) branchTaken = taken;
+#endif
             c.predict(taken, target);
             branched = true;
             c.target = taken ? target : here + 8;
@@ -495,6 +610,9 @@ DispatchBlock* dispatchTable(unsigned physical) {
                 if (taken) linked = block->taken;
             }
             c.pc = here;
+#if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
+            if constexpr (tracing) branchTaken = taken;
+#endif
             c.predict(taken, target);
             if (!taken && likely) {
                 next = here + 8;
@@ -513,6 +631,12 @@ DispatchBlock* dispatchTable(unsigned physical) {
 #undef MIPS_DISPATCH_NEXT
     stop:
         bool incomplete = i < n;
+#if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
+        if constexpr (tracing) {
+            if (dynRecorder->active)
+                dynRecorder->record(mem, *block, pc, next, n, branchTaken, incomplete || slot);
+        }
+#endif
         if (incomplete) {
             if (!i) break;
             n = i;
@@ -547,48 +671,11 @@ DispatchBlock* dispatchTable(unsigned physical) {
         count += n;
         dispatchGroups += n > 1;
         if (incomplete || slot || count == room || (next & 3)) break;
-        if ((next ^ start) >= 1024) {
-            unsigned translated;
-            if (!batchPage(next & ~1023u) || !mappedCode(c, next, translated) ||
-                uint64_t(translated & ~1023u) + 1024 > ram.size || dispatchEpoch == UINT64_MAX) break;
-            // A store on the preceding page could have changed this code.
-            ++dispatchEpoch;
-            pa = translated;
-            start = next;
-            mem.physical = physical = pa & ~1023u;
-            fetched = 0;
-            page = dispatchTable(physical);
-            code = ram.base + physical;
-            block = page + ((pa & 1023) >> 2);
-            continue;
-        }
-#ifdef FROND_MIPS_DISPATCH_LOOP
-        if (last > next && dispatchLoop(c, ram, pa, code, room, count, clocks, last, state, pairPc)) {
-            if (count == room || (c.pc ^ start) >= 1024) break;
-            next = c.pc;
-            linked = nullptr;
-            mem.recent = ~0u;
-        }
-#endif
-        if (last - next == 20 || last - next == 44) {
-            unsigned line;
-            if (copyLoop(c, ram, pa, code, room, count, clocks, last, state, pairPc, line)) {
-                if (count == room || (c.pc ^ start) >= 1024) break;
-                next = c.pc;
-                linked = nullptr;
-                mem.recent = ~0u;
-            }
-        }
-#ifdef FROND_DYNARMIC
-        if (linked == block && fast && dynarmicEnabled &&
-            dynarmicLoop(*block, mem, room, count, clocks, state)) {
-            if (count == room || (c.pc ^ start) >= 1024) break;
-            next = c.pc;
-            linked = nullptr;
-        }
-#endif
-        block = linked ? linked : page + ((next & 1023) >> 2);
+        if (!advance(next, linked)) break;
     }
+#if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
+    if constexpr (tracing) dynRecorder->finish(*this);
+#endif
     if (count) {
         t.load = state & 31;
         t.previousLoad = state >> 5 & 31;
