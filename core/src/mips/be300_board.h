@@ -292,8 +292,11 @@ struct Be300Board : MipsBus {
         constexpr unsigned rates[] = {22050,11025,22050,16000,8000,8000,8000,8000};
         return rates[(asic[0x880] >> 4) & 7] * (doubleRate ? 2 : 1);
     }
+    bool waveActive() const {
+        return (asic[0x8a0] & asic[0x898] & 1) && (asic[0x880] & 8);
+    }
     void sound(unsigned clocks) {
-        const bool wave = (asic[0x8a0] & asic[0x898] & 1) && (asic[0x880] & 8);
+        const bool wave = waveActive();
         const bool buzz = asic[0x9a0] & asic[0x1128] & 1;
         // The sample clock keeps running through silence, even with no host queue.
         audioClock += uint64_t(clocks) * 44100;
@@ -332,16 +335,20 @@ struct Be300Board : MipsBus {
                 (uint32_t(uint16_t(std::clamp(right,-32768,32767))) << 16));
         }
     }
-    // Fast can group silent samples and cross a tick which cannot fire an RTC event.
+    // Only wave DMA reads RAM or raises an interrupt at a sample boundary.
     bool batchSilent{};
-    bool silent() const {
-        return batchSilent && !(asic[0x8a0] & asic[0x898] & 1) && !(asic[0x9a0] & asic[0x1128] & 1);
+    [[gnu::noinline]] uint64_t beforeSample(uint64_t remaining) const {
+        return std::min(remaining, (units.hz - audioClock - 1) / 44100 + 1);
     }
     unsigned clockBudget(const MipsCpu& cpu, uint64_t remaining) const {
         if (cf.link || dock || cf.camera.running() || resetRequested || !remaining ||
             audioClock >= units.hz) return 0;
-        bool group = silent();
-        auto end = group ? remaining : std::min(remaining, (units.hz - audioClock - 1) / 44100 + 1);
+        auto end = remaining;
+#if defined(__GNUC__) || defined(__clang__)
+        if (__builtin_expect(!batchSilent || waveActive(), false)) end = beforeSample(remaining);
+#else
+        if (!batchSilent || waveActive()) end = beforeSample(remaining);
+#endif
 #if FROND_BE300_POLL
         if (copyBusy) end = std::min(end, copyBusy);
 #endif
@@ -355,7 +362,7 @@ struct Be300Board : MipsBus {
             if (scan >= period) return 0;
             end = std::min<uint64_t>(end, period - scan);
         }
-        return std::min<uint64_t>(end - 1, units.clockBudget(cpu, group));
+        return std::min<uint64_t>(end - 1, units.clockBudget(cpu, batchSilent));
     }
     bool quiet(const MipsCpu& cpu, unsigned clocks) const {
 #if FROND_BE300_POLL
@@ -364,10 +371,14 @@ struct Be300Board : MipsBus {
 #if FROND_BE300_NAND_TIMING
         if ((nandBusy && clocks >= nandBusy) || (dmaBusy && clocks >= dmaBusy)) return false;
 #endif
-        bool group = silent();
+#if defined(__GNUC__) || defined(__clang__)
+        bool group = __builtin_expect(batchSilent && !waveActive(), true);
+#else
+        bool group = batchSilent && !waveActive();
+#endif
         return !cf.link && !dock && !cf.camera.running() && !resetRequested && (!watchdog || watchdog > clocks) &&
                (!down || scan + clocks < units.hz * 9 / 200) &&
-               (group || audioClock + uint64_t(clocks) * 44100 < units.hz) && units.quiet(cpu, clocks, group);
+               (group || audioClock + uint64_t(clocks) * 44100 < units.hz) && units.quiet(cpu, clocks, batchSilent);
     }
 
     void advance(MipsCpu& cpu, unsigned clocks) {
