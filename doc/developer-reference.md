@@ -435,6 +435,7 @@ Error codes seen across commands: `argument`, `unsupported` (the device lacks it
 | `install` | file (PRC or PDB) | `installed`, or `needs-reset` (reset to finish). Errors: `corrupt`, `memory`, `open`, `overwrite`, `unsupported`, `not-ready`, `read` |
 | `install-copy` | file (any file) | `copied`. Windows CE devices only (`unsupported` elsewhere): copies the file into the top folder of the SD card, which the guest sees taken out and put back. `install` does the same on these devices and replies `autorun` for a CAB, which it also sets to start the guest's installer; `install-copy` never starts one. Errors `no-card`, `folder`, `ejected`, `protected`, `read`, `card`, `card-out` (the card couldn't be put back). |
 | `launch-app` | database name, up to 31 bytes | `launched`; errors `launch`, `not-ready` |
+| `applications-list`, `applications-launch`, `applications-install`, `applications-remove` | T\|X and IIIx (remove on T\|X only). List returns tokens, flags and hex names. Launch takes a token, install takes `- PATH` or a confirmed collision token and path, remove takes `TOKEN confirmed`. | A new list invalidates previous tokens. |
 | `delete-db` | database name, up to 31 bytes | `deleted`; errors `missing`, `rom`, `running` (the open application), `open`, `delete`, `not-ready` |
 | `export` | ZIP file | `exported`: all RAM databases |
 | `export-db` | ZIP file, newline, database name | `exported`: that database |
