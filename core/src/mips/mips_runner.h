@@ -589,9 +589,11 @@ class MipsRunner {
                 } else
 #endif
                 if (quickDispatch(c)) {
-                    // One issue, two load stalls and a taken branch at most.
-                    // Leave six clocks for the last op, which can use dispatchSpecial.
-                    available = std::min(left - count, 1 + (budget - unsigned(elapsed) - 6) / 4);
+                    // Only a taken branch after a load can take four clocks. It
+                    // clears both load hazards, so its slot costs at most one.
+                    // Allow one split branch and six clocks for dispatchSpecial.
+                    available = std::min(left - count, budget - unsigned(elapsed) >= 7 ?
+                                         1 + (budget - unsigned(elapsed) - 7) / 3 : 1u);
                     n = dispatchPage<false, false, true>(c, ram, pa, available, last, fallback, pc);
                 }
                 else n = dispatchPage(c, ram, pa, available, last, fallback, pc);
