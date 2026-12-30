@@ -66,6 +66,7 @@
 #include "md5.h"
 #include "GuestExport.h"
 #include "GuestDatabaseOps.h"
+#include "RunningPalmApplications.h"
 #include "GuestFiles.h"
 #include "net/MRouterFileSession.h"
 #include "sync/PhoneBackup.h"
@@ -244,7 +245,7 @@ class DesktopControl {
                 break;
             case DesktopChannel::Poll::request: {
                 const auto& command = request.command;
-                const bool work = command.rfind("magiccap-", 0) == 0 || command == "guest-ready" || command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "db-list" || command == "reset" || command == "hard-reset" || command == "zaurus-update-mode" || command == "launch-app" || (command == "sync-start" && request.argument == "network") || command == "delete-db" || command == "input-replay" || command == "zaurus-install" || (command.rfind("psion-", 0) == 0 && command != "psion-keyboard-state") ||
+                const bool work = command.rfind("applications-", 0) == 0 || command.rfind("magiccap-", 0) == 0 || command == "guest-ready" || command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "db-list" || command == "reset" || command == "hard-reset" || command == "zaurus-update-mode" || command == "launch-app" || (command == "sync-start" && request.argument == "network") || command == "delete-db" || command == "input-replay" || command == "zaurus-install" || (command.rfind("psion-", 0) == 0 && command != "psion-keyboard-state") ||
                                   command.rfind("pc-files-", 0) == 0 || (command.rfind("phone-", 0) == 0 && command != "phone-power" && command != "phone-sim" && command != "phone-signal" && command != "phone-state") ||
                                   command == "tosa-jacket" ||
                                   (command.rfind("jacket-cf-", 0) == 0 && command != "jacket-cf-state") ||
@@ -1625,7 +1626,30 @@ class DesktopControl {
         return {true, "done", operation == Operation::install ? "Package installed." : "Package deleted."};
     }
 
+    std::unique_ptr<frondNative::RunningPalmApplications> runningApps;
+
     Reply dispatch(commands::Context& ctx, const std::string& command, const std::string& path, const std::string& job) {
+        if (command == "reset" || command == "hard-reset") runningApps.reset();
+        if (command.rfind("applications-", 0) == 0) {
+            if (ctx.soc->GetDeviceType() != deviceTypeTX)
+                return {false, "unsupported", "Unavailable on this handheld."};
+            if (pendingSave || syncPressBridge ||
+                syscallDispatchInProgress(ctx.soc->GetSyscallDispatch()) ||
+                frondSync::SyncManager::Get().Status().state == frondSync::SyncStatus::State::syncing)
+                return {false, "busy", "The handheld is busy."};
+            if (frondNative::guestAsleep(*ctx.soc) &&
+                ((command != "applications-launch" && command != "applications-remove" &&
+                  command != "applications-install") || !GuestDatabaseOps::Wake(*ctx.soc)))
+                return {false, "busy", "The handheld is asleep."};
+            if (!runningApps) runningApps = std::make_unique<frondNative::RunningPalmApplications>(*ctx.soc);
+            try {
+                auto result = frondDevice::applicationCommand(runningApps->api, command, path);
+                return {result.ok, std::move(result.code), std::move(result.message)};
+            } catch (...) {
+                runningApps.reset();
+                return {false, "uncertain", "Check the handheld before trying again."};
+            }
+        }
         if (command.rfind("magiccap-", 0) == 0) {
             auto* board = dynamic_cast<MagicCapSoc*>(ctx.soc);
             return board ? dispatchMagicCap(*board, command, path)
