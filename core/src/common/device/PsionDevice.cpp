@@ -720,7 +720,7 @@ class PsionSession final : public Session {
     }
 
     Result<JobReport> RunSync(const SyncRequest& request, const JobControl& control, bool preview) {
-        if (capabilities.pim.empty()) return {MakeError(errNotSupported, {}), {}};
+        if (capabilities.pim.empty() && !options.hasContacts) return {MakeError(errNotSupported, {}), {}};
         frondSync::SyncOptions where;
         where.root = request.root;
         where.profile = request.profile;
@@ -729,9 +729,12 @@ class PsionSession final : public Session {
         using Alarms = plp::PsionPimSync::AgendaAlarms;
         auto judge = JudgeFor(request, control);
         judge.planOnly = preview;
-        plp::PsionPimSync sync(hasContacts, false, options.agendaAlarmsOnOpen ? Alarms::onOpen : Alarms::refresh);
+        const auto kept = std::make_shared<plp::PsionPimSync>(hasContacts, options.overInfrared,
+                                                              options.agendaAlarmsOnOpen ? Alarms::onOpen : Alarms::refresh);
+        plp::PsionPimSync& sync = *kept;
         sync.UseOptions(where);
         sync.previewOnly = preview;
+        sync.checkpointed = bool(options.syncFailed);
         sync.judge = &judge;
         sync.expected = request.expected;
         std::optional<SyncPlan> plan;
@@ -789,6 +792,15 @@ class PsionSession final : public Session {
                 return r;
             }
             r.error = {ErrorCode::failed, {}, 0, true, message};
+        }
+        if (options.syncFailed && !preview && !r.ok()) {
+            shielded = false;
+            r.value.plan = plan;
+            r.value.receipts = Undone(judge, request, false);
+            sync.judge = nullptr;
+            sync.review = {};
+            options.syncFailed([kept](std::string text) { kept->Settle(false, text); });
+            return r;
         }
         // A staged file isn't one the Psion had.
         for (auto it = job.removed.begin(); it != job.removed.end();) {
@@ -1226,6 +1238,7 @@ class PsionSession final : public Session {
             if (Fold(a.name) == "contacts") hasContacts = true;
             if (Fold(a.name) == "agenda") hasAgenda = true;
         }
+        hasContacts = options.hasContacts.value_or(hasContacts);
         const bool writes = !ReadOnly();
         capabilities = {};
         capabilities.readOnly = ReadOnly();
