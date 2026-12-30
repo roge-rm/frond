@@ -17,6 +17,35 @@ bool quickDispatch(const MipsCpu& c) const {
            c.config.dataKiB == 16 && (c.cp0.reg[16] & 0x10030) == 0x10020;
 }
 
+// The Fast grant covers both fills and evictions with zero bus waits.
+// The caller records each touched set. Leave locked misses to the CPU.
+template<MipsBus::Access kind>
+static inline void quickLine(MipsCpu& c, unsigned va, unsigned pa, unsigned bytes) {
+    constexpr bool data = kind != MipsBus::Fetch;
+    constexpr unsigned shift = data ? 4 : 5, stride = 8192 >> shift;
+    constexpr unsigned valid = 512, mask = ~1023u, lru = 16, lock = 32;
+    constexpr unsigned dirty = kind == MipsBus::Write ? 128 : 0;
+    auto ways = (data ? c.cost.data : c.cost.instruction) + ((va & 8191) >> shift);
+    auto& a = ways[0];
+    auto& b = ways[stride];
+    unsigned expected = (pa & mask) | valid;
+    if ((b & (mask | valid)) == expected) {
+        a &= ~lru;
+        b = (b & ~lru) | dirty;
+    } else if ((a & (mask | valid)) == expected) {
+        a |= lru | dirty;
+        b |= lru;
+    } else if ((a | b) & lock) {
+        c.access(kind, va, pa, bytes);
+    } else if ((a & valid) && (!(b & valid) || (a & lru))) {
+        a &= ~lru;
+        b = expected | dirty;
+    } else {
+        a = expected | lru | dirty;
+        b |= lru;
+    }
+}
+
 // A whole block can reuse its fetch lines across grants. When any are missing,
 // only fill lines reached before a short grant, annulled slot or fault.
 [[gnu::noinline]] static void updateFetch(MipsCpu& c, MipsCost::Recent::Fetch& fetch,
@@ -25,14 +54,14 @@ bool quickDispatch(const MipsCpu& c) const {
     lines &= ~0u >> (31 - ((last & 1023) >> 5));
     for (unsigned bits = lines & ~fetch.mask; bits; bits &= bits - 1) {
         unsigned offset = __builtin_ctz(bits) << 5;
-        touch<MipsBus::Fetch>(c, (pc & ~1023u) | offset, physical | offset, 4);
+        quickLine<MipsBus::Fetch>(c, (pc & ~1023u) | offset, physical | offset, 4);
     }
     fetch.mask |= lines;
 }
 
 template<MipsBus::Access kind>
 [[gnu::noinline]] static void updateData(MipsCpu& c, unsigned va, unsigned pa, unsigned bytes) {
-    touch<kind>(c, va, pa, bytes);
+    quickLine<kind>(c, va, pa, bytes);
 }
 
 // Repeating a read or a dirty store cannot change the chosen way. A locked
