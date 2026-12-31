@@ -1267,6 +1267,7 @@ To try GSM voice on one computer, start two native cores with `FROND_TREO_GSM_LI
 | `FROND_TWGFX_CHECK_OUT` | With `FROND_TWGFX_HLE=check`, write the summary and a sample line per call to this file instead of stderr. |
 | `FROND_ZODIAC_GPU_READ_RGBA` | Read GPU pages back as RGBA integers, the GLES path every driver has. |
 | `FROND_GLES_HLE` | Dell Axim X51v: `1` runs Dell's OpenGL ES calls on the host GPU, `trace` counts the calls by export and passes them on to the guest driver, `0` turns it off. Overrides the machine's Host GPU 3D setting. Fast only, on by default; when set, a summary prints at exit. |
+| `FROND_GLES_HLE_ANY_CORE` | Set to `1` to let the system pick the core for the GLES HLE's drawing thread. On ARM64 it otherwise stays off the slowest cores when there are three or more faster ones. |
 | `FROND_GLES_HLE_DEBUG` | Set to `1` to print every GLES HLE call with its arguments. |
 | `FROND_PACE_FAULT_DIAGNOSTICS` | Log guest permission faults seen from PACE. |
 | `FROND_TG50_ORIGINAL_PACE_DIAGNOSTIC` | TG50 PACE entry diagnostics. |
