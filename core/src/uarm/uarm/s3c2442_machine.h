@@ -455,6 +455,7 @@ class S3c2442Machine {
     bool codecResetHigh = false;
     uint64_t iisRest = 0;
     // After an SDI or DMA access: SDI DMA requests served, INT_SDI's level.
+    void sdClock();
     void sdiService();
     // After a GPIO write: the card's supply.
     void sdPowerPins();

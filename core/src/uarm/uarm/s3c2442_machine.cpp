@@ -620,6 +620,9 @@ bool S3c2442Machine::mmio(uint32_t address, unsigned size, bool write, uint32_t&
         case 0x5a000000:
             if (options.deviceEmulator) break;
             name = "SD interface";
+            sdClock();
+            // The driver polls SDIDSTA for the end of a transfer: once it goes round, time goes on to the next event.
+            if (!write && (word == 0x34 || word == 0x38) && sdi.polledWait()) boardWait(sdi.nextNs());
             // SDIDAT takes bytes, halfwords and words; the other registers words.
             if (word == 0x40) result = write ? sdi.write(offset, value, size) : sdi.read(offset, size, value);
             else if (write) result = sdi.write(offset, value, size);
@@ -932,6 +935,7 @@ void S3c2442Machine::advance(uint64_t cpuCycles) {
     }
     if (elapsedNs >= wifiNext) wifiService();
     if (elapsedNs >= boardNextNs) boardBus->boardTick(elapsedNs);
+    if (elapsedNs >= sdi.nextNs()) sdiService();
     // A watchdog reset (watchdog.resetRequested) waits for the run loop, as this runs inside SFR accesses.
     updateLines();
 }
@@ -1004,6 +1008,7 @@ uint64_t S3c2442Machine::cyclesToEvent(bool wakeOnly, bool fast) const {
     if (hostNextNs != UINT64_MAX && hostService)
         consider(hostNextNs <= elapsedNs ? 0 : hostNextNs - elapsedNs, 1000000000, nsRest);
     if (boardNextNs != UINT64_MAX) consider(boardNextNs <= elapsedNs ? 0 : boardNextNs - elapsedNs, 1000000000, nsRest);
+    if (const uint64_t sd = sdi.nextNs(); sd != UINT64_MAX) consider(sd <= elapsedNs ? 0 : sd - elapsedNs, 1000000000, nsRest);
     if (!wakeOnly) {
         const uint32_t timers = fast ? (~intc.intmsk >> s3cIrq::timer0) & 0x1f : 0x1f;
         consider(std::min({pwm.ticksToEvent(timers), watchdog.ticksToEvent(), adc.ticksToEvent()}), peripheralHz(), pclkRest);
@@ -1181,13 +1186,22 @@ void S3c2442Machine::sdPowerPins() {
     sdPowerWas = on;
 }
 
+// The S3C2410's SDIPRE divides half of PCLK.
+void S3c2442Machine::sdClock() { sdi.at(elapsedNs, options.s3c2410 ? peripheralHz() / 2 : peripheralHz()); }
+
+// Moves the SDI on to now, with its DMA after each event, so a block's bytes are out of the way at the time it came.
 void S3c2442Machine::sdiService() {
-    const int ch = dma.channelFor(S3cDmaRequest::sdi);
-    if (ch >= 0) {
-        const unsigned unit = dma.transferBytes(unsigned(ch));
-        // Each request moves one unit (or a burst); the guard stops at the channel's whole count.
-        for (uint32_t guard = 0; guard < 0x100000 && dma.on(unsigned(ch)) && sdi.dmaWants(unit); ++guard)
-            dma.service(unsigned(ch), intc);
+    sdClock();
+    for (;;) {
+        const int ch = dma.channelFor(S3cDmaRequest::sdi);
+        if (ch >= 0) {
+            const unsigned unit = dma.transferBytes(unsigned(ch));
+            // Each request moves one unit (or a burst); the guard stops at the channel's whole count.
+            for (uint32_t guard = 0; guard < 0x100000 && dma.on(unsigned(ch)) && sdi.dmaWants(unit); ++guard)
+                dma.service(unsigned(ch), intc);
+        }
+        if (sdi.nextNs() > elapsedNs) break;
+        sdi.advance();
     }
     intc.level(s3cIrq::sdi, sdi.irq());
 }
@@ -2194,12 +2208,15 @@ namespace {
     // they start with the FIFOs empty, no DMA run and the codec reset.
     constexpr uint32_t secAudio = stateFourcc("AUDI"), audioStateVersion = 1;
     // The SD card (in or not, its id and uARM card state, its supply) and the SDI's transfer, its own section so
-    // states saved before it load with the slot empty and no transfer.
-    constexpr uint32_t secCard = stateFourcc("SDCD"), cardStateVersion = 1;
+    // states saved before it load with the slot empty and no transfer. Version 1 had no times: its transfer goes on at
+    // once.
+    constexpr uint32_t secCard = stateFourcc("SDCD"), cardStateVersion = 2;
     template <class A> void cardState(A& a, bool& in, std::vector<uint8_t>& id, std::vector<uint8_t>& card, bool& powered,
-                                      S3cSdi& sdi) {
+                                      S3cSdi& sdi, uint32_t version) {
         a.DoBool(in).DoVector(id, 64).DoVector(card, 1u << 20).DoBool(powered);
         sdi.runState(a);
+        if (version >= 2) sdi.timeState(a);
+        else sdi.clearTime();
     }
     // The Wi-Fi chip and the access point, its own section so states saved before it load with the chip off.
     constexpr uint32_t secWifi = stateFourcc("ACXW"), wifiStateVersion = 1;
@@ -2313,7 +2330,7 @@ bool S3c2442Machine::saveState(std::vector<uint8_t>& out, std::string& why) {
         bool in = sdVsd;
         std::vector<uint8_t> id(sdCardId.begin(), sdCardId.end()), card;
         if (in) vsdMachineSave(sdVsd, card);
-        cardState(a, in, id, card, sdPowerWas, sdi);
+        cardState(a, in, id, card, sdPowerWas, sdi, cardStateVersion);
         file.end();
     }
     {
@@ -2441,10 +2458,12 @@ bool S3c2442Machine::loadState(const uint8_t* data, size_t size, std::string& wh
     SavedCard savedCard;
     bool savedSdPower = true;
     savedCard.section = file.find(secCard);
-    if (savedCard.section) {
-        if (!open(secCard, cardStateVersion, a)) { why = "the saved SD card is from another version"; return false; }
+    if (const auto* section = file.find(secCard)) {
+        const uint32_t version = section->version;
+        if (version != 1 && version != cardStateVersion) { why = "the saved SD card is from another version"; return false; }
+        a = file.reader(*section);
         std::vector<uint8_t> id;
-        cardState(a, savedCard.in, id, savedCard.card, savedSdPower, blocks.sdi);
+        cardState(a, savedCard.in, id, savedCard.card, savedSdPower, blocks.sdi, version);
         if (!done(a, "SD card")) return false;
         savedCard.id.assign(id.begin(), id.end());
     } else {

@@ -6,6 +6,7 @@
 // names the address and pc. No block touches the CPU: interrupts go through S3cIntc and time comes in as
 // clock ticks from the machine.
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <deque>
@@ -187,16 +188,28 @@ struct S3cSdCard {
     virtual bool writeBlock(const uint8_t* data, uint32_t size) = 0;
 };
 
+// How long the card itself takes, beyond the bus. Both times are fitted to one 1 GB card in an iPAQ rx5915, a 1 MB
+// file written in 881 ms and read back in 176 ms, and stand for any card. pageBlocks isn't measured by itself: 4 KB is
+// the flash page size that also gives that card's time for a single block.
+struct S3cSdCardTiming {
+    static constexpr uint32_t pageBlocks = 8;  // 512-byte blocks in a flash page
+    static constexpr uint64_t pageReadNs = 275000, pageProgramNs = 2665000;
+};
+
 // SD host interface at 0x5a000000 (manual chapter 19), S3C2440 register layout (SDIIMSK at 0x3c, SDIDAT at
-// 0x40). A command runs at once when CmdStart is written: no card or no answer times out (CmdTout) when a
-// response is wanted, and a response sets RspFin and the SDIRSP registers (RSP0 bits 127:96 or 39:8). A data
-// transfer is set by SDIDCON: it starts at once, or after the next command with RACMD, TARSP or BACMD. Data
-// moves a block at a time through the card: the FIFO shows what's left of the block, up to 64 bytes, to the
-// CPU at SDIDAT and to the DMA (dmaWants, fifoRead, fifoWrite), and the last byte of the last block sets
-// DatFin. ASSUMPTION "SDI transfers take no time": the card answers and the FIFO fills or drains at once,
-// with no clock or data timer. ASSUMPTION "SDI start without DTST": a transfer starts with DatMode set
-// whether DTST is set or not, as the WM5 driver's polled path leaves it clear. INT_SDI is a level from the
-// status bits SDIIMSK lets through (irq()).
+// 0x40). A command takes its bits at the card clock (SDIPRE): CmdSent comes after the 48 of a command with no
+// response, RspFin with the SDIRSP registers (RSP0 bits 127:96 or 39:8) after the response, and CmdTout 64 clocks
+// after a command that wants one and gets none. A data transfer is set by SDIDCON: it starts at once, or after the
+// next command with RACMD, TARSP or BACMD. A block takes its start bit, data, CRC and end bit on one line or four
+// (WideBus), and the card's own time on top (S3cSdCardTiming). Data moves a block at a time: the FIFO shows what's
+// left of the block, up to 64 bytes, to the CPU at SDIDAT and to the DMA (dmaWants, fifoRead, fifoWrite), a read
+// block once its last bit is in, and a written one goes to the card once its last bit is out. The end of the last
+// block sets DatFin. ASSUMPTION "SDI DatFin after busy": for a write that's once the card has let go of DAT0. The
+// WM5 driver sends its next write command straight after DatFin and never looks at busy, which a card still
+// programming would refuse. ASSUMPTION "SDI start without DTST": a transfer starts with DatMode set
+// whether DTST is set or not, as the WM5 driver's polled path leaves it clear. The data timer isn't modelled: a card
+// that doesn't answer times out when its block is due. INT_SDI is a level from the status bits SDIIMSK lets through
+// (irq()).
 class S3cSdi {
 public:
     void reset();
@@ -206,6 +219,18 @@ public:
     S3cSdCard* card = nullptr;
     // The card's supply went off: an unfinished transfer stops.
     void cardRemoved();
+    // Guest time and the clock SDIPRE divides, in Hz. The owner calls it before anything else here.
+    void at(uint64_t ns, uint64_t hz) { now = ns; busHz = hz; }
+    // Guest time of the next event, UINT64_MAX with none. advance runs that one event, at its own time.
+    uint64_t nextNs() const { return std::min(commandDue, dataDue); }
+    void advance();
+    // A read of the data status or FIFO status. True once the guest reads them over and over while it waits for the
+    // card, so the owner can go straight on to nextNs().
+    bool polledWait() {
+        if (dataDue == UINT64_MAX) return false;
+        if (polls < waitPolls) ++polls;
+        return polls == waitPolls;
+    }
     bool irq() const;
     // The DMA's share of SDIDAT: whether a unit of bytes can move now, and the moves.
     bool dmaWants(unsigned bytes) const;
@@ -220,10 +245,24 @@ public:
         a.DoBuffer(block, sizeof block);
         a.Require(blockSize <= sizeof block && position <= blockSize, "SDI block");
     }
+    // When the command and the transfer go on. A state without it has none due: the next block comes at once.
+    template <class A> void timeState(A& a) {
+        a.Do64(commandDue).Do32(commandFlags).Do64(dataDue).Do8(step).Do64(lineFree).Do64(busyUntil);
+        a.Do32(pageBlock).Do8(polls);
+        a.Require(step <= stepBusyCheck && (step == stepNone) == (dataDue == UINT64_MAX) && polls <= waitPolls, "SDI time");
+    }
+    void clearTime() {
+        stopData();
+        commandDue = UINT64_MAX;
+        commandFlags = 0;
+        lineFree = busyUntil = 0;
+        pageBlock = 0;
+    }
     void clearRun() {
         armed = active = loaded = false;
         blocksLeft = blockSize = position = 0;
         blocksRead = blocksWritten = cardErrors = 0;
+        clearTime();
     }
 
 private:
@@ -231,7 +270,25 @@ private:
     bool armed = false, active = false, loaded = false;
     uint32_t blocksLeft = 0, blockSize = 0, position = 0;
     uint8_t block[4096];
+    // What the transfer waits for at dataDue: a block from the card, one going to it, its programming, or the end of
+    // busy for a busy check.
+    enum : uint8_t { stepNone, stepReceive, stepSend, stepProgram, stepBusyCheck };
+    static constexpr uint8_t waitPolls = 8;
+    uint64_t now = 0, busHz = 0;
+    uint64_t commandDue = UINT64_MAX, dataDue = UINT64_MAX;
+    uint32_t commandFlags = 0;  // what the command under way sets in SDICSTA when it ends
+    uint8_t step = stepNone, polls = 0;
+    uint64_t lineFree = 0;   // the last block's end on the data lines
+    uint64_t busyUntil = 0;  // the card holds DAT0 low until then
+    uint32_t pageBlock = 0;  // blocks of the card's page the command has moved
+    uint64_t clocks(uint64_t n) const;
+    uint64_t blockClocks() const;
+    void stopData();
+    void wait(uint8_t what, uint64_t ns);
+    void receiveBlock();
+    void sendBlock();
     void command(uint32_t value);
+    void finishCommand();
     void start();
     void finish();
     void loadBlock();
