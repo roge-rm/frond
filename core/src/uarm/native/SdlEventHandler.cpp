@@ -24,6 +24,12 @@
 #include "soc_Revo.h"
 
 namespace {
+    // The SL-5500 and SL-B500 share one key matrix.
+    bool CollieKeys(DeviceType5 deviceType) {
+        const auto art = deviceArt(deviceType);
+        return art == DeviceArt::collie || art == DeviceArt::zaurusB500;
+    }
+
     enum KeyId mapKey(SDL_Keycode keysym) {
         switch (keysym) {
             case SDLK_F1:
@@ -259,7 +265,7 @@ bool SdlEventHandler::ReplayKey(KeyId key, bool down) {
     if (key != keyIdPower) {
         if (deviceTypeIsSibo5(soc->GetDeviceType())) {
             if (siboKeyIndex(key, soc->GetDeviceType()) < 0) return false;
-        } else if (deviceArt(soc->GetDeviceType()) == DeviceArt::collie) {
+        } else if (CollieKeys(soc->GetDeviceType())) {
             if (!zaurus::collieScan(key)) return false;
         } else if (deviceTypeIsJornada5(soc->GetDeviceType())) {
             const bool is820 = soc->GetDeviceType() == deviceTypeHpJornada820;
@@ -463,7 +469,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
 
             case SDL_KEYDOWN: {
                 const bool hp360lx = soc->GetDeviceType() == deviceTypeHp360lx;
-                const bool collie = deviceArt(soc->GetDeviceType()) == DeviceArt::collie;
+                const bool collie = CollieKeys(soc->GetDeviceType());
                 const bool jornada820 = soc->GetDeviceType() == deviceTypeHpJornada820;
                 const bool jornada = jornada820 || jornada720Keyboard(soc->GetDeviceType());
                 const bool sibo = deviceTypeIsSibo5(soc->GetDeviceType());

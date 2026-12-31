@@ -5519,21 +5519,6 @@ void paintIpaqH3600Controls(Canvas& canvas, const DeviceControlProfile& profile,
 
 // Compaq iPAQ H3800: the silver face to a shallow chin, the dark underside under it, small chrome
 // keys and the wide oval joypad in a chrome rim.
-void paintA300Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed) {
-    const float height = profile.height;
-    const int offset = (width - profile.width) / 2;
-    canvas.paint(0, 0, width, height, [](float, float) { return 1.f; },
-                 [height](float, float y, Rgb) {
-                     return mix(Rgb{225, 226, 229}, Rgb{182, 187, 195}, clamp01(y / height));
-                 });
-    for (size_t i = 0; i < profile.count; ++i) {
-        const auto& button = profile.buttons[i];
-        SDL_Rect rect = button.bounds;
-        rect.x += offset;
-        paintIpaqRoundKey(canvas, rect, (pressed & deviceKeyBit(button.key)) != 0, button.icon, 0.8f, true);
-    }
-}
-
 void paintIpaqH3800Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed) {
     const float W=width,H=profile.height;
     const int ox=(width-profile.width)/2;
@@ -13848,53 +13833,6 @@ void drawDeviceLamp(SDL_Renderer* renderer, int x, int y, uint8_t colour) {
     }
 }
 
-void paintCollieControls(Canvas& canvas, const DeviceControlProfile& profile, DeviceKeyMask pressed,
-                         const DeviceControlView& view) {
-    const int height = deviceControlsUnits(profile, view);
-    const int coverTop = view.keyboard ? profile.keyboardHeight : 0;
-    canvas.paint(0,0,profile.width,height,[](float,float) {return 1.f;},[&](float,float y,Rgb) {
-        return y < coverTop ? Rgb{51,58,70}
-                            : mix(Rgb{228,229,231},Rgb{164,171,180},(y-coverTop)/72.f);
-    });
-    for (size_t i=0;i<profile.count;++i) {
-        const auto& button = profile.buttons[i];
-        const bool typing = button.section == DeviceControlSection::keyboard;
-        if (typing && !view.keyboard) continue;
-        auto r = button.bounds;
-        r.y = deviceShownRow(profile,view,r.y);
-        const bool held = bool(pressed & deviceKeyBit(button.key));
-        paintSilverKey(canvas,r,button.corner,held,button.icon,0.65f,deKeyLook,!typing);
-        if (typing)
-            paintZaurusText(canvas,button.label,r.x+r.w/2.f,r.y+5+(held ? 1 : 0),0.78f,Rgb{34,43,60});
-    }
-}
-
-static void paintTosaControls(Canvas& canvas, const DeviceControlProfile& profile,
-                              DeviceKeyMask pressed, const DeviceControlView& view) {
-    const auto height = deviceControlsUnits(profile, view);
-    const Rgb silver{177, 184, 192}, front{213, 220, 226}, graphite{50, 57, 66};
-    const SilverKeyLook cap{graphite, Rgb{105, 115, 129}, Rgb{65, 73, 84}, Rgb{32, 38, 46},
-                            silver, Rgb{250, 251, 252}, Rgb{254, 254, 254}, 1.2f, 0.8f, 0.1f};
-    const SDL_Rect plate{0, -8, profile.width, height + 8};
-    canvas.paint(0, 0, profile.width, height,
-                 [&](float x, float y) { return canvas.edge(deviceRoundedDistance(plate, 20, x, y)); },
-                 [&](float, float y, Rgb) { return mix(front, silver, clamp01(y / height)); });
-    if (view.keyboard) {
-        canvas.paint(7, 99, profile.width - 7, height - 5, [](float, float) { return 0.22f; },
-                     [&](float, float, Rgb) { return graphite; });
-    }
-    for (size_t i = 0; i < profile.count; ++i) {
-        const auto& button = profile.buttons[i];
-        if (!deviceControlShown(button, view)) continue;
-        const auto rect = button.bounds;
-        const bool held = bool(pressed & deviceKeyBit(button.key));
-        paintSilverKey(canvas, rect, deviceButtonCorner(profile, button), held, button.icon, 1, cap, false);
-        if (button.icon == DeviceControlIcon::legend)
-            paintZaurusText(canvas, button.label, rect.x + rect.w * 0.5f, rect.y + rect.h * 0.5f - 3.5f,
-                            rect.w > 64 ? 1.2f : 1.0f, held ? cap.inkHeld : cap.ink);
-    }
-}
-
 // Nokia 3650, 6600 and 7610, drawn from their traced keys. Print is placed in photo pixels.
 static void paintS60Traced(Canvas& canvas,const DeviceControlProfile& p,DeviceKeyMask pressed) {
     const bool is3650=p.style==DeviceControlStyle::nokia3650,is6600=p.style==DeviceControlStyle::nokia6600;
@@ -14153,7 +14091,8 @@ struct S60Brush {
     // Shades the held parts of the controller.
     void pressPad(Rgb colour,float strength) const {
         bool held=false;
-        for(int part:t.pad)held|=down(part);
+        std::array<bool,5> on{};
+        for(int i=0;i<5;++i)held|=on[i]=down(t.pad[i]);
         if(!held)return;
         const auto* nav=t.nav.line.empty() ? nullptr : &OutlineTile::get(canvas,t.nav,6);
         const auto* select=t.select.line.empty() ? nullptr : &OutlineTile::get(canvas,t.select,6);
@@ -14162,8 +14101,8 @@ struct S60Brush {
             const float dx=x-t.padX,dy=y-t.padY,r=std::hypot(dx,dy);
             const float middle=select ? canvas.edge((*select)(x,y)) : canvas.edge(r-t.padInner);
             const float side=clamp01(0.5f+(std::fabs(dx)-std::fabs(dy))/5);
-            const float on=middle*down(t.pad[4])+(1-middle)*(side*down(t.pad[dx<0 ? 2 : 3])+(1-side)*down(t.pad[dy<0 ? 0 : 1]));
-            return on*strength*canvas.edge(nav ? (*nav)(x,y) : r-R);
+            const float share=middle*on[4]+(1-middle)*(side*on[dx<0 ? 2 : 3]+(1-side)*on[dy<0 ? 0 : 1]);
+            return share*strength*canvas.edge(nav ? (*nav)(x,y) : r-R);
         },[&](float,float,Rgb) {return colour;});
     }
     // The direction marks, half long and w thick, rx and ry from the controller's middle.
@@ -14578,6 +14517,340 @@ static void paintS60Phone(Canvas& canvas,const DeviceControlProfile& p,DeviceKey
     }
 }
 
+// Sharp's printed icons, each about 1 unit across: the outlined set from the SL-B500 on, then the SL-5500's own.
+static KeyInk& inkSharpMonth(KeyInk& ink) {
+    ink.fill({{-0.48f,-0.42f},{0.48f,-0.42f},{0.48f,-0.17f},{-0.48f,-0.17f}});
+    for(float x:{-0.44f,-0.15f,0.15f,0.44f})ink.stroke({{x,-0.2f},{x,0.42f}},0.045f);
+    return ink.stroke({{-0.44f,0.12f},{0.44f,0.12f}},0.045f).stroke({{-0.44f,0.42f},{0.44f,0.42f}},0.045f);
+}
+static KeyInk& inkSharpPerson(KeyInk& ink) {
+    ink.arc(0,-0.29f,0.19f,0,360,0.055f);
+    ink.arc(-0.14f,0.24f,0.22f,180,270,0.055f).arc(0.14f,0.24f,0.22f,270,360,0.055f).stroke({{-0.14f,0.02f},{0.14f,0.02f}},0.055f);
+    return ink.stroke({{-0.36f,0.24f},{-0.36f,0.45f,0},{0.36f,0.45f,0},{0.36f,0.24f}},0.055f);
+}
+static KeyInk& inkSharpHouse(KeyInk& ink) {
+    ink.stroke({{-0.56f,-0.06f},{0,-0.47f,0},{0.56f,-0.06f}},0.055f);
+    ink.stroke({{-0.4f,-0.14f},{-0.4f,0.45f,0},{0.4f,0.45f,0},{0.4f,-0.14f}},0.055f);
+    return ink.fill({{0,0.05f},{0.24f,0.05f},{0.24f,0.29f},{0,0.29f}});
+}
+static KeyInk& inkSharpMenu(KeyInk& ink) {
+    ink.fill({{-0.52f,-0.42f},{0.5f,-0.42f},{0.5f,-0.26f},{-0.52f,-0.26f}});
+    ink.stroke({{-0.47f,-0.3f},{-0.47f,0.42f,0},{0.08f,0.42f,0},{0.08f,-0.3f}},0.05f);
+    ink.stroke({{-0.32f,-0.06f},{-0.07f,-0.06f}},0.05f).stroke({{-0.32f,0.18f},{-0.07f,0.18f}},0.05f);
+    return ink.fill({{0.24f,-0.1f},{0.32f,-0.1f},{0.32f,0.04f},{0.56f,0.16f},{0.24f,0.42f}});
+}
+static KeyInk& inkSharpMail(KeyInk& ink) {
+    ink.stroke({{-0.5f,-0.37f,0.02f},{0.5f,-0.37f,0.02f},{0.5f,0.37f,0.02f},{-0.5f,0.37f,0.02f}},0.055f,-1,true);
+    return ink.stroke({{-0.46f,-0.33f},{0,0.1f,0.02f},{0.46f,-0.33f}},0.055f);
+}
+static KeyInk& inkBulb(KeyInk& ink) {
+    ink.curve({{-0.1f,0.36f},{-0.13f,0.2f},{-0.24f,0.02f},{-0.17f,-0.17f},{0,-0.23f},{0.17f,-0.17f},{0.24f,0.02f},{0.13f,0.2f},{0.1f,0.36f}},0.045f);
+    ink.stroke({{-0.1f,0.36f},{0.1f,0.36f}},0.045f).stroke({{-0.06f,0.48f},{0.06f,0.48f}},0.04f);
+    for(int i=-2;i<=2;++i) {
+        const float u=std::sin(degrees(i*38.f)),v=-std::cos(degrees(i*38.f));
+        ink.stroke({{u*0.36f,v*0.36f},{u*0.5f,v*0.5f}},0.035f);
+    }
+    return ink;
+}
+static KeyInk& inkMicrophone(KeyInk& ink) {
+    ink.arc(0,-0.29f,0.18f,180,360,0.045f).arc(0,0,0.18f,0,180,0.045f).stroke({{-0.18f,-0.29f},{-0.18f,0}},0.045f).stroke({{0.18f,-0.29f},{0.18f,0}},0.045f);
+    ink.arc(0,0,0.32f,0,180,0.045f).stroke({{-0.18f,-0.12f},{0.18f,-0.12f}},0.04f);
+    return ink.stroke({{0,0.32f},{0,0.5f}},0.045f).stroke({{-0.14f,0.5f},{0.14f,0.5f}},0.045f);
+}
+static KeyInk& ink5500Pages(KeyInk& ink) {
+    ink.stroke({{-0.34f,-0.36f},{0.28f,-0.36f},{0.2f,0.22f},{-0.42f,0.22f}},0.04f,-1,true);
+    ink.stroke({{-0.36f,0.34f},{0.33f,0.34f,0},{0.42f,-0.28f}},0.035f).stroke({{-0.24f,0.46f},{0.45f,0.46f,0},{0.54f,-0.18f}},0.035f);
+    ink.stroke({{-0.5f,-0.2f},{-0.32f,-0.2f}},0.035f).stroke({{-0.53f,0.02f},{-0.35f,0.02f}},0.035f);
+    return ink.stroke({{-0.16f,-0.2f},{0.06f,-0.2f,0},{-0.05f,0.1f}},0.045f);
+}
+static KeyInk& ink5500Person(KeyInk& ink) {
+    ink.arc(-0.04f,-0.24f,0.21f,0,360,0.045f);
+    ink.curve({{-0.5f,0.36f},{-0.42f,0.16f},{-0.22f,0.08f},{-0.04f,0.22f},{0.1f,0.1f},{0.28f,0.1f}},0.045f);
+    return ink.stroke({{0.26f,0.12f},{0.52f,0.4f}},0.075f,0.045f);
+}
+static KeyInk& ink5500House(KeyInk& ink) {
+    ink.stroke({{-0.56f,0.06f},{-0.08f,-0.42f,0},{0.52f,0.06f}},0.045f);
+    ink.stroke({{-0.36f,0.1f},{-0.36f,0.44f,0},{0.36f,0.44f,0},{0.36f,0}},0.045f);
+    ink.stroke({{0.34f,-0.14f},{0.34f,-0.42f}},0.06f);
+    return ink.stroke({{-0.14f,-0.02f},{0.12f,-0.02f},{0.12f,0.24f},{-0.14f,0.24f}},0.045f,-1,true);
+}
+static KeyInk& ink5500Menu(KeyInk& ink) {
+    ink.fill({{-0.5f,-0.46f},{0.46f,-0.46f},{0.46f,-0.3f},{-0.5f,-0.3f}});
+    ink.stroke({{-0.4f,-0.3f},{-0.4f,0.46f,0.04f},{0.18f,0.46f,0.04f},{0.18f,-0.3f}},0.04f);
+    for(float y:{-0.12f,0.06f,0.24f})ink.stroke({{-0.25f,y},{0.03f,y}},0.035f);
+    return ink.stroke({{0.4f,-0.16f},{0.4f,0.3f}},0.04f).fill({{0.27f,0.22f},{0.53f,0.22f},{0.4f,0.48f}});
+}
+static KeyInk& ink5500Mail(KeyInk& ink) {
+    ink.stroke({{-0.46f,-0.34f},{0.5f,-0.34f,0.03f},{0.4f,0.36f,0.03f},{-0.38f,0.36f}},0.045f);
+    return ink.stroke({{-0.46f,-0.34f},{-0.1f,0.1f,0},{0.44f,-0.32f}},0.045f).stroke({{-0.46f,-0.34f},{-0.5f,0.3f}},0.045f);
+}
+
+struct ZaurusKeysLook {
+    CapLook key, foot, fn;                     // letters, the bottom row but Space, and Fn
+    Rgb line, ink, footInk, mark, dim;         // dim the marks over the Japanese Space that Fn doesn't type
+    float seam, letter, word, small, weight;   // heights, and a letter stroke's half width
+    float markX, markY, wordY;                 // where second symbols sit from a key's middle
+    bool ringed;                               // Fn has a line round it
+};
+// A slide-out keyboard's keys and the second symbols printed over them.
+static void paintZaurusKeys(const S60Brush& b,int first,const ZaurusKeysLook& q,bool japanese) {
+    static const char* const us[zaurusKeyboardKeys]={"1","2","3","4","5","6","7","8","9","0","!","@","#","$","%","_","&","*","(","Del",
+        "","","Cut","Copy","Paste","-","+","=",")","","","Caps","Num","Symbol","~","<",">"};
+    static const char* const jp[zaurusKeyboardKeys]={"1","2","3","4","5","6","7","8","9","0","!",":","~","_",".","[","]","(",")","Del",
+        "","","Cut","Copy","Paste","+","-","*","=","'","","Caps","\xe8\xa8\x98\xe5\x8f\xb7","","\xe6\xbc\xa2\xe5\xad\x97","@",""};
+    auto cjk=[&](const char* text,float x,float y,float em,Rgb colour) {
+        paintCjkText(b.canvas,CjkScript::japanese,text,x,y-0.5f*em,em,colour);
+    };
+    for(int i=0;i<zaurusKeyboardKeys;++i)paintSeam(b.canvas,b.t.keys[first+i],q.seam,q.line,1,true,6);
+    if(q.ringed)paintOver(b.canvas,b.t.keys[first+30],3,[&,&d=OutlineTile::get(b.canvas,b.t.keys[first+30],6)](float x,float y) {
+        return b.canvas.edge(std::fabs(d(x,y)-2.2f)-0.35f);
+    },[&](float,float,Rgb) {return q.mark;});
+    for(int i=0;i<zaurusKeyboardKeys;++i) {
+        const auto& k=b.t.keys[first+i];
+        const bool held=b.down(first+i),foot=i>=30 && i!=33;
+        paintCap(b.canvas,k,i==30 ? q.fn : foot ? q.foot : q.key,held);
+        const Rgb ink=foot ? q.footInk : q.ink;
+        KeyInk m(b.canvas,k.cx,k.cy,q.letter);
+        const float w=q.weight/q.letter;
+        const KeyInk::Lettering letter{q.letter,q.weight,0.92f,6,4.5f},word{q.word,q.weight*0.85f,0.95f,6,4.5f};
+        if(i<28 && i!=19 && i!=20)KeyInk(b.canvas,k.cx,k.cy).text(b.p.buttons[first+i].label,0,0,letter).paint(ink,held);
+        else if(i==19) {KeyInk a(b.canvas,k.cx,k.cy,q.letter*0.95f);inkBackArrow(a,false).paint(ink,held);}
+        else if(i==36) {KeyInk a(b.canvas,k.cx,k.cy,q.letter*1.1f);inkBackArrow(a,true).paint(ink,held);}
+        else if(i==20 || (i==29 && !japanese))inkShift(m,w*0.8f).paint(ink,held);
+        else if(i==30 || i==31)KeyInk(b.canvas,k.cx,k.cy).text(i==30 ? "Fn" : "Tab",0,0,word).paint(ink,held);
+        else if(japanese)switch(i) {
+            // The comma and full stop keys carry both languages' marks under a / and a ?.
+            case 28: m.stroke({{0.16f,-0.42f},{-0.12f,0.02f}},w*0.8f).stroke({{-0.32f,0.18f},{-0.16f,0.36f}},w).stroke({{0.36f,0.2f},{0.28f,0.42f}},w).paint(ink,held);break;
+            case 29:
+                m.arc(-0.3f,0.32f,0.09f,0,360,w*0.7f).dot(0.32f,0.34f,w*1.3f).paint(ink,held);
+                KeyInk(b.canvas,k.cx,k.cy-q.letter*0.14f).text("?",0,0,{q.letter*0.62f,q.weight*0.85f}).paint(ink,held);
+                break;
+            case 32: cjk("\xe6\x96\x87\xe5\xad\x97",k.cx,k.cy,q.letter*1.12f,held ? ink*0.78f : ink);break;
+            case 33: cjk("\xe5\xa4\x89\xe6\x8f\x9b",k.cx,k.cy,q.letter*1.12f,held ? ink*0.78f : ink);break;
+            case 34:
+                cjk("\xe5\x85\xa8",k.cx-q.letter*0.62f,k.cy,q.letter*0.98f,held ? ink*0.78f : ink);
+                cjk("\xe5\x8d\x8a",k.cx+q.letter*0.62f,k.cy,q.letter*0.98f,held ? ink*0.78f : ink);
+                m.stroke({{0.1f,-0.42f},{-0.1f,0.42f}},w*0.7f).paint(ink,held);
+                break;
+            default: m.stroke({{-0.45f,0},{0.45f,0}},w).paint(ink,held);
+        }
+        else switch(i) {
+            case 28: m.stroke({{-0.3f,0.26f},{-0.38f,0.5f}},w*1.2f).dot(0.32f,-0.04f,w*1.4f).stroke({{0.32f,0.28f},{0.24f,0.5f}},w*1.2f).paint(ink,held);break;
+            case 32: m.stroke({{-0.3f,-0.5f},{-0.66f,0.5f}},w*0.9f).text("?",0.4f,0,{q.letter,q.weight}).paint(ink,held);break;
+            case 33: KeyInk(b.canvas,k.cx,k.cy).text("Space",0,0,word).paint(ink,held);break;
+            case 34: m.stroke({{-0.52f,-0.34f},{-0.46f,-0.04f}},w*1.1f).stroke({{0.32f,-0.34f},{0.32f,-0.06f}},w*1.1f).stroke({{0.56f,-0.34f},{0.56f,-0.06f}},w*1.1f).paint(ink,held);break;
+            default: m.dot(-0.42f,0.32f,w*1.5f).dot(0.42f,-0.1f,w*1.5f).dot(0.42f,0.32f,w*1.5f).paint(ink,held);
+        }
+    }
+    const float z=q.small;
+    const KeyInk::Lettering small{z,q.weight*0.72f,0.95f,6,4.5f};
+    for(int i=0;i<zaurusKeyboardKeys;++i) {
+        const char* text=(japanese ? jp : us)[i];
+        const auto& k=b.t.keys[first+i];
+        const bool word=text[0] && text[1];
+        const float x=k.cx+(word ? 0 : q.markX),y=k.cy+(word || i>=30 ? q.wordY : q.markY);
+        KeyInk m(b.canvas,x,y,z);
+        const float w=small.weight/z;
+        if(japanese && i==33) {
+            cjk("\xe5\x89\x8d\xe5\x80\x99\xe8\xa3\x9c",k.cx-z*2.1f,y,z*1.12f,q.dim);
+            cjk("\xe9\x9f\xb3\xe8\xa8\x93",k.cx+z*2.5f,y,z*1.12f,q.mark);
+        } else if(!*text)continue;
+        else if(static_cast<unsigned char>(*text)>=0x80)cjk(text,k.cx,y,z*1.12f,q.mark);
+        else if(*text=='~')KeyInk(b.canvas,i>=30 ? k.cx : x,y,z).curve({{-0.5f,0.1f},{-0.25f,-0.12f},{0,0},{0.25f,0.12f},{0.5f,-0.1f}},w).paint(q.mark);
+        else if(japanese && *text=='.')m.dot(0,0,w*1.5f).paint(q.mark);
+        else if(*text=='[')m.stroke({{0.2f,-0.5f},{-0.1f,-0.5f,0},{-0.1f,0.4f}},w).paint(q.mark);
+        else if(*text==']')m.stroke({{0.1f,-0.4f},{0.1f,0.5f,0},{-0.2f,0.5f}},w).paint(q.mark);
+        else KeyInk(b.canvas,i>=30 ? k.cx : x,y).text(text,0,0,small).paint(q.mark);
+    }
+}
+
+// The SL-5500 and SL-B500: round keys in an arch over a big round pad, under a curved strip, and the keyboard the
+// strip slides down to show.
+static void paintZaurusArch(Canvas& canvas,const DeviceControlProfile& p,DeviceKeyMask pressed,bool keyboard) {
+    const bool blue=p.style==DeviceControlStyle::zaurusB500;
+    const auto& layout=*zaurusFrontLayout(p.style);
+    const auto& t=layout.traced;
+    const S60Brush b{canvas,p,t,pressed,zaurus5500Map};
+    const Rgb face=blue ? Rgb{186,197,207} : Rgb{202,199,192},line=blue ? Rgb{58,64,72} : Rgb{66,62,58};
+    const Rgb ink=blue ? Rgb{92,98,106} : Rgb{58,56,54};
+    b.fill(blue ? Rgb{58,58,68} : Rgb{176,175,176});
+    if(keyboard) {
+        paintSeam(canvas,t.body[1],1.3f,blue ? Rgb{176,184,192} : Rgb{206,204,200},1,true);
+        paintSurface(canvas,t.body[1],blue ? Rgb{74,82,86} : Rgb{42,43,56},1.5f);
+        const CapLook light{blue ? Rgb{222,223,224} : Rgb{226,220,208},4,0.22f,0.5f},purple{Rgb{64,64,150},4,0.25f,0.35f};
+        paintZaurusKeys(b,layout.keyboard,ZaurusKeysLook{light,purple,purple,Rgb{24,26,32},Rgb{36,37,42},Rgb{240,240,246},
+            Rgb{226,184,66},Rgb{206,208,210},0.8f,6.9f,6.1f,4.3f,0.62f,-8,-9,-11,true},blue);
+        if(blue)paintCjkText(canvas,CjkScript::japanese,"\xe3\x82\xb9\xe3\x83\x9a\xe3\x83\xbc\xe3\x82\xb9",120.8f,83.6f,4.8f,Rgb{206,208,210});
+    }
+    paintSeam(canvas,t.body[0],0.45f,line,0.9f);
+    b.shell(t.body[0],face,5,-0.06f);
+    for(int i=0;i<7;++i)paintSeam(canvas,t.keys[i],0.75f,line,1,true,6);
+    for(int i=0;i<7;++i)paintCap(canvas,t.keys[i],CapLook{face*1.015f,3.5f,0.14f,0.55f},b.down(i));
+    auto icon=[&](int i,float size) {return KeyInk(canvas,t.keys[i].cx,t.keys[i].cy,size);};
+    {auto m=icon(0,blue ? 12.5f : 14.5f);(blue ? inkSharpMonth(m) : ink5500Pages(m)).paint(ink,b.down(0));}
+    {auto m=icon(1,14);(blue ? inkSharpPerson(m) : ink5500Person(m)).paint(ink,b.down(1));}
+    {auto m=icon(2,13.5f);(blue ? inkSharpMenu(m) : ink5500Menu(m)).paint(ink,b.down(2));}
+    {auto m=icon(3,13.5f);(blue ? inkSharpMail(m) : ink5500Mail(m)).paint(ink,b.down(3));}
+    {auto m=b.at(621,331,16);(blue ? inkSharpHouse(m) : ink5500House(m)).paint(ink,b.down(4));}
+    b.at(321,568,1).text("Cancel",0,0,{8.2f,0.55f,0.82f,6,4.5f}).paint(ink,b.down(5));
+    b.at(921,562,1).text("OK",0,0,{8.2f,0.55f,0.95f,6,4.5f}).paint(ink,b.down(6));
+    b.at(231,657,1).text("On/Off",0,0,{6.8f,0.45f,0.92f,6,4.5f}).paint(ink);
+    {auto m=b.at(918,454,13);inkBulb(m).paint(ink);}
+    if(blue) {auto m=b.at(270,482,10.5f);inkMicrophone(m).paint(ink);}
+    // The pad: a flat metal ring with four dots, dished round a dome.
+    const float cx=t.padX,cy=t.padY,R=t.padR,ring=blue ? R-1.6f : R-4;
+    const Rgb metal=blue ? Rgb{104,104,106} : Rgb{182,180,184},dome=blue ? Rgb{40,41,45} : Rgb{188,188,192};
+    b.disc(cx,cy,R,[&](float,float,Rgb) {return blue ? Rgb{40,42,46} : Rgb{22,22,28};});
+    b.disc(cx,cy,ring,[&](float x,float y,Rgb) {
+        const float dx=x-cx,dy=y-cy,r=std::hypot(dx,dy),aim=-(0.42f*dx+0.9f*dy)/std::max(1.f,r);
+        const float rim=clamp01((r-ring+3)/3),dish=clamp01(1-std::fabs(r-21.5f)/4.5f);
+        return metal*(1+0.03f*aim+0.22f*rim*aim-0.24f*dish*aim)+Rgb{2,2,2}*speckle(x,y);
+    });
+    b.pressPad(Rgb{20,22,28},0.3f);
+    for(int i=0;i<4;++i)
+        b.disc(cx+(i==2 ? -1 : i==3 ? 1 : 0)*28.6f,cy+(i==0 ? -1 : i==1 ? 1 : 0)*28.6f,1,[&](float,float,Rgb) {return blue ? Rgb{190,190,192} : Rgb{74,72,78};});
+    b.disc(cx,cy,17.4f,[&](float,float,Rgb) {return dome*(blue ? 0.45f : 0.42f);});
+    const bool in=b.down(t.pad[4]);
+    b.disc(cx,cy,16.4f,[&](float x,float y,Rgb) {
+        const float dx=(x-cx)/16.4f,dy=(y-cy)/16.4f,r=std::hypot(dx,dy),aim=-(0.42f*dx+0.9f*dy);
+        const float glint=clamp01(1-std::hypot(dx+0.24f,dy+0.36f)/0.5f);
+        Rgb c=dome*(1+0.3f*aim*r);
+        c=mix(c,Rgb{255,255,255},(blue ? 0.42f : 0.62f)*glint*glint*(3-2*glint));
+        return in ? c*0.75f : c;
+    });
+}
+
+// The SL-6000L: a black panel with a row of dark app keys, silver keys either side of a chrome ring, and the silver
+// keyboard it slides down to show.
+static void paintZaurus6000(Canvas& canvas,const DeviceControlProfile& p,DeviceKeyMask pressed,bool keyboard) {
+    const auto& layout=*zaurusFrontLayout(p.style);
+    const auto& t=layout.traced;
+    const S60Brush b{canvas,p,t,pressed,zaurus6000Map};
+    const Rgb panel{35,38,49},white{232,235,240},ink{50,52,58};
+    canvas.paint(-1e4f,-1e4f,1e4f,1e4f,[](float,float) {return 1.f;},[&](float,float,Rgb) {return panel;});
+    if(keyboard) {
+        const float foot=float(p.keyboardHeight);
+        canvas.paint(-1e4f,-1e4f,1e4f,foot+1,[&](float,float y) {return canvas.edge(y-foot);},[&](float x,float y,Rgb) {
+            return Rgb{190,193,199}*(1-0.3f*clamp01(1-(foot-y)/3))+Rgb{2,2,2}*speckle(x,y);
+        });
+        const CapLook silver{Rgb{202,205,210},4,0.24f,0.7f};
+        const Rgb red{172,44,52};
+        paintZaurusKeys(b,layout.keyboard,ZaurusKeysLook{silver,silver,CapLook{red,4,0.24f,0.4f},Rgb{84,88,98},ink,ink,red,ink,
+            1.1f,12.4f,10.4f,6.8f,0.85f,-10,-19.6f,-20.2f,false},true);
+        KeyInk(canvas,t.keys[layout.keyboard+30].cx,t.keys[layout.keyboard+30].cy).text("Fn",0,0,{10.4f,0.75f,0.95f,6,4.5f}).paint(Rgb{250,244,244},b.down(layout.keyboard+30));
+        paintCjkText(canvas,CjkScript::japanese,"\xe3\x82\xb9\xe3\x83\x9a\xe3\x83\xbc\xe3\x82\xb9",t.keys[layout.keyboard+33].cx,158.4f,7.6f,ink);
+    }
+    // Every key sits in a fine groove.
+    for(int i=0;i<9;++i)paintSeam(canvas,t.keys[i],2.2f,Rgb{70,74,88},1,true);
+    for(int i=0;i<9;++i)paintSeam(canvas,t.keys[i],1.3f,Rgb{12,13,18},1,true);
+    for(int i=0;i<9;++i) {
+        const bool silver=i==5 || i>=7;
+        paintCap(canvas,t.keys[i],silver ? CapLook{Rgb{206,209,216},7,0.26f,0.7f} : i==6 ? CapLook{Rgb{66,66,74},6,0.3f,0.35f} : CapLook{Rgb{34,37,48},5,0.3f,0.3f},b.down(i));
+    }
+    auto icon=[&](int i,float size) {return KeyInk(canvas,t.keys[i].cx,t.keys[i].cy,size);};
+    {auto m=icon(0,24);inkSharpMonth(m).paint(white,b.down(0));}
+    {auto m=icon(1,23);inkSharpPerson(m).paint(white,b.down(1));}
+    {auto m=icon(2,25);inkSharpHouse(m).paint(white,b.down(2));}
+    {auto m=icon(3,25);inkSharpMenu(m).paint(white,b.down(3));}
+    {auto m=icon(4,24);inkSharpMail(m).paint(white,b.down(4));}
+    icon(5,1).dot(0,0,6.4f).paint(Rgb{44,46,52},b.down(5));
+    {auto m=icon(6,21);inkBulb(m).paint(white,b.down(6));}
+    // The rotate mark beside it: a page turning on its side.
+    b.at(1076,412,1).fill({{-12,-11},{-3,-11},{-3,4},{-12,4}}).fill({{-2,6},{12,6},{12,13},{-2,13}})
+        .curve({{0,-9},{6,-7},{9,-1}},0.9f).fill({{5,-2},{12.5f,-3},{9.6f,3.6f}}).paint(white);
+    icon(7,1).text("Cancel",0,0,{19,1.05f,0.86f,6,4.5f}).paint(ink,b.down(7));
+    icon(8,1).text("OK",0,0,{19,1.05f,0.95f,6,4.5f}).paint(ink,b.down(8));
+    // The ring and its dome.
+    const float cx=t.padX,cy=t.padY,R=t.padR;
+    b.circle(cx,cy,R+1.4f,1,Rgb{70,74,88});
+    b.circle(cx,cy,R+0.2f,1.2f,Rgb{12,13,18});
+    auto silver=[&](float x,float y,float r0,float r1) {
+        const float dx=x-cx,dy=y-cy,r=std::hypot(dx,dy),aim=-(0.42f*dx+0.9f*dy)/std::max(1.f,r);
+        const float out=clamp01((r-r1+7)/7),inner=clamp01((r0+6-r)/6);
+        return Rgb{204,207,213}*(1+0.04f*aim+0.2f*out*out*aim-0.2f*inner*aim);
+    };
+    b.disc(cx,cy,R,[&](float x,float y,Rgb) {return silver(x,y,37,R);});
+    b.pressPad(Rgb{20,22,28},0.3f);
+    for(int i=0;i<4;++i) {
+        const float ux=i==2 ? -1.f : i==3 ? 1.f : 0.f,uy=i==0 ? -1.f : i==1 ? 1.f : 0.f;
+        KeyInk(canvas,cx+ux*61,cy+uy*61).stroke({{-5*ux,-5*uy},{5*ux,5*uy}},0.8f).paint(Rgb{104,107,116},b.down(t.pad[i]));
+    }
+    b.disc(cx,cy,33.6f,[&](float,float,Rgb) {return Rgb{66,69,78};});
+    const bool in=b.down(t.pad[4]);
+    b.disc(cx,cy,32.2f,[&](float x,float y,Rgb) {
+        const float dx=(x-cx)/32.2f,dy=(y-cy)/32.2f,r=std::hypot(dx,dy),aim=-(0.42f*dx+0.9f*dy);
+        const float glint=clamp01(1-std::hypot(dx+0.2f,dy+0.3f)/0.75f);
+        const Rgb c=mix(Rgb{186,190,198}*(1+0.26f*aim*r),Rgb{255,255,255},0.6f*glint*glint*(3-2*glint));
+        return in ? c*0.75f : c;
+    });
+}
+
+// The SL-A300: two plates and a square pad in one recessed strip.
+static void paintZaurusA300(Canvas& canvas,const DeviceControlProfile& p,DeviceKeyMask pressed) {
+    const auto& t=*tracedKeys(p.style);
+    const S60Brush b{canvas,p,t,pressed,zaurusA300Map};
+    const Rgb body{216,220,224},plate{226,229,232},line{92,97,104},ink{84,88,94};
+    b.fill(body);
+    // The recess: its floor a little darker, shadowed along the top and lit along the foot.
+    const auto& recess=OutlineTile::get(canvas,t.body[0],6);
+    paintOver(canvas,t.body[0],1,[&](float x,float y) {return canvas.edge(recess(x,y)-0.6f);},[&](float x,float y,Rgb c) {
+        const float d=recess(x,y);
+        const auto f=recess.facing(x,y);
+        const float edge=clamp01(1-std::fabs(d)/1.3f),towards=0.42f*f[0]+0.9f*f[1];
+        const Rgb floor=mix(c,body*0.965f,canvas.edge(d));
+        return towards<0 ? mix(floor,Rgb{112,117,124},-0.85f*towards*edge) : mix(floor,Rgb{255,255,255},0.9f*towards*edge);
+    });
+    for(int i=1;i<3;++i)paintSeam(canvas,t.body[i],0.55f,line,1,true);
+    for(int i=1;i<3;++i)paintCap(canvas,t.body[i],CapLook{plate,3,0.12f,0.5f},false);
+    // Half a plate gives when it's pressed.
+    for(int i=0;i<4;++i)if(b.down(i)) {
+        const auto& d=OutlineTile::get(canvas,t.keys[i],6);
+        paintOver(canvas,t.keys[i],0,[&](float x,float y) {return canvas.edge(d(x,y))*0.24f;},[](float,float,Rgb) {return Rgb{20,24,30};});
+    }
+    // Words over embossed marks, and a fine rule between the halves.
+    static const char* const words[4]={"Home","Cancel","OK","Menu"};
+    constexpr float at[4]={255,442,1007,1197};
+    const Rgb emboss{150,156,164},glow{250,251,252};
+    for(int i=0;i<4;++i) {
+        b.at(at[i],184,1).text(words[i],0,0,{6.6f,0.55f,0.9f,6,4.5f}).paint(ink,b.down(i));
+        for(int lit=1;lit>=0;--lit) {
+            const auto q=b.map.at(at[i],262);
+            KeyInk m(canvas,q.x+0.5f*lit,q.y+0.6f*lit,14.5f);
+            const float w=0.045f;
+            if(i==0) {
+                m.stroke({{-0.56f,-0.1f},{0,-0.46f,0},{0.56f,-0.1f}},w).stroke({{-0.4f,-0.16f},{-0.4f,0.42f,0},{0.4f,0.42f,0},{0.4f,-0.16f}},w);
+                m.stroke({{0,0.06f},{0.22f,0.06f},{0.22f,0.42f},{0,0.42f}},w,-1,true);
+            } else if(i==1)m.stroke({{-0.34f,-0.34f},{0.34f,0.34f}},0.09f).stroke({{0.34f,-0.34f},{-0.34f,0.34f}},0.09f);
+            else if(i==2)m.arc(0,0,0.36f,0,360,0.06f);
+            else inkSharpMenu(m);
+            m.paint(lit ? glow : emboss,b.down(i));
+        }
+    }
+    for(float x:{352.f,1104.f}) {
+        b.at(x,184,1).dot(0,0,0.8f).paint(ink);
+        b.at(x+2,246,1).stroke({{0,-9},{0,9}},0.5f).paint(glow);
+        b.at(x,246,1).stroke({{0,-9},{0,9}},0.5f).paint(emboss);
+    }
+    // The pad stands in a narrow dark gap.
+    paintSeam(canvas,t.nav,1.2f,Rgb{34,37,42},1,true);
+    paintCap(canvas,t.nav,CapLook{plate,4.5f,0.16f,0.6f},false);
+    b.pressPad(Rgb{20,24,30},0.24f);
+    constexpr float r=13.2f,w=4.2f;
+    KeyInk(canvas,t.padX,t.padY).fill({{-w,-r},{w,-r},{w,-w},{r,-w},{r,w},{w,w},{w,r},{-w,r},{-w,w},{-r,w},{-r,-w},{-w,-w}}).paint(Rgb{120,125,132},b.down(t.pad[4]));
+    KeyInk(canvas,t.padX,t.padY).fill({{-w+0.7f,-r+0.9f},{w-0.7f,-r+0.9f},{w-0.7f,-w+0.9f},{r-0.7f,-w+0.9f},{r-0.7f,w-0.7f},{w-0.7f,w-0.7f},{w-0.7f,r-0.7f},{-w+0.7f,r-0.7f},{-w+0.7f,w-0.7f},{-r+0.7f,w-0.7f},{-r+0.7f,-w+0.9f},{-w+0.7f,-w+0.9f}})
+        .paint(Rgb{168,173,180},b.down(t.pad[4]));
+}
+
+static void paintZaurusFront(Canvas& canvas,const DeviceControlProfile& p,DeviceKeyMask pressed,const DeviceControlView& view) {
+    // With the keyboard slid away the bar's own rows move up to the top.
+    if(!view.keyboard && p.keyboardTop==0)canvas.originY=-float(p.keyboardHeight);
+    paintTraced(canvas,p,pressed,[&](DeviceKeyMask held) {
+        if(p.style==DeviceControlStyle::a300)paintZaurusA300(canvas,p,held);
+        else if(p.style==DeviceControlStyle::tosa)paintZaurus6000(canvas,p,held,view.keyboard);
+        else paintZaurusArch(canvas,p,held,view.keyboard);
+    },view.keyboard);
+}
+
 // The N93 on its side and an N95's front beside its screen: the upright art, turned a quarter anticlockwise.
 static void paintS60Turned(Canvas& canvas,DeviceControlStyle upright,DeviceKeyMask pressed) {
     const auto& p=s60Layout(upright).profile;
@@ -14657,7 +14930,10 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
     }
     canvas.originX=scaled ? transform.left/transform.scale : beside ? 0 : deviceScreenLeft(profile,view)*u;
     switch(profile.style) {
-        case DeviceControlStyle::tosa: paintTosaControls(canvas, profile, pressed, view); break;
+        case DeviceControlStyle::collie:
+        case DeviceControlStyle::zaurusB500:
+        case DeviceControlStyle::tosa:
+        case DeviceControlStyle::a300: paintZaurusFront(canvas,profile,pressed,view);break;
         case DeviceControlStyle::e2: paintE2Controls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::zire72: paintZire72Controls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::m515: paintM515Controls(canvas,profile,width*u,pressed,m515Look);break;
@@ -14768,10 +15044,8 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::ipaqH3600: paintIpaqH3600Controls(canvas,profile,width*u,pressed,ipaqH3600Look);break;
         case DeviceControlStyle::ipaqH3700: paintIpaqH3600Controls(canvas,profile,width*u,pressed,ipaqH3700Look);break;
         case DeviceControlStyle::ipaqH3800: paintIpaqH3800Controls(canvas,profile,width*u,pressed);break;
-        case DeviceControlStyle::a300: paintA300Controls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::jornada545: paintJornada540Controls(canvas,profile,width*u,pressed,jornada545Look);break;
         case DeviceControlStyle::jornada548: paintJornada540Controls(canvas,profile,width*u,pressed,jornada548Look);break;
-        case DeviceControlStyle::collie: paintCollieControls(canvas,profile,pressed,view);break;
         case DeviceControlStyle::jornada720:
             paintJornada720Controls(canvas,profile,width*u,pressed,view,jornada720Look);
             break;

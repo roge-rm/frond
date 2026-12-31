@@ -50,7 +50,7 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 nokia9300, nokia9300i, nokia9300Closed, nokia9500, nokia9500Closed, nokiaE90, nokiaE90Closed,
                                 jornada820, newtonMp2x00, collie, tosa, a300, nokia6600, nokia7610, nokia3650, nokia7650,
                                 nokia6630, nokia6680, nokiaN70, nokiaN72, nokiaN90, nokiaE61,
-                                nokiaN93, nokiaN93Twist, nokiaN95, nokiaN95Black, nokiaN95Media, nokiaN95BlackMedia };
+                                nokiaN93, nokiaN93Twist, nokiaN95, nokiaN95Black, nokiaN95Media, nokiaN95BlackMedia, zaurusB500 };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -1289,25 +1289,6 @@ inline const DeviceControlProfile& ipaqH3600Controls(DeviceControlStyle style) {
 // pad in a chrome rim with a faint cross. The silver face ends in a shallow curve at row 292 with
 // the dark underside below it; the dark side grips are outside the strip.
 constexpr int ipaqH3800FaceBottom=292;
-inline const DeviceControlProfile& a300Controls() {
-    using Icon = DeviceControlIcon;
-    static constexpr DeviceButton buttons[] = {
-        {keyIdHard1, {36, 25, 42, 35}, "Home", Icon::home},
-        {keyIdHard2, {187, 72, 42, 35}, "Menu", Icon::menu},
-        {keyIdHard3, {162, 25, 42, 35}, "OK", Icon::ok},
-        {keyIdHard4, {11, 72, 42, 35}, "Cancel", Icon::back},
-        {keyIdUp, {107, 16, 26, 29}, "Up", Icon::up},
-        {keyIdDown, {107, 86, 26, 29}, "Down", Icon::down},
-        {keyIdLeft, {78, 52, 25, 28}, "Left", Icon::left},
-        {keyIdRight, {137, 52, 25, 28}, "Right", Icon::right},
-        {keyIdSelect, {108, 53, 24, 26}, "Select", Icon::select},
-        {keyIdPower, {9, 121, 30, 21}, "Power", Icon::power},
-    };
-    static constexpr DeviceControlProfile profile{240, 150, buttons, std::size(buttons),
-        {}, 0, {}, DeviceControlStyle::a300};
-    return profile;
-}
-
 inline const DeviceControlProfile& ipaqH3800Controls() {
     static const DeviceButton keys[] = {
         {keyIdHard1, {12,122,44,44}, "Calendar", DeviceControlIcon::calendarGrid, 22},
@@ -1357,67 +1338,6 @@ inline const DeviceControlProfile& jornada540Controls(DeviceControlStyle style) 
 // here, scaled down with its proportions kept. A row of short keys on top (Esc, eleven hot keys,
 // On/off), then five rows: a tall Enter across two, the record key left of Q, arrows in the
 // bottom right. The whole strip is the keyboard. Ids are jornada720Key placeholders.
-inline const DeviceControlProfile& collieControls() {
-    using I = DeviceControlIcon;
-    using namespace zaurus;
-    constexpr auto kb = DeviceControlSection::keyboard;
-    static constexpr DeviceButton keys[] = {
-        {keyIdHard1, {12,96,44,20}, "Calendar", I::calendar, 8},
-        {keyIdHard2, {69,96,44,20}, "Address Book", I::contacts, 8},
-        {keyIdHard3, {126,96,44,20}, "Menu", I::menu, 8},
-        {keyIdHard4, {183,96,44,20}, "Mail", I::inbox, 8},
-        {keyIdHome, {20,128,35,23}, "Home", I::home, 10},
-        {keyIdPower, {148,128,35,23}, "Cancel / On-Off", I::power, 10},
-        {collieKeyOk, {190,128,35,23}, "OK", I::ok, 10},
-        {keyIdUp, {111,120,18,10}, "Up", I::up, 2},
-        {keyIdDown, {111,148,18,10}, "Down", I::down, 2},
-        {keyIdLeft, {95,130,16,18}, "Left", I::left, 6},
-        {keyIdRight, {129,130,16,18}, "Right", I::right, 6},
-        {keyIdSelect, {111,130,18,18}, "Select", I::select, 8},
-        {collieLetterKey('q'), {12,3,19,18}, "Q", I::legend, 4, kb},
-        {collieLetterKey('w'), {34,3,19,18}, "W", I::legend, 4, kb},
-        {collieLetterKey('e'), {56,3,19,18}, "E", I::legend, 4, kb},
-        {collieLetterKey('r'), {78,3,19,18}, "R", I::legend, 4, kb},
-        {collieLetterKey('t'), {100,3,19,18}, "T", I::legend, 4, kb},
-        {collieLetterKey('y'), {122,3,19,18}, "Y", I::legend, 4, kb},
-        {collieLetterKey('u'), {144,3,19,18}, "U", I::legend, 4, kb},
-        {collieLetterKey('i'), {166,3,19,18}, "I", I::legend, 4, kb},
-        {collieLetterKey('o'), {188,3,19,18}, "O", I::legend, 4, kb},
-        {collieLetterKey('p'), {210,3,19,18}, "P", I::legend, 4, kb},
-        {collieKeyTab, {12,24,19,18}, "Tab", I::legend, 4, kb},
-        {collieLetterKey('a'), {34,24,19,18}, "A", I::legend, 4, kb},
-        {collieLetterKey('s'), {56,24,19,18}, "S", I::legend, 4, kb},
-        {collieLetterKey('d'), {78,24,19,18}, "D", I::legend, 4, kb},
-        {collieLetterKey('f'), {100,24,19,18}, "F", I::legend, 4, kb},
-        {collieLetterKey('g'), {122,24,19,18}, "G", I::legend, 4, kb},
-        {collieLetterKey('h'), {144,24,19,18}, "H", I::legend, 4, kb},
-        {collieLetterKey('j'), {166,24,19,18}, "J", I::legend, 4, kb},
-        {collieLetterKey('k'), {188,24,19,18}, "K", I::legend, 4, kb},
-        {collieLetterKey('l'), {210,24,19,18}, "L", I::legend, 4, kb},
-        {collieKeyShift, {12,45,19,18}, "Shift", I::legend, 4, kb},
-        {collieLetterKey('z'), {34,45,19,18}, "Z", I::legend, 4, kb},
-        {collieLetterKey('x'), {56,45,19,18}, "X", I::legend, 4, kb},
-        {collieLetterKey('c'), {78,45,19,18}, "C", I::legend, 4, kb},
-        {collieLetterKey('v'), {100,45,19,18}, "V", I::legend, 4, kb},
-        {collieLetterKey('b'), {122,45,19,18}, "B", I::legend, 4, kb},
-        {collieLetterKey('n'), {144,45,19,18}, "N", I::legend, 4, kb},
-        {collieLetterKey('m'), {166,45,19,18}, "M", I::legend, 4, kb},
-        {collieKeyComma, {188,45,19,18}, ",", I::legend, 4, kb},
-        {collieKeyPeriod, {210,45,19,18}, ".", I::legend, 4, kb},
-        {collieKeyFn, {12,66,20,18}, "Fn", I::legend, 4, kb},
-        {collieKeyApostrophe, {35,66,20,18}, "'", I::legend, 4, kb},
-        {collieKeySlash, {58,66,20,18}, "/", I::legend, 4, kb},
-        {collieKeySpace, {81,66,59,18}, "Space", I::legend, 4, kb},
-        {collieKeyRightShift, {143,66,20,18}, "Shift", I::legend, 4, kb},
-        {collieKeyBackspace, {166,66,25,18}, "Del", I::legend, 4, kb},
-        {collieKeyReturn, {194,66,29,18}, "Enter", I::legend, 4, kb},
-    };
-    static const DeviceControlProfile profile{240, 160, keys, std::size(keys), {}, 0, {},
-                                               DeviceControlStyle::collie, 0.3f, 1, 0, 88,
-                                               {}, 0, 0, 0, 0, 0, false, 0};
-    return profile;
-}
-
 inline const DeviceControlProfile& jornada720Controls(DeviceControlStyle style) {
     constexpr auto kb=DeviceControlSection::keyboard;
     static const DeviceButton keys[] = {
@@ -1511,60 +1431,6 @@ constexpr KeyId jornada820Key(unsigned scan) { return KeyId(keyIdGeofoxKeyboard 
 constexpr KeyId jornada820PointerLeft = jornada820Key(0x80), jornada820PointerRight = jornada820Key(0x81);
 constexpr SDL_Rect jornada820Touchpad{218,305,124,86};
 constexpr int jornada820KeyCount = 75;
-
-inline const DeviceControlProfile& tosaControls() {
-    using Section = DeviceControlSection;
-    using Icon = DeviceControlIcon;
-    struct Cap { SDL_Scancode scan; const char* label; int width; };
-    static const auto buttons = [] {
-        std::vector<DeviceButton> result{
-            {keyIdHard1, {16, 21, 70, 31}, "Calendar", Icon::legend, 7},
-            {keyIdHard2, {92, 21, 70, 31}, "Address", Icon::legend, 7},
-            {keyIdHard3, {318, 21, 70, 31}, "Menu", Icon::legend, 7},
-            {keyIdHard4, {394, 21, 70, 31}, "Mail", Icon::legend, 7},
-            {keyIdVoice, {16, 61, 70, 29}, "Record", Icon::legend, 7},
-            {keyIdHotSync, {92, 61, 70, 29}, "Sync", Icon::legend, 7},
-            {keyIdHome, {318, 61, 41, 29}, "Home", Icon::legend, 7},
-            {keyIdBack, {367, 61, 41, 29}, "Back", Icon::legend, 7},
-            {keyIdPower, {416, 61, 48, 29}, "Power", Icon::legend, 7},
-            {keyIdUp, {221, 8, 38, 23}, "Up", Icon::up, 8},
-            {keyIdLeft, {179, 34, 37, 32}, "Left", Icon::left, 9},
-            {keyIdSelect, {221, 34, 38, 32}, "OK", Icon::select, 9},
-            {keyIdRight, {264, 34, 37, 32}, "Right", Icon::right, 9},
-            {keyIdDown, {221, 69, 38, 23}, "Down", Icon::down, 8}
-        };
-        const auto row = [&](int y, std::initializer_list<Cap> caps) {
-            int width = 0;
-            for (const auto& cap : caps) width += cap.width + 4;
-            int x = (480 - width + 4) / 2;
-            for (const auto& cap : caps) {
-                result.push_back({tosaKeyboardKey(cap.scan), {x, y, cap.width, 26},
-                                  cap.label, Icon::legend, 6, Section::keyboard});
-                x += cap.width + 4;
-            }
-        };
-        row(108, {{SDL_SCANCODE_Q,"Q",38}, {SDL_SCANCODE_W,"W",38}, {SDL_SCANCODE_E,"E",38},
-                  {SDL_SCANCODE_R,"R",38}, {SDL_SCANCODE_T,"T",38}, {SDL_SCANCODE_Y,"Y",38},
-                  {SDL_SCANCODE_U,"U",38}, {SDL_SCANCODE_I,"I",38}, {SDL_SCANCODE_O,"O",38},
-                  {SDL_SCANCODE_P,"P",38}, {SDL_SCANCODE_BACKSPACE,"Del",44}});
-        row(139, {{SDL_SCANCODE_TAB,"Tab",44}, {SDL_SCANCODE_A,"A",38}, {SDL_SCANCODE_S,"S",38},
-                  {SDL_SCANCODE_D,"D",38}, {SDL_SCANCODE_F,"F",38}, {SDL_SCANCODE_G,"G",38},
-                  {SDL_SCANCODE_H,"H",38}, {SDL_SCANCODE_J,"J",38}, {SDL_SCANCODE_K,"K",38},
-                  {SDL_SCANCODE_L,"L",38}});
-        row(170, {{SDL_SCANCODE_LSHIFT,"Shift",48}, {SDL_SCANCODE_Z,"Z",33}, {SDL_SCANCODE_X,"X",33},
-                  {SDL_SCANCODE_C,"C",33}, {SDL_SCANCODE_V,"V",33}, {SDL_SCANCODE_B,"B",33},
-                  {SDL_SCANCODE_N,"N",33}, {SDL_SCANCODE_M,"M",33}, {SDL_SCANCODE_COMMA,",",33},
-                  {SDL_SCANCODE_PERIOD,".",33}, {SDL_SCANCODE_RETURN,"Enter",53}});
-        row(201, {{SDL_SCANCODE_F5,"Fn",47}, {SDL_SCANCODE_LCTRL,"Ctrl",48},
-                  {SDL_SCANCODE_SPACE,"Space",160}, {SDL_SCANCODE_SLASH,"/",40},
-                  {SDL_SCANCODE_APOSTROPHE,"'",40}, {SDL_SCANCODE_RSHIFT,"Shift",48}});
-        return result;
-    }();
-    static const DeviceControlProfile profile{
-        480, 238, buttons.data(), buttons.size(), {}, 0, {}, DeviceControlStyle::tosa,
-        0.3f, 1, 0, 139};
-    return profile;
-}
 
 inline const DeviceControlProfile& jornada820Controls() {
     constexpr auto kb = DeviceControlSection::keyboard;
@@ -4102,12 +3968,166 @@ inline const S60Layout& s60Layout(DeviceControlStyle s) {
         default: {static const S60Layout layout(S::nokia6600);return layout;}
     }
 }
+// Sharp's Zauruses with their keys under the screen, traced from straight-on photos: the SL-5500, the SL-B500, the
+// SL-6000L and the SL-A300. The first three slide a keyboard out between the screen and the bar.
+constexpr KeyTrace zaurus5500Map{0.243f,0,-30.9f,0,0.243f,42.9f}, zaurus5500KeyboardMap{0.155f,0,-11.4f,0,0.145f,-30.7f};
+constexpr KeyTrace zaurus6000AppMap{0.47f,0,-77.25f,0,0.47f,66.7f}, zaurus6000Map{0.47f,0,-77.25f,0,0.47f,39.9f};
+constexpr KeyTrace zaurus6000KeyboardMap{0.2286f,0,0,0,0.2f,-11}, zaurusA300Map{0.19f,0,-18.2f,0,0.19f,-4.4f};
+constexpr int zaurusKeyboardKeys=37;
+struct ZaurusFrontLayout {
+    std::vector<DeviceButton> buttons;
+    TracedKeys traced;
+    DeviceControlProfile profile{};
+    int keyboard=0;                            // the first keyboard key, 0 for none
+
+    explicit ZaurusFrontLayout(DeviceControlStyle style) {
+        using S=DeviceControlStyle;
+        using I=DeviceControlIcon;
+        using namespace zaurus;
+        auto& t=traced;
+        auto add=[&](KeyId key,const char* label,I icon,const KeyOutline& o,DeviceControlSection section=DeviceControlSection::main) {
+            t.keys.push_back(o);
+            buttons.push_back({key,o.line.empty() ? SDL_Rect{} : o.bounds(),label,icon,0,section});
+        };
+        auto pad=[&](float x,float y,float r,float inner) {
+            const int n=int(buttons.size());
+            t.pad={n,n+1,n+2,n+3,n+4};
+            t.padX=x;t.padY=y;t.padR=r;t.padInner=inner;
+            add(keyIdUp,"Up",I::up,{});add(keyIdDown,"Down",I::down,{});
+            add(keyIdLeft,"Left",I::left,{});add(keyIdRight,"Right",I::right,{});
+            add(keyIdSelect,style==S::tosa ? "Centre" : "Select",I::select,{});
+            tracedPadButtons(buttons.data(),t);
+        };
+        // The three keyboards have the same keys in the same order, a row of 7 under three of 10.
+        auto keys=[&](const KeyTrace& m,const float (&at)[zaurusKeyboardKeys][2],float w,float h,float power) {
+            // Letters in key order; the gaps are the keys named below.
+            static constexpr char letters[]="QWERTYUIOPASDFGHJKL  ZXCVBNM";
+            static const auto names=[] {
+                std::array<std::array<char,2>,26> n{};
+                for(int i=0;i<26;++i)n[i][0]=char('A'+i);
+                return n;
+            }();
+            keyboard=int(buttons.size());
+            const bool sixth=style==S::tosa,us=style==S::collie;
+            auto id=[&](SDL_Scancode scan,KeyId key) {return sixth ? tosaKeyboardKey(scan) : key;};
+            for(int i=0;i<zaurusKeyboardKeys;++i) {
+                const float x=at[i][0],y=at[i][1];
+                const float half=i<30 ? sixth && i==29 ? 86.f : w : i==33 ? (sixth ? 215.f : 170.f) : sixth ? 92.f : 66.f;
+                const auto k=i<30 || sixth ? m.oval(x,y,half,h,i<30 ? power : i==33 ? 26.f : 11.f) : m.oval(x,y,half,42,i==33 ? 7.f : 3.2f);
+                KeyId key;
+                const char* label;
+                if(i<28 && letters[i]!=' ') {
+                    const char c=letters[i];
+                    label=names[c-'A'].data();
+                    key=id(SDL_Scancode(SDL_SCANCODE_A+c-'A'),collieLetterKey(c));
+                } else switch(i) {
+                    case 19: key=id(SDL_SCANCODE_BACKSPACE,collieKeyBackspace);label="Backspace";break;
+                    case 20: key=id(SDL_SCANCODE_LSHIFT,collieKeyShift);label="Shift";break;
+                    case 28: key=id(SDL_SCANCODE_COMMA,collieKeyComma);label=",";break;
+                    case 29: key=id(SDL_SCANCODE_RSHIFT,collieKeyRightShift);label=us ? "Shift" : ".";break;
+                    case 30: key=id(SDL_SCANCODE_LALT,collieKeyFn);label="Fn";break;
+                    case 31: key=id(SDL_SCANCODE_TAB,collieKeyTab);label="Tab";break;
+                    case 32: key=id(SDL_SCANCODE_SLASH,collieKeySlash);label=us ? "/" : "Characters";break;
+                    case 33: key=id(SDL_SCANCODE_SPACE,collieKeySpace);label="Space";break;
+                    case 34: key=id(SDL_SCANCODE_APOSTROPHE,collieKeyApostrophe);label=us ? "'" : "Full or half width";break;
+                    case 35: key=id(SDL_SCANCODE_PERIOD,collieKeyPeriod);label=us ? "." : "-";break;
+                    default: key=id(SDL_SCANCODE_RETURN,collieKeyReturn);label="Enter";break;
+                }
+                add(key,label,I::legend,k,DeviceControlSection::keyboard);
+            }
+        };
+        if(style==S::a300) {
+            constexpr auto& m=zaurusA300Map;
+            auto box=[&](float x0,float y0,float x1,float y1,float r) {
+                return m.outline({{x0,y0,r},{x1,y0,r},{x1,y1,r},{x0,y1,r}},(x0+x1)/2,(y0+y1)/2);
+            };
+            add(keyIdHard1,"Home",I::home,box(160,137,352,337,1.2f));
+            add(keyIdHard4,"Cancel",I::back,box(352,137,542,337,1.2f));
+            add(keyIdHard3,"OK",I::ok,box(913,137,1104,337,1.2f));
+            add(keyIdHard2,"Menu",I::menu,box(1104,137,1295,337,1.2f));
+            const auto middle=m.at(727.5f,236.5f);
+            t.nav=box(590,98,865,375,2);
+            t.select=box(679,189,776,284,2);
+            pad(middle.x,middle.y,26.3f,9.2f);
+            // The recessed strip and the two plates.
+            t.body.push_back(m.outline({{135,113,2.6f},{545,113,1},{545,60,2.6f},{910,60,2.6f},{910,113,1},{1320,113,2.6f},
+                {1320,365,2.6f},{910,365,1},{910,415,2.6f},{545,415,2.6f},{545,365,1},{135,365,2.6f}},727,236));
+            t.body.push_back(box(160,137,542,337,1.4f));
+            t.body.push_back(box(913,137,1295,337,1.4f));
+            profile={240,82,buttons.data(),buttons.size(),{},0,{},style};
+        } else if(style==S::tosa) {
+            constexpr auto& a=zaurus6000AppMap;
+            constexpr auto& m=zaurus6000Map;
+            // Each outer pair is one capsule, split down its middle.
+            auto capsule=[](const KeyTrace& m,float x0,float y0,float x1,float y1,float left,float right) {
+                return m.outline({{x0,y0,left},{x1,y0,right},{x1,y1,right},{x0,y1,left}},(x0+x1)/2,(y0+y1)/2);
+            };
+            add(keyIdHard1,"Calendar",I::legend,capsule(a,200,237,374,307,16,2.5f));
+            add(keyIdHard2,"Address",I::legend,capsule(a,379,237,555,307,2.5f,16));
+            add(keyIdHome,"Home",I::legend,capsule(a,582,237,768,307,16,16));
+            add(keyIdHard3,"Menu",I::legend,capsule(a,795,237,971,307,16,2.5f));
+            add(keyIdHard4,"Mail",I::legend,capsule(a,976,237,1150,307,2.5f,16));
+            add(keyIdVoice,"Record",I::legend,capsule(m,318,378,502,440,14,14));
+            add(tosaKeyboardKey(SDL_SCANCODE_F5),"Light / Rotate",I::legend,capsule(m,848,378,1032,440,14,14));
+            add(keyIdBack,"Cancel",I::legend,capsule(m,203,523,458,600,18,18));
+            add(tosaKeyboardKey(SDL_SCANCODE_INSERT),"OK",I::legend,capsule(m,892,523,1147,600,18,18));
+            pad(240,m.at(675,562).y,75,31);
+            float at[zaurusKeyboardKeys][2];
+            for(int i=0;i<10;++i) {
+                at[i][0]=162+190.5f*i;at[i][1]=195;
+                at[10+i][0]=204+190.5f*i;at[10+i][1]=385;
+                at[20+i][0]=i<9 ? 162+190.5f*i : 1905.f;at[20+i][1]=575;
+            }
+            constexpr float foot[7]={188,430,675,1045,1415,1660,1905};
+            for(int i=0;i<7;++i) {at[30+i][0]=foot[i];at[30+i][1]=765;}
+            keys(zaurus6000KeyboardMap,at,68,65,7);
+            profile={480,387,buttons.data(),buttons.size(),{},0,{},style,0,1,0,168};
+            profile.keyboardTop=0;
+        } else {
+            constexpr auto& m=zaurus5500Map;
+            constexpr float c=621;
+            const auto cancel=m.outline({{405,508,2.6f},{411,649,4.2f},{310,611},{212,555,3.2f},{290,519}},340,565);
+            add(keyIdHard1,"Calendar",I::calendar,m.circle(220,405,13.4f));
+            add(keyIdHard2,"Address Book",I::contacts,m.circle(375,380,13.4f));
+            add(keyIdHard3,"Menu",I::menu,m.circle(2*c-375,380,13.4f));
+            add(keyIdHard4,"Mail",I::inbox,m.circle(2*c-220,405,13.4f));
+            // Home's foot is cut to a curve round the pad.
+            add(keyIdHome,"Home",I::home,m.outline(keyBothSides({{523,282,1.4f},{719,282,1.4f},{719,406,1.2f},{670,384},{c,377}},c),c,325));
+            add(keyIdPower,"Cancel / On-Off",I::power,cancel);
+            add(collieKeyOk,"OK",I::ok,keyMirrored(cancel,120));
+            pad(120,m.at(c,560).y,40.6f,18.5f);
+            constexpr float at[zaurusKeyboardKeys][2]={{187,376},{332,351},{480,328},{626,312},{771,305},{917,305},{1061,312},{1206,328},{1353,347},{1502,372},
+                {206,520},{351,494},{496,472},{640,458},{785,451},{932,451},{1078,458},{1224,472},{1369,494},{1516,520},
+                {190,668},{334,640},{481,620},{628,605},{773,598},{917,598},{1062,605},{1209,618},{1353,638},{1503,665},
+                {215,811},{394,777},{571,755},{853,745},{1132,755},{1311,777},{1490,809}};
+            keys(zaurus5500KeyboardMap,at,53,47,3);
+            // The bar's face under its curved strip, then the keyboard's plate.
+            t.body.push_back(m.outline({{60,334,0},{240,285},{440,260},{c,254},{802,260},{1002,285},{1182,334,0},{1182,1300,0},{60,1300,0}},c,700));
+            constexpr KeyTrace strip{1,0,0,0,1,0};
+            t.body.push_back(strip.outline({{-6,-60,0},{246,-60,0},{246,100,0},{190,92},{120,89},{50,92},{-6,100,0}},120,40));
+            profile={240,226,buttons.data(),buttons.size(),{},0,{},style,0,1,0,100};
+            profile.keyboardTop=0;
+        }
+    }
+    ZaurusFrontLayout(const ZaurusFrontLayout&)=delete;
+};
+inline const ZaurusFrontLayout* zaurusFrontLayout(DeviceControlStyle s) {
+    using S=DeviceControlStyle;
+    switch(s) {
+        case S::collie: {static const ZaurusFrontLayout layout(s);return &layout;}
+        case S::zaurusB500: {static const ZaurusFrontLayout layout(s);return &layout;}
+        case S::tosa: {static const ZaurusFrontLayout layout(s);return &layout;}
+        case S::a300: {static const ZaurusFrontLayout layout(s);return &layout;}
+        default: return nullptr;
+    }
+}
 // The traced keys a style's art is drawn and hit from, null for one without them.
 inline const TracedKeys* tracedKeys(DeviceControlStyle s) {
     using S=DeviceControlStyle;
     if(s==S::ngage || s==S::ngageQd)return &ngageLayout(s).traced;
     if(s>=S::nokia6600 && s<=S::nokiaN95BlackMedia)return &s60Layout(s).traced;
     if(const auto* treo=treoLayout(s))return &treo->traced;
+    if(const auto* front=zaurusFrontLayout(s))return &front->traced;
     return nullptr;
 }
 
@@ -5140,14 +5160,15 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::ipaqH3600: return ipaqH3600Controls(DeviceControlStyle::ipaqH3600);
         case DeviceArt::ipaqH3700: return ipaqH3600Controls(DeviceControlStyle::ipaqH3700);
         case DeviceArt::ipaqH3800: return ipaqH3800Controls();
-        case DeviceArt::a300: return a300Controls();
+        case DeviceArt::a300: return zaurusFrontLayout(DeviceControlStyle::a300)->profile;
         case DeviceArt::jornada545: return jornada540Controls(DeviceControlStyle::jornada545);
         case DeviceArt::jornada548: return jornada540Controls(DeviceControlStyle::jornada548);
-        case DeviceArt::collie: return collieControls();
+        case DeviceArt::collie: return zaurusFrontLayout(DeviceControlStyle::collie)->profile;
+        case DeviceArt::zaurusB500: return zaurusFrontLayout(DeviceControlStyle::zaurusB500)->profile;
         case DeviceArt::jornada720: return jornada720Controls(DeviceControlStyle::jornada720);
         case DeviceArt::jornada728: return jornada720Controls(DeviceControlStyle::jornada728);
         case DeviceArt::jornada820: return jornada820Controls();
-        case DeviceArt::tosa: return tosaControls();
+        case DeviceArt::tosa: return zaurusFrontLayout(DeviceControlStyle::tosa)->profile;
         case DeviceArt::mobilePro900: return mobilePro900Controls();
         case DeviceArt::mobilePro790: return mobilePro900Controls(DeviceControlStyle::mobilePro790);
         case DeviceArt::mobilePro700: return mobilePro900Controls(DeviceControlStyle::mobilePro700);

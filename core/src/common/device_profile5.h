@@ -68,7 +68,7 @@ enum class DeviceArt { none, tx, e2, zire72, m515, iiix, tg50, zodiac, hpIpaq210
                        nokia9300, nokia9300i, nokia9300Closed, nokia9500, nokia9500Closed, nokiaE90, nokiaE90Closed,
                        jornada820, newtonMp2x00, collie, tosa, a300, nokia6600, nokia7610, nokia3650, nokia7650,
                                 nokia6630, nokia6680, nokiaN70, nokiaN72, nokiaN90, nokiaE61, nokiaN90Closed,
-                                nokiaN93, nokiaN93Twist, nokiaN95, nokiaN95Black, nokiaN95Media, nokiaN95BlackMedia, nokiaN93Closed };
+                                nokiaN93, nokiaN93Twist, nokiaN95, nokiaN95Black, nokiaN95Media, nokiaN95BlackMedia, nokiaN93Closed, zaurusB500 };
 // Settings and peripherals a device supports; the desktop and core gate on these.
 // backgroundPanel: the device menu keeps the machine running without drawing and fences its audio.
 // modem: a Hayes modem for the serial port, snap-on on the Palms and on the serial cable on the Psions (the core's
@@ -1439,7 +1439,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      0, 0, 416000000},
     {deviceTypeZaurusB500, "sharp-zaurus-sl-b500", "Sharp Zaurus SL-B500", DeviceGroup5::sharp, 200212,
      DeviceCohort5::spitzNand, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
-     DeviceBoard5::pxa25xPoodle, DeviceArt::collie,
+     DeviceBoard5::pxa25xPoodle, DeviceArt::zaurusB500,
      {.network = false, .keyboard = true, .serial = true, .usb = true, .fastAudio = false,
       .infrared = true, .bluetooth = false, .sound = true, .microphone = true},
      8u << 20, 528u * 32 * 4096, 32u << 20, 32u << 20, DisplayMode::mode_240x320,
