@@ -189,8 +189,8 @@ struct S3cSdCard {
 };
 
 // How long the card itself takes, beyond the bus. Both times are fitted to one 1 GB card in an iPAQ rx5915, a 1 MB
-// file written in 881 ms and read back in 176 ms, and stand for any card. pageBlocks is a choice
-// too: 4 KB is the page size that also gives that card's 5 to 9 ms for a short flushed write.
+// file written in 881 ms and read back in 176 ms, and stand for any card. pageBlocks is a choice too: 4 KB is the page
+// size that also gives that card's 5 to 9 ms for a short flushed write.
 struct S3cSdCardTiming {
     static constexpr uint32_t pageBlocks = 8;  // 512-byte blocks in a flash page
     static constexpr uint64_t pageReadNs = 275000, pageProgramNs = 2665000;
@@ -251,6 +251,11 @@ public:
         a.Do32(pageBlock).Do8(polls);
         a.Require(step <= stepBusyCheck && (step == stepNone) == (dataDue == UINT64_MAX) && polls <= waitPolls, "SDI time");
     }
+    // Whether a loaded transfer is one that start and advance can leave: room in the block for the next byte, or a full
+    // one on its way to the card.
+    bool transferFits() const;
+    // Whether the loaded times are no further past savedNs, the time of the save, than the longest waits there are.
+    bool timesFit(uint64_t savedNs) const;
     void clearTime() {
         stopData();
         commandDue = UINT64_MAX;

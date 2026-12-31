@@ -29,6 +29,30 @@ namespace {
     // with its CRC, and the gap and CRC status after a written one. ASSUMPTION "SD response gap": 8 clocks between
     // a command and its response, where a card may take 2 to 64, and between a response and written data.
     constexpr uint32_t commandClocks = 48, timeoutClocks = 64, gapClocks = 8, frameClocks = 18, crcStatusClocks = 7;
+    // The slowest card clock a guest can set, in Hz: a 12 MHz crystal, the PLL, HCLK and PCLK at their lowest and
+    // SDIPRE 255.
+    constexpr uint64_t slowestHz = 90;
+}
+
+bool S3cSdi::transferFits() const {
+    if (!active) return step == stepNone || step == stepBusyCheck;
+    if (((regs[sdidcon] >> 12) & 3) < 2 || (!blocksLeft && step != stepProgram)) return false;
+    if (step == stepSend || step == stepProgram) return !receiving() && blockSize && position == blockSize;
+    return position < blockSize && (step == stepNone || (step == stepReceive && receiving()));
+}
+
+bool S3cSdi::timesFit(uint64_t savedNs) const {
+    auto within = [&](uint64_t ns, uint64_t most) { return ns <= savedNs || ns - savedNs <= most; };
+    auto slowest = [](uint64_t n) { return (n * 1000000000 + slowestHz - 1) / slowestHz; };
+    constexpr uint64_t program = S3cSdCardTiming::pageProgramNs;
+    if (lineFree > savedNs || !within(busyUntil, program)) return false;
+    // The longest command has a 136-bit response.
+    if (commandDue != UINT64_MAX && !within(commandDue, slowest(commandClocks + gapClocks + 136))) return false;
+    if (step == stepNone) return true;
+    if (step == stepProgram || step == stepBusyCheck) return within(dataDue, program);
+    // A block waits for the card's last programming first.
+    return within(dataDue, program + S3cSdCardTiming::pageReadNs +
+                               slowest(gapClocks + uint64_t(blockSize) * 8 + frameClocks + crcStatusClocks));
 }
 
 // Guest time n card clocks take.
@@ -73,9 +97,7 @@ void S3cSdi::cardRemoved() {
 bool S3cSdi::receiving() const { return ((regs[sdidcon] >> 12) & 3) == 2; }
 
 uint32_t S3cSdi::available() const {
-    if (!active) return 0;
-    if (receiving()) return loaded ? std::min(fifoBytes, blockSize - position) : 0;
-    if (step != stepNone) return 0;
+    if (!active || position >= blockSize || (receiving() ? !loaded : step != stepNone)) return 0;
     return std::min(fifoBytes, blockSize - position);
 }
 
@@ -223,7 +245,7 @@ uint32_t S3cSdi::pop(unsigned bytes) {
     uint32_t value = 0;
     const bool typeB = regs[sdicon] & conByteOrder;
     for (unsigned i = 0; i < bytes; ++i) {
-        if (!active || !receiving() || !loaded) break;
+        if (!active || !receiving() || !loaded || position >= blockSize) break;
         const uint32_t b = block[position++];
         // Type A puts the first byte in bits 7:0, type B in the access's top byte.
         value |= typeB ? b << (8 * (bytes - 1 - i)) : b << (8 * i);
@@ -237,9 +259,9 @@ uint32_t S3cSdi::pop(unsigned bytes) {
 void S3cSdi::push(unsigned bytes, uint32_t value) {
     const bool typeB = regs[sdicon] & conByteOrder;
     for (unsigned i = 0; i < bytes; ++i) {
-        if (!active || receiving() || step != stepNone) break;
+        if (!active || receiving() || step != stepNone || position >= blockSize) break;
         block[position++] = uint8_t(typeB ? value >> (8 * (bytes - 1 - i)) : value >> (8 * i));
-        if (position == blockSize) sendBlock();
+        if (position >= blockSize) sendBlock();
     }
 }
 

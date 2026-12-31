@@ -2221,6 +2221,7 @@ namespace {
         sdi.runState(a);
         if (version >= 2) sdi.timeState(a);
         else sdi.clearTime();
+        a.Require(sdi.transferFits(), "SDI transfer");
     }
     // The Wi-Fi chip and the access point, its own section so states saved before it load with the chip off.
     constexpr uint32_t secWifi = stateFourcc("ACXW"), wifiStateVersion = 1;
@@ -2529,6 +2530,7 @@ bool S3c2442Machine::loadState(const uint8_t* data, size_t size, std::string& wh
     uint32_t wake = 0;
     machineCounts(a, counts, std::size(counts), flags, std::size(flags), wake);
     if (!done(a, "machine counts")) return false;
+    if (!blocks.sdi.timesFit(counts[3])) { why = "a saved SD card time is out of range"; return false; }
 
     // Nothing from here on can fail. No cpuIrq call, so the restored lines make no new edge.
     if (pcStopsArmed) setPcStops(nullptr, 0);
