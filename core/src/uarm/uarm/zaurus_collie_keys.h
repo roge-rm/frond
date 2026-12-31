@@ -72,6 +72,11 @@ constexpr CollieKeyPosition collieKeyPosition(KeyId key) {
     return scan && scan != collieCradleSyncScan ? CollieKeyPosition{(scan - 1) % 16, (scan - 1) / 16, true} : CollieKeyPosition{};
 }
 
+// The SL-B500 and SL-5600 kernels read Home at scan 3 and every other key where the SL-5500 has it.
+constexpr CollieKeyPosition poodleKeyPosition(KeyId key) {
+    return key == keyIdHome ? CollieKeyPosition{2, 0, true} : collieKeyPosition(key);
+}
+
 }  // namespace zaurus
 
 #endif
