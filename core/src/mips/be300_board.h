@@ -29,6 +29,11 @@ struct Be300Board : MipsBus {
         else asic[0x1324] &= ~16u;
         interrupt(7, (asic[0x1324] & asic[0x132c]) != 0);
     }
+    // EP1 is empty after a full poll interval. usb.dll acknowledges the old event just after its command.
+    void usbSent() {
+        asic[0x1454] |= 16;
+        dockClocks = 0;
+    }
     // COM7 bulk OUT uses the receive FIFO. EP1 bulk IN uses the RAM DMA ring.
     void usbPoll() {
         if (!(asic[0x1308]&1) || asic[0x14d8]) return;
@@ -155,10 +160,31 @@ struct Be300Board : MipsBus {
     struct Times {
         unsigned fill = 6, copy = 11, glyph = 29, line = 21;
         unsigned programUs = 200, eraseUs = 2000, readUs = 10, byteNs = 50;
+        unsigned resetUs = 5, resetProgramUs = 10, resetEraseUs = 500;
     } times;
-    // PClocks left. A page read only delays the DMA that follows it.
+    // PClocks left, always under a second. A page read only delays the DMA that follows it.
     uint64_t drawBusy{}, lineBusy{}, nandBusy{}, dmaBusy{}, readBusy{};
     void clearBusy() { drawBusy = lineBusy = nandBusy = dmaBusy = readBusy = 0; }
+    // The drivers wait before each command. One that comes early runs after the work
+    // still pending, and the cap keeps a guest that never waits inside the saved range.
+    uint64_t queued(uint64_t busy, uint64_t clocks) const {
+        return std::min<uint64_t>(busy + clocks, units.hz - 1);
+    }
+    void spend(uint64_t clocks) {
+        for (auto busy : {&drawBusy, &lineBusy, &nandBusy, &dmaBusy, &readBusy})
+            *busy -= std::min(*busy, clocks);
+    }
+    // Pending work goes on while the CPU hibernates and only the RTC counts.
+    void forwardTicks(uint64_t ticks) {
+        units.forwardTicks(ticks);
+        spend(std::min<uint64_t>(ticks, 32768) * units.hz / 32768);
+    }
+    bool wakeAlarm(MipsCpu& cpu) {
+        auto ticks = units.alarmTicks();
+        if (!units.wakeAlarm(cpu)) return false;
+        spend(std::min<uint64_t>(ticks, 32768) * units.hz / 32768);
+        return true;
+    }
     uint64_t nandClocks(unsigned us) const {
         return (uint64_t(us) * units.hz + 999999) / 1000000;
     }
@@ -195,12 +221,20 @@ struct Be300Board : MipsBus {
             if (raw.size() == 528 * 32768) {
                 auto p = raw.data() + page * 528;
                 if (byte == 0x10 && command == 0x80 && addressBytes == 3) {
-                    nandBusy = nandClocks(times.programUs);
+                    nandBusy = queued(nandBusy, nandClocks(times.programUs));
                     for (unsigned i = 0; i < 528; ++i) p[i] &= buffer[i];
                 }
                 if (byte == 0xd0 && command == 0x60 && addressBytes == 2) {
-                    nandBusy = nandClocks(times.eraseUs);
+                    nandBusy = queued(nandBusy, nandClocks(times.eraseUs));
                     std::memset(raw.data() + (page & ~31u) * 528, 255, 32 * 528);
+                }
+                // A reset cuts the wait to the datasheet's 5, 10 or 500 us maximum. Only
+                // an erase has more than a program left. A second reset does nothing.
+                if (byte == 0xff && command != 0xff) {
+                    auto left = nandClocks(!nandBusy ? times.resetUs : nandBusy > nandClocks(times.programUs)
+                        ? times.resetEraseUs : times.resetProgramUs);
+                    nandBusy = nandBusy ? std::min(nandBusy, left) : left;
+                    readBusy = 0;
                 }
             }
             command = byte;
@@ -405,9 +439,7 @@ struct Be300Board : MipsBus {
             clocks += wait;
             sample(wait);
         }
-        if (drawBusy | lineBusy | nandBusy | dmaBusy | readBusy)
-            for (auto busy : {&drawBusy, &lineBusy, &nandBusy, &dmaBusy, &readBusy})
-                *busy -= std::min<uint64_t>(*busy, clocks);
+        if (drawBusy | lineBusy | nandBusy | dmaBusy | readBusy) spend(clocks);
         if (cf.link && (asic[0xa000]&1) && cf.link->advance(clocks,units.hz)) cfIrq();
         if (cf.camera.inserted && (asic[0xa000]&1) && cf.camera.advance(clocks,units.hz)) cfIrq();
         sound(clocks);
@@ -538,7 +570,7 @@ struct Be300Board : MipsBus {
         asic[0x234] = 0;
         if (!w || w > 256 || !h || h > 2048) return;
         const unsigned rates[] = {times.fill, times.copy, times.glyph, 0};
-        if (rates[mode & 3]) drawBusy = uint64_t(rates[mode & 3]) * w * h;
+        drawBusy = queued(drawBusy, uint64_t(rates[mode & 3]) * w * h);
         const unsigned bytes = 2*w, left = dx < 0 ? bytes - 2 : 0;
         uint8_t fill[512];
         if ((mode & 3) == 0) {
@@ -614,7 +646,7 @@ struct Be300Board : MipsBus {
                      column <= 528 && n <= 528 - column;
         // At most one page, so the product fits.
         if (valid && n && !(asic[0x1cd4] & 1))
-            dmaBusy = readBusy + (uint64_t(n) * times.byteNs * units.hz + 999999999) / 1000000000;
+            dmaBusy = queued(std::max(dmaBusy, readBusy), (uint64_t(n) * times.byteNs * units.hz + 999999999) / 1000000000);
         if (valid) transfer(ram.data() + offset, n, asic[0x1cd4] & 1);
         asic[0x1cd0] = 0;
         asic[0x1cf4] = valid ? 1 : 2;
@@ -630,9 +662,9 @@ struct Be300Board : MipsBus {
             return static_cast<Be300Board&>(bus).batchSilent;
         return false;
     }
-    // A program, erase or page read starts its wait on this latch write.
+    // A program, erase, reset or page read changes a wait on this latch write.
     bool startsNand(uint8_t value) const {
-        return asic[0xa414] == 3 ? value == 0x10 || value == 0xd0 : asic[0xa414] == 6 && addressBytes == 2;
+        return asic[0xa414] == 3 ? value == 0x10 || value == 0xd0 || value == 0xff : asic[0xa414] == 6 && addressBytes == 2;
     }
     // NAND data transfers advance the buffer without changing RAM,
     // timers or IRQs. Keep the normal transfer and parity updates.
@@ -718,7 +750,7 @@ struct Be300Board : MipsBus {
                 uint8_t data[8]{};
                 transfer(data, n, false);
                 v = load(data, n);
-            } else if (a == 0xa420 && command == 0x70) v = status;
+            } else if (a == 0xa420 && command == 0x70) v = nandBusy ? status & ~0x40u : status;
             else v = load(&asic[a], n);
             if ((a == 0x234 && drawBusy) || (a == 0xa00 && lineBusy) || (a == 0x1cd0 && dmaBusy)) v |= 1;
             if (a == 0xa440 && nandBusy) v &= ~1ull;
@@ -782,7 +814,7 @@ struct Be300Board : MipsBus {
             if (dock && asic[0x8010] == 12 && a >= 0x1300 && a < 0x1500) {
                 if (a == 0x1490) {
                     if (v & 1) asic[0x146c] |= 8;
-                    if (v & 4) asic[0x1454] |= 16;
+                    if (v & 4) usbSent();
                     if (v & 16) asic[0x1324] |= 8;
                     asic[a] = 0;
                 }
@@ -793,7 +825,7 @@ struct Be300Board : MipsBus {
                     unsigned size = asic[0x131c];
                     if (size <= 64 && offset <= ram.size()-size) {
                         for (unsigned i=0;i<size;++i) dock->byte(ram[offset+i],true);
-                        asic[0x1454] |= 16;  // EP1 packet sent, let usb.dll queue the next one.
+                        usbSent();
                         asic[0x1324] |= 2;
                     }
                     asic[0x130c] = 0;
@@ -817,7 +849,7 @@ struct Be300Board : MipsBus {
                 uint64_t size = load(&asic[0xa08],4)*4;
                 if (src+size <= ram.size() && dst+size <= asic.size()-frame) {
                     std::memcpy(asic.data()+frame+dst, ram.data()+src, size);
-                    lineBusy = size / 2 * times.line;
+                    lineBusy = queued(lineBusy, size / 2 * times.line);
                 }
                 asic[a] = 0;
             }
