@@ -21,6 +21,13 @@ namespace Dynarmic::A32 {
 class LocationDescriptor;
 struct TranslateCallbacks;
 
+// Capture only plain instructions already fetched by the translator, including
+// the conditional branch that starts the next block.
+struct LoopTrace {
+    std::uint32_t words[8];
+    unsigned size = 0;
+};
+
 struct TranslationOptions {
     ArchVersion arch_version;
 
@@ -72,6 +79,12 @@ struct TranslationOptions {
     bool psr_immediate_callback = false;
 
     bool be32_word_invariant = false;
+
+    bool frond_subcc = false;
+
+    /// First ARM word for register arithmetic matching. Zero when a translation hook added IR.
+    std::uint32_t* frond_plain_head = nullptr;
+    LoopTrace* loop_trace = nullptr;
 };
 
 /**

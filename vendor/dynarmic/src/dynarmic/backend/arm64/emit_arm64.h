@@ -40,6 +40,7 @@ struct UserConfig;
 
 namespace Dynarmic::Backend::Arm64 {
 
+class A32AddressSpace;
 struct EmitContext;
 
 using CodePtr = std::byte*;
@@ -140,6 +141,7 @@ struct EmitConfig {
     // Frond: LinkBlockFast checks the cycles left like LinkBlock (A32 only).
     std::size_t max_unchecked_instructions = 0;
     const A32::UserConfig* frond_page_guard_config = nullptr;
+    A32AddressSpace* frond_call_owner = nullptr;
 
     // Page table
     u64 page_table_pointer;

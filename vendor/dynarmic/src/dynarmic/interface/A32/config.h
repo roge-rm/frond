@@ -310,9 +310,22 @@ struct UserConfig {
     bool frond_fcse_mva = false;
 
     /// Frond: ARM LDM and STM of two words or more look up the page table once for all their words, when
-    /// they are aligned and in one page, and go to the callbacks word by word otherwise. Without the cost
-    /// hint in effect (frond_cost_hint_on clear when a block is compiled) and without fastmem. x64 and arm64.
+    /// they are aligned and in one page. With XScale late charges, retry a refused transfer one word
+    /// at a time through the page tables. Other refused transfers use callbacks. No fastmem or cost hint.
     bool frond_memory_runs = false;
+    /// Frond: allow whole fixed-point calls on x64 with XScale late charges.
+    bool frond_fixed_point = false;
+    /// Include the short multiply routine in whole calls. Otherwise keep its inline arithmetic.
+    bool frond_fixed_multiply = true;
+    /// Frond: learn repeated ARM calls on Linux x64 and ARM64, including Android ARM64. The XScale late log must accept
+    /// call records and release each one after applying or skipping its charges.
+    bool frond_learn_calls = false;
+    /// Frond: specialise repeated ARM loops on x64 with immediate XScale charges.
+    bool frond_learn_loops = false;
+    std::uint64_t* frond_loop_passes = nullptr;  // Optional per-JIT counter on the guest thread.
+
+    /// Frond: keep equal-cost register SUBCC in unconditional XScale blocks.
+    bool frond_subcc = false;
 
     /// Frond: every memory callback call from generated code stores the accessing instruction's PC first, for
     /// the callback to read (Jit::FrondAccessPcSlot). x64 and arm64.

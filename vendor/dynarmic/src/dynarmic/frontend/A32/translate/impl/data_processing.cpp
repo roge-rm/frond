@@ -974,6 +974,15 @@ bool TranslatorVisitor::arm_SUB_imm(Cond cond, bool S, Reg n, Reg d, int rotate,
 
 // SUB{S}<c> <Rd>, <Rn>, <Rm>{, <shift>}
 bool TranslatorVisitor::arm_SUB_reg(Cond cond, bool S, Reg n, Reg d, Imm<5> imm5, ShiftType shift, Reg m) {
+    // Subtract zero when carry is set. The next ADC still reads the original flags.
+    if (options.frond_subcc && branch_ticks_match && cond_state == ConditionalState::None &&
+        cond == Cond::CC && !S && d == n && d != Reg::PC && m != Reg::PC &&
+        shift == ShiftType::LSL && imm5.ZeroExtend() == 0) {
+        const auto mask = ir.SubWithCarry(ir.Imm32(0), ir.Imm32(0), ir.GetCFlag());
+        ir.SetRegister(d, ir.SubWithCarry(ir.GetRegister(n), ir.And(ir.GetRegister(m), mask), ir.Imm1(1)));
+        return true;
+    }
+
     if (!ArmConditionPassed(cond)) {
         return true;
     }

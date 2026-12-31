@@ -689,19 +689,30 @@ void A32EmitX64::EmitA32WriteMemory64(A32EmitContext& ctx, IR::Inst* inst) {
 }
 
 // Frond: LDM and STM runs (A32::UserConfig::frond_memory_runs). The run's bias is the host address of its first
-// word less that word's address, or 0 when its words go to the callbacks: misaligned, crossing a page, unmapped,
-// write protected for a store, or with the cost hint or fastmem in effect.
+// word less that word's address. A zero bias retries each word through the page tables for XScale late
+// charges and goes to the callbacks otherwise.
+static bool FrondRunTable(A32EmitContext& ctx) {
+    return ctx.conf.frond_memory_runs && ctx.conf.page_table && !ctx.conf.fastmem_pointer &&
+           !ctx.conf.page_table_writes_via_callbacks && !ctx.conf.absolute_offset_page_table;
+}
+
+static bool FrondLateRuns(A32EmitContext& ctx) {
+    return FrondRunTable(ctx) && ctx.conf.frond_late_log && ctx.conf.frond_fcse_mva && !ctx.conf.frond_late_high_ticks &&
+           ctx.conf.frond_cost_hint && ctx.conf.frond_cost_hint_on && *ctx.conf.frond_cost_hint_on && ctx.conf.enable_cycle_counting;
+}
+
 static bool FrondRunsOn(A32EmitContext& ctx) {
-    const bool hint = ctx.conf.frond_cost_hint && ctx.conf.frond_cost_hint_entries && ctx.conf.frond_cost_hint_on && *ctx.conf.frond_cost_hint_on && ctx.conf.enable_cycle_counting;
-    return ctx.conf.frond_memory_runs && ctx.conf.page_table && !ctx.conf.fastmem_pointer && !ctx.conf.page_table_writes_via_callbacks &&
-           !ctx.conf.absolute_offset_page_table && !hint;
+    const bool hint = ctx.conf.frond_cost_hint && ctx.conf.frond_cost_hint_entries && ctx.conf.frond_cost_hint_on &&
+                      *ctx.conf.frond_cost_hint_on && ctx.conf.enable_cycle_counting;
+    return FrondRunTable(ctx) && (!hint || FrondLateRuns(ctx));
 }
 
 void A32EmitX64::EmitA32FrondMemoryRun(A32EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
     const u32 bytes = args[1].GetImmediateU32();
     const bool write = args[2].GetImmediateU1();
-    if (!FrondRunsOn(ctx) || bytes == 0 || bytes > page_size || (write && conf.page_table_writes_via_callbacks)) {
+    const bool late = FrondLateRuns(ctx);
+    if (!FrondRunsOn(ctx) || bytes == 0 || bytes > page_size || (late && (bytes < 8 || bytes > 64 || (bytes & 3)))) {
         const Xbyak::Reg64 bias = ctx.reg_alloc.ScratchGpr();
         code.xor_(bias.cvt32(), bias.cvt32());
         ctx.reg_alloc.DefineValue(inst, bias);
@@ -710,13 +721,16 @@ void A32EmitX64::EmitA32FrondMemoryRun(A32EmitContext& ctx, IR::Inst* inst) {
     const Xbyak::Reg64 vaddr = ctx.reg_alloc.UseGpr(args[0]);
     const Xbyak::Reg64 bias = ctx.reg_alloc.ScratchGpr();
     const Xbyak::Reg32 tmp = ctx.reg_alloc.ScratchGpr().cvt32();
+    const auto miss = late ? code.T_NEAR : code.T_AUTO;
+    const auto key = late ? ctx.reg_alloc.ScratchGpr().cvt32() : Xbyak::Reg32{};
+    const auto log = late ? ctx.reg_alloc.ScratchGpr() : Xbyak::Reg64{};
     Xbyak::Label none, end;
     code.test(vaddr.cvt32(), 3);
-    code.jnz(none);
+    code.jnz(none, miss);
     code.mov(tmp, vaddr.cvt32());
     code.and_(tmp, static_cast<u32>(page_mask));
     code.cmp(tmp, static_cast<u32>(page_size - bytes));
-    code.ja(none);
+    code.ja(none, miss);
     code.mov(tmp, vaddr.cvt32());
     if (conf.frond_fcse_mva) {
         Xbyak::Label above;
@@ -725,21 +739,35 @@ void A32EmitX64::EmitA32FrondMemoryRun(A32EmitContext& ctx, IR::Inst* inst) {
         code.or_(tmp, dword[r15 + offsetof(A32JitState, frond_fcse_pid)]);
         code.L(above);
     }
+    if (late) code.mov(key, tmp);
     code.shr(tmp, static_cast<int>(page_bits));
     code.mov(bias, qword[r14 + tmp.cvt64() * sizeof(void*)]);
     if (write && conf.page_table_write_protect_bit) {
         code.test(bias.cvt8(), 1);
-        code.jnz(none);
+        code.jnz(none, miss);
     }
     if (conf.page_table_pointer_mask_bits == 0) {
         code.test(bias, bias);
     } else {
         code.and_(bias, ~u32(0) << conf.page_table_pointer_mask_bits);
     }
-    code.jz(none);
+    code.jz(none, miss);
     code.mov(tmp, vaddr.cvt32());
     code.and_(tmp, ~static_cast<u32>(page_mask));
     code.sub(bias, tmp.cvt64());
+    if (late) {
+        // The model charges each word at the transfer's clock. Publish the MVA and time in one store.
+        code.jz(none);
+        const u32 flags = (bytes << 24) | (1u << 21) | (write ? 1u << 22 : 0);
+        const u32 through = static_cast<u32>(ctx.block.FrondCyclesThrough(inst->frond_pc));
+        code.mov(tmp, dword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)]);
+        code.add(tmp, flags - through);
+        code.shl(tmp.cvt64(), 32);
+        code.or_(tmp.cvt64(), key.cvt64());
+        code.mov(log, qword[r15 + offsetof(A32JitState, frond_late_log)]);
+        code.mov(qword[log], tmp.cvt64());
+        code.add(qword[r15 + offsetof(A32JitState, frond_late_log)], 8);
+    }
     code.jmp(end);
     code.L(none);
     code.xor_(bias.cvt32(), bias.cvt32());
@@ -752,15 +780,23 @@ void A32EmitX64::EmitA32FrondReadRun32(A32EmitContext& ctx, IR::Inst* inst) {
     const bool ordered = IsOrdered(args[3].GetImmediateAccType());
     const u32 through = FrondNoteThrough(ctx, inst);
     const u64 apc = FrondAccessPcOf(ctx, inst);
-    FrondNoteDone(ctx);
     const Xbyak::Reg64 vaddr = ctx.reg_alloc.UseGpr(args[1]);
     const Xbyak::Reg64 bias = ctx.reg_alloc.UseGpr(args[2]);
     const int value_idx = ctx.reg_alloc.ScratchGpr().getIdx();
     const auto wrapped_fn = read_fallbacks[std::make_tuple(ordered, size_t(32), vaddr.getIdx(), value_idx)];
     SharedLabel abort = GenSharedLabel(), end = GenSharedLabel();
-    code.test(bias, bias);
-    code.jz(*abort, code.T_NEAR);
+    if (FrondLateRuns(ctx)) {
+        Xbyak::Label direct;
+        const auto mem = EmitA32Lookup(code, ctx, 32, *abort, vaddr, false, bias, &direct);
+        code.mov(Xbyak::Reg32{value_idx}, dword[mem]);
+        code.jmp(*end, code.T_NEAR);
+        code.L(direct);
+    } else {
+        code.test(bias, bias);
+        code.jz(*abort, code.T_NEAR);
+    }
     code.mov(Xbyak::Reg32{value_idx}, dword[bias + vaddr]);
+    FrondNoteDone(ctx);
     ctx.deferred_emits.emplace_back([=, this, &ctx] {
         code.L(*abort);
         FrondCyclesNow(code, ctx, through, true, apc);
@@ -777,15 +813,23 @@ void A32EmitX64::EmitA32FrondWriteRun32(A32EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
     const u32 through = FrondNoteThrough(ctx, inst);
     const u64 apc = FrondAccessPcOf(ctx, inst);
-    FrondNoteDone(ctx);
     const Xbyak::Reg64 vaddr = ctx.reg_alloc.UseGpr(args[1]);
     const Xbyak::Reg64 value = ctx.reg_alloc.UseGpr(args[2]);
     const Xbyak::Reg64 bias = ctx.reg_alloc.UseGpr(args[3]);
     const auto wrapped_fn = write_fallbacks[std::make_tuple(false, size_t(32), vaddr.getIdx(), value.getIdx())];
     SharedLabel abort = GenSharedLabel(), end = GenSharedLabel();
-    code.test(bias, bias);
-    code.jz(*abort, code.T_NEAR);
+    if (FrondLateRuns(ctx)) {
+        Xbyak::Label direct;
+        const auto mem = EmitA32Lookup(code, ctx, 32, *abort, vaddr, true, bias, &direct);
+        code.mov(dword[mem], value.cvt32());
+        code.jmp(*end, code.T_NEAR);
+        code.L(direct);
+    } else {
+        code.test(bias, bias);
+        code.jz(*abort, code.T_NEAR);
+    }
     code.mov(dword[bias + vaddr], value.cvt32());
+    FrondNoteDone(ctx);
     ctx.deferred_emits.emplace_back([=, this, &ctx] {
         code.L(*abort);
         FrondCyclesNow(code, ctx, through, true, apc);

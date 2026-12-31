@@ -1014,7 +1014,7 @@ To try GSM voice on one computer, start two native cores with `FROND_TREO_GSM_LI
 | Variable | Meaning |
 | --- | --- |
 | `FROND_JIT` | `1` or `0` picks the Fast or Exact engine at run time, over `--engine`. |
-| `FROND_JIT_SYNC` | `1` waits for each compile where it was asked for, so runs repeat exactly. `0` uses the compile thread. Tests and replays default to sync. |
+| `FROND_JIT_SYNC` | `1` waits for each compile where it was asked for, so runs repeat exactly. `0` uses the compile thread. Tests and replays default to sync. On Linux x86-64 with X51v Fast defaults, each JIT has a 96 MiB code cache with background compilation and 64 MiB in sync mode. |
 | `FROND_JIT_THREAD` | `0` compiles in place instead of on the compile thread. |
 | `FROND_JIT_AHEAD` | How many links on from a requested block to compile ahead. `0` is off, the default. |
 | `FROND_JIT_HOT` | Times a block is reached before it's compiled. `1` compiles at once. Default 4. |
@@ -1022,6 +1022,7 @@ To try GSM voice on one computer, start two native cores with `FROND_TREO_GSM_LI
 | `FROND_JIT_STATS` | Print JIT counters at exit. |
 | `FROND_JIT_REUSE_PROFILE`, `FROND_JIT_INVAL_LINE_PROFILE` | With `FROND_JIT_STATS`, also count the reuse of saved blocks across translation tables, or the instruction cache line invalidates by instruction address. |
 | `FROND_JIT_TTB_TAGS` | `0` turns off the Zaurus Fast engine's keeping of each process's user code by translation table. |
+| `FROND_JIT_TTB_LAZY` | On ARM64 and x64, Zaurus Fast with background compilation checks guarded user code pages when execution reaches them after a mapping change. Set to `0` to check all pages for the current process at once. |
 | `FROND_JIT_TTB_GUARD` | `0` makes the Zaurus Fast engine drop user code pages Linux unmaps instead of keeping them behind a page guard. |
 | `FROND_JIT_NO_KEEP` | Any value turns off the ARM920T (Zodiac) Fast engine's keeping of page table word records. |
 | `FROND_JIT_XSCALE_FULL_MAP` | Set to `1` to check all compiled code pages on XScale FCSE mapping checks. |
@@ -1031,7 +1032,7 @@ To try GSM voice on one computer, start two native cores with `FROND_TREO_GSM_LI
 | `FROND_JIT_FASTMEM` | Set to `1` on arm64 with 4 KiB pages to let generated code reach guest memory through the reserved arena directly. Off by default. |
 | `FROND_JIT_FASTMEM_VERIFY` | Any value but empty or `0` reserves that arena on any host and checks its mapping against the JIT's page tables, stopping on a mismatch. For tests. |
 | `FROND_PXA270_IRQ_MASK` | Set to `1` to check IRQ and FIQ against their own CPSR masks on PXA270 devices (the ARM920T checks them that way already). Used by the JIT differential test. |
-| `FROND_PXA270_TTB_HEAT` | Android arm64 builds, set to `1`: the user level JIT of a PXA270 counts block heat per translation table base and compiles a block at 16 visits. |
+| `FROND_PXA270_TTB_HEAT` | On ARM64 and Linux x64, `1` counts PXA270 user block visits per translation table with background compilation. Zaurus defaults to 16 visits per user block and 2 per kernel block unless `FROND_JIT_HOT` is set. |
 | `FROND_QUEUED_BRANCHES` | `2` or `4` lets a PXA270 Fast run queue that many branches in generated code. Default 1. |
 | `FROND_DELAY_SKIP`, `FROND_POLL_SKIP` | Set to `0` to disable Fast delay-loop or GPIO polling-loop skips, respectively. |
 | `FROND_COMMIT` | The commit `libraries.tsv` in a package names, for a container without git. The package targets set it. |
@@ -1041,7 +1042,10 @@ To try GSM voice on one computer, start two native cores with `FROND_TREO_GSM_LI
 | `FROND_JIT_LOOKUP_CACHE` | Set to `0` to turn off the Fast engine's lookup caches in front of its code page and store page maps. |
 | `FROND_JIT_HINT_DROP_WALK` | Set to `1` to walk all of a page's cache hint entries each time the hint drops them, for measuring. |
 | `FROND_JIT_NO_HINT_WORDS` | Set to `1` to turn off the XScale Fast store word masks for pages with 1 KiB subpages. |
-| `FROND_JIT_MEMORY_RUNS` | Set to `0` so an ARM920T Windows CE Fast LDM or STM looks its page up once a word instead of once a page. |
+| `FROND_JIT_MEMORY_RUNS` | Set to `0` to look up each word separately in Fast LDM and STM transfers. This also turns off call learning. |
+| `FROND_JIT_FIXED_POINT` | In Fast with XScale FCSE, grouped memory transfers and the full memory model, Linux x86-64 recognises whole fixed-point divide and reciprocal routines. Set to `0` to disable whole calls or `1` to include multiplication. Other x64 hosts default to off. |
+| `FROND_JIT_LEARN_CALLS` | Set to `0` to turn off learning and replaying repeated ARM calls. On by default for the Axim X51v in Fast on Linux x86-64, Linux ARM64 and Android ARM64 with the full memory model and grouped transfers. Fastmem disables learning. |
+| `FROND_JIT_LEARN_LOOPS` | Set to `1` to try batching hot ARM countdown and checksum loops on Linux x64, Linux ARM64 and Android ARM64 in Fast with background compilation on XScale without FCSE or late memory charges. Set `FROND_JIT_LOOP_STATS=1` as well to print native iteration counts when the JIT closes. |
 | `FROND_JIT_SHARED_HIGH` | Set to `0` so ARM920T Windows CE Fast keeps a copy of the code above 32 MB for each process instead of one shared copy. |
 | `FROND_JIT_WORD_HIDE` | Set to `0` to turn off the Fast hiding of page table words the kernel clears and puts back, on the Device Emulator and the iPAQ h4350. |
 | `FROND_JIT_XSCALE_KERNEL_OPS` | Set to `0` to run the Windows CE kernel's coprocessor and mode instructions in the interpreter on the XScale machines that run them in generated code. |

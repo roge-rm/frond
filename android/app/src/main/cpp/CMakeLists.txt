@@ -249,6 +249,8 @@ if(FROND_JIT_DIFFERENTIAL AND TARGET dynarmic)
     add_executable(jit-differential "${FROND_DEV}/tests/jit-differential.cpp")
     # C++20 like the JIT file: it includes Dynarmic's headers.
     set_target_properties(jit-differential PROPERTIES CXX_STANDARD 20)
+    target_include_directories(jit-differential PRIVATE "${boost}/include"
+        "${FROND_DYNARMIC}/externals/mcl/include" "${FROND_DYNARMIC}/externals/fmt/include")
     # The test does its setup inside assert(), so it keeps asserts on.
     target_compile_options(jit-differential PRIVATE -O2 -g -UNDEBUG -Wno-macro-redefined)
     target_link_libraries(jit-differential PRIVATE frondcore dynarmic log)

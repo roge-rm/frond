@@ -434,6 +434,7 @@ constexpr uint32_t cpuLateMaxBudget = (1u << 21) - 1;
 // Counters since late charges started, for benchmark-replay; settles first. False when off.
 struct CpuLateStats {
     uint64_t accesses, inlineRecords, guestRecords, charges, settles, exitSettles, slices, debt, unknownPages, skipped;
+    uint64_t learnedCalls, learnedPrefixes, learnedAccesses;
 };
 bool cpuLateStats(struct ArmCpu *cpu, struct CpuLateStats *out);
 // Empties the hint (a TLB flush, the page table cleared or the control register's C bit changed).

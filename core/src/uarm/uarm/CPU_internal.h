@@ -460,6 +460,8 @@ struct ArmCpu {
     void *delayPeekContext;
     // The same for the GPIO level polls (poll_loops.h, cpuPrvPollSkip), and the level peek (cpuSetPollPeek).
     uint32_t pollHeads[2];
+    // Keep both Zaurus VSYNC waits when the audio driver starts polling.
+    uint32_t vsyncHeads[2];
     IdleMatch pollMatch[2];
     bool (*pollPeek)(void *, uint32_t, uint32_t *);
     void *pollPeekContext;

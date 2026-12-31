@@ -367,7 +367,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {true, "tx", 320, 480, 0, 100, "Home|Calendar|Contacts|Web",
       "up|down|left|right|centre|app1|app2|app3|app4|menu|power", -1, -1, 54, 466, true, true, false,
       "85b048a692aa317763a7077ea72da6cb", "wallpaper"},
-     0, 0, 312000000},
+     0, 0, 312000000, true},
     {deviceTypePalmTungstenT5, "palm-tungsten-t5", "Palm Tungsten T5", DeviceGroup5::palmOs5, 200410,
      DeviceCohort5::tungstenT5DiskOnChip, DeviceSupport5::desktop, DeviceDetect5::tungstenT5Updater,
      deviceCompanyPalm5, 0x61545435 /* aTT5 */, DeviceBoard5::pxa270PalmDoc, DeviceArt::tungstenT5,
