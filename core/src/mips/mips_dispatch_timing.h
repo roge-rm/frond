@@ -44,7 +44,14 @@ static inline void quickLine(MipsCpu& c, unsigned va, unsigned pa, unsigned byte
             c.cost.cycles += c.fillCost(c.bus, kind, pa & ~(line - 1), line, c.cp0.reg[16]);
         }
 #endif
-        if ((a & valid) && (!(b & valid) || (a & lru))) {
+        const bool second = (a & valid) && (!(b & valid) || (a & lru));
+#if FROND_BE300_MODEL
+        if constexpr (data) {
+            constexpr unsigned old = valid | 128;
+            if (c.fillCost && ((second ? b : a) & old) == old) c.cost.cycles += c.bus.costs.writeback;
+        }
+#endif
+        if (second) {
             a &= ~lru;
             b = expected | dirty;
         } else {

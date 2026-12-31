@@ -688,14 +688,36 @@ class MipsRunner {
     }
 
 #if FROND_BE300_SDRAM && defined(FROND_MIPS_DISPATCH) && (defined(__GNUC__) || defined(__clang__))
+    // Most PClocks one dispatched instruction can take. Six to issue, one fetch
+    // line and either a data line or a port access. Streaming starts on the first word.
+    static unsigned opClocks(const MipsCpu& c, bool streaming) {
+#if FROND_BE300_MODEL
+        auto& x = c.bus.costs;
+        // A 32-byte data line or a fetch without streaming takes longer.
+        return 6 + x.fetchLine + (streaming ? 0 : 14) +
+               std::max({x.dataLine + 8 + x.writeback, x.portWrite, 22u});
+#else
+        (void)c;
+        return 6 + 22 + (streaming ? 8 : 22);
+#endif
+    }
+    static unsigned opClocks(const MipsCpu& c) { return opClocks(c, !(c.cp0.reg[16] >> 31)); }
+    // Five instruction lines, ten data transfers and 29 issue costs.
+    static unsigned refillClocks([[maybe_unused]] const MipsCpu& c) {
+#if FROND_BE300_MODEL
+        return 100 + 5 * (c.bus.costs.fetchLine + 14) + 10 * (c.bus.costs.dataLine + c.bus.costs.writeback);
+#else
+        return 512;
+#endif
+    }
+
     unsigned dispatchFills(MipsCpu& c, unsigned left, uint32_t& last) {
         auto& v = c.cp0.reg;
         bool irq = (v[12] & 7) == 1 && (v[12] & v[13] & 0xff00);
         if (!dispatchEnabled || !clockBudget || !canBatch || !batchPage || c.trace || irq ||
             c.config.core != 4130 || !batchPage(c.pc & ~1023u)) return 0;
-        // Six issue clocks and at most one 32-byte fill per cache.
         unsigned budget = clockBudget();
-        unsigned room = std::min(left, budget / (6 + 22 + 22));
+        unsigned room = std::min(left, budget / opClocks(c, false));
         unsigned pa;
         auto ram = c.bus.flatRam();
         if (!room || !ram.base || !ram.zeroWait || !mappedCode(c, c.pc, pa)) return 0;
@@ -703,8 +725,7 @@ class MipsRunner {
         bool fallback = false;
         if (!tagless && quickDispatch(c)) {
 #if !defined(FROND_MIPS_DYNARMIC_TRACE)
-            // Five instruction lines, ten data transfers and 29 issue costs fit in 512 clocks.
-            if ((v[12] & 2) && left >= DispatchRefill::length && budget >= 512 &&
+            if ((v[12] & 2) && left >= DispatchRefill::length && budget >= refillClocks(c) &&
                 dispatchRefill(c, ram, pa, last)) return DispatchRefill::length;
 #endif
             if (uint64_t(pa & ~1023u) + 1024 <= ram.size && !(v[18] & 3) && !c.delay) {
@@ -716,8 +737,7 @@ class MipsRunner {
                 }
                 if (!op && dispatchSpecial(c, ram, pa, last)) return 1;
             }
-            // With streaming, eight fetch clocks plus 22 for data and six to issue.
-            if (!(v[16] >> 31)) room = std::min(left, budget / 36);
+            room = std::min(left, budget / opClocks(c));
             return dispatchPage<false, false, true>(c, ram, pa, room, last, fallback, start, left, budget);
         }
         return dispatchPage(c, ram, pa, room, last, fallback, start);

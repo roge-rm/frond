@@ -278,6 +278,9 @@ MipsCpu::Fault MipsCpu::finishFault(Fault f) {
         refill = false;
     }
     v[13] = (v[13] & 0x8000ff00) | (cop << 28) | (exceptionCode[f] << 2);
+#if FROND_BE300_MODEL
+    if (fillCost && refill) cost.cycles += bus.costs.tlbRefill;
+#endif
     const unsigned vector = refill ? (extended() ? 0x80 : 0) : 0x180;
     v[12] |= EXL;
     pc = ((v[12] & BEV) ? 0xbfc00200 : 0x80000000) + vector;

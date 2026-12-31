@@ -148,6 +148,22 @@ struct Be300Board : MipsBus {
         asic[0x3c4] = 1;  // Codec ready
         asic[0xa008] = 2;  // CF empty
         asic[0xa440] = 1;  // NAND ready
+#if FROND_BE300_MODEL
+        // Fitted to the fastest be300-bench2 samples from a real unit. Two PClocks
+        // are one bus clock. The write-back is one SDRAM burst, like READS. The
+        // others are effective fits and hold any wait the model doesn't separate.
+        costs.fetchLine = 36;
+        costs.dataLine = 38;
+        costs.writeback = 14;
+        costs.portWrite = 50;
+        costs.tlbRefill = 40;
+        costs.multiply = 0;
+        ramReadTiming = ioReadTiming = true;
+        fillPixelClocks = 6;
+        copyPixelClocks = 11;
+        glyphPixelClocks = 29;
+        linePixelClocks = 21;
+#endif
     }
 
     static uint64_t load(const uint8_t* p, unsigned n) {
@@ -355,6 +371,9 @@ struct Be300Board : MipsBus {
 #if FROND_BE300_POLL
         if (copyBusy) end = std::min(end, copyBusy);
 #endif
+#if FROND_BE300_MODEL
+        if (lineBusy) end = std::min(end, lineBusy);
+#endif
 #if FROND_BE300_NAND_TIMING
         if (nandBusy) end = std::min(end, nandBusy);
         if (dmaBusy) end = std::min(end, dmaBusy);
@@ -370,6 +389,9 @@ struct Be300Board : MipsBus {
     bool quiet(const MipsCpu& cpu, unsigned clocks) const {
 #if FROND_BE300_POLL
         if (copyBusy && clocks >= copyBusy) return false;
+#endif
+#if FROND_BE300_MODEL
+        if (lineBusy && clocks >= lineBusy) return false;
 #endif
 #if FROND_BE300_NAND_TIMING
         if ((nandBusy && clocks >= nandBusy) || (dmaBusy && clocks >= dmaBusy)) return false;
@@ -405,6 +427,9 @@ struct Be300Board : MipsBus {
 #if FROND_BE300_POLL
         copyBusy -= std::min<uint64_t>(copyBusy, clocks);
 #endif
+#if FROND_BE300_MODEL
+        lineBusy -= std::min<uint64_t>(lineBusy, clocks);
+#endif
 #if FROND_BE300_NAND_TIMING
         for (auto pending : {&nandBusy, &dmaBusy, &readBusy})
             *pending -= std::min<uint64_t>(*pending, clocks);
@@ -426,6 +451,9 @@ struct Be300Board : MipsBus {
 #if FROND_BE300_POLL
             copyBusy = 0;
 #endif
+#if FROND_BE300_MODEL
+            lineBusy = 0;
+#endif
 #if FROND_BE300_NAND_TIMING
             nandBusy = dmaBusy = readBusy = 0;
 #endif
@@ -446,6 +474,9 @@ struct Be300Board : MipsBus {
         units.read(0xf000144,2,pins);
 #if FROND_BE300_POLL
         if (reset) copyBusy = 0;
+#endif
+#if FROND_BE300_MODEL
+        if (reset) lineBusy = 0;
 #endif
 #if FROND_BE300_NAND_TIMING
         if (reset) nandBusy = dmaBusy = readBusy = 0;
@@ -549,6 +580,17 @@ struct Be300Board : MipsBus {
         return pa == 0x0a000234 && !load(&asic[0x234], 4) ? copyBusy : 0;
     }
 #endif
+#if FROND_BE300_MODEL
+    // PClocks per pixel of the whole rectangle, and per pixel sent by the RAM
+    // to display DMA. The pixels still move at once and a save doesn't keep
+    // the time left.
+    unsigned fillPixelClocks{}, glyphPixelClocks{}, linePixelClocks{};
+    uint64_t lineBusy{};
+    unsigned writeStall(uint32_t pa, unsigned bytes) const override {
+        if (pa < 0x0a000000 || uint64_t(pa) + bytes > 0x0a000000 + asic.size()) return 0;
+        return costs.portWrite * (((pa & 3) + bytes + 3) / 4);
+    }
+#endif
     void draw() {
         auto reg = [&](unsigned i) { return unsigned(load(&asic[0x200 + i], 2)); };
         unsigned mode = reg(0), w = reg(8), h = reg(12);
@@ -558,6 +600,10 @@ struct Be300Board : MipsBus {
         if (!w || w > 256 || !h || h > 2048) return;
 #if FROND_BE300_POLL
         if ((mode & 3) == 1) copyBusy = uint64_t(copyPixelClocks) * w * h;
+#endif
+#if FROND_BE300_MODEL
+        if ((mode & 3) == 0) copyBusy = uint64_t(fillPixelClocks) * w * h;
+        if ((mode & 3) == 2) copyBusy = uint64_t(glyphPixelClocks) * w * h;
 #endif
         const unsigned bytes = 2*w, left = dx < 0 ? bytes - 2 : 0;
         uint8_t fill[512];
@@ -690,6 +736,9 @@ struct Be300Board : MipsBus {
         // Start a timed command at an instruction boundary.
         if (pa == 0x0a000234 && static_cast<Be300Board&>(bus).copyPixelClocks) return false;
 #endif
+#if FROND_BE300_MODEL
+        if (pa == 0x0a000234) return false;
+#endif
         bool reg = n == 4 && !(pa & 3) && pa - 0x0a000200u <= 0x34;
         bool glyph = n == 2 && canWriteGlyph(bus, pa);
         return (reg || glyph) && bus.write(pa, n, value);
@@ -726,7 +775,13 @@ struct Be300Board : MipsBus {
             // Assume a 32-bit bus, consecutive beats and the requested instruction first.
             bool streaming = kind == Fetch && !(config >> 31);
             unsigned beats = streaming ? 1 : bytes / 4;
+#if FROND_BE300_MODEL
+            // The fitted costs cover a streamed fetch and a 16-byte data line.
+            auto& x = bus.costs;
+            return kind == Fetch ? x.fetchLine + 2 * (beats - 1) : x.dataLine + 2 * (beats - 4);
+#else
             return 2 * (2 + 2 + beats - 1);  // ACT to READ, CAS, remaining beats.
+#endif
         };
     }
 #endif
@@ -774,6 +829,9 @@ struct Be300Board : MipsBus {
             else v = load(&asic[a], n);
 #if FROND_BE300_POLL
             if (a == 0x234 && copyBusy) v |= 1;
+#endif
+#if FROND_BE300_MODEL
+            if (a == 0xa00 && lineBusy) v |= 1;
 #endif
 #if FROND_BE300_NAND_TIMING
             if (a == 0xa440 && nandBusy) v &= ~1ull;
@@ -874,6 +932,9 @@ struct Be300Board : MipsBus {
                 if (src+size <= ram.size() && dst+size <= asic.size()-frame)
                     std::memcpy(asic.data()+frame+dst, ram.data()+src, size);
                 asic[a] = 0;
+#if FROND_BE300_MODEL
+                lineBusy = size / 2 * linePixelClocks;
+#endif
             }
             if (a == 0x234 && (v & 1)) draw();
             if (a == 0xa420) latch(v);

@@ -47,6 +47,21 @@ struct MipsBus {
     using FillCost = unsigned (*)(const MipsBus&, Access, uint32_t, unsigned, uint32_t);
     virtual FillCost fillCost() const { return nullptr; }
 #endif
+#if FROND_BE300_MODEL
+#if !FROND_BE300_READS || !FROND_BE300_POLL
+#error "The BE-300 timing model needs the read and drawing timing"
+#endif
+    // Extra PClocks fitted to a real BE-300. Fixed during a run.
+    // The Fast grants below are sized from these.
+    struct Costs {
+        unsigned fetchLine{}, dataLine{};  // 32-byte instruction and 16-byte data refills.
+        unsigned writeback{};  // One dirty 16-byte line.
+        unsigned portWrite{};  // One uncached ASIC write of a word or less.
+        unsigned tlbRefill{};  // Each exception to the TLB refill vector.
+        unsigned multiply = 1;  // Clocks between MULT or MULTU and its MFLO.
+    } costs;
+    virtual unsigned writeStall(uint32_t, unsigned) const { return 0; }
+#endif
     // Little endian, physical addresses. Partial stores write only the selected bytes.
     virtual bool read(uint32_t address, unsigned bytes, uint64_t& value) = 0;
     virtual bool write(uint32_t address, unsigned bytes, uint64_t value) = 0;

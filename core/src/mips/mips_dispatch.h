@@ -258,6 +258,9 @@ struct DispatchMemory {
                                bool store, bool sign, bool mapped) {
         if (store) {
             if (!runner.quietWrite || !runner.quietWrite(c.bus, addr, bytes, data)) return false;
+#if FROND_BE300_MODEL
+            if (c.fillCost) c.cost.cycles += c.bus.writeStall(addr, bytes);
+#endif
             c.linked = false;
             ++runner.dispatchWrites;
         } else {
@@ -905,7 +908,7 @@ template<bool tracing = false, bool playback = false, bool quick = false>
             if (room < left && room - count < 20) {
                 unsigned used = unsigned(t.cycles - initial) + clocks;
                 if (used >= budget) break;
-                unsigned slots = (v[16] >> 31) ? (budget - used) / 50 : (budget - used) / 36;
+                unsigned slots = (budget - used) / opClocks(c);
                 room = count + std::min(left - count, slots);
             }
         }
