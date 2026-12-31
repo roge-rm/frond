@@ -7,6 +7,7 @@
 
 #include <array>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -124,6 +125,14 @@ protected:
     virtual void EmitTerminalImpl(IR::Term::CheckHalt terminal, IR::LocationDescriptor initial_location, bool is_single_step) = 0;
 
     void EnablePatchRetirement();
+
+    // Frond: memory fallbacks that save only the general registers, by the full one with the same arguments.
+    std::map<void (*)(), void (*)()> frond_gpr_fallbacks;
+    // The one for a block that has kept nothing in an XMM register. Only for deferred code, with the whole block allocated.
+    void (*FrondFallback(const RegAlloc& reg_alloc, void (*full)()) const)() {
+        const auto it = reg_alloc.HeldXmm() ? frond_gpr_fallbacks.end() : frond_gpr_fallbacks.find(full);
+        return it == frond_gpr_fallbacks.end() ? full : it->second;
+    }
 
     // Patching
     struct PatchInformation {

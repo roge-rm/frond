@@ -376,6 +376,24 @@ void AddressSpace::Link(EmittedBlockInfo& block_info) {
         case LinkTarget::WrappedReadMemory128:
             c.BL(prelude_info.wrapped_read_memory_128);
             break;
+        case LinkTarget::FrondWrappedReadMemory8Gpr:
+            c.BL(prelude_info.frond_wrapped_read_memory_8_gpr);
+            break;
+        case LinkTarget::FrondWrappedReadMemory16Gpr:
+            c.BL(prelude_info.frond_wrapped_read_memory_16_gpr);
+            break;
+        case LinkTarget::FrondWrappedReadMemory32Gpr:
+            c.BL(prelude_info.frond_wrapped_read_memory_32_gpr);
+            break;
+        case LinkTarget::FrondWrappedWriteMemory8Gpr:
+            c.BL(prelude_info.frond_wrapped_write_memory_8_gpr);
+            break;
+        case LinkTarget::FrondWrappedWriteMemory16Gpr:
+            c.BL(prelude_info.frond_wrapped_write_memory_16_gpr);
+            break;
+        case LinkTarget::FrondWrappedWriteMemory32Gpr:
+            c.BL(prelude_info.frond_wrapped_write_memory_32_gpr);
+            break;
         case LinkTarget::ExclusiveReadMemory8:
             c.BL(prelude_info.exclusive_read_memory_8);
             break;

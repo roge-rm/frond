@@ -80,14 +80,14 @@ static void* EmitReadCallTrampoline(oaknut::CodeGenerator& code, T* this_, s64* 
 }
 
 template<auto mfp, typename T>
-static void* EmitWrappedReadCallTrampoline(oaknut::CodeGenerator& code, T* this_, s64* ticks) {
+static void* EmitWrappedReadCallTrampoline(oaknut::CodeGenerator& code, T* this_, s64* ticks, u64 save_regs = ABI_CALLER_SAVE) {
     using namespace oaknut::util;
 
     const auto info = Devirtualize<mfp>(this_);
 
     oaknut::Label l_addr, l_this, l_ticks;
 
-    constexpr u64 save_regs = ABI_CALLER_SAVE & ~ToRegList(Xscratch0);
+    save_regs &= ~ToRegList(Xscratch0);
 
     void* target = code.xptr<void*>();
     ABI_PushRegisters(code, save_regs, 0);
@@ -215,14 +215,12 @@ static size_t EmitFrondWriteWords(oaknut::CodeGenerator& code, const A32::UserCo
 template<auto mfp, typename T>
 static void* EmitWrappedWriteCallTrampoline(oaknut::CodeGenerator& code, T* this_, s64* ticks,
                                             const A32::UserConfig* frond = nullptr, size_t bitsize = 0,
-                                            size_t* frond_bytes = nullptr) {
+                                            size_t* frond_bytes = nullptr, u64 save_regs = ABI_CALLER_SAVE) {
     using namespace oaknut::util;
 
     const auto info = Devirtualize<mfp>(this_);
 
     oaknut::Label l_addr, l_this, l_ticks;
-
-    constexpr u64 save_regs = ABI_CALLER_SAVE;
 
     void* target = code.xptr<void*>();
     const size_t words_bytes = EmitFrondWriteWords(code, frond, bitsize);
@@ -1139,6 +1137,14 @@ void A32AddressSpace::EmitPrelude() {
         const std::ptrdiff_t before = code.offset();
         prelude_info.frond_store_thunk = EmitFrondStoreThunk(code, conf);
         prelude_info.frond_load_thunk = EmitFrondLoadThunk(code, conf);
+        // The word masks' code in these is counted with the rest below.
+        constexpr u64 gprs = ABI_CALLER_SAVE & 0xffffffff;
+        prelude_info.frond_wrapped_read_memory_8_gpr = EmitWrappedReadCallTrampoline<&A32::UserCallbacks::MemoryRead8>(code, conf.callbacks, &ticks_now, gprs);
+        prelude_info.frond_wrapped_read_memory_16_gpr = EmitWrappedReadCallTrampoline<&A32::UserCallbacks::MemoryRead16>(code, conf.callbacks, &ticks_now, gprs);
+        prelude_info.frond_wrapped_read_memory_32_gpr = EmitWrappedReadCallTrampoline<&A32::UserCallbacks::MemoryRead32>(code, conf.callbacks, &ticks_now, gprs);
+        prelude_info.frond_wrapped_write_memory_8_gpr = EmitWrappedWriteCallTrampoline<&A32::UserCallbacks::MemoryWrite8>(code, conf.callbacks, &ticks_now, &conf, 8, nullptr, gprs);
+        prelude_info.frond_wrapped_write_memory_16_gpr = EmitWrappedWriteCallTrampoline<&A32::UserCallbacks::MemoryWrite16>(code, conf.callbacks, &ticks_now, &conf, 16, nullptr, gprs);
+        prelude_info.frond_wrapped_write_memory_32_gpr = EmitWrappedWriteCallTrampoline<&A32::UserCallbacks::MemoryWrite32>(code, conf.callbacks, &ticks_now, &conf, 32, nullptr, gprs);
         if (code.offset() != before) {
             while ((code.offset() - before) % 16)
                 code.BRK(0);

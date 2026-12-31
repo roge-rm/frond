@@ -163,6 +163,13 @@ protected:
         void* wrapped_read_memory_32;
         void* wrapped_read_memory_64;
         void* wrapped_read_memory_128;
+        // Frond: for blocks that keep nothing in FP registers.
+        void* frond_wrapped_read_memory_8_gpr = nullptr;
+        void* frond_wrapped_read_memory_16_gpr = nullptr;
+        void* frond_wrapped_read_memory_32_gpr = nullptr;
+        void* frond_wrapped_write_memory_8_gpr = nullptr;
+        void* frond_wrapped_write_memory_16_gpr = nullptr;
+        void* frond_wrapped_write_memory_32_gpr = nullptr;
         void* exclusive_read_memory_8;
         void* exclusive_read_memory_16;
         void* exclusive_read_memory_32;
