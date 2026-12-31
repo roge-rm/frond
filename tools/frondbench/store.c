@@ -1,6 +1,6 @@
 /*
  * The app's own database, then files on each card. Everything is in one database and one folder on each card, and is
- * deleted after, or on the next start if a run was cut off. Only names made here are ever deleted.
+ * deleted after, or on the next start if a run was cut off. Only what was made here is ever deleted.
  */
 #include "detail.h"
 #include <VFSMgr.h>
@@ -12,22 +12,47 @@
 #define MOST_BYTES (256 * 1024UL)
 #define SMALL_FILES 20
 #define CARD_SECONDS 90          /* no new test on a card that has taken this long */
-#define BIG_FILE cardFolder "/fbtest.tmp"
+#define cardFolder "/FrondBench"
+#define FOLDERS 5
+#define MARK "FrondBench made this folder and deletes it.\n"
 
 /* ---- database ---- */
 
+/* Databases this app may have made. It uses the first name no other app has taken. */
+#define NAMES 4
+static const Char *const dbNames[NAMES] = { tempName, tempName "-2", tempName "-3", tempName "-4" };
+const Char *dbName;
+
+/* The database of that name when its creator and type are the ones used here. */
+static LocalID ownDatabase(const Char *name)
+{
+    UInt32 creator = 0, type = 0;
+    LocalID id = DmFindDatabase(0, name);
+    if (!id || DmDatabaseInfo(0, id, 0, 0, 0, 0, 0, 0, 0, 0, 0, &type, &creator)) return 0;
+    return creator == appCreator && type == tempType ? id : 0;
+}
+
 static LocalID findOwn(void)
 {
-    UInt32 creator = 0;
-    LocalID id = DmFindDatabase(0, tempName);
-    if (id && DmDatabaseInfo(0, id, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, &creator)) return 0;
-    return creator == appCreator ? id : 0;
+    return dbName ? ownDatabase(dbName) : 0;
 }
 
 void cleanDatabase(void)
 {
     LocalID id = findOwn();
     if (id) DmDeleteDatabase(0, id);
+}
+
+void pickDatabase(void)
+{
+    Int16 i;
+    const Char *free = 0;
+    for (i = NAMES - 1; i >= 0; i--) {
+        dbName = dbNames[i];
+        cleanDatabase();
+        if (!DmFindDatabase(0, dbName)) free = dbName;
+    }
+    dbName = free;
 }
 
 typedef struct {
@@ -98,7 +123,7 @@ static Boolean w_query(void *c, UInt32 n)
 static Boolean w_find(void *c, UInt32 n)
 {
     (void)c;
-    while (n--) if (!DmFindDatabase(0, tempName)) return false;
+    while (n--) if (!DmFindDatabase(0, dbName)) return false;
     return true;
 }
 
@@ -118,7 +143,7 @@ static Boolean w_create(void *c, UInt32 n)
 {
     (void)c;
     while (n--) {
-        if (DmCreateDatabase(0, tempName, appCreator, 'TEMP', false)) return false;
+        if (DmCreateDatabase(0, dbName, appCreator, tempType, false)) return false;
         cleanDatabase();
     }
     return true;
@@ -132,13 +157,14 @@ void runDatabase(void)
     LocalID id;
     void *buffer;
     if (stopped) return;
-    if (DmFindDatabase(0, tempName)) {
-        skip("db", 1, "another app has a database of that name");
+    pickDatabase();
+    if (!dbName) {
+        skip("db", 1, "other apps have databases of that name");
         return;
     }
     test("db.create", 1, "call", 1, 0, w_create, 0, 0);
     if (stopped) return;
-    if (DmCreateDatabase(0, tempName, appCreator, 'TEMP', false) || !(id = findOwn())) {
+    if (DmCreateDatabase(0, dbName, appCreator, tempType, false) || !(id = findOwn())) {
         skip("db", 1, "can't make a database");
         return;
     }
@@ -170,7 +196,7 @@ void runDatabase(void)
     cleanDatabase();
 }
 
-/* ---- cards ---- */
+/* ---- cards, in a code resource of their own ---- */
 
 Card cards[maxCards];
 Int16 cardCount;
@@ -199,46 +225,126 @@ typedef struct {
     UInt8 *buffer;
 } Files;
 
-static void smallName(Int16 n, Char *path)
+/* The folder in use and the names of the files in it. */
+static Char folderPath[16], bigPath[32], markPath[32];
+
+static IN_CARDS void useFolder(Int16 n)
 {
-    StrPrintF(path, cardFolder "/fb%d%d.tmp", n / 10, n % 10);
+    if (n) StrPrintF(folderPath, cardFolder "-%d", n + 1);
+    else StrCopy(folderPath, cardFolder);
+    StrPrintF(bigPath, "%s/fbtest.tmp", folderPath);
+    StrPrintF(markPath, "%s/fbmark.tmp", folderPath);
 }
 
-static void cleanCard(UInt16 volume)
+static IN_CARDS void smallName(Int16 n, Char *path)
+{
+    StrPrintF(path, "%s/fb%d%d.tmp", folderPath, n / 10, n % 10);
+}
+
+static IN_CARDS Boolean exists(UInt16 volume, const Char *path)
+{
+    FileRef file;
+    if (VFSFileOpen(volume, path, vfsModeRead, &file)) return false;
+    VFSFileClose(file);
+    return true;
+}
+
+/* Whether the folder in use is a folder with the mark in it that is put there when one is made here. */
+static IN_CARDS Boolean ownFolder(UInt16 volume)
+{
+    FileRef file;
+    UInt32 attributes = 0, done = 0;
+    Char text[sizeof MARK + 1];
+    Err error;
+    if (VFSFileOpen(volume, folderPath, vfsModeRead, &file)) return false;
+    error = VFSFileGetAttributes(file, &attributes);
+    VFSFileClose(file);
+    if (error || !(attributes & vfsFileAttrDirectory)) return false;
+    if (VFSFileOpen(volume, markPath, vfsModeRead, &file)) return false;
+    VFSFileRead(file, sizeof text, text, &done);
+    VFSFileClose(file);
+    return done == sizeof MARK - 1 && !MemCmp(text, MARK, sizeof MARK - 1);
+}
+
+static IN_CARDS Boolean emptyFolder(UInt16 volume)
+{
+    FileRef folder;
+    FileInfoType entry;
+    UInt32 iterator = vfsIteratorStart;
+    Char name[256];
+    Err error = errNone;
+    Boolean empty = true;
+    if (VFSFileOpen(volume, folderPath, vfsModeRead, &folder)) return false;
+    while (empty && !error && iterator != vfsIteratorStop) {
+        entry.nameP = name;
+        entry.nameBufLen = sizeof name;
+        error = VFSDirEntryEnumerate(folder, &iterator, &entry);
+        if (!error && StrCompare(name, ".") && StrCompare(name, "..")) empty = false;
+    }
+    VFSFileClose(folder);
+    return empty && (!error || error == expErrEnumerationEmpty);
+}
+
+/* Deletes the test files by name, then the mark, and the folder when nothing else is in it. */
+static IN_CARDS void cleanFolder(UInt16 volume)
 {
     Char path[32];
-    FileRef folder;
     Int16 i;
-    if (VFSFileOpen(volume, cardFolder, vfsModeRead, &folder)) return;
-    VFSFileClose(folder);
-    VFSFileDelete(volume, BIG_FILE);
+    if (!ownFolder(volume)) return;
+    VFSFileDelete(volume, bigPath);
     for (i = 0; i < SMALL_FILES; i++) {
         smallName(i, path);
         VFSFileDelete(volume, path);
     }
-    /* Only goes when it's empty. */
-    VFSFileDelete(volume, cardFolder);
+    VFSFileDelete(volume, markPath);
+    if (emptyFolder(volume)) VFSFileDelete(volume, folderPath);
+}
+
+/* Makes a new folder under the first free name, and marks it. */
+static IN_CARDS Boolean makeFolder(UInt16 volume)
+{
+    Int16 i;
+    for (i = 0; i < FOLDERS; i++) {
+        FileRef file;
+        UInt32 done = 0;
+        Err error;
+        useFolder(i);
+        if (exists(volume, folderPath)) continue;
+        if (VFSDirCreate(volume, folderPath)) continue;
+        if (!VFSFileOpen(volume, markPath, vfsModeWrite | vfsModeCreate, &file)) {
+            error = VFSFileWrite(file, sizeof MARK - 1, MARK, &done);
+            if (VFSFileClose(file) == errNone && !error && done == sizeof MARK - 1) return true;
+            VFSFileDelete(volume, markPath);
+        }
+        VFSFileDelete(volume, folderPath);
+        return false;
+    }
+    return false;
 }
 
 void cleanCards(void)
 {
-    Int16 i;
-    for (i = 0; i < cardCount; i++) cleanCard(cards[i].volume);
+    Int16 i, n;
+    for (i = 0; i < cardCount; i++)
+        for (n = 0; n < FOLDERS; n++) {
+            useFolder(n);
+            cleanFolder(cards[i].volume);
+        }
 }
 
-static Boolean w_deletebig(void *c, UInt32 n)
+static IN_CARDS Boolean w_deletebig(void *c, UInt32 n)
 {
     (void)n;
-    VFSFileDelete(((Files *)c)->volume, BIG_FILE);
+    VFSFileDelete(((Files *)c)->volume, bigPath);
     return true;
 }
 
-static Boolean bigFile(Files *f, UInt16 mode)
+static IN_CARDS Boolean bigFile(Files *f, UInt16 mode)
 {
     FileRef file;
     UInt32 at, done;
     Boolean ok = true;
-    if (VFSFileOpen(f->volume, BIG_FILE, mode, &file)) return false;
+    if (VFSFileOpen(f->volume, bigPath, mode, &file)) return false;
     for (at = 0; ok && at < f->bytes; at += f->piece) {
         done = 0;
         if (mode & vfsModeRead) VFSFileRead(file, f->piece, f->buffer, &done);
@@ -248,11 +354,11 @@ static Boolean bigFile(Files *f, UInt16 mode)
     return VFSFileClose(file) == errNone && ok;
 }
 
-static Boolean w_writebig(void *c, UInt32 n) { (void)n; return bigFile(c, vfsModeWrite | vfsModeCreate); }
-static Boolean w_rewrite(void *c, UInt32 n) { (void)n; return bigFile(c, vfsModeWrite); }
-static Boolean w_readbig(void *c, UInt32 n) { (void)n; return bigFile(c, vfsModeRead); }
+static IN_CARDS Boolean w_writebig(void *c, UInt32 n) { (void)n; return bigFile(c, vfsModeWrite | vfsModeCreate); }
+static IN_CARDS Boolean w_rewrite(void *c, UInt32 n) { (void)n; return bigFile(c, vfsModeWrite); }
+static IN_CARDS Boolean w_readbig(void *c, UInt32 n) { (void)n; return bigFile(c, vfsModeRead); }
 
-static Boolean w_smallfiles(Files *f, UInt16 mode)
+static IN_CARDS Boolean w_smallfiles(Files *f, UInt16 mode)
 {
     Int16 i;
     for (i = 0; i < SMALL_FILES; i++) {
@@ -268,10 +374,10 @@ static Boolean w_smallfiles(Files *f, UInt16 mode)
     return true;
 }
 
-static Boolean w_createsmall(void *c, UInt32 n) { (void)n; return w_smallfiles(c, vfsModeWrite | vfsModeCreate); }
-static Boolean w_opensmall(void *c, UInt32 n) { (void)n; return w_smallfiles(c, vfsModeRead); }
+static IN_CARDS Boolean w_createsmall(void *c, UInt32 n) { (void)n; return w_smallfiles(c, vfsModeWrite | vfsModeCreate); }
+static IN_CARDS Boolean w_opensmall(void *c, UInt32 n) { (void)n; return w_smallfiles(c, vfsModeRead); }
 
-static Boolean w_deletesmall(void *c, UInt32 n)
+static IN_CARDS Boolean w_deletesmall(void *c, UInt32 n)
 {
     Int16 i;
     Boolean ok = true;
@@ -284,19 +390,19 @@ static Boolean w_deletesmall(void *c, UInt32 n)
     return ok;
 }
 
-static Boolean w_clearsmall(void *c, UInt32 n)
+static IN_CARDS Boolean w_clearsmall(void *c, UInt32 n)
 {
     w_deletesmall(c, n);
     return true;
 }
 
-static Boolean w_makesmall(void *c, UInt32 n)
+static IN_CARDS Boolean w_makesmall(void *c, UInt32 n)
 {
     w_clearsmall(c, n);
     return w_createsmall(c, n);
 }
 
-static const Char *cardTest(const Card *card, const Char *what)
+static IN_CARDS const Char *cardTest(const Card *card, const Char *what)
 {
     static Char name[40];
     StrPrintF(name, "disk.%s.%s", card->tag, what);
@@ -306,7 +412,7 @@ static const Char *cardTest(const Card *card, const Char *what)
 static Boolean cardOver;         /* no more tests on this card */
 
 /* The card is there and has time left. */
-static Boolean usable(const Card *card, UInt32 began)
+static IN_CARDS Boolean usable(const Card *card, UInt32 began)
 {
     UInt32 usedBytes, total;
     if (stopped || cardOver) return false;
@@ -323,13 +429,12 @@ static Boolean usable(const Card *card, UInt32 began)
     return true;
 }
 
-static void runCard(const Card *card, UInt8 *buffer, UInt32 most)
+static IN_CARDS void runCard(const Card *card, UInt8 *buffer, UInt32 most)
 {
     Files f;
     UInt32 usedBytes = 0, total = 0, began = TimGetSeconds();
     Char text[60];
     VolumeInfoType v;
-    Err error;
     cardOver = false;
     if (VFSVolumeSize(card->volume, &usedBytes, &total) || VFSVolumeInfo(card->volume, &v)) {
         skip(cardTest(card, "all"), 1, "the card is gone");
@@ -344,9 +449,8 @@ static void runCard(const Card *card, UInt8 *buffer, UInt32 most)
         skip(cardTest(card, "all"), 1, "not enough free space");
         return;
     }
-    error = VFSDirCreate(card->volume, cardFolder);
-    if (error && error != vfsErrFileAlreadyExists) {
-        skip(cardTest(card, "all"), 1, "can't write to it");
+    if (!makeFolder(card->volume)) {
+        skip(cardTest(card, "all"), 1, "no new folder can be made on it");
         return;
     }
 #define BIG(name, prepare, work, size) \
@@ -366,7 +470,7 @@ static void runCard(const Card *card, UInt8 *buffer, UInt32 most)
     SMALL("small.create", w_clearsmall, w_createsmall)
     SMALL("small.open", 0, w_opensmall)
     SMALL("small.delete", w_makesmall, w_deletesmall)
-    cleanCard(card->volume);
+    cleanFolder(card->volume);
 }
 
 void runCards(void)

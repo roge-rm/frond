@@ -626,6 +626,7 @@ typedef struct {
     Coord width, height;         /* of the screen */
     Coord w, h;                  /* of one operation */
     UInt32 count;
+    Char with[12];               /* its depth, as the work of all drawing depends on it */
 } Screen;
 
 /* Small operations step across the screen, each at an even place. */
@@ -717,7 +718,7 @@ static void drawTest(const Char *name, Screen *s, Coord w, Coord h, Work work)
     s->w = w;
     s->h = h;
     s->count = 0;
-    test(name, 1, "pixel", (UInt32)w * h, 0, work, s, 0);
+    test(name, 1, "pixel", (UInt32)w * h, 0, work, s, s->with);
 }
 
 static void bothSizes(const Char *base, Screen *s, Work work)
@@ -726,12 +727,13 @@ static void bothSizes(const Char *base, Screen *s, Work work)
     drawTest(joined(base, ".32x32"), s, 32, 32, work);
 }
 
+/* Only the characters are drawn. ../frondbench-ce's screen.text also fills the rest of the row. */
 static void textTest(const Char *name, Screen *s)
 {
     s->w = s->width;
     s->h = FntLineHeight();
     s->count = 0;
-    test(name, 1, "char", LINE_LENGTH, 0, w_text, s, 0);
+    test(name, 1, "char", LINE_LENGTH, 0, w_text, s, s->with);
 }
 
 /* Adds up a row of the screen's memory. */
@@ -745,7 +747,7 @@ static UInt32 rowSum(const UInt8 *row, UInt16 bytes)
 /*
  * Writes over the screen's memory once drawing with Palm OS has changed its first, middle and last row, so it's surely
  * the screen. What was there is put back, as a wide screen also shows things that aren't this app's. The size is rounded
- * down to whole turns of the loops.
+ * down to whole turns of the loops. These are per byte, so screens of any depth compare.
  */
 static void directTests(Screen *s)
 {
@@ -753,13 +755,13 @@ static void directTests(Screen *s)
     RectangleType all;
     Coord width = 0, height = 0;
     UInt16 rowBytes = 0, depth;
-    UInt32 bytes, erased[3], i, pixels;
+    UInt32 bytes, erased[3], i;
     UInt8 *p, *before;
     Boolean same = true;
     Char text[60];
     if (stopped) return;
     if (!bitmap) {
-        skip("screen.direct", 1, "no way to the screen's memory");
+        skip("screen.memory", 1, "no way to the screen's memory");
         return;
     }
     BmpGlueGetDimensions(bitmap, &width, &height, &rowBytes);
@@ -769,7 +771,7 @@ static void directTests(Screen *s)
     StrPrintF(text, "width=%d height=%d depth=%u pitch=%u", width, height, depth, rowBytes);
     info("screen.memory", text);
     if (!p || (UInt32)p & (onArm ? 3 : 1) || !depth || bytes < 1024 || bytes > 400000UL) {
-        skip("screen.direct", 1, "its layout isn't known");
+        skip("screen.memory", 1, "its layout isn't known");
         return;
     }
     RctSetRectangle(&all, 0, 0, s->width, s->height);
@@ -778,40 +780,39 @@ static void directTests(Screen *s)
     WinDrawRectangle(&all, 0);
     for (i = 0; i < 3; i++) if (rowSum(p + (UInt32)rowBytes * ((height - 1) * i / 2), rowBytes) == erased[i]) same = false;
     if (!same) {
-        skip("screen.direct", 1, "drawing doesn't show in all of its memory");
+        skip("screen.memory", 1, "drawing doesn't show in all of its memory");
         return;
     }
     bytes &= ~127UL;
     before = MemPtrNew(bytes);
     if (before) MemMove(before, p, bytes);
     else if (width > s->width) {
-        skip("screen.direct", 1, "not enough free memory");
+        skip("screen.memory", 1, "not enough free memory");
         return;
     }
-    pixels = bytes * 8 / depth;
     if (native) {
         Native n;
         n.block = (UInt32)p;
         n.from = n.value = 0;
         n.bytes = bytes;
         n.op = N_WRITE32;
-        test("screen.direct.write.full", 1, "pixel", pixels, 0, w_native, &n, 0);
+        test("screen.memory.write32", 1, "byte", bytes, 0, w_native, &n, 0);
         n.op = N_WRITE16;
-        test("screen.direct.write16.full", 1, "pixel", pixels, 0, w_native, &n, 0);
+        test("screen.memory.write16", 1, "byte", bytes, 0, w_native, &n, 0);
         n.op = N_READ32;
-        test("screen.direct.read.full", 1, "pixel", pixels, 0, w_native, &n, 0);
+        test("screen.memory.read32", 1, "byte", bytes, 0, w_native, &n, 0);
     } else {
         Block b;
         b.p = (UInt8 *)p;
         b.bytes = bytes;
         b.pass = c_write32;
-        test("screen.direct.write.full", 1, "pixel", pixels, bytes / 128 + 1, w_pass, &b, 0);
+        test("screen.memory.write32", 1, "byte", bytes, bytes / 128 + 1, w_pass, &b, 0);
         b.pass = c_write16;
-        test("screen.direct.write16.full", 1, "pixel", pixels, bytes / 128 + 1, w_pass, &b, 0);
+        test("screen.memory.write16", 1, "byte", bytes, bytes / 128 + 1, w_pass, &b, 0);
         b.pass = c_write8;
-        test("screen.direct.write8.full", 1, "pixel", pixels, bytes / 128 + 1, w_pass, &b, 0);
+        test("screen.memory.write8", 1, "byte", bytes, bytes / 128 + 1, w_pass, &b, 0);
         b.pass = c_read32;
-        test("screen.direct.read.full", 1, "pixel", pixels, bytes / 128 + 1, w_pass, &b, 0);
+        test("screen.memory.read32", 1, "byte", bytes, bytes / 128 + 1, w_pass, &b, 0);
     }
     if (before) {
         MemMove(p, before, bytes);
@@ -847,6 +848,7 @@ void runScreen(void)
     WinScreenMode(winScreenModeGet, &width, &height, &depth, &colour);
     StrPrintF(text, "width=%d height=%d depth=%lu", s.width, s.height, depth);
     info("screen", text);
+    StrPrintF(s.with, "depth=%lu", depth);
     infoNumber("screen.text_height", FntLineHeight());
 
     bothSizes("screen.fill", &s, w_fill);
@@ -865,18 +867,18 @@ void runScreen(void)
         skip("screen.blit.full", 1, "not enough memory");
     }
     bothSizes("screen.move", &s, w_scroll);
-    textTest("screen.text", &s);
+    textTest("screen.chars", &s);
     s.w = s.width;
-    test("screen.pixel", 1, "call", 1, 0, w_pixel, &s, 0);
+    test("screen.pixel", 1, "call", 1, 0, w_pixel, &s, s.with);
     if (s.source) {
         /* The same drawing into memory. */
         WinSetDrawWindow(s.source);
         bothSizes("window.fill", &s, w_fill);
-        textTest("window.text", &s);
+        textTest("window.chars", &s);
         WinSetDrawWindow(s.display);
         WinDeleteWindow(s.source, false);
     }
-    test("window.create.32x32", 1, "call", 1, 0, w_window, 0, 0);
+    test("window.create.32x32", 1, "call", 1, 0, w_window, 0, s.with);
     directTests(&s);
 
     RctSetRectangle(&r, 0, 0, s.width, s.height);

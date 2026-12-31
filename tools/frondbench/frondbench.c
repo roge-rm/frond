@@ -194,12 +194,14 @@ static UInt32 databaseTest(void) {
     UInt8 data[dbRecordSize];
     UInt32 sum = 0;
     Int16 round, i;
-    LocalID id = DmFindDatabase(0, tempName);
+    LocalID id;
+    if (!dbName) return 0;
+    id = DmFindDatabase(0, dbName);
     if (id) DmDeleteDatabase(0, id);
     for (round = 0; round < dbRounds; round++) {
         DmOpenRef db;
-        if (DmCreateDatabase(0, tempName, appCreator, 'TEMP', false)) return 0;
-        id = DmFindDatabase(0, tempName);
+        if (DmCreateDatabase(0, dbName, appCreator, tempType, false)) return 0;
+        id = DmFindDatabase(0, dbName);
         db = id ? DmOpenDatabase(0, id, dmModeReadWrite) : 0;
         if (!db) return 0;
         for (i = 0; i < dbRecords; i++) {
@@ -287,6 +289,7 @@ static void runTests(FormType* form) {
     haveResults = false;
     checksum = 0;
     drawResults();
+    pickDatabase();
     for (i = 0; i < testCount; i++) {
         UInt32 start, ticks, ops = 0;
         StrPrintF(status, "Running %s...", testNames[i]);

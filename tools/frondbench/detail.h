@@ -18,6 +18,7 @@
 #define appCreator 'FBnc'
 #define versionText "1.2"
 #define tempName "FrondBenchTemp"
+#define tempType 'TEMP'
 #define lineLength 40
 
 typedef unsigned long long UInt64;
@@ -64,18 +65,20 @@ void clockSpeed(const Char *name);
 
 /* store.c */
 #define maxCards 3
-#define cardFolder "/FrondBench"
 typedef struct {
     UInt16 volume;
     Char tag[8];                 /* card, card2... */
 } Card;
 extern Card cards[maxCards];
 extern Int16 cardCount;
-void findCards(void);
+#define IN_CARDS __attribute__((section("cardtest")))
+void findCards(void) IN_CARDS;
+extern const Char *dbName;      /* of the test database, 0 when other apps have all the names */
+void pickDatabase(void);         /* deletes what a cut-off run left and sets dbName */
 void cleanDatabase(void);
-void cleanCards(void);
+void cleanCards(void) IN_CARDS;
 void runDatabase(void);
-void runCards(void);
+void runCards(void) IN_CARDS;
 
 /* cpu-68k.S. How much one loop does is on the right. */
 #define IN_CPU68K __attribute__((section("cpu68k")))

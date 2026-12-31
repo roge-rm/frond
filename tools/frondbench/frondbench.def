@@ -1,2 +1,3 @@
-application { "FrondBench" FBnc stack=8192 }
-multiple code { "cpu68k" }
+/* This stack size leaves Run's memory blocks where 1.1 had them in the TG50's cache, so its Memory times compare. */
+application { "FrondBench" FBnc stack=8448 }
+multiple code { "cpu68k" "cardtest" }

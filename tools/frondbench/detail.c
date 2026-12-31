@@ -417,6 +417,19 @@ static void runInfo(void)
 
 /* ---- saving ---- */
 
+/* A name no file has yet, as a clock that was reset can give the same time twice. */
+static Boolean freeName(UInt16 volume)
+{
+    FileRef file;
+    UInt16 n, end = StrLen(fileName) - 4;
+    for (n = 1; n < 100; n++) {
+        if (n > 1) StrPrintF(fileName + end, "-%u.txt", n);
+        if (VFSFileOpen(volume, fileName, vfsModeRead, &file)) return true;
+        VFSFileClose(file);
+    }
+    return false;
+}
+
 /* The results so far, over the file from the last time. Never touches another file. */
 static Boolean saveOnCard(void)
 {
@@ -426,6 +439,7 @@ static Boolean saveOnCard(void)
         UInt32 done = 0;
         Err error;
         if (fileVolume && fileVolume != cards[i].volume) continue;
+        if (!fileVolume && !freeName(cards[i].volume)) continue;
         error = VFSFileOpen(cards[i].volume, fileName, vfsModeWrite | vfsModeCreate | vfsModeTruncate, &file);
         if (error) continue;
         error = VFSFileWrite(file, used, results, &done);
@@ -498,7 +512,7 @@ static UInt16 saveInMemos(void)
 
 void cleanUp(void)
 {
-    cleanDatabase();
+    pickDatabase();
     findCards();
     cleanCards();
 }
