@@ -4246,6 +4246,181 @@ inline const ClieTracedLayout& clieTracedLayout(DeviceControlStyle s) {
         default: {static const ClieTracedLayout layout(S::sj33);return layout;}
     }
 }
+// The classic Palms, Pilot to i705, drawn from traced keys: the photos' body width at the key row is the strip's 320
+// units. Each family's shapes are measured on one body and shared by the models built on it.
+enum class PalmFamily { none, pilot, iii, iiic, v, m100, m125, m500, i705 };
+inline PalmFamily palmFamily(DeviceControlStyle s) {
+    using S=DeviceControlStyle;
+    switch(s) {
+        case S::pilot: case S::pilotPersonal: case S::pilotEarly: return PalmFamily::pilot;
+        case S::iii: case S::iiix: case S::iiie: case S::iiixe: case S::palmVII: case S::trgPro: return PalmFamily::iii;
+        case S::iiic: return PalmFamily::iiic;
+        case S::v: case S::vx: return PalmFamily::v;
+        case S::m100: case S::m105: return PalmFamily::m100;
+        case S::m125: case S::m130: return PalmFamily::m125;
+        case S::m500: case S::c500: case S::m505: case S::m515: case S::m520: return PalmFamily::m500;
+        case S::i705: return PalmFamily::i705;
+        default: return PalmFamily::none;
+    }
+}
+struct PalmLayout {
+    std::vector<DeviceButton> buttons;
+    TracedKeys traced;
+    DeviceControlProfile profile{};
+    // The traced body's parts: the four app keys' dishes from 0, what the scroll keys sit in, the front's edge and on
+    // the m100s the plate or the line on it.
+    static constexpr int housing=4, front=5, plate=6;
+
+    explicit PalmLayout(DeviceControlStyle style) {
+        using F=PalmFamily;
+        using I=DeviceControlIcon;
+        const auto family=palmFamily(style);
+        constexpr float c=160;
+        constexpr KeyTrace m{1,0,0,0,1,0};
+        auto& t=traced;
+        auto add=[&](KeyId key,const char* label,I icon,const KeyOutline& o) {
+            t.keys.push_back(o);
+            buttons.push_back({key,o.bounds(),label,icon});
+        };
+        // A shape the same both sides of the middle, from its right half.
+        auto both=[&](KeyCurve half,float y) {return m.outline(keyBothSides(std::move(half),c),c,y);};
+        // The app keys, the outer pair out units from the middle at y0 and the inner pair in units at y1.
+        auto apps=[&](float out,float y0,float in,float y1,float w,float h,float dishW,float dishH,bool memo) {
+            const float x[4]={c-out,c-in,c+in,c+out},y[4]={y0,y1,y1,y0};
+            const bool web=family==F::i705;
+            const KeyId ids[4]={keyIdHard1,keyIdHard2,keyIdHard3,keyIdHard4};
+            const char* labels[4]={"Date Book","Address",web ? "Web" : "To Do",web ? "MultiMail" : memo ? "Memo Pad" : "Note Pad"};
+            const I icons[4]={I::calendar,I::phone,web ? I::web : I::tasks,web ? I::inbox : memo ? I::memo : I::notes};
+            for(int i=0;i<4;++i) {
+                add(ids[i],labels[i],icons[i],m.oval(x[i],y[i],w,h,2));
+                t.body.push_back(m.oval(x[i],y[i],dishW,dishH,2));
+            }
+        };
+        auto scroll=[&](const KeyOutline& up,const KeyOutline& down) {
+            add(keyIdUp,"Up",I::up,up);
+            add(keyIdDown,"Down",I::down,down);
+        };
+        auto power=[&](const KeyOutline& o) {add(keyIdPower,"Power",I::power,o);};
+        // The front down to its lower edge, given from the middle out.
+        auto front=[&](KeyCurve edge) {
+            KeyCurve half{{c,-60}};
+            half[0].r=0;half.push_back({322,-60,0});
+            for(size_t i=edge.size();i--;)half.push_back(edge[i]);
+            t.body.push_back(both(half,20));
+        };
+        int height=110;
+        switch(family) {
+            case F::pilot:
+                height=108;
+                apps(107.6f,48,52.2f,47.7f,16.8f,16.8f,23.6f,23.6f,true);
+                scroll(both({{c,31},{168,31.7f},{177.5f,34,2.4f},{178.2f,47.6f,2},{c,47.6f}},40),
+                       both({{c,64.3f},{178.2f,64.3f,2},{177.5f,78.6f,2.4f},{168,81.2f},{c,82}},73));
+                power(m.outline({{1.5f,33,2},{18.5f,33,2.5f},{18.5f,61,2.5f},{1.5f,61,2}},10,47));
+                // The front's lower edge sweeps down over the base from under power.
+                t.body.push_back(both({{c,26},{181,28,5},{182,49,3},{182,64,3},{181,85,5},{c,87}},56));
+                t.body.push_back(m.outline({{-2,-60,0},{322,-60,0},{322,81,0},{306,86.5f},{275,95},{237,101.5f},{195,105},{146,103},
+                                            {110,95.5f},{74,84.5f},{45,77.5f},{20,75.2f},{-2,75,0}},c,20));
+                break;
+            case F::iii: {
+                apps(107.2f,54.4f,49.6f,57.4f,16.7f,19.6f,23.8f,26.4f,true);
+                scroll(both({{c,29.6f},{170.4f,33.9f},{174.7f,44.3f},{171.3f,54.4f},{168.3f,63,0}},45),
+                       both({{168.3f,63,0},{171.3f,72.2f},{174.7f,82.2f},{170.4f,92.6f},{c,96.9f}},82));
+                power(m.outline({{1.5f,35.5f,1.5f},{19.5f,34.5f,2.5f},{20.6f,72.5f,2.5f},{1.5f,73.5f,1.5f}},10,54));
+                t.body.push_back(both({{c,29.6f},{170.4f,33.9f},{174.7f,44.3f},{171.3f,54.4f},{168.3f,63},{171.3f,72.2f},
+                                       {174.7f,82.2f},{170.4f,92.6f},{c,96.9f}},63));
+                front({{c,108.6f},{240,107.6f},{296,103},{322,92,0}});
+                break;
+            }
+            case F::iiic:
+                height=96;
+                apps(104.6f,29.3f,48.4f,32.7f,16.4f,21.4f,22.6f,26.6f,true);
+                scroll(m.oval(c,18.4f,15.7f,12.3f,2.2f),m.oval(c,59,15.7f,12.3f,2.2f));
+                power(m.outline({{1.2f,9,1.5f},{16.4f,8.5f,2.5f},{17,50.5f,2.5f},{1.2f,50,1.5f}},8,30));
+                t.body.push_back(both({{c,2.6f},{174,6.6f},{179.2f,18},{175,30},{172.6f,38.7f},{175,47},{179.2f,59.4f},{174,71},{c,75}},38));
+                front({{c,94.4f},{240,93.2f},{298,89},{322,80,0}});
+                break;
+            case F::v: {
+                apps(109.2f,42.5f,52.9f,53,17.5f,15,22,19.2f,true);
+                scroll(both({{c,27},{170.6f,30},{176.4f,39.4f},{175.6f,49},{172.6f,59,0}},42),
+                       both({{172.6f,59,0},{175.8f,69},{177.2f,78.6f},{171.4f,88.4f},{c,91.6f}},76));
+                t.body.push_back(both({{c,27},{170.6f,30},{176.4f,39.4f},{175.6f,49},{172.6f,59},{175.8f,69},{177.2f,78.6f},
+                                       {171.4f,88.4f},{c,91.6f}},59));
+                front({{c,109},{220,105.5f},{280,94},{322,80,0}});
+                break;
+            }
+            case F::m100:
+            case F::m125: {
+                const bool plain=family==F::m100;
+                height=154;
+                if(plain) {
+                    apps(109,62,59,84,15.2f,15.2f,20.9f,20.9f,false);
+                    scroll(both({{c,42},{169.4f,45},{174.4f,55},{175,74.4f,3},{c,74.4f}},60),
+                           both({{c,83.4f},{175,83.4f,3},{174.4f,102.6f},{169.4f,112.6f},{c,115.6f}},98));
+                    t.body.push_back(m.outline({{138.4f,34,21},{181.6f,34,21},{181.6f,124,21},{138.4f,124,21}},c,79));
+                } else {
+                    apps(110.2f,62,59.6f,83.6f,15.9f,15.9f,21,21,false);
+                    scroll(both({{c,42.2f},{170,45.4f},{175.2f,55},{175.8f,75.2f,3},{c,75.2f}},60),
+                           both({{c,83.7f},{175.8f,83.7f,3},{175.2f,104},{170,113.6f},{c,116.8f}},99));
+                    t.body.push_back(both({{c,32.8f},{175,36.4f},{184.4f,49},{184.8f,62},{182.4f,79.4f},{184.8f,97},{184.4f,110},{175,122.4f},{c,126}},79));
+                }
+                front({{c,153},{205,148.5f},{250,134},{284,113},{308,86},{322,50,0}});
+                if(plain)
+                    // The moulded line round the window's surround and the scroll keys.
+                    t.body.push_back(both({{c,-60,0},{294,-60,0},{293,-8},{286,12},{264,34},{232,48.4f},{191,54.6f,4},{191,100,0},{189,115},{178,127.6f},{c,132}},20));
+                else
+                    t.body.push_back(both({{c,-60,0},{282,-60,0},{282,-2},{293,26},{299,58},{293,86},{268,114},{225,135.5f},{c,144.4f}},20));
+                break;
+            }
+            case F::m500:
+                height=100;
+                apps(112,46.4f,54,54.6f,16.4f,13.2f,20.8f,17.4f,false);
+                scroll(m.oval(c,43.6f,13,10.2f,2),m.oval(c,70.6f,13,10.2f,2));
+                {
+                    const float r=style==DeviceControlStyle::c500 ? 11 : 17;
+                    t.body.push_back(m.outline({{139.6f,26.4f,r},{180.4f,26.4f,r},{180.4f,87.8f,r},{139.6f,87.8f,r}},c,57));
+                }
+                front({{c,98.6f},{220,95.4f},{280,85.4f},{322,73.6f,0}});
+                break;
+            default:
+                height=116;
+                apps(104,50,50,55.4f,18.5f,18.5f,22.4f,22.4f,false);
+                scroll(m.circle(c,42.4f,13.7f),m.circle(c,79.8f,13.7f));
+                t.body.push_back(m.outline({{142,24.4f,18},{178,24.4f,18},{178,97.8f,18},{142,97.8f,18}},c,61));
+                front({{c,114.4f},{230,111.4f},{290,100},{322,82,0}});
+                break;
+        }
+        profile={320,height,buttons.data(),buttons.size(),{0,0,0,0},0,{0,0,0,0},style,0.5f,style==DeviceControlStyle::m520 ? 1 : 2};
+    }
+    PalmLayout(const PalmLayout&)=delete;
+};
+inline const PalmLayout* palmLayout(DeviceControlStyle s) {
+    using S=DeviceControlStyle;
+    switch(s) {
+        case S::pilot: {static const PalmLayout layout(s);return &layout;}
+        case S::pilotPersonal: {static const PalmLayout layout(s);return &layout;}
+        case S::pilotEarly: {static const PalmLayout layout(s);return &layout;}
+        case S::iii: {static const PalmLayout layout(s);return &layout;}
+        case S::iiix: {static const PalmLayout layout(s);return &layout;}
+        case S::iiie: {static const PalmLayout layout(s);return &layout;}
+        case S::iiixe: {static const PalmLayout layout(s);return &layout;}
+        case S::palmVII: {static const PalmLayout layout(s);return &layout;}
+        case S::trgPro: {static const PalmLayout layout(s);return &layout;}
+        case S::iiic: {static const PalmLayout layout(s);return &layout;}
+        case S::v: {static const PalmLayout layout(s);return &layout;}
+        case S::vx: {static const PalmLayout layout(s);return &layout;}
+        case S::m100: {static const PalmLayout layout(s);return &layout;}
+        case S::m105: {static const PalmLayout layout(s);return &layout;}
+        case S::m125: {static const PalmLayout layout(s);return &layout;}
+        case S::m130: {static const PalmLayout layout(s);return &layout;}
+        case S::m500: {static const PalmLayout layout(s);return &layout;}
+        case S::c500: {static const PalmLayout layout(s);return &layout;}
+        case S::m505: {static const PalmLayout layout(s);return &layout;}
+        case S::m515: {static const PalmLayout layout(s);return &layout;}
+        case S::m520: {static const PalmLayout layout(s);return &layout;}
+        case S::i705: {static const PalmLayout layout(s);return &layout;}
+        default: return nullptr;
+    }
+}
 // The traced keys a style's art is drawn and hit from, null for one without them.
 inline const TracedKeys* tracedKeys(DeviceControlStyle s) {
     using S=DeviceControlStyle;
@@ -4254,6 +4429,7 @@ inline const TracedKeys* tracedKeys(DeviceControlStyle s) {
     if(const auto* treo=treoLayout(s))return &treo->traced;
     if(const auto* front=zaurusFrontLayout(s))return &front->traced;
     if(clieTracedStyle(s))return &clieTracedLayout(s).traced;
+    if(const auto* palm=palmLayout(s))return &palm->traced;
     return nullptr;
 }
 
@@ -4309,115 +4485,6 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     };
     static const DeviceControlProfile zire72Profile{320,114,zire72,std::size(zire72),{103,19,114,78},25,{136,42,48,33},
                                                     DeviceControlStyle::zire72,0.5f,1,10};
-    // m515 on a 160-wide screen, 2 units per pixel: four round app keys (Date Book, Address,
-    // To Do, Note Pad), the outer ones higher, either side of two round scroll keys stacked in a
-    // pill-shaped housing, on a tall chin. No five-way, so up and down hit as their own round keys.
-    // The real outer keys reach past the LCD, so the bar is drawn at 0.84 of the real size with
-    // its proportions kept (268 units to the LCD's width).
-    static const DeviceButton m515[] = {
-        {keyIdHard1, {2,12,42,42}, "Date Book", DeviceControlIcon::calendar},
-        {keyIdHard2, {73,21,42,42}, "Address", DeviceControlIcon::phone},
-        {keyIdHard3, {205,21,42,42}, "To Do", DeviceControlIcon::tasks},
-        {keyIdHard4, {276,12,42,42}, "Note Pad", DeviceControlIcon::notes},
-        {keyIdUp, {146,17,28,28}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {146,51,28,28}, "Down", DeviceControlIcon::down},
-    };
-    static const DeviceControlProfile m515Profile{320,118,m515,std::size(m515),{0,0,0,0},0,{0,0,0,0},
-                                                  DeviceControlStyle::m515,0.5f,2};
-    // Palm IIIx on a 160-wide screen, 2 units per pixel: four round app keys in dark oval
-    // pockets (Date Book, Address, To Do, Memo Pad), the outer ones a hair higher, round a
-    // peanut-shaped scroll rocker that rocks up and down; its halves meet across the whole
-    // drawn waist. The teal power key sits at the far left; the real one is outside the
-    // screen's width, so the bar is drawn at 0.9 of the real size (288 units to the LCD's width).
-    static const DeviceButton iiix[] = {
-        {keyIdHard1, {18,23,46,42}, "Date Book", DeviceControlIcon::calendar},
-        {keyIdHard2, {82,24,46,42}, "Address", DeviceControlIcon::phone},
-        {keyIdHard3, {192,24,46,42}, "To Do", DeviceControlIcon::tasks},
-        {keyIdHard4, {256,23,46,42}, "Memo Pad", DeviceControlIcon::memo},
-        {keyIdUp, {145,11,30,36}, "Up", DeviceControlIcon::up, 8},
-        {keyIdDown, {145,47,30,36}, "Down", DeviceControlIcon::down, 8},
-        {keyIdPower, {2,24,13,40}, "Power", DeviceControlIcon::power, 3},
-    };
-    static const DeviceControlProfile iiixProfile{320,110,iiix,std::size(iiix),{0,0,0,0},0,{0,0,0,0},
-                                                  DeviceControlStyle::iiix,0.5f,2};
-    // Palm IIIe and IIIxe: the IIIx's bar, each in its own shade of grey.
-    static const DeviceControlProfile iiieProfile{320,110,iiix,std::size(iiix),{0,0,0,0},0,{0,0,0,0},
-                                                  DeviceControlStyle::iiie,0.5f,2};
-    static const DeviceControlProfile iiixeProfile{320,110,iiix,std::size(iiix),{0,0,0,0},0,{0,0,0,0},
-                                                   DeviceControlStyle::iiixe,0.5f,2};
-    // Palm III: the IIIx's keys, rocker and teal power key, in lighter grey plastic with the keys
-    // in raised collars.
-    static const DeviceControlProfile palmIIIProfile{320,110,iiix,std::size(iiix),{0,0,0,0},0,{0,0,0,0},
-                                                     DeviceControlStyle::iii,0.5f,2};
-    // Palm m125 on a 160-wide screen, 2 units per pixel: four round black keys sunk in pockets in
-    // the blue-grey plate (Date Book, Address, To Do, Note Pad), the outer ones much higher,
-    // either side of two black scroll keys in a peanut-shaped well, over the tall rounded chin.
-    // Each app key hits its whole pocket. The real outer keys sit wider than the LCD, so the bar
-    // is drawn at 0.78 of the real size (250 units to the LCD's width). Power is on the top edge,
-    // not on this face.
-    static const DeviceButton m125[] = {
-        {keyIdHard1, {2,12,48,48}, "Date Book", DeviceControlIcon::calendar},
-        {keyIdHard2, {66,46,48,48}, "Address", DeviceControlIcon::phone},
-        {keyIdHard3, {206,46,48,48}, "To Do", DeviceControlIcon::tasks},
-        {keyIdHard4, {270,12,48,48}, "Note Pad", DeviceControlIcon::notes},
-        {keyIdUp, {144,22,32,36}, "Up", DeviceControlIcon::up, 10},
-        {keyIdDown, {144,66,32,36}, "Down", DeviceControlIcon::down, 10},
-    };
-    static const DeviceControlProfile m125Profile{320,154,m125,std::size(m125),{0,0,0,0},0,{0,0,0,0},
-                                                  DeviceControlStyle::m125,0.5f,2};
-    // Palm m100 and m105: the m125's keys and scroll well on charcoal plastic, the m105 a lighter
-    // grey, with plain scroll keys.
-    static const DeviceControlProfile m100Profile{320,154,m125,std::size(m125),{0,0,0,0},0,{0,0,0,0},
-                                                  DeviceControlStyle::m100,0.5f,2};
-    static const DeviceControlProfile m105Profile{320,154,m125,std::size(m125),{0,0,0,0},0,{0,0,0,0},
-                                                  DeviceControlStyle::m105,0.5f,2};
-    // Palm V and Vx on a 160-wide screen, 2 units per pixel: four small black oval keys, a little
-    // wider than tall, in thin collars in the metal face (Date Book, Address, To Do, Memo Pad), the
-    // outer ones higher, either side of one narrow, tall black rocker with a slight waist that
-    // rocks up and down, over a chin whose lower edge curves up to the sides. The real outer keys
-    // sit wider than the LCD, so the bar is drawn at 0.9 of the real size (288 units to the LCD's
-    // width). Power is on the top edge, not on this face.
-    static const DeviceButton v[] = {
-        {keyIdHard1, {4,15,44,36}, "Date Book", DeviceControlIcon::calendar},
-        {keyIdHard2, {72,26,44,36}, "Address", DeviceControlIcon::phone},
-        {keyIdHard3, {204,26,44,36}, "To Do", DeviceControlIcon::tasks},
-        {keyIdHard4, {272,15,44,36}, "Memo Pad", DeviceControlIcon::memo},
-        {keyIdUp, {139,12,42,40}, "Up", DeviceControlIcon::up, 20, DeviceControlSection::main, {139,12,42,80}},
-        {keyIdDown, {139,52,42,40}, "Down", DeviceControlIcon::down, 20, DeviceControlSection::main, {139,12,42,80}},
-    };
-    static const DeviceControlProfile vProfile{320,110,v,std::size(v),{0,0,0,0},0,{0,0,0,0},
-                                               DeviceControlStyle::v,0.5f,2};
-    // Palm Vx: the V's bar in a lighter silver.
-    static const DeviceControlProfile vxProfile{320,110,v,std::size(v),{0,0,0,0},0,{0,0,0,0},
-                                                DeviceControlStyle::vx,0.5f,2};
-    // Palm m500 and WorkPad c500: the m515's shape with black keys, on blue-grey silver and on black.
-    static const DeviceControlProfile m500Profile{320,118,m515,std::size(m515),{0,0,0,0},0,{0,0,0,0},
-                                                  DeviceControlStyle::m500,0.5f,2};
-    static const DeviceControlProfile c500Profile{320,118,m515,std::size(m515),{0,0,0,0},0,{0,0,0,0},
-                                                  DeviceControlStyle::c500,0.5f,2};
-    // Palm m505 and m520: the m515's keys, on a lighter silver and on gunmetal.
-    static const DeviceControlProfile m505Profile{320,118,m515,std::size(m515),{0,0,0,0},0,{0,0,0,0},
-                                                  DeviceControlStyle::m505,0.5f,2};
-    static const DeviceControlProfile m520Profile{320,118,m515,std::size(m515),{0,0,0,0},0,{0,0,0,0},
-                                                  DeviceControlStyle::m520,0.5f,2};
-    // Palm m130: the m125's keys on a pale silver face with a blue edge.
-    static const DeviceControlProfile m130Profile{320,154,m125,std::size(m125),{0,0,0,0},0,{0,0,0,0},
-                                                  DeviceControlStyle::m130,0.5f,2};
-    // Palm IIIc on a 160-wide screen, 2 units per pixel: the teal power key at the far left, then
-    // four dark oval keys in matte grey collars (Date Book, Address, To Do, Memo Pad) in a straight
-    // row, either side of two small separate oval scroll keys, one over the other.
-    // Drawn at 0.85 of the real size (272 units to the LCD's width) to fit the row and power key.
-    static const DeviceButton iiic[] = {
-        {keyIdHard1, {17,14,46,44}, "Date Book", DeviceControlIcon::calendar},
-        {keyIdHard2, {83,14,46,44}, "Address", DeviceControlIcon::phone},
-        {keyIdHard3, {191,14,46,44}, "To Do", DeviceControlIcon::tasks},
-        {keyIdHard4, {257,14,46,44}, "Memo Pad", DeviceControlIcon::memo},
-        {keyIdUp, {143,12,34,17}, "Up", DeviceControlIcon::up, 8},
-        {keyIdDown, {143,46,34,17}, "Down", DeviceControlIcon::down, 8},
-        {keyIdPower, {2,12,13,46}, "Power", DeviceControlIcon::power, 3},
-    };
-    static const DeviceControlProfile iiicProfile{320,96,iiic,std::size(iiic),{0,0,0,0},0,{0,0,0,0},
-                                                  DeviceControlStyle::iiic,0.5f,2};
     // CLIE PEG-TG50: round Home and Graffiti keys at the ends of the app row, five slim keys in
     // a raised bar between them (Date Book, Address, the scroll rocker split across its middle,
     // To Do, Memo Pad), then the QWERTY keyboard. The Jog Dial and Back sit beside
@@ -4723,26 +4790,6 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     };
     static const DeviceControlProfile palmZ22Profile{320,138,palmZ22,std::size(palmZ22),{94,13,132,105},48,{116,34,88,62},
                                                      DeviceControlStyle::palmZ22,0.5f,2};
-    // Pilot Professional on a 160-wide screen, 2 units per pixel: four round dark keys in round
-    // collars (Date Book, Address, To Do, Memo Pad) either side of two flat scroll bars, one
-    // over the other, over the chin and the lower lip. The teal power key sits outside the
-    // screen's width on the real one, so the bar is drawn at 0.89 of the real size (285 units to
-    // the LCD's width) with power at the far left. The 1000, 5000 and Personal share the body.
-    static const DeviceButton pilot[] = {
-        {keyIdHard1, {16,11,46,46}, "Date Book", DeviceControlIcon::calendar},
-        {keyIdHard2, {74,11,46,46}, "Address", DeviceControlIcon::phone},
-        {keyIdUp, {138,12,44,18}, "Up", DeviceControlIcon::up, 8},
-        {keyIdDown, {138,38,44,18}, "Down", DeviceControlIcon::down, 8},
-        {keyIdHard3, {200,11,46,46}, "To Do", DeviceControlIcon::tasks},
-        {keyIdHard4, {258,11,46,46}, "Memo Pad", DeviceControlIcon::memo},
-        {keyIdPower, {1,16,13,34}, "Power", DeviceControlIcon::power, 3},
-    };
-    static const DeviceControlProfile pilotProfile{320,108,pilot,std::size(pilot),{0,0,0,0},0,{0,0,0,0},
-                                                   DeviceControlStyle::pilot,0.5f,2};
-    static const DeviceControlProfile pilotPersonalProfile{320,108,pilot,std::size(pilot),{0,0,0,0},0,{0,0,0,0},
-                                                           DeviceControlStyle::pilotPersonal,0.5f,2};
-    static const DeviceControlProfile pilotEarlyProfile{320,108,pilot,std::size(pilot),{0,0,0,0},0,{0,0,0,0},
-                                                        DeviceControlStyle::pilotEarly,0.5f,2};
     // CLIE PEG-T415 under its 320-wide screen, 1 unit per pixel, the black surround round the
     // silkscreen and keys spanning the strip: the keys' icons printed on it, then four wide, flat
     // chrome slats edge to edge (Date Book, Address,
@@ -4862,26 +4909,6 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     };
     static const DeviceControlProfile sl10Profile{320,92,sl10,std::size(sl10),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::sl10,0.5f,1,0,0,clieJogTab(-424,208),clieJogWidth,0,0,128};
-    // Palm VII and VIIx, and the TRGpro: the IIIx's keys, rocker and teal power key on the same body,
-    // the VIIs in a mid charcoal and the TRGpro in a warm dark grey.
-    static const DeviceControlProfile palmVIIProfile{320,110,iiix,std::size(iiix),{0,0,0,0},0,{0,0,0,0},
-                                                     DeviceControlStyle::palmVII,0.5f,2};
-    static const DeviceControlProfile trgProProfile{320,110,iiix,std::size(iiix),{0,0,0,0},0,{0,0,0,0},
-                                                    DeviceControlStyle::trgPro,0.5f,2};
-    // Palm i705 on a 160-wide screen, 2 units per pixel: dark round keys in light rings on light
-    // silver in one straight row (Date Book, Address, Web, MultiMail) round two small round scroll
-    // keys stacked in a pill housing, measured from a straight-on front so the whole body width
-    // shows. Power is on the top edge.
-    static const DeviceButton i705[] = {
-        {keyIdHard1, {36,32,40,40}, "Date Book", DeviceControlIcon::calendar},
-        {keyIdHard2, {88,32,40,40}, "Address", DeviceControlIcon::phone},
-        {keyIdHard3, {192,32,40,40}, "Web", DeviceControlIcon::web},
-        {keyIdHard4, {244,32,40,40}, "MultiMail", DeviceControlIcon::inbox},
-        {keyIdUp, {147,26,26,26}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {147,64,26,26}, "Down", DeviceControlIcon::down},
-    };
-    static const DeviceControlProfile i705Profile{320,116,i705,std::size(i705),{0,0,0,0},0,{0,0,0,0},
-                                                  DeviceControlStyle::i705,0.5f,2};
     // Acer s11 on a 160-wide screen, 2 units per pixel, from the s10's front (the same body): four
     // flat wide silver keys in a shallow V (Date Book, Address, To Do, Memo Pad), the inner pair
     // lower, either side of a tall rocker split across its middle, on brushed silver. The speaker
@@ -5150,32 +5177,32 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::tx: return txProfile;
         case DeviceArt::e2: return e2Profile;
         case DeviceArt::zire72: return zire72Profile;
-        case DeviceArt::m515: return m515Profile;
-        case DeviceArt::iiix: return iiixProfile;
-        case DeviceArt::m125: return m125Profile;
-        case DeviceArt::iiie: return iiieProfile;
-        case DeviceArt::iiixe: return iiixeProfile;
-        case DeviceArt::iii: return palmIIIProfile;
-        case DeviceArt::m100: return m100Profile;
-        case DeviceArt::m105: return m105Profile;
-        case DeviceArt::v: return vProfile;
-        case DeviceArt::vx: return vxProfile;
-        case DeviceArt::m500: return m500Profile;
-        case DeviceArt::c500: return c500Profile;
-        case DeviceArt::m505: return m505Profile;
-        case DeviceArt::m520: return m520Profile;
-        case DeviceArt::m130: return m130Profile;
-        case DeviceArt::iiic: return iiicProfile;
+        case DeviceArt::m515: return palmLayout(DeviceControlStyle::m515)->profile;
+        case DeviceArt::iiix: return palmLayout(DeviceControlStyle::iiix)->profile;
+        case DeviceArt::m125: return palmLayout(DeviceControlStyle::m125)->profile;
+        case DeviceArt::iiie: return palmLayout(DeviceControlStyle::iiie)->profile;
+        case DeviceArt::iiixe: return palmLayout(DeviceControlStyle::iiixe)->profile;
+        case DeviceArt::iii: return palmLayout(DeviceControlStyle::iii)->profile;
+        case DeviceArt::m100: return palmLayout(DeviceControlStyle::m100)->profile;
+        case DeviceArt::m105: return palmLayout(DeviceControlStyle::m105)->profile;
+        case DeviceArt::v: return palmLayout(DeviceControlStyle::v)->profile;
+        case DeviceArt::vx: return palmLayout(DeviceControlStyle::vx)->profile;
+        case DeviceArt::m500: return palmLayout(DeviceControlStyle::m500)->profile;
+        case DeviceArt::c500: return palmLayout(DeviceControlStyle::c500)->profile;
+        case DeviceArt::m505: return palmLayout(DeviceControlStyle::m505)->profile;
+        case DeviceArt::m520: return palmLayout(DeviceControlStyle::m520)->profile;
+        case DeviceArt::m130: return palmLayout(DeviceControlStyle::m130)->profile;
+        case DeviceArt::iiic: return palmLayout(DeviceControlStyle::iiic)->profile;
         case DeviceArt::tg50: return gamepad ? tg50GamepadProfile : tg50Profile;
         case DeviceArt::t415: return t415Profile;
         case DeviceArt::treo650: return treoControls(art);
         case DeviceArt::treo650Sprint: return treoControls(art);
         case DeviceArt::zire31: return zire31Profile;
         case DeviceArt::palmZ22: return palmZ22Profile;
-        case DeviceArt::pilotProfessional: return pilotProfile;
-        case DeviceArt::pilotPersonal: return pilotPersonalProfile;
+        case DeviceArt::pilotProfessional: return palmLayout(DeviceControlStyle::pilot)->profile;
+        case DeviceArt::pilotPersonal: return palmLayout(DeviceControlStyle::pilotPersonal)->profile;
         case DeviceArt::pilot1000:
-        case DeviceArt::pilot5000: return pilotEarlyProfile;
+        case DeviceArt::pilot5000: return palmLayout(DeviceControlStyle::pilotEarly)->profile;
         case DeviceArt::t615c: return t615cProfile;
         case DeviceArt::n710c: return n710cProfile;
         case DeviceArt::nx70v: return nx70vProfile;
@@ -5315,10 +5342,10 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::sj22: return sj22Profile;
         case DeviceArt::sl10: return sl10Profile;
         case DeviceArt::palmVII:
-        case DeviceArt::palmVIIx: return palmVIIProfile;
-        case DeviceArt::palmI705: return i705Profile;
+        case DeviceArt::palmVIIx: return palmLayout(DeviceControlStyle::palmVII)->profile;
+        case DeviceArt::palmI705: return palmLayout(DeviceControlStyle::i705)->profile;
         case DeviceArt::acerS11: return acerS11Profile;
-        case DeviceArt::trgPro: return trgProProfile;
+        case DeviceArt::trgPro: return palmLayout(DeviceControlStyle::trgPro)->profile;
         case DeviceArt::zodiac: return zodiacProfile;
         case DeviceArt::hpIpaq210: return ipaq210Profile;
         case DeviceArt::hpIpaqRx1950: return rx1950Profile;
@@ -6617,7 +6644,7 @@ void drawZaurusControls(SDL_Renderer* renderer, const ZaurusLayout& layout, cons
 enum class SilkscreenIcon { home, menu, favorites, find, clock, brightness, letters, numbers, calc, contrast, hotSync, pilotApplications };
 // E2 and Zire 72: two Graffiti areas between full-height lines; the 68k Palms: one rounded box.
 enum class SilkscreenStyle { e2, zire72, m515, iiix, m125, v, iiic, t415, m500, iii, zire31, pilot, pilotEarly, palmZ22, visor, visorPrism,
-                             tungstenT, clieMono, acerS11, zire21 };
+                             tungstenT, clieMono, acerS11, zire21, m130, i705, m520 };
 struct SilkscreenButton {
     SDL_Rect bounds;
     const char* label;
@@ -6636,6 +6663,10 @@ struct DeviceSilkscreen {
     bool filledGraffiti{false};
     // The older Home, Menu and Find marks instead of Sony's own.
     bool plainMarks{false};
+    // No name round each disc (some Pilots).
+    bool unnamed{false};
+    // Calc's fourth key is equals, not minus (N610C, N710C).
+    bool calcEquals{false};
 };
 inline const DeviceSilkscreen& deviceSilkscreen(DeviceArt art) {
     // The E2 ROM's 'aslk' 19000 rectangles, in LCD pixels (twice the Palm OS
@@ -6724,10 +6755,26 @@ inline const DeviceSilkscreen& deviceSilkscreen(DeviceArt art) {
     };
     static const DeviceSilkscreen m500Silkscreen{320,120,m500,std::size(m500),{54,8,124,112},{178,8,88,112},
                                                  SilkscreenStyle::m500,2};
-    // m505 and m520: 'silk' 10000 of the ROM's DeviceResources, the m125's rectangles with clock
+    // m505: 'silk' 10000 of the ROM's DeviceResources, the m125's rectangles with clock
     // and contrast, printed like the m515's.
     static const DeviceSilkscreen m505Silkscreen{320,120,m125,std::size(m125),{54,8,124,112},{178,8,88,112},
                                                  SilkscreenStyle::m515,2};
+    // m520: the ROM has the m505's table on a 320-wide screen. Its upper right key sends Calc and is printed as a
+    // star, and its contrast corner as a sun.
+    static const SilkscreenButton m520[] = {
+        {{0,6,42,54}, "Home", SilkscreenIcon::home},
+        {{0,62,42,56}, "Menu", SilkscreenIcon::menu},
+        {{274,6,44,60}, "Calculator", SilkscreenIcon::favorites},
+        {{274,62,44,76}, "Find", SilkscreenIcon::find},
+        {{44,6,22,38}, "Clock", SilkscreenIcon::clock},
+        {{254,6,22,38}, "Brightness", SilkscreenIcon::brightness},
+        {{44,92,28,46}, "Letter keyboard", SilkscreenIcon::letters},
+        {{242,88,30,50}, "Number keyboard", SilkscreenIcon::numbers},
+    };
+    static const DeviceSilkscreen m520Silkscreen{320,120,m520,std::size(m520),{54,8,124,112},{178,8,88,112},
+                                                 SilkscreenStyle::m520,1};
+    // m130: the m125's, printed light on black.
+    static const DeviceSilkscreen m130Silkscreen=[] {auto s=m125Silkscreen;s.style=SilkscreenStyle::m130;return s;}();
     // IIIc: the IIIx's table, the same in the IIIc ROM, printed light on dark.
     static const DeviceSilkscreen iiicSilkscreen{320,120,iiix,std::size(iiix),{54,8,124,112},{178,8,88,112},
                                                  SilkscreenStyle::iiic,2};
@@ -6822,7 +6869,7 @@ inline const DeviceSilkscreen& deviceSilkscreen(DeviceArt art) {
         {{8,108,16,16}, "Brightness", SilkscreenIcon::brightness},
     };
     static const DeviceSilkscreen n710cSilkscreen{320,144,n710c,std::size(n710c),{54,10,116,112},{174,10,90,112},
-                                                  SilkscreenStyle::t415,1};
+                                                  SilkscreenStyle::t415,1,false,false,false,true};
     // Visor, Visor Deluxe and Visor Solo: the 3.1H ROMs' pen button list (Home, Menu, Calc and Find,
     // as the IIIx's) and the Visor 3.52 ROM's 'silk' table, which adds abc, 123 and four 6x6 corner
     // spots (0x1600-0x1603); only the lower left one, contrast, is printed. Doubled from row 160.
@@ -6913,7 +6960,7 @@ inline const DeviceSilkscreen& deviceSilkscreen(DeviceArt art) {
         {{242,88,30,50}, "Number keyboard", SilkscreenIcon::numbers},
     };
     static const DeviceSilkscreen i705Silkscreen{320,120,i705,std::size(i705),{54,8,124,112},{178,8,88,112},
-                                                 SilkscreenStyle::m125,2};
+                                                 SilkscreenStyle::i705,2};
     // Acer s11: the ROM's SilkScreenSC 'silk' 19000, doubled from row 160: narrow Home, Menu, Calc
     // and Find columns and contrast (0x123) in the writing area's top left corner. The table's four
     // small keys left of the writing area (0x1801-0x1803, 0x1805: keyboard, keyboard, Zhuyin input
@@ -6931,10 +6978,15 @@ inline const DeviceSilkscreen& deviceSilkscreen(DeviceArt art) {
     static const DeviceSilkscreen acerS11Silkscreen{320,140,acerS11,std::size(acerS11),{76,16,118,120},{194,16,86,120},
                                                     SilkscreenStyle::acerS11,2};
     static const DeviceSilkscreen tjSilkscreen=[] {auto s=t615cSilkscreen;s.plainMarks=true;return s;}();
+    static const DeviceSilkscreen n610cSilkscreen=[] {auto s=n6xxSilkscreen;s.calcEquals=true;return s;}();
+    // The photographed 1000 and Professional have no names on the glass, the 5000 and Personal do.
+    static const DeviceSilkscreen pilotProfessionalSilkscreen=[] {auto s=pilotSilkscreen;s.unnamed=true;return s;}();
+    static const DeviceSilkscreen pilot1000Silkscreen=[] {auto s=pilotEarlySilkscreen;s.unnamed=true;return s;}();
     static const DeviceSilkscreen none{0,0,nullptr,0,{0,0,0,0},{0,0,0,0}};
     switch(art) {
         case DeviceArt::s300: case DeviceArt::s320: case DeviceArt::s360: return clieS3xxSilkscreen;
-        case DeviceArt::n600c: case DeviceArt::n610c: return n6xxSilkscreen;
+        case DeviceArt::n600c: return n6xxSilkscreen;
+        case DeviceArt::n610c: return n610cSilkscreen;
         // The T600C, T625C and SJ22 ROMs carry the T615C's table byte for byte.
         case DeviceArt::t600c: case DeviceArt::t625c: case DeviceArt::sj22: return t615cSilkscreen;
         // The Palm VII, VIIx and TRGpro ROMs carry the IIIx's table.
@@ -6946,8 +6998,10 @@ inline const DeviceSilkscreen& deviceSilkscreen(DeviceArt art) {
         case DeviceArt::m515: return m515Silkscreen;
         case DeviceArt::iiix: case DeviceArt::iiie: case DeviceArt::iiixe: return iiixSilkscreen;
         // The m100, m105 and m130 ROMs carry the m125's rectangles, with clock and contrast.
-        case DeviceArt::m125: case DeviceArt::m100: case DeviceArt::m105: case DeviceArt::m130: return m125Silkscreen;
-        case DeviceArt::m505: case DeviceArt::m520: return m505Silkscreen;
+        case DeviceArt::m125: case DeviceArt::m100: case DeviceArt::m105: return m125Silkscreen;
+        case DeviceArt::m130: return m130Silkscreen;
+        case DeviceArt::m505: return m505Silkscreen;
+        case DeviceArt::m520: return m520Silkscreen;
         case DeviceArt::iiic: return iiicSilkscreen;
         case DeviceArt::iii: return palmIIISilkscreen;
         case DeviceArt::v: case DeviceArt::vx: return vSilkscreen;
@@ -6960,9 +7014,9 @@ inline const DeviceSilkscreen& deviceSilkscreen(DeviceArt art) {
         case DeviceArt::tj25: case DeviceArt::tj27: case DeviceArt::tj35: case DeviceArt::tj37: return tjSilkscreen;
         case DeviceArt::zire31: return zire31Silkscreen;
         case DeviceArt::palmZ22: return palmZ22Silkscreen;
-        case DeviceArt::pilotProfessional:
+        case DeviceArt::pilotProfessional: return pilotProfessionalSilkscreen;
         case DeviceArt::pilotPersonal: return pilotSilkscreen;
-        case DeviceArt::pilot1000:
+        case DeviceArt::pilot1000: return pilot1000Silkscreen;
         case DeviceArt::pilot5000: return pilotEarlySilkscreen;
         case DeviceArt::t615c: return t615cSilkscreen;
         case DeviceArt::n710c: return n710cSilkscreen;

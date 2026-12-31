@@ -1006,7 +1006,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, true, false, true, false, true, false, false, true, true, false, false, false, 1, true},
      0, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
-     {true, "iiix", 160, 160, 60, 59, "Date Book|Address|To Do List|Note Pad",
+     {true, "iiix", 160, 160, 60, 50, "Date Book|Address|To Do List|Note Pad",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, true, false, "", "iiix"},
      0, 0, 33161216},
     // IBM WorkPad c500: an m500 sold by IBM. Its ROM has the m500's HAL ID, so it is picked by choosing the device.
@@ -1015,7 +1015,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, true, false, true, false, true, false, false, true, true, false, false, false, 1, true},
      0, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
-     {true, "iiix", 160, 160, 60, 59, "Date Book|Address|To Do List|Note Pad",
+     {true, "iiix", 160, 160, 60, 50, "Date Book|Address|To Do List|Note Pad",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, true, false, "", "iiix"},
      0, 0, 33161216},
     // Palm IIIc: the EZ board with 8 MiB of RAM and a colour STN panel on Epson's SED1375 controller, picked by
@@ -1034,7 +1034,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, true, false, true, false, true, false, false, true, true, false, false, false, 1, true},
      0, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
-     {true, "iiix", 160, 160, 60, 59, "Date Book|Address|To Do List|Note Pad",
+     {true, "iiix", 160, 160, 60, 50, "Date Book|Address|To Do List|Note Pad",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, true, false, "", "iiix"},
      0, 0, 33161216},
     // Palm m515: the m505 with a brighter colour TFT and 16 MiB of RAM.
@@ -1043,7 +1043,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, true, false, true, false, true, false, false, true, true, false, false, false, 1, true},
      0, 0, 16u << 20, 16u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
-     {true, "iiix", 160, 160, 60, 59, "Date Book|Address|To Do List|Note Pad",
+     {true, "iiix", 160, 160, 60, 50, "Date Book|Address|To Do List|Note Pad",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, true, false, "", "iiix"},
      0, 0, 33161216},
     // Palm m130: the m125's keys with a colour STN panel on a MediaQ MQ1100, 8 MiB of RAM and an SD/MMC slot.
@@ -1061,7 +1061,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, true, false, true, false, true, false, false, true, true, false, false, false, 1, true},
      0, 0, 16u << 20, 16u << 20, DisplayMode::mode_320x320, 1u << 5, false,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
-     {true, "iiix-hires", 320, 320, 120, 118, "Date Book|Address|To Do List|Note Pad",
+     {true, "iiix-hires", 320, 320, 120, 100, "Date Book|Address|To Do List|Note Pad",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, true, false, "", "iiix-hires"},
      0, 0, 33161216},
     // Dana uses its built-in keyboard and two independent SD/MMC slots. Its IR phone needs a new Modem via
