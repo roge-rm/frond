@@ -235,6 +235,11 @@ class Job {
                 Write(p);
                 if (s.hand) Count(p);
             } catch (const Fail& f) {
+                // Refusals aren't a cut, and a full handheld needs the deletes to make room.
+                if (p.writes && p.action == PimAction::desktopOverwrites && f.error.code == ErrorCode::refused && refusals > mostRefusals) {
+                    SetMark(true);
+                    SetCut(p.Of().kind, false);
+                }
                 if (s.hand && f.error.code == ErrorCode::refused && refusals > mostRefusals) {
                     p.unfinished = true;
                     ++judge.Receipt(p.Of().kind).unsupported;
@@ -670,6 +675,10 @@ class Job {
         });
         for (auto& [id, link] : links) Link(p, id, link, *Existing(find(link.record)), stored);
         for (const auto id : others) {
+            if (HoldsDeletes(p)) {
+                HoldDelete(p, id);
+                continue;
+            }
             const auto& raw = p.raws.at(id);
             p.guests.emplace(id, PimGuest{shape.View(raw), Pack(raw), id});
         }
@@ -684,6 +693,14 @@ class Job {
                                                      : !linked.count(r.id) && (r.secret || (!p.chosen && s.hand->sendMemos && !p.theirs.count(r.id))))) ++p.heldBack;
         for (const auto& version : Split(profile.DeviceValue(at, refusedKey), ','))
             if (Current(p, version)) p.refused.push_back(version);
+    }
+    // When the desktop overwrites, the sync after one that was cut off deletes nothing on the handheld. The record is passed
+    // over with its link as it is, and the sync after that deletes it.
+    bool HoldsDeletes(const Part& p) const { return p.action == PimAction::desktopOverwrites && wasCut.count(p.Of().kind); }
+    static void HoldDelete(Part& p, uint32_t id) {
+        p.left.insert(id);
+        p.raws.erase(id);
+        p.deletesWait = true;
     }
     static const PimRecord* Existing(const PimRecord* local) {
         if (!local) throw std::runtime_error("Missing mapped profile record");
@@ -863,6 +880,8 @@ class Job {
                 p.unsupported += !stays;
                 p.left.insert(id);
                 p.raws.erase(id);
+            } else if (dead && HoldsDeletes(p)) {
+                HoldDelete(p, id);
             } else {
                 auto hash = Pack(raw);
                 if (same) link.text = hash;
@@ -1165,6 +1184,7 @@ class Job {
             plan.parts.push_back({{kind}, counts.uploaded, counts.downloaded, counts.deleted, counts.conflicts});
             // Any of these changes the partnership's mark there.
             p.writes = !judge.Receipt(kind).touched.empty() || p.news || (known && wasCut.count(kind)) ||
+                       (p.deletesWait && HoldsDeletes(p)) ||
                        (p.action != PimAction::synchronize && !judge.Receipt(kind).deferred);
             plan.writes |= p.writes;
             if (!p.complete) plan.complete = false;
