@@ -5,6 +5,10 @@
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
 #include <dlfcn.h>
+#if defined(__linux__) && defined(__aarch64__)
+#include <sched.h>
+#include <unistd.h>
+#endif
 
 #include <chrono>
 #include <condition_variable>
@@ -341,7 +345,33 @@ class GlesRenderer final : public Renderer {
         changed.notify_all();
         return ++queued;
     }
+    // Keeps this thread, and the ones the driver starts from it, off the slowest cores. It sleeps between frames, so
+    // the scheduler puts it on one of those at a low clock and the guest waits longer for each frame. Needs three
+    // faster cores or more, as the emulation thread and the memory cost worker want one each.
+    // FROND_GLES_HLE_ANY_CORE=1 leaves it to the scheduler.
+    static void LeaveSlowCores() {
+#if defined(__linux__) && defined(__aarch64__)
+        const char *any = getenv("FROND_GLES_HLE_ANY_CORE");
+        cpu_set_t allowed, fast;
+        if ((any && !strcmp(any, "1")) || sched_getaffinity(0, sizeof allowed, &allowed)) return;
+        const long cpus = std::min<long>(sysconf(_SC_NPROCESSORS_CONF), CPU_SETSIZE);
+        std::vector<unsigned> capacity(cpus > 0 ? size_t(cpus) : 0);
+        unsigned slowest = ~0u;
+        for (size_t i = 0; i < capacity.size(); i++) {
+            const std::string path = "/sys/devices/system/cpu/cpu" + std::to_string(i) + "/cpu_capacity";
+            if (FILE *f = fopen(path.c_str(), "re")) {
+                if (fscanf(f, "%u", &capacity[i]) == 1) slowest = std::min(slowest, capacity[i]);
+                fclose(f);
+            }
+        }
+        CPU_ZERO(&fast);
+        for (size_t i = 0; i < capacity.size(); i++)
+            if (capacity[i] > slowest && CPU_ISSET(i, &allowed)) CPU_SET(i, &fast);
+        if (CPU_COUNT(&fast) >= 3) sched_setaffinity(0, sizeof fast, &fast);
+#endif
+    }
     void Loop() {
+        LeaveSlowCores();
         const bool ok = Init();
         {
             std::lock_guard<std::mutex> lock(mutex);
