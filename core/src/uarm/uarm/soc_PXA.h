@@ -403,7 +403,12 @@ class SocPXA : public SocGeneric<SocPXA> {
     // so does the end of a run, so host calls and saves never meet a batch.
     void SyncPcm(uint64_t now);
     static void SyncPcmCB(void* ctx);
-    void OnRunEnd() { SyncPcm(GetTime()); }
+    void SyncI2s(uint64_t now);
+    static void SyncI2sCB(void* ctx);
+    void OnRunEnd() {
+        SyncPcm(GetTime());
+        if (i2sBatching) SyncI2s(GetTime());
+    }
 
     static void RescheduleCB(void *ctx, uint32_t task);
     static uint64_t GetTimeCB(void *ctx);
@@ -423,9 +428,10 @@ class SocPXA : public SocGeneric<SocPXA> {
     std::unique_ptr<PalmDocBoard> palmDocBoard;
     std::unique_ptr<LifeDriveBoard> lifeDriveBoard;
     // Most OS timer ticks between scheduler updates. Register accesses and matches keep their exact time.
+    bool i2sBatching = false;  // X51v Fast
     bool pcmBatching = false;  // Tungsten T5 and LifeDrive
     uint64_t pcmBatches = 0;
-    uint64_t dispatchTime = 0;  // with pcmBatching, the deadline of the AUX task running, 0 outside one
+    uint64_t dispatchTime = 0;  // deadline during a batched audio DMA or input task, 0 outside one
     uint32_t timerBatch = 32;
     // An OS timer match left pending doesn't end the batch (pxaTimrNextBatch).
     bool timerPassPending{false};
