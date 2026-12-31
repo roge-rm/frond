@@ -1325,6 +1325,7 @@ While it is on the machine runs one instruction at a time on the interpreter, Fa
 | `UARM_BIN`, `CLOUDPILOT_BIN` | Where the ARM and 68k runners are linked before they're copied to `out/`. Set by `make`, with a separate place for package builds. |
 | `PALM_SDK` | Palm OS SDK for `make frondbench`. |
 | `CEGCC` | The cegcc compiler for `make frondbench-ce`. Default `/opt/mingw32ce`. |
+| `FRONDBENCH_LINUX_GCC` | The ARM compiler for `make frondbench-linux`. Default `arm-linux-gnueabi-gcc`. |
 | `SLIRP_RESOLV_CONF` | `resolv.conf` the Android build gives libslirp. |
 
 ## Tools
@@ -1347,6 +1348,7 @@ In `tools/` unless the name has a folder. Most take `--help`.
 | `installer_shims.py` | Finds the installer helpers for the packages, and stops if any are missing. |
 | `frondbench/` | FrondBench, a Palm benchmark app (`make frondbench`). Its detailed run writes the format in `frondbench-ce/bench.h`. |
 | `frondbench-ce/` | FrondBench for Windows CE on ARM (`make frondbench-ce`). The results format is in `bench.h`. |
+| `frondbench-linux/` | FrondBench for the ARM Zaurus models (`make frondbench-linux`), a static program with its own system calls and an `.ipk` of it. Its results are in the same format. |
 | `frondbench-ce/compare.py FIRST SECOND` | Lists two FrondBench results files test by test, the biggest differences first. Also takes a folder of Palm Memos as text, or MemoDB.pdb. |
 | `prepare-e3-wifi.py INSTALLER OUTPUT` | Makes the numbered Tungsten E3 Wi-Fi driver PRCs from Palm's Wi-Fi Installer 1.2 (its SHA-256 is checked) into a new private folder, see `using-frond.md`. |
 | `build-wince-autorun.py OUTPUT` | Rebuilds the Windows CE ARMv4T autorun helper with LLVM 19 (`clang-19`): a `.exe` writes the image itself, any other name writes the C++ header `WinCeAutorunData.h`. |
@@ -1471,6 +1473,7 @@ command. Reconnect after a failed sync to restore RAPI access.
 | `generate-device-data`, `check-device-data` | Write, or check, the generated profile data. |
 | `frondbench` | Build FrondBench with m68k-palmos-gcc and arm-palmos-gcc. |
 | `frondbench-ce` | Build FrondBench for Windows CE with arm-mingw32ce-gcc. |
+| `frondbench-linux` | Build FrondBench for the Zaurus and its `.ipk` with arm-linux-gnueabi-gcc. |
 | `bluetooth-opp-peer` | Build the virtual peer for OPP tests, the Bluetooth phone, HotSync and GPS replay. |
 
 ## Palm Portable Keyboard

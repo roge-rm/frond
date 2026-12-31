@@ -299,6 +299,25 @@ $(FRONDBENCH_CE_DIR)/FrondBench.exe: $(FRONDBENCH_CE_SOURCES) $(wildcard $(FROND
 	$(FRONDBENCH_CE_TOOL)strip $@
 	python3 $(FRONDBENCH_CE_SRC)/fixdate.py $@
 
+# FrondBench for Linux on the ARM Zaurus models, one static program with no C library, and an .ipk of it.
+FRONDBENCH_LINUX_DIR := $(OBJ_ROOT)/frondbench-linux
+FRONDBENCH_LINUX_SRC := tools/frondbench-linux
+FRONDBENCH_LINUX_GCC ?= arm-linux-gnueabi-gcc
+FRONDBENCH_LINUX_VERSION = $(shell sed -n 's/^.define VERSION_TEXT "\(.*\)"/\1/p' $(FRONDBENCH_LINUX_SRC)/bench.h)
+FRONDBENCH_LINUX_SOURCES := $(addprefix $(FRONDBENCH_LINUX_SRC)/,start.S linux.c main.c run.c util.c info.c processor.c \
+	cpu-more.S memory.c system.c screen.c storage.c) $(FRONDBENCH_CE_SRC)/cpu-arm.S
+.PHONY: frondbench-linux
+frondbench-linux: $(FRONDBENCH_LINUX_DIR)/frondbench
+$(FRONDBENCH_LINUX_DIR)/frondbench: $(FRONDBENCH_LINUX_SOURCES) $(wildcard $(FRONDBENCH_LINUX_SRC)/*.h) \
+		$(FRONDBENCH_CE_SRC)/cpu.h $(FRONDBENCH_LINUX_SRC)/make-ipk.py
+	mkdir -p $(FRONDBENCH_LINUX_DIR)
+	$(FRONDBENCH_LINUX_GCC) -O2 -march=armv5te -marm -mfloat-abi=soft -std=gnu11 -ffreestanding -fno-strict-aliasing \
+		-fno-stack-protector -fno-pic -fno-tree-loop-distribute-patterns -fno-asynchronous-unwind-tables -Wall -Wextra \
+		-nostdlib -nostartfiles -static -no-pie -Wl,--build-id=none -s $(FRONDBENCH_LINUX_SOURCES) -lgcc -o $@
+	rm -f $(FRONDBENCH_LINUX_DIR)/*.ipk
+	python3 $(FRONDBENCH_LINUX_SRC)/make-ipk.py $@ $(FRONDBENCH_LINUX_VERSION) \
+		$(FRONDBENCH_LINUX_DIR)/frondbench_$(FRONDBENCH_LINUX_VERSION)_arm.ipk
+
 # Dynarmic for the Fast engine. FROND_JIT=1 or 0 picks the engine at run time over --engine.
 # Its source, with Frond's changes, is in vendor/dynarmic. Ninja runs every time so edits there
 # are rebuilt; the stamp only moves when libdynarmic.a changed. A build folder configured from
