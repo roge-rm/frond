@@ -268,7 +268,7 @@ static FORCE_INLINE bool icachePrvArm920Fetch(struct icache* ic, uint32_t va, un
     uint32_t words[8];
     const uint32_t basePa = maskLine(pa);
     uint64_t burst[4];
-    if (ic->sa1100Cpu && memIsBufferRange(ic->mem, basePa, sizeof burst, false) &&
+    if (ic->sa1100Cpu && memCacheBurst(ic->mem, basePa, sizeof burst, false) &&
         memInstructionFetch<32>(ic->mem, basePa, burst)) {
         for (unsigned i = 0; i < 4; ++i) {
             words[2 * i] = uint32_t(burst[i]);

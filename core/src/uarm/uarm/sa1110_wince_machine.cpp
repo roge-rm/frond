@@ -14,7 +14,7 @@
 #include "ROM.h"
 #include "arm920_state.h"
 #include "machine_state_archive.h"
-#include "mem.h"
+#include "mem_internal.h"
 #include "pace_patch.h"
 #include "patch_dispatch.h"
 #include "system_state.h"
@@ -40,6 +40,8 @@ constexpr OstLoop ostLoops[] = {
     {0x3032384a, 0x00039014, 0x00039014, 4, 5, 0, {0xe5943000, 0xe0433005, 0xe1530000, 0xbafffffb}},
     {0x3032384a, 0x012b11bc, 0x00aab1bc, 4, 5, 16, {0xe5943010, 0xe0433005, 0xe1530000, 0xbafffffb}},
 };
+constexpr uint32_t key720Wait = 0x4fc00;
+constexpr OstLoop key720Loop{720, key720Wait, key720Wait, 4, 6, 0, {}};
 constexpr uint32_t jornada820Board = 0x3032384a;
 constexpr uint32_t bootKeyWait = 0x00039980;
 constexpr OstLoop bootKeyLoop{jornada820Board, bootKeyWait, bootKeyWait, 5, 8, 0, {}};
@@ -61,6 +63,7 @@ uint32_t checkBootKeyCode(ArmCpu* cpu, uint32_t pc, const uint32_t (&code)[N]) {
 }
 
 const OstLoop* ostLoop(uint32_t board, uint32_t pc) {
+    if (pc == key720Wait && board == 720) return &key720Loop;
     if (pc == bootKeyWait && board == jornada820Board) return &bootKeyLoop;
     for (const auto& loop : ostLoops)
         if (loop.board == board && loop.pc == pc) return &loop;
@@ -162,6 +165,13 @@ std::unique_ptr<Sa1110WinCeMachine> Sa1110WinCeMachine::create(const Config& con
     for (unsigned bank = 0; bank < m->ram.size(); ++bank) m->ram[bank].resize(config.banks[bank].bytes);
     m->flashCrc = crc::CRC32(m->flash.data(), m->flash.size());
     m->bus = memInit();
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    // Aligned 16 and 32 byte transfers stay inside a single DRAM bank and its mirrors.
+    if (std::all_of(config.banks.begin(), config.banks.end(), [](Bank b) { return !b.bytes || b.bytes >= 32; })) {
+        m->bus->burstBase = dramBase;
+        m->bus->burstEnd = zeroBase;
+    }
+#endif
     m->rom = romInit(m->bus, 0, m->flash.data(), m->flash.size());
     romSetWriteHook(m->rom, flashWrite, m.get());
     if (!memRegionAdd(m->bus, m->flash.size(), UINT32_MAX - m->flash.size(), busAccess, m.get())) {
@@ -178,7 +188,7 @@ std::unique_ptr<Sa1110WinCeMachine> Sa1110WinCeMachine::create(const Config& con
     cpuSetUndefinedHook(m->cpuCore, undefined, m.get());
     cpuArm920SetMemoryCheck(m->cpuCore, [](void* context, uint32_t address, unsigned width, bool write) {
         auto& machine = *static_cast<Sa1110WinCeMachine*>(context);
-        return machine.ramAddress(address, width) ||
+        return machine.ramOffset(address, width) != UINT32_MAX ||
                (!write && uint64_t(address) + width <= machine.flash.size());
     }, m.get());
     auto* machine = m.get();
@@ -338,22 +348,72 @@ void Sa1110WinCeMachine::observeOstRead(uint32_t address, unsigned width, bool w
             return;
         }
     }
+    if (config.boardId == 720 && width == 4 && !write) {
+        if (pc == 0x4fb20 && address == 0x80050020 && !(value & 2)) {
+            bootKeyPollPhase = 1;
+            return;
+        }
+        if (bootKeyPollPhase == 1 && pc == 0x4fb58 && address == 0x90040018 && !(value & 1)) {
+            bootKeyPollPhase = 2;
+            return;
+        }
+    }
     bootKeyPollPhase = 0;
     const auto* loop = address == ostCounter && width == 4 && !write &&
-                       (pc != bootKeyWait || previousBootKeyReads) ? ostLoop(config.boardId, pc) : nullptr;
+                       ((pc != bootKeyWait && pc != key720Wait) || previousBootKeyReads) ? ostLoop(config.boardId, pc) : nullptr;
     if (!loop) {
         ostSample = ostPrevious = {};
         ostPeriod = 0;
         return;
     }
     const uint32_t* regs = cpuGetRegisters(cpuCore);
-    ostSample = {cycleCount, 0, loop->pc, regs[loop->startReg], regs[pc == bootKeyWait ? 7 : 0], value,
+    ostSample = {cycleCount, 0, loop->pc, regs[loop->startReg], regs[pc == bootKeyWait ? 7 : pc == key720Wait ? 5 : 0], value,
                  regs[loop->addressReg] + loop->offset, clockHz()};
 }
 
 uint32_t Sa1110WinCeMachine::bootKeyPollIssue() {
     const auto view = cpuStepView(cpuCore);
     const uint32_t* regs = view.regs;
+    if (config.boardId == 720) {
+        if ((*view.controlWord & 0xd) || regs[0] || regs[4] != ostCounter || regs[5] != 0x1c2000 ||
+            regs[13] < 20 || (regs[13] & 3) || regs[14] != 0x4fc68 || flash.size() < 0x4fbd8) return 0;
+        uint32_t value;
+        if (!soc.access(0x80050020, 4, false, value) || (value & 2) ||
+            !soc.access(0x90040018, 4, false, value) || (value & 1)) return 0;
+        for (uint32_t addr : {0x4fb44u, 0x4fbd4u}) {
+            if (!cpuSa1100PeekUncachedWord(cpuCore, addr, addr)) return 0;
+            std::memcpy(&value, flash.data() + addr, 4);
+            if (value != (addr == 0x4fb44 ? 0x80050020u : 0x90040018u)) return 0;
+        }
+        // The UART call clears a byte and the keyboard call saves five registers.
+        const uint32_t pushed[] = {regs[4], regs[5], regs[6], regs[7], regs[14]};
+        for (unsigned i = 0; i <= 5; ++i) {
+            const uint32_t addr = regs[13] - 20 + 4 * i;
+            const auto* bytes = ramAddress(addr, 4);
+            if (!bytes || !cpuSa1100PeekUncachedWord(cpuCore, addr, addr)) return 0;
+            std::memcpy(&value, bytes, 4);
+            if (i == 5 ? (value & 255) : value != pushed[i]) return 0;
+        }
+        constexpr uint32_t outer[] = {0xe3e03000, 0xe1550003, 0x0a000003, 0xe5943000, 0xe0433006,
+                                      0xe1530005, 0x2a000017, 0xe3a03000, 0xe28d0000, 0xe5cd3000,
+                                      0xebffffbe, 0xe1b03000, 0x0a00000d};
+        constexpr uint32_t call[] = {0xe28d0000, 0xebffffb7, 0xe1b03000, 0x0affffe0};
+        constexpr uint32_t uart[] = {0xe59f3020, 0xe5933000, 0xe2133002, 0x159f3010, 0x15d33000,
+                                     0x15c03000, 0x13a00001, 0x03a00000, 0xe1a0f00e};
+        constexpr uint32_t keys[] = {0xe92d40f0, 0xe24dd010, 0xe59f607c, 0xe1a07000, 0xe5963000,
+                                     0xe2133001, 0x03a00000, 0x0a000018};
+        constexpr uint32_t ret[] = {0xe28dd010, 0xe8bd80f0};
+        uint32_t issue = 0;
+        for (auto part : {checkBootKeyCode(cpuCore, 0x4fbf4, outer), checkBootKeyCode(cpuCore, 0x4fc60, call),
+                          checkBootKeyCode(cpuCore, 0x4fb1c, uart), checkBootKeyCode(cpuCore, 0x4fb48, keys),
+                          checkBootKeyCode(cpuCore, 0x4fbcc, ret)}) {
+            if (!part) return 0;
+            issue += part;
+        }
+        // With the UART empty both conditional loads take one clock each.
+        return issue - cost::armCost(uart[3], cost::Core::sa1100) - cost::armCost(uart[4], cost::Core::sa1100) +
+               2 * cost::kSa1100.conditionFailed;
+    }
     if ((*view.controlWord & 0xd) || regs[0] || regs[5] != ostCounter ||
         regs[7] != 0x384000 || regs[13] < 16 || regs[14] != 0x39964 ||
         !soc.gpioLevel(0)) return 0;
@@ -403,12 +463,12 @@ void Sa1110WinCeMachine::foldOstPoll(uint64_t clocks) {
     if (!ostPeriod || ostPeriod != previousPeriod || lag >= ostPeriod ||
         stopped.stop != WinStop::running || soc.dmaArmed() || soc.sleeping()) return;
     const auto* loop = ostLoop(config.boardId, sample.pc);
-    const bool bootKey = sample.pc == bootKeyWait;
+    const bool bootKey = sample.pc == bootKeyWait || sample.pc == key720Wait;
     uint32_t* regs = cpuGetRegisters(cpuCore);
     if (!loop || regs[15] != sample.pc + 4 || regs[3] != sample.value || sample.hz != clockHz() ||
         !sample.limit || sample.limit > INT32_MAX || sample.value < sample.start ||
         sample.value - sample.start >= sample.limit ||
-        cpuGetRegExternal(cpuCore, ARM_REG_NUM_CPSR) >> 28 != (bootKey ? 4u : 8u) ||
+        cpuGetRegExternal(cpuCore, ARM_REG_NUM_CPSR) >> 28 != (sample.pc == key720Wait ? 0u : sample.pc == bootKeyWait ? 4u : 8u) ||
         !cpuSa1100ChargeReadOnlyPoll(cpuCore, 0)) return;
 
     const uint64_t event = clocksToEvent();
@@ -427,9 +487,9 @@ void Sa1110WinCeMachine::foldOstPoll(uint64_t clocks) {
             word != loop->code[i] || physical != loop->physical + 4 * i) return;
         issue += cost::armCost(word, cost::Core::sa1100);
     }
-    // The quiet boot-key path has three MMIO reads, one ROM literal and
-    // eight unbuffered stack transfers. The other loops read only OSCR.
-    const uint32_t dataClocks = cpuSa1100FetchClocks(cpuCore) * (bootKey ? 12 : 1);
+    // Both key polls read three registers. The 720 reads two literals and touches
+    // the stack eleven times, the 820 reads one literal and touches it eight times.
+    const uint32_t dataClocks = cpuSa1100FetchClocks(cpuCore) * (sample.pc == key720Wait ? 16 : bootKey ? 12 : 1);
     if (ostPeriod != issue * cpuSa1100JitIssueScale(cpuCore) + dataClocks) return;
 
     // Resume immediately after a taken iteration's OSCR read. Its sample
@@ -522,8 +582,8 @@ WinStop Sa1110WinCeMachine::run(uint64_t clocks) {
         } else {
             if (cpuArm920Waiting(cpuCore)) cpuArm920EndWait(cpuCore);
             // MMIO ends the slice so register changes can set a nearer deadline.
-            // SoC DMA can service RAM on any instruction boundary while armed.
-            const uint32_t budget = soc.dmaArmed() ? 1 : std::min({clocks, clocksToEvent(), uint64_t(16384)});
+            // Only a pending DMA request needs the next instruction boundary.
+            const uint32_t budget = soc.dmaNeedsStep() ? 1 : std::min({clocks, clocksToEvent(), uint64_t(16384)});
             const uint64_t before = cycleCount;
             stepWithModemPoll(budget, clocks);
             foldOstPoll(clocks - std::min(clocks, cycleCount - before));
@@ -599,15 +659,20 @@ void Sa1110WinCeMachine::refreshRamDecode(uint32_t control) {
     ramControl = control;
 }
 
-uint8_t* Sa1110WinCeMachine::ramAddress(uint32_t address, size_t width) {
-    if (address < dramBase || address >= zeroBase) return nullptr;
+inline uint32_t Sa1110WinCeMachine::ramOffset(uint32_t address, size_t width) {
+    if (address < dramBase || address >= zeroBase) return UINT32_MAX;
     const uint32_t control = soc.dramControl();
     if (control != ramControl) refreshRamDecode(control);
     const unsigned bank = (address - dramBase) / bankSpan;
     const uint32_t bytes = ramBytes[bank];
-    if (!bytes) return nullptr;
+    if (!bytes) return UINT32_MAX;
     const uint32_t offset = address & (bytes - 1);
-    return width <= bytes - offset ? ram[bank].data() + offset : nullptr;
+    return width <= bytes - offset ? offset : UINT32_MAX;
+}
+
+uint8_t* Sa1110WinCeMachine::ramAddress(uint32_t address, size_t width) {
+    const uint32_t offset = ramOffset(address, width);
+    return offset == UINT32_MAX ? nullptr : ram[(address - dramBase) / bankSpan].data() + offset;
 }
 
 bool Sa1110WinCeMachine::access(uint32_t address, unsigned width, bool write, void* data) {
@@ -629,6 +694,10 @@ bool Sa1110WinCeMachine::access(uint32_t address, unsigned width, bool write, vo
         return true;
     }
     if (width != 1 && width != 2 && width != 4) return refuse(address, width, write, data);
+    if (!trace && address < Sa11x0::cardBase && hardware->staticZero(address / staticSpan, address % staticSpan, width)) {
+        if (!write) std::memset(data, 0, width);
+        return true;
+    }
     catchUp();
     finishInstruction();
     const uint32_t beforeHz = clockHz();

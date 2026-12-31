@@ -47,6 +47,8 @@ class Sa1110WinCeMachine {
        public:
         virtual ~Board() = default;
         virtual void reset(Sa11x0&, Sa11x0::Reset) {}
+        // Static bus ranges with zero reads and ignored writes can run to the next event.
+        virtual bool staticZero(unsigned, uint32_t, unsigned) const { return false; }
         virtual bool staticAccess(unsigned, uint32_t, uint16_t, unsigned, bool, uint32_t&) { return false; }
         virtual bool cardAccess(unsigned, Sa11x0::CardSpace, uint32_t, unsigned, bool, uint32_t&) { return false; }
         virtual bool socAccess(uint32_t, unsigned, bool, uint32_t&) { return false; }
@@ -132,6 +134,7 @@ class Sa1110WinCeMachine {
     void clearModemPollWatch();
     uint64_t clocksToEvent() const;
     uint32_t accessPc() const;
+    uint32_t ramOffset(uint32_t, size_t);
     uint8_t* ramAddress(uint32_t, size_t);
     void refreshRamDecode(uint32_t control);
 
