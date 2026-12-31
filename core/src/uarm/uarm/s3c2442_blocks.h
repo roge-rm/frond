@@ -189,8 +189,8 @@ struct S3cSdCard {
 };
 
 // How long the card itself takes, beyond the bus. Both times are fitted to one 1 GB card in an iPAQ rx5915, a 1 MB
-// file written in 881 ms and read back in 176 ms, and stand for any card. pageBlocks isn't measured by itself: 4 KB is
-// the flash page size that also gives that card's time for a single block.
+// file written in 881 ms and read back in 176 ms, and stand for any card. pageBlocks is a choice
+// too: 4 KB is the page size that also gives that card's 5 to 9 ms for a short flushed write.
 struct S3cSdCardTiming {
     static constexpr uint32_t pageBlocks = 8;  // 512-byte blocks in a flash page
     static constexpr uint64_t pageReadNs = 275000, pageProgramNs = 2665000;
