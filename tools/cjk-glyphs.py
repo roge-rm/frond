@@ -17,8 +17,8 @@ from PIL import Image, ImageDraw, ImageFont
 SETS = [
     ('cjkGlyphsJapanese', 0, 'Noto Sans CJK JP', 'Zaurus keyboard legends',
      sorted(set('カナひら全半前候補変換、。あアｱ「」¥記号漢字音訓文スペー'))),
-    ('cjkGlyphsTraditionalChinese', 3, 'Noto Sans CJK TC', 'Psion Revo 618c icon names',
-     sorted(set('系統連絡人日程電子郵件電話時間計算器筆記本其它功能'))),
+    ('cjkGlyphsTraditionalChinese', 3, 'Noto Sans CJK TC', 'Psion Revo 618c icon names and Acer s11 silkscreen',
+     sorted(set('系統連絡人日程電子郵件電話時間計算器筆記本其它功能中文手寫全注字典'))),
 ]
 GRID = 64
 OVERSAMPLE = 4

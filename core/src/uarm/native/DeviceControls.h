@@ -4421,6 +4421,138 @@ inline const PalmLayout* palmLayout(DeviceControlStyle s) {
         default: return nullptr;
     }
 }
+// The Acer s11, HandEra 330, Legend P168 and Tungsten W, drawn from traced keys: a body's width at its keys is the
+// strip's.
+constexpr KeyTrace handera330Map{0.1574f,0,-11.43f,0,0.1574f,-30.7f};
+struct PalmOsLayout {
+    std::vector<DeviceButton> buttons;
+    TracedKeys traced;
+    DeviceControlProfile profile{};
+    // The body's parts. The front's lower edge comes first, then the s11's rocker and its chrome frame, the 330's
+    // textured lobes, or the P168's four dishes, its rocker and the groove round it.
+    static constexpr int front=0, rocker=1, frame=2, lobes=1, dishes=3;
+
+    explicit PalmOsLayout(DeviceControlStyle style) {
+        using S=DeviceControlStyle;
+        using I=DeviceControlIcon;
+        constexpr KeyTrace m{1,0,0,0,1,0};
+        auto& t=traced;
+        auto add=[&](KeyId key,const char* label,I icon,const KeyOutline& o) {
+            t.keys.push_back(o);
+            buttons.push_back({key,o.bounds(),label,icon});
+        };
+        auto tab=[&](const DeviceButton& b) {t.keys.push_back({});buttons.push_back(b);};
+        const float c=style==S::acerS11 || style==S::tungstenW ? 160 : 120;
+        auto both=[&](KeyCurve half,float y) {return m.outline(keyBothSides(std::move(half),c),c,y);};
+        // The front down to its lower edge, given from the middle out. It runs on past the bar's sides, under a jog column.
+        auto front=[&](KeyCurve edge) {
+            KeyCurve half{{c,-80,0},{edge.back().x,-80,0}};
+            for(size_t i=edge.size();i--;)half.push_back(edge[i]);
+            t.body.push_back(both(half,20));
+        };
+        auto apps=[&](const std::array<KeyOutline,4>& o,const char* third,const char* fourth) {
+            add(keyIdHard1,"Date Book",I::calendar,o[0]);
+            add(keyIdHard2,"Address",I::phone,o[1]);
+            add(keyIdHard3,third,style==S::tungstenW ? I::inbox : I::tasks,o[2]);
+            add(keyIdHard4,fourth,style==S::tungstenW ? I::web : I::memo,o[3]);
+        };
+        switch(style) {
+            case S::acerS11: {
+                front({{c,113.4f},{225,110.4f},{285,102},{322,91,0}});
+                const auto outer=m.outline({{18.5f,23.6f},{34,25.6f},{66.6f,30.2f,1.2f},{66.6f,48.6f,1.2f},{42,45.8f},{23.5f,42.2f},{13.8f,36},{11.2f,28.4f}},42,35.6f);
+                const auto inner=m.outline({{69.8f,30.6f,1.2f},{131.5f,34,1.2f},{132.5f,53.4f,1.2f},{69.8f,49,1.2f}},100,42.2f);
+                apps({outer,inner,keyMirrored(inner,c),keyMirrored(outer,c)},"To Do","Memo Pad");
+                constexpr float split=56;
+                add(keyIdUp,"Up",I::up,both({{c,20.6f},{174,21},{179.4f,23.2f,2.6f},{177.2f,38},{176.2f,split,0}},38));
+                add(keyIdDown,"Down",I::down,both({{176.2f,split,0},{177.4f,73},{180.6f,88.4f,2.6f},{173,91.4f},{c,92.2f}},74));
+                t.body.push_back(both({{c,20.6f},{174,21},{179.4f,23.2f,2.6f},{177.2f,38},{176.2f,split},{177.4f,73},{180.6f,88.4f,2.6f},{173,91.4f},{c,92.2f}},split));
+                t.body.push_back(both({{c,17.2f},{177,17.4f},{189.4f,18.6f,1.4f},{185.8f,36},{184.6f,split},{185.4f,76},{187.6f,94,1.4f},{175,98.8f},{c,100}},split));
+                profile={320,116,buttons.data(),buttons.size(),{},0,{},style,0.5f,2};
+                return;
+            }
+            case S::handera330: {
+                const KeyTrace& q=handera330Map;
+                front({{c,79.6f,0},{290,79.6f,0}});
+                auto pair=[&](float out,float y) {return q.oval(835-out,y,85,98,2.1f);};
+                const auto outer=pair(502,425),inner=pair(252,481);
+                apps({outer,inner,keyMirrored(inner,c),keyMirrored(outer,c)},"To Do","Memo Pad");
+                add(keyIdUp,"Up",I::up,q.oval(835,380,67,72,2.1f));
+                add(keyIdDown,"Down",I::down,q.oval(835,572,67,72,2.1f));
+                const auto lobe=q.outline({{-500,225,0},{60,225},{180,212},{300,212},{420,234},{540,283},{640,347},{705,420},{723,482},{702,560},
+                                           {645,628},{560,682},{480,706,0},{-500,706,0}},300,460);
+                t.body.push_back(lobe);
+                t.body.push_back(keyMirrored(lobe,c));
+                for(int i=0;i<4;++i)tab(clieJogKey(i,-300));
+                profile={240,92,buttons.data(),buttons.size(),{},0,{},style,0.5f,1,0,0,clieJogTab(-300,208),clieJogWidth};
+                return;
+            }
+            case S::legendP168: {
+                front({{c,67.6f},{150,66.2f},{194,58.8f},{226,49.4f},{290,26,0}});
+                auto ball=[&](float x,float y) {return m.circle(x,y,11.2f);};
+                const float x[4]={c-76.2f,c-40.5f,c+40.5f,c+76.2f},y[4]={23.2f,32.6f,32.6f,23.2f};
+                apps({ball(x[0],y[0]),ball(x[1],y[1]),ball(x[2],y[2]),ball(x[3],y[3])},"To Do","Memo Pad");
+                constexpr float split=34;
+                add(keyIdUp,"Up",I::up,both({{c,6.8f},{130.5f,8.6f},{135.9f,14.4f},{132.6f,21},{129.8f,27.4f},{129.3f,split,0}},18));
+                add(keyIdDown,"Down",I::down,both({{129.3f,split,0},{129.8f,41.4f},{132.6f,47.8f},{135,54},{130,59.6f},{c,61.2f}},50));
+                add(keyIdPower,"Power",I::power,m.outline({{184,56.2f,1},{195,48.8f},{206,45},{216,43.8f,1.5f},{216,51},{213,57.2f},{206,61.8f},{197,62},{189.6f,59.6f}},202.4f,54.6f));
+                t.body.push_back(both({{c,6.8f},{130.5f,8.6f},{135.9f,14.4f},{132.6f,21},{129.8f,27.4f},{129.3f,split},{129.8f,41.4f},{132.6f,47.8f},{135,54},{130,59.6f},{c,61.2f}},split));
+                t.body.push_back(both({{c,3.8f},{132,5.6f},{139.6f,14},{137,22},{134.4f,28},{133.8f,split},{134.4f,41},{137.2f,47.6f},{138.8f,55},{132,62.4f},{c,64.2f}},split));
+                for(int i=0;i<4;++i)t.body.push_back(m.oval(x[i]+0.6f,y[i]-1.2f,14.2f,15.4f,2));
+                for(int i=0;i<3;++i)tab(clieJogKey(i,-296));
+                tab({keyIdHold,{-34,-153,30,24},"Hold",I::wireless,7,DeviceControlSection::sideTab});
+                profile={240,84,buttons.data(),buttons.size(),{},0,{},style,0.5f,1,0,0,clieJogTab(-296,206),clieJogWidth};
+                return;
+            }
+            default: break;
+        }
+        // The Tungsten W: ten leaning oval keys a row, a row of pills, and the app keys bowed round the five-way.
+        front({{c,212},{230,208},{282,197},{322,179,0}});
+        auto disc=[&](float x,float y) {return m.circle(x,y,14.4f);};
+        apps({disc(46.6f,162.4f),disc(100.4f,171),disc(219.6f,171),disc(273.4f,162.4f)},"Messages","Browser");
+        const KeyId parts[5]={keyIdUp,keyIdDown,keyIdLeft,keyIdRight,keyIdSelect};
+        const char* const names[5]={"Up","Down","Left","Right","Select"};
+        const I icons[5]={I::up,I::down,I::left,I::right,I::select};
+        const SDL_Rect places[5]={{150,146,20,15},{150,190,20,15},{130,165,17,21},{173,165,17,21},{147,163,26,25}};
+        for(int i=0;i<5;++i) {
+            t.pad[i]=int(buttons.size());
+            tab({parts[i],places[i],names[i],icons[i]});
+        }
+        t.padX=c;t.padY=175.5f;t.padR=31;t.padInner=12;
+        t.nav=m.circle(c,t.padY,t.padR);
+        t.select=m.circle(c,t.padY,t.padInner);
+        using Entry=std::pair<int,const char*>;
+        auto row=[&](float y,const std::array<Entry,10>& keys) {
+            float x=25.3f;
+            for(const auto& [index,label]:keys) {
+                add(tungstenWKey(index),label,I::legend,KeyTrace{0.9703f,-0.2419f,x,0.2419f,0.9703f,y}.oval(0,0,10.4f,13.6f,2.15f));
+                x+=29.85f;
+            }
+        };
+        row(23.6f,{{{20,"Q"},{36,"W"},{40,"E"},{25,"R"},{41,"T"},{18,"Y"},{30,"U"},{42,"I"},{22,"O"},{39,"P"}}});
+        row(57.6f,{{{16,"A"},{32,"S"},{13,"D"},{21,"F"},{37,"G"},{14,"H"},{26,"J"},{38,"K"},{19,"L"},{35,"BS"}}});
+        row(91.7f,{{{12,"Tab"},{28,"Z"},{5,"X"},{17,"C"},{33,"V"},{43,"B"},{23,"N"},{34,"M"},{15,"."},{31,"Enter"}}});
+        auto pill=[&](KeyId key,const char* label,I icon,float x0,float x1) {
+            add(key,label,icon,m.outline({{x0,115.3f,9.1f},{x1,115.3f,9.1f},{x1,133.7f,9.1f},{x0,133.7f,9.1f}},(x0+x1)*0.5f,124.5f));
+        };
+        pill(tungstenWKey(9),"Fn",I::legend,15.1f,55.5f);
+        pill(tungstenWKey(10),"Caps",I::legend,64,102.6f);
+        pill(tungstenWKey(29),"Space",I::legend,115.2f,204.8f);
+        pill(tungstenWKey(11),"Command",I::legend,217.4f,255.4f);
+        pill(keyIdHome,"Home",I::home,264.5f,303);
+        profile={320,214,buttons.data(),buttons.size(),{129,144,62,63},31,{147,163,26,25},style,0.5f,1};
+    }
+    PalmOsLayout(const PalmOsLayout&)=delete;
+};
+inline const PalmOsLayout* palmOsLayout(DeviceControlStyle s) {
+    using S=DeviceControlStyle;
+    switch(s) {
+        case S::acerS11: {static const PalmOsLayout layout(s);return &layout;}
+        case S::handera330: {static const PalmOsLayout layout(s);return &layout;}
+        case S::legendP168: {static const PalmOsLayout layout(s);return &layout;}
+        case S::tungstenW: {static const PalmOsLayout layout(s);return &layout;}
+        default: return nullptr;
+    }
+}
 // The traced keys a style's art is drawn and hit from, null for one without them.
 inline const TracedKeys* tracedKeys(DeviceControlStyle s) {
     using S=DeviceControlStyle;
@@ -4430,6 +4562,7 @@ inline const TracedKeys* tracedKeys(DeviceControlStyle s) {
     if(const auto* front=zaurusFrontLayout(s))return &front->traced;
     if(clieTracedStyle(s))return &clieTracedLayout(s).traced;
     if(const auto* palm=palmLayout(s))return &palm->traced;
+    if(const auto* other=palmOsLayout(s))return &other->traced;
     return nullptr;
 }
 
@@ -4909,20 +5042,6 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     };
     static const DeviceControlProfile sl10Profile{320,92,sl10,std::size(sl10),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::sl10,0.5f,1,0,0,clieJogTab(-424,208),clieJogWidth,0,0,128};
-    // Acer s11 on a 160-wide screen, 2 units per pixel, from the s10's front (the same body): four
-    // flat wide silver keys in a shallow V (Date Book, Address, To Do, Memo Pad), the inner pair
-    // lower, either side of a tall rocker split across its middle, on brushed silver. The speaker
-    // grille below the keys is left out.
-    static const DeviceButton acerS11[] = {
-        {keyIdHard1, {12,20,58,22}, "Date Book", DeviceControlIcon::calendar, 11},
-        {keyIdHard2, {76,30,54,22}, "Address", DeviceControlIcon::phone, 11},
-        {keyIdHard3, {190,30,54,22}, "To Do", DeviceControlIcon::tasks, 11},
-        {keyIdHard4, {250,20,58,22}, "Memo Pad", DeviceControlIcon::memo, 11},
-        {keyIdUp, {138,22,44,31}, "Up", DeviceControlIcon::up, 14, DeviceControlSection::main, {138,22,44,62}},
-        {keyIdDown, {138,53,44,31}, "Down", DeviceControlIcon::down, 14, DeviceControlSection::main, {138,22,44,62}},
-    };
-    static const DeviceControlProfile acerS11Profile{320,100,acerS11,std::size(acerS11),{0,0,0,0},0,{0,0,0,0},
-                                                     DeviceControlStyle::acerS11,0.5f,2};
     // CLIE PEG-NX70V, the base of the swivel clamshell under its 320x480 screen, 1 unit per pixel:
     // a panel with round Date Book and Memo Pad keys either side of a round rocker split across its
     // middle and Address and To Do below between them, then the thumb keyboard of round keys in
@@ -5089,35 +5208,6 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     static const DeviceControlProfile vz90Profile{624,166,vz90,std::size(vz90),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::vz90,0.5f,1};
     static const DeviceControlProfile empty{0,0,nullptr,0,{0,0,0,0},0,{0,0,0,0}};
-    static const DeviceButton handera330[] = {
-        {keyIdHard1,{23,28,28,28},"Date Book",DeviceControlIcon::calendar,14},
-        {keyIdHard2,{66,39,28,28},"Address",DeviceControlIcon::phone,14},
-        {keyIdHard3,{146,39,28,28},"To Do",DeviceControlIcon::tasks,14},
-        {keyIdHard4,{189,28,28,28},"Memo Pad",DeviceControlIcon::memo,14},
-        {keyIdUp,{109,20,22,22},"Up",DeviceControlIcon::up,11},
-        {keyIdDown,{109,46,22,22},"Down",DeviceControlIcon::down,11},
-        {keyIdPower,{-34,-101,30,24},"Power",DeviceControlIcon::power,7,DeviceControlSection::sideTab},
-        clieJogKey(0,-300),clieJogKey(1,-300),clieJogKey(2,-300),clieJogKey(3,-300),
-    };
-    static const DeviceControlProfile handera330Profile{
-        240,82,handera330,std::size(handera330),{},0,{},DeviceControlStyle::handera330,
-        0.5f,1,0,0,clieJogTab(-300,228),clieJogWidth};
-
-    static const DeviceButton legendP168[] = {
-        {keyIdHard1,{21,23,25,25},"Date Book",DeviceControlIcon::calendar,12.5f},
-        {keyIdHard2,{57,31,27,27},"Address",DeviceControlIcon::phone,13.5f},
-        {keyIdUp,{101,16,38,22},"Up",DeviceControlIcon::up,10},
-        {keyIdDown,{101,44,38,22},"Down",DeviceControlIcon::down,10},
-        {keyIdHard3,{156,31,27,27},"To Do",DeviceControlIcon::tasks,13.5f},
-        {keyIdHard4,{194,23,25,25},"Memo Pad",DeviceControlIcon::memo,12.5f},
-        {keyIdPower,{200,54,23,19},"Power",DeviceControlIcon::power,9},
-        clieJogKey(0,-296),clieJogKey(1,-296),clieJogKey(2,-296),
-        {keyIdHold,{-34,-153,30,24},"Hold",DeviceControlIcon::wireless,7,DeviceControlSection::sideTab},
-    };
-    static const DeviceControlProfile legendP168Profile{
-        240,80,legendP168,std::size(legendP168),{},0,{},DeviceControlStyle::legendP168,
-        0.5f,1,0,0,clieJogTab(-296,206),clieJogWidth};
-
     static const auto naplesButtons = [] {
         std::vector<DeviceButton> keys(std::begin(t615c),std::end(t615c));
         keys.push_back({keyIdPower,{279,63,23,21},"Power",DeviceControlIcon::power,9});
@@ -5136,43 +5226,6 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         p.style = DeviceControlStyle::t675c;
         return p;
     }();
-    static const auto tungstenWButtons = [] {
-        std::vector<DeviceButton> keys{
-            {keyIdHard1,{38,163,29,29},"Date Book",DeviceControlIcon::calendar,14.5f},
-            {keyIdHard2,{86,163,29,29},"Address",DeviceControlIcon::phone,14.5f},
-            {keyIdHard3,{205,163,29,29},"Messages",DeviceControlIcon::inbox,14.5f},
-            {keyIdHard4,{253,163,29,29},"Browser",DeviceControlIcon::wireless,14.5f},
-            {keyIdPower,{276,135,26,17},"Power",DeviceControlIcon::power,8.5f},
-            // The five-way's parts, so its keys are listed; the navigator ring draws and hits them.
-            {keyIdUp,{150,147,20,15},"Up",DeviceControlIcon::up},
-            {keyIdDown,{150,191,20,15},"Down",DeviceControlIcon::down},
-            {keyIdLeft,{129,166,17,21},"Left",DeviceControlIcon::left},
-            {keyIdRight,{174,166,17,21},"Right",DeviceControlIcon::right},
-            {keyIdSelect,{147,164,26,25},"Select",DeviceControlIcon::select},
-        };
-        using Entry = std::pair<int, const char*>;
-        auto row = [&](int y, int left, const auto& entries) {
-            for (const auto& [index,label] : entries) {
-                keys.push_back({tungstenWKey(index),{left,y,23,28},label,DeviceControlIcon::legend,11.5f});
-                left += 29;
-            }
-        };
-        row(8,18,std::array<Entry,10>{{{20,"Q"},{36,"W"},{40,"E"},{25,"R"},{41,"T"},
-            {18,"Y"},{30,"U"},{42,"I"},{22,"O"},{39,"P"}}});
-        row(42,19,std::array<Entry,10>{{{16,"A"},{32,"S"},{13,"D"},{21,"F"},{37,"G"},
-            {14,"H"},{26,"J"},{38,"K"},{19,"L"},{35,"BS"}}});
-        row(76,20,std::array<Entry,10>{{{12,"Tab"},{28,"Z"},{5,"X"},{17,"C"},{33,"V"},
-            {43,"B"},{23,"N"},{34,"M"},{15,"."},{31,"Enter"}}});
-        keys.push_back({tungstenWKey(9),{24,113,39,23},"Fn",DeviceControlIcon::legend,11.5f});
-        keys.push_back({tungstenWKey(10),{70,113,42,23},"Caps",DeviceControlIcon::legend,11.5f});
-        keys.push_back({tungstenWKey(29),{119,113,82,23},"Space",DeviceControlIcon::legend,11.5f});
-        keys.push_back({tungstenWKey(11),{208,113,42,23},"Symbol",DeviceControlIcon::legend,11.5f});
-        keys.push_back({keyIdHome,{257,107,40,25},"Home",DeviceControlIcon::home,12.5f});
-        return keys;
-    }();
-    static const DeviceControlProfile tungstenWProfile{
-        320,214,tungstenWButtons.data(),tungstenWButtons.size(),{127,146,66,61},30,{147,164,26,25},
-        DeviceControlStyle::tungstenW,0.5f,1};
     switch(art) {
         case DeviceArt::tx: return txProfile;
         case DeviceArt::e2: return e2Profile;
@@ -5206,13 +5259,13 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::t615c: return t615cProfile;
         case DeviceArt::n710c: return n710cProfile;
         case DeviceArt::nx70v: return nx70vProfile;
-        case DeviceArt::handera330: return handera330Profile;
-        case DeviceArt::legendP168: return legendP168Profile;
+        case DeviceArt::handera330: return palmOsLayout(DeviceControlStyle::handera330)->profile;
+        case DeviceArt::legendP168: return palmOsLayout(DeviceControlStyle::legendP168)->profile;
         case DeviceArt::nr70: return clieTracedLayout(DeviceControlStyle::nr70).profile;
         case DeviceArt::nr70v: return clieTracedLayout(DeviceControlStyle::nr70v).profile;
         case DeviceArt::nr70Tablet: return clieTracedLayout(DeviceControlStyle::nr70Tablet).profile;
         case DeviceArt::nr70vTablet: return clieTracedLayout(DeviceControlStyle::nr70vTablet).profile;
-        case DeviceArt::tungstenW: return tungstenWProfile;
+        case DeviceArt::tungstenW: return palmOsLayout(DeviceControlStyle::tungstenW)->profile;
         case DeviceArt::t650c: return t650cProfile;
         case DeviceArt::t675c: return t675cProfile;
         case DeviceArt::sj33: return clieTracedLayout(DeviceControlStyle::sj33).profile;
@@ -5344,7 +5397,7 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::palmVII:
         case DeviceArt::palmVIIx: return palmLayout(DeviceControlStyle::palmVII)->profile;
         case DeviceArt::palmI705: return palmLayout(DeviceControlStyle::i705)->profile;
-        case DeviceArt::acerS11: return acerS11Profile;
+        case DeviceArt::acerS11: return palmOsLayout(DeviceControlStyle::acerS11)->profile;
         case DeviceArt::trgPro: return palmLayout(DeviceControlStyle::trgPro)->profile;
         case DeviceArt::zodiac: return zodiacProfile;
         case DeviceArt::hpIpaq210: return ipaq210Profile;
@@ -6641,7 +6694,8 @@ void drawZaurusControls(SDL_Renderer* renderer, const ZaurusLayout& layout, cons
 
 // Printed silkscreen under the LCD. Taps on it reach the guest as pen input; these
 // rectangles only place the artwork.
-enum class SilkscreenIcon { home, menu, favorites, find, clock, brightness, letters, numbers, calc, contrast, hotSync, pilotApplications };
+enum class SilkscreenIcon { home, menu, favorites, find, clock, brightness, letters, numbers, calc, contrast, hotSync, pilotApplications, service,
+                            chinese, handwriting, zhuyin, dictionary };
 // E2 and Zire 72: two Graffiti areas between full-height lines; the 68k Palms: one rounded box.
 enum class SilkscreenStyle { e2, zire72, m515, iiix, m125, v, iiic, t415, m500, iii, zire31, pilot, pilotEarly, palmZ22, visor, visorPrism,
                              tungstenT, clieMono, acerS11, zire21, m130, i705, m520 };
@@ -6961,16 +7015,18 @@ inline const DeviceSilkscreen& deviceSilkscreen(DeviceArt art) {
     };
     static const DeviceSilkscreen i705Silkscreen{320,120,i705,std::size(i705),{54,8,124,112},{178,8,88,112},
                                                  SilkscreenStyle::i705,2};
-    // Acer s11: the ROM's SilkScreenSC 'silk' 19000, doubled from row 160: narrow Home, Menu, Calc
-    // and Find columns and contrast (0x123) in the writing area's top left corner. The table's four
-    // small keys left of the writing area (0x1801-0x1803, 0x1805: keyboard, keyboard, Zhuyin input
-    // and dictionary in the Acer system extension) aren't printed on the English s10/s11, so they
-    // stay unprinted tap spots. The panel ends at Palm OS row 230.
+    // Acer s11: the ROM's SilkScreenSC 'silk' 19000, doubled from row 160: narrow Home, Menu, Service and Find
+    // columns, contrast (0x123) in the writing area's top left corner and four boxes beside it (0x1801-0x1803 and
+    // 0x1805: Chinese keyboard, handwriting, Zhuyin input and dictionary). The panel ends at Palm OS row 230.
     static const SilkscreenButton acerS11[] = {
         {{0,22,34,42}, "Home", SilkscreenIcon::home},
         {{0,90,34,42}, "Menu", SilkscreenIcon::menu},
-        {{286,22,34,42}, "Calc", SilkscreenIcon::calc},
+        {{286,22,34,42}, "Service", SilkscreenIcon::service},
         {{286,90,34,42}, "Find", SilkscreenIcon::find},
+        {{40,20,32,24}, "Chinese keyboard", SilkscreenIcon::chinese},
+        {{40,50,32,24}, "Handwriting", SilkscreenIcon::handwriting},
+        {{40,80,32,24}, "Zhuyin input", SilkscreenIcon::zhuyin},
+        {{40,110,32,24}, "Dictionary", SilkscreenIcon::dictionary},
         {{76,16,18,16}, "Contrast", SilkscreenIcon::contrast},
         {{76,120,18,16}, "Letter keyboard", SilkscreenIcon::letters},
         {{262,120,18,16}, "Number keyboard", SilkscreenIcon::numbers},
