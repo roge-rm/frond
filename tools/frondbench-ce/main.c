@@ -175,6 +175,17 @@ static void summary_rate(Text *t, const char *label, const char *name, const cha
     add_text(t, unit);
 }
 
+#ifndef __arm__
+/* Puts the figures two on a line, so where the file went still shows on a half-height screen. */
+static void join_lines(char *b)
+{
+    char *p;
+    int line = 0;
+    for (p = b; *p; p++)
+        if (*p == '\n' && ++line % 2 == 0 && p[1]) p[-1] = ',', *p = ' ';
+}
+#endif
+
 static void summary(BOOL stopped)
 {
     static char b[640];
@@ -193,6 +204,13 @@ static void summary(BOOL stopped)
     summary_rate(&t, "Memory read ", "mem.read32.1m", " MB/s\r\n");
     summary_rate(&t, "Memory write ", "mem.write32.1m", " MB/s\r\n");
     summary_rate(&t, "Memory copy ", "mem.copy32.1m", " MB/s\r\n");
+#ifndef __arm__
+    if (!result_of("mem.read32.1m")) {     /* too little memory for it */
+        summary_rate(&t, "Memory read ", "mem.read32.256k", " MB/s\r\n");
+        summary_rate(&t, "Memory write ", "mem.write32.256k", " MB/s\r\n");
+        summary_rate(&t, "Memory copy ", "mem.copy32.256k", " MB/s\r\n");
+    }
+#endif
     summary_rate(&t, "Screen fill ", "screen.fill.full", " Mpixel/s\r\n");
     summary_rate(&t, "Screen blit ", "screen.blit.full", " Mpixel/s\r\n");
     summary_rate(&t, "Built-in write ", "disk.main.write.64k", " MB/s\r\n");
@@ -200,6 +218,9 @@ static void summary(BOOL stopped)
     summary_rate(&t, "Card write ", "disk.card.write.64k", " MB/s\r\n");
     summary_rate(&t, "Card read ", "disk.card.read.64k", " MB/s\r\n");
     if (g_cardLost) add_text(&t, "The card was taken out.\r\n");
+#ifndef __arm__
+    if (GetSystemMetrics(SM_CYSCREEN) < 300) join_lines(b);
+#endif
     g_shown[0] = 0;
     append(g_shown, 1024, b);
     if (g_file[0]) {
@@ -397,6 +418,23 @@ static void load_pages(void)
     (void)sink;
 }
 
+#ifdef __arm__
+#define dialog_key(m) IsDialogMessageW(g_window, m)
+#else
+/* Tab and Enter on the buttons. Windows CE 2.0's IsDialogMessage writes over the title of a window that isn't a dialog. */
+static BOOL dialog_key(const MSG *m)
+{
+    HWND focus = GetFocus();
+    if (m->message != WM_KEYDOWN || (m->wParam != VK_TAB && m->wParam != VK_RETURN)) return FALSE;
+    if (m->wParam == VK_TAB) {
+        if (!g_running) SetFocus(focus == g_full ? g_quick : focus == g_quick ? g_close : g_full);
+    } else {
+        PostMessageW(g_window, WM_COMMAND, g_running ? STOP : focus == g_quick ? QUICK : focus == g_close ? CLOSE : FULL, 0);
+    }
+    return TRUE;
+}
+#endif
+
 static int program(const WCHAR *command, int how)
 {
     WNDCLASSW c;
@@ -444,7 +482,7 @@ static int program(const WCHAR *command, int how)
     if (wide_has(command, L"-full")) start(TRUE);
     else if (wide_has(command, L"-quick")) start(FALSE);
     while (GetMessageW(&m, NULL, 0, 0)) {
-        if (IsDialogMessageW(g_window, &m)) continue;
+        if (dialog_key(&m)) continue;
         TranslateMessage(&m);
         DispatchMessageW(&m);
     }

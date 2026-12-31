@@ -41,6 +41,9 @@ void add_number(Text *t, U64 n);
 void add_hex(Text *t, DWORD n);
 void add_fixed(Text *t, U64 n, int decimals); /* n is the number times 10^decimals */
 FARPROC find_function(const WCHAR *dll, const WCHAR *name);
+#ifdef __sh__
+FARPROC with_home(FARPROC p);  /* runtime.c */
+#endif
 int wide_length(const WCHAR *s);
 void wide_copy(WCHAR *to, const WCHAR *from, int size);
 void wide_add(WCHAR *to, const WCHAR *from, int size);
@@ -63,6 +66,18 @@ U64 test_fixed(const char *name, int version, const char *unit, DWORD units, Wor
 void value(const char *name, int version, U64 low, U64 mid, U64 high, const char *unit);
 void skip(const char *name, int version, const char *reason);
 U64 now_us(void);
+/* How long a pass should take, and how long and from when the clock speed is timed. */
+#ifdef __arm__
+#define TARGET_US 200000
+#define CLOCK_US 100000
+#define CLOCK_START() now_us()
+#else
+extern U64 g_targetUs;         /* 20 ticks or more, as they can be 25 ms apart */
+U64 start_us(void);
+#define TARGET_US g_targetUs
+#define CLOCK_US g_targetUs
+#define CLOCK_START() start_us()
+#endif
 U64 result_of(const char *name);   /* what test() returned for it */
 void keep_awake(void);
 

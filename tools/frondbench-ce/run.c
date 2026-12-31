@@ -1,7 +1,6 @@
 /* The clock, the three passes and the result lines. */
 #include "bench.h"
 
-#define TARGET_US 200000       /* one pass of a test whose loop count is picked by time */
 #define SLOW_US 8000000        /* a fixed test slower than this gets one pass */
 
 volatile LONG g_stop;
@@ -72,7 +71,12 @@ U64 now_us(void)
 }
 
 /* The start of a pass, on a tick's edge when the clock is coarse. */
-static U64 start_us(void)
+#ifdef __arm__
+static
+#else
+U64 g_targetUs = 200000;
+#endif
+U64 start_us(void)
 {
     U64 t = now_us(), n;
     if (g_fineClock) return t;

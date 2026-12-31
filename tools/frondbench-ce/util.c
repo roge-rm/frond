@@ -49,7 +49,11 @@ void add_hex(Text *t, DWORD n)
 FARPROC find_function(const WCHAR *dll, const WCHAR *name)
 {
     HINSTANCE h = LoadLibraryW(dll);
+#ifdef __sh__
+    return h ? with_home(GetProcAddressW(h, name)) : NULL;
+#else
     return h ? GetProcAddressW(h, name) : NULL;
+#endif
 }
 
 int wide_length(const WCHAR *s)

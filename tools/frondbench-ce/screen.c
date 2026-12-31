@@ -405,7 +405,7 @@ static BOOL try_gapi(Screen *s)
     memset(&d, 0, sizeof d);
     d.begin = (GxBegin)find_function(L"gx.dll", L"?GXBeginDraw@@YAPAXXZ");
     d.end = (GxCall)find_function(L"gx.dll", L"?GXEndDraw@@YAHXZ");
-    if (!open || !close || !properties || !d.begin || !d.end) {
+    if (!CPU_HAS_GAPI || !open || !close || !properties || !d.begin || !d.end) {
         info("screen.gapi", "not on this device");
         return FALSE;
     }
