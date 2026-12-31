@@ -10,7 +10,7 @@ class DevicePickerTest {
     private fun ids(group: String) = DevicePicker.groups().first { it.first == group }.second.map { it.id }
 
     @Test fun groupsInOrder() {
-        assertEquals(listOf("Palm OS 5", "Palm classic", "Handspring", "Sony CLIÉ", "Tapwave", "Dell", "HP", "AlphaSmart", "IBM", "Sharp", "Psion", "Microsoft", "Nokia", "Magic Cap", "Sony Ericsson", "Newton"), DevicePicker.groups().map { it.first })
+        assertEquals(listOf("Palm OS 5", "Palm classic", "Handspring", "Sony CLIÉ", "Tapwave", "Dell", "HP", "AlphaSmart", "IBM", "Sharp", "Psion", "Microsoft", "Nokia", "Magic Cap", "Sony Ericsson", "Newton", "Casio"), DevicePicker.groups().map { it.first })
     }
 
     @Test fun everyDeviceHasAGroupAndADate() {
