@@ -1,12 +1,10 @@
 // FrondBench: times fixed amounts of integer, memory, drawing and database
 // work so an emulated device can be compared with a real one.
 // Needs Palm OS 3.5 or later. Results go on screen and into a new Memo.
+// Detailed is the other run, in detail.c.
 #include <PalmOS.h>
 #include "frondbench.h"
-
-#define appCreator 'FBnc'
-#define versionText "1.1"
-#define tempName "FrondBenchTemp"
+#include "detail.h"
 
 // Work per test, sized for roughly 2 to 5 seconds on a Palm TX.
 #define intLoops 3000000UL
@@ -18,7 +16,6 @@
 #define dbRecordSize 32
 
 #define testCount 4
-#define lineLength 40
 #define firstLineY 16
 
 static const Char* testNames[testCount] = { "Integer", "Memory", "Drawing", "Database" };
@@ -80,6 +77,11 @@ static void drawLine(Int16 row, const Char* left, const Char* middle, const Char
     if (left) WinDrawChars(left, StrLen(left), 2, y);
     if (middle) WinDrawChars(middle, StrLen(middle), 88 - FntCharsWidth(middle, StrLen(middle)), y);
     if (right) WinDrawChars(right, StrLen(right), 158 - FntCharsWidth(right, StrLen(right)), y);
+}
+
+void showLine(Int16 row, const Char* text) {
+    FntSetFont(stdFont);
+    drawLine(row, text, 0, 0);
 }
 
 static void drawResults(void) {
@@ -324,6 +326,10 @@ static Boolean mainFormHandleEvent(EventType* event) {
                 runTests(form);
                 return true;
             }
+            if (event->data.ctlSelect.controlID == DetailedButton) {
+                runDetailed();
+                return true;
+            }
             break;
         default:
             break;
@@ -367,6 +373,7 @@ UInt32 PilotMain(UInt16 cmd, MemPtr params, UInt16 flags) {
     ticksPerSecond = SysTicksPerSecond();
     if (ticksPerSecond == 0) ticksPerSecond = 100;
     readDeviceInfo();
+    cleanUp();
     StrCopy(statusLine, "Tap Run to start");
     FrmGotoForm(MainForm);
     eventLoop();

@@ -1,4 +1,8 @@
 @ FrondBench's fixed instruction loops for ARMv4 and up. See cpu.h for what each does.
+@ FrondBench for Palm OS puts asm_code in a resource of its own, with a shorter run as a resource holds 64 KB at most.
+#ifndef ASM_CODE_ADDS
+#define ASM_CODE_ADDS 16384
+#endif
     .text
     .arm
 
@@ -8,6 +12,7 @@
 \name:
 .endm
 
+#ifndef ASM_ONLY_CODE
 FN asm_add
     mov     r1, #0
     mov     r2, #1
@@ -95,6 +100,9 @@ FN asm_call
     .align  5
 3:  mov     pc, lr
 
+#endif
+
+#ifndef ASM_NO_CODE
 FN asm_code
     adr     ip, 4f
     ldr     r2, [ip]
@@ -105,13 +113,16 @@ FN asm_code
     mov     pc, ip
 4:  .word   5f - 4b
     .align  5
-    .rept   16384
+    .rept   ASM_CODE_ADDS
     add     r3, r3, r2
     .endr
 5:  subs    r1, r1, #1
     movne   pc, ip
     mov     pc, lr
 
+#endif
+
+#ifndef ASM_ONLY_CODE
 @ Reads or writes 32 bytes a turn, one access at a time.
 .macro ACCESS name, op, step, count
 FN \name
@@ -209,3 +220,4 @@ FN asm_chase
     subs    r1, r1, #1
     bne     1b
     mov     pc, lr
+#endif

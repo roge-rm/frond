@@ -1,0 +1,395 @@
+/*
+ * The app's own database, then files on each card. Everything is in one database and one folder on each card, and is
+ * deleted after, or on the next start if a run was cut off. Only names made here are ever deleted.
+ */
+#include "detail.h"
+#include <VFSMgr.h>
+
+#define RECORDS 50
+#define SMALL_RECORD 64
+#define PIECE 4096
+#define BIG_PIECE 32768UL
+#define MOST_BYTES (256 * 1024UL)
+#define SMALL_FILES 20
+#define CARD_SECONDS 90          /* no new test on a card that has taken this long */
+#define BIG_FILE cardFolder "/fbtest.tmp"
+
+/* ---- database ---- */
+
+static LocalID findOwn(void)
+{
+    UInt32 creator = 0;
+    LocalID id = DmFindDatabase(0, tempName);
+    if (id && DmDatabaseInfo(0, id, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, &creator)) return 0;
+    return creator == appCreator ? id : 0;
+}
+
+void cleanDatabase(void)
+{
+    LocalID id = findOwn();
+    if (id) DmDeleteDatabase(0, id);
+}
+
+typedef struct {
+    DmOpenRef db;
+    void *big;                   /* a locked 4 KB record */
+    const void *from;
+    UInt32 bytes;
+} Store;
+
+static Boolean w_dmwrite(void *c, UInt32 n)
+{
+    Store *s = c;
+    while (n--) if (DmWrite(s->big, 0, s->from, s->bytes)) return false;
+    return true;
+}
+
+static Boolean w_dmset(void *c, UInt32 n)
+{
+    Store *s = c;
+    while (n--) if (DmSet(s->big, 0, s->bytes, 0x55)) return false;
+    return true;
+}
+
+static Boolean w_storeread(void *c, UInt32 n)
+{
+    c_read32(((Store *)c)->big, PIECE, n);
+    return true;
+}
+
+static Boolean w_removeall(void *c, UInt32 n)
+{
+    DmOpenRef db = ((Store *)c)->db;
+    (void)n;
+    while (DmNumRecords(db) > 1) if (DmRemoveRecord(db, DmNumRecords(db) - 1)) return false;
+    return true;
+}
+
+static Boolean w_newall(void *c, UInt32 n)
+{
+    DmOpenRef db = ((Store *)c)->db;
+    Int16 i;
+    (void)n;
+    for (i = 0; i < RECORDS; i++) {
+        UInt16 index = dmMaxRecordIndex;
+        if (!DmNewRecord(db, &index, SMALL_RECORD)) return false;
+        DmReleaseRecord(db, index, true);
+    }
+    return true;
+}
+
+static Boolean w_refill(void *c, UInt32 n)
+{
+    return w_removeall(c, n) && w_newall(c, n);
+}
+
+static Boolean w_query(void *c, UInt32 n)
+{
+    DmOpenRef db = ((Store *)c)->db;
+    while (n--) {
+        MemHandle h = DmQueryRecord(db, 1 + (UInt16)n % RECORDS);
+        if (!h) return false;
+        MemHandleLock(h);
+        MemHandleUnlock(h);
+    }
+    return true;
+}
+
+static Boolean w_find(void *c, UInt32 n)
+{
+    (void)c;
+    while (n--) if (!DmFindDatabase(0, tempName)) return false;
+    return true;
+}
+
+static Boolean w_open(void *c, UInt32 n)
+{
+    LocalID id = findOwn();
+    (void)c;
+    while (n--) {
+        DmOpenRef db = DmOpenDatabase(0, id, dmModeReadOnly);
+        if (!db) return false;
+        DmCloseDatabase(db);
+    }
+    return true;
+}
+
+static Boolean w_create(void *c, UInt32 n)
+{
+    (void)c;
+    while (n--) {
+        if (DmCreateDatabase(0, tempName, appCreator, 'TEMP', false)) return false;
+        cleanDatabase();
+    }
+    return true;
+}
+
+void runDatabase(void)
+{
+    Store s;
+    MemHandle h;
+    UInt16 index = 0;
+    LocalID id;
+    void *buffer;
+    if (stopped) return;
+    if (DmFindDatabase(0, tempName)) {
+        skip("db", 1, "another app has a database of that name");
+        return;
+    }
+    test("db.create", 1, "call", 1, 0, w_create, 0, 0);
+    if (stopped) return;
+    if (DmCreateDatabase(0, tempName, appCreator, 'TEMP', false) || !(id = findOwn())) {
+        skip("db", 1, "can't make a database");
+        return;
+    }
+    test("db.find", 1, "call", 1, 0, w_find, 0, 0);
+    test("db.open", 1, "call", 1, 0, w_open, 0, 0);
+    s.db = DmOpenDatabase(0, id, dmModeReadWrite);
+    buffer = MemPtrNew(PIECE);
+    h = s.db ? DmNewRecord(s.db, &index, PIECE) : 0;
+    if (h && buffer) {
+        MemSet(buffer, PIECE, 0x55);
+        s.big = MemHandleLock(h);
+        s.from = buffer;
+        s.bytes = PIECE;
+        test(onArm ? "pace.store.read32.4k" : "store.read32.4k", 1, "byte", PIECE, PIECE / 128 + 1, w_storeread, &s, 0);
+        test("store.dmwrite.4k", 1, "byte", PIECE, 0, w_dmwrite, &s, 0);
+        test("store.dmset.4k", 1, "byte", PIECE, 0, w_dmset, &s, 0);
+        s.bytes = 32;
+        test("store.dmwrite.32", 1, "call", 1, 0, w_dmwrite, &s, 0);
+        MemHandleUnlock(h);
+        DmReleaseRecord(s.db, index, true);
+        testFixed("db.new.64", "record", RECORDS, w_removeall, w_newall, &s, 0);
+        test("db.query.64", 1, "record", 1, 0, w_query, &s, 0);
+        testFixed("db.remove.64", "record", RECORDS, w_refill, w_removeall, &s, 0);
+    } else {
+        skip("db.record", 1, "not enough free memory");
+    }
+    if (buffer) MemPtrFree(buffer);
+    if (s.db) DmCloseDatabase(s.db);
+    cleanDatabase();
+}
+
+/* ---- cards ---- */
+
+Card cards[maxCards];
+Int16 cardCount;
+
+/* The cards that can be written to. Built-in storage that other apps don't see is left alone. */
+void findCards(void)
+{
+    UInt32 version, iterator = vfsIteratorStart;
+    UInt16 volume;
+    cardCount = 0;
+    if (FtrGet(sysFileCVFSMgr, vfsFtrIDVersion, &version)) return;
+    while (iterator != vfsIteratorStop && cardCount < maxCards) {
+        VolumeInfoType v;
+        if (VFSVolumeEnumerate(&volume, &iterator)) break;
+        if (VFSVolumeInfo(volume, &v) || (v.attributes & (vfsVolumeAttrReadOnly | vfsVolumeAttrHidden))) continue;
+        cards[cardCount].volume = volume;
+        StrCopy(cards[cardCount].tag, "card");
+        if (cardCount) StrPrintF(cards[cardCount].tag + 4, "%d", cardCount + 1);
+        cardCount++;
+    }
+}
+
+typedef struct {
+    UInt16 volume;
+    UInt32 bytes, piece;
+    UInt8 *buffer;
+} Files;
+
+static void smallName(Int16 n, Char *path)
+{
+    StrPrintF(path, cardFolder "/fb%d%d.tmp", n / 10, n % 10);
+}
+
+static void cleanCard(UInt16 volume)
+{
+    Char path[32];
+    FileRef folder;
+    Int16 i;
+    if (VFSFileOpen(volume, cardFolder, vfsModeRead, &folder)) return;
+    VFSFileClose(folder);
+    VFSFileDelete(volume, BIG_FILE);
+    for (i = 0; i < SMALL_FILES; i++) {
+        smallName(i, path);
+        VFSFileDelete(volume, path);
+    }
+    /* Only goes when it's empty. */
+    VFSFileDelete(volume, cardFolder);
+}
+
+void cleanCards(void)
+{
+    Int16 i;
+    for (i = 0; i < cardCount; i++) cleanCard(cards[i].volume);
+}
+
+static Boolean w_deletebig(void *c, UInt32 n)
+{
+    (void)n;
+    VFSFileDelete(((Files *)c)->volume, BIG_FILE);
+    return true;
+}
+
+static Boolean bigFile(Files *f, UInt16 mode)
+{
+    FileRef file;
+    UInt32 at, done;
+    Boolean ok = true;
+    if (VFSFileOpen(f->volume, BIG_FILE, mode, &file)) return false;
+    for (at = 0; ok && at < f->bytes; at += f->piece) {
+        done = 0;
+        if (mode & vfsModeRead) VFSFileRead(file, f->piece, f->buffer, &done);
+        else VFSFileWrite(file, f->piece, f->buffer, &done);
+        ok = done == f->piece;
+    }
+    return VFSFileClose(file) == errNone && ok;
+}
+
+static Boolean w_writebig(void *c, UInt32 n) { (void)n; return bigFile(c, vfsModeWrite | vfsModeCreate); }
+static Boolean w_rewrite(void *c, UInt32 n) { (void)n; return bigFile(c, vfsModeWrite); }
+static Boolean w_readbig(void *c, UInt32 n) { (void)n; return bigFile(c, vfsModeRead); }
+
+static Boolean w_smallfiles(Files *f, UInt16 mode)
+{
+    Int16 i;
+    for (i = 0; i < SMALL_FILES; i++) {
+        Char path[32];
+        FileRef file;
+        UInt32 done = 0;
+        smallName(i, path);
+        if (VFSFileOpen(f->volume, path, mode, &file)) return false;
+        if (mode & vfsModeRead) VFSFileRead(file, 1024, f->buffer, &done);
+        else VFSFileWrite(file, 1024, f->buffer, &done);
+        if (VFSFileClose(file) || done != 1024) return false;
+    }
+    return true;
+}
+
+static Boolean w_createsmall(void *c, UInt32 n) { (void)n; return w_smallfiles(c, vfsModeWrite | vfsModeCreate); }
+static Boolean w_opensmall(void *c, UInt32 n) { (void)n; return w_smallfiles(c, vfsModeRead); }
+
+static Boolean w_deletesmall(void *c, UInt32 n)
+{
+    Int16 i;
+    Boolean ok = true;
+    (void)n;
+    for (i = 0; i < SMALL_FILES; i++) {
+        Char path[32];
+        smallName(i, path);
+        if (VFSFileDelete(((Files *)c)->volume, path)) ok = false;
+    }
+    return ok;
+}
+
+static Boolean w_clearsmall(void *c, UInt32 n)
+{
+    w_deletesmall(c, n);
+    return true;
+}
+
+static Boolean w_makesmall(void *c, UInt32 n)
+{
+    w_clearsmall(c, n);
+    return w_createsmall(c, n);
+}
+
+static const Char *cardTest(const Card *card, const Char *what)
+{
+    static Char name[40];
+    StrPrintF(name, "disk.%s.%s", card->tag, what);
+    return name;
+}
+
+static Boolean cardOver;         /* no more tests on this card */
+
+/* The card is there and has time left. */
+static Boolean usable(const Card *card, UInt32 began)
+{
+    UInt32 usedBytes, total;
+    if (stopped || cardOver) return false;
+    if (VFSVolumeSize(card->volume, &usedBytes, &total)) {
+        skip(cardTest(card, "rest"), 1, "the card is gone");
+        cardOver = true;
+        return false;
+    }
+    if (TimGetSeconds() - began > CARD_SECONDS) {
+        skip(cardTest(card, "rest"), 1, "too slow to finish");
+        cardOver = true;
+        return false;
+    }
+    return true;
+}
+
+static void runCard(const Card *card, UInt8 *buffer, UInt32 most)
+{
+    Files f;
+    UInt32 usedBytes = 0, total = 0, began = TimGetSeconds();
+    Char text[60];
+    VolumeInfoType v;
+    Err error;
+    cardOver = false;
+    if (VFSVolumeSize(card->volume, &usedBytes, &total) || VFSVolumeInfo(card->volume, &v)) {
+        skip(cardTest(card, "all"), 1, "the card is gone");
+        return;
+    }
+    StrPrintF(text, "total=%luK free=%luK type=%lx", total >> 10, (total - usedBytes) >> 10, v.mediaType);
+    info(cardTest(card, "storage"), text);
+    f.volume = card->volume;
+    f.bytes = MOST_BYTES;
+    f.buffer = buffer;
+    if ((total - usedBytes) / 4 < MOST_BYTES) {
+        skip(cardTest(card, "all"), 1, "not enough free space");
+        return;
+    }
+    error = VFSDirCreate(card->volume, cardFolder);
+    if (error && error != vfsErrFileAlreadyExists) {
+        skip(cardTest(card, "all"), 1, "can't write to it");
+        return;
+    }
+#define BIG(name, prepare, work, size) \
+    if (most >= size && usable(card, began)) { \
+        f.piece = size; \
+        testFixed(cardTest(card, name), "byte", f.bytes, prepare, work, &f, "file=256K"); \
+    }
+    BIG("write.32k", w_deletebig, w_writebig, BIG_PIECE)
+    BIG("rewrite.32k", 0, w_rewrite, BIG_PIECE)
+    BIG("read.32k", 0, w_readbig, BIG_PIECE)
+    BIG("write.4k", w_deletebig, w_writebig, PIECE)
+    BIG("rewrite.4k", 0, w_rewrite, PIECE)
+    BIG("read.4k", 0, w_readbig, PIECE)
+    if (most < BIG_PIECE) skip(cardTest(card, "read.32k"), 1, "not enough free memory");
+#define SMALL(name, prepare, work) \
+    if (usable(card, began)) testFixed(cardTest(card, name), "file", SMALL_FILES, prepare, work, &f, "files=20");
+    SMALL("small.create", w_clearsmall, w_createsmall)
+    SMALL("small.open", 0, w_opensmall)
+    SMALL("small.delete", w_makesmall, w_deletesmall)
+    cleanCard(card->volume);
+}
+
+void runCards(void)
+{
+    UInt8 *buffer;
+    UInt32 most = BIG_PIECE, i, x = 0x12345678UL;
+    if (stopped) return;
+    if (!cardCount) {
+        skip("disk.card.all", 1, "no card");
+        return;
+    }
+    buffer = MemPtrNew(most);
+    if (!buffer) buffer = MemPtrNew(most = PIECE);
+    if (!buffer) {
+        skip("disk.card.all", 1, "not enough free memory");
+        return;
+    }
+    for (i = 0; i < most; i++) {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        buffer[i] = (UInt8)(x >> 11);
+    }
+    for (i = 0; i < (UInt32)cardCount; i++) runCard(&cards[i], buffer, most);
+    MemPtrFree(buffer);
+}

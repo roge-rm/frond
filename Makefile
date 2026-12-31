@@ -256,14 +256,29 @@ FRONDBENCH_DIR := $(OBJ_ROOT)/frondbench
 FRONDBENCH_SRC := tools/frondbench
 .PHONY: frondbench
 frondbench: $(FRONDBENCH_DIR)/FrondBench.prc
-$(FRONDBENCH_DIR)/FrondBench.prc: $(FRONDBENCH_SRC)/frondbench.c $(FRONDBENCH_SRC)/frondbench.h $(FRONDBENCH_SRC)/frondbench.rcp $(FRONDBENCH_SRC)/frondbench.def
+FRONDBENCH_INCLUDES = -I$(PALM_SDK)/include $(addprefix -I,$(shell find $(PALM_SDK)/include -mindepth 1 -type d))
+FRONDBENCH_OBJS := $(addprefix $(FRONDBENCH_DIR)/,frondbench.o detail.o tests.o store.o cpu-68k.o segments.o segments.ld)
+$(FRONDBENCH_DIR)/FrondBench.prc: $(wildcard $(FRONDBENCH_SRC)/*.[chS]) $(FRONDBENCH_SRC)/frondbench.rcp $(FRONDBENCH_SRC)/frondbench.def \
+		$(FRONDBENCH_SRC)/fixdates.py tools/frondbench-ce/cpu-arm.S tools/frondbench-ce/cpu.h
 	mkdir -p $(FRONDBENCH_DIR)
-	m68k-palmos-gcc -O2 -Wall -Wno-unknown-pragmas -I$(PALM_SDK)/include \
-		$(addprefix -I,$(shell find $(PALM_SDK)/include -mindepth 1 -type d)) \
-		-c $(FRONDBENCH_SRC)/frondbench.c -o $(FRONDBENCH_DIR)/frondbench.o
-	m68k-palmos-gcc -L$(PALM_SDK)/lib/m68k-palmos-coff $(FRONDBENCH_DIR)/frondbench.o -o $(FRONDBENCH_DIR)/frondbench
+	for part in frondbench detail tests store; do \
+		m68k-palmos-gcc -O2 -Wall -Wno-unknown-pragmas $(FRONDBENCH_INCLUDES) \
+			-c $(FRONDBENCH_SRC)/$$part.c -o $(FRONDBENCH_DIR)/$$part.o || exit 1; \
+	done
+	m68k-palmos-gcc -c $(FRONDBENCH_SRC)/cpu-68k.S -o $(FRONDBENCH_DIR)/cpu-68k.o
+	m68k-palmos-multigen -b $(FRONDBENCH_DIR)/segments $(FRONDBENCH_SRC)/frondbench.def
+	m68k-palmos-gcc -c $(FRONDBENCH_DIR)/segments.s -o $(FRONDBENCH_DIR)/segments.o
+	m68k-palmos-gcc -L$(PALM_SDK)/lib/m68k-palmos-coff $(FRONDBENCH_OBJS) -lPalmOSGlue -o $(FRONDBENCH_DIR)/frondbench
+	arm-palmos-gcc -O2 -fpic -march=armv4 -Wall -W -c $(FRONDBENCH_SRC)/native.c -o $(FRONDBENCH_DIR)/native.o
+	arm-palmos-gcc -DASM_NO_CODE -c tools/frondbench-ce/cpu-arm.S -o $(FRONDBENCH_DIR)/cpu-arm.o
+	arm-palmos-gcc -DASM_ONLY_CODE -DASM_CODE_ADDS=15360 -c tools/frondbench-ce/cpu-arm.S -o $(FRONDBENCH_DIR)/code-arm.o
+	arm-palmos-gcc -nostartfiles -nostdlib -Wl,-Ttext=0,-e,native_main $(FRONDBENCH_DIR)/native.o $(FRONDBENCH_DIR)/cpu-arm.o \
+		-o $(FRONDBENCH_DIR)/native
+	arm-palmos-objcopy -O binary -j .text $(FRONDBENCH_DIR)/native $(FRONDBENCH_DIR)/armc0001.bin
+	arm-palmos-objcopy -O binary -j .text $(FRONDBENCH_DIR)/code-arm.o $(FRONDBENCH_DIR)/armc0002.bin
 	cd $(FRONDBENCH_SRC) && pilrc -q -ro frondbench.rcp $(abspath $(FRONDBENCH_DIR))/frondbench.ro
-	build-prc -o $@ $(FRONDBENCH_SRC)/frondbench.def $(FRONDBENCH_DIR)/frondbench $(FRONDBENCH_DIR)/frondbench.ro
+	build-prc -o $@ $(FRONDBENCH_SRC)/frondbench.def $(FRONDBENCH_DIR)/frondbench $(FRONDBENCH_DIR)/frondbench.ro \
+		$(FRONDBENCH_DIR)/armc0001.bin $(FRONDBENCH_DIR)/armc0002.bin
 	python3 $(FRONDBENCH_SRC)/fixdates.py $@
 
 # FrondBench for Windows CE, one exe for every ARM handheld. Needs the cegcc arm-mingw32ce compiler.

@@ -1,1 +1,2 @@
-application { "FrondBench" FBnc }
+application { "FrondBench" FBnc stack=8192 }
+multiple code { "cpu68k" }
