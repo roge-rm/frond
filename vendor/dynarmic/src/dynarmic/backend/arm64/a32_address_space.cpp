@@ -511,8 +511,8 @@ std::function<std::unique_ptr<A32::CodeSnapshot>(IR::LocationDescriptor)> A32Add
 }
 
 // On the guest thread, with code_mutex held: installs a block that was emitted already.
-void A32AddressSpace::InstallJob(const CompileThread::Job& job) {
-    Install(job.location, job.result.info);
+void A32AddressSpace::InstallJob(CompileThread::Job& job) {
+    Install(job.location, std::move(job.result.info));
     block_ranges.AddRange(boost::icl::discrete_interval<u32>::closed(job.first_pc, job.last_pc), job.location);
     compile_thread->NoteInstalled();
     if (job.ahead) {
@@ -537,8 +537,9 @@ CodePtr A32AddressSpace::CompileOffThread(IR::LocationDescriptor descriptor) {
     if (auto job = compile_thread->TakeReady(descriptor)) {
         std::lock_guard lock{code_mutex};
         if (conf.callbacks->CodeUnchanged(*job->snapshot)) {
+            const CodePtr entry = job->result.info.entry_point;
             InstallJob(*job);
-            return job->result.info.entry_point;
+            return entry;
         }
         compile_thread->NoteStale();
     }

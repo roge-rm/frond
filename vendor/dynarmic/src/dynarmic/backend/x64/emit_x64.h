@@ -143,7 +143,7 @@ protected:
     BlockOfCode& code;
     ExceptionHandler exception_handler;
     tsl::robin_map<IR::LocationDescriptor, BlockDescriptor, IR::BlockKeyHash> block_descriptors;
-    tsl::robin_map<IR::LocationDescriptor, PatchInformation> patch_information;
+    tsl::robin_map<IR::LocationDescriptor, PatchInformation, IR::BlockKeyHash> patch_information{0, IR::BlockKeyHash{true}};
     // Frond: a checked block's resume entries, by the block's location. They sit in block_descriptors with size 0
     // where their location has no block of its own, and leave with the block.
     tsl::robin_map<IR::LocationDescriptor, std::vector<std::pair<IR::LocationDescriptor, CodePtr>>> frond_resumes;

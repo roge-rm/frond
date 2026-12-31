@@ -4,6 +4,7 @@
  */
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -294,23 +295,33 @@ EmittedBlockInfo AddressSpace::EmitUnregistered(IR::Block block) {
     return block_info;
 }
 
-void AddressSpace::Install(IR::LocationDescriptor location, const EmittedBlockInfo& block_info) {
+void AddressSpace::Install(IR::LocationDescriptor location, EmittedBlockInfo&& emitted) {
     UnprotectCodeMemory();
 
+    const CodePtr entry_point = emitted.entry_point;
     DropFrondResume(location);
-    ASSERT(block_entries.insert({location, block_info.entry_point}).second);
-    ASSERT(reverse_block_entries.insert({block_info.entry_point, location}).second);
-    ASSERT(block_infos.insert({block_info.entry_point, block_info}).second);
+    ASSERT(block_entries.insert({location, entry_point}).second);
+    ASSERT(reverse_block_entries.insert({entry_point, location}).second);
+    const auto [info_iter, inserted] = block_infos.insert({entry_point, std::move(emitted)});
+    ASSERT(inserted);
+    const EmittedBlockInfo& block_info = info_iter->second;
 
     // Outgoing links were resolved when the block was emitted; targets may have been dropped
     // or installed since, so link them again against what is there now.
+    bool cleaned = false;
     for (const auto& [target_descriptor, list] : block_info.block_relocations) {
-        block_references[target_descriptor].insert(block_info.entry_point);
-        LinkBlockLinks(block_info.entry_point, Get(target_descriptor), list);
+        block_references[target_descriptor].insert(entry_point);
+        if (LinkBlockLinks(entry_point, Get(target_descriptor), list)) {
+            InvalidateLinks(entry_point, list);
+            cleaned = true;
+        }
     }
-    mem.invalidate(reinterpret_cast<u32*>(block_info.entry_point), block_info.size);
+    // The compile thread cleaned the block, but this core still needs the barrier that comes with a clean.
+    if (!cleaned) {
+        mem.invalidate(reinterpret_cast<u32*>(entry_point), sizeof(u32));
+    }
 
-    RelinkForDescriptor(location, block_info.entry_point);
+    RelinkForDescriptor(location, entry_point);
     AddFrondResumes(block_info);
 
     ProtectCodeMemory();
@@ -475,13 +486,17 @@ void AddressSpace::Link(EmittedBlockInfo& block_info) {
     }
 }
 
-void AddressSpace::LinkBlockLinks(const CodePtr entry_point, const CodePtr target_ptr, const std::vector<BlockRelocation>& block_relocations_list) {
+bool AddressSpace::LinkBlockLinks(const CodePtr entry_point, const CodePtr target_ptr, const std::vector<BlockRelocation>& block_relocations_list) {
     using namespace oaknut;
     using namespace oaknut::util;
 
+    bool changed = false;
     for (auto [ptr_offset, type] : block_relocations_list) {
         CodeGenerator c{mem.ptr(), mem.ptr()};
-        c.set_xptr(reinterpret_cast<u32*>(entry_point + ptr_offset));
+        u32* const at = reinterpret_cast<u32*>(entry_point + ptr_offset);
+        const size_t count = type == BlockRelocationType::Branch ? 1 : 2;  // ADRL is two instructions
+        const std::array<u32, 2> before{at[0], at[count - 1]};
+        c.set_xptr(at);
 
         switch (type) {
         case BlockRelocationType::Branch:
@@ -501,10 +516,23 @@ void AddressSpace::LinkBlockLinks(const CodePtr entry_point, const CodePtr targe
         default:
             ASSERT_FALSE("Invalid BlockRelocationType");
         }
+        changed |= before != std::array<u32, 2>{at[0], at[count - 1]};
     }
+    return changed;
 }
 
 // Only the patched instructions are written, so only their span is cleaned and invalidated.
+void AddressSpace::InvalidateLinks(const CodePtr entry_point, const std::vector<BlockRelocation>& block_relocations_list) {
+    // A Branch is one instruction, a MoveToScratch1 (ADRL) two.
+    std::ptrdiff_t first = PTRDIFF_MAX;
+    std::ptrdiff_t last = 0;
+    for (const auto& relocation : block_relocations_list) {
+        first = std::min(first, relocation.code_offset);
+        last = std::max(last, relocation.code_offset + 8);
+    }
+    mem.invalidate(reinterpret_cast<u32*>(entry_point + first), static_cast<size_t>(last - first));
+}
+
 void AddressSpace::RelinkForDescriptor(IR::LocationDescriptor target_descriptor, CodePtr target_ptr) {
     const auto ref_iter = block_references.find(target_descriptor);
     if (ref_iter == block_references.end()) {
@@ -520,16 +548,9 @@ void AddressSpace::RelinkForDescriptor(IR::LocationDescriptor target_descriptor,
         if (relocation_iter == block_info.block_relocations.end() || relocation_iter->second.empty()) {
             continue;
         }
-        LinkBlockLinks(block_info.entry_point, target_ptr, relocation_iter->second);
-
-        // A Branch is one instruction, a MoveToScratch1 (ADRL) two.
-        std::ptrdiff_t first = PTRDIFF_MAX;
-        std::ptrdiff_t last = 0;
-        for (const auto& relocation : relocation_iter->second) {
-            first = std::min(first, relocation.code_offset);
-            last = std::max(last, relocation.code_offset + 8);
+        if (LinkBlockLinks(block_info.entry_point, target_ptr, relocation_iter->second)) {
+            InvalidateLinks(block_info.entry_point, relocation_iter->second);
         }
-        mem.invalidate(reinterpret_cast<u32*>(block_info.entry_point + first), static_cast<size_t>(last - first));
     }
 }
 
