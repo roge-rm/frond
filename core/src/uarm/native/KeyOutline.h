@@ -120,7 +120,7 @@ struct KeyTrace {
     KeyKnot at(float x, float y, float r=-1) const {return {a*x+b*y+c,d*x+e*y+f,r};}
     // The curve through the knots as short steps, its corners still marked. The slope at a smooth knot comes from
     // both neighbours, weighted by how near they are; between two corners the curve is straight.
-    KeyCurve curve(std::initializer_list<KeyKnot> knots, bool closed) const {
+    KeyCurve curve(const KeyCurve& knots, bool closed) const {
         KeyCurve k;
         for(const auto& p:knots)k.push_back(at(p.x,p.y,p.r));
         const int n=int(k.size()),sides=closed ? n : n-1;
@@ -152,9 +152,9 @@ struct KeyTrace {
         if(!closed)out.push_back(k[n-1]);
         return out;
     }
-    KeyCurve field(std::initializer_list<KeyKnot> knots) const {return curve(knots,true);}
-    KeyCurve line(std::initializer_list<KeyKnot> knots) const {return curve(knots,false);}
-    KeyOutline outline(std::initializer_list<KeyKnot> knots, float x, float y) const {
+    KeyCurve field(const KeyCurve& knots) const {return curve(knots,true);}
+    KeyCurve line(const KeyCurve& knots) const {return curve(knots,false);}
+    KeyOutline outline(const KeyCurve& knots, float x, float y) const {
         const auto p=at(x,y);
         return KeyOutline(keyCornersRounded(field(knots),true),p.x,p.y);
     }
@@ -175,12 +175,29 @@ struct KeyTrace {
         const auto p=at(x,y);
         return KeyOutline(c,p.x,p.y);
     }
+    // The same oval as a line to cut keys with. It starts and ends at angle from, in degrees clockwise from the
+    // right, which has to be outside the key.
+    KeyCurve loop(float x, float y, float w, float h, float power, float from=-90) const {
+        KeyCurve c;
+        for(int i=0;i<=96;++i) {
+            const float a=(from+i*3.75f)*0.017453293f,u=std::cos(a),v=std::sin(a);
+            const float r=std::pow(std::pow(std::fabs(u),power)+std::pow(std::fabs(v),power),-1/power);
+            c.push_back(at(x+w*u*r,y+h*v*r));
+        }
+        return c;
+    }
     // The key round photo point x, y: the field cut along every line that crosses it. Each cut leaves half the gap
     // and corners rounded to r.
     KeyOutline key(const KeyCurve& field, std::initializer_list<const KeyCurve*> lines, float x, float y, float gap,
                    float r) const;
 };
 
+// Photo knots of a shape that's the same left and right of x, from the knots of one half in order. Knots on x are
+// shared.
+inline KeyCurve keyBothSides(KeyCurve half, float x) {
+    for(size_t i=half.size();i--;)if(std::fabs(half[i].x-x)>0.01f)half.push_back({2*x-half[i].x,half[i].y,half[i].r});
+    return half;
+}
 inline KeyCurve keyMirrored(KeyCurve curve, float axis) {
     for(auto& p:curve)p.x=2*axis-p.x;
     return curve;
@@ -219,24 +236,48 @@ inline bool keyCut(KeyCurve& shape, const KeyCurve& line, KeyKnot p, float gap, 
         if(t>=0 && t<1 && u>=0 && u<1)hits.push_back({i+t,i,j+u,{a.x+rx*t,a.y+ry*t,r}});
     }
     std::sort(hits.begin(),hits.end(),[](const Crossing& a,const Crossing& b) {return a.along<b.along;});
-    for(size_t h=0;h+1<hits.size();++h)for(int way=0;way<2;++way) {
-        const auto& from=hits[way ? h+1 : h];const auto& to=hits[way ? h : h+1];
-        // Round the shape from one crossing to the other, then back along the line.
-        KeyCurve piece{from.at};
-        for(int j=(int(from.edge)+1)%n;;j=(j+1)%n) {
-            if(int(from.edge)==int(to.edge) && to.edge>from.edge)break;
-            piece.push_back(shape[j]);
-            if(j==int(to.edge))break;
+    // Every stretch of the line inside the shape takes a piece off, as a loop or a line past a notch has several.
+    const KeyOutline whole(shape,p.x,p.y);
+    bool done=false;
+    // Where a crossing is on the shape as cut so far, as a side's number and how far along it, or -1 once it's gone.
+    auto place=[&](const Crossing& c) {
+        if(!done)return c.edge;
+        for(size_t j=0;j<shape.size();++j) {
+            const auto& a=shape[j];const auto& b=shape[(j+1)%shape.size()];
+            const float qx=b.x-a.x,qy=b.y-a.y,l=qx*qx+qy*qy;
+            const float t=l>0 ? std::min(0.9999f,std::max(0.f,((c.at.x-a.x)*qx+(c.at.y-a.y)*qy)/l)) : 0;
+            if(std::hypot(c.at.x-a.x-qx*t,c.at.y-a.y-qy*t)<0.02f)return j+t;
         }
-        piece.push_back(to.at);
-        if(way)for(int i=from.step+1-(from.step-to.step);i<=from.step;++i)piece.push_back({cut[i].x,cut[i].y});
-        else for(int i=to.step;i>from.step;--i)piece.push_back({cut[i].x,cut[i].y});
-        if(KeyOutline(piece,p.x,p.y).distance(p.x,p.y)<0) {
-            shape=piece;
-            return true;
+        return -1.f;
+    };
+    for(size_t h=0;h+1<hits.size();++h) {
+        const float half=(hits[h].along+hits[h+1].along)*0.5f;
+        const auto& a=cut[int(half)];const auto& b=cut[int(half)+1];
+        if(whole.distance(a.x+(b.x-a.x)*(half-int(half)),a.y+(b.y-a.y)*(half-int(half)))>=0)continue;
+        const float ends[2]={place(hits[h]),place(hits[h+1])};
+        if(ends[0]<0 || ends[1]<0)continue;
+        const int sides=int(shape.size());
+        for(int way=0;way<2;++way) {
+            const auto& from=hits[way ? h+1 : h];const auto& to=hits[way ? h : h+1];
+            const float leave=ends[way],meet=ends[1-way];
+            // Round the shape from one crossing to the other, then back along the line.
+            KeyCurve piece{from.at};
+            for(int j=(int(leave)+1)%sides;;j=(j+1)%sides) {
+                if(int(leave)==int(meet) && meet>leave)break;
+                piece.push_back(shape[j]);
+                if(j==int(meet))break;
+            }
+            piece.push_back(to.at);
+            if(way)for(int i=to.step+1;i<=from.step;++i)piece.push_back({cut[i].x,cut[i].y});
+            else for(int i=to.step;i>from.step;--i)piece.push_back({cut[i].x,cut[i].y});
+            if(KeyOutline(piece,p.x,p.y).distance(p.x,p.y)<0) {
+                shape=piece;
+                done=true;
+                break;
+            }
         }
     }
-    return false;
+    return done;
 }
 
 inline KeyOutline KeyTrace::key(const KeyCurve& field, std::initializer_list<const KeyCurve*> lines, float x, float y,
@@ -261,7 +302,8 @@ struct TracedKeys {
     // select, or dead without one; the four directions share the rest along the diagonals.
     std::array<int,5> pad{-1,-1,-1,-1,-1};
     float padX=0, padY=0, padR=0, padInner=0;
-    // An oval five-way and its select key, for a profile with a navigator.
+    // A five-way that isn't round and its select key: an oval one for a profile with a navigator, or the shape of the
+    // controller above. The controller's radii are then its reach either way.
     KeyOutline nav, select;
 
     // How far a point is outside a button's touch area, 0 or less on it.
@@ -272,9 +314,25 @@ struct TracedKeys {
             return k.distance(x,y);
         }
         const float dx=x-padX,dy=y-padY,r=std::hypot(dx,dy);
-        const int part=r<=padInner ? 4 : std::fabs(dx)>std::fabs(dy) ? (dx<0 ? 2 : 3) : dy<0 ? 0 : 1;
-        return pad[part]==button ? r-padR : 1e9f;
+        const int part=(select.line.empty() ? r<=padInner : select.distance(x,y)<=0) ? 4 : std::fabs(dx)>std::fabs(dy) ? (dx<0 ? 2 : 3) : dy<0 ? 0 : 1;
+        return pad[part]!=button ? 1e9f : nav.line.empty() ? r-padR : nav.distance(x,y);
     }
 };
+// Keys turned a quarter anticlockwise, for a phone held on its side: what was height tall runs up from there, with
+// its top at left.
+inline TracedKeys keyTurned(TracedKeys t, float left, float height) {
+    auto turn=[&](KeyOutline& o) {
+        if(o.line.empty())return;
+        for(auto& p:o.line)p={left+p.y,height-p.x};
+        o=KeyOutline(o.line,left+o.cy,height-o.cx);
+    };
+    for(auto& k:t.keys)turn(k);
+    for(auto& b:t.body)turn(b);
+    turn(t.nav);turn(t.select);
+    t.pad={t.pad[3],t.pad[2],t.pad[0],t.pad[1],t.pad[4]};
+    const float x=t.padX;
+    t.padX=left+t.padY;t.padY=height-x;
+    return t;
+}
 // A tap this far outside every key, in strip units, still goes to the nearest: the join between two keys is never dead.
 constexpr float tracedKeyReach=3;

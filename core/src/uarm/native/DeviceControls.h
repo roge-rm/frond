@@ -3674,246 +3674,439 @@ inline TracedKeys nokia7610Trace() {
     t.pad={7,8,9,10,11};
     return t;
 }
-// Strip coordinates, two units per LCD pixel except the N90 at one. The outline also defines the touch target.
-struct S60Cap {
-    SDL_Point points[8];
-    int count;
-};
+// The rest of the Series 60 phones, each traced the same way with its middle on the strip's.
+constexpr KeyTrace nokia6630Map{1.45f,0,-111.825f,0,1.45f,-538.5f},nokia6680Map{1.17f,0,-156.865f,0,1.17f,-490.5f};
+constexpr KeyTrace nokia7650Map{2,0,-226,0,2,-608};
+constexpr KeyTrace nokiaN70Map{0.84f,0,-55.42f,0,0.84f,-610.5f},nokiaN72Map{0.272f,0,-79,0,0.272f,-598};
+constexpr KeyTrace nokiaN90Map{2.6f,0,-345.3f,0,2.6f,-882},nokiaE61Map{0.43f,0,-10.24f,0,0.43f,-588.5f};
+constexpr KeyTrace nokiaN93Map{4.1f,0,-561.55f,0,4.1f,-1394};
+// The N95s' keypads slide out from under the front, so each has a second map that puts them right below it.
+constexpr KeyTrace nokiaN95Map{2.6f,0,-280,0,2.6f,-901},nokiaN95KeypadMap{2.6f,0,-283.9f,0,2.6f,-935};
+constexpr KeyTrace nokiaN95BlackMap{2.35f,0,-229.295f,0,2.35f,-856.5f},nokiaN95BlackKeypadMap{2.35f,0,-229.295f,0,2.35f,-884};
+
+// A controller that isn't round, w by h photo pixels either side of its middle, with a sw by sh select key.
+inline void tracedPadShape(TracedKeys& t, const KeyTrace& m, float x, float y, float w, float h, float power, float sw,
+                           float sh, float selectPower) {
+    t.nav=m.oval(x,y,w,h,power);t.select=m.oval(x,y,sw,sh,selectPower);
+    t.padX=t.nav.cx;t.padY=t.nav.cy;
+    t.padR=std::max(w,h)*m.a;t.padInner=std::min(sw,sh)*m.a;
+    t.pad={7,8,9,10,11};
+}
+// The twelve number keys, cut from a field between two columns and rows of lines.
+inline void tracedNumbers(TracedKeys& t, const KeyTrace& m, const KeyCurve& field, std::initializer_list<const KeyCurve*> lines,
+                          const float (&at)[12][2], float gap, float round) {
+    for(int i=0;i<12;++i)t.keys[12+i]=m.key(field,lines,at[i][0],at[i][1],gap,round);
+}
+inline TracedKeys nokia6630Trace() {
+    constexpr KeyTrace m=nokia6630Map;
+    constexpr float c=198.5f,gap=2.4f,round=1.5f;
+    TracedKeys t;
+    auto& k=t.keys;
+    k.resize(24);
+    // The keypad: one shield with the controller's plate bulging out of its top.
+    const auto field=m.field(keyBothSides({{c,374.4f},{183,375.8f},{166.3f,380.4f,0},{117,380.4f,2},{118.2f,407},{120.6f,438},
+                                           {123.4f,468},{125.6f,497},{127,516.5f,4},{137,524},{152,531.6f},{171,538.4f},{c,541.4f}},c));
+    const auto left=m.line({{166.3f,379},{165.4f,404},{166,430},{167.6f,460},{169.2f,487},{171,514},{172.6f,541}});
+    const auto right=keyMirrored(left,176);
+    auto row=[&](const KeyCurve& half) {return m.line(keyBothSides(half,c));};
+    const auto r1=row({{116,407.2f},{140,418.4f},{166,430},{180,437.4f},{c,441}}),r2=row({{119,440.4f},{142,450.6f},{167.6f,459.8f},{c,464.6f}});
+    const auto r3=row({{122,469.4f},{145,478.6f},{169.2f,486.8f},{c,490.4f}}),r4=row({{124,497.2f},{147,506},{171,512.6f},{c,515.8f}});
+    tracedNumbers(t,m,field,{&left,&right,&r1,&r2,&r3,&r4},{{142,430},{c,452},{255,430},{145,460},{c,477},{252,460},
+                  {147,487},{c,502},{250,487},{150,516},{c,528},{247,516}},gap,round);
+    k[2]=m.key(field,{&left,&right,&r1},140,400,gap,round);
+    k[3]=keyMirrored(k[2],176);
+    t.nav=m.key(field,{&left,&right,&r1},c,408,gap,round);
+    t.select=m.circle(c,408,14);
+    t.padX=176;t.padY=m.at(c,408).y;t.padR=46;t.padInner=14;
+    t.pad={7,8,9,10,11};
+    // A leaf down either side, Call over Menu, and End over C and Edit.
+    const auto leaf=m.field({{93,374.4f},{97.2f,376.8f},{101,382.4f},{103.4f,391},{105,410},{106.6f,437},{109,470},{111.8f,499,2.5f},
+                             {104.6f,492.4f},{96.4f,478},{89,461.4f},{83.4f,441},{81,420},{82,404},{85.4f,390},{89.2f,378.6f}});
+    const auto call=m.line({{78,414.6f},{94,423},{109,431.8f}}),edit=m.line({{84,462.6f},{114,462.6f}});
+    k[0]=m.key(leaf,{&call},95,405,gap,round);
+    k[4]=m.key(leaf,{&call},97,450,gap,round);
+    k[1]=keyMirrored(k[0],176);
+    k[5]=keyMirrored(m.key(leaf,{&call,&edit},97,450,gap,round),176);
+    k[6]=keyMirrored(m.key(leaf,{&edit},103,475,gap,round),176);
+    // The body, wider than the strip until its rounded foot.
+    t.body.push_back(m.outline(keyBothSides({{c,300},{62,300,0},{62,380},{61.6f,420},{67,455},{81,487},{103,517},{133,541},{165,553.6f},{c,557.6f}},c),c,420));
+    return t;
+}
+inline TracedKeys nokia6680Trace() {
+    constexpr KeyTrace m=nokia6680Map;
+    constexpr float c=284.5f,gap=2.2f,round=1.3f;
+    TracedKeys t;
+    auto& k=t.keys;
+    k.resize(24);
+    const auto field=m.field(keyBothSides({{c,442.6f},{230,441.8f},{178.6f,440.2f,2},{178.6f,530},{179.2f,628.6f,2},{205,641},{245,650},{c,653.2f}},c));
+    const auto ring=m.loop(c,482.6f,44.4f,44.4f,2);
+    const auto left=m.line({{245.6f,512},{245.6f,585},{246.4f,653}}),right=keyMirrored(left,176);
+    const auto r1=m.line({{176,496.4f},{205,507.4f},{234,513.8f},{268,518}}),r1Right=keyMirrored(r1,176);
+    auto row=[&](const KeyCurve& half) {return m.line(keyBothSides(half,c));};
+    const auto r2=row({{176,529},{205,540.4f},{245.6f,549},{c,552}}),r3=row({{176,564.4f},{205,575.6f},{245.6f,583.8f},{c,586.6f}});
+    const auto r4=row({{176,599},{205,610.4f},{246,618.8f},{c,621.8f}});
+    tracedNumbers(t,m,field,{&ring,&r1,&r1Right,&left,&right,&r2,&r3,&r4},{{210,525},{c,538},{359,525},{210,559},{c,568},{359,559},
+                  {210,594},{c,603},{359,594},{210,627},{c,637},{359,627}},gap,round);
+    k[2]=m.key(field,{&ring,&r1,&r1Right},200,475,gap,round);
+    k[3]=keyMirrored(k[2],176);
+    t.padX=176;t.padY=m.at(c,482.6f).y;t.padR=48;t.padInner=15;
+    t.pad={7,8,9,10,11};
+    // The dark strip down either side.
+    const auto side=m.field({{150,421,1.5f},{162,427.6f},{171,433.4f},{175.4f,440,4},{175.4f,530},{176.4f,627.4f,2},{164,619},{149.8f,607,16}});
+    const auto call=m.line({{146,512.6f},{163,520.8f},{179,529.4f}}),edit=m.line({{146,560.4f},{163,568.6f},{179,577.4f}});
+    k[0]=m.key(side,{&call},163,475,gap,round);
+    k[4]=m.key(side,{&call},163,565,gap,round);
+    k[1]=keyMirrored(k[0],176);
+    k[5]=keyMirrored(m.key(side,{&call,&edit},163,545,gap,round),176);
+    k[6]=keyMirrored(m.key(side,{&edit},163,595,gap,round),176);
+    return t;
+}
+inline TracedKeys nokia7650Trace() {
+    constexpr KeyTrace m=nokia7650Map;
+    constexpr float c=201;
+    TracedKeys t;
+    auto& k=t.keys;
+    k.resize(24);
+    k[2]=m.outline({{146.2f,307.6f,2.5f},{172,308.8f},{199.8f,309.6f,2},{199.8f,323.2f,1.5f},{182,324.4f},{167,327},{154.6f,330.6f,2.5f},
+                    {149.4f,320.6f}},172,316);
+    k[3]=keyMirrored(k[2],176);
+    k[4]=m.outline({{131.2f,328.4f,3},{141.4f,328.6f,6},{154.4f,356.6f,2.5f},{138.6f,364.6f,2.5f},{134.4f,346}},142,347);
+    // The slide: a rocker for Call and End, and leaves that fan out from the middle column.
+    k[0]=m.outline({{165,422.4f,5},{200.6f,422.4f,1},{200.6f,430.9f,1},{197.6f,432.4f},{195.4f,437},{193,439.8f},
+                    {184,439.8f},{175,436.4f},{168.4f,430.4f}},183,430);
+    k[1]=keyMirrored(k[0],176);
+    k[6]=m.outline({{135.6f,424.4f},{137.2f,420.4f},{141.4f,419.3f},{149.4f,421.2f},{156,426.2f},{160,434.6f},{158.6f,438.4f},{152,437.8f},{143.4f,434.4f},
+                    {137.6f,429.6f}},148,429);
+    k[5]=keyMirrored(k[6],176);
+    k[12]=m.outline({{137.8f,448},{139.4f,444.6f},{143.6f,443.9f},{152,444.6f},{159.6f,447.2f},{167,452},{173.4f,460.2f},{171.8f,462.4f},{160,461},{148,457.4f},{140.4f,452.8f}},156,453.4f);
+    k[15]=m.outline({{140.6f,470.4f},{142.2f,467},{146.4f,466.3f},{154.6f,467},{162,469.6f},{169,474.4f},{175,482.6f},{173.4f,484.8f},{162,483.6f},{150.4f,480},{143,475.4f}},158,475.8f);
+    k[18]=m.outline({{144.6f,493},{146.2f,489.6f},{150.4f,488.9f},{158.6f,489.6f},{165.6f,492.2f},{172,497},{177.2f,505},{175.6f,507.2f},{164.6f,506},{153.6f,502.4f},{146.8f,498}},161,498.4f);
+    k[21]=m.outline({{150.2f,516},{151.8f,512.8f},{156,512.1f},{163.4f,512.8f},{170,515.4f},{175.6f,520},{179.6f,527.4f},{178,529.4f},{168,528.2f},{158.4f,524.8f},{152.2f,520.6f}},165,521);
+    constexpr int mirrored[4][2]={{12,14},{15,17},{18,20},{21,23}};
+    for(const auto& pair:mirrored)k[pair[1]]=keyMirrored(k[pair[0]],176);
+    k[13]=m.outline(keyBothSides({{c,447.6f,0},{179,448,5},{184.4f,455.2f},{191.6f,459.6f},{c,461.6f}},c),c,454);
+    k[16]=m.outline(keyBothSides({{c,469.6f,0},{180.4f,470,5},{185.6f,477.2f},{192.4f,481.6f},{c,483.6f}},c),c,476);
+    k[19]=m.outline(keyBothSides({{c,491.8f,0},{181.8f,492.2f,5},{186.8f,499.2f},{193,503.6f},{c,505.6f}},c),c,498);
+    k[22]=m.outline(keyBothSides({{c,513.8f,0},{183.3f,514.2f,5},{188,521.2f},{193.8f,525.6f},{c,527.6f}},c),c,520);
+    t.padX=176;t.padY=m.at(c,341.8f).y;t.padR=35;t.padInner=15;
+    t.pad={7,8,9,10,11};
+    // The front with its rounded foot, the line round it, the black shield and the dish the stick sits in.
+    t.body.push_back(m.outline(keyBothSides({{c,240},{112,240,0},{112.4f,330},{113.4f,396},{119.6f,405},{133,409.4f},{164,413.2f},{c,414.6f}},c),c,390));
+    t.body.push_back(m.outline(keyBothSides({{c,240},{118,240,0},{125.4f,293},{131.2f,328},{138.4f,364},{141.4f,377},{147.6f,384.6f},{164,389.8f},{c,392.8f}},c),c,350));
+    t.body.push_back(m.outline(keyBothSides({{c,250},{134,250,0},{138.4f,287},{145.2f,309},{153.6f,331},{163,348},{175,361.6f},{187,370.4f},{c,374.2f}},c),c,340));
+    t.body.push_back(m.outline(keyBothSides({{c,326},{181,327.4f},{155.6f,333.2f,2},{164.4f,347},{176,359.6f},{187.6f,368},{c,371.4f}},c),c,355));
+    // The slide between its rails.
+    t.body.push_back(m.outline(keyBothSides({{c,400},{126.4f,400,0},{126.4f,545,0},{c,545}},c),c,480));
+    return t;
+}
+inline TracedKeys nokiaN70Trace() {
+    constexpr KeyTrace m=nokiaN70Map;
+    constexpr float c=275.5f,gap=2.6f,round=1.5f;
+    TracedKeys t;
+    auto& k=t.keys;
+    k.resize(25);
+    const auto field=m.field(keyBothSides({{c,744.6f},{210,746.8f},{145,750.4f},{74.4f,757,38},{74.4f,1063.6f,24},{145,1076.8f},{210,1084.4f},{c,1086.8f}},c));
+    const auto ring=m.loop(c,810.6f,77,73,3.5f);
+    auto row=[&](const KeyCurve& half) {return m.line(keyBothSides(half,c));};
+    const auto soft=row({{72,808.4f},{140,811.6f},{210,814},{c,815}}),r1=row({{72,860.8f},{117,867.4f},{160,872.4f},{215,877},{c,880}});
+    const auto c0=m.line({{118,864},{118,1075}}),c1=m.line({{223,872},{223,1088}});
+    const auto c3=keyMirrored(c0,176),c2=keyMirrored(c1,176);
+    const auto r2=row({{118,921},{170,925.4f},{223,928.2f},{c,929.4f}}),r3=row({{118,975},{170,979.6f},{223,982.4f},{c,983.6f}});
+    const auto r4=row({{118,1030},{170,1034.6f},{223,1037.2f},{c,1038.2f}});
+    const auto side=m.line({{72,966},{118,973.6f}}),sideRight=keyMirrored(side,176);
+    auto key=[&](float x,float y) {
+        return m.key(field,{&ring,&c0,&c1,&c2,&c3,&soft,&r1,&r2,&r3,&r4,&side,&sideRight},x,y,gap,round);
+    };
+    constexpr float at[12][2]={{170,900},{c,905},{381,900},{170,950},{c,955},{381,950},{170,1007},{c,1010},{381,1007},{170,1058},{c,1062},{381,1058}};
+    for(int i=0;i<12;++i)k[12+i]=key(at[i][0],at[i][1]);
+    k[2]=key(140,785);k[0]=key(140,840);k[4]=key(95,915);k[6]=key(95,1010);
+    k[3]=keyMirrored(k[2],176);k[1]=keyMirrored(k[0],176);k[24]=keyMirrored(k[4],176);k[5]=keyMirrored(k[6],176);
+    tracedPadShape(t,m,c,810.6f,66,63.6f,3.6f,28.5f,23.6f,3.6f);
+    t.body.push_back(m.outline(keyBothSides({{c,742.8f},{210,745},{145,748.6f},{72.6f,755.2f,40},{72.6f,1065.2f,26},{145,1078.6f},{210,1086.2f},{c,1088.6f}},c),c,900));
+    t.body.push_back(m.oval(c,810.6f,55,50.4f,3.6f));
+    return t;
+}
+inline TracedKeys nokiaN72Trace() {
+    constexpr KeyTrace m=nokiaN72Map;
+    constexpr float c=937.5f,gap=2.4f,round=1.2f;
+    TracedKeys t;
+    auto& k=t.keys;
+    k.resize(25);
+    const auto field=m.field(keyBothSides({{c,2250},{416,2250,4},{416,3112,12},{476,3124},{700,3160},{c,3172}},c));
+    const auto ring=m.loop(c,2419,205,194,6);
+    auto row=[&](const KeyCurve& half) {return m.line(keyBothSides(half,c));};
+    const auto soft=m.line({{400,2416},{1475,2416}}),r1=m.line({{400,2580},{1475,2580}});
+    const auto c1=m.line({{761,2560},{761,3185}}),c2=keyMirrored(c1,176);
+    const auto r2=row({{400,2726},{560,2732},{761,2740},{c,2742}}),r3=row({{400,2858},{560,2872},{761,2890},{c,2895}});
+    const auto r4=row({{400,2988},{560,3006},{761,3028},{c,3034}});
+    auto key=[&](float x,float y) {return m.key(field,{&ring,&c1,&c2,&soft,&r1,&r2,&r3,&r4},x,y,gap,round);};
+    constexpr float at[12][2]={{590,2650},{c,2670},{1285,2650},{590,2800},{c,2815},{1285,2800},{590,2935},{c,2960},{1285,2935},{590,3070},{c,3100},{1285,3070}};
+    for(int i=0;i<12;++i)k[12+i]=key(at[i][0],at[i][1]);
+    k[2]=key(560,2330);k[0]=key(560,2500);
+    k[3]=keyMirrored(k[2],176);k[1]=keyMirrored(k[0],176);
+    // Menu and Edit are the foot of the silver band's left side, Music and Clear of its right.
+    k[4]=m.outline({{301,2590,1.5f},{405,2590,1.5f},{405,2861,1.5f},{299.6f,2847,1.5f}},354,2715);
+    k[6]=m.outline({{299.4f,2860,1.5f},{405,2874,1.5f},{405,3117,12},{430,3121,1.5f},{390,3151,1.5f},{299.4f,3134,24}},352,2985);
+    k[24]=keyMirrored(k[4],176);k[5]=keyMirrored(k[6],176);
+    tracedPadShape(t,m,c,2414,139,134,9,70,72,3);
+    // The band's sides above the keys, then its foot, and the controller's silver frame.
+    t.body.push_back(m.outline({{302,2100,0},{405,2100,0},{405,2578,1.5f},{302,2578,1.5f}},355,2300));
+    t.body.push_back(keyMirrored(t.body[0],176));
+    t.body.push_back(m.outline(keyBothSides({{c,3180},{700,3168},{470,3132.6f},{432,3121.4f,1.5f},{394,3152,1.5f},{420,3161},{600,3195},{c,3222}},c),c,3201));
+    t.body.push_back(m.oval(c,2419,193,182,6));
+    return t;
+}
+inline TracedKeys nokiaN90Trace() {
+    constexpr KeyTrace m=nokiaN90Map;
+    constexpr float c=200.5f,gap=2.8f,round=1.5f;
+    TracedKeys t;
+    auto& k=t.keys;
+    k.resize(24);
+    // The keys either side curve round the controller, whose housing narrows into the middle column.
+    const auto field=m.field(keyBothSides({{c,350},{180,349.4f},{160,347.4f},{137.4f,344.8f,1},{139.4f,368},{141.2f,394},{142,420},{142,498},{143.8f,507},
+                                           {150,513},{162,514.8f},{c,515.8f}},c));
+    const auto spine=m.curve(keyBothSides({{c,342.6f},{190,344.4f},{180,350.4f},{172.8f,361},{170.8f,372.6f},{173,386},{177,399.6f},{179,412},{179.6f,430},{179.6f,492},
+                                           {182,501.6f},{189,507.2f},{c,508.6f}},c),true);
+    auto closed=spine;
+    closed.push_back(spine.front());
+    auto row=[&](const KeyCurve& half) {return m.line(keyBothSides(half,c));};
+    const auto soft=row({{135,368.6f},{155,371},{175,373},{c,374}}),call=row({{138,394.8f},{160,396.8f},{180,398},{c,398.4f}});
+    const auto r1=row({{138,418.4f},{160,419.4f},{180,420.4f},{c,420.8f}}),r2=row({{138,440},{160,441.2f},{180,442.4f},{c,442.8f}});
+    const auto r3=row({{138,462},{160,463.2f},{180,464.2f},{c,464.6f}}),r4=row({{138,483.8f},{160,485.4f},{180,486.4f},{c,486.8f}});
+    const auto foot=m.line({{c,500},{c,520}}),under=row({{165,380},{174.6f,391.6f},{186,399.6f},{c,402.4f}});
+    auto side=[&](float x,float y) {return m.key(field,{&closed,&soft,&call,&r1,&r2,&r3,&r4,&foot},x,y,gap,round);};
+    auto middle=[&](float y) {return m.key(spine,{&under,&r1,&r2,&r3,&r4},c,y,gap,round);};
+    k[2]=side(155,360);k[0]=side(155,383);k[6]=side(160,408);
+    k[3]=keyMirrored(k[2],176);k[1]=keyMirrored(k[0],176);k[5]=keyMirrored(k[6],176);
+    k[4]=middle(412);
+    constexpr float rows[4]={431,453,475,497};
+    for(int j=0;j<4;++j) {
+        k[12+3*j]=side(160,rows[j]);
+        k[13+3*j]=middle(rows[j]);
+        k[14+3*j]=keyMirrored(k[12+3*j],176);
+    }
+    t.padX=176;t.padY=m.at(c,372.6f).y;t.padR=65;t.padInner=28;
+    t.select=m.oval(c,373,10.4f,10.4f,3.4f);
+    t.pad={7,8,9,10,11};
+    // The pod up to the screen, and the housing.
+    t.body.push_back(m.outline(keyBothSides({{c,300},{133,300,0},{135,325},{137.4f,345},{140,370},{141.6f,395},{142.2f,420},{142,498},{143.8f,507},{150,513},
+                                             {162,514.8f},{c,515.8f}},c),c,430));
+    t.body.push_back(KeyOutline(spine,176,m.at(c,430).y));
+    return t;
+}
+inline TracedKeys nokiaE61Trace() {
+    constexpr KeyTrace m=nokiaE61Map;
+    constexpr float c=768;
+    TracedKeys t;
+    auto& k=t.keys;
+    k.resize(50);
+    k[2]=m.outline({{122,1387,5},{300,1386},{480,1387,3},{471.6f,1408},{469,1440},{469,1476,3},{300,1475},{122,1473,3}},290,1430);
+    k[0]=m.outline({{122,1503,4},{300,1505},{469,1507,3},{471,1550},{477,1582},{489,1612,3},{330,1610},{225,1606},{178,1596},{146,1570},{127,1536}},290,1555);
+    k[4]=m.outline({{634,1384,3},{622,1406},{617,1440},{616,1500},{619,1560},{625,1590},{636,1614,3},{565,1613},{533,1606},{511,1584},{504,1550},{503,1450},
+                    {510,1412},{530,1391},{560,1384}},560,1500);
+    // Ten columns of letters. The outer ones widen to the body's edge and their ends curve.
+    constexpr float left[5]={62,218,357,500,638},right[5]={195,336,475,616,758};
+    constexpr float top[3]={1646,1829,2008},bottom[3]={1810,1988,2167};
+    for(int row=0;row<3;++row)for(int col=0;col<5;++col) {
+        const float x=(left[col]+right[col])*0.5f,y=(top[row]+bottom[row])*0.5f;
+        auto& o=k[12+10*row+col];
+        if(!row && !col)
+            o=m.outline({{64,1622,4},{92,1621},{122,1636},{152,1645},{195,1646,4},{195,1810,4},{62,1810,4}},x,y);
+        else o=m.outline({{left[col],top[row],5},{right[col],top[row],5},{right[col],bottom[row],4},{left[col],bottom[row],4}},x,y);
+        k[21+10*row-col]=keyMirrored(o,320);
+    }
+    constexpr float footLeft[4]={0,222,366,508},footRight[4]={0,347,486,626};
+    k[6]=m.outline({{64,2185,4},{205,2185,5},{205,2307,4},{160,2302},{112,2282},{80,2247}},140,2240);
+    for(int i=1;i<4;++i) {
+        k[41+i]=m.outline({{footLeft[i],2186,5},{footRight[i],2186,5},{footRight[i],2310,4},{footLeft[i],2310,4}},(footLeft[i]+footRight[i])*0.5f,2248);
+        k[49-i]=keyMirrored(k[41+i],320);
+    }
+    k[49]=keyMirrored(k[6],320);
+    k[45]=m.outline({{646,2186,5},{890,2186,5},{890,2310,4},{646,2310,4}},c,2248);
+    k[3]=keyMirrored(k[2],320);k[1]=keyMirrored(k[0],320);k[5]=keyMirrored(k[4],320);
+    tracedPadShape(t,m,c,1499,122,108,4,60,60,3.6f);
+    // The body's rounded foot, and the plate the stick stands on.
+    t.body.push_back(m.oval(c,1499,132,113,5));
+    return t;
+}
+inline TracedKeys nokiaN93Trace() {
+    constexpr KeyTrace m=nokiaN93Map;
+    constexpr float c=195.5f,gap=3.2f,round=2;
+    TracedKeys t;
+    auto& k=t.keys;
+    k.resize(25);
+    const auto top=m.field(keyBothSides({{c,350.4f},{150.2f,350.8f,12},{150.2f,391,12},{c,391.4f}},c));
+    const auto ring=m.loop(c,370.9f,20.6f,21,3.2f),soft=m.line({{145,370.6f},{246,370.6f}});
+    auto key=[&](float x,float y) {return m.key(top,{&ring,&soft},x,y,gap,round);};
+    k[2]=key(160,360);k[0]=key(160,382);
+    k[3]=keyMirrored(k[2],240);k[1]=keyMirrored(k[0],240);
+    const auto strip=m.field(keyBothSides({{c,398.6f},{150.2f,398.9f,27},{150.2f,415.1f,27},{c,415.4f}},c));
+    const auto s1=m.line({{170.8f,395},{170.8f,420}}),s2=m.line({{c,395},{c,420}}),s3=keyMirrored(s1,240);
+    constexpr int four[4]={6,4,24,5};
+    constexpr float x4[4]={160,183,208,231};
+    for(int i=0;i<4;++i)k[four[i]]=m.key(strip,{&s1,&s2,&s3},x4[i],407,gap,round);
+    const auto field=m.field(keyBothSides({{c,434.4f},{149.8f,434.9f,18},{149.6f,519.4f,38},{c,522}},c));
+    const auto c1=m.line({{179.8f,430},{179.8f,526}}),c2=keyMirrored(c1,240);
+    const auto r2=m.line({{145,456.6f},{246,456.6f}}),r3=m.line({{145,478.6f},{246,478.6f}}),r4=m.line({{145,500.4f},{246,500.4f}});
+    tracedNumbers(t,m,field,{&c1,&c2,&r2,&r3,&r4},{{164,445},{c,445},{227,445},{164,467},{c,467},{227,467},{164,489},{c,489},{227,489},
+                  {164,511},{c,511},{227,511}},gap,round);
+    tracedPadShape(t,m,c,370.9f,19.8f,20.2f,3.2f,7.6f,7.6f,3.6f);
+    // Two silver plates.
+    t.body.push_back(m.outline(keyBothSides({{c,343.8f},{141,345,32},{141,420.4f,36},{c,421.8f}},c),c,395));
+    t.body.push_back(m.outline(keyBothSides({{c,427.2f},{140.8f,428.4f,32},{140.4f,524.4f,44},{c,527.8f}},c),c,524));
+    // The recesses the keys lie in.
+    t.body.push_back(KeyOutline(keyCornersRounded(top,true),240,m.at(c,371).y));
+    t.body.push_back(KeyOutline(keyCornersRounded(strip,true),240,m.at(c,407).y));
+    t.body.push_back(KeyOutline(keyCornersRounded(field,true),240,m.at(c,480).y));
+    return t;
+}
+// The N95 and its 8GB model: a pod whose soft and call keys wrap round the two plates beside the controller, then the
+// number keys on the slide.
+inline TracedKeys nokiaN95Trace(bool black) {
+    const KeyTrace m=black ? nokiaN95BlackMap : nokiaN95Map,n=black ? nokiaN95BlackKeypadMap : nokiaN95KeypadMap;
+    constexpr float gap=2.8f,round=1.5f;
+    const float c=black ? 199.7f : 200;
+    TracedKeys t;
+    auto& k=t.keys;
+    k.resize(25);
+    const auto pod=black ? m.field(keyBothSides({{c,367},{101.2f,368,32},{101.2f,423,38},{c,428.8f}},c))
+                         : m.field(keyBothSides({{c,352.2f},{116.4f,353.2f,38},{116.4f,424.6f,46},{c,428.8f}},c));
+    const auto plates=keyCornersRounded(black ? m.field(keyBothSides({{c,380.4f},{123,381.2f,17},{123,409.6f,19},{c,413}},c))
+                                              : m.field(keyBothSides({{c,360},{135.8f,360.8f,26},{135.8f,410.6f,27},{c,413.6f}},c)),true);
+    // Each half's cuts start on the far side.
+    auto from=[&](float x) {
+        KeyCurve line=plates;
+        size_t first=0;
+        for(size_t i=0;i<line.size();++i)if((line[i].x-line[first].x)*(x<c ? 1 : -1)>0)first=i;
+        std::rotate(line.begin(),line.begin()+first,line.end());
+        line.push_back(line.front());
+        return line;
+    };
+    const float ny=black ? 397.6f : 386.6f,nw=black ? 29.4f : 28.4f,nh=black ? 34 : 29;
+    const auto rim=from(130),ring=m.loop(c,ny,nw,nh,black ? 4.6f : 5,0),middle=m.line({{c,340},{c,440}});
+    const auto call=black ? m.line({{98,391.4f},{127,391.4f}}) : m.line({{112,390.6f},{140,390.6f}});
+    const auto edit=black ? m.line({{131.8f,406},{131.8f,430}}) : m.line({{145.6f,406},{145.6f,432}});
+    auto key=[&](float x,float y) {return m.key(pod,{&middle,&rim,&ring,&call,&edit},x,y,gap,round);};
+    k[2]=black ? key(112,380) : key(126,375);
+    k[0]=black ? key(112,403) : key(126,400);
+    k[6]=black ? key(152,417) : key(162,420);
+    k[4]=m.key(plates,{&middle,&ring},black ? 147 : 154,black ? 396 : 387,gap,round);
+    constexpr int pairs[4][2]={{2,3},{0,1},{6,5},{4,24}};
+    for(const auto& pair:pairs)k[pair[1]]=keyMirrored(k[pair[0]],240);
+    tracedPadShape(t,m,c,ny,black ? 28.2f : 27.6f,black ? 29.8f : 28.2f,black ? 4.4f : 4.8f,black ? 14.6f : 11.8f,black ? 14.4f : 11.8f,4);
+    const float d=black ? 199.7f : 201.5f;
+    const auto field=black ? n.field(keyBothSides({{d,461.8f},{160,460.2f},{116.6f,456.6f,3},{116.4f,564,38},{171,566.8f},{d,567.8f}},d))
+                           : n.field(keyBothSides({{d,452.4f},{165,451.4f},{125.2f,448.6f,3},{125.2f,546.4f,36},{172,548.8f},{d,549.6f}},d));
+    auto row=[&](float edge,float at,float mid) {
+        return n.line(keyBothSides({{black ? 112.f : 121.f,edge},{black ? 171.f : 175.4f,at},{d,mid}},d));
+    };
+    const auto c1=black ? n.line({{171.2f,450},{171.2f,575}}) : n.line({{175.6f,444},{175.6f,555}}),c2=keyMirrored(c1,240);
+    const auto r2=black ? row(484.4f,489,490) : row(473.8f,477.8f,478.8f),r3=black ? row(509.2f,513.2f,514.2f) : row(496,500,501);
+    const auto r4=black ? row(534.2f,538,539) : row(518.4f,522.2f,523.2f);
+    const float x1=black ? 143.f : 150.f,y1=black ? 473.f : 463.f,step=black ? 25.f : 22.5f;
+    for(int j=0;j<12;++j)
+        k[12+j]=n.key(field,{&c1,&c2,&r2,&r3,&r4},d+(j%3-1)*(d-x1),y1+j/3*step+(j%3==1 ? 3 : 0),gap,round);
+    // The pod's rim, the front's bowed foot and the keypad.
+    t.body.push_back(KeyOutline(keyCornersRounded(pod,true),240,m.at(c,ny).y));
+    t.body.push_back(black ? m.outline(keyBothSides({{c,300},{60,300,0},{60,430,0},{140,436.6f},{c,438.6f}},c),c,400)
+                           : m.outline(keyBothSides({{c,300},{70,300,0},{70,426,0},{140,432.6f},{c,434.6f}},c),c,400));
+    t.body.push_back(KeyOutline(keyCornersRounded(field,true),240,n.at(d,500).y));
+    return t;
+}
+// The four keys the N95 slides out beside its screen, on one dark panel.
+constexpr int nokiaN95MediaWidth=98;
+inline void nokiaN95MediaKeys(TracedKeys& t) {
+    constexpr KeyTrace m{1,0,0,0,1,0};
+    const auto panel=m.field({{nokiaN95MediaWidth-9,12,12},{nokiaN95MediaWidth-9,468,12},{20,468,14},{11,240},{20,12,14}});
+    const auto a=m.line({{2,125},{96,125}}),b=m.line({{2,240},{96,240}}),c=m.line({{2,355},{96,355}});
+    for(int i=0;i<4;++i)t.keys[12+i]=m.key(panel,{&a,&b,&c},52,68+115*float(i),2.4f,2);
+}
+
+// The Series 60 phones' profiles: strip units, two per LCD pixel except the N90's one.
 struct S60Layout {
     DeviceButton buttons[50]{};
-    S60Cap caps[50]{};
     TracedKeys traced;
     DeviceControlProfile profile{};
     explicit S60Layout(DeviceControlStyle style) {
-        constexpr const char* names[]={"Call","End","Left soft key","Right soft key","Menu","Clear","Edit",
+        using S=DeviceControlStyle;
+        static const char* const names[]={"Call","End","Left soft key","Right soft key","Menu","Clear","Edit",
             "Up","Down","Left","Right","Select","1","2","3","4","5","6","7","8","9","*","0","#","Multimedia"};
-        const bool slide=style==DeviceControlStyle::nokia7650;
-        int height=0,shown=0;
-        auto add=[&](int n,std::initializer_list<SDL_Point> vertices) {
-            auto& c=caps[n];
-            int l=352,t=600,r=0,b=0;
-            for(auto p:vertices) {
-                c.points[c.count++]=p;
-                l=std::min(l,p.x);r=std::max(r,p.x);
-                t=std::min(t,p.y);b=std::max(b,p.y);
-            }
-            buttons[n]={KeyId(keyIdKeyboard+n),{l,t,r-l,b-t},names[n],DeviceControlIcon::legend,0,
-                slide && t>=shown && shown ? DeviceControlSection::keyboard : DeviceControlSection::main};
-        };
-        auto pad=[&](int x,int y,int a) {
-            for(int n=7;n<=11;++n) {
-                const int u=x+(n==9 ? -2 : n==10 ? 2 : 0)*a;
-                const int v=y+(n==7 ? -2 : n==8 ? 2 : 0)*a;
-                add(n,{{u-a,v-a},{u+a,v-a},{u+a,v+a},{u-a,v+a}});
-            }
-        };
-        if(style>=DeviceControlStyle::nokiaN93 && style<=DeviceControlStyle::nokiaN95BlackMedia) {
-            using S=DeviceControlStyle;
-            const bool flip=style==S::nokiaN93 || style==S::nokiaN93Twist;
-            const bool black=style==S::nokiaN95Black || style==S::nokiaN95BlackMedia;
-            const bool media=style==S::nokiaN95Media || style==S::nokiaN95BlackMedia;
-            const int base=flip ? 380 : 190;
-            const int step=flip ? 104 : 68;
-            const int padY=flip ? 176 : 84;
-            const int half=flip ? 21 : 23;
-            auto key=[&](int n,int x,int y,int w,int h,int radius,const char* label=nullptr) {
-                buttons[n]={KeyId(keyIdKeyboard+n),{x,y,w,h},label ? label : names[n],DeviceControlIcon::legend,
-                            float(radius),n>=12 && n<24 && !flip ? DeviceControlSection::keyboard : DeviceControlSection::main};
-            };
-            for(int i=7;i<=11;++i) {
-                const int x=240+(i==9 ? -2 : i==10 ? 2 : 0)*half;
-                const int y=padY+(i==7 ? -2 : i==8 ? 2 : 0)*half;
-                key(i,x-half,y-half,2*half,2*half,i==11 ? 10 : 1);
-            }
-            for(int j=0;j<2;++j) {
-                if(flip) {
-                    key(2+j,j ? 305 : 40,108,135,68,12);
-                    key(j,j ? 305 : 40,176,135,68,12);
-                } else {
-                    key(2+j,j ? 414 : 10,12,56,70,14);
-                    key(j,j ? 414 : 10,83,56,81,14);
-                    key(j ? 24 : 4,j ? 311 : 67,black ? 35 : 18,102,black ? 79 : 96,12);
-                    key(6-j,j ? 311 : 67,115,102,49,7);
-                }
-            }
-            if(flip) {
-                key(6,40,268,99,70,10);key(4,140,268,99,70,10);
-                key(24,240,268,99,70,10);key(5,340,268,99,70,10);
-            }
-            const int stepX=flip ? 136 : 146;
-            for(int j=0;j<12;++j) {
-                const int col=j%3;
-                key(j+12,240-stepX*3/2+stepX*col,base+j/3*step,stepX,step,6);
-            }
-            const int full=base+4*step+22;
-            profile={480,full,buttons,25,{},0,{},style,0,2,0,flip ? 0 : full-180};
-            if(media || style==S::nokiaN93Twist) {
-                // The N93 screen twists above the keypad. The N95 slides out to its left.
-                if(media) {
-                    profile.height=profile.keyboardHeight=0;
-                    profile.lidLeft=98;
-                    profile.lidRight=180;
-                } else {
-                    profile.width=full;
-                    profile.height=480;
-                }
-                for(int i=0;i<25;++i) {
-                    auto& b=buttons[i];
-                    const auto r=b.bounds;
-                    b.bounds={(media ? profile.lidLeft+640 : 0)+r.y,480-r.x-r.w,r.h,r.w};
-                    if(media)b.section=DeviceControlSection::lid;
-                }
-                if(media) {
-                    constexpr const char* labels[]={"Next","Play or pause","Stop","Previous"};
-                    for(int i=0;i<4;++i) {
-                        key(12+i,8,8+116*i,82,116,9,labels[i]);
-                        buttons[12+i].key=KeyId(keyIdKeyboard+25+i);
-                        buttons[12+i].section=DeviceControlSection::lid;
-                    }
-                    buttons[16]=buttons[24];
-                    profile.count=17;
-                }
-            }
-            return;
+        static const char* const e61[]={"Q","W","E","R","T","Y","U","I","O","P","A","S","D","F","G","H","J","K","L","Backspace",
+            "Z","X","C","V","B","N","M",",",".","Enter","Shift","&","@","Space","'","Ctrl","Shift","Chr"};
+        static const char* const media[]={"Next","Play or pause","Stop","Previous"};
+        const bool e=style==S::nokiaE61,twist=style==S::nokiaN93Twist;
+        const bool black=style==S::nokiaN95Black || style==S::nokiaN95BlackMedia;
+        const bool sideways=style==S::nokiaN95Media || style==S::nokiaN95BlackMedia;
+        int width=352,height=0,shown=0;           // rows above a keyboard that slides or folds away
+        switch(style) {
+            case S::nokia3650: traced=nokia3650Trace();height=330;break;
+            case S::nokia6600: traced=nokia6600Trace();height=250;break;
+            case S::nokia7610: traced=nokia7610Trace();height=292;break;
+            case S::nokia6630: traced=nokia6630Trace();height=268;break;
+            case S::nokia6680: traced=nokia6680Trace();height=276;break;
+            case S::nokia7650: traced=nokia7650Trace();height=466;shown=218;break;
+            case S::nokiaN70: traced=nokiaN70Trace();height=312;break;
+            case S::nokiaN72: traced=nokiaN72Trace();height=290;break;
+            case S::nokiaN90: traced=nokiaN90Trace();height=472;break;
+            case S::nokiaE61: traced=nokiaE61Trace();width=640;height=412;shown=108;break;
+            case S::nokiaN93: case S::nokiaN93Twist: traced=nokiaN93Trace();width=480;height=782;break;
+            default: traced=nokiaN95Trace(black);width=480;height=black ? 460 : 504;shown=black ? 176 : 230;break;
         }
-        if(style==DeviceControlStyle::nokiaE61) {
-            pad(320,56,15);
-            auto key=[&](int i,int x,int y,int w,int h,const char* name) {
-                auto section=y>=110 ? DeviceControlSection::keyboard : DeviceControlSection::main;
-                buttons[i]={KeyId(keyIdGeofoxKeyboard+i),{x,y,w,h},name,DeviceControlIcon::legend,
-                            y>=110 ? 6.f : 11.f,section};
-            };
-            for(int i=7;i<=11;++i)buttons[i].key=KeyId(keyIdGeofoxKeyboard+i);
-            key(0,25,56,159,48,"Call");key(1,456,56,159,48,"End");
-            key(2,25,6,159,48,"Left soft key");key(3,456,6,159,48,"Right soft key");
-            key(4,186,6,79,98,"Menu");key(5,375,6,79,98,"Mail");
-            constexpr const char* labels[]={"Q","W","E","R","T","Y","U","I","O","P",
-                "A","S","D","F","G","H","J","K","L","Backspace",
-                "Z","X","C","V","B","N","M",",",".","Enter",
-                "Shift","&","@","Space","'","Ctrl","Shift","Chr"};
-            for(int i=0;i<30;++i)key(i+12,10+62*(i%10),114+76*(i/10),61,74,labels[i]);
-            key(6,10,342,61,58,"Function");
-            for(int i=0;i<8;++i)key(i+42,72+62*i+(i>3 ? 62 : 0),342,i==3 ? 123 : 61,58,labels[30+i]);
-            profile={640,410,buttons,50,{},0,{},style,0,2,0,300};
-            return;
+        profile={width,height,buttons,traced.keys.size(),{},0,{},style,0,style==S::nokiaN90 ? 1 : 2,0,shown ? height-shown : 0};
+        // The N93's screen twists above its keypad on its side. The N95 slides the other way, with four keys at left.
+        if(twist) {
+            traced=keyTurned(traced,0,480);
+            profile.width=height;profile.height=480;
+        } else if(sideways) {
+            traced=keyTurned(traced,nokiaN95MediaWidth+640,480);
+            nokiaN95MediaKeys(traced);
+            traced.keys[16]=traced.keys[24];
+            traced.keys.resize(17);
+            profile.count=17;
+            profile.height=profile.keyboardHeight=0;
+            profile.lidLeft=nokiaN95MediaWidth;profile.lidRight=shown;
         }
-        if(style==DeviceControlStyle::nokia6630 || style==DeviceControlStyle::nokia6680) {
-            const bool wide=style==DeviceControlStyle::nokia6630;
-            const int outer=wide ? 72 : 46,inner=wide ? 136 : 132;
-            const int step=wide ? 38 : 40,drop=wide ? 30 : 18;
-            height=106+4*step+10;
-            pad(176,54,16);
-            for(int side=0;side<2;++side) {
-                auto x=[&](int u) {return side ? 352-u : u;};
-                const int a=x(outer),b=x(inner),c=x(outer-4),d=x(wide ? 24 : 8);
-                add(side,{{d,8},{c,19},{c,wide ? 82 : 105},{d,wide ? 68 : 84}});
-                add(2+side,{{a,8},{x(130),8},{x(126),30},{x(126),78},{x(127),102},{b,102},{a,102-drop}});
-                if(wide) {
-                    if(side) {
-                        add(5,{{d,68},{c,82},{c,134},{d,134}});
-                        add(6,{{d,134},{c,134},{c,196},{x(37),167}});
-                    } else add(4,{{d,68},{c,82},{c,196},{x(37),167}});
-                } else {
-                    if(side) {
-                        add(5,{{d,84},{c,105},{c,163},{d,148}});
-                        add(6,{{d,148},{c,163},{c,238},{d,218}});
-                    } else add(4,{{d,84},{c,105},{c,238},{d,218}});
-                }
-                for(int j=0;j<4;++j) {
-                    const int y=102+j*step;
-                    add(12+3*j+2*side,{{a,y-drop},{b,y},{b,y+step},{a,y-drop+step}});
-                }
-            }
-            for(int j=0;j<4;++j) {
-                const int y=102+j*step;
-                add(13+3*j,{{inner,y},{352-inner,y},{352-inner,y+step},{inner,y+step}});
-            }
-            profile={352,height,buttons,24,{},0,{},style,0,2};
-            return;
+        for(int n=0;n<int(profile.count);++n) {
+            const int number=sideways && n>=12 ? n==16 ? 24 : n+13 : n;
+            auto& b=buttons[n];
+            b.key=KeyId((e ? keyIdGeofoxKeyboard : keyIdKeyboard)+number);
+            b.label=e && n>=12 ? e61[n-12] : e && n==5 ? "Mail" : e && n==6 ? "Function" : sideways && n>=12 && n<16 ? media[n-12] :
+                    n==24 && style==S::nokiaN72 ? "Music" : names[number];
+            b.icon=DeviceControlIcon::legend;
+            if(!traced.keys[n].line.empty())b.bounds=traced.keys[n].bounds();
         }
-        if(style==DeviceControlStyle::nokiaN70 || style==DeviceControlStyle::nokiaN72 ||
-           style==DeviceControlStyle::nokiaN90) {
-            const bool flip=style==DeviceControlStyle::nokiaN90;
-            const int top=flip ? 82 : 10,step=flip ? 60 : 46;
-            pad(176,top+(flip ? 65 : 52),flip ? 21 : 17);
-            for(int side=0;side<2;++side) {
-                auto x=[&](int u) {return side ? 352-u : u;};
-                const int a=x(10),b=x(flip ? 104 : 119);
-                const int h=flip ? 64 : 52;
-                for(int j=0;j<2;++j) {
-                    int y=top+h*j;
-                    if(j==0)add(2+side,{{a,y+20},{x(15),y+7},{x(29),y},{b,y},{b,y+h},{a,y+h}});
-                    else add(side,{{a,y},{b,y},{b,y+h},{a,y+h}});
-                }
-                if(flip)add(6-side,{{a,210},{x(120),210},{x(120),266},{a,266}});
-                else {
-                    add(4+side*20,{{a,114},{x(46),114},{x(46),206},{a,206}});
-                    add(6-side,{{a,206},{x(46),206},{x(46),293},{x(22),287},{x(13),278},{a,265}});
-                }
-            }
-            if(flip)add(4,{{120,210},{232,210},{232,266},{120,266}});
-            const int width=flip ? 112 : 86,base=flip ? 266 : 114;
-            for(int j=0;j<12;++j) {
-                const int x=176-width*3/2+(j%3)*width,y=base+(j/3)*step;
-                const int a=!flip && j%3!=0 ? 6 : 0,b=!flip && j%3!=2 ? 6 : 0;
-                add(12+j,{{x,y+a},{x+width,y+b},{x+width,y+b+step},{x,y+a+step}});
-            }
-            profile={352,flip ? 540 : 316,buttons,size_t(flip ? 24 : 25),{},0,{},style,0,flip ? 1 : 2};
-            if(style==DeviceControlStyle::nokiaN72)buttons[24].label="Music";
-            return;
-        }
-        const bool r3650=style==DeviceControlStyle::nokia3650,r6600=style==DeviceControlStyle::nokia6600;
-        if(r3650 || r6600 || style==DeviceControlStyle::nokia7610) {
-            height=r3650 ? 330 : r6600 ? 250 : 292;
-            traced=r3650 ? nokia3650Trace() : r6600 ? nokia6600Trace() : nokia7610Trace();
-            for(int n=0;n<24;++n) {
-                buttons[n].key=KeyId(keyIdKeyboard+n);buttons[n].label=names[n];
-                buttons[n].icon=DeviceControlIcon::legend;buttons[n].section=DeviceControlSection::main;
-                if(!traced.keys[n].line.empty())buttons[n].bounds=traced.keys[n].bounds();
-            }
-            tracedPadButtons(buttons,traced);
-        } else {
-            height=496;shown=218;
-            pad(176,85,15);
-            add(2,{{72,24},{174,24},{174,38},{96,57}});
-            add(3,{{280,24},{178,24},{178,38},{256,57}});
-            add(4,{{39,66},{69,61},{95,122},{54,137}});
-            add(0,{{102,232},{169,235},{176,272},{128,268}});
-            add(1,{{250,232},{183,235},{176,272},{224,268}});
-            add(5,{{267,232},{319,220},{312,253},{258,269}});
-            add(6,{{85,232},{33,220},{40,253},{94,269}});
-            for(int j=0;j<4;++j) {
-                int y=281+47*j,x=39+j*7,z=123+j*4;
-                add(12+j*3,{{x,y-8},{z-20,y},{z,y+37},{x+9,y+26}});
-                add(13+j*3,{{z,y+2},{352-z,y+2},{334-z,y+39},{z+18,y+39}});
-                add(14+j*3,{{352-x,y-8},{372-z,y},{352-z,y+37},{343-x,y+26}});
-            }
-        }
-        profile={352,height,buttons,24,{},0,{},style,0,2,0,slide ? height-shown : 0};
+        tracedPadButtons(buttons,traced);
+        for(int n=0;n<int(profile.count);++n)
+            buttons[n].section=sideways ? DeviceControlSection::lid : shown && buttons[n].bounds.y>=shown ? DeviceControlSection::keyboard : DeviceControlSection::main;
     }
+    S60Layout(const S60Layout&)=delete;
 };
 inline const S60Layout& s60Layout(DeviceControlStyle s) {
     using S=DeviceControlStyle;
-    static const S60Layout a(S::nokia6600),b(S::nokia7610),c(S::nokia3650),d(S::nokia7650);
-    if(s==S::nokia6630) {static const S60Layout layout(s);return layout;}
-    if(s==S::nokia6680) {static const S60Layout layout(s);return layout;}
-    if(s==S::nokiaN70) {static const S60Layout layout(s);return layout;}
-    if(s==S::nokiaN72) {static const S60Layout layout(s);return layout;}
-    if(s==S::nokiaN90) {static const S60Layout layout(s);return layout;}
-    if(s==S::nokiaE61) {static const S60Layout layout(s);return layout;}
-    if(s==S::nokiaN93) {static const S60Layout layout(s);return layout;}
-    if(s==S::nokiaN93Twist) {static const S60Layout layout(s);return layout;}
-    if(s==S::nokiaN95) {static const S60Layout layout(s);return layout;}
-    if(s==S::nokiaN95Black) {static const S60Layout layout(s);return layout;}
-    if(s==S::nokiaN95Media) {static const S60Layout layout(s);return layout;}
-    if(s==S::nokiaN95BlackMedia) {static const S60Layout layout(s);return layout;}
-    return s==S::nokia6600 ? a : s==S::nokia7610 ? b : s==S::nokia3650 ? c : d;
+    switch(s) {
+        case S::nokia7610: {static const S60Layout layout(s);return layout;}
+        case S::nokia3650: {static const S60Layout layout(s);return layout;}
+        case S::nokia7650: {static const S60Layout layout(s);return layout;}
+        case S::nokia6630: {static const S60Layout layout(s);return layout;}
+        case S::nokia6680: {static const S60Layout layout(s);return layout;}
+        case S::nokiaN70: {static const S60Layout layout(s);return layout;}
+        case S::nokiaN72: {static const S60Layout layout(s);return layout;}
+        case S::nokiaN90: {static const S60Layout layout(s);return layout;}
+        case S::nokiaE61: {static const S60Layout layout(s);return layout;}
+        case S::nokiaN93: {static const S60Layout layout(s);return layout;}
+        case S::nokiaN93Twist: {static const S60Layout layout(s);return layout;}
+        case S::nokiaN95: {static const S60Layout layout(s);return layout;}
+        case S::nokiaN95Black: {static const S60Layout layout(s);return layout;}
+        case S::nokiaN95Media: {static const S60Layout layout(s);return layout;}
+        case S::nokiaN95BlackMedia: {static const S60Layout layout(s);return layout;}
+        default: {static const S60Layout layout(S::nokia6600);return layout;}
+    }
 }
 // The traced keys a style's art is drawn and hit from, null for one without them.
 inline const TracedKeys* tracedKeys(DeviceControlStyle s) {
     using S=DeviceControlStyle;
     if(s==S::ngage || s==S::ngageQd)return &ngageLayout(s).traced;
-    if(s==S::nokia3650 || s==S::nokia6600 || s==S::nokia7610)return &s60Layout(s).traced;
+    if(s>=S::nokia6600 && s<=S::nokiaN95BlackMedia)return &s60Layout(s).traced;
     if(const auto* treo=treoLayout(s))return &treo->traced;
     return nullptr;
 }
@@ -5643,14 +5836,7 @@ inline KeyId deviceControlAt(const DeviceControlProfile& profile, int screenWidt
         bool on=false;
         // A keyboard's key numbers can be the pad's too. The pad is never in a keyboard section.
         const bool pad=clieGamepadKey(b.key) && (panel || b.section==DeviceControlSection::below);
-        if(profile.style>=DeviceControlStyle::nokia6600 && profile.style<=DeviceControlStyle::nokiaE61) {
-            const auto& c=s60Layout(profile.style).caps[i];
-            if(b.corner)on=deviceRoundedDistance(r,b.corner,bx,by)<=0;
-            else for(int j=0,k=c.count-1;j<c.count;k=j++) {
-                auto a=c.points[j],z=c.points[k];
-                if((a.y>by)!=(z.y>by) && bx<a.x+(by-a.y)*(z.x-a.x)/(z.y-a.y))on=!on;
-            }
-        } else if(pad) {
+        if(pad) {
             if(b.shape.w>0) {
                 // Exactly on a diagonal both arrows claim the point as their own.
                 const int at=deviceGamepadDishAt(b,bx,by);
