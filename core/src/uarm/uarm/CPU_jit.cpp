@@ -2505,7 +2505,7 @@ static bool cpuPrvJitInterpretOne(struct ArmCpu *cpu, uint32_t &acc, const Frond
 // The whole pass has to repeat before spinAtTrap can skip it.
 static bool cpuPrvSpinHead(const ArmCpu *cpu) {
     const uint32_t pc = cpu->regs[REG_NO_PC];
-    return (pc >> 16) == 0xf000 ||
+    return spinTrapPc(pc) ||
            (pc == 0x8c20de88 && cpu->delayProfile == CpuDelayProfile::x51v && !cpu->T &&
             cpu->M == ARM_SR_MODE_SVC && cpu->bank_usr.R14 == 0x8c219e9c && gleshle::interpreterArmed);
 }

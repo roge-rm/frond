@@ -1638,7 +1638,7 @@ void S3c2442Machine::runFast(uint64_t n) {
         // by a block at most (slack instructions, 2 clocks for a pair), so it gets what's left less two blocks.
         if (pcStopsArmed && !blPending && cpuArm920CodeHookAt(cpuCore, pc())) break;
         // A program's idle loop: its calls and the pass being noted go one instruction at a time, a skip to the end.
-        if (spinOn && !pcStopsArmed && !blPending && (cpuSpinRecording(cpuCore) || pc() >> 16 == 0xf000)) {
+        if (spinOn && !pcStopsArmed && !blPending && (cpuSpinRecording(cpuCore) || spinTrapPc(pc()))) {
             // During recording, boardSync applies the preceding steps before any I/O.
             if (!cpuSpinRecording(cpuCore)) settleFast();
             leanCount = UINT32_MAX;
@@ -1651,7 +1651,7 @@ void S3c2442Machine::runFast(uint64_t n) {
                 advance(most);
                 continue;
             }
-            if (next == SpinNext::record || pc() >> 16 == 0xf000) {
+            if (next == SpinNext::record || spinTrapPc(pc())) {
                 const uint32_t ran = step(1, options.deviceEmulator && next == SpinNext::record);
                 stepRetiredCount += ran;
                 left -= std::min<uint64_t>(left, ran ? ran : 1);

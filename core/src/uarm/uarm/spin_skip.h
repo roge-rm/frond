@@ -6,6 +6,9 @@
 struct ArmCpu;
 struct SpinSkip;
 
+// Windows CE's API calls jump here. Its kernel never maps it and takes the prefetch abort.
+inline bool spinTrapPc(uint32_t pc) { return pc >> 16 == 0xf000; }
+
 // Fast only: skips a program's idle loop, one that keeps asking Windows CE for work and gets none (an empty
 // PeekMessage loop, for one). Look at API traps at 0xf000xxxx and at the X51v scheduler's thread save on a yield.
 // When the same PC comes round with the same registers, one pass goes through the interpreter and every word of
