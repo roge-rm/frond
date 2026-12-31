@@ -311,7 +311,7 @@ constexpr DeviceProfile5 clieSzProfile5(DeviceType5 type, const char* name, cons
             8u << 20, 0, 16u << 20, 16u << 20, mode, 1u << int(mode), false,
             DeviceNorLayout5::any, 0, 0, false, 0, 0,
             {true, redwood ? "clie-redwood" : "classic-hires", 320, redwood ? 480 : 320,
-             redwood ? 0 : 120, redwood ? 266 : type == deviceTypeClieSJ33 ? 88 : 86, "Date Book|Address|To Do|Memo Pad",
+             redwood ? 0 : 120, redwood ? 358 : type == deviceTypeClieSJ33 ? 88 : 86, "Date Book|Address|To Do|Memo Pad",
              "up|down|app1|app2|app3|app4|power|jog-up|jog-down|jog-press|back",
              -1, -1, -1, -1, false, false, type == deviceTypeClieNR70V, "", redwood ? "clie-redwood" : "classic-hires",
              DeviceStorageSlot5::memoryStick, 0, true, true, 38, true},

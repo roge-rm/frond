@@ -24,7 +24,8 @@
 enum class DeviceControlIcon { home, calendar, contacts, web, up, down, left, right, select, power, tasks, notes,
                                media, music, phone, memo, graffiti, back, legend, stick, action, function,
                                trigger, bluetooth, inbox, start, ok, wireless, taskSwitch, today,
-                               calendarGrid, menu, phoneEnd, rotate, contextMenu, close, photos, screen, files, favorites };
+                               calendarGrid, menu, phoneEnd, rotate, contextMenu, close, photos, screen, files, favorites,
+                               clieDate, cliePhone, clieTasks, clieMemo };
 enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq210, rx1950, h4350, m125, v, m100, m500,
                                 iiie, iiixe, vx, m105, c500, iiic, m505, m130, m520, t415, iii, treo650, zire31, pilot, n710c,
                                 nx70v, pilotPersonal, pilotEarly, palmZ22, treo650Sprint, hp360lx, t615c,
@@ -50,7 +51,8 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 nokia9300, nokia9300i, nokia9300Closed, nokia9500, nokia9500Closed, nokiaE90, nokiaE90Closed,
                                 jornada820, newtonMp2x00, collie, tosa, a300, nokia6600, nokia7610, nokia3650, nokia7650,
                                 nokia6630, nokia6680, nokiaN70, nokiaN72, nokiaN90, nokiaE61,
-                                nokiaN93, nokiaN93Twist, nokiaN95, nokiaN95Black, nokiaN95Media, nokiaN95BlackMedia, zaurusB500 };
+                                nokiaN93, nokiaN93Twist, nokiaN95, nokiaN95Black, nokiaN95Media, nokiaN95BlackMedia, zaurusB500,
+                                nr70v, nr70Tablet, nr70vTablet };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -4121,6 +4123,129 @@ inline const ZaurusFrontLayout* zaurusFrontLayout(DeviceControlStyle s) {
         default: return nullptr;
     }
 }
+// The CLIÉs drawn from traced keys. Their jog column's keys keep their plain bounds (paintClieColumn), so they have no
+// outline here.
+inline bool clieNr70Style(DeviceControlStyle s) {
+    using S=DeviceControlStyle;
+    return s==S::nr70 || s==S::nr70v || s==S::nr70Tablet || s==S::nr70vTablet;
+}
+inline bool clieTracedStyle(DeviceControlStyle s) {return s==DeviceControlStyle::sj33 || clieNr70Style(s);}
+// Photo pixels to strip units: the SJ33's front, then the NR70's app keys and keyboard.
+constexpr KeyTrace sj33Map{1.24f,0,-114,0,1.24f,-994.9f};
+constexpr KeyTrace nr70KeysMap{0.625f,0,-26.9f,0,0.625f,-614.6f}, nr70KeyboardMap{0.4486f,0,3,0,0.4486f,167.8f};
+// The NR70's hinge row, which is all that shows with the screen turned over the keyboard.
+constexpr int nr70Hinge=58, nr70Height=358;
+struct ClieTracedLayout {
+    std::vector<DeviceButton> buttons;
+    TracedKeys traced;
+    DeviceControlProfile profile{};
+    int keyboard=0, capture=-1, camera=-1;     // button numbers, -1 for none
+
+    explicit ClieTracedLayout(DeviceControlStyle style) {
+        using S=DeviceControlStyle;
+        using I=DeviceControlIcon;
+        constexpr KeyTrace strip{1,0,0,0,1,0};
+        auto& t=traced;
+        auto add=[&](KeyId key,const char* label,I icon,const KeyOutline& o) {
+            t.keys.push_back(o);
+            buttons.push_back({key,o.bounds(),label,icon});
+        };
+        auto tab=[&](const DeviceButton& b) {t.keys.push_back({});buttons.push_back(b);};
+        auto plate=[&](float x,float y,float w,float h,float r) {
+            return strip.outline({{x,y,r},{x+w,y,r},{x+w,y+h,r},{x,y+h,r}},x+w*0.5f,y+h*0.5f);
+        };
+        // The upper or lower part of a disc, from side*gap off its middle, less a disc of radius inner.
+        auto half=[&](float cx,float cy,float r,float inner,float gap,int side) {
+            KeyCurve c;
+            const float a=std::asin(gap/r);
+            for(int i=0;i<=36;++i) {
+                const float v=a+(3.14159265f-2*a)*i/36;
+                c.push_back({cx+r*std::cos(v),cy+side*r*std::sin(v)});
+            }
+            if(inner>gap) {
+                const float b=std::asin(gap/inner);
+                for(int i=24;i>=0;--i) {
+                    const float v=b+(3.14159265f-2*b)*i/24;
+                    c.push_back({cx+inner*std::cos(v),cy+side*inner*std::sin(v)});
+                }
+            }
+            return KeyOutline(c,cx,cy+side*(r+std::max(inner,gap))*0.5f);
+        };
+        if(style==S::sj33) {
+            constexpr float y=837;
+            add(keyIdHard1,"Date Book",I::clieDate,sj33Map.circle(118,y,13.9f));
+            add(keyIdHard2,"Address",I::cliePhone,sj33Map.circle(166,y,13.9f));
+            const auto c=sj33Map.at(221,y);
+            add(keyIdUp,"Up",I::up,half(c.x,c.y,29.8f,14.6f,1.3f,-1));
+            add(keyIdDown,"Down",I::down,half(c.x,c.y,29.8f,14.6f,1.3f,1));
+            add(keyIdHard3,"To Do",I::clieTasks,sj33Map.circle(276,y,13.9f));
+            add(keyIdHard4,"Memo Pad",I::clieMemo,sj33Map.circle(324,y,13.9f));
+            for(int i=0;i<4;++i)tab(clieJogKey(i,-416));
+            tab({keyIdHold,{-34,-242,30,24},"Hold",I::wireless,7,DeviceControlSection::sideTab});
+            tab({keyIdPower,{-34,-212,30,24},"Power",I::power,7,DeviceControlSection::sideTab});
+            profile={320,88,buttons.data(),buttons.size(),{},0,{},style,0.5f,1,0,0,clieJogTab(-416,236),clieJogWidth,0,0,120};
+            return;
+        }
+        const bool camera=style==S::nr70v || style==S::nr70vTablet,tablet=style==S::nr70Tablet || style==S::nr70vTablet;
+        // The hinge: its left knuckle turns the screen, and the power switch slides on the barrel.
+        add(keyIdRedwoodSwivel,"Swivel screen",I::rotate,plate(5,5,38,45,5));
+        add(keyIdPower,"Power",I::power,plate(186,20,60,18,9));
+        if(!tablet) {
+            add(keyIdHard1,"Date Book",I::clieDate,nr70KeysMap.circle(172,1121,15.4f));
+            add(keyIdHard2,"Address",I::cliePhone,nr70KeysMap.circle(236,1203,15.4f));
+            const auto c=nr70KeysMap.at(299,1121);
+            add(keyIdUp,"Up",I::up,half(c.x,c.y,21,0,3.6f,-1));
+            add(keyIdDown,"Down",I::down,half(c.x,c.y,21,0,3.6f,1));
+            add(keyIdHard3,"To Do",I::clieTasks,nr70KeysMap.circle(362,1203,15.4f));
+            add(keyIdHard4,"Memo Pad",I::clieMemo,nr70KeysMap.circle(426,1121,15.4f));
+            keyboard=int(buttons.size());
+            // Physical order, as matrix numbers: round keys, then pills by their ends.
+            const KeyTrace& m=nr70KeyboardMap;
+            auto round=[&](int index,const char* label,float x,float y) {
+                add(redwoodKey(index/7,index%7),label,I::legend,m.circle(x,y,12));
+            };
+            auto pill=[&](int index,const char* label,float x0,float x1,float y) {
+                const auto a=m.at(x0,y),b=m.at(x1,y);
+                add(redwoodKey(index/7,index%7),label,I::legend,plate(a.x,a.y-12,b.x-a.x,24,12));
+            };
+            using Entry=std::pair<int,const char*>;
+            auto row=[&](float x,float pitch,float y,std::initializer_list<Entry> keys) {
+                for(const auto& [index,label]:keys) {round(index,label,x,y);x+=pitch;}
+            };
+            row(53,66.35f,41,{{1,"Q"},{2,"W"},{3,"E"},{4,"R"},{5,"T"},{8,"Y"},{9,"U"},{10,"I"},{11,"O"},{12,"P"}});
+            row(78,68.3f,125,{{15,"A"},{16,"S"},{17,"D"},{18,"F"},{19,"G"},{6,"H"},{13,"J"},{20,"K"},{27,"L"}});
+            row(78,68.3f,209,{{7,"Tab"},{22,"Z"},{23,"X"},{24,"C"},{25,"V"},{26,"B"},{29,"N"},{30,"M"},{41,"BS"}});
+            row(78,68.3f,293,{{14,"Ctrl"},{28,"Fn"},{35,"Alt"},{37,","},{32,"."},{31,";"},{33,"PgUp"}});
+            pill(40,"Enter",529,651,293);
+            pill(0,"Shift",51,173,379);
+            pill(36,"Space",222,344,379);
+            row(419,68.3f,379,{{38,"Left"},{34,"PgDn"},{39,"Right"},{21,"Caps"}});
+            t.body.push_back(plate(5,170,310,184,8));
+        }
+        if(camera) {
+            // The camera turns with the ribbed roller, and the stub on the hinge's right end takes a picture.
+            this->camera=int(buttons.size());
+            add(keyIdCameraRotate,"Rotate camera",I::rotate,plate(62,8,39,42,1.5f));
+            capture=int(buttons.size());
+            add(keyIdCapture,"Capture",I::media,plate(302,11,13,33,4));
+        }
+        for(int i=0;i<4;++i)tab(clieJogKey(i,-452));
+        tab({keyIdHold,{-34,-278,30,26},"Hold",I::wireless,7,DeviceControlSection::sideTab});
+        profile={320,tablet ? nr70Hinge : nr70Height,buttons.data(),buttons.size(),{},0,{},style,0.5f,1,0,0,
+                 clieJogTab(-452,208),clieJogWidth};
+    }
+    ClieTracedLayout(const ClieTracedLayout&)=delete;
+};
+inline const ClieTracedLayout& clieTracedLayout(DeviceControlStyle s) {
+    using S=DeviceControlStyle;
+    switch(s) {
+        case S::nr70: {static const ClieTracedLayout layout(s);return layout;}
+        case S::nr70v: {static const ClieTracedLayout layout(s);return layout;}
+        case S::nr70Tablet: {static const ClieTracedLayout layout(s);return layout;}
+        case S::nr70vTablet: {static const ClieTracedLayout layout(s);return layout;}
+        default: {static const ClieTracedLayout layout(S::sj33);return layout;}
+    }
+}
 // The traced keys a style's art is drawn and hit from, null for one without them.
 inline const TracedKeys* tracedKeys(DeviceControlStyle s) {
     using S=DeviceControlStyle;
@@ -4128,6 +4253,7 @@ inline const TracedKeys* tracedKeys(DeviceControlStyle s) {
     if(s>=S::nokia6600 && s<=S::nokiaN95BlackMedia)return &s60Layout(s).traced;
     if(const auto* treo=treoLayout(s))return &treo->traced;
     if(const auto* front=zaurusFrontLayout(s))return &front->traced;
+    if(clieTracedStyle(s))return &clieTracedLayout(s).traced;
     return nullptr;
 }
 
@@ -4624,10 +4750,10 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     // below the surround. The Jog Dial and Back are on the left side, beside the top half of the
     // LCD, as on the TG50. Power is below the keys, left out with the chin.
     static const DeviceButton t415[] = {
-        {keyIdHard1, {4,33,66,42}, "Date Book", DeviceControlIcon::calendar, 3},
-        {keyIdHard2, {72,33,66,42}, "Address", DeviceControlIcon::phone, 3},
-        {keyIdHard3, {182,33,66,42}, "To Do", DeviceControlIcon::tasks, 3},
-        {keyIdHard4, {250,33,66,42}, "Memo Pad", DeviceControlIcon::memo, 3},
+        {keyIdHard1, {4,33,66,42}, "Date Book", DeviceControlIcon::clieDate, 3},
+        {keyIdHard2, {72,33,66,42}, "Address", DeviceControlIcon::cliePhone, 3},
+        {keyIdHard3, {182,33,66,42}, "To Do", DeviceControlIcon::clieTasks, 3},
+        {keyIdHard4, {250,33,66,42}, "Memo Pad", DeviceControlIcon::clieMemo, 3},
         {keyIdUp, {143,33,34,21}, "Up", DeviceControlIcon::up, 3, DeviceControlSection::main, {143,33,34,42}},
         {keyIdDown, {143,54,34,21}, "Down", DeviceControlIcon::down, 3, DeviceControlSection::main, {143,33,34,42}},
         clieJogKey(0,-424),clieJogKey(1,-424),clieJogKey(2,-424),clieJogKey(3,-424),
@@ -4639,10 +4765,10 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     // arrow under the rocker. Its silkscreen is 120 rows to the T415's 128, so the side tab's top
     // moves up by the difference to stay beside the same LCD rows.
     static const DeviceButton t615c[] = {
-        {keyIdHard1, {4,30,66,28}, "Date Book", DeviceControlIcon::calendar, 3},
-        {keyIdHard2, {72,30,66,28}, "Address", DeviceControlIcon::phone, 3},
-        {keyIdHard3, {182,30,66,28}, "To Do", DeviceControlIcon::tasks, 3},
-        {keyIdHard4, {250,30,66,28}, "Memo Pad", DeviceControlIcon::memo, 3},
+        {keyIdHard1, {4,30,66,28}, "Date Book", DeviceControlIcon::clieDate, 3},
+        {keyIdHard2, {72,30,66,28}, "Address", DeviceControlIcon::cliePhone, 3},
+        {keyIdHard3, {182,30,66,28}, "To Do", DeviceControlIcon::clieTasks, 3},
+        {keyIdHard4, {250,30,66,28}, "Memo Pad", DeviceControlIcon::clieMemo, 3},
         {keyIdUp, {143,30,34,14}, "Up", DeviceControlIcon::up, 3, DeviceControlSection::main, {143,30,34,28}},
         {keyIdDown, {143,44,34,14}, "Down", DeviceControlIcon::down, 3, DeviceControlSection::main, {143,30,34,28}},
         clieJogKey(0,-416),clieJogKey(1,-416),clieJogKey(2,-416),clieJogKey(3,-416),
@@ -4655,10 +4781,10 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     // thin silver edge below. The Jog Dial and Back are on the left side, below the headphone and remote
     // jack and above the Hold slide. Power is below the keys, left out with the chin.
     static const DeviceButton n710c[] = {
-        {keyIdHard1, {14,33,46,30}, "Date Book", DeviceControlIcon::calendar, 15},
-        {keyIdHard2, {76,33,46,30}, "Address", DeviceControlIcon::phone, 15},
-        {keyIdHard3, {198,33,46,30}, "To Do", DeviceControlIcon::tasks, 15},
-        {keyIdHard4, {260,33,46,30}, "Memo Pad", DeviceControlIcon::memo, 15},
+        {keyIdHard1, {14,33,46,30}, "Date Book", DeviceControlIcon::clieDate, 15},
+        {keyIdHard2, {76,33,46,30}, "Address", DeviceControlIcon::cliePhone, 15},
+        {keyIdHard3, {198,33,46,30}, "To Do", DeviceControlIcon::clieTasks, 15},
+        {keyIdHard4, {260,33,46,30}, "Memo Pad", DeviceControlIcon::clieMemo, 15},
         {keyIdUp, {132,19,56,29}, "Up", DeviceControlIcon::up, 6, DeviceControlSection::main, {132,19,56,58}},
         {keyIdDown, {132,48,56,29}, "Down", DeviceControlIcon::down, 6, DeviceControlSection::main, {132,19,56,58}},
         clieJogKey(0,-440),clieJogKey(1,-440),clieJogKey(2,-440),clieJogKey(3,-440),
@@ -4673,10 +4799,10 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     // pill on the S300). The Jog Dial sits beside the upper LCD as on the T415. These models have
     // no Back key, so the tab holds only the jog keys.
     static const DeviceButton clieS3xx[] = {
-        {keyIdHard1, {37,32,42,30}, "Date Book", DeviceControlIcon::calendar, 15},
-        {keyIdHard2, {91,32,42,30}, "Address", DeviceControlIcon::phone, 15},
-        {keyIdHard3, {187,32,42,30}, "To Do", DeviceControlIcon::tasks, 15},
-        {keyIdHard4, {241,32,42,30}, "Memo Pad", DeviceControlIcon::memo, 15},
+        {keyIdHard1, {37,32,42,30}, "Date Book", DeviceControlIcon::clieDate, 15},
+        {keyIdHard2, {91,32,42,30}, "Address", DeviceControlIcon::cliePhone, 15},
+        {keyIdHard3, {187,32,42,30}, "To Do", DeviceControlIcon::clieTasks, 15},
+        {keyIdHard4, {241,32,42,30}, "Memo Pad", DeviceControlIcon::clieMemo, 15},
         {keyIdUp, {138,28,44,25}, "Up", DeviceControlIcon::up, 8, DeviceControlSection::main, {138,28,44,50}},
         {keyIdDown, {138,53,44,25}, "Down", DeviceControlIcon::down, 8, DeviceControlSection::main, {138,28,44,50}},
         clieJogKey(0,-448),clieJogKey(1,-448),clieJogKey(2,-448),
@@ -4685,10 +4811,10 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     // band under the silkscreen holds the S320's oval keys and an hourglass rocker. The navy glass
     // band with the logo between them is left out. Power is below the band, left out with the chin.
     static const DeviceButton clieN6xx[] = {
-        {keyIdHard1, {34,21,42,30}, "Date Book", DeviceControlIcon::calendar, 15},
-        {keyIdHard2, {88,21,42,30}, "Address", DeviceControlIcon::phone, 15},
-        {keyIdHard3, {190,21,42,30}, "To Do", DeviceControlIcon::tasks, 15},
-        {keyIdHard4, {244,21,42,30}, "Memo Pad", DeviceControlIcon::memo, 15},
+        {keyIdHard1, {34,21,42,30}, "Date Book", DeviceControlIcon::clieDate, 15},
+        {keyIdHard2, {88,21,42,30}, "Address", DeviceControlIcon::cliePhone, 15},
+        {keyIdHard3, {190,21,42,30}, "To Do", DeviceControlIcon::clieTasks, 15},
+        {keyIdHard4, {244,21,42,30}, "Memo Pad", DeviceControlIcon::clieMemo, 15},
         {keyIdUp, {137,12,46,26}, "Up", DeviceControlIcon::up, 6, DeviceControlSection::main, {137,12,46,52}},
         {keyIdDown, {137,38,46,26}, "Down", DeviceControlIcon::down, 6, DeviceControlSection::main, {137,12,46,52}},
         clieJogKey(0,-424),clieJogKey(1,-424),clieJogKey(2,-424),clieJogKey(3,-424),
@@ -4710,10 +4836,10 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     // rocker split across its middle, then the silver lip. The Jog Dial and Back sit beside the
     // upper LCD.
     static const DeviceButton sj22[] = {
-        {keyIdHard1, {12,38,52,26}, "Date Book", DeviceControlIcon::calendar, 6},
-        {keyIdHard2, {68,38,54,26}, "Address", DeviceControlIcon::phone, 6},
-        {keyIdHard3, {198,38,54,26}, "To Do", DeviceControlIcon::tasks, 6},
-        {keyIdHard4, {256,38,52,26}, "Memo Pad", DeviceControlIcon::memo, 6},
+        {keyIdHard1, {12,38,52,26}, "Date Book", DeviceControlIcon::clieDate, 6},
+        {keyIdHard2, {68,38,54,26}, "Address", DeviceControlIcon::cliePhone, 6},
+        {keyIdHard3, {198,38,54,26}, "To Do", DeviceControlIcon::clieTasks, 6},
+        {keyIdHard4, {256,38,52,26}, "Memo Pad", DeviceControlIcon::clieMemo, 6},
         {keyIdUp, {138,37,44,17}, "Up", DeviceControlIcon::up, 6, DeviceControlSection::main, {138,37,44,34}},
         {keyIdDown, {138,54,44,17}, "Down", DeviceControlIcon::down, 6, DeviceControlSection::main, {138,37,44,34}},
         clieJogKey(0,-416),clieJogKey(1,-416),clieJogKey(2,-416),clieJogKey(3,-416),
@@ -4726,10 +4852,10 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     // Address, To Do and Memo Pad) either side of a rounded square rocker in its own trough, then the
     // silver lip. The Jog Dial and Back sit beside the upper LCD.
     static const DeviceButton sl10[] = {
-        {keyIdHard1, {9,38,50,30}, "Date Book", DeviceControlIcon::calendar, 8},
-        {keyIdHard2, {61,38,50,30}, "Address", DeviceControlIcon::phone, 8},
-        {keyIdHard3, {209,38,50,30}, "To Do", DeviceControlIcon::tasks, 8},
-        {keyIdHard4, {261,38,50,30}, "Memo Pad", DeviceControlIcon::memo, 8},
+        {keyIdHard1, {9,38,50,30}, "Date Book", DeviceControlIcon::clieDate, 8},
+        {keyIdHard2, {61,38,50,30}, "Address", DeviceControlIcon::cliePhone, 8},
+        {keyIdHard3, {209,38,50,30}, "To Do", DeviceControlIcon::clieTasks, 8},
+        {keyIdHard4, {261,38,50,30}, "Memo Pad", DeviceControlIcon::clieMemo, 8},
         {keyIdUp, {134,38,52,16}, "Up", DeviceControlIcon::up, 8, DeviceControlSection::main, {134,38,52,32}},
         {keyIdDown, {134,54,52,16}, "Down", DeviceControlIcon::down, 8, DeviceControlSection::main, {134,38,52,32}},
         clieJogKey(0,-424),clieJogKey(1,-424),clieJogKey(2,-424),clieJogKey(3,-424),
@@ -4983,79 +5109,6 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         p.style = DeviceControlStyle::t675c;
         return p;
     }();
-    static const DeviceButton sj33[] = {
-        {keyIdHard1,{21,34,33,33},"Date Book",DeviceControlIcon::calendar,16.5f},
-        {keyIdHard2,{77,34,33,33},"Address",DeviceControlIcon::phone,16.5f},
-        {keyIdUp,{134,25,52,24},"Up",DeviceControlIcon::up,12},
-        {keyIdDown,{134,51,52,24},"Down",DeviceControlIcon::down,12},
-        {keyIdHard3,{210,34,33,33},"To Do",DeviceControlIcon::tasks,16.5f},
-        {keyIdHard4,{266,34,33,33},"Memo Pad",DeviceControlIcon::memo,16.5f},
-        clieJogKey(0,-416),clieJogKey(1,-416),clieJogKey(2,-416),clieJogKey(3,-416),
-        {keyIdHold,{-34,-242,30,24},"Hold",DeviceControlIcon::wireless,7,DeviceControlSection::sideTab},
-        {keyIdPower,{-34,-212,30,24},"Power",DeviceControlIcon::power,7,DeviceControlSection::sideTab},
-    };
-    static const DeviceControlProfile sj33Profile{
-        320,88,sj33,std::size(sj33),{},0,{},DeviceControlStyle::sj33,
-        0.5f,1,0,0,clieJogTab(-416,236),clieJogWidth,0,0,120};
-
-    // Redwood's physical QWERTY order, using matrix indices from KeyBoardExtn.
-    static const auto redwoodButtons = [](bool camera) {
-        std::vector<DeviceButton> keys{
-            {keyIdRedwoodSwivel,{119,3,79,28},"Swivel screen",DeviceControlIcon::rotate,9},
-            {keyIdPower,{213,6,42,21},"Power",DeviceControlIcon::power,10},
-            {keyIdHard1,{50,41,31,31},"Date Book",DeviceControlIcon::calendar,15.5f},
-            {keyIdHard2,{94,65,31,31},"Address",DeviceControlIcon::phone,15.5f},
-            {keyIdUp,{143,34,34,22},"Up",DeviceControlIcon::up,11},
-            {keyIdDown,{143,61,34,22},"Down",DeviceControlIcon::down,11},
-            {keyIdHard3,{195,65,31,31},"To Do",DeviceControlIcon::tasks,15.5f},
-            {keyIdHard4,{239,41,31,31},"Memo Pad",DeviceControlIcon::memo,15.5f},
-            clieJogKey(0,-452),clieJogKey(1,-452),clieJogKey(2,-452),clieJogKey(3,-452),
-            {keyIdHold,{-34,-278,30,26},"Hold",DeviceControlIcon::wireless,7,DeviceControlSection::sideTab},
-        };
-        if (camera) {
-            keys.push_back({keyIdCameraRotate,{64,6,32,21},"Rotate camera",DeviceControlIcon::rotate,10});
-            keys.push_back({keyIdCapture,{268,6,35,21},"Capture",DeviceControlIcon::memo,10});
-        }
-        auto row = [&](int y, int left, int pitch, const auto& entries) {
-            for (const auto& [index, label] : entries) {
-                keys.push_back({redwoodKey(index / 7,index % 7),{left,y,24,23},label,DeviceControlIcon::legend,11.5f});
-                left += pitch;
-            }
-        };
-        using Entry = std::pair<int, const char*>;
-        row(109,12,30,std::array<Entry,10>{{{1,"Q"},{2,"W"},{3,"E"},{4,"R"},{5,"T"},
-            {8,"Y"},{9,"U"},{10,"I"},{11,"O"},{12,"P"}}});
-        row(140,27,30,std::array<Entry,9>{{{15,"A"},{16,"S"},{17,"D"},{18,"F"},{19,"G"},
-            {6,"H"},{13,"J"},{20,"K"},{27,"L"}}});
-        row(171,27,30,std::array<Entry,9>{{{7,"Tab"},{22,"Z"},{23,"X"},{24,"C"},{25,"V"},
-            {26,"B"},{29,"N"},{30,"M"},{41,"BS"}}});
-        row(202,14,36,std::array<Entry,8>{{{14,"Ctrl"},{28,"Fn"},{35,"Alt"},{37,","},{32,"."},
-            {31,";"},{33,"PgUp"},{40,"Enter"}}});
-        row(233,28,45,std::array<Entry,6>{{{0,"Shift"},{36,"Space"},{38,"Left"},
-            {34,"PgDn"},{39,"Right"},{21,"Caps"}}});
-        keys[keys.size()-5].bounds.w = 39;
-        keys[keys.size()-5].corner = 11.5f;
-        return keys;
-    };
-    static const auto nr70Buttons = redwoodButtons(false);
-    static const auto nr70vButtons = redwoodButtons(true);
-    static const auto tabletButtons = [](const auto& keys) {
-        std::vector<DeviceButton> result;
-        for (const auto& key : keys)
-            if (key.section == DeviceControlSection::sideTab || key.bounds.y < 32) result.push_back(key);
-        return result;
-    };
-    static const auto nr70TabletButtons = tabletButtons(nr70Buttons);
-    static const auto nr70vTabletButtons = tabletButtons(nr70vButtons);
-    static const auto redwoodProfile = [](const auto& keys, int height) {
-        return DeviceControlProfile{320,height,keys.data(),keys.size(),{},0,{},DeviceControlStyle::nr70,
-            0.5f,1,0,0,clieJogTab(-452,208),clieJogWidth};
-    };
-    static const auto nr70Profile = redwoodProfile(nr70Buttons,266);
-    static const auto nr70vProfile = redwoodProfile(nr70vButtons,266);
-    static const auto nr70TabletProfile = redwoodProfile(nr70TabletButtons,38);
-    static const auto nr70vTabletProfile = redwoodProfile(nr70vTabletButtons,38);
-
     static const auto tungstenWButtons = [] {
         std::vector<DeviceButton> keys{
             {keyIdHard1,{38,163,29,29},"Date Book",DeviceControlIcon::calendar,14.5f},
@@ -5128,14 +5181,14 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::nx70v: return nx70vProfile;
         case DeviceArt::handera330: return handera330Profile;
         case DeviceArt::legendP168: return legendP168Profile;
-        case DeviceArt::nr70: return nr70Profile;
-        case DeviceArt::nr70v: return nr70vProfile;
-        case DeviceArt::nr70Tablet: return nr70TabletProfile;
-        case DeviceArt::nr70vTablet: return nr70vTabletProfile;
+        case DeviceArt::nr70: return clieTracedLayout(DeviceControlStyle::nr70).profile;
+        case DeviceArt::nr70v: return clieTracedLayout(DeviceControlStyle::nr70v).profile;
+        case DeviceArt::nr70Tablet: return clieTracedLayout(DeviceControlStyle::nr70Tablet).profile;
+        case DeviceArt::nr70vTablet: return clieTracedLayout(DeviceControlStyle::nr70vTablet).profile;
         case DeviceArt::tungstenW: return tungstenWProfile;
         case DeviceArt::t650c: return t650cProfile;
         case DeviceArt::t675c: return t675cProfile;
-        case DeviceArt::sj33: return sj33Profile;
+        case DeviceArt::sj33: return clieTracedLayout(DeviceControlStyle::sj33).profile;
         case DeviceArt::ux50: return ux50Profile;
         case DeviceArt::ux40: return ux40Profile;
         case DeviceArt::th55: return th55Profile;
@@ -5549,7 +5602,6 @@ inline float clieColumnFoot(const DeviceControlProfile& profile, int units) {
         case DeviceControlStyle::n710c: return 94;
         case DeviceControlStyle::sj22:
         case DeviceControlStyle::sl10: return 78;
-        case DeviceControlStyle::sj33: return 76;
         case DeviceControlStyle::clieS300:
         case DeviceControlStyle::clieS320:
         case DeviceControlStyle::clieS360: return 89;
@@ -5849,7 +5901,7 @@ inline KeyId deviceControlAt(const DeviceControlProfile& profile, int screenWidt
                  : sidebar ? (y-screenHeight-transform.sidebarTop+0.5f)*profile.unit : sy;
         if(sidebar && deviceControlsAround(profile,view))
             deviceJogLandscapePoint(profile,screenWidth,screenHeight,view,x+0.5f,y+0.5f,bx,by);
-        if(traced) {
+        if(traced && !sidebar) {
             const float d=traced->distance(int(i),bx,by);
             if(d<nearest) {nearest=d;hit=b.key;}
             continue;
@@ -6582,6 +6634,8 @@ struct DeviceSilkscreen {
     int unit{1};
     // The Graffiti box is a filled dark grey pane on the panel, not only an outline (T615C).
     bool filledGraffiti{false};
+    // The older Home, Menu and Find marks instead of Sony's own.
+    bool plainMarks{false};
 };
 inline const DeviceSilkscreen& deviceSilkscreen(DeviceArt art) {
     // The E2 ROM's 'aslk' 19000 rectangles, in LCD pixels (twice the Palm OS
@@ -6876,6 +6930,7 @@ inline const DeviceSilkscreen& deviceSilkscreen(DeviceArt art) {
     };
     static const DeviceSilkscreen acerS11Silkscreen{320,140,acerS11,std::size(acerS11),{76,16,118,120},{194,16,86,120},
                                                     SilkscreenStyle::acerS11,2};
+    static const DeviceSilkscreen tjSilkscreen=[] {auto s=t615cSilkscreen;s.plainMarks=true;return s;}();
     static const DeviceSilkscreen none{0,0,nullptr,0,{0,0,0,0},{0,0,0,0}};
     switch(art) {
         case DeviceArt::s300: case DeviceArt::s320: case DeviceArt::s360: return clieS3xxSilkscreen;
@@ -6902,7 +6957,7 @@ inline const DeviceSilkscreen& deviceSilkscreen(DeviceArt art) {
         // The two 'silk' 10000 records match the T615C in each Naples ROM.
         case DeviceArt::t650c: case DeviceArt::t675c: case DeviceArt::sj33: return t615cSilkscreen;
         // The TJs' SilkCord 'aslk' 10000 (the same in all four) has the T615C's rectangles.
-        case DeviceArt::tj25: case DeviceArt::tj27: case DeviceArt::tj35: case DeviceArt::tj37: return t615cSilkscreen;
+        case DeviceArt::tj25: case DeviceArt::tj27: case DeviceArt::tj35: case DeviceArt::tj37: return tjSilkscreen;
         case DeviceArt::zire31: return zire31Silkscreen;
         case DeviceArt::palmZ22: return palmZ22Silkscreen;
         case DeviceArt::pilotProfessional:
