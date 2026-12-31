@@ -5682,6 +5682,15 @@ struct Env final : public A32::UserCallbacks {
         for (unsigned i = 0; i < j.count; i++) {
             if (!pas[i]) continue;
             const twgfxhle::Write &w = j.writes[i];
+            if (pas[i] >= 0x16080000 && pas[i] < 0x160c0000) {
+                unsigned n = 1;
+                while (i + n < j.count && pas[i + n] == pas[i] + 4 * n) ++n;
+                if (n > 1 && WriteRing(cpu, pas[i], &w, n, ranNow)) {
+                    i += n - 1;
+                    chip = true;
+                    continue;
+                }
+            }
             if (!cpuJitHleDeviceWrite(cpu, pas[i], w.value, w.pc ? w.pc : pc, ranNow, h.write)) {
                 if (live.ticks) *live.ticks = before;
                 if (chip) h.late++;

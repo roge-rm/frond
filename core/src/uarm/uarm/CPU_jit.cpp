@@ -182,6 +182,18 @@ int cpuJitLeanDeviceWrite(ArmCpu *cpu, uint32_t va, unsigned size, uint32_t valu
     return -1;
 }
 
+bool twgfxhle::WriteRing(ArmCpu *cpu, uint32_t pa, const Write *words, unsigned count, uint32_t ranNow) {
+    if (!cpu->leanRun || !cpu->leanJit || cpu->nativeCallDepth || !hook.ring) return false;
+    const uint32_t ran = ranNow > cpu->jitCharged ? ranNow - cpu->jitCharged : 0;
+    const uint32_t left = ran + 1 < cpu->leanBudget ? cpu->leanBudget - ran - 1 : 0;
+    uint32_t cost = 0;
+    if (!hook.ring(cpu->leanContext, pa, words, count, ran, left, &cost)) return false;
+    cpu->leanBudget -= cost;
+    cpu->leanBus += count;
+    cpu->jitAccessPc = 0;
+    return true;
+}
+
 bool cpuJitHleDeviceWrite(ArmCpu *cpu, uint32_t pa, uint32_t value, uint32_t pc, uint32_t ranNow, Arm920HleWrite write) {
     if (!cpu->leanRun || !cpu->leanJit || cpu->nativeCallDepth || !write) return false;
     for (const bool full : {false, true}) {
