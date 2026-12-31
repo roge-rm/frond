@@ -19,49 +19,45 @@ struct MipsBus {
     virtual const uint8_t* direct(uint32_t, unsigned) const { return nullptr; }
     // Zero-based RAM with no bus side effects, stable for one quiet CPU batch.
     // zeroWait covers cache refills and writebacks, including evicted lines outside RAM.
+    // Any stall in costs comes on top.
     struct FlatRam { uint8_t* base; unsigned size; bool zeroWait; };
     virtual FlatRam flatRam() { return {}; }
     virtual ~MipsBus() = default;
     enum Access { Fetch, Read, Write };
     // Additional PClock cycles for an uncached transfer, refill or writeback.
     virtual unsigned waitCycles(Access, uint32_t, unsigned) { return 0; }
-#if FROND_BE300_NAND_TIMING
-#if !FROND_BE300_READS
-#error "NAND probes need the Fast read timing runner"
-#endif
-    bool timeNand{};
-    virtual uint64_t nandPollClocks(uint32_t) const { return 0; }
-#endif
-#if FROND_BE300_POLL
-    // Remaining PClocks for which an uncached word read returns 1.
-    virtual uint64_t pollClocks(uint32_t) const { return 0; }
-#endif
-#if FROND_BE300_READS
-#if !FROND_BE300_SDRAM
-#error "BE-300 read timing needs the SDRAM runner"
-#endif
-    // Fast uncached reads. A dispatched word or smaller takes at most 22 extra PClocks.
-    virtual unsigned readStall(uint32_t, unsigned) const { return 0; }
-#endif
-#if FROND_BE300_SDRAM
-    using FillCost = unsigned (*)(const MipsBus&, Access, uint32_t, unsigned, uint32_t);
-    virtual FillCost fillCost() const { return nullptr; }
-#endif
-#if FROND_BE300_MODEL
-#if !FROND_BE300_READS || !FROND_BE300_POLL
-#error "The BE-300 timing model needs the read and drawing timing"
-#endif
-    // Extra PClocks fitted to a real BE-300. Fixed during a run.
-    // The Fast grants below are sized from these.
+    // Extra PClocks of a board with slower RAM and I/O, null for none. Fixed during
+    // a run, MipsRunner sizes its batches from these. RAM starts at address zero.
     struct Costs {
-        unsigned fetchLine{}, dataLine{};  // 32-byte instruction and 16-byte data refills.
-        unsigned writeback{};  // One dirty 16-byte line.
-        unsigned portWrite{};  // One uncached ASIC write of a word or less.
-        unsigned tlbRefill{};  // Each exception to the TLB refill vector.
-        unsigned multiply = 1;  // Clocks between MULT or MULTU and its MFLO.
-    } costs;
-    virtual unsigned writeStall(uint32_t, unsigned) const { return 0; }
-#endif
+        unsigned ramSize, ports, portSize;
+        unsigned fetchLine, dataLine;  // 32-byte instruction and 16-byte data refills.
+        unsigned writeback;  // One dirty 16-byte line.
+        unsigned ramRead, ramWord;  // Uncached RAM read, then each further bus word.
+        unsigned portRead, portWord, portWrite;  // Uncached I/O. A write costs the same per word.
+        unsigned tlbRefill;  // Each exception to the TLB refill vector.
+        unsigned multiply;  // Clocks between MULT or MULTU and its MFLO.
+
+        unsigned refill(Access kind, uint32_t pa, unsigned bytes, uint32_t config) const {
+            if (uint64_t(pa) + bytes > ramSize) return 0;
+            if (kind != Fetch) return dataLine + (bytes - 16) / 2;
+            // Without streaming the CPU waits for the whole line.
+            return fetchLine + (config >> 31 ? (bytes - 4) / 2 : 0);
+        }
+        bool port(uint32_t pa, unsigned bytes) const {
+            return pa >= ports && uint64_t(pa) + bytes <= uint64_t(ports) + portSize;
+        }
+        unsigned read(uint32_t pa, unsigned bytes) const {
+            unsigned extra = ((pa & 3) + bytes - 1) / 4;
+            if (uint64_t(pa) + bytes <= ramSize) return ramRead + extra * ramWord;
+            return port(pa, bytes) ? portRead + extra * portWord : 0;
+        }
+        unsigned write(uint32_t pa, unsigned bytes) const {
+            return port(pa, bytes) ? portWrite * (((pa & 3) + bytes + 3) / 4) : 0;
+        }
+    };
+    const Costs* costs{};
+    // PClocks for which an uncached word read keeps returning its busy value.
+    virtual uint64_t pollClocks(uint32_t) const { return 0; }
     // Little endian, physical addresses. Partial stores write only the selected bytes.
     virtual bool read(uint32_t address, unsigned bytes, uint64_t& value) = 0;
     virtual bool write(uint32_t address, unsigned bytes, uint64_t value) = 0;
@@ -178,9 +174,6 @@ class MipsCpu {
     Fault control(uint32_t op, uint32_t& next);
     void pending();
     MipsBus& bus;
-#if FROND_BE300_SDRAM
-    MipsBus::FillCost fillCost{};
-#endif
     bool linked{};
     uint32_t reservation{};
     Fault execute(uint32_t op, uint32_t& next);

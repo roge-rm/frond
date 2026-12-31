@@ -246,7 +246,6 @@ reload:
     goto again;
 }
 
-#if !FROND_BE300_SDRAM
 // After a two-byte copy returns, repeat the caller, import stub and copy
 // while the source is uncached RAM and both output bytes go to a quiet port.
 [[gnu::noinline]] void repeatPort(DispatchMemory& mem, unsigned start, unsigned room,
@@ -318,6 +317,10 @@ reload:
         loopFetched(c, thunk, tp, thunk+12, linesBetween(thunk, thunk+12));
         loopFetched(c, body, mem.physical, last, linesBetween(body, body+40) | linesBetween(body+600, last));
         quickTouch<MipsBus::Read>(c, imported, ip, 4);
+        if (auto x = c.bus.costs) {
+            unsigned port = dest & 0x1fffffffu, from = line.frame | (src & 1023);
+            c.cost.cycles += x->read(from, 1) + x->read(from+1, 1) + x->write(port, 1) + x->write(port+1, 1);
+        }
         r[8] = int8_t(b);
         dispatchWrites += 2;
         r[16] = int32_t(n);
@@ -333,4 +336,3 @@ reload:
         clocks += cost;
     }
 }
-#endif

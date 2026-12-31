@@ -5,8 +5,8 @@
 // Restore into a fresh board with its own CPU. Discard the runner after loading.
 template<class A>
 void be300State(A& a, Be300Board& b, MipsCpu& cpu, bool detachStorage = false) {
-    uint32_t version = 7;
-    a.Do32(version).Require(version >= 1 && version <= 7, "BE-300 version");
+    uint32_t version = 8;
+    a.Do32(version).Require(version >= 1 && version <= 8, "BE-300 version");
     cpu.state(a);
     b.units.state(a);
     if constexpr (A::loading) {
@@ -63,4 +63,8 @@ void be300State(A& a, Be300Board& b, MipsCpu& cpu, bool detachStorage = false) {
         if constexpr (A::loading)
             if (attached) b.dock = std::make_shared<be300::DockLink>();
     }
+    // Older sessions finished every drawing, DMA and NAND command at once.
+    if (version >= 8)
+        for (auto busy : {&b.drawBusy, &b.lineBusy, &b.nandBusy, &b.dmaBusy, &b.readBusy})
+            a.Do64(*busy).Require(*busy < b.units.hz, "BE-300 busy time");
 }

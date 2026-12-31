@@ -85,6 +85,7 @@
             b = write;
             unsigned addr = a & 0x1fffffff;
             if (cached(a)) touch<MipsBus::Read>(c, a, addr, 1);
+            else if (c.bus.costs) c.cost.cycles += c.bus.costs->read(addr, 1);
             value = ram.base[addr];
             put(y, value);
             if (ring) {

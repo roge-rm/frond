@@ -258,9 +258,7 @@ struct DispatchMemory {
                                bool store, bool sign, bool mapped) {
         if (store) {
             if (!runner.quietWrite || !runner.quietWrite(c.bus, addr, bytes, data)) return false;
-#if FROND_BE300_MODEL
-            if (c.fillCost) c.cost.cycles += c.bus.writeStall(addr, bytes);
-#endif
+            if (auto x = c.bus.costs) c.cost.cycles += x->write(addr, bytes);
             c.linked = false;
             ++runner.dispatchWrites;
         } else {
@@ -269,9 +267,7 @@ struct DispatchMemory {
             if (!read || !read(c.bus, addr, bytes, value)) return false;
             data = bytes == 1 ? (sign ? int8_t(value) : uint8_t(value)) :
                    bytes == 2 ? (sign ? int16_t(value) : uint16_t(value)) : int32_t(value);
-#if FROND_BE300_READS
-            if (c.fillCost) c.cost.cycles += c.bus.readStall(addr, bytes);
-#endif
+            if (auto x = c.bus.costs) c.cost.cycles += x->read(addr, bytes);
             ++runner.dispatchReads;
         }
         c.faultAddress = int32_t(va);
@@ -389,9 +385,7 @@ struct DispatchMemory {
                    sign && bytes == 2 ? int16_t(value) : int32_t(value);
         }
 
-#if FROND_BE300_READS
-        if (!store && bypass && c.fillCost) c.cost.cycles += c.bus.readStall(addr, size);
-#endif
+        if (!store && bypass && c.bus.costs) c.cost.cycles += c.bus.costs->read(addr, size);
         // Fast word hits use the per-set tags, so other widths must check
         // the same tags even when the last transfer here used this line.
         if constexpr (quick) {
@@ -470,16 +464,13 @@ DispatchSlot* dispatchTable(unsigned physical) {
     return dispatchPages.get() + index * 256;
 }
 
+// With board costs, room allows for a stall on every instruction. Up to left
+// instructions can run in budget PClocks once the real stalls are known.
 template<bool tracing = false, bool playback = false, bool quick = false>
 [[gnu::noinline]] unsigned dispatchPage(MipsCpu& c, MipsBus::FlatRam ram, unsigned& pa,
-                                       unsigned room, uint32_t& last, bool& fallback, unsigned& start
-#if FROND_BE300_SDRAM
-                                       , unsigned left = 0, unsigned budget = 0
-#endif
-                                       ) {
-#if FROND_BE300_SDRAM
-    auto initial = c.cost.cycles;
-#endif
+                                       unsigned room, uint32_t& last, bool& fallback, unsigned& start,
+                                       unsigned left = 0, unsigned budget = 0) {
+    const auto initial = c.cost.cycles;
     // Index by the primary opcode or SPECIAL function + 64. The fused
     // operations occupy unused entries starting at 48.
     static void* const labels[] = {
@@ -527,7 +518,7 @@ template<bool tracing = false, bool playback = false, bool quick = false>
     // Replay and ordinary dispatch share page changes and loop shortcuts.
     auto advance = [&](unsigned next, DispatchSlot* linked) __attribute__((always_inline)) {
         if ((next ^ start) >= 1024) {
-#if defined(FROND_MIPS_DISPATCH_LOOP) && !FROND_BE300_SDRAM
+#ifdef FROND_MIPS_DISPATCH_LOOP
             if constexpr (quick && !tagless) {
                 if (r[6] == 2 && next == unsigned(r[31]) && (last & 31) == 28) {
                     repeatPort(mem, start, room, count, clocks, state, pairPc, last);
@@ -549,13 +540,6 @@ template<bool tracing = false, bool playback = false, bool quick = false>
             block = dispatchGet(page + ((pa & 1023) >> 2));
             return true;
         }
-#if FROND_BE300_SDRAM
-        // Loop shortcuts may combine accesses to the same cache set.
-        if (c.fillCost) {
-            block = dispatchGet(linked ? linked : page + ((next & 1023) >> 2));
-            return true;
-        }
-#endif
 #ifdef FROND_MIPS_DISPATCH_LOOP
 #if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
         // A longer grant can take the shift shortcut even if recording could
@@ -588,7 +572,7 @@ template<bool tracing = false, bool playback = false, bool quick = false>
             }
         }
 #ifdef FROND_DYNARMIC
-        if (linked && linked->block == block && fast && dynarmicEnabled &&
+        if (linked && linked->block == block && fast && dynarmicEnabled && !c.bus.costs &&
             dynarmicLoop(*block, mem, room, count, clocks, state)) {
 #ifdef FROND_MIPS_DYNARMIC_TRACE
             if constexpr (tracing) dynRecorder->finish(*this);
@@ -901,21 +885,15 @@ template<bool tracing = false, bool playback = false, bool quick = false>
         c.uncached = bypass;
         count += n;
         dispatchGroups += n > 1;
-#if FROND_BE300_SDRAM
         if (incomplete || slot || (next & 3)) break;
-        // Recover unused refill clocks as the next block nears the end of the grant.
-        if constexpr (quick) {
-            if (room < left && room - count < 20) {
-                unsigned used = unsigned(t.cycles - initial) + clocks;
-                if (used >= budget) break;
-                unsigned slots = (budget - used) / opClocks(c);
-                room = count + std::min(left - count, slots);
-            }
+        // Recover the unused stall clocks near the end of the room, early enough
+        // for one trip of the longest loop shortcut.
+        if (room < left && room - count < 40) {
+            unsigned used = unsigned(t.cycles - initial) + clocks;
+            if (used >= budget) break;
+            room = count + std::min(left - count, (budget - used) / opClocks(c));
         }
         if (count == room) break;
-#else
-        if (incomplete || slot || count == room || (next & 3)) break;
-#endif
         if (!advance(next, linked)) break;
     }
 #if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)

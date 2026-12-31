@@ -17,7 +17,6 @@ bool quickDispatch(const MipsCpu& c) const {
            c.config.dataKiB == 16 && (c.cp0.reg[16] & 0x10030) == 0x10020;
 }
 
-// Experimental grants include refill stalls. The regular runner assumes zero waits.
 // The caller records each touched set. Leave locked misses to the CPU.
 template<MipsBus::Access kind>
 static inline void quickLine(MipsCpu& c, unsigned va, unsigned pa, unsigned bytes) {
@@ -38,19 +37,12 @@ static inline void quickLine(MipsCpu& c, unsigned va, unsigned pa, unsigned byte
     } else if ((a | b) & lock) {
         c.access(kind, va, pa, bytes);
     } else {
-#if FROND_BE300_SDRAM
-        if (c.fillCost) {
-            constexpr unsigned line = 1u << shift;
-            c.cost.cycles += c.fillCost(c.bus, kind, pa & ~(line - 1), line, c.cp0.reg[16]);
-        }
-#endif
         const bool second = (a & valid) && (!(b & valid) || (a & lru));
-#if FROND_BE300_MODEL
-        if constexpr (data) {
-            constexpr unsigned old = valid | 128;
-            if (c.fillCost && ((second ? b : a) & old) == old) c.cost.cycles += c.bus.costs.writeback;
+        if (auto x = c.bus.costs) {
+            constexpr unsigned line = 1u << shift, old = valid | 128;
+            c.cost.cycles += x->refill(kind, pa & ~(line - 1), line, c.cp0.reg[16]);
+            if (data && ((second ? b : a) & old) == old) c.cost.cycles += x->writeback;
         }
-#endif
         if (second) {
             a &= ~lru;
             b = expected | dirty;

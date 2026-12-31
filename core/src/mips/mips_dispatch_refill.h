@@ -2,6 +2,10 @@
 // The three branches must fall through to TLBWR and ERET.
 struct DispatchRefill {
     static constexpr unsigned length = 29;
+    // Up to five instruction lines, ten data accesses and 29 issue costs.
+    static unsigned most(const MipsBus::Costs* x) {
+        return x ? 100 + 5 * (x->fetchLine + 14) + 10 * (x->dataLine + x->writeback) : length * 6;
+    }
     unsigned codeWords[length], tmp{}, bad, flags;
     unsigned save, directory, mask, offset;
     unsigned shift[3], index[3], clocks[2];
@@ -138,13 +142,11 @@ struct DispatchRefill {
     c.target = pc + 84;
 
     bool cached = !mapping.uncached;
-#if FROND_BE300_READS
     // The directory, mask and both saved words use this mapping.
-    if (c.fillCost && !cached) {
+    if (auto x = cached ? nullptr : c.bus.costs) {
         for (unsigned va : {directory, s.mask, s.save, s.save + 4})
-            c.cost.cycles += c.bus.readStall(mappedWord(va), 4);
+            c.cost.cycles += x->read(mappedWord(va), 4);
     }
-#endif
     if (cached) {
         quickTouch<MipsBus::Write>(c, s.save, mappedWord(s.save), 4);
         quickTouch<MipsBus::Read>(c, directory, mappedWord(directory), 4);

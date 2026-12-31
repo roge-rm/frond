@@ -60,9 +60,7 @@ void MipsCpu::issue(uint32_t op) {
             c.accumulateReady = c.cycles + t.afterMove + 1;
         } else {
             unsigned hazard[] = {t.mult, t.div, t.dmult, t.ddiv};
-#if FROND_BE300_MODEL
-            if (fillCost) hazard[0] = bus.costs.multiply;
-#endif
+            if (bus.costs) hazard[0] = bus.costs->multiply;
             unsigned wait = f >= 24 && !mac ? hazard[(f - 24) / 2] : 0;
             c.mdReady = c.accumulateReady = c.cycles + wait + 1;
         }
@@ -95,12 +93,8 @@ void MipsCpu::predict(bool taken, uint32_t destination) {
 void MipsCpu::access(MipsBus::Access kind, uint32_t va, uint32_t pa, unsigned bytes, int action) {
     if (action < 0 && uncached) {
         cost.cycles += bus.waitCycles(kind, pa, bytes);
-#if FROND_BE300_READS
-        if (fillCost && kind != MipsBus::Write) cost.cycles += bus.readStall(pa, bytes);
-#endif
-#if FROND_BE300_MODEL
-        if (fillCost && kind == MipsBus::Write) cost.cycles += bus.writeStall(pa, bytes);
-#endif
+        if (auto x = bus.costs)
+            cost.cycles += kind == MipsBus::Write ? x->write(pa, bytes) : x->read(pa, bytes);
         return;
     }
     bool data = kind != MipsBus::Fetch;
@@ -142,9 +136,7 @@ void MipsCpu::access(MipsBus::Access kind, uint32_t va, uint32_t pa, unsigned by
     auto writeback = [&] {
         if ((tag & valid) && (!data || (tag & dirty))) {
             cost.cycles += bus.waitCycles(MipsBus::Write, (tag & mask) | (va & 1023 & ~(line - 1)), line);
-#if FROND_BE300_MODEL
-            if (fillCost && data) cost.cycles += bus.costs.writeback;
-#endif
+            if (data && bus.costs) cost.cycles += bus.costs->writeback;
             tag &= ~dirty;
         }
     };
@@ -182,9 +174,7 @@ void MipsCpu::access(MipsBus::Access kind, uint32_t va, uint32_t pa, unsigned by
     if (!hit) {
         if (data) writeback();
         cost.cycles += bus.waitCycles(data ? MipsBus::Read : kind, pa & ~(line - 1), line);
-#if FROND_BE300_SDRAM
-        if (fillCost) cost.cycles += fillCost(bus, kind, pa & ~(line - 1), line, cp0.reg[16]);
-#endif
+        if (auto x = bus.costs) cost.cycles += x->refill(kind, pa & ~(line - 1), line, cp0.reg[16]);
         tag = (pa & mask) | valid;
     }
     touch();
