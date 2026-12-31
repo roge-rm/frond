@@ -31,7 +31,7 @@ inline SiboFitSize siboWindowFit(SiboVariant variant, bool keyboard) {
             return keyboard ? SiboFitSize{640, 571} : SiboFitSize{480, 248};
         case SiboVariant::siena: return keyboard ? SiboFitSize{680, 572} : SiboFitSize{514, 268};
         case SiboVariant::workabout: case SiboVariant::workaboutMx: case SiboVariant::workaboutLaser:
-            return keyboard ? SiboFitSize{420, 860} : SiboFitSize{346, 164};
+            return keyboard ? SiboFitSize{420, 813} : SiboFitSize{346, 164};
     }
     return {640, 571};
 }

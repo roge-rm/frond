@@ -116,8 +116,8 @@ constexpr SiboGeometry siboGeometrySeries3{640, 571, 261, {131, 70, 378, 156}, {
 // The Siena's: a shallower lid (0.40 of the width) with the 240x160 LCD at 1.15 units a pixel and
 // the keypad right of it, over a deeper keyboard half.
 constexpr SiboGeometry siboGeometrySiena{680, 572, 272, {94, 70, 302, 196}, {107, 76, 276, 184}, 240, 160};
-// The Workabout's: a slab 2.05 times as tall as wide, the 240x100 LCD at 1.3 units a pixel.
-constexpr SiboGeometry siboGeometryWorkabout{420, 860, 0, {58, 40, 330, 148}, {67, 49, 312, 130}, 240, 100};
+// The Workabout's: the front from just above the LCD to just below the keys, the 240x100 LCD at 1.3 units a pixel.
+constexpr SiboGeometry siboGeometryWorkabout{420, 813, 0, {58, 40, 330, 148}, {67, 49, 312, 130}, 240, 100};
 inline const SiboGeometry& siboGeometry(SiboVariant variant) {
     if (variant == SiboVariant::pocketBook2) return siboGeometryPocketBook2;
     switch (siboFamily(variant)) {
@@ -183,11 +183,28 @@ inline SDL_Rect siboKeyLowerRect(const SiboLayout& layout, const SiboKeyArt& key
     if (!layout.keyboard && key.app == SiboApp::none) return {0, 0, 0, 0};
     return siboScaledRect(layout, key.lower);
 }
-// Key under a window point, or -1 in the gaps, on the body and on the LCD.
+// How far a point in body units is outside a Workabout key's outline, negative inside.
+float siboKeyDistance(SiboVariant variant, size_t index, float x, float y);
+// Key under a window point, or -1 in the gaps, on the body and on the LCD. A Workabout's key reaches a few units past
+// its outline.
 inline int siboKeyAt(const SiboLayout& layout, int x, int y) {
     const auto& art = siboArt(layout.variant);
     const SDL_Point p{x, y};
     if (SDL_PointInRect(&p, &layout.screen)) return -1;
+    if (siboFamily(layout.variant) == SiboFamily::workabout) {
+        if (!layout.keyboard || layout.body.w <= 0) return -1;
+        const float k = float(layout.shown.w) / layout.body.w;
+        const float u = layout.shown.x + (x - layout.body.x + 0.5f) * k, v = layout.shown.y + (y - layout.body.y + 0.5f) * k;
+        int best = -1;
+        float near = 3;
+        for (size_t i = 0; i < art.count; ++i) {
+            const SDL_Rect& b = art.keys[i].bounds;
+            if (u < b.x - 4 || u > b.x + b.w + 4 || v < b.y - 4 || v > b.y + b.h + 4) continue;
+            const float d = siboKeyDistance(layout.variant, i, u, v);
+            if (d <= near) { near = d; best = int(i); }
+        }
+        return best;
+    }
     for (size_t i = 0; i < art.count; ++i) {
         const auto r = siboKeyRect(layout, art.keys[i]), lower = siboKeyLowerRect(layout, art.keys[i]);
         if ((r.w > 0 && SDL_PointInRect(&p, &r)) || (lower.w > 0 && SDL_PointInRect(&p, &lower))) return int(i);
