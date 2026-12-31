@@ -1,5 +1,7 @@
 #include "EmBattery.h"
-#include "AttentionState.h"
+#include "HardwareControls.h"
+#include "../emulator/hardware/handera/EmTRGModem.h"
+#include "HostNotifications.h"
 #include "sync/PimRecord.h"
 #include "web/CurlFetcher.h"
 #include "web/WebService.h"
@@ -44,6 +46,7 @@
 // its control socket.
 
 #include <SDL.h>
+#include "SdlInput.h"
 #include <SDL_image.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -93,7 +96,7 @@
 #include "DbBackup.h"
 #include "DbExporter.h"
 #include "DbInstaller.h"
-#include "DesktopChannel.h"
+#include "DesktopMatches.h"
 #include "radio/PalmNetCml.h"
 #include "EmBankROM.h"
 #include "EmBusTiming.h"
@@ -109,6 +112,11 @@
 #include "EmPatchMgr.h"
 #include "EmROMReader.h"
 #include "EmSession.h"
+#include "ROMStubs.h"
+#include "EmSubroutine.h"
+#include "Marshal.h"
+#include "device/ApplicationCommands.h"
+#include "device/ReplacementGuard.h"
 #include "ExternalStorage.h"
 #include "RuntimeCards.h"
 #include "EmRegsSpringboard.h"
@@ -116,6 +124,7 @@
 #include "savestate/SavestateLoader.h"
 #include "EmSystemState.h"
 #include "Feature.h"
+#include "PalmClipboard.h"
 #include "GdbStub.h"
 #include "HostLink.h"
 #include "../../common/build_flags.h"
@@ -226,6 +235,7 @@ struct Options {
     float windowScale{2};
     bool sound{true};
     bool disableRumble{false};
+    bool clipboard{false};
     optional<string> controllerMap;  // --controller-map, as ControllerMap.h encodes it
     optional<string> audioOutput;
     bool toneLog{false};
@@ -244,6 +254,7 @@ struct Options {
     string sdAttach[2];
     string msAttach, springboardAttach, springboardLocation, workFolder;
     bool cardSwap{false};
+    bool testCfModem{false};
     uint16_t gdbPort{0};
     bool smooth{false};
     optional<string> desktopSocket;
@@ -266,13 +277,13 @@ struct Options {
 void usage() {
     cerr << "usage: frond-68k [--rom] FILE [--device NAME] [--check-rom] [--run-for SECONDS]\n"
             "                 [--framebuffer-output PNG] [--input-replay FILE] [--speed original|1.5x|2x|3x|4x|uncapped]\n"
-            "                 [--contrast 0-100] [--window-scale 1-8] [--hide-buttons] [--no-sound] [--no-rumble] [--audio-output WAV]\n"
+            "                 [--contrast 0-100] [--window-scale 1-8] [--hide-buttons] [--no-sound] [--no-rumble] [--clipboard] [--audio-output WAV]\n"
             "                 [--controller-map KEY:BUTTON,...|none]\n"
             "                 [--pa1-trace NEW_CSV] [--trace-ir-remote]\n"
             "                 [--tone-log] [--serial off|pty|tcp:PORT|unix:PATH|sync|modem|ppp] [--usb off|pty|tcp:PORT|unix:PATH|sync]\n"
             "                 [--irda off|pty|tcp:PORT|unix:PATH|phone|printer|sync] [--modem-sync off|pty|tcp:PORT|unix:PATH|sync]\n"
             "                 [--sync-folder DIR] [--sync-profile NAME] [--sync-machine KEY] [--sync-user NAME] [--sync-network]\n"
-            "                 [--gdb PORT] [--smooth-lcd] [--desktop-socket PATH] [--save-on-disconnect FILE]\n"
+            "                 [--test-cf-modem] [--gdb PORT] [--smooth-lcd] [--desktop-socket PATH] [--save-on-disconnect FILE]\n"
             "                 [--springboard-attach FILE] [--springboard-location LAT,LON|host]\n"
             "                 [--dana-view \"keyboard=auto zoom=2 pointer=touch\"]\n"
             "                 [--window-fit fit|whole|fill|fixed:SCALE] [--window-hidden] [--window-background RRGGBB] [--audio-period FRAMES]\n"
@@ -534,6 +545,10 @@ struct SessionSnapshot {
 
 // Emulation thread.
 bool snapshotSession(const DeviceProfile5& profile, const SessionMetadata& metadata, SessionSnapshot& out) {
+    if (frondCF::Modem::Active()) {
+        cerr << "Session saves are unavailable during a CF modem test." << endl;
+        return false;
+    }
     if(!runtimeCards.CanSave()) {
         cerr << "session save refused: unmanaged or failed external media" << endl;
         return false;
@@ -1139,6 +1154,85 @@ constexpr int64_t kHeadlessEpoch = 1792972800;
 const double* headlessGuestSeconds = nullptr;
 int64 HeadlessClock() { return kHeadlessEpoch + (headlessGuestSeconds ? int64_t(*headlessGuestSeconds) : 0); }
 
+// Called only at the Palm UI safe point. No guest events run between the
+// identity check and the following database operation.
+struct PalmApplications : frondDevice::ApplicationPort {
+    using Row = frondDevice::RunningDatabase;
+    using Code = frondDevice::ErrorCode;
+    using Install = frondDevice::ApplicationInstall;
+    using Error = frondDevice::Error;
+
+    UInt16 card{};
+    LocalID current{};
+    UInt32 creator{};
+
+    static UInt32 Locked() {
+        CALLER_SETUP("UInt32", "UInt8 choice");
+        UInt8 choice = 12;  // prefDeviceLocked, a byte enum on the Palm stack
+        CALLER_PUT_PARAM_VAL(UInt8, choice);
+        sub.Call(sysTrapPrefGetPreference);
+        RETURN_RESULT_VAL(UInt32);
+    }
+
+    bool Ready() {
+        return !SysCurAppDatabase(&card, &current) && current &&
+               !DmDatabaseInfo(card, current, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                               nullptr, nullptr, nullptr, nullptr, &creator) && creator != sysFileCSync;
+    }
+
+    frondDevice::ApplicationCapabilities Can() const override {
+        return {true, true, true, true, false, false, {"prc", "pdb", "pqa"}, {}};
+    }
+
+    frondDevice::Result<vector<Row>> Read() override {
+        frondDevice::Result<vector<Row>> result;
+        const auto cards = MemNumCards();
+        for (UInt16 c = 0; c < cards; ++c) {
+            const auto count = DmNumDatabases(c);
+            for (UInt16 i = 0; i < count; ++i) {
+                const auto id = DmGetDatabase(c, i);
+                Char name[32]{};
+                UInt16 attributes{};
+                UInt32 created{}, type{}, owner{};
+                if (!id || DmDatabaseInfo(c, id, name, &attributes, nullptr, &created, nullptr, nullptr,
+                                         nullptr, nullptr, nullptr, &type, &owner) || name[31])
+                    return {{Code::busy}};
+                result.value.push_back({name, type, owner, created, id, c, bool(attributes & 1), !(id & 1)});
+            }
+        }
+        return result;
+    }
+
+    Error Launch(const Row& row) override {
+        if (row.card || DmFindDatabase(0, row.name.c_str()) != row.localId) return {Code::notFound};
+        return gSession->LaunchAppByName(row.name) ? Error{} : Error{Code::busy};
+    }
+
+    // The launcher can hold applications open until after the current safe point.
+    Error Delete(const Row&) override { return {Code::unsupported}; }
+
+    frondDevice::Result<Install> Write(const frondDevice::Package& package, const Row* old) override {
+        if (old && (old->card || old->rom || DmFindDatabase(0, old->name.c_str()) != old->localId))
+            return {{Code::changed}};
+        if (old && old->card == card && old->localId == current) return {{Code::busy}};
+        auto data = package.data;
+        const auto name = installName(data);
+        frondDevice::ReplacementGuard guard(old ? old->card : 0, old ? old->localId : 0);
+        RestoreDatabaseMemory checkpoint;
+        const auto result = DbInstaller(data.size(), data.data()).Install(&guard);
+        if (guard.refused) return {{old ? Code::changed : Code::alreadyExists}};
+        if (result != DbInstaller::Result::success && result != DbInstaller::Result::needsReboot)
+            return {{Code::failed}};
+        checkpoint.Commit();
+        if (result == DbInstaller::Result::success) finishDatabaseInstall(name);
+        Install installed;
+        installed.needsReset = result == DbInstaller::Result::needsReboot;
+        installed.state = Install::State::installed;
+        installed.report.changed = true;
+        return {{}, installed};
+    }
+};
+
 class Runner {
    public:
     Runner(const Options& options, const DeviceProfile5& profile, const SessionMetadata& metadata, FILE* pa1Trace)
@@ -1211,6 +1305,7 @@ class Runner {
     }
 
     ~Runner() {
+        Feature::SetClipboardIntegration(false);
         if (options.irRemoteTrace) {
             if (auto* board = ModenaBoard()) board->TraceInfraredCarrier({});
         }
@@ -1469,6 +1564,7 @@ class Runner {
         if (soundOn) OpenAudio();
         if (options.desktopSocket) {
             desktop = make_unique<DesktopChannel>(*options.desktopSocket);
+            EnableDesktopMatches(*desktop);
             if (auto* gateway = PalmNetGateway()) {
                 const bool i705 = profile->deviceType == deviceTypePalmI705;
                 gateway->Enable(true, i705);
@@ -1489,6 +1585,10 @@ class Runner {
             while (!quit && !desktop && !guestCall && console.Next(line)) Command(line);
             if (window) PollWindow();
             ServiceMicrophone();
+            if (profile->capabilities.microphone) {
+                const double beforeCapture = wallMs();
+                if (microphone.PumpCapture()) emulatedMs += wallMs() - beforeCapture;
+            }
             ServiceLid();
             if (desktop) PollDesktop();
             ExpireGuestCall();
@@ -1501,6 +1601,7 @@ class Runner {
             // without drawing or sound until it is done, and so does an IR print job coming in or
             // an IR printer link up, which only the guest ends.
             if (hidden && !guestCall && !deferredDelete && !PrinterNeedsGuest()) {
+                StopMotor();
                 emulatedMs = wallMs();
                 SDL_Delay(50);
                 continue;
@@ -1557,6 +1658,29 @@ class Runner {
         double wakeDeadline;  // guest seconds; 0 when the Palm was awake
     };
     optional<GuestCall> guestCall;
+    PalmApplications palmApps;
+    unique_ptr<frondDevice::RunningApplications> applications;
+    optional<DesktopChannel::Request> heldRequest;
+
+    static bool ApplicationCommand(const string& name) {
+        return name == "applications-list" || name == "applications-launch" ||
+               name == "applications-install" || name == "applications-remove";
+    }
+
+    bool ApplicationBusy(bool wake = false) const {
+        return !gSystemState.IsUIInitialized() || (!wake && !gSession->IsPowerOn()) || gDebugger.IsStopped() ||
+               syncUsbPending || frondSync::SyncManager::Get().Status().state == frondSync::SyncStatus::State::syncing;
+    }
+
+    void PollBusy() {
+        if (heldRequest) return;
+        DesktopChannel::Request request;
+        const auto poll = desktop->Receive(request);
+        if (poll == DesktopChannel::Poll::closed) return DesktopLost();
+        if (poll != DesktopChannel::Poll::request) return;
+        if (ApplicationCommand(request.command)) desktop->Reply(request.id, false, "busy", "Palm OS is busy.");
+        else heldRequest = std::move(request);
+    }
 
     static constexpr const char* kAsleep = "the Palm is asleep";
 
@@ -1627,13 +1751,44 @@ class Runner {
         call.refuse(why);
     }
 
+    bool SetHardwareTest(std::string_view arg) {
+        if (frondCF::Modem::Active() && (arg.substr(0, 9) == "card-irq=" || arg.substr(0, 6) == "modem-")) {
+            if (!frondLab::Current().Set(arg)) return false;
+            frondCF::Socket::active->Notify();
+            return true;
+        }
+        if (!frondLab::Set(profile->deviceType, arg)) return false;
+        if (arg.find("serial-online=") == 0) UpdateSerialCable();
+        if (auto* modem = frondCF::Socket::active) modem->Notify();
+        return true;
+    }
+
+    frondDevice::HostClipboard clipboard{
+        [this] {
+            return options.clipboard && window && !hidden && SDL_GetKeyboardFocus() == window &&
+                   !(SDL_GetWindowFlags(window) & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED));
+        },
+        []() -> optional<string> {
+            unique_ptr<char, decltype(&SDL_free)> text(SDL_GetClipboardText(), SDL_free);
+            if (!text || !*text) return {};
+            size_t n = 0;
+            while (n < 3 * cbdMaxTextLength && text.get()[n]) ++n;
+            if (text.get()[n]) return {};
+            return string(text.get(), n);
+        },
+        [](const string& text) { return SDL_SetClipboardText(text.c_str()) == 0; }
+    };
+
     // Runs up to cycles and moves guest time on.
     bool Step(uint32_t cycles) {
+        if (frondCF::Modem::Active()) frondCF::Modem::Service(uint64_t(guestSeconds * 1e9));
         runtimeCards.Service();
         ServiceLinks();
         ServiceUsb();
         if(usbBridge.Host()) cycles=std::min(cycles,std::max(1u,uint32_t(gSession->GetClocksPerSecond()/100000)));
+        if (options.clipboard) Feature::SetClipboardIntegration(clipboard.active());
         const uint32_t done = gSession->RunEmulation(cycles);
+        if (options.clipboard && frondDevice::ServicePalmClipboard(clipboard) && !done) return true;
         if (!done) {
             if (gDebugger.IsStopped() && gdb) return true;
             if (gDebugger.IsStopped()) {
@@ -1926,7 +2081,8 @@ class Runner {
         usbCable=false;
     }
     void UpdateSerialCable() {
-        const bool attached = serialLink.GetKind() != HostLink68k::Kind::off || serialTransport->DirectMode();
+        const bool attached = frondLab::Current().serialOnline &&
+                              (serialLink.GetKind() != HostLink68k::Kind::off || serialTransport->DirectMode());
         const auto deviceType = profile->deviceType;
         if (deviceTypeIsClieVenice5(deviceType)) {
             auto* venice = dynamic_cast<EmRegsVzPegVenice*>(EmBankRegs::GetSubBank(0xfffff900, 2));
@@ -2400,12 +2556,14 @@ class Runner {
     }
 
     void ResetGuest(EmSession::ResetType type) {
+        StopMotor();
         if (type == EmSession::ResetType::hard)
             if (auto* gateway = PalmNetGateway()) gateway->SetMailCursor({});
         ReleaseInput();
         UsbReplaced();
         irTransport->DeviceReset();
         hostCamera.Disarm();
+        applications.reset();
         gSession->Reset(type);
         if (deviceTypeIsDana5(profile->deviceType)) SetSpeed(speed);
         piezo.Restart(gSession->GetSystemCycles());
@@ -2685,6 +2843,9 @@ class Runner {
             return void(cout << "unsupported: " << refusal << endl);
         auto argument = [&](string& value) { return bool(words >> quoted(value)) && !value.empty(); };
         string path;
+        if (frondCF::Modem::Active() && (command.rfind("sd-",0)==0 || command.rfind("sd2-",0)==0 ||
+            command == "load-session" || command == "import-portable"))
+            return void(cout << "Card and session changes are unavailable during a CF modem test." << endl);
         if (command.rfind("sd-",0)==0 || command.rfind("sd2-",0)==0) {
             string args; getline(words,args);
             const bool second=command.rfind("sd2-",0)==0;
@@ -2929,6 +3090,11 @@ class Runner {
             cout << "backlight: " << (gSession->IsPowerOn() && EmHAL::GetLCDBacklightOn() ? "on" : "off") << endl;
         } else if (command == "speed-state") {
             cout << "speed: " << SpeedState() << endl;
+        } else if (command == "hardware-lab") {
+            string condition;
+            if (!argument(condition) || !SetHardwareTest(condition))
+                return void(cout << "Invalid or unavailable hardware test." << endl);
+            cout << "hardware-lab: " << condition << endl;
         } else if (command == "network-state") {
             cout << "network: " << NetworkState() << endl;
         } else if (command == "battery" || command == "battery-state") {
@@ -3067,22 +3233,30 @@ class Runner {
     }
 
     void UpdateAttention() {
-        const auto& caps = profile->capabilities;
-        const bool vibrates = caps.vibrate || deviceTypeHasSpringboard5(profile->deviceType);
-        if (!caps.ledColours && !vibrates) return;
-        const AttentionState current{
-            uint8_t(caps.ledColours ? EmHAL::GetLEDState() & caps.ledColours : 0),
-            vibrates && EmHAL::GetVibrateOn(),
-        };
+        const frondNotifications::HostNotifications notices(profile->deviceType);
+        if (!notices.colours && !notices.motor()) return;
+        ShowAttention({uint8_t(notices.colours ? EmHAL::GetLEDState() & notices.colours : 0),
+                       notices.motor() && EmHAL::GetVibrateOn()});
+    }
+
+    void StopMotor() {
+        if (attention.stopMotor()) ReportAttention(attention.Shown());
+    }
+
+    void ShowAttention(const AttentionState& current) {
         bool changed = false;
         const uint8_t previousColour = attention.Shown().ledColour;
         const auto nowUsec = chrono::duration_cast<chrono::microseconds>(Clock::now().time_since_epoch()).count();
         const auto& shown = attention.Update(current, nowUsec, changed);
         if (previousColour != shown.ledColour) controlsDirty = true;
+        if (changed) ReportAttention(shown);
+    }
+
+    void ReportAttention(const AttentionState& shown) {
 #ifdef __ANDROID__
-        if (changed) frondGuestAttentionChanged(shown.ledColour, shown.vibrate, shown.led);
+        frondGuestAttentionChanged(shown.ledColour, shown.vibrate, shown.led);
 #else
-        if (desktop && changed) desktop->Event("attention", shown.Describe());
+        if (desktop) desktop->Event("attention", shown.Describe());
 #endif
     }
 
@@ -3271,14 +3445,25 @@ class Runner {
         // A save writing in the background answers when it's done; requests after it wait.
         if (pendingSave) {
             if (!saveJob.Finished()) {
-                if (!desktop->Flush()) DesktopLost();
+                PollBusy();
+                if (!quit && !desktop->Flush()) DesktopLost();
                 return;
             }
             FinishSave();
         }
         DesktopChannel::Request request;
         // One request at a time: the next waits while one waits for the guest's event loop.
-        switch (guestCall || deferredDelete ? DesktopChannel::Poll::idle : desktop->Receive(request)) {
+        if (guestCall || deferredDelete) {
+            PollBusy();
+            if (!quit && !desktop->Flush()) DesktopLost();
+            return;
+        }
+        const bool held = heldRequest.has_value();
+        if (held) {
+            request = std::move(*heldRequest);
+            heldRequest.reset();
+        }
+        switch (held ? DesktopChannel::Poll::request : desktop->Receive(request)) {
             case DesktopChannel::Poll::closed: return DesktopLost();
             case DesktopChannel::Poll::handled:
             case DesktopChannel::Poll::idle: break;
@@ -3291,6 +3476,25 @@ class Runner {
                         desktop->Reply(request.id, false, "argument", "An absolute file path is required.");
                     else if (!StartSave(request.argument, request.id))
                         desktop->Reply(request.id, false, "save", "Could not save device state.");
+                    break;
+                }
+                if (ApplicationCommand(request.command)) {
+                    auto refuse = [this, id = request.id](const string&) {
+                        desktop->Reply(id, false, "busy", "Palm OS is busy.");
+                    };
+                    const bool wake = request.command != "applications-list";
+                    if (profile->deviceType != deviceTypeIIIx || gSystemState.OSMajorVersion() < 3)
+                        desktop->Reply(request.id, false, "unsupported", "Application management is unavailable.");
+                    else if (ApplicationBusy(wake)) refuse({});
+                    else Guest([this, request, refuse] {
+                        if (ApplicationBusy()) return refuse({});
+                        if (palmApps.Locked())
+                            return desktop->Reply(request.id, false, "locked", "The handheld is locked.");
+                        if (!palmApps.Ready()) return refuse({});
+                        if (!applications) applications = make_unique<frondDevice::RunningApplications>(palmApps);
+                        const auto result = frondDevice::applicationCommand(*applications, request.command, request.argument);
+                        desktop->Reply(request.id, result.ok, result.code, result.message);
+                    }, refuse, wake);
                     break;
                 }
                 // Before the UI is up the command itself answers not-ready.
@@ -3371,6 +3575,7 @@ class Runner {
     // A save request: the snapshot here, then the session encoded and written on saveJob while the
     // guest runs. False when the snapshot failed and nothing was started.
     bool StartSave(const string& path, const string& id) {
+        StopMotor();
         hostCamera.Disarm();
         // Tests: the whole save on this thread to FROND_SAVE_REFERENCE first, at the same instant,
         // to compare with what the background write gives.
@@ -3548,6 +3753,7 @@ class Runner {
             return {reply.rfind("error:",0)!=0,"card",reply};
         }
         if ((command.rfind("sd-",0)==0 || command.rfind("sd2-",0)==0) && runtimeCards.Slots()) {
+            if (frondCF::Modem::Active()) return {false, "test-mode", "Card changes are unavailable during a CF modem test."};
             const bool second=command.rfind("sd2-",0)==0;
             auto reply=runtimeCards.Command(second,command.substr(second?4:3),argument);
             return {reply.rfind("error:",0)!=0,"card",reply};
@@ -3557,7 +3763,7 @@ class Runner {
         static const char* const fileCommands[] = {"save", "install", "restore-databases", "export", "export-db", "input-replay"};
         static const char* const argumentCommands[] = {
             "launch-app",  "delete-db", "db-list", "serial-mode", "irda-mode", "display",   "hold",           "keyboard-attach",
-            "keyboard-key", "network-mode", "sound-mode", "speed", "microphone-mode", "usb-mode",
+            "keyboard-key", "network-mode", "hardware-lab", "sound-mode", "speed", "microphone-mode", "usb-mode",
             "bluetooth-mode", "gdb-start", "usb-port", "printer", "irprinter", "battery", "sync-profile", "sync-start",
             "modem-sync", "rumble", "treo-lid", "swivel", "redwood-key", "camera-rotate", "camera-shutter", "tungsten-w-key"};
         const bool card = command.rfind("sd-", 0) == 0 || command.rfind("ms-", 0) == 0;
@@ -3621,6 +3827,7 @@ class Runner {
             return {true, "loaded", "Input replay loaded."};
         }
         if (command == "save") {
+            StopMotor();
             vector<uint8_t> data;
             if (!serializeSession(*profile, Saving(), data) || !writeFile(argument, data.data(), data.size()))
                 return {false, "save", "Could not save device state."};
@@ -3879,6 +4086,10 @@ class Runner {
         }
 
         // State queries the desktop asks every device, answered as absent.
+        if (command == "hardware-lab") {
+            if (!SetHardwareTest(argument)) return {false, "argument", "Invalid or unavailable hardware test."};
+            return {true, "hardware-lab", argument};
+        }
         if (command == "network-state") return {true, "network", NetworkState()};
         if (command == "hold-state") {
             const auto state = HoldState();
@@ -4143,6 +4354,7 @@ class Runner {
 
     // Checks the file first; a session that fails after that puts the old machine back.
     void LoadSession(const string& path) {
+        applications.reset();
         vector<uint8_t> data;
         string folder;
         if (!readSessionInput(path, data,folder)) return void(cout << "session refused: cannot read " << path << "; machine unchanged" << endl);
@@ -4639,8 +4851,9 @@ class Runner {
         return -1;
     }
     bool DanaPointerEvent(const SDL_Event& event) {
-        const bool finger=event.type==SDL_FINGERDOWN||event.type==SDL_FINGERUP||event.type==SDL_FINGERMOTION;
-        const bool mouse=event.type==SDL_MOUSEBUTTONDOWN||event.type==SDL_MOUSEBUTTONUP||event.type==SDL_MOUSEMOTION;
+        const frondInput::Pointer pointer(event);
+        const bool finger = pointer.finger;
+        const bool mouse = pointer.mouse;
         if(event.type==SDL_MOUSEWHEEL) {
             if(danaView.pointer=="pan"||(SDL_GetMouseState(nullptr,nullptr)&SDL_BUTTON_MMASK)) {
                 static const double zooms[]={1,1.5,2,3};
@@ -4652,10 +4865,10 @@ class Runner {
             return true;
         }
         if(!finger&&!mouse)return false;
-        if(mouse&&(event.type==SDL_MOUSEMOTION?event.motion.which:event.button.which)==SDL_TOUCH_MOUSEID)return true;
+        if(pointer.duplicate)return true;
         if(finger&&SDL_GetTouchDeviceType(event.tfinger.touchId)!=SDL_TOUCH_DEVICE_DIRECT)return true;
-        const bool down=event.type==SDL_FINGERDOWN||event.type==SDL_MOUSEBUTTONDOWN;
-        const bool up=event.type==SDL_FINGERUP||event.type==SDL_MOUSEBUTTONUP;
+        const bool down=pointer.down;
+        const bool up=pointer.up;
         const auto touch=finger?int64_t(event.tfinger.touchId):std::numeric_limits<int64_t>::min();
         const auto id=finger?int64_t(event.tfinger.fingerId):int64_t(event.type==SDL_MOUSEMOTION?0:event.button.button);
         int ww=0,wh=0;SDL_GetWindowSize(window,&ww,&wh);
@@ -4948,6 +5161,7 @@ class Runner {
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             microphone.AppEventOnDeviceThread(event.type);
+            if (event.type == SDL_APP_WILLENTERBACKGROUND) microphone.PumpCapture();
 #ifndef __ANDROID__
             if (event.type == SDL_WINDOWEVENT) {
                 if (event.window.event == SDL_WINDOWEVENT_MINIMIZED || event.window.event == SDL_WINDOWEVENT_HIDDEN)
@@ -5069,7 +5283,7 @@ class Runner {
                     if (event.type == SDL_MOUSEBUTTONDOWN && options.windowHidden) focusEmbeddedWindow(window);
 #endif
                     // SDL's touch-to-mouse copies of the fingers above.
-                    if ((event.type == SDL_MOUSEMOTION ? event.motion.which : event.button.which) == SDL_TOUCH_MOUSEID) break;
+                    if (frondInput::Pointer(event).duplicate) break;
                     const bool down = event.type == SDL_MOUSEBUTTONDOWN;
                     if (event.type != SDL_MOUSEMOTION && event.button.button != SDL_BUTTON_LEFT) break;
                     const int mx = event.type == SDL_MOUSEMOTION ? event.motion.x : event.button.x;
@@ -5254,7 +5468,7 @@ class Runner {
     DeviceControlView view{};
     WindowLayout layout;
     float pixelsX{1}, pixelsY{1}, artScale{1};
-    AttentionThrottle attention;
+    frondNotifications::Output attention;
     bool controlsDirty{true};
     DeviceKeyMask treoMatrixKeys{};
     bool treoOption{false}, treoShift{false};
@@ -5396,6 +5610,8 @@ bool parseOptions(int argc, char** argv, Options& options) {
             options.windowScale = float(n);
         } else if (arg == "--no-sound" || arg == "-q") {
             options.sound = false;
+        } else if (arg == "--clipboard") {
+            options.clipboard = true;
         } else if (arg == "--no-rumble") {
             options.disableRumble = true;
         } else if (arg == "--no-web-pages") {
@@ -5438,6 +5654,8 @@ bool parseOptions(int argc, char** argv, Options& options) {
             string path;
             if (!v || !HostLink68k::Parse(v, kind, port, &path)) return false;
             options.modemSync = v;
+        } else if (arg == "--test-cf-modem") {
+            options.testCfModem = true;
         } else if (arg == "--gdb") {
             if (!number(1, 65535, n) || n != int(n)) return false;
             options.gdbPort = uint16_t(n);
@@ -5538,6 +5756,7 @@ int main(int argc, char** argv) {
 #endif
     if (argc == 2 && string(argv[1]) == "--version") return cout << "frond-68k 0.25.0" << endl, 0;
     Options options;
+    frondLab::Current() = {};
     if (!parseOptions(argc, argv, options)) {
         if (options.refused.empty()) return usage(), 2;
         cerr << "frond-68k: " << options.refused << " is not supported: 68k devices have no SD card or Memory Stick slot" << endl;
@@ -5553,6 +5772,11 @@ int main(int argc, char** argv) {
         return 2;
     }
     if (options.runFor > 0) Platform::SetClock(HeadlessClock);
+    if (options.testCfModem && (options.saveOnDisconnect || options.checkOnly || options.cardSwap ||
+        !options.sdAttach[0].empty() || !options.sdAttach[1].empty())) {
+        cerr << "--test-cf-modem needs a disposable run without card attachments or save-on-disconnect" << endl;
+        return 2;
+    }
     if (options.saveOnDisconnect && !options.desktopSocket) {
         cerr << "--save-on-disconnect needs --desktop-socket" << endl;
         return 2;
@@ -5577,6 +5801,10 @@ int main(int argc, char** argv) {
     const DeviceProfile5* profile = nullptr;
     SessionMetadata metadata;
     const bool isSession = isPortable(image) || isLinked(image) || SessionFile5::IsSessionFile(image.size(), image.data());
+    if (isSession && options.testCfModem) {
+        cerr << "--test-cf-modem requires a ROM, not a saved machine." << endl;
+        return 2;
+    }
     if (isSession) {
         if (options.checkOnly) {
             cerr << "--check-rom takes a ROM" << endl;
@@ -5647,6 +5875,25 @@ int main(int argc, char** argv) {
     image.shrink_to_fit();
     cerr << "frond-68k: " << profile->name << " (" << profile->displayName << ") from "
          << (isSession ? "session " : "ROM ") << options.image << endl;
+
+    struct CfTest {
+        ~CfTest() { if (frondCF::Modem::Active()) frondCF::Modem::Stop(); }
+    } cfTest;
+    if (options.testCfModem) {
+        const auto type = profile->deviceType;
+        if ((type != deviceTypeTrgPro && type != deviceTypeHandEra330) || runtimeCards.HasCards() ||
+            gExternalStorage.IsMounted(type == deviceTypeTrgPro ? EmHAL::Slot::sdcard : EmHAL::Slot::sdcard2)) {
+            cerr << "--test-cf-modem needs a TRGpro or HandEra 330 with empty slots" << endl;
+            return 2;
+        }
+        string why;
+        if (!frondCF::Modem::Start(why)) {
+            cerr << "The CF test modem could not start." << endl;
+            return 1;
+        }
+        if (type == deviceTypeHandEra330) frondCF::Socket::active->Pins(false, false);
+        cerr << "CF modem test. Session saving is disabled." << endl;
+    }
 
     // The window is often not the focused one (embedded in the desktop app, or beside it), and SDL
     // drops controller events then; the runner decides when they count.

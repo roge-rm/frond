@@ -1659,8 +1659,8 @@ void WindermereMachine::updateGeofoxCardLines() {
     if (fiveVolts) gpio.input[WinGpio::e] |= 4;
     else gpio.input[WinGpio::e] &= ~4;
     geofoxCard->setPins({socketSupply, reset});
-    if (pcCardModem) pcCardModem->setPins({fiveVolts, reset || gpio.pin(WinGpio::d, 7)});
-    eiger->mediaDetectHigh = !geofoxCard->present() && !pcCardModem;
+    if (pcCardModem) pcCardModem->setGeofoxPins({fiveVolts, reset || gpio.pin(WinGpio::d, 7)});
+    eiger->mediaDetectHigh = !geofoxCard->detected() && !(pcCardModem && pcCardModem->present());
     // Geofox's PC Card IREQ is dispatched through EINT1 by the board driver.
     if (pcCardModem ? pcCardModem->interrupt() : geofoxCard->interrupt()) soc.intc.raise(winIrq::eint1);
     else soc.intc.clear(winIrq::eint1);

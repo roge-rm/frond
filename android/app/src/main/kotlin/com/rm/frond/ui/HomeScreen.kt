@@ -65,6 +65,7 @@ import com.rm.frond.CardChoice
 import com.rm.frond.CardChoices
 import com.rm.frond.Cards
 import com.rm.frond.Device
+import com.rm.frond.MachineBackup
 import com.rm.frond.HomeModel
 import com.rm.frond.Session
 import com.rm.frond.SettingsTransfer
@@ -104,6 +105,16 @@ fun HomeScreen(model: HomeModel) {
     var settingsForId by rememberSaveable { mutableStateOf<String?>(null) }
     var plan by remember { mutableStateOf<SettingsTransfer.Plan?>(null) }
     val app = context.applicationContext
+    val backup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null) model.runJob("Backing up machines", "Machine backup", "Machines backed up", reload = false) { _, progress ->
+            MachineBackup.save(app, uri, progress)
+        }
+    }
+    val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) model.runJob("Restoring machines", "Machine restore", "Machines restored") { _, progress ->
+            MachineBackup.restore(app, uri, progress)
+        }
+    }
     fun fail(text: String) { model.alert = "Settings" to text }
     fun writeJob(done: String, work: () -> Unit) {
         scope.launch {
@@ -162,6 +173,15 @@ fun HomeScreen(model: HomeModel) {
                             DropdownMenuItem(text = { Text("Import machine…") }, onClick = {
                                 menu = false
                                 importSession.launch(arrayOf("*/*"))
+                            })
+                            DropdownMenuItem(text = { Text("Back up machines…") },
+                                enabled = !busy && !model.running && model.sessions.any { it.saved && !it.old }, onClick = {
+                                    menu = false
+                                    backup.launch("Frond machines.zip")
+                                })
+                            DropdownMenuItem(text = { Text("Restore machines…") }, enabled = !busy && !model.running, onClick = {
+                                menu = false
+                                restore.launch(arrayOf("*/*"))
                             })
                             DropdownMenuItem(text = { Text("Export settings…") }, enabled = !busy && !model.running, onClick = {
                                 menu = false

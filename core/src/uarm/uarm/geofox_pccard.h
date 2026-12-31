@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstring>
 
+#include "HardwareLab.h"
 #include "cf_ata.h"
 
 // The Geofox socket exposes its pin status on CS3 and uses the CL-PS7110
@@ -19,12 +20,13 @@ class GeofoxPcCard {
     };
 
     bool present() const { return backend.sectors != 0; }
-    bool powered() const { return present() && pins.powerEnabled; }
+    bool detected() const { return present() && frondLab::Current().cardOnline; }
+    bool powered() const { return detected() && pins.powerEnabled && frondLab::Current().cardPower; }
     bool ready() const { return powered() && !pins.resetAsserted && !config.ResetAsserted(); }
-    bool interrupt() const { return ready() && config.IoMode() && ata.Irq(); }
+    bool interrupt() const { return ready() && config.IoMode() && ata.Irq() && frondLab::Current().cardIrq; }
 
     uint8_t status() const {
-        if (!present()) return 0x06;
+        if (!detected()) return 0x06;
         // Active-low CD1/CD2, VS1 grounded and VS2 open for a 3.3 V card.
         const uint8_t voltage = 0x10;
         const uint8_t batteryGood = powered() ? 0x60 : 0;
@@ -52,6 +54,7 @@ class GeofoxPcCard {
     }
 
     void setPins(Pins value) {
+        syncSocket();
         if ((pins.powerEnabled && !value.powerEnabled) || (!pins.resetAsserted && value.resetAsserted))
             resetCard();
         pins = value;
@@ -65,6 +68,7 @@ class GeofoxPcCard {
     uint32_t sectors() const { return backend.sectors; }
 
     template <class A> void state(A& a, uint32_t& sectors) {
+        syncSocket();
         a.Do32(sectors).DoBool(pins.powerEnabled).DoBool(pins.resetAsserted);
         config.SaveLoad(a);
         ata.SaveLoad(a);
@@ -82,6 +86,7 @@ class GeofoxPcCard {
             bytes > windowSize - offset % windowSize)
             return false;
 
+        syncSocket();
         const unsigned window = offset / windowSize;
         const uint32_t address = offset % windowSize;
         if (!powered() || pins.resetAsserted ||
@@ -125,7 +130,13 @@ class GeofoxPcCard {
     CfConfig config;
     Pins pins;
 
+    uint64_t generation{};
+    void syncSocket() {
+        if (generation != frondLab::Current().cardGeneration) resetCard();
+    }
+
     void resetCard() {
+        generation = frondLab::Current().cardGeneration;
         ata = {};
         config = {};
     }

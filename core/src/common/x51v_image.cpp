@@ -56,12 +56,15 @@ std::string_view kernelVersion(const uint8_t* kernel, size_t size) {
     return version.substr(1, 11);
 }
 
-Status inspectDisk(const uint8_t* data, size_t size, bool allowOther) {
-    if (size < 2 * sectorBytes || std::memcmp(data + sectorBytes, "MSFLSH50", 8) != 0)
-        return Status::unrelated;
-    if (size != diskBytes || data[510] != 0x55 || data[511] != 0xaa) return Status::invalid;
+bool diskSize(size_t size) {
+    return size >= 2 * sectorBytes && size <= diskBytes && size % sectorBytes == 0;
+}
 
-    Partition kernel, imgfs;
+Status diskLayout(const uint8_t* data, size_t size, Partition& kernel, Partition& imgfs) {
+    if (size < probeBytes || std::memcmp(data + sectorBytes, "MSFLSH50", 8) != 0)
+        return Status::unrelated;
+    if (!diskSize(size) || data[510] != 0x55 || data[511] != 0xaa) return Status::invalid;
+
     size_t previousEnd = 2 * sectorBytes;
     for (size_t i = 0; i < 4; ++i) {
         const auto* entry = data + 0x1be + 16 * i;
@@ -77,18 +80,36 @@ Status inspectDisk(const uint8_t* data, size_t size, bool allowOther) {
         else if (entry[4] == 0x25 && !imgfs.bytes) imgfs = part;
         else if (entry[4] != 0x20) return Status::invalid;
     }
-    if (!kernel.bytes || !imgfs.bytes || kernel.offset >= imgfs.offset ||
-        !std::equal(imgfsGuid.begin(), imgfsGuid.end(), data + imgfs.offset)) return Status::invalid;
+    if (!kernel.bytes || !imgfs.bytes || kernel.offset >= imgfs.offset) return Status::invalid;
+    return Status::accepted;
+}
+
+Status inspectDisk(const uint8_t* data, size_t size, bool allowOther,
+                   std::vector<uint8_t>* disk, bool fromZip) {
+    Partition kernel, imgfs;
+    const auto layout = diskLayout(data, size, kernel, imgfs);
+    if (layout != Status::accepted) return layout;
+    if (!std::equal(imgfsGuid.begin(), imgfsGuid.end(), data + imgfs.offset)) return Status::invalid;
     const auto version = kernelVersion(data + kernel.offset, kernel.bytes);
     if (version.empty()) return Status::invalid;
 
     constexpr const char* a12 = "653ddcbc75d4da4b9e425e972af1a1e4e3efd55c47a36b39a0bb738649d00bb8";
     constexpr const char* a04 = "95a3271da075cfc16863b3e20dd6f1512836bfc37b1ad9e61d21b70974aa42b4";
-    if (allowOther ||
-        (version == "A12     ENG" && frondSync::Sha256Hex(data, size) == a12) ||
-        (version == "A04     ESN" && frondSync::Sha256Hex(data, size) == a04))
-        return Status::accepted;
-    return Status::otherFirmware;
+    if (!allowOther) {
+        if (size != diskBytes) return Status::otherFirmware;
+        const auto hash = frondSync::Sha256Hex(data, size);
+        if (!((version == "A12     ENG" && hash == a12) || (version == "A04     ESN" && hash == a04)))
+            return Status::otherFirmware;
+    }
+
+    // Some SD updates omit the unused tail. Check every partition against
+    // the original length before filling the remaining space with erased bytes.
+    if (disk && (fromZip || size < diskBytes)) {
+        disk->reserve(diskBytes);
+        disk->assign(data, data + size);
+        disk->resize(diskBytes, 0xff);
+    }
+    return Status::accepted;
 }
 
 bool isNb0(std::string_view name) {
@@ -109,24 +130,25 @@ Status inspectZip(const uint8_t* data, size_t size, bool allowOther, std::vector
             return Status::invalid;
         }
         status = Status::invalid;
-        if (zip.GetCurrentEntrySize() != diskBytes) continue;
+        const auto bytes = zip.GetCurrentEntrySize();
+        if (!diskSize(bytes)) continue;
         const auto* entry = zip.GetCurrentEntryContent();
         if (!entry) continue;
-        const auto result = inspectDisk(entry, diskBytes, allowOther);
+        const auto result = inspectDisk(entry, bytes, allowOther, disk, true);
         if (result == Status::unrelated) continue;
         status = result;
-        if (status == Status::accepted && disk) disk->assign(entry, entry + diskBytes);
     }
     return status;
 }
 
 }  // namespace
 
-bool IsCandidate(const uint8_t* header, size_t size) {
-    return header && size >= 4 && size <= maxInputBytes &&
-           (size == diskBytes || size == updaterImgBytes ||
-            (size == updaterExeBytes && std::memcmp(header, "MZ", 2) == 0) ||
-            std::memcmp(header, "PK\x03\x04", 4) == 0);
+bool IsCandidate(const uint8_t* header, size_t available, size_t size) {
+    if (!header || available < 4 || size < 4 || size > maxInputBytes) return false;
+    if (size == updaterImgBytes || (size == updaterExeBytes && std::memcmp(header, "MZ", 2) == 0) ||
+        std::memcmp(header, "PK\x03\x04", 4) == 0) return true;
+    Partition kernel, imgfs;
+    return available >= probeBytes && diskLayout(header, size, kernel, imgfs) == Status::accepted;
 }
 
 Status Inspect(const uint8_t* data, size_t size, bool allowOther, std::vector<uint8_t>* disk) {
@@ -140,7 +162,7 @@ Status Inspect(const uint8_t* data, size_t size, bool allowOther, std::vector<ui
         return Status::updater;
 
     if (std::memcmp(data, "PK\x03\x04", 4) == 0) return inspectZip(data, size, allowOther, disk);
-    return inspectDisk(data, size, allowOther);
+    return inspectDisk(data, size, allowOther, disk, false);
 }
 
 const char* Error(Status status) {

@@ -94,14 +94,16 @@ bool ValidName(std::string_view name) {
     });
 }
 
-std::string_view AvailableCard(RemovableVolumes cards, std::string_view name) {
+std::string_view AvailableVolume(RemovableVolumes cards, std::string_view name) {
     const auto matches = [name](std::string_view canonical) {
         const auto fold = [](unsigned char c) { return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c; };
         return std::equal(name.begin(), name.end(), canonical.begin(), canonical.end(),
                           [&](unsigned char a, unsigned char b) { return fold(a) == fold(b); });
     };
+    if (cards.mainMemory && matches("Main_Memory")) return "Main_Memory";
     if (cards.sd && matches("SD_Card")) return "SD_Card";
     if (cards.cf && matches("CF_Card")) return "CF_Card";
+    if (cards.jacketCf && matches("CF_Card2")) return "CF_Card2";
     return {};
 }
 
@@ -110,8 +112,9 @@ std::string DiskPath(std::string_view relative, bool directory, std::optional<Re
     if (cards) {
         if (relative.empty() && directory) return path;
         const auto slash = relative.find('/');
-        if (AvailableCard(*cards, relative.substr(0, slash)).empty() || (!directory && slash == std::string_view::npos))
-            throw std::runtime_error("Choose an inserted SD or CF card.");
+        if (AvailableVolume(*cards, relative.substr(0, slash)).empty() || (!directory && slash == std::string_view::npos))
+            throw std::runtime_error(cards->mainMemory ? "Choose Main Memory or an inserted card."
+                                                       : "Choose an inserted SD or CF card.");
     } else {
         path = "\\" + std::string(disk);
         if (relative.empty() && directory) return path;
@@ -472,7 +475,7 @@ struct Client::Impl {
             auto utf8 = CodePage(std::string_view(reinterpret_cast<const char*>(name.bytes), name.size), true);
             const bool directory = (data.U32(56) & 0x10) != 0;
             if (rootCards) {
-                const auto card = AvailableCard(*rootCards, utf8);
+                const auto card = AvailableVolume(*rootCards, utf8);
                 utf8 = directory ? card : std::string_view{};
             }
             if (ValidName(utf8)) {

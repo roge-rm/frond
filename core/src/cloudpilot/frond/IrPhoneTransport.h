@@ -74,6 +74,7 @@ class IrPhoneTransport68k : public EmTransportSerial {
         credit.Restart();
         // A session saved mid-call and started before phone mode came on.
         if (!droppedCall.empty()) engine->phone.CallDropped(droppedCall);
+        conditions = {};
         droppedCall.clear();
         return true;
     }
@@ -108,6 +109,7 @@ class IrPhoneTransport68k : public EmTransportSerial {
     }
 
     bool Open() override {
+        conditions = {};
         powered = true;
         if (!Peer()) return host.Open();
         credit.Restart();
@@ -125,28 +127,42 @@ class IrPhoneTransport68k : public EmTransportSerial {
 
     bool Read(long& count, void* data) override {
         if (!Peer()) return host.Read(count, data);
-        const long n = std::max(0L, std::min(count, credit.Take(config.fBaud)));
+        const auto& lab = frondLab::Current();
+        if (!lab.irOnline || (lab.irDelayMs && !BytesPending())) {
+            count = 0;
+            return true;
+        }
+        const long n = std::max(0L, std::min(count, lab.irDelayMs ? 1L : credit.Take(config.fBaud)));
         count = long(PeerRead(static_cast<uint8_t*>(data), size_t(n), Now()));
         credit -= count;
+        conditions.Received(data, count, lab.irLoss);
         return true;
     }
     bool Write(long& count, const void* data) override {
         if (!Peer()) return host.Write(count, data);
-        if (powered && count > 0) {
-            const auto* bytes = static_cast<const uint8_t*>(data);
-            if (auto* peer = Linked()) peer->Write(bytes, size_t(count), Now());
-            else printer->Write(bytes, size_t(count), Now());
+        if (powered && count > 0 && frondLab::Current().irOnline) {
+            conditions.Write(data, count, frondLab::Current().irLoss, [&](const uint8_t* bytes, size_t n) {
+                if (auto* peer = Linked()) peer->Write(bytes, n, Now());
+                else printer->Write(bytes, n, Now());
+            });
             WakeForAnswer();
         }
         return true;
     }
     bool CanRead() override {
         if (!Peer()) return host.CanRead();
+        if (!frondLab::Current().irOnline) return false;
+        if (frondLab::Current().irDelayMs) return BytesPending() != 0;
         return powered && PeerAvailable(Now()) && credit.Take(config.fBaud) > 0;
     }
     bool CanWrite() override { return Peer() ? powered : host.CanWrite(); }
     size_t BytesPending() override {
         if (!Peer()) return host.BytesPending();
+        if (!frondLab::Current().irOnline) return 0;
+        if (powered && frondLab::Current().irDelayMs) {
+            const auto now = Now();
+            return PeerAvailable(now) && now >= ReadyAt(now) && credit.Take(config.fBaud) > 0 ? 1 : 0;
+        }
         return powered ? std::min<size_t>(PeerAvailable(Now()), size_t(credit.Take(config.fBaud))) : 0;
     }
 
@@ -171,6 +187,16 @@ class IrPhoneTransport68k : public EmTransportSerial {
             return host.Service(lineDriverOn);
         }
         if (lineDriverOn != powered) lineDriverOn ? Open() : Close();
+        if (!frondLab::Current().irOnline) {
+            if (!offline) {
+                if (auto* peer = Linked()) peer->Drop(Now());
+                else printer->Drop(Now());
+                conditions = {};
+            }
+            offline = true;
+            return;
+        }
+        offline = false;
         if (auto* peer = Linked()) peer->Service(Now());
         else printer->Service(Now());
         printerControl.Observe(printer.get());
@@ -184,6 +210,7 @@ class IrPhoneTransport68k : public EmTransportSerial {
     // with a call up, the guest's IrLAP finds the link gone, and when it links again the phone
     // drops CD and says NO CARRIER. A call saved outside phone mode waits for phone mode.
     void SessionLoaded(const std::string& call) {
+        conditions = {};
         droppedCall.clear();
         if (engine) {
             engine->phone.Drop(Now());
@@ -206,9 +233,14 @@ class IrPhoneTransport68k : public EmTransportSerial {
 
     // A guest that sleeps while it waits for the answer wakes when the answer can be read, as the
     // UART's receive interrupt would, rather than at its next timer tick.
+    uint64_t ReadyAt(uint64_t now) {
+        return conditions.ReadyAt(now, uint64_t(frondLab::Current().irDelayMs) * 1000000);
+    }
     void WakeForAnswer() {
         if (!powered) return;
-        const uint64_t ready = Linked() ? Linked()->ReadyAt() : printer->ReadyAt(), now = Now();
+        uint64_t ready = Linked() ? Linked()->ReadyAt() : printer->ReadyAt();
+        const auto now = Now();
+        if (frondLab::Current().irDelayMs && ready <= now) ready = ReadyAt(now);
         if (ready == UINT64_MAX) return;
         const double wait = ready > now ? double(ready - now) * gSession->GetClocksPerSecond() / 1e9 : 0;
         EmHAL::WakeAt(cycleMark + uint64_t(wait) + 1, cycleMark);
@@ -235,6 +267,8 @@ class IrPhoneTransport68k : public EmTransportSerial {
         return Linked() ? Linked()->Available(now) : printer->Available(now);
     }
 
+    LinkConditions68k conditions;
+    bool offline{};
     HostTransport68k host;
     std::unique_ptr<Engine> engine;
     std::unique_ptr<frondIr::IrPrinter> printer;

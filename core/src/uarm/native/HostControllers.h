@@ -29,6 +29,8 @@ class HostControllers {
     }
     // Any thread: the rumble the guest's motor wants.
     void SetRumble(bool on) { rumbleWanted.store(on, std::memory_order_relaxed); }
+    // A short save can finish before the next SDL pump. Deliver the stop first.
+    void StopRumble() { SetRumble(false); stopPending.store(true); }
     // Any thread: an open controller can rumble, as of the last Service.
     bool CanRumble() const { return canRumble.load(std::memory_order_relaxed); }
     // Any thread: a game controller is plugged in, open or not, as of the last scan.
@@ -41,7 +43,7 @@ class HostControllers {
         CheckThread("HostControllers::Service");
         // Sent for 1 s and again every 0.5 s, so a missed off or a controller added meanwhile is never far behind.
         constexpr uint32_t rumbleMs = 1000;
-        const bool on = rumbleWanted.load(std::memory_order_relaxed);
+        const bool on = !stopPending.exchange(false) && rumbleWanted.load(std::memory_order_relaxed);
         const bool due = !(on == rumbling && (!on || nowUsec - rumbleSentUsec < rumbleMs * 500));
         if (due) {
             rumbling = on;
@@ -99,6 +101,7 @@ class HostControllers {
     }
 
     const std::thread::id sdlThread;
+    std::atomic<bool> stopPending{false};
     std::atomic<bool> wanted{false}, scan{true}, rumbleWanted{false}, canRumble{false}, connected{false};
     // SDL thread only.
     std::vector<SDL_GameController*> open;

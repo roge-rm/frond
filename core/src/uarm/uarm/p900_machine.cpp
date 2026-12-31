@@ -125,6 +125,10 @@ void P900Machine::disconnectMRouter() {
     nextCablePoll = 0;
 }
 
+bool P900Machine::restartAsked() {
+    return hardware().phoneBaseband().restartAsked(mRouter != nullptr);
+}
+
 bool P900Machine::mRouterIpOpen() const {
     return mRouter && mRouter->IpOpen();
 }
@@ -253,6 +257,7 @@ constexpr uint32_t audioSection = stateFourcc("DAC0");
 constexpr uint32_t cameraSection = stateFourcc("CAM0");
 constexpr uint32_t memoryStickSection = stateFourcc("MSC0");
 constexpr uint32_t bluetoothSection = stateFourcc("RBT0");
+constexpr uint32_t phoneSection = stateFourcc("PHN0");
 constexpr uint32_t linksSection = stateFourcc("LNK0");
 constexpr uint32_t machineSection = stateFourcc("P900");
 constexpr uint64_t sessionLayout = machineSection;
@@ -310,6 +315,9 @@ bool P900Machine::saveState(std::vector<uint8_t>& out, std::string& why, bool ex
     board.bluetoothAddress();
     auto bluetoothState = file.begin(bluetoothSection, 2);
     board.archiveBluetooth(bluetoothState, 2);
+    file.end();
+    auto phone = file.begin(phoneSection, 1);
+    board.archivePhone(phone);
     file.end();
     bool pcCable = board.pcConnectorAttached(), pcBreak = board.pcConnectorBreakPending();
     bool cable = board.connectorAttached() && !pcCable, radio = board.bluetoothAttached();
@@ -392,6 +400,13 @@ std::unique_ptr<P900Machine> P900Machine::reopen(std::vector<uint8_t> nor, std::
         a.Require((bluetoothVersion == 2 || (bluetoothVersion == 1 && ram == RamSize::mib32)) &&
                       bluetoothState.complete(), "Rita Bluetooth state");
     }
+    if (const auto* section = file.find(phoneSection)) {
+        auto phone = file.reader(*section);
+        machine->board.archivePhone(phone);
+        a.Require(section->version == 1 && phone.complete(), "P-series phone state");
+    } else {
+        machine->board.restorePhone();
+    }
     bool cable = false, radio = false, pcCable = false, pcBreak = false;
     if (const auto* section = file.find(linksSection)) {
         auto links = file.reader(*section);
@@ -447,6 +462,7 @@ std::unique_ptr<P900Machine> P900Machine::reset(const std::vector<uint8_t>* fact
     machine->board.setBattery(board.batterySetting());
     machine->board.setBluetoothAddress(board.bluetoothAddress());
     machine->setOfflineSim(offlineSimPresent());
+    machine->board.phoneBaseband().keepPhone(board.phoneBaseband(), factoryDisk != nullptr);
     if (moveStick) {
         const bool inserted = board.memoryStickInserted();
         machine->board.moveMemoryStickFrom(board);

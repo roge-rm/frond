@@ -2,6 +2,7 @@
 
 #include "jornada_link.h"
 #include "sa1110_usb_port.h"
+#include "sa1110_fast.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -12,6 +13,7 @@
 #include "CPCrc.h"
 #include "CPU.h"
 #include "ROM.h"
+#include "rom_read_hook.h"
 #include "arm920_state.h"
 #include "machine_state_archive.h"
 #include "mem_internal.h"
@@ -43,6 +45,7 @@ constexpr OstLoop ostLoops[] = {
 constexpr uint32_t key720Wait = 0x4fc00;
 constexpr OstLoop key720Loop{720, key720Wait, key720Wait, 4, 6, 0, {}};
 constexpr uint32_t jornada820Board = 0x3032384a;
+constexpr uint32_t collieBoard = 0x4c4c4f43;
 constexpr uint32_t bootKeyWait = 0x00039980;
 constexpr OstLoop bootKeyLoop{jornada820Board, bootKeyWait, bootKeyWait, 5, 8, 0, {}};
 constexpr uint32_t bootKeyOuter[] = {0xe1530007, 0x2a000019, 0xe59f304c, 0xe5933000, 0xe2133002, 0x0a000003};
@@ -184,12 +187,20 @@ std::unique_ptr<Sa1110WinCeMachine> Sa1110WinCeMachine::create(const Config& con
     m->cpuCore = cpuInit(0, m->bus, ARM_MEMORY_SYSTEM_MMU, false, false, -1, config.cpuid, 0, m->patches,
                          m->pace, m->systemState, ArmCpuModel::sa1100, false, CpuDelayProfile::common, false);
     cpuSa1100EnableExactBlocks(m->cpuCore);
+    if (config.fast) {
+        cpuArm920SetLean(m->cpuCore, fastPage, [](uint32_t, const uint32_t*, uint32_t, uint32_t) { return true; },
+                         m.get());
+        if (!cpuArm920SetJit(m->cpuCore, true)) {
+            error = "the Fast engine is unavailable";
+            return nullptr;
+        }
+    }
     patchDispatchSetCpu(m->patches, m->cpuCore);
     cpuSetUndefinedHook(m->cpuCore, undefined, m.get());
     cpuArm920SetMemoryCheck(m->cpuCore, [](void* context, uint32_t address, unsigned width, bool write) {
         auto& machine = *static_cast<Sa1110WinCeMachine*>(context);
         return machine.ramOffset(address, width) != UINT32_MAX ||
-               (!write && uint64_t(address) + width <= machine.flash.size());
+               (!write && !machine.flashOverride && uint64_t(address) + width <= machine.flash.size());
     }, m.get());
     auto* machine = m.get();
     if (config.jornadaUsb) {
@@ -199,8 +210,8 @@ std::unique_ptr<Sa1110WinCeMachine> Sa1110WinCeMachine::create(const Config& con
         });
     }
 
-    if (config.jornadaSerial) {
-        m->link = std::make_unique<JornadaLink>(*m, !config.sa1110);
+    if (config.jornadaSerial || config.collieSerial) {
+        m->link = std::make_unique<JornadaLink>(*m, !config.sa1110, config.collieSerial);
         m->soc.enableJornadaSerial();
     }
     m->soc.card = [machine](unsigned slot, Sa11x0::CardSpace space, uint32_t address, unsigned width,
@@ -224,6 +235,10 @@ HostUartPort* Sa1110WinCeMachine::serialPort() { return link ? link->serialPort(
 
 HostInfraredPort* Sa1110WinCeMachine::infraredPort() { return link ? link->infraredPort() : nullptr; }
 
+void Sa1110WinCeMachine::serialPinsChanged() {
+    if (link) link->linesChanged();
+}
+
 UsbDevicePort Sa1110WinCeMachine::usbDevicePort() { return usbDevice ? usbDevice->port() : UsbDevicePort{}; }
 
 void Sa1110WinCeMachine::setUsbCable(bool attached) {
@@ -246,6 +261,7 @@ void Sa1110WinCeMachine::reset(Sa11x0::Reset cause, uint32_t seconds) {
     soc.reset(cause, seconds);
     nsRest = nsRest * clockHz() / oldHz;
     hardware->reset(soc, cause);
+    refreshFlashDecode();
     if (link) link->replaced();
     if (usbDevice) usbDevice->replaced();
     if (usbHost.replaced) usbHost.replaced(usbHost.context);
@@ -254,6 +270,7 @@ void Sa1110WinCeMachine::reset(Sa11x0::Reset cause, uint32_t seconds) {
     bootKeyPollPhase = 0;
     clearModemPollWatch();
     cpuReset(cpuCore, 0);
+    if (config.fast) cpuDropTranslatedCode(cpuCore);
     cpuSa1100EnableZeroBankBurst(cpuCore);
     if (interruptPins & 1) cpuIrq(cpuCore, false, false);
     if (interruptPins & 2) cpuIrq(cpuCore, true, false);
@@ -326,12 +343,32 @@ uint64_t Sa1110WinCeMachine::clocksToEvent() const {
 }
 
 unsigned Sa1110WinCeMachine::stepCpu(uint32_t budget) {
+    unsigned translatedClocks = 0;
+    if (config.fast && cpuArm920JitCanRun(cpuCore)) {
+        // Leave room for the last unchecked block before the next peripheral event.
+        const uint32_t reserve = cpuArm920JitMaxUnchecked(cpuCore) * (2 + Sa1100WriteBuffer::firstWord);
+        if (budget > reserve) {
+            const uint32_t startPc = pc();
+            uint32_t instructions = 0;
+            int stop;
+            const uint32_t ran = cpuSa1100RunCachedRamJit(cpuCore, budget - reserve, &stop, &instructions);
+            if (instructions) {
+                jitRetired += instructions;
+                advance(ran);
+                const uint32_t nextPc = pc();
+                if (ran >= budget || nextPc > startPc || (nextPc ^ startPc) >= 32) return ran;
+                // Keep a short backwards loop in the current batch instead of advancing devices every pass.
+                translatedClocks = ran;
+                budget -= ran;
+            }
+        }
+    }
     batchAdvanced = 0;
     cpuStepping = true;
     const unsigned ran = std::max(cpuCycleAnyKind(cpuCore, budget), 1u);
     cpuStepping = false;
     advance(ran - std::min(ran, batchAdvanced));
-    return ran;
+    return translatedClocks + ran;
 }
 
 void Sa1110WinCeMachine::observeOstRead(uint32_t address, unsigned width, bool write, uint32_t value) {
@@ -601,6 +638,18 @@ bool Sa1110WinCeMachine::busAccess(void* context, uint32_t address, uint_fast8_t
     return static_cast<Sa1110WinCeMachine*>(context)->access(address, width, write, data);
 }
 
+void Sa1110WinCeMachine::flashRead(void* context, uint32_t address, uint_fast8_t width, uint8_t* data) {
+    auto& m = *static_cast<Sa1110WinCeMachine*>(context);
+    m.hardware->readFlash(m.flash.data(), address, width, data);
+}
+
+void Sa1110WinCeMachine::refreshFlashDecode() {
+    const bool useOverride = hardware->flashReadOverride();
+    if (useOverride == flashOverride) return;
+    flashOverride = useOverride;
+    romSetReadHook(rom, 0, flash.size(), useOverride ? flashRead : nullptr, this);
+}
+
 bool Sa1110WinCeMachine::flashWrite(void* context, uint32_t address, uint_fast8_t width, const void* data) {
     auto& m = *static_cast<Sa1110WinCeMachine*>(context);
     m.catchUp();
@@ -608,7 +657,14 @@ bool Sa1110WinCeMachine::flashWrite(void* context, uint32_t address, uint_fast8_
     uint32_t value = 0;
     if (width <= sizeof(value)) {
         std::memcpy(&value, data, width);
-        if (m.hardware->staticAccess(0, address, m.soc.staticConfig(0), width, true, value)) {
+        const bool flashCommand = m.hardware->writeFlash(m.flash.data(), address, width, value);
+        if (flashCommand) {
+            m.refreshFlashDecode();
+            cpuArm920LeanFlush(m.cpuCore);
+            cpuDropTranslatedCode(m.cpuCore);
+            cpuSetSlowPath(m.cpuCore, SLOW_PATH_REASON_RESCHEDULE);
+        }
+        if (flashCommand || m.hardware->staticAccess(0, address, m.soc.staticConfig(0), width, true, value)) {
             if (m.trace) m.trace(m.accessPc(), address, width, true, value);
             return true;
         }
@@ -619,6 +675,15 @@ bool Sa1110WinCeMachine::flashWrite(void* context, uint32_t address, uint_fast8_
 void Sa1110WinCeMachine::undefined(void* context, uint32_t pc, uint32_t instruction) {
     auto& m = *static_cast<Sa1110WinCeMachine*>(context);
     m.finishInstruction();
+    if (m.config.boardId == collieBoard) {
+        const uint32_t cpsr = cpuGetRegExternal(m.cpuCore, ARM_REG_NUM_CPSR);
+        const unsigned coprocessor = (instruction >> 8) & 15;
+        const unsigned operation = (instruction >> 24) & 15;
+        // Stock Linux handles user FPA instructions in its undefined vector.
+        if ((cpsr & (ARM_SR_M | ARM_SR_T)) == ARM_SR_MODE_USR &&
+            (coprocessor == 1 || coprocessor == 2) && operation >= 12 && operation <= 14)
+            return;
+    }
     if (m.stopped.stop == WinStop::running)
         m.stopped = {WinStop::undefined, pc, 0, instruction, 0, false, "undefined instruction"};
 }
@@ -657,6 +722,7 @@ void Sa1110WinCeMachine::refreshRamDecode(uint32_t control) {
     for (unsigned bank = 0; bank < ramBytes.size(); ++bank)
         ramBytes[bank] = std::min(soc.dramDecodeBytes(bank, config.banks[bank].columns), config.banks[bank].bytes);
     ramControl = control;
+    if (config.fast) cpuArm920SetRamMirror(cpuCore, dramBase, ramBytes[0], dramBase + bankSpan);
 }
 
 inline uint32_t Sa1110WinCeMachine::ramOffset(uint32_t address, size_t width) {
@@ -675,11 +741,26 @@ uint8_t* Sa1110WinCeMachine::ramAddress(uint32_t address, size_t width) {
     return offset == UINT32_MAX ? nullptr : ram[(address - dramBase) / bankSpan].data() + offset;
 }
 
+uint8_t* Sa1110WinCeMachine::fastPage(void* context, uint32_t pa, bool write, bool* counted) {
+    auto& m = *static_cast<Sa1110WinCeMachine*>(context);
+    constexpr uint32_t pageSize = 4096;
+    const uint32_t base = pa & ~(pageSize - 1);
+    *counted = false;
+    if (auto* page = m.ramAddress(base, pageSize)) {
+        *counted = true;
+        return page;
+    }
+    if (!write && !m.flashOverride && base < m.flash.size()) return m.flash.data() + base;
+    return nullptr;
+}
+
 bool Sa1110WinCeMachine::access(uint32_t address, unsigned width, bool write, void* data) {
     if (address >= dramBase && address < zeroBase) {
         if (auto* bytes = ramAddress(address, width)) {
-            if (write) std::memcpy(bytes, data, width);
-            else std::memcpy(data, bytes, width);
+            if (write) {
+                if (config.fast) cpuArm920PhysicalStore(cpuCore, address, width);
+                std::memcpy(bytes, data, width);
+            } else std::memcpy(data, bytes, width);
         } else if (!write) std::memset(data, 0, width);
         return true;
     }
@@ -690,7 +771,8 @@ bool Sa1110WinCeMachine::access(uint32_t address, unsigned width, bool write, vo
     if (!write && address < staticSpan) {
         const uint32_t offset = address & (flash.size() - 1);
         if (width > flash.size() - offset) return refuse(address, width, false, data);
-        std::memcpy(data, flash.data() + offset, width);
+        if (flashOverride) flashRead(this, offset, width, static_cast<uint8_t*>(data));
+        else std::memcpy(data, flash.data() + offset, width);
         return true;
     }
     if (width != 1 && width != 2 && width != 4) return refuse(address, width, write, data);
@@ -701,6 +783,7 @@ bool Sa1110WinCeMachine::access(uint32_t address, unsigned width, bool write, vo
     catchUp();
     finishInstruction();
     const uint32_t beforeHz = clockHz();
+    const uint32_t beforeDram = soc.dramControl();
     uint32_t value = 0;
     if (write) std::memcpy(&value, data, width);
     bool ok = false;
@@ -721,12 +804,17 @@ bool Sa1110WinCeMachine::access(uint32_t address, unsigned width, bool write, vo
     if (write && link && ((address >= 0x80030000 && address <= 0x80030010) || address == 0x80040060 ||
                           (address >= 0x80050000 && address <= 0x8005000c) ||
                           (address >= 0x90040004 && address <= 0x9004000c) ||
-                          address == 0x90060000 || address == 0x90060004 || address == 0x90020000))
+                          address == 0x90060000 || address == 0x90060004 || address == 0x90020000 ||
+                          (config.collieSerial && (address == 0x40000090 || address == 0x4000009c))))
         link->linesChanged();
     if (write && usbDevice && ((address >= 0x80000000 && address <= 0x80000030) ||
                                (address >= 0xb0000000 && address < 0xb00000c0)))
         usbDevice->guestChanged();
     if (beforeHz != clockHz()) nsRest = nsRest * clockHz() / beforeHz;
+    if (config.fast && beforeDram != soc.dramControl()) {
+        cpuArm920LeanFlush(cpuCore);
+        cpuDropTranslatedCode(cpuCore);
+    }
     updateInterrupts();
     if (!write) std::memcpy(data, &value, width);
     if (cpuStepping && !trace && ostFoldEnabled()) {
@@ -750,8 +838,10 @@ bool Sa1110WinCeMachine::physicalAccess(uint32_t address, unsigned width, bool w
 bool Sa1110WinCeMachine::dmaAccess(uint32_t address, unsigned width, bool write, uint32_t& value) {
     if (width != 1 && width != 2 && width != 4) return false;
     if (auto* bytes = ramAddress(address, width)) {
-        if (write) std::memcpy(bytes, &value, width);
-        else {
+        if (write) {
+            if (config.fast) cpuArm920PhysicalStore(cpuCore, address, width);
+            std::memcpy(bytes, &value, width);
+        } else {
             value = 0;
             std::memcpy(&value, bytes, width);
         }
@@ -759,7 +849,8 @@ bool Sa1110WinCeMachine::dmaAccess(uint32_t address, unsigned width, bool write,
     }
     if (write || uint64_t(address) + width > flash.size()) return false;
     value = 0;
-    std::memcpy(&value, flash.data() + address, width);
+    if (flashOverride) flashRead(this, address, width, reinterpret_cast<uint8_t*>(&value));
+    else std::memcpy(&value, flash.data() + address, width);
     return true;
 }
 
@@ -770,8 +861,10 @@ bool Sa1110WinCeMachine::dmaRamRange(uint32_t address, unsigned size) {
 bool Sa1110WinCeMachine::dmaRamAccess(uint32_t address, void* data, unsigned size, bool write) {
     auto* ram = ramAddress(address, size);
     if (!ram) return false;
-    if (write) std::memcpy(ram, data, size);
-    else std::memcpy(data, ram, size);
+    if (write) {
+        if (config.fast) cpuArm920PhysicalStore(cpuCore, address, size);
+        std::memcpy(ram, data, size);
+    } else std::memcpy(data, ram, size);
     return true;
 }
 
@@ -906,6 +999,7 @@ bool Sa1110WinCeMachine::loadState(const uint8_t* data, size_t size, std::string
     soc = std::move(next);
     cycleCount = cycles;
     elapsedNs = ns;
+    refreshFlashDecode();
     hardware->stateReplaced();
     if (link) link->replaced();
     if (usbDevice) usbDevice->replaced();
@@ -917,6 +1011,7 @@ bool Sa1110WinCeMachine::loadState(const uint8_t* data, size_t size, std::string
     bootKeyPollPhase = 0;
     clearModemPollWatch();
     cpuSa1100ApplyState(cpuCore, *cpu);
+    if (config.fast) cpuDropTranslatedCode(cpuCore);
     interruptPins = (cpu->waitingIrqs ? 1 : 0) | (cpu->waitingFiqs ? 2 : 0);
     updateInterrupts();
     stopped = {};

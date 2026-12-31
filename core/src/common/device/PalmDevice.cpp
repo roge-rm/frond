@@ -2,11 +2,14 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <climits>
+#include <condition_variable>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <mutex>
 #include <optional>
 #include <sstream>
 #include <vector>
@@ -20,6 +23,7 @@
 #include "../sync/PalmDb.h"
 #include "../sync/PimRecord.h"
 #include "../sync/Sha256.h"
+#include "PalmPim.h"
 
 namespace frondDevice {
 
@@ -42,7 +46,7 @@ constexpr uint32_t largestMessage = dlpLargestRequest;
 constexpr uint64_t slowCheckMost = 128 << 10;
 constexpr uint8_t dbModeRead = 0x80, dbModeWrite = 0x40, dbModeSecret = 0x10;
 constexpr uint16_t cardNotPresent = 0x2903, enumerationEmpty = 0x290d;
-constexpr uint64_t pingNs = 5000000000;
+constexpr uint64_t pingNs = 5000000000, questionPingNs = 3000000000;
 constexpr char manifestName[] = "backup.txt", manifestHead[] = "frond-palm-backup 1", partialName[] = ".frond-partial";
 
 ErrorCode CodeFor(int rc) {
@@ -181,6 +185,29 @@ bool OnlyReads(const Bytes& message) {
     }
 }
 
+// Stands in for the line of a borrowed client, whose own link does the reading: only waits and wakes.
+class NoLine final : public ByteLink {
+   public:
+    long Read(uint8_t*, size_t, int ms) override {
+        std::unique_lock lock(mutex);
+        changed.wait_until(lock, std::chrono::steady_clock::now() + std::chrono::milliseconds(ms), [&] { return woken; });
+        woken = false;
+        return 0;
+    }
+    long Write(const uint8_t*, size_t, int) override { return -1; }
+    void Wake() override {
+        std::lock_guard lock(mutex);
+        woken = true;
+        changed.notify_all();
+    }
+    void Close() override {}
+
+   private:
+    std::mutex mutex;
+    std::condition_variable changed;
+    bool woken{false};
+};
+
 class Palm final : public PalmSession {
    public:
     Palm(ByteLink& link, SerialLink* port, const PalmOptions& options, std::unique_ptr<ByteLink> own = {})
@@ -188,6 +215,7 @@ class Palm final : public PalmSession {
     ~Palm() override {
         shielded = false;
         drain.reset();
+        if (client && !lost) CloseAll();
         if (!lost && handheld) {
             const bool stopped = Cancelled() || ReadOnly();
             ending = true;
@@ -220,21 +248,17 @@ class Palm final : public PalmSession {
             return {ErrorCode::failed, {}, 0, true, why};
         }
         openEnd = 0;
+        packets = handheld.get();
         // PADP acknowledges and renews its own time from the furthest byte of a reply. NetSync's is the line's.
         const bool padp = handheld->Name() == "serial";
         const int wait = padp ? std::max(options.idleMs, 1) : INT_MAX / 4;
-        dlp = std::make_unique<DlpClient>(gate, wait);
-        vfs = std::make_unique<DlpVfs>(*dlp, gate, wait);
-        const Error e = Identify();
-        if (!e.ok()) return e;
-        const bool writes = !ReadOnly();
-        capabilities.files = palm.cards;
-        capabilities.databases = {true, true, writes, writes, writes && (renames || !options.recoveryFolder.empty())};
-        capabilities.backup = true;
-        capabilities.restore = capabilities.databases.replace;
-        capabilities.installPackages = capabilities.databases.replace;
-        if (capabilities.installPackages) capabilities.packageTypes = {"prc", "pdb", "pqa"};
-        return {};
+        return Start(wait);
+    }
+    Error Borrow(DlpClient& from) {
+        info.family = Family::palm;
+        client = &from;
+        packets = &from.Link();
+        return Start(from.TimeoutMs());
     }
 
    protected:
@@ -557,6 +581,8 @@ class Palm final : public PalmSession {
         PalmDb db;
         std::string why;
         if (!PalmDb::Read(install.data, db, why)) return r.error = {ErrorCode::badData, {}, 0, true, why}, r;
+        if (const std::string name = Utf8(db.name); OnlyEmptyResources(db))
+            return r.error = {ErrorCode::unsupported, name, 0, true, name + " has only empty resources, which the handheld doesn't take."}, r;
         Job job(*this, control);
         std::vector<DbInfo> list;
         if ((r.error = ListDbs(false, list)).ok()) r.error = Install(db, list, install.mode, install.keepDates, job, r.value);
@@ -570,8 +596,11 @@ class Palm final : public PalmSession {
         DbInfo db;
         Error e = NativeName(name, native);
         if (e.ok()) e = FindInList(native, false, db);
-        if (e.code == ErrorCode::notFound && FindInList(native, true, db).ok())
-            return {ErrorCode::refused, name, 0, true, "It's built into the handheld."};
+        if (e.code == ErrorCode::notFound) {
+            const Error rom = FindInList(native, true, db);
+            if (rom.ok()) return {ErrorCode::refused, name, 0, true, "It's built into the handheld."};
+            if (rom.code != ErrorCode::notFound) return rom;
+        }
         if (!e.ok()) return e;
         if (db.attributes & dbOpen) return {ErrorCode::busy, name, 0, true, TextFor(dlpErrBusy)};
         const int rc = dlp->DeleteDB(0, native);
@@ -596,6 +625,8 @@ class Palm final : public PalmSession {
 
     Result<JobReport> DoBackup(const BackupRequest& request, const JobControl& control) override;
     Result<JobReport> DoRestore(const RestoreRequest& request, const JobControl& control) override;
+    Result<JobReport> DoPreviewSync(const SyncRequest& request, const JobControl& control) override { return RunSync(request, control, true); }
+    Result<JobReport> DoSync(const SyncRequest& request, const JobControl& control) override { return RunSync(request, control, false); }
 
    private:
     // ---- The link
@@ -652,7 +683,7 @@ class Palm final : public PalmSession {
     class Gate final : public PacketLink {
        public:
         explicit Gate(Palm& s) : s(s) {}
-        std::string Name() const override { return s.handheld->Name(); }
+        std::string Name() const override { return s.packets->Name(); }
         bool Send(const Bytes& message) override {
             if (s.lost || (s.broken && !s.ending)) return error = "The link is gone.", false;
             if (s.ReadOnly() && !OnlyReads(message)) {
@@ -661,22 +692,66 @@ class Palm final : public PalmSession {
             }
             s.drain.reset();
             s.asked = s.progress = s.link.NowNs();
-            return Passed(s.handheld->Send(message));
+            if (s.client) request = !message.empty() && Opens(message[0]) ? message : Bytes{};
+            return Passed(s.packets->Send(message));
         }
-        bool Receive(Bytes& message, int timeoutMs) override { return Passed(s.handheld->Receive(message, timeoutMs)); }
+        bool Receive(Bytes& message, int timeoutMs) override {
+            if (!Passed(s.packets->Receive(message, timeoutMs))) return false;
+            if (!request.empty()) Note(message);
+            return true;
+        }
+        // The requests that close what's open on a borrowed client.
+        std::vector<Bytes> closers;
 
        private:
+        static bool Opens(uint8_t function) {
+            return function == dlpOpenDB || function == dlpCreateDB || function == dlpCloseDB || function == dlpVfsFileOpen || function == dlpVfsFileClose;
+        }
+        void Note(const Bytes& answer) {
+            uint16_t code = 0;
+            std::vector<DlpArg> args;
+            const Bytes asked = std::move(request);
+            request.clear();
+            if (!DlpParseResponse(answer, asked[0], code, args)) return;
+            if (asked[0] == dlpCloseDB || asked[0] == dlpVfsFileClose) {
+                closers.erase(std::remove(closers.begin(), closers.end(), asked), closers.end());
+                return;
+            }
+            const bool file = asked[0] == dlpVfsFileOpen;
+            const size_t size = file ? 4 : 1;
+            if (code || args.empty() || args[0].data.size() < size) return;
+            closers.push_back(DlpRequest(file ? uint8_t(dlpVfsFileClose) : uint8_t(dlpCloseDB), {{0x20, Bytes(args[0].data.begin(), args[0].data.begin() + long(size))}}));
+        }
         bool Passed(bool ok) {
             if (!ok) {
-                error = s.handheld->error;
+                error = s.packets->error;
                 const auto says = [&](const char* text) { return error.find(text) != std::string::npos; };
-                s.MarkLost(says("ended the sync") ? ErrorCode::disconnected
-                           : says("too big") || says("framing broke") ? ErrorCode::badData : ErrorCode::timedOut);
+                // A borrowed client's own line says nothing here but this.
+                s.MarkLost(says("ended the sync") || says("went away") ? ErrorCode::disconnected
+                           : says("too big") || says("framing broke") ? ErrorCode::badData
+                           : s.client && s.Cancelled() && !s.shielded ? ErrorCode::cancelled : ErrorCode::timedOut);
             }
             return ok;
         }
         Palm& s;
+        Bytes request;  // the one in hand, if it opens or closes something
     };
+
+    // Closes what an answer that made no sense left open. Messages from before are read past, so the client is in step.
+    void CloseAll() {
+        for (const Bytes& close : gate.closers) {
+            Bytes answer;
+            uint16_t code = 0;
+            std::vector<DlpArg> args;
+            if (!packets->Send(close)) return;
+            for (int i = 0; i < 16; ++i) {
+                if (!packets->Receive(answer, client->TimeoutMs())) return;
+                if (DlpParseResponse(answer, close[0], code, args)) break;
+                // The handheld still waited for a file's bytes and took the request for them.
+                if (DlpParseResponse(answer, dlpVfsFileWrite, code, args) && !packets->Send(close)) return;
+            }
+        }
+    }
 
     uint64_t CallEnd(uint64_t now) {
         if (openEnd) return openEnd;
@@ -714,7 +789,7 @@ class Palm final : public PalmSession {
     static Error Stop(const std::string& path) { return {ErrorCode::cancelled, path, 0, true, "Cancelled."}; }
     Error LostError(const std::string& path) const {
         const char* why = lostWhy == ErrorCode::timedOut    ? "The handheld stopped answering."
-                          : lostWhy == ErrorCode::cancelled ? "Cancelled. The handheld didn't answer in time, so the link was closed."
+                          : lostWhy == ErrorCode::cancelled ? "Cancelled. The handheld didn't answer in time, so the session was ended."
                           : lostWhy == ErrorCode::badData   ? "The handheld's answer made no sense, so the session was ended."
                                                             : "The link to the handheld is gone.";
         return {lostWhy, path, 0, true, why};
@@ -733,6 +808,23 @@ class Palm final : public PalmSession {
 
     // ---- Opening
 
+    Error Start(int wait) {
+        dlp = std::make_unique<DlpClient>(gate, wait);
+        vfs = std::make_unique<DlpVfs>(*dlp, gate, wait);
+        const Error e = Identify();
+        if (!e.ok()) return e;
+        const bool writes = !ReadOnly();
+        capabilities.files = palm.cards;
+        capabilities.databases = {true, true, writes, writes, writes && (renames || !options.recoveryFolder.empty())};
+        capabilities.backup = true;
+        capabilities.restore = capabilities.databases.replace;
+        capabilities.installPackages = capabilities.databases.replace;
+        if (capabilities.installPackages) capabilities.packageTypes = {"prc", "pdb", "pqa"};
+        for (const auto kind : {PimKind::contacts, PimKind::calendar, PimKind::tasks, PimKind::memos})
+            capabilities.pim.push_back({kind, writes, writes, true});
+        return {};
+    }
+
     Error Identify() {
         SysInfo sys;
         UserInfo user;
@@ -744,6 +836,7 @@ class Palm final : public PalmSession {
         palm.romVersion = sys.romVersion;
         palm.dlpMajor = sys.dlpMajor, palm.dlpMinor = sys.dlpMinor;
         palm.maxRecordSize = sys.maxRecordSize ? sys.maxRecordSize : largestMessage;
+        owner = user;
         palm.userId = user.userId;
         palm.userName = Utf8(user.name);
         palm.lastSync = user.lastSync ? Micros(user.lastSync) : 0;
@@ -1206,6 +1299,37 @@ class Palm final : public PalmSession {
         mutable uint64_t reached{0};
     };
 
+    Result<JobReport> RunSync(const SyncRequest& request, const JobControl& control, bool preview) {
+        Job job(*this, control);
+        const auto go = [&](Progress::Stage stage, const std::string& item, uint64_t done) {
+            return Dead() ? LostError(item) : job.Go(stage, item, done);
+        };
+        PalmPimSession session{*dlp, owner, palm.maxRecordSize, client != nullptr, SyncKinds(request),
+                               [this](int rc, const std::string& database, bool changing) { return Failed(rc, database, changing); },
+                               go,
+                               [&](bool answered) { return KeepWaiting(job, answered); },
+                               [this](std::vector<DbInfo>& list) { return ListDbs(false, list); },
+                               [&](const DbInfo& about, PalmDb& db) {
+                                   return ReadDb(about, db, [&](const std::string& item, uint64_t done) { return go(Progress::Stage::reading, item, done); }, nullptr);
+                               },
+                               [this](uint8_t handle) { if (!Dead()) dlp->CloseDB(handle); },
+                               [this](bool on) { shielded = on; }};
+        return SyncPalmOrganiser(session, request, control, JudgeFor(request, control), preview);
+    }
+    // While a question is open. A quiet Palm III hangs up after half a minute, also between quick answers.
+    Error KeepWaiting(const Job& job, bool answered) {
+        if (!Dead() && link.NowNs() - asked >= questionPingNs) {
+            uint32_t time = 0;
+            if (const int rc = dlp->GetSysDateTime(time)) return Failed(rc, {});
+        } else if (!Dead() && !answered) {
+            line.Listen(20);
+        }
+        if (Dead()) return LostError({});
+        if (Cancelled()) return Stop({});
+        if (job.end && link.NowNs() >= job.end) return {ErrorCode::timedOut, {}, 0, true, "The job took too long."};
+        return {};
+    }
+
     // Whether the handheld can take it, before anything is written.
     Error Fits(const PalmDb& db) const {
         const auto problem = FindWriteProblem(db, palm.maxRecordSize, largestMessage);
@@ -1519,10 +1643,11 @@ class Palm final : public PalmSession {
     }
 
     void Restart(JobReport& report) {
-        report.message += !Dead() && !dlp->ResetSystem() ? "The handheld restarts when the session ends." : "Restart the handheld to finish.";
+        const char* later = client ? "The handheld restarts when the HotSync ends." : "The handheld restarts when the session ends.";
+        report.message += !Dead() && !dlp->ResetSystem() ? later : "Restart the handheld to finish.";
     }
 
-    const std::unique_ptr<ByteLink> own;  // a network's connection, which link then is
+    const std::unique_ptr<ByteLink> own;  // a network's connection or a NoLine, which link then is
     ByteLink& link;
     SerialLink* const port;
     const PalmOptions options;
@@ -1530,8 +1655,11 @@ class Palm final : public PalmSession {
     Line line;
     Gate gate;
     std::unique_ptr<HandheldLink> handheld;
-    std::unique_ptr<DlpClient> dlp;
+    DlpClient* client{nullptr};      // a borrowed one
+    PacketLink* packets{nullptr};    // handheld, or the borrowed client's
+    std::unique_ptr<DlpClient> dlp;  // this session's own, through the gate
     std::unique_ptr<DlpVfs> vfs;
+    UserInfo owner;                  // the HotSync user as the handheld has it
     Card card;  // the one the last checked path is on
     std::optional<std::vector<DbInfo>> romList;  // what's built in, for a handheld that can't look up a name
     bool renames{false};  // DLP 1.2: SetDBInfo, FindDB and lists of more than one
@@ -1712,6 +1840,19 @@ Result<std::unique_ptr<PalmSession>> OpenPalm(SerialLink& link, const PalmOption
     return OpenOn(link, options.route == Route::serial ? &link : nullptr, options);
 }
 Result<std::unique_ptr<PalmSession>> OpenPalm(ByteLink& link, const PalmOptions& options) { return OpenOn(link, nullptr, options); }
+
+Result<std::unique_ptr<PalmSession>> BorrowPalm(DlpClient& client, const PalmOptions& options) {
+    PalmOptions over = options;
+    // Only tells how fast it is.
+    over.route = client.Link().Name() == "serial" ? Route::serial : Route::usb;
+    auto line = std::make_unique<NoLine>();
+    ByteLink& link = *line;
+    auto session = std::make_unique<Palm>(link, nullptr, over, std::move(line));
+    Result<std::unique_ptr<PalmSession>> r;
+    r.error = session->Borrow(client);
+    if (r.ok()) r.value = std::move(session);
+    return r;
+}
 
 Result<std::unique_ptr<PalmSession>> OpenPalm(NetworkLink& network, const PalmOptions& options) {
     constexpr uint16_t port = 14238;

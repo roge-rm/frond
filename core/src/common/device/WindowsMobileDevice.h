@@ -20,6 +20,8 @@
 #include "DeviceLink.h"
 #include "DeviceSession.h"
 
+typedef struct FrondRapi FrondRapi;
+
 namespace frondDevice {
 
 struct WindowsMobileOptions {
@@ -45,6 +47,17 @@ struct WindowsMobileOptions {
 // Waits for the handheld, reads who it is and opens RAPI. Close the network from another thread to give up early,
 // which has to end its listeners and connections too. The network has to outlive the session.
 Result<std::unique_ptr<Session>> OpenWindowsMobile(NetworkLink& network, const WindowsMobileOptions& options = {});
+
+// A session for a few calls on a RAPI client that's connected already, as an ActiveSync session has one. It asks the
+// handheld nothing first and leaves the client open, which has to outlive it. The client's own stream keeps the time
+// limits and the link alive, and only the session may use it meanwhile. It can always write. partSize is the most
+// one request reads or writes of a file. With replication, where a handheld before Windows Mobile 5 can reach port
+// 5678, the session syncs its organiser too. That's the only port it uses there, and it has to outlive the session.
+std::unique_ptr<Session> BorrowWindowsMobile(FrondRapi* client, uint32_t partSize = 16384, NetworkLink* replication = nullptr);
+
+// The same in Frond's own ActiveSync session on Windows Mobile 5 or 6, for the organiser part of its sync.
+struct ActiveSyncInHand;  // WindowsMobilePim.h
+std::unique_ptr<Session> BorrowWindowsMobile(FrondRapi* client, const ActiveSyncInHand& session);
 
 }  // namespace frondDevice
 

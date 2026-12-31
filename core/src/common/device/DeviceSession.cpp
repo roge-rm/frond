@@ -159,10 +159,49 @@ Result<JobReport> Session::Install(const Package& package, const JobControl& con
     return Run<Result<JobReport>>(Kind::changes, {}, [&] { return DoInstall(package, control); });
 }
 Result<JobReport> Session::PreviewSync(const SyncRequest& request, const JobControl& control) {
-    return Run<Result<JobReport>>(Kind::reads, {}, [&] { return DoPreviewSync(request, control); });
+    return Run<Result<JobReport>>(Kind::reads, {}, [&] {
+        if (Error e = CheckSync(request, true); !e.ok()) return Result<JobReport>{std::move(e), {}};
+        return DoPreviewSync(request, control);
+    });
 }
 Result<JobReport> Session::Sync(const SyncRequest& request, const JobControl& control) {
-    return Run<Result<JobReport>>(Kind::changes, {}, [&] { return DoSync(request, control); });
+    return Run<Result<JobReport>>(Kind::changes, {}, [&] {
+        if (Error e = CheckSync(request, false); !e.ok()) return Result<JobReport>{std::move(e), {}};
+        return DoSync(request, control);
+    });
+}
+
+// What's wrong with a request itself, before anything is read.
+Error Session::CheckSync(const SyncRequest& request, bool preview) const {
+    if (!preview && !request.decisions.empty() && !request.expected)
+        return Refused({}, "Decisions made on a preview need that preview's token.");
+    std::map<std::string, std::vector<PimKind>> stores;
+    for (const auto& p : capabilities.pim)
+        if (!p.store.empty()) stores[p.store].push_back(p.kind);
+    std::string why;
+    for (const auto& [store, kinds] : stores)
+        if (!frondSync::SyncRulesAgree(request.rules, kinds, why)) return Refused({}, why);
+    return {};
+}
+
+frondSync::SyncJudge Session::JudgeFor(const SyncRequest& request, const JobControl& control) {
+    frondSync::SyncJudge judge;
+    judge.rules = request.rules;
+    judge.previewAll = request.previewAll;
+    judge.askAllRemovals = request.askAllRemovals;
+    judge.decisions = request.decisions;
+    judge.decide = control.decide;
+    judge.decideMatch = control.decideMatch;
+    judge.decideRemovals = control.decideRemovals;
+    return judge;
+}
+
+std::vector<PimKind> Session::SyncKinds(const SyncRequest& request) const {
+    std::vector<PimKind> kinds;
+    for (const auto& p : capabilities.pim) kinds.push_back(p.kind);
+    for (const auto& [kind, rule] : request.rules)
+        if (std::find(kinds.begin(), kinds.end(), kind) == kinds.end()) kinds.push_back(kind);
+    return kinds;
 }
 
 Result<std::vector<Volume>> Session::DoVolumes() { return {Unsupported(), {}}; }

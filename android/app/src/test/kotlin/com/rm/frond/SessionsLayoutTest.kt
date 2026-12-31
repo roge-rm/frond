@@ -398,6 +398,79 @@ class SessionsLayoutTest {
         assertNotNull(ZaurusImages.portableError(folder, saved = false, device = device))
     }
 
+    @Test fun clamshellSharedLengthUsesItsOwnNandGeometry() {
+        val c860 = requireNotNull(Device.byId("sharp-zaurus-sl-c860"))
+        val c760 = requireNotNull(Device.byId("sharp-zaurus-sl-c760"))
+        val c1000 = requireNotNull(Device.byId(Device.ZAURUS_C1000_ID))
+        val folder = tmp.newFolder("corgi")
+        assertTrue(ZaurusImages.Picks(nand = "content://nand").ready(c860))
+        assertFalse(c860.zaurusHasInternalCf)
+        assertFalse(c860.zaurusUsbHost)
+        assertTrue(c860.compactFlash)
+        val pageBytes = 528
+        val blockBytes = 32 * pageBytes
+        val blockData = 32 * 512
+        val blocks = 8192
+        val boot = 7 shl 20
+        val rootEnd = 60 shl 20
+        fun bootBlock(logical: Int): ByteArray {
+            val bytes = ByteArray(blockBytes) { -1 }
+            val words = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            val tag = 0x1000 or (logical shl 1)
+            for (offset in listOf(8, 10, 12))
+                words.putShort(512 + offset, (tag or (Integer.bitCount(tag) and 1)).toShort())
+            if (logical == 0x60000 / blockData) {
+                for ((i, part) in listOf(Triple(0, boot, "BOOT"), Triple(boot, rootEnd, "FSRO"),
+                    Triple(rootEnd, 64 shl 20, "FSRW")).withIndex()) {
+                    words.putInt(i * 16, part.first)
+                    words.putInt(i * 16 + 4, part.second)
+                    part.third.toByteArray().copyInto(bytes, i * 16 + 8)
+                }
+            } else {
+                "SHARP SL-series ".toByteArray().copyInto(bytes)
+                "SL-C860\u0000".toByteArray().copyInto(bytes, 0x30)
+            }
+            return bytes
+        }
+        val nand = File(folder, ZaurusImages.NAND)
+        val table = 0x60000 / blockData
+        val model = 0x68000 / blockData
+        RandomAccessFile(nand, "rw").use { file ->
+            file.setLength(blocks.toLong() * blockBytes)
+            for (logical in listOf(table, model)) {
+                file.seek(logical.toLong() * blockBytes)
+                file.write(bootBlock(logical))
+            }
+        }
+        assertNull(ZaurusImages.portableError(folder, saved = false, device = c860))
+        assertNotNull(ZaurusImages.portableError(folder, saved = false, device = c760))
+        assertNotNull(ZaurusImages.portableError(folder, saved = false, device = c1000))
+        fun recordAt(block: Int) = 16L + block * (16L + blockBytes)
+        RandomAccessFile(nand, "rw").use { file ->
+            file.setLength(0)
+            file.setLength(recordAt(blocks))
+            file.writeBytes("[I]JFFS2TOP:")
+            file.writeInt(Integer.reverseBytes(0x6a0000))
+            for (block in 0 until blocks) {
+                file.seek(recordAt(block))
+                file.writeInt(Integer.reverseBytes(block * blockData))
+                file.writeBytes(if (block == table || block == model) "[GL]" else "[GP]")
+            }
+            for (logical in listOf(table, model)) {
+                val bytes = bootBlock(logical)
+                file.seek(recordAt(logical) + 16)
+                for (page in 0 until 32) file.write(bytes, page * pageBytes, 512)
+                for (page in 0 until 32) file.write(bytes, page * pageBytes + 512, 16)
+            }
+        }
+        assertNull(ZaurusImages.portableError(folder, saved = false, device = c860))
+        RandomAccessFile(nand, "rw").use { file ->
+            file.seek(recordAt(blocks - 1) + 4)
+            file.writeBytes("JUNK")
+        }
+        assertNotNull(ZaurusImages.portableError(folder, saved = false, device = c860))
+    }
+
     @Test fun zaurusImportRejectsOversizedIdentity() {
         val archive = ByteArrayOutputStream()
         java.util.zip.ZipOutputStream(archive).use { zip ->
@@ -530,6 +603,28 @@ class SessionsLayoutTest {
         assertEquals(pending, sdSettleOf(dir, cf = true).full)
         sd.writeBytes(tinyFrondsdV2(3))
         assertNotNull(checkImportedSiblings(dir, frond, cfSwap = true))
+    }
+
+    @Test fun tosaJacketSidecarIsIndependentOfTheMainCard() {
+        val dir = tmp.newFolder("tosa-jacket")
+        fun card(kind: Long, name: String, generation: Long) =
+            put32(kind) + name.toByteArray(Charsets.US_ASCII).copyOf(32) +
+                put32(1) + put32(0) + ByteArray(32) + put64(512) + put64(512) + put64(generation)
+        fun session(device: String) = put32(0x19800819) + put32(9) +
+            device.toByteArray(Charsets.US_ASCII).copyOf(32) + put32(0) + put32(0) + ByteArray(40) + put32(2) +
+            card(6, ZaurusImages.EXTERNAL_CF, 2) + card(7, ZaurusImages.JACKET_CF, 3)
+        val frond = File(dir, "session.frond").apply { writeBytes(session(Device.ZAURUS_TOSA_ID)) }
+        File(dir, ZaurusImages.EXTERNAL_CF).writeBytes(tinyFrondsdV2(2))
+        val jacket = File(dir, ZaurusImages.JACKET_CF).apply { writeBytes(tinyFrondsdV2(3)) }
+        assertNull(checkImportedSiblings(dir, frond))
+        jacket.writeBytes(tinyFrondsdV2(2))
+        val pending = File(dir, "${ZaurusImages.JACKET_CF}.journal-3.full").apply { writeBytes(tinyFrondsdV2(3)) }
+        assertEquals(pending, sdSettleOf(dir, jacket = true).full)
+        assertNotNull(checkImportedSiblings(dir, frond))
+        jacket.writeBytes(pending.readBytes())
+        assertNull(checkImportedSiblings(dir, frond))
+        frond.writeBytes(session(Device.ZAURUS_ID))
+        assertNotNull(checkImportedSiblings(dir, frond))
     }
 
     @Test fun fiveMxCompactFlashRoundTripsAsACompactFlashSidecar() {

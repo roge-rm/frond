@@ -17,8 +17,9 @@ class PrintStore(
     private val heldFile = File(dir, "held.raw")
     private var counter = 0
     // Counts appends to the held file; a drop can be limited to the version that was printed.
-    var version = 0
-        private set
+    private val ledger = Printing.Ledger()
+    val version get() = ledger.version
+    internal suspend fun history() = lock.withLock { ledger.history() }
 
     init { dir.mkdirs() }
 
@@ -67,7 +68,7 @@ class PrintStore(
             return Poll.Failed(e.message ?: "Couldn't store the print.")
         }
         val size = heldFile.length()
-        version++
+        ledger.received(size)
         onHeld(size, version)
         Poll.Added(status.bytes, size, version, status.state)
     }
@@ -77,6 +78,7 @@ class PrintStore(
         val reply = request("clear")
         if (!reply.ok) return reply.message
         heldFile.delete()
+        ledger.finish(Printing.Outcome.Discarded)
         onHeld(0, version)
         null
     }
@@ -84,25 +86,28 @@ class PrintStore(
     // Drops the held file without asking the core, which has already thrown its job away.
     suspend fun dropLocal(onHeld: (Long, Int) -> Unit) = lock.withLock {
         heldFile.delete()
+        ledger.finish(Printing.Outcome.Discarded)
         onHeld(0, version)
     }
 
     // Runs copy with the held file; the job is dropped only when it returns normally.
-    suspend fun saveRaw(onHeld: (Long, Int) -> Unit, copy: (File) -> Unit): String? = lock.withLock {
+    suspend fun saveRaw(onHeld: (Long, Int) -> Unit, snapshot: Int = version, copy: (File) -> Unit): String? = lock.withLock {
         if (!heldFile.isFile) return "Nothing to save."
+        if (version != snapshot) return "The print job changed. Choose Save raw again."
         try {
             copy(heldFile)
         } catch (e: Exception) {
             return e.message ?: "Couldn't save the file."
         }
         heldFile.delete()
+        ledger.finish(Printing.Outcome.Raw, snapshot)
         onHeld(0, version)
         null
     }
 
     // Drops the held job after a print, unless more has arrived since the version that was printed.
     suspend fun dropIfVersion(printed: Int, onHeld: (Long, Int) -> Unit): Boolean = lock.withLock {
-        if (version != printed || !heldFile.isFile) return false
+        if (!heldFile.isFile || !ledger.finish(Printing.Outcome.Printed, printed)) return false
         heldFile.delete()
         onHeld(0, version)
         true

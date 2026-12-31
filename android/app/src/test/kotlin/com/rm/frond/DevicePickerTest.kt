@@ -48,19 +48,18 @@ class DevicePickerTest {
         val phones = DevicePicker.groups().single { it.first == "Sony Ericsson" }.second
         assertEquals(listOf("sonyericsson-p800", "sonyericsson-p900", "sonyericsson-p910"), phones.map { it.id })
         for (phone in phones) {
-            val p910 = phone.id == "sonyericsson-p910"
             assertTrue(phone.hardResetWorks)
             assertTrue(phone.memoryStick)
             assertTrue(phone.runs("speaker"))
             assertTrue(RunningBar.soundKey(phone))
             assertFalse(phone.lowLatencyAudio)
             assertTrue(phone.infrared)
-            assertEquals(p910, phone.bluetooth)
+            assertTrue(phone.bluetooth)
             assertNull(phone.reasonFor(Device.INFRARED))
-            assertEquals(if (p910) null else "Bluetooth contact beaming is unavailable.", phone.reasonFor(Device.BLUETOOTH))
+            assertNull(phone.reasonFor(Device.BLUETOOTH))
             val settings = MachineSettings(infrared = "link:peer", bluetooth = "link:peer").forDevice(phone)
             assertEquals("link:peer", settings.infrared)
-            assertEquals(if (p910) "link:peer" else BluetoothChoice.OFF, settings.bluetooth)
+            assertEquals("link:peer", settings.bluetooth)
         }
     }
 
@@ -76,7 +75,9 @@ class DevicePickerTest {
             ids("Sony CLIÉ"),
         )
         assertEquals(listOf("alphasmart-dana", "alphasmart-dana-wireless"), ids("AlphaSmart"))
-        assertEquals(listOf(Device.ZAURUS_ID, Device.ZAURUS_C1000_ID, "sharp-zaurus-sl-c3100",
+        assertEquals(listOf(Device.COLLIE_ID, Device.A300_ID, "sharp-zaurus-sl-b500", "sharp-zaurus-sl-c700",
+            "sharp-zaurus-sl-c750", "sharp-zaurus-sl-c760", "sharp-zaurus-sl-c860",
+            Device.ZAURUS_TOSA_ID, Device.ZAURUS_ID, Device.ZAURUS_C1000_ID, "sharp-zaurus-sl-c3100",
             Device.ZAURUS_C3200_ID), ids("Sharp"))
         assertEquals(
             listOf("pilot-1000", "pilot-5000", "pilot-professional", "pilot-personal", "pilot-2mb-upgrade", "pilot-original-2mb-upgrade",

@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include "savestate/savestateAll.h"
+#include "HardwareLab.h"
 
 // Palm Universal Wireless Keyboard (3169WW): 9600 baud, 8N2 infrared packets.
 // Model the bytes at the UART boundary; no guest event injection.
@@ -16,9 +17,17 @@ class IrKeyboard {
         if (!code || code>=128 || (down && !attached) || held[code]==down) return false;
         // Reserve a break-code slot for every held key. Overflow can reject a
         // new make code, but must never lose a release for an accepted press.
-        if (down && count+HeldCount()+2>capacity) return false;
-        if (count>=capacity) return false;
+        const auto reserved = down ? HeldCount() + 1 : 0;
+        if (count + reserved >= capacity) return false;
         queue[(head+count++)%capacity]=code | (down?0:0x80);
+        if (down) {
+            auto& repeat = frondLab::Current().keyboardRepeat;
+            while (repeat && count + reserved < capacity) {
+                queue[(head+count++)%capacity] = code;
+                --repeat;
+            }
+            repeat = 0;
+        }
         held[code]=down;
         return true;
     }
@@ -28,7 +37,12 @@ class IrKeyboard {
         if (!count || now<nextByteAt) return 0x100; // UART_CHAR_NONE
         const auto code=queue[head];
         const uint8_t packet[]={0xff,0xc0,code,uint8_t(code^0xff),uint8_t(code^0x67),0xc1};
-        const auto value=packet[byte++];
+        auto value=packet[byte++];
+        // Corrupt the check byte on the wire, leaving queued packets and saved state alone.
+        if (byte == 5 && frondLab::Current().keyboardCorrupt) {
+            --frondLab::Current().keyboardCorrupt;
+            value ^= 1;
+        }
         nextByteAt=now+1145834; // ceil(11 bits / 9600 baud) in guest nanoseconds
         if (byte==6) { byte=0; queue[head]=0; head=(head+1)%capacity; --count; }
         return value;

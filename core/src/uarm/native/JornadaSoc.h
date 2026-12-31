@@ -12,11 +12,12 @@
 
 class Jornada720Board;
 class Jornada820Board;
+namespace zaurus { class CollieBoard; }
 
 class JornadaSoc final : public SoC {
    public:
     static std::unique_ptr<JornadaSoc> Create(DeviceType5 device, std::vector<uint8_t> firmware,
-                                              uint32_t rtcStart, bool allowOther, std::string& error);
+                                              uint32_t rtcStart, bool allowOther, std::string& error, bool fast = false);
     ~JornadaSoc();
 
     void Reset() override;
@@ -32,6 +33,7 @@ class JornadaSoc final : public SoC {
     bool HeadphonesIn() const override { return headphones; }
     bool SetHeadphones(bool inserted) override;
     bool HasCompactFlashSlot() const override { return true; }
+    void SetSdWriteProtect(bool locked) override;
     bool InsertCompactFlash(bool writeProtected) override;
     void EjectCompactFlash() override;
     bool CompactFlashInserted() const override;
@@ -62,6 +64,8 @@ class JornadaSoc final : public SoC {
     void SetHostTimeLimit(bool on) { hostTimeLimit = on; }
     bool Halted() const { return halted; }
     std::string StopText() const { return machine->stopText(); }
+    bool IsCollie() const { return device == deviceTypeZaurusCollie; }
+    const char* PcLinkFirmwareError() const;
     Sa1110WinCeMachine& Machine() { return *machine; }
 
     void JamKey(KeyId key, uint32_t durationMsec) override;
@@ -83,15 +87,18 @@ class JornadaSoc final : public SoC {
     void OnSetAudioQueue(AudioQueue*) override {}
     void OnSetPcmOutputEnabled() override {}
     void OnSetPcmSuspended() override {}
-    void OnSdInsert() override {}
+    void OnSdInsert() override;
     void OnSdRemount() override {}
-    void OnSdEject() override {}
+    void OnSdEject() override;
 
    private:
     JornadaSoc(DeviceType5 device, std::vector<uint8_t> firmware, std::unique_ptr<Sa1110WinCeMachine> machine);
     bool Is820() const { return device == deviceTypeHpJornada820; }
     Jornada720Board& Board720();
     Jornada820Board& Board820();
+    zaurus::CollieBoard& BoardCollie();
+    unsigned ScanForKey(KeyId key) const;
+    bool SetPen(unsigned x, unsigned y, bool down);
     void StateChanged(bool loaded);
     void PumpInput();
     void PumpPen();
@@ -108,6 +115,7 @@ class JornadaSoc final : public SoC {
     struct Jam { unsigned scan; uint64_t until; };
     struct Input {
         std::bitset<128> keys;
+        std::bitset<2> collieOnKeys;
         std::vector<Jam> jams;
         unsigned releaseFrom = 128;
         bool left = false, right = false, releasePointer = false;

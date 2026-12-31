@@ -12,3 +12,10 @@ inline bool legacyCardLayout(uint64_t blocks, uint32_t& mult, uint32_t& size, bo
     size = (blocks >> (mult + 2)) - 1;
     return (uint64_t(1) << (mult + 2)) * (size + 1) == blocks;
 }
+
+// Any size an MMC card's CSD can give. Past 1 GiB the blocks are 1024 bytes, which only some slots take.
+inline bool mmcCardFits(uint64_t blocks, bool wideBlocks) {
+    uint32_t mult, size;
+    return legacyCardLayout(blocks, mult, size, true) ||
+           (wideBlocks && blocks % 2 == 0 && legacyCardLayout(blocks / 2, mult, size, true));
+}

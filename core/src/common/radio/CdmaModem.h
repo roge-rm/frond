@@ -14,6 +14,9 @@
 #include <utility>
 #include <vector>
 
+#include "MessagingCalls.h"
+#include "MessagingCentre.h"
+
 namespace frondModem { class PppServer; }
 namespace frondNet { class IpNetwork; }
 
@@ -67,7 +70,7 @@ public:
     }
     void SendVoice(int16_t sample);
     int16_t ReceiveVoice();
-    static constexpr uint32_t voiceRate = 8000;
+    static constexpr uint32_t voiceRate = MessagingCentre::Calls::voiceRate;
     void SetTrace(bool enabled) { trace = enabled; }
     void RestoreLinks();
     void BeforeReset();
@@ -189,8 +192,7 @@ private:
     uint8_t treo300ActiveProfile = 1;
     uint64_t nextNetworkPoll = 0;
     unsigned ioCheckpoints = 0;
-    std::deque<int16_t> voiceEcho;
-    bool echoing = false;
+    MessagingCentre::Calls calls;
 };
 
 }

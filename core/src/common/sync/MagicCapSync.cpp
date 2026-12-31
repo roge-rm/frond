@@ -8,6 +8,7 @@
 #include <set>
 #include <stdexcept>
 
+#include "PimRecovery.h"
 #include "Sha256.h"
 
 namespace frondSync {
@@ -255,6 +256,7 @@ void Merge(SyncProfile& profile, const Assignment& assignment, PimKind kind, Col
         check(profile.SavePimLink(scope, {guest.id, record.id, record.revision, guest.hash}, error));
         matched.insert(record.id);
         ++counts.downloaded;
+        return record.id;
     };
     auto remove = [&](uint32_t id) {
         const auto reply = request([&](Link& link) { return link.beginRemovePim(collection, id); });
@@ -272,11 +274,45 @@ void Merge(SyncProfile& profile, const Assignment& assignment, PimKind kind, Col
         ++counts.uploaded;
     };
 
+    PimRecovery recovery;
+    std::vector<PimRecord> unlinked;
+    if (action == PimAction::synchronize &&
+        std::any_of(guests.begin(), guests.end(), [&](const auto& row) { return !links.count(row.first); })) {
+        std::set<int64_t> linked;
+        for (const auto& [id, link] : links) linked.insert(link.recordId);
+        check(profile.ReadPimRecords(kind, false, unlinked, error));
+        for (const auto& local : unlinked)
+            if (!linked.count(local.id)) recovery.Add(local);
+        for (const auto& [id, guest] : guests) {
+            if (links.count(id)) continue;
+            recovery.Consider(id, guest.record, [&](const PimRecord& local) {
+                for (const auto& [name, value] : guest.record.fields)
+                    if (Field(local, name.c_str()) != value) return false;
+                return true;
+            });
+        }
+    }
+
     for (const auto& [id, guest] : guests) {
         const auto link = links.find(id);
         if (link == links.end()) {
             if (action == PimAction::desktopOverwrites) remove(id);
-            else incoming(guest, {});
+            else {
+                const auto [decision, local] = recovery.Find(id, guest.record);
+                if (!local) incoming(guest, {});
+                else if (decision == SyncDecision::both) {
+                    const auto added = incoming(guest, {});
+                    check(recovery.Remember(profile, added, error));
+                    ++counts.conflicts;
+                } else {
+                    matched.insert(local->id);
+                    if (decision != SyncDecision::defer) check(recovery.Remember(profile, local->id, error));
+                    if (decision == SyncDecision::handheld) incoming(guest, *local);
+                    if (decision == SyncDecision::computer) push(*local, id, &guest.record);
+                    if (decision == SyncDecision::apply)
+                        check(profile.SavePimLink(scope, {id, local->id, local->revision, guest.hash}, error));
+                }
+            }
             continue;
         }
         const auto record = profile.FindPimRecord(link->second.recordId);
@@ -326,7 +362,7 @@ void Merge(SyncProfile& profile, const Assignment& assignment, PimKind kind, Col
     std::vector<PimRecord> records;
     check(profile.ReadPimRecords(kind, false, records, error));
     for (const auto& record : records) {
-        if (record.archived || matched.count(record.id)) continue;
+        if (record.archived || matched.count(record.id) || recovery.Held(record.id)) continue;
         if (action == PimAction::handheldOverwrites) {
             check(profile.DeletePimRecord(record.id, record.revision, error));
             ++counts.deleted;

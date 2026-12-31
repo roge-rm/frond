@@ -9,7 +9,10 @@
 #include <sys/file.h>
 #include <unistd.h>
 #include <random>
+#include <tuple>
+#include <utility>
 
+#include "PwiNote.h"
 #include "Sha256.h"
 #include "vendor/sqlite/sqlite3.h"
 
@@ -103,6 +106,101 @@ bool Migrate(sqlite3* db, int version, const char* sql, std::string& error) {
     std::string ignored;
     Exec(db, "ROLLBACK", ignored);
     return false;
+}
+
+// Copies a database as it is now, with what's still in its WAL. The caller keeps others from writing meanwhile.
+bool CopyDb(const fs::path& from, const fs::path& to, std::string& error) {
+    std::error_code ec;
+    const fs::path part = to.string() + ".part";
+    for (const char* tail : {"", "-journal", "-wal", "-shm"}) fs::remove(part.string() + tail, ec);
+    sqlite3 *source = nullptr, *copy = nullptr;
+    bool ok = sqlite3_open_v2(from.string().c_str(), &source, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK &&
+              sqlite3_open_v2(part.string().c_str(), &copy, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr) == SQLITE_OK;
+    if (ok) {
+        auto* backup = sqlite3_backup_init(copy, "main", source, "main");
+        ok = backup && sqlite3_backup_step(backup, -1) == SQLITE_DONE;
+        ok = sqlite3_backup_finish(backup) == SQLITE_OK && ok;
+    }
+    if (ok) {
+        Query check(copy, "PRAGMA quick_check(1)");
+        ok = check.Row() && check.Text(0) == "ok" && SchemaVersion(copy) == SchemaVersion(source);
+    }
+    // A copy of its own, with no WAL beside it.
+    std::string ignored;
+    ok = ok && Exec(copy, "PRAGMA journal_mode=DELETE", ignored);
+    ok = sqlite3_close(copy) == SQLITE_OK && ok;
+    sqlite3_close(source);
+    if (ok) fs::rename(part, to, ec), ok = !ec;
+    if (ok) return true;
+    for (const char* tail : {"", "-journal", "-wal", "-shm"}) fs::remove(part.string() + tail, ec);
+    error = "The sync profile couldn't be copied before its upgrade. Nothing was changed. Check the free space.";
+    return false;
+}
+
+constexpr char heldTable[] =
+    "CREATE TABLE pim_held(scope TEXT NOT NULL, kind INTEGER NOT NULL, op TEXT NOT NULL, guest_id INTEGER NOT NULL CHECK(guest_id>0),"
+    " client_id TEXT NOT NULL, record_id INTEGER NOT NULL, base_revision INTEGER NOT NULL, base_hash TEXT NOT NULL,"
+    " hash TEXT NOT NULL, payload BLOB NOT NULL, codec TEXT NOT NULL, sync_key TEXT NOT NULL, received INTEGER NOT NULL,"
+    " state TEXT NOT NULL, PRIMARY KEY(scope,guest_id));"
+    "PRAGMA user_version=4;";
+
+// To version 4, with a copy of an older profile first. Nobody else writes from the copy to the commit.
+bool UpgradeToHeld(sqlite3* db, const fs::path& folder, bool made, bool& upgraded, std::string& error) {
+    if (!Exec(db, "BEGIN IMMEDIATE", error)) return false;
+    fs::path copy;
+    const auto run = [&] {
+        if (SchemaVersion(db) >= 4) return Exec(db, "COMMIT", error);
+        if (!made) {
+            std::error_code ec;
+            copy = folder / "profile-v3.db";
+            for (int n = 2; fs::exists(copy, ec); ++n) copy = folder / ("profile-v3-" + std::to_string(n) + ".db");
+            if (!CopyDb(folder / "profile.db", copy, error)) return copy.clear(), false;
+        }
+        if (!Exec(db, heldTable, error)) return false;
+        if (!made) {
+            Query note(db, "INSERT INTO meta(key,value) VALUES('older_copy',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value");
+            note.Bind(1, copy.filename().string());
+            Query log(db, "INSERT INTO log(device_key,time,text) VALUES('',?,?)");
+            log.Bind(1, NowSeconds()).Bind(2, "This profile was upgraded. Earlier versions of Frond can't open it any more, the old one is kept as " +
+                                                  copy.filename().string() + ".");
+            if (!note.Run() || !log.Run()) return error = LastError(db), false;
+        }
+        return Exec(db, "COMMIT", error);
+    };
+    if (run()) return upgraded = !copy.empty(), true;
+    std::string ignored;
+    Exec(db, "ROLLBACK", ignored);
+    std::error_code ec;
+    if (!copy.empty()) fs::remove(copy, ec);
+    return false;
+}
+
+// What's held in the profile at this path, of one device or of all. Nothing for one that can't be read.
+std::vector<HeldCount> HeldAt(const fs::path& path, const std::string& deviceKey) {
+    std::vector<HeldCount> out;
+    std::error_code ec;
+    sqlite3* db = nullptr;
+    if (fs::exists(path, ec) && sqlite3_open_v2(path.string().c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK) {
+        sqlite3_busy_timeout(db, 5000);
+        Query q(db, "SELECT scope,kind,sum(op='add'),sum(op='edit'),sum(op='delete') FROM pim_held GROUP BY scope,kind ORDER BY scope,kind");
+        while (q.Row()) {
+            // The scope is "airsync:<device>/<folder>".
+            const auto scope = q.Text(0);
+            const auto from = scope.find(':') + 1;
+            const auto device = scope.substr(from, scope.rfind('/') - from);
+            if (deviceKey.empty() || device == deviceKey)
+                out.push_back({device, PimKind(q.Int(1)), unsigned(q.Int(2)), unsigned(q.Int(3)), unsigned(q.Int(4))});
+        }
+    }
+    sqlite3_close_v2(db);
+    return out;
+}
+
+std::string HeldText(const std::vector<HeldCount>& held, const char* what) {
+    unsigned count = 0;
+    for (const auto& h : held) count += h.adds + h.edits + h.removes;
+    return std::to_string(count) + (count == 1 ? " change from the handheld waits" : " changes from the handheld wait") +
+           " for a decision in " + what + ". Sync it and decide first.";
 }
 
 uint32_t RandomId() {
@@ -247,11 +345,13 @@ bool SyncLibrary::RenameProfile(int64_t id, const std::string& name, std::string
     return true;
 }
 
-bool SyncLibrary::DeleteProfile(int64_t id, std::string& error) {
+bool SyncLibrary::DeleteProfile(int64_t id, std::string& error, bool dropHeld) {
     ProfileSyncLock lock;
     if (!lock.Acquire(root, id, error)) return false;
     auto profile = FindProfile(id);
     if (!profile) return error = "No such profile.", false;
+    if (const auto held = HeldAt(fs::path(ProfilePath(*profile)) / "profile.db", {}); !held.empty() && !dropHeld)
+        return error = HeldText(held, "this profile"), false;
     Query q(db, "DELETE FROM profile WHERE id=?");
     q.Bind(1, id);
     if (!q.Run()) return error = LastError(db), false;
@@ -275,10 +375,18 @@ std::vector<Assignment> SyncLibrary::Assignments() {
     return out;
 }
 
-bool SyncLibrary::Assign(const std::string& deviceKey, int64_t profileId, std::string& error, const std::string& kind) {
+std::vector<HeldCount> SyncLibrary::Held(const std::string& deviceKey) {
+    const auto assigned = FindAssignment(deviceKey);
+    const auto profile = assigned ? FindProfile(assigned->profileId) : std::nullopt;
+    return profile ? HeldAt(fs::path(ProfilePath(*profile)) / "profile.db", deviceKey) : std::vector<HeldCount>();
+}
+
+bool SyncLibrary::Assign(const std::string& deviceKey, int64_t profileId, std::string& error, const std::string& kind, bool leaveHeld) {
     if (!FindProfile(profileId)) return error = "No such profile.", false;
     auto current = FindAssignment(deviceKey);
     if (current && current->profileId == profileId && (kind.empty() || current->kind == kind)) return true;
+    if (current && current->profileId != profileId && !leaveHeld)
+        if (const auto held = Held(deviceKey); !held.empty()) return error = HeldText(held, "its profile"), false;
     Assignment a = current.value_or(Assignment{});
     a.deviceKey = deviceKey;
     a.slowNext = current && (current->profileId != profileId || current->slowNext);
@@ -319,7 +427,9 @@ bool SyncLibrary::FinishAssignment(const Assignment& a, std::string& error) {
     return true;
 }
 
-bool SyncLibrary::Unassign(const std::string& deviceKey, std::string& error) {
+bool SyncLibrary::Unassign(const std::string& deviceKey, std::string& error, bool leaveHeld) {
+    if (!leaveHeld)
+        if (const auto held = Held(deviceKey); !held.empty()) return error = HeldText(held, "its profile"), false;
     Query q(db, "DELETE FROM assignment WHERE device_key=?");
     q.Bind(1, deviceKey);
     if (!q.Run()) return error = LastError(db), false;
@@ -333,6 +443,7 @@ void SyncProfile::Close() {
     if (db) sqlite3_close_v2(db);
     db = nullptr;
     pcId = 0;
+    upgraded = durable = false;
 }
 
 bool SyncProfile::Open(const std::string& folder, std::string& error) {
@@ -396,6 +507,20 @@ bool SyncProfile::Open(const std::string& folder, std::string& error) {
                   "INSERT INTO install_queue SELECT * FROM install_queue_old;"
                   "DROP TABLE install_queue_old;"
                   "PRAGMA user_version=3;", error)) {
+        Close();
+        return false;
+    }
+    if (version < 4 && !UpgradeToHeld(db, folder, version < 1, upgraded, error)) {
+        Close();
+        return false;
+    }
+    // Optional tables. Older versions can still edit the profile and invalidate undo by revision.
+    if (!Exec(db,
+              "CREATE TABLE IF NOT EXISTS pim_separate(a INTEGER NOT NULL REFERENCES pim_record(id),"
+              " b INTEGER NOT NULL REFERENCES pim_record(id),PRIMARY KEY(a,b),CHECK(a<b));"
+              "CREATE TABLE IF NOT EXISTS pim_undo_separate(a INTEGER NOT NULL, b INTEGER NOT NULL,PRIMARY KEY(a,b));"
+              "CREATE TABLE IF NOT EXISTS pim_undo(id INTEGER PRIMARY KEY REFERENCES pim_record(id),"
+              " revision INTEGER NOT NULL,category TEXT NOT NULL,payload BLOB NOT NULL);", error)) {
         Close();
         return false;
     }
@@ -537,12 +662,36 @@ bool SyncProfile::DeleteBackup(const std::string& deviceKey, const std::string& 
     return true;
 }
 
-bool IsCabFileName(const std::string& name) {
-    if (name.size() <= 4 || name[name.size() - 4] != '.') return false;
-    const auto end = name.size();
-    return (name[end - 3] == 'c' || name[end - 3] == 'C') &&
-           (name[end - 2] == 'a' || name[end - 2] == 'A') &&
-           (name[end - 1] == 'b' || name[end - 1] == 'B');
+static bool HasExtension(const std::string& name, const char* extension) {
+    if (name.size() <= 4) return false;
+    for (size_t i = 0; i < 4; ++i) {
+        const char c = name[name.size() - 4 + i];
+        if ((c >= 'A' && c <= 'Z' ? char(c + 32) : c) != extension[i]) return false;
+    }
+    return true;
+}
+bool IsCabFileName(const std::string& name) { return HasExtension(name, ".cab"); }
+bool IsSisFileName(const std::string& name) { return HasExtension(name, ".sis"); }
+std::string InstallTarget(const std::string& name) { return IsCabFileName(name) ? "cab" : IsSisFileName(name) ? "sis" : "ram"; }
+
+std::string SisProblem(const Bytes& file) {
+    const auto word = [&](size_t at) {
+        return uint32_t(file[at]) | uint32_t(file[at + 1]) << 8 | uint32_t(file[at + 2]) << 16 | uint32_t(file[at + 3]) << 24;
+    };
+    if (file.size() >= 16 && word(0) == 0x10201a7a) return "This .sis is for Symbian OS 9 and doesn't go on this phone.";
+    if (file.size() >= 16 && word(4) == 0x1000006d && word(8) == 0x10000419) return "This .sis is for EPOC Release 5 and doesn't go on this phone.";
+    if (file.size() < 100 || file.size() >= 64u << 20 || word(4) != 0x10003a12 || word(8) != 0x10000419) return "This isn't a Symbian .sis file.";
+    // Bytes 16 and 17 are a CRC-16 of the rest. A signed file, with its signature's place in byte 68, is left to the phone.
+    uint16_t crc = 0;
+    for (size_t i = 0; i < file.size(); ++i) {
+        if (i == 16 || i == 17) continue;
+        crc = uint16_t(crc >> 8 | crc << 8) ^ file[i];
+        crc ^= (crc & 0xff) >> 4;
+        crc ^= uint16_t(crc << 12);
+        crc ^= uint16_t((crc & 0xff) << 5);
+    }
+    if (!word(68) && crc != (word(16) & 0xffff)) return "This .sis file is damaged. Get another copy of it.";
+    return {};
 }
 
 bool SyncProfile::QueueInstall(const std::string& deviceKey, const std::string& fileName, const Bytes& file, InstallItem& out,
@@ -565,6 +714,12 @@ bool SyncProfile::AddInstall(const std::string& deviceKey, const std::string& fi
             file.size() < 36 || file.size() > 64 * 1024 * 1024 ||
             !std::equal(file.begin(), file.begin() + 4, "MSCF"))
             return error = "Choose a valid Windows Mobile CAB file.", false;
+        name = fileName;
+    } else if (target == "sis") {
+        if (!IsSisFileName(fileName) || fileName.size() > 200 || fileName.find_first_of("/\\:") != std::string::npos)
+            return error = "Choose a .sis file.", false;
+        error = SisProblem(file);
+        if (!error.empty()) return false;
         name = fileName;
     } else {
         if (target != "ram") return error = "Installing to a card isn't done yet.", false;
@@ -734,6 +889,15 @@ std::string SyncProfile::DeviceValue(const std::string& deviceKey, const std::st
     return q.Row() ? q.Text(0) : std::string();
 }
 
+std::vector<std::string> SyncProfile::DeviceValueNames(const std::string& deviceKey, const std::string& prefix, std::string& error) {
+    Query q(db, "SELECT key FROM device_value WHERE device_key=? AND substr(key,1,length(?))=? AND value<>'' ORDER BY key");
+    q.Bind(1, deviceKey).Bind(2, prefix).Bind(3, prefix);
+    std::vector<std::string> names;
+    while (q.Row()) names.push_back(q.Text(0));
+    if (sqlite3_errcode(db) != SQLITE_DONE) error = LastError(db);
+    return names;
+}
+
 bool SyncProfile::HasDeviceValue(const std::string& deviceKey, const std::string& key) {
     Query q(db, "SELECT 1 FROM device_value WHERE device_key=? AND key=?");
     q.Bind(1, deviceKey).Bind(2, key);
@@ -862,7 +1026,7 @@ bool SyncProfile::SavePimRecord(PimRecord& r, std::string& error) {
         .Bind(4, r.deleted ? 1 : 0).BindBlob(5, PimPayload(r)).Bind(6, int(r.kind));
     if (existing) q.Bind(7, r.id).Bind(8, r.revision);
     if (!q.Row()) {
-        error = existing && sqlite3_errcode(db) == SQLITE_DONE ? "The record changed. Open it again." : LastError(db);
+        error = existing && sqlite3_errcode(db) == SQLITE_DONE ? pimRecordChanged : LastError(db);
         return false;
     }
     const int64_t id = q.Int(0), revision = q.Int(1);
@@ -876,8 +1040,268 @@ bool SyncProfile::DeletePimRecord(int64_t id, int64_t revision, std::string& err
     Query q(db, "UPDATE pim_record SET deleted=1, revision=revision+1 WHERE id=? AND revision=? AND deleted=0");
     q.Bind(1, id).Bind(2, revision);
     if (!q.Run()) return error = LastError(db), false;
-    if (sqlite3_changes(db) == 0) return error = "The record changed. Open it again.", false;
+    if (sqlite3_changes(db) == 0) return error = pimRecordChanged, false;
     return true;
+}
+
+bool SyncProfile::KeepSeparate(int64_t a, int64_t b, std::string& error) {
+    Query q(db, "INSERT INTO pim_separate(a,b) VALUES(?,?) ON CONFLICT(a,b) DO NOTHING");
+    q.Bind(1, std::min(a, b)).Bind(2, std::max(a, b));
+    if (!q.Run()) return error = LastError(db), false;
+    return true;
+}
+
+namespace {
+using RecordPair = std::pair<int64_t, int64_t>;
+
+bool Identical(const PimRecord& a, const PimRecord& b) {
+    return a.kind == b.kind && a.category == b.category && a.fields == b.fields && a.extras == b.extras;
+}
+
+// Additional clues for entries whose title changed. Only used to suggest a pair for review.
+std::vector<std::string> DuplicateKeys(const PimRecord& r) {
+    auto keys = PimMatchKeys(r);
+    const auto field = [&](const char* key) {
+        const auto it = r.fields.find(key);
+        return it == r.fields.end() ? std::string() : it->second;
+    };
+    const auto note = field("note");
+    if (note.size() >= 24) keys.push_back("note:" + note);
+    if (r.kind == PimKind::contacts && !field("birthday").empty() && !field("street").empty())
+        keys.push_back("home:" + field("birthday") + "\n" + field("street"));
+    if (r.kind == PimKind::calendar && !field("startTime").empty() && !field("date").empty() && !field("location").empty())
+        keys.push_back("where:" + field("date") + "/" + field("startTime") + "/" + field("location"));
+    if (r.kind == PimKind::memos) {
+        const auto text = field("text");
+        const auto line = text.find('\n');
+        if (line != text.npos && text.size() - line > 24) keys.push_back("body:" + text.substr(line + 1));
+    }
+    return keys;
+}
+
+struct DuplicateState {
+    std::set<RecordPair> separate;
+    std::set<int64_t> pending;
+
+    bool Read(sqlite3* db, std::string& error) {
+        Query pairs(db, "SELECT a,b FROM pim_separate");
+        while (pairs.Row()) separate.emplace(pairs.Int(0), pairs.Int(1));
+        if (sqlite3_errcode(db) != SQLITE_DONE) return error = LastError(db), false;
+        Query busy(db, "SELECT record_id,'' FROM pim_pending UNION ALL SELECT record_id,"
+                       " CASE WHEN op='add' AND record_id>0 THEN base_hash ELSE '' END FROM pim_held");
+        while (busy.Row()) {
+            pending.insert(busy.Int(0));
+            // A held AirSync add can have several possible matches.
+            const auto ids = busy.Text(1);
+            const auto end = ids.data() + ids.size();
+            bool second = false;
+            for (auto at = ids.data(); at < end;) {
+                if (*at == '|' && !second) {
+                    second = true;
+                    ++at;
+                    continue;
+                }
+                int64_t id;
+                const auto n = std::from_chars(at, end, id);
+                if (n.ec != std::errc() || (n.ptr != end && *n.ptr != ',' && *n.ptr != '|')) return error = "Invalid pending record.", false;
+                pending.insert(id);
+                if (n.ptr == end) break;
+                at = n.ptr + (*n.ptr == ',');
+            }
+        }
+        if (sqlite3_errcode(db) != SQLITE_DONE) return error = LastError(db), false;
+        return true;
+    }
+    bool Eligible(const PimRecord& r) const {
+        return !r.secret && !r.deleted && !r.archived && !pending.count(r.id);
+    }
+    bool Apart(int64_t a, int64_t b) const { return separate.count(std::minmax(a, b)); }
+};
+
+bool UndoReady(sqlite3* db, const DuplicateState& state, bool& ready, std::string& error) {
+    Query q(db, "SELECT u.id,u.revision=r.revision AND NOT r.secret AND NOT r.archived"
+                " FROM pim_undo u LEFT JOIN pim_record r ON u.id=r.id");
+    ready = false;
+    while (q.Row()) {
+        ready = q.Int(1) && !state.pending.count(q.Int(0));
+        if (!ready) return true;
+    }
+    if (sqlite3_errcode(db) != SQLITE_DONE) return error = LastError(db), false;
+    return true;
+}
+
+template <class Work>
+bool EditDuplicates(SyncProfile& profile, std::string& error, Work work) {
+    if (!profile.BeginPimChange(error, true)) return false;
+    struct Guard {
+        SyncProfile& profile;
+        bool done{false};
+        ~Guard() { if (!done) profile.RollBackPimChange(); }
+    } guard{profile};
+    guard.done = work() && profile.CommitPimChange(error);
+    return guard.done;
+}
+}  // namespace
+
+bool SyncProfile::FindDuplicates(std::vector<PimDuplicate>& pairs, bool& canUndo, std::string& error,
+                                 bool* more, size_t skip) {
+    pairs.clear();
+    canUndo = false;
+    if (more) *more = false;
+    DuplicateState state;
+    if (!state.Read(db, error) || !UndoReady(db, state, canUndo, error)) return false;
+    // Many people may share a business number. Copy only one page, including any attachments.
+    size_t bytes = 0;
+    const auto size = [](const PimRecord& r) {
+        size_t n = r.category.size();
+        for (const auto& [key, value] : r.fields) n += 96 + key.size() + value.size();
+        for (const auto& [key, value] : r.extras) n += 96 + key.size() + value.size();
+        return n;
+    };
+    const auto emitPair = [&](const PimRecord& a, const PimRecord& b, bool exact) {
+        if (skip) {
+            --skip;
+            return true;
+        }
+        bytes += size(a) + size(b);
+        if (pairs.size() >= 100 || (!pairs.empty() && bytes > 8 * 1024 * 1024)) {
+            if (more) *more = true;
+            return false;
+        }
+        pairs.push_back({a, b, exact});
+        return true;
+    };
+    const auto less = [](const PimRecord* a, const PimRecord* b) {
+        return std::tie(a->category, a->fields, a->extras) < std::tie(b->category, b->fields, b->extras);
+    };
+    for (bool exact : {true, false}) {
+        for (auto kind : {PimKind::contacts, PimKind::calendar, PimKind::tasks, PimKind::memos}) {
+            std::vector<PimRecord> records;
+            if (!ReadPimRecords(kind, false, records, error)) return false;
+            struct Group {
+                const PimRecord* first;
+                std::set<int64_t> excluded;
+            };
+            std::map<const PimRecord*, std::vector<Group>, decltype(less)> groups(less);
+            std::map<std::string, std::vector<const PimRecord*>> index;
+            for (const auto& r : records) {
+                if (!state.Eligible(r)) continue;
+                auto& matches = groups[&r];
+                auto group = std::find_if(matches.begin(), matches.end(),
+                                          [&](const Group& g) { return !g.excluded.count(r.id); });
+                if (group == matches.end()) {
+                    matches.push_back({&r, {}});
+                    group = std::prev(matches.end());
+                }
+                // Exclusions apply to the whole batch, including records merged into the same survivor.
+                for (auto i = state.separate.lower_bound({r.id, 0}); i != state.separate.end() && i->first == r.id; ++i)
+                    group->excluded.insert(i->second);
+                if (group->first != &r) {
+                    if (exact && !emitPair(*group->first, r, true)) return true;
+                    continue;
+                }
+                if (exact) continue;
+                std::set<int64_t> seen;
+                for (const auto& key : DuplicateKeys(r)) {
+                    auto& previous = index[key];
+                    for (const auto* a : previous) {
+                        if (a == &r || !seen.insert(a->id).second || state.Apart(a->id, r.id) || Identical(*a, r)) continue;
+                        if (!emitPair(*a, r, false)) return true;
+                    }
+                    previous.push_back(&r);
+                }
+            }
+        }
+    }
+    return true;
+}
+
+bool SyncProfile::ResolveDuplicates(const std::vector<PimDuplicate>& pairs, bool keepSeparate, std::string& error) {
+    if (pairs.empty()) return error = "Choose a pair of records.", false;
+    return EditDuplicates(*this, error, [&] {
+        DuplicateState state;
+        if (!state.Read(db, error)) return false;
+        std::map<int64_t, PimRecord> winners;
+        std::map<int64_t, int64_t> losers;
+        for (const auto& pair : pairs) {
+            const auto a = FindPimRecord(pair.a.id), b = FindPimRecord(pair.b.id);
+            if (!a || !b || a->kind != b->kind || a->id == b->id || a->revision != pair.a.revision ||
+                b->revision != pair.b.revision || !state.Eligible(*a) || !state.Eligible(*b) || state.Apart(a->id, b->id) ||
+                pair.exact != Identical(*a, *b) || (!pair.exact && pairs.size() > 1))
+                return error = pimRecordChanged, false;
+            if (!pair.exact) {
+                const auto first = DuplicateKeys(*a), second = DuplicateKeys(*b);
+                if (std::none_of(first.begin(), first.end(), [&](const auto& key) {
+                        return std::find(second.begin(), second.end(), key) != second.end();
+                    })) return error = pimRecordChanged, false;
+            }
+            if (keepSeparate) {
+                if (!KeepSeparate(a->id, b->id, error)) return false;
+                continue;
+            }
+            if (losers.count(a->id) || winners.count(b->id) || !losers.emplace(b->id, a->id).second)
+                return error = pimRecordChanged, false;
+            auto& winner = winners.emplace(a->id, *a).first->second;
+            if (winner.category.empty()) winner.category = b->category;
+            for (const auto& [key, value] : b->fields)
+                if (winner.fields[key].empty()) winner.fields[key] = value;
+            for (const auto& [key, value] : b->extras)
+                if (!winner.extras.count(key) || (key != noteTextField && winner.extras[key].empty()))
+                    winner.extras[key] = value;
+        }
+        if (keepSeparate) return true;
+        if (!Exec(db, "DELETE FROM pim_undo; DELETE FROM pim_undo_separate;", error)) return false;
+        // A pair kept separate must stay separate even when one of them is folded into a third record.
+        const auto survivor = [&](int64_t id) { return losers.count(id) ? losers.at(id) : id; };
+        for (const auto& [a, b] : state.separate) {
+            if (!losers.count(a) && !losers.count(b)) continue;
+            if (survivor(a) == survivor(b)) return error = pimRecordChanged, false;
+            const auto left = std::min(survivor(a), survivor(b)), right = std::max(survivor(a), survivor(b));
+            if (state.Apart(left, right)) continue;
+            if (!KeepSeparate(left, right, error)) return false;
+            Query inherited(db, "INSERT OR IGNORE INTO pim_undo_separate VALUES(?,?)");
+            inherited.Bind(1, left).Bind(2, right);
+            if (!inherited.Run()) return error = LastError(db), false;
+        }
+        const auto backup = [&](int64_t id, bool changed) {
+            Query copy(db, "INSERT INTO pim_undo SELECT id,revision+?,category,payload FROM pim_record WHERE id=?");
+            copy.Bind(1, changed).Bind(2, id);
+            if (!copy.Run() || sqlite3_changes(db) != 1) return error = LastError(db), false;
+            return true;
+        };
+        for (auto& [id, winner] : winners) {
+            const bool changed = !pairs.front().exact;
+            if (!backup(id, changed) || (changed && !SavePimRecord(winner, error))) return false;
+        }
+        for (const auto& pair : pairs) {
+            if (!backup(pair.b.id, true)) return false;
+            const auto& extras = winners.at(pair.a.id).extras;
+            auto removed = FindPimRecord(pair.b.id);
+            if (!removed) return error = pimRecordChanged, false;
+            // A deleted memo must never remove the surviving memo's file on the next sync.
+            if (removed->kind == PimKind::memos && removed->extras.count(noteFileField) &&
+                extras.count(noteFileField) && extras.at(noteFileField) == removed->extras.at(noteFileField)) {
+                removed->extras.erase(noteFileField);
+                removed->extras.erase(noteTextField);
+                removed->deleted = true;
+                if (!SavePimRecord(*removed, error)) return false;
+            } else if (!DeletePimRecord(pair.b.id, pair.b.revision, error)) return false;
+        }
+        return true;
+    });
+}
+
+bool SyncProfile::UndoDuplicates(std::string& error) {
+    return EditDuplicates(*this, error, [&] {
+        DuplicateState state;
+        bool ready;
+        if (!state.Read(db, error) || !UndoReady(db, state, ready, error)) return false;
+        if (!ready) return error = "The merged records have changed. Scan for duplicates again.", false;
+        return Exec(db, "UPDATE pim_record SET (category,payload)=(SELECT category,payload FROM pim_undo WHERE id=pim_record.id),"
+                        " deleted=0,revision=revision+1 WHERE id IN (SELECT id FROM pim_undo);"
+                        "DELETE FROM pim_separate WHERE (a,b) IN (SELECT a,b FROM pim_undo_separate);"
+                        "DELETE FROM pim_undo_separate; DELETE FROM pim_undo;", error);
+    });
 }
 
 PimAction SyncProfile::GetPimAction(const std::string& deviceKey, PimKind kind) {
@@ -979,11 +1403,80 @@ bool SyncProfile::AdvanceMagicCapCheckpoint(const std::string& scope, const std:
     return true;
 }
 
-bool SyncProfile::BeginPimChange(std::string& error) { return Exec(db, "BEGIN IMMEDIATE", error); }
-bool SyncProfile::CommitPimChange(std::string& error) { return Exec(db, "COMMIT", error); }
+std::string SyncProfile::OlderCopy() {
+    Query q(db, "SELECT value FROM meta WHERE key='older_copy'");
+    return q.Row() ? q.Text(0) : std::string();
+}
+
+std::string SyncProfile::UpgradeNote() {
+    return upgraded ? "The sync profile was upgraded. Earlier versions of Frond can't open it any more, the old one is kept as " +
+                          OlderCopy() + "." : std::string();
+}
+
+constexpr const char* heldOps[] = {"add", "edit", "delete"};
+
+std::vector<PimHeld> SyncProfile::HeldChanges(const std::string& scope, std::string& error) {
+    Query q(db, "SELECT kind,op,guest_id,client_id,record_id,base_revision,base_hash,hash,payload,codec,sync_key,received"
+                " FROM pim_held WHERE scope=? ORDER BY received,guest_id");
+    q.Bind(1, scope);
+    std::vector<PimHeld> out;
+    while (q.Row()) {
+        const auto op = q.Text(1);
+        const auto known = std::find(std::begin(heldOps), std::end(heldOps), op);
+        if (known == std::end(heldOps) || q.Int(0) < 0 || q.Int(0) > int(PimKind::memos)) return error = "Invalid held change in the sync profile", out;
+        out.push_back({PimKind(q.Int(0)), PimHeld::Op(known - heldOps), q.Int(2), q.Text(3), q.Int(4), q.Int(5), q.Text(6),
+                       q.Text(7), q.Blob(8), q.Text(9), q.Text(10), q.Int(11)});
+    }
+    if (sqlite3_errcode(db) != SQLITE_DONE) error = LastError(db);
+    return out;
+}
+
+bool SyncProfile::SaveHeldChange(const std::string& scope, const PimHeld& h, std::string& error) {
+    Query q(db, "INSERT INTO pim_held(scope,kind,op,guest_id,client_id,record_id,base_revision,base_hash,hash,payload,codec,"
+                "sync_key,received,state) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'held') ON CONFLICT(scope,guest_id) DO UPDATE SET"
+                " op=excluded.op,client_id=excluded.client_id,record_id=excluded.record_id,base_revision=excluded.base_revision,"
+                "base_hash=excluded.base_hash,hash=excluded.hash,payload=excluded.payload,codec=excluded.codec,"
+                "sync_key=excluded.sync_key,received=excluded.received,state=excluded.state");
+    q.Bind(1, scope).Bind(2, int(h.kind)).Bind(3, heldOps[int(h.op)]).Bind(4, h.guestId).Bind(5, h.clientId).Bind(6, h.recordId)
+        .Bind(7, h.baseRevision).Bind(8, h.baseHash).Bind(9, h.hash).BindBlob(10, h.payload).Bind(11, h.codec).Bind(12, h.syncKey)
+        .Bind(13, h.received);
+    if (!q.Run()) return error = LastError(db), false;
+    return true;
+}
+
+bool SyncProfile::RemoveHeldChange(const std::string& scope, int64_t guestId, std::string& error) {
+    Query q(db, "DELETE FROM pim_held WHERE scope=? AND guest_id=?");
+    q.Bind(1, scope).Bind(2, guestId);
+    if (!q.Run()) return error = LastError(db), false;
+    return true;
+}
+
+bool SyncProfile::ReservePimRecord(PimKind kind, PimRecord& record, std::string& error) {
+    record = {};
+    record.kind = kind;
+    record.deleted = true;
+    return SavePimRecord(record, error);
+}
+
+// The pragma does nothing inside a transaction.
+bool SyncProfile::BeginPimChange(std::string& error, bool onDisk) {
+    if (onDisk && !Exec(db, "PRAGMA synchronous=FULL", error)) return false;
+    durable = onDisk;
+    if (Exec(db, "BEGIN IMMEDIATE", error)) return true;
+    std::string ignored;
+    if (std::exchange(durable, false)) Exec(db, "PRAGMA synchronous=NORMAL", ignored);
+    return false;
+}
+bool SyncProfile::CommitPimChange(std::string& error) {
+    if (!Exec(db, "COMMIT", error)) return false;
+    std::string ignored;
+    if (std::exchange(durable, false)) Exec(db, "PRAGMA synchronous=NORMAL", ignored);
+    return true;
+}
 void SyncProfile::RollBackPimChange() {
     std::string ignored;
     Exec(db, "ROLLBACK", ignored);
+    if (std::exchange(durable, false)) Exec(db, "PRAGMA synchronous=NORMAL", ignored);
 }
 
 }  // namespace frondSync

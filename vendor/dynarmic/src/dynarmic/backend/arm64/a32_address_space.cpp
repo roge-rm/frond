@@ -310,7 +310,9 @@ IR::Block A32AddressSpace::GenerateIR(IR::LocationDescriptor descriptor, A32::Tr
     A32::LoopTrace trace;
     if (A32::TraceLoop(conf, options, A32::LocationDescriptor{descriptor})) options.loop_trace = &trace;
     if (conf.frond_learn_calls) options.frond_plain_head = &head;
-    IR::Block ir_block = A32::Translate(A32::LocationDescriptor{descriptor}, tcb, options);
+    IR::Block ir_block = conf.frond_translate
+            ? conf.frond_translate(descriptor, conf.callbacks)
+            : A32::Translate(A32::LocationDescriptor{descriptor}, tcb, options);
     if (trace.size) ir_block.frond_loop = A32::MatchLoop(trace, ir_block, tcb, conf);
     ir_block.frond_learn_call = head == 0xe1a0c00d;  // MOV ip, sp
 

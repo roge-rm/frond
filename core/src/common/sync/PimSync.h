@@ -18,12 +18,6 @@ struct PalmPimDatabase {
 
 std::vector<PalmPimDatabase> SelectPalmPimDatabases(const std::vector<DbInfo>& list);
 
-// Scope binds IDs to a device, user and wire database. Only a completed conduit can use
-// incremental reads on its next run.
-bool SyncPalmPim(DlpClient& dlp, SyncProfile& profile, const std::string& deviceKey,
-                 const std::string& userKey, const PalmPimDatabase& database, bool fast,
-                 PimSyncCounts& counts, std::string& error);
-
 }  // namespace frondSync
 
 #endif

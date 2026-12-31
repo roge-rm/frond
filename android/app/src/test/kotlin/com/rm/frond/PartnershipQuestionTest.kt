@@ -16,6 +16,18 @@ class PartnershipQuestionTest {
         assertFalse(PartnershipQuestion.open("off"))
     }
 
+    @Test fun matchComparesMissingAndChangedFieldsAndKeepsAllowedChoices() {
+        val match = SyncMatch(org.json.JSONObject("""
+            {"id":"5","kind":"contacts","allowed":["defer","handheld"],
+             "computer":{"name":"A","number":"1","note":""},"device":{"name":"A","number":"2"}}
+        """))
+        assertEquals("5", match.id)
+        assertEquals(setOf("defer", "handheld"), match.allowed)
+        assertEquals(listOf("note", "number"), match.fields.filter { it.differs }.map { it.key })
+        assertEquals("2", match.fields.last().device)
+        assertEquals("1", match.fields.last().computer)
+    }
+
     @Test fun answersMatchTheCoreCommand() {
         assertEquals("activesync-answer", PartnershipQuestion.ANSWER_COMMAND)
         assertEquals("set-up", PartnershipQuestion.answer(true))

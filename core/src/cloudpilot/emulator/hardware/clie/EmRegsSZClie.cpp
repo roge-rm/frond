@@ -1,4 +1,6 @@
 #include "EmRegsSZClie.h"
+#include "HardwareLab.h"
+#include "SonyRemote.h"
 
 #include "EmRegsSonyDSP.h"
 
@@ -41,7 +43,7 @@ void EmRegsSzClie::SetHold(bool on) {
 
 uint8 EmRegsSzClie::PortPInputs() const {
     // Remote disconnected (PP3), Hold released (PP1) and DC power absent (PP7) read high.
-    uint8 value = 0x08;
+    uint8 value = frondRemote::Detect(frondLab::Current().remoteOnline);
     if (!Hold()) value |= 0x02;
     if (!gBattery.charging) value |= 0x80;
     if (fKeyBits & kJogUp) value |= 0x20;

@@ -40,7 +40,7 @@ class SpringboardGps {
         std::array<char, 32> bytes{};
         command.copy(bytes.data(), bytes.size());
         chunk.PutBuffer(bytes.data(), bytes.size());
-        chunk.PutString(useHost ? std::string() : data.substr(nextByte), 1024);
+        chunk.PutString(useHost || hostData ? std::string() : data.substr(nextByte), 1024);
     }
 
     template <typename T>
@@ -52,6 +52,7 @@ class SpringboardGps {
         manualPosition = {lat, lon};
         useHost = chunk.GetBool();
         hostPosition.reset();
+        hostData = false;
         divisor = chunk.Get16();
         ier = chunk.Get8();
         lcr = chunk.Get8();
@@ -80,7 +81,7 @@ class SpringboardGps {
 
     frondGps::Coordinates manualPosition{481173000, 115166667};
     std::optional<frondGps::Coordinates> hostPosition;
-    bool useHost{};
+    bool useHost{}, hostData{};
     std::string data, command;
     size_t nextByte{}, ready{};
     uint64_t lastSecond{UINT64_MAX};

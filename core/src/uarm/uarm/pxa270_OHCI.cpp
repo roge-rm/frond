@@ -555,19 +555,24 @@ bool Pxa270Ohci::AccessRegister(unsigned index, bool write, uint32_t& value) {
 void Pxa270Ohci::ResetController() {
     Reset();
     ResetMedia();
+    if (internalDevice) internalDevice->Reset();
 }
 
 Pxa270Ohci::ControllerState Pxa270Ohci::CaptureControllerState() const {
-    return {registers, nextFrame, portResetAt, doneAt};
+    return {registers, nextFrame, portResetAt, doneAt, internalResetAt, defaultInternal};
 }
 
 bool Pxa270Ohci::RestoreControllerState(const ControllerState& state) {
     if (state.registers[revision] != 0x10 || (state.registers[hubA] & 0xff) != portCount ||
-        state.registers[frameNumber] > 0xffff || (state.registers[hcca] & 0xff)) return false;
+        state.registers[frameNumber] > 0xffff || (state.registers[hcca] & 0xff) ||
+        (!externalDma.internalPort && (state.internalResetAt || state.defaultInternal))) return false;
     registers = state.registers;
     nextFrame = state.nextFrame;
     portResetAt = state.portResetAt;
     doneAt = state.doneAt;
+    internalResetAt = state.internalResetAt;
+    defaultInternal = state.defaultInternal;
+    if (externalDma.internalPort) SyncIrq();
     return true;
 }
 
@@ -653,6 +658,20 @@ void Pxa270Ohci::SetDevice(Device* value) {
     SyncPort();
 }
 
+void Pxa270Ohci::SetInternalDevice(Device* value) {
+    if (!externalDma.internalPort || internalDevice == value) return;
+    if (internalDevice) internalDevice->Reset();
+    internalDevice = value;
+    SyncPort();
+}
+
+void Pxa270Ohci::SetPortPower(bool external, bool internal) {
+    if (externalPower == external && internalPower == internal) return;
+    externalPower = external;
+    internalPower = internal;
+    SyncPort();
+}
+
 void Pxa270Ohci::SetBus(bool clock, bool powered, uint64_t time) {
     now = time;
     if (clock == clockEnabled && powered == portPowered) return;
@@ -668,7 +687,8 @@ void Pxa270Ohci::SetBus(bool clock, bool powered, uint64_t time) {
 uint64_t Pxa270Ohci::Wake() const {
     if (!clockEnabled) return UINT64_MAX;
     const bool running = (registers[control] & operationalMask) == operational;
-    return std::min(running ? nextFrame : UINT64_MAX, portResetAt ? portResetAt : UINT64_MAX);
+    return std::min({running ? nextFrame : UINT64_MAX, portResetAt ? portResetAt : UINT64_MAX,
+                     internalResetAt ? internalResetAt : UINT64_MAX});
 }
 
 std::string Pxa270Ohci::Diagnostics() const {
@@ -688,7 +708,22 @@ int Pxa270Ohci::PeripheralPacket(unsigned address, unsigned endpoint, unsigned p
                                  uint8_t* data, unsigned length) {
     const int result = drive ? drive->Packet(address, endpoint, pid, data, length, sectorsRead)
         : accessory ? accessory->Transfer(address, endpoint, pid, toggle, data, length)
-        : device ? device->Packet(address, endpoint, pid, data, length) : noResponse;
+        : device ? device->PacketWithToggle(address, endpoint, pid, toggle, data, length) : noResponse;
+    if (result == 8 && pid == 0) ++setupPackets;
+    return result;
+}
+
+int Pxa270Ohci::BusPacket(unsigned address, unsigned endpoint, unsigned pid, bool toggle,
+                          uint8_t* data, unsigned length) {
+    constexpr uint32_t readyMask = enabled | portSuspend | portReset;
+    if ((!externalDma.internalPort || address || !defaultInternal) &&
+        (registers[attachedPort] & readyMask) == enabled) {
+        const int result = PeripheralPacket(address, endpoint, pid, toggle, data, length);
+        if (result != noResponse) return result;
+    }
+    if (!internalDevice || (!address && !defaultInternal) ||
+        (registers[port2] & readyMask) != enabled) return noResponse;
+    const int result = internalDevice->PacketWithToggle(address, endpoint, pid, toggle, data, length);
     if (result == 8 && pid == 0) ++setupPackets;
     return result;
 }
@@ -705,22 +740,29 @@ void Pxa270Ohci::Reset() {
     registers[frameInterval] = 0x2edf;
     registers[lowSpeedThreshold] = 0x628;
     registers[hubA] = hubReset;
-    portResetAt = doneAt = 0;
+    portResetAt = internalResetAt = doneAt = 0;
+    defaultInternal = false;
     nextFrame = now + frameNs;
     SyncIrq();
 }
 
 void Pxa270Ohci::SyncPort() {
-    auto& port = registers[attachedPort];
-    const bool present = Attached() && portPowered && (port & portPower);
+    SyncPort(attachedPort, Attached() && externalPower, portResetAt);
+    if (externalDma.internalPort) SyncPort(port2, internalDevice && internalPower, internalResetAt);
+}
+
+void Pxa270Ohci::SyncPort(unsigned reg, bool plugged, uint64_t& resetAt) {
+    auto& port = registers[reg];
+    const bool present = plugged && portPowered && (port & portPower);
     if (present == bool(port & connected)) return;
     port |= connectChange;
     if (present) port |= connected;
     else {
         if (port & enabled) port |= enableChange;
         port &= ~(connected | enabled | portSuspend | portReset);
-        portResetAt = 0;
-        ResetMedia();
+        resetAt = 0;
+        if (reg == attachedPort) ResetMedia();
+        else if (internalDevice) internalDevice->Reset();
     }
     registers[interrupt] |= rootChange;
     SyncIrq();
@@ -764,10 +806,14 @@ void Pxa270Ohci::Write(unsigned reg, uint32_t value) {
             if (value & 1) {
                 const auto old = registers;
                 const uint64_t resetDeadline = portResetAt;
+                const uint64_t internalDeadline = internalResetAt;
+                const bool internalAddressZero = defaultInternal;
                 Reset();
                 // HCR resets the schedule, leaving root hub and PXA extension registers intact.
                 std::copy(old.begin() + hubA, old.end(), registers.begin() + hubA);
                 portResetAt = resetDeadline;
+                internalResetAt = internalDeadline;
+                defaultInternal = internalAddressZero;
                 registers[control] = suspended;
             } else {
                 registers[reg] |= value & (controlFilled | bulkFilled);
@@ -820,7 +866,8 @@ void Pxa270Ohci::Write(unsigned reg, uint32_t value) {
             }
             if (value & portReset) {
                 registers[reg] |= portReset;
-                portResetAt = now + 10 * frameNs;
+                auto& resetAt = externalDma.internalPort && reg == port2 ? internalResetAt : portResetAt;
+                resetAt = now + 10 * frameNs;
                 if (clockEnabled) reschedule();
             }
             break;
@@ -898,14 +945,10 @@ bool Pxa270Ohci::ServiceList(uint32_t& current, unsigned& budget, bool& foundTra
             uint8_t packet[64]{};
             if (start && !length) return false;
             if (pid < 2 && !Transfer(start, end, packet, count, false)) return false;
-            const auto port = registers[attachedPort];
             const unsigned tdToggle = td[0] >> 24 & 3;
             const bool toggle = tdToggle & 2 ? tdToggle & 1 : ep[2] & 2;
-            int result = noResponse;
-            if ((port & (enabled | portSuspend | portReset)) == enabled) {
-                const unsigned address = ep[0] & 0x7f, endpoint = ep[0] >> 7 & 15;
-                result = PeripheralPacket(address, endpoint, pid, toggle, packet, count);
-            }
+            const unsigned address = ep[0] & 0x7f, endpoint = ep[0] >> 7 & 15;
+            const int result = BusPacket(address, endpoint, pid, toggle, packet, count);
             if (result == nak) break;
             // A packet nobody answers is tried three times: once a frame for an interrupt endpoint, while the control
             // and bulk lists come round again within the frame. The count is in the TD.
@@ -922,7 +965,8 @@ bool Pxa270Ohci::ServiceList(uint32_t& current, unsigned& budget, bool& foundTra
                     td[1] = (end & ~0xfffu) + unsigned(result) - (0x1000 - (start & 0xfff));
                 else td[1] += result;
             }
-            const uint32_t carry = toggle ? 0 : 2;
+            // The toggle only moves on when the packet was answered.
+            const uint32_t carry = toggle == (result >= 0) ? 0 : 2;
             unsigned condition = 0;
             if (result == stall) condition = 4;
             else if (result == noResponse) condition = 5;
@@ -930,7 +974,8 @@ bool Pxa270Ohci::ServiceList(uint32_t& current, unsigned& budget, bool& foundTra
             const uint32_t next = td[2] & ptrMask;
             const bool complete = condition || unsigned(result) < count || !td[1];
             if (complete) {
-                const unsigned delay = td[0] >> 21 & 7;
+                // An error is reported at once, whatever delay the TD asks for.
+                const unsigned delay = condition ? 0 : td[0] >> 21 & 7;
                 if (delay < 7) {
                     const uint64_t when = nextFrame + delay * frameNs;
                     if (!doneAt || when < doneAt) doneAt = when;
@@ -957,18 +1002,17 @@ bool Pxa270Ohci::ServiceList(uint32_t& current, unsigned& budget, bool& foundTra
 
 void Pxa270Ohci::RunFrame() {
     auto& status = registers[interrupt];
-    if (++registers[frameNumber] == 0x10000) {
-        registers[frameNumber] = 0;
-        status |= frameOverflow;
-    }
+    registers[frameNumber] = (registers[frameNumber] + 1) & 0xffff;
+    if (!(registers[frameNumber] & 0x7fff)) status |= frameOverflow;
     status |= startOfFrame;
-    if (!registers[hcca]) return;
+    if (!registers[hcca] && !externalDma.hccaAtZero) return;
     const auto fail = [&] {
         status |= error;
         registers[control] = (registers[control] & ~operationalMask) | suspended;
     };
-    uint8_t number[2] = {uint8_t(registers[frameNumber]), uint8_t(registers[frameNumber] >> 8)};
-    if (!Dma(registers[hcca] + 0x80, number, 2, true)) return fail();
+    // The halfword after the frame number goes to 0 with it. Drivers set it and wait for that.
+    uint8_t number[4] = {uint8_t(registers[frameNumber]), uint8_t(registers[frameNumber] >> 8), 0, 0};
+    if (!Dma(registers[hcca] + 0x80, number, 4, true)) return fail();
     unsigned budget = 1200;  // Full-speed frames have 12,000 bits including token and handshake overhead.
     if (registers[control] & periodicEnable) {
         uint8_t periodic[4];
@@ -1007,19 +1051,25 @@ void Pxa270Ohci::RunFrame() {
 void Pxa270Ohci::Tick(uint64_t time) {
     now = time;
     if (!clockEnabled) return;
-    if (portResetAt && portResetAt <= now) {
-        portResetAt = 0;
-        if (registers[attachedPort] & connected) {
-            registers[attachedPort] = (registers[attachedPort] & ~(portReset | portSuspend)) | enabled | resetChange;
-            ResetMedia();
-            registers[interrupt] |= rootChange;
-        }
-    }
+    FinishPortReset(attachedPort, portResetAt);
+    if (externalDma.internalPort) FinishPortReset(port2, internalResetAt);
     if ((registers[control] & operationalMask) == operational && nextFrame <= now) {
         RunFrame();
         nextFrame = now + frameNs;
     }
     SyncIrq();
+}
+
+void Pxa270Ohci::FinishPortReset(unsigned reg, uint64_t& resetAt) {
+    if (!resetAt || resetAt > now) return;
+    resetAt = 0;
+    auto& port = registers[reg];
+    if (!(port & connected)) return;
+    port = (port & ~(portReset | portSuspend)) | enabled | resetChange;
+    defaultInternal = externalDma.internalPort && reg == port2;
+    if (reg == attachedPort) ResetMedia();
+    else if (internalDevice) internalDevice->Reset();
+    registers[interrupt] |= rootChange;
 }
 
 void Pxa270Ohci::MediaStateReplaced() {

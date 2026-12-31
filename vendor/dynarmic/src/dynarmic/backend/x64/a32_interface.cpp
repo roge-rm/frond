@@ -658,7 +658,9 @@ private:
         if (TraceLoop(conf, options, LocationDescriptor{descriptor})) options.loop_trace = &trace;
         u32 head = 0;
         if (conf.frond_late_log && conf.frond_fcse_mva) options.frond_plain_head = &head;
-        IR::Block ir_block = A32::Translate(A32::LocationDescriptor{descriptor}, tcb, options);
+        IR::Block ir_block = conf.frond_translate
+                ? conf.frond_translate(descriptor, conf.callbacks)
+                : A32::Translate(A32::LocationDescriptor{descriptor}, tcb, options);
         if (head) arithmetic = MatchArithmetic(head, ir_block, tcb, conf);
         if (trace.size) {
             const auto loop = MatchLoop(trace, ir_block, tcb, conf);

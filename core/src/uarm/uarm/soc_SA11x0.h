@@ -94,7 +94,7 @@ class Sa11x0 {
         a.DoBuffer32(gpClock, 5).DoBuffer32(hssp, 8).DoBuffer32(mcp, 7).Do32(hsspControl).Do32(mcpControl);
         if (mcpCodec) {
             a.Do32(mcpCommand).Do64(mcpLeft);
-            a.Require(mcpCommand <= 0x1fffff && mcpLeft <= mcpFrameNs(1u << 20), "StrongARM MCP command");
+            a.Require(mcpCommand <= 0x1fffff && mcpLeft <= maxMcpFrameNs(), "StrongARM MCP command");
         }
         for (auto& uart : uarts) {
             a.DoBuffer32(uart.control, 5).Do64(uart.txLeft).Do64(uart.rxIdle).Do8(uart.shifter);
@@ -116,6 +116,8 @@ class Sa11x0 {
     }
     bool sspReceiveEnabled() const { return sspControl[1] & 1; }
     bool lcdEnabled() const { return !sleep && lcd.on(); }
+    uint64_t nsToLcdLine() const;
+    uint64_t nsSinceLcdLine() const;
 
     struct Frame {
         unsigned width = 0, height = 0, depth = 0;
@@ -134,17 +136,27 @@ class Sa11x0 {
     // The second argument is the nanoseconds from this frame to the end of advance().
     std::function<uint16_t(uint16_t, uint64_t)> sspTransfer;
     std::function<void()> sspStopped;
+    // External words per second for boards clocking SSP from a companion.
+    std::function<uint32_t()> sspExternalWordRate;
     // Codec register address, write flag and data. Returns the value latched by the codec.
     std::function<uint16_t(unsigned, bool, uint16_t)> mcpCodec;
     std::function<uint16_t(uint16_t, bool, bool, uint32_t, uint32_t)> mcpAudioTransfer;
+    struct CodecAudioDirections { bool play, record; };
+    std::function<CodecAudioDirections()> mcpAudioDirections;
+    uint32_t mcpExternalClock = 0;
     const Sa11x0McpAudio& mcpAudioPort() const { return mcpAudio; }
-    template <class A> void stateMcpAudio(A& a) { mcpAudio.state(a); }
+    template <class A> void stateMcpAudio(A& a) { mcpAudio.state(a, mcpExternalClock); }
     void restoreLegacyMcpAudio() {
         mcpAudio = {};
-        mcpAudio.updateClock(mcp[0], mcpControl);
+        mcpAudio.updateClock(mcp[0], mcpControl, mcpExternalClock);
         if (mcpCodec && (mcp[0] & Sa11x0McpAudio::enabledBit)) {
-            const uint16_t control = mcpCodec(8, false, 0);
-            mcpAudio.directions(control & 0x8000, control & 0x4000);
+            if (mcpAudioDirections) {
+                const auto directions = mcpAudioDirections();
+                mcpAudio.directions(directions.play, directions.record);
+            } else {
+                const uint16_t control = mcpCodec(8, false, 0);
+                mcpAudio.directions(control & 0x8000, control & 0x4000);
+            }
         }
     }
 
@@ -171,6 +183,10 @@ class Sa11x0 {
         bool dual() const { return (control[0] & 0x84) == 4; }
         unsigned width() const { return (control[1] & 0x3f0) + 16; }
         unsigned panelHeight() const { return (control[2] & 0x3ff) + 1; }
+        unsigned linesPerFrame() const {
+            const uint32_t vertical = control[2];
+            return panelHeight() + ((vertical >> 10) & 63) + 1 + ((vertical >> 16) & 255) + (vertical >> 24);
+        }
         uint64_t frameNs(uint32_t hz) const;
         void advance(uint64_t ns, uint32_t hz);
         bool access(unsigned reg, bool write, uint32_t& value, uint32_t hz);
@@ -218,9 +234,12 @@ class Sa11x0 {
     uint32_t rtcTicks = 0;
     uint32_t memory[13]{}, dma[6][8]{}, usb[13]{};
     // A codec command and its reply fit within two 64-bit frames.
-    static constexpr uint64_t mcpFrameNs(uint32_t control) {
-        const uint32_t clock = (control & (1u << 20)) ? 9'584'640 : 11'980'800;
+    static constexpr uint64_t mcpFrameNs(uint32_t clock) {
         return (128'000'000'000ull + clock - 1) / clock;
+    }
+
+    uint64_t maxMcpFrameNs() const {
+        return mcpFrameNs(mcpExternalClock ? mcpExternalClock / 4 : 9'584'640);
     }
     bool dmaRequestLive(unsigned request) const;
     bool dmaChannelLive(const uint32_t (&channel)[8]) const;

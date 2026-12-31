@@ -48,6 +48,7 @@ static uint_fast16_t ad7873prvSspClientProc(void* userData, uint_fast8_t nBits, 
 			break;
 
 		case 0xA6:	//Vbatt
+		case 0xA7:
 			ad->prevVal = ad->vBattAdcVal;
 			break;
 

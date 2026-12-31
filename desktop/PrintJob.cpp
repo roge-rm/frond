@@ -11,6 +11,13 @@
 
 namespace frondPrint {
 
+QString jobChangeNotice(const Ledger& job, int64_t snapshot, bool completed) {
+    if (job.canFinish(snapshot)) return {};
+    if (!job.bytes) return completed ? QString() : QObject::tr("The print job is no longer available.");
+    return completed ? QObject::tr("More data arrived. The updated job is still waiting.")
+                     : QObject::tr("The print job changed. Choose the action again.");
+}
+
 Status parseStatus(const QString& message) {
     static const QRegularExpression pattern(R"((attached|off) (\S+) bytes=(\d+)(?: receiving=(\d+))? last=(\S+) idle=(-?\d+)\s*$)");
     Status s;

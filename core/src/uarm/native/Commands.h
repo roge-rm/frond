@@ -63,6 +63,7 @@ namespace commands {
         std::function<std::string(const std::string&)> setControllerMap{};
         // Turns the host rumble (game controllers, the window cue) off or on; unset without a window.
         std::function<void(bool)> setRumble{};
+        std::function<void()> stopMotor{};
         // The desktop app is in front or not; controllers drive the device while it is, or while the
         // window has focus. Unset without a window.
         std::function<void(bool)> setAppActive{};

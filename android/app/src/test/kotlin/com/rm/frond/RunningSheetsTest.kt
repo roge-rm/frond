@@ -143,6 +143,44 @@ class RunningSheetsTest {
         assertEquals("This firmware is for the Dell Axim X51v.", Firmware.check(other, firmware, null))
     }
 
+    @Test fun x51vShortImageNeedsCompletePartitionsAndPermission() {
+        val device = checkNotNull(Device.byId("dell-axim-x51v"))
+        val image = java.nio.ByteBuffer.allocate(8192).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        fun partition(slot: Int, type: Int, start: Int, sectors: Int) {
+            val at = 446 + 16 * slot
+            image.put(at + 4, type.toByte()).putInt(at + 8, start).putInt(at + 12, sectors)
+        }
+        partition(0, 0x20, 2, 2)
+        partition(1, 0x23, 4, 8)
+        partition(2, 0x25, 12, 4)
+        image.putShort(510, 0xaa55.toShort())
+        "MSFLSH50".encodeToByteArray().copyInto(image.array(), 512)
+        val kernel = 2048
+        val base = 0x8c200000.toInt()
+        "ECEC".encodeToByteArray().copyInto(image.array(), kernel + 0x40)
+        image.putInt(kernel + 0x44, base + 0x100).putInt(kernel + 0x48, 0x100)
+        image.putInt(kernel + 0x108, base).putInt(kernel + 0x10c, base + 0x500).putInt(kernel + 0x110, 1)
+        "Dell Axim X51v \u0000A02     ENG".encodeToByteArray().copyInto(image.array(), kernel + 0x200)
+        image.putInt(6144, 0x9d2cacf8.toInt()).putInt(6148, 0x4d2bd4e3)
+        image.putInt(6152, 0x6e9130bd).putInt(6156, 0xdc314fd8.toInt())
+        val file = java.io.File.createTempFile("x51v", ".nb0")
+        try {
+            file.writeBytes(image.array())
+            assertEquals(device, Firmware.detect(file))
+            assertFalse(Firmware.ready(device, file, file))
+            assertTrue(Firmware.ready(device, file, file, anyFirmware = true))
+            assertTrue(Firmware.check(device, file, null)!!.contains("Allow unsupported ROMs"))
+            val unsupported = Firmware.Unsupported(true)
+            assertNull(Firmware.check(device, file, null, anyFirmware = true, unsupported = unsupported))
+            assertTrue(unsupported.used)
+            file.writeBytes(image.array().copyOf(7680))
+            assertFalse(Firmware.ready(device, file, file, anyFirmware = true))
+            assertTrue(Firmware.check(device, file, null, true, Firmware.Unsupported(true)) != null)
+        } finally {
+            file.delete()
+        }
+    }
+
     @Test fun treoOffersApplicationsAndBackups() {
         val device = checkNotNull(Device.byId("palm-treo650"))
         assertEquals(listOf(Sheet.APPLICATIONS, Sheet.CARD), RunningSheets.barSheets(device))
@@ -371,7 +409,8 @@ class RunningSheetsTest {
     @Test fun headphoneAndWriteProtectControlsFollowTheBoard() {
         val armPalms = setOf("palm-tx", "palm-e2", "palm-e2-franken", "palm-zire-31", "palm-zire-72", "palm-treo650", "palm-tungsten-c", "palm-tungsten-t3", "palm-tungsten-t5", "palm-lifedrive", "palm-treo700p", "palm-treo680", "palm-treo755p", "palm-centro", "palm-tungsten-e", "palm-zire-71", "palm-treo-600")
         for (device in Device.entries) {
-            val supported = device.id in armPalms || device.h4350 || device.ipaq210 || device.rx5915
+            val supported = device.id in armPalms || device.h4350 || device.ipaq210 || device.rx5915 ||
+                device.a300 || device.collie
             assertEquals(device.id, supported || device.zaurus || device.jornada720 ||
                 ((device.clieHhe || device.clieNx || device.cohort == "clie-tj" || device.aximX51v || device.maemo) && device.runs(Device.HEADPHONES)) || device.id == "apple-emate300",
                 AudioRow.HEADPHONES in RunningSheets.audioRows(device))
@@ -487,7 +526,7 @@ class RunningSheetsTest {
         assertEquals(setOf("palm-zire-71", "palm-zire-72", "palm-treo-600", "palm-treo650", "palm-treo680", "palm-centro", "palm-treo700p", "palm-treo755p", "sony-clie-ux50", "sony-clie-ux40", "sony-clie-th55",
             "sony-clie-tj27", "sony-clie-tj37",
             "sony-clie-nr70v", "sony-clie-nx70v", "sony-clie-nx73v", "sony-clie-nx80v", "sony-clie-nz90",
-            "nokia-n800", "nokia-n810", "nokia-n900") + visors, cameras)
+            "nokia-n800", "nokia-n810", "nokia-n900", "nokia-9500") + visors, cameras)
         assertEquals(DisplayRow.CAMERA, RunningSheets.displayRows(Device.ZIRE72).last())
     }
 
@@ -532,9 +571,9 @@ class RunningSheetsTest {
             assertEquals(device.id, device.hotSyncButton, ConnRow.HOTSYNC in rows)
             assertEquals(device.id, device.zodiac, ConnRow.CRADLE in rows)
             assertEquals(device.id, !device.serialAbsent, ConnRow.SERIAL in rows)
-            assertEquals(device.id, !device.zaurus && device.has(Device.USB), ConnRow.USB in rows)
-            assertEquals(device.id, device.zaurus, ConnRow.ZAURUS_USB in rows)
-            assertEquals(device.id, device.has(Device.USB_HOST), ConnRow.USB_HOST in rows)
+            assertEquals(device.id, device.group != "Sharp" && device.has(Device.USB), ConnRow.USB in rows)
+            assertEquals(device.id, device.group == "Sharp", ConnRow.ZAURUS_USB in rows)
+            assertEquals(device.id, device.has(Device.USB_HOST) && !device.zaurusTosa, ConnRow.USB_HOST in rows)
             assertEquals(device.id, device.has(Device.BLUETOOTH), ConnRow.BLUETOOTH in rows)
             assertEquals(device.id, device.usbPrinter || device.usbWifi, ConnRow.USB_PORT in rows)
             assertEquals(device.id, device.builtInWifi, ConnRow.WIFI_MODULE in rows)
@@ -556,6 +595,19 @@ class RunningSheetsTest {
         assertTrue(ConnRow.USB in RunningSheets.connectionRows(h4350, off, false))
         assertFalse(h4350.runs(Device.USB))
         assertEquals("Not emulated yet", h4350.reasonFor(Device.USB))
+    }
+
+    @Test fun clamshellOffersDriveProbeOnlyOnC860() {
+        val c860 = requireNotNull(Device.byId("sharp-zaurus-sl-c860"))
+        assertTrue(c860.zaurusCorgi)
+        assertTrue(c860.hardResetWorks)
+        assertTrue(RunningSheets.ConnRow.ZAURUS_USB in RunningSheets.connectionRows(c860, NetRelay.Phase.DISCONNECTED, false))
+        assertFalse(c860.zaurusUsbHost)
+        assertEquals(listOf("off", "pc-link", "storage-probe"), ZaurusUsbMode.choices(c860.zaurusStorageProbe).map { it.first })
+        for (model in listOf("c700", "c750", "c760")) {
+            val device = requireNotNull(Device.byId("sharp-zaurus-sl-$model"))
+            assertEquals(listOf("off", "pc-link"), ZaurusUsbMode.choices(device.zaurusStorageProbe).map { it.first })
+        }
     }
 
     @Test fun zaurusUsbShowsTheActualCableMode() {

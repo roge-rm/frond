@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-#include "device_profile5.h"
+#include "HostInput.h"
 
 // A controller button as SDL's game controller API numbers its buttons (SDL_GameControllerButton
 // 0-20), then the sticks pushed one way and the analogue triggers, which press past half travel.
@@ -84,26 +84,20 @@ inline bool zodiacController(const DeviceProfile5& profile) { return profile.art
 // (the Dana lists none).
 inline std::vector<PalmKey> controllerPalmKeys(const DeviceProfile5& profile) {
     using K = PalmKey;
-    if (zodiacController(profile))
-        return {K::up, K::down, K::left, K::right, K::stickPress, K::app1, K::app2, K::app3, K::app4, K::home,
-                K::function, K::triggerLeft, K::triggerRight};
-    if (deviceTypeIsPsion5mxFamily5(profile.deviceType) || profile.deviceType == deviceTypePsionSeries5)
-        return {K::up, K::down, K::left, K::right, K::psionEnter, K::power, K::psionRecord, K::psionPlay, K::psionStop};
-    if (profile.deviceType == deviceTypeOregonOsaris || profile.deviceType == deviceTypeGeofoxOne)
-        return {K::up, K::down, K::left, K::right, K::psionEnter, K::power};
+    const frondInput::HostInput input(profile);
     std::vector<PalmKey> keys;
-    const std::string text = profile.frontend.buttons ? profile.frontend.buttons : "";
+    const std::string text = input.buttons;
     size_t start = 0;
     while (start <= text.size() && !text.empty()) {
         const size_t bar = std::min(text.find('|', start), text.size());
         PalmKey key;
         const std::string id = text.substr(start, bar - start);
-        const bool silkscreenHome = id == "home" && profile.frontend.homeX >= 0;
+        const bool silkscreenHome = !input.analogue && id == "home" && profile.frontend.homeX >= 0;
         if (palmKeyFromId(id, key) && !silkscreenHome && std::find(keys.begin(), keys.end(), key) == keys.end())
             keys.push_back(key);
         start = bar + 1;
     }
-    if (profile.frontend.clieGamepad)
+    if (input.gamepad)
         for (int i = int(K::padUp); i <= int(K::padHold); ++i) keys.push_back(PalmKey(i));
     return keys;
 }

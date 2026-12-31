@@ -19,6 +19,8 @@
 #include <thread>
 
 #include "SyncStream.h"
+#include "PimRules.h"
+#include <chrono>
 
 namespace frondSync {
 
@@ -41,6 +43,8 @@ struct SyncOptions {
     // both ways either way, and memos that are there already keep syncing. Not set, they go once syncing memos
     // has been chosen for the handheld (SyncProfile::SetPimAction). Skipping memos there skips them all.
     std::optional<bool> sendMemos;
+    bool askMatches{false};
+    std::function<bool()> pollMatches{};  // only on the thread that configured the frontend
 };
 
 bool ConfiguredHotSyncUsesNetwork(const SyncOptions& options);
@@ -90,10 +94,22 @@ class SyncManager {
     // From the frontend: true sets up a partnership, false connects as a guest. False with no question open.
     bool AnswerPartnership(bool setUp);
 
+    // Only the frontend gets the two records. They stay out of status lines and logs.
+    std::optional<SyncDecision> DecideMatch(const SyncChange& change);
+    std::string MatchQuestion(std::string* id = nullptr) const;
+    bool AnswerMatch(const std::string& id, const std::string& choice);
+
    private:
     SyncManager() = default;
     mutable std::mutex mutex;
     std::mutex sessionMutex;
+    std::thread::id frontend;
+    uint64_t nextMatch{0};
+    struct Match {
+        std::string id, change, json;
+        std::optional<SyncDecision> answer;
+        std::chrono::steady_clock::time_point until;
+    } match;
     SyncOptions options;
     std::atomic<bool> network{false};
     SyncStatus status;

@@ -80,6 +80,7 @@ uint8_t pxaUartGetModemOutputs(const PxaUart* uart);
 // threshold. Keeps the existing HWUART timing path; other ports use modem outputs.
 bool pxaUartHwReceiveReady(const PxaUart* uart);
 void pxaUartSetBufferedSerialReceive(PxaUart* uart);
+void pxaUartReceiveOverrun(PxaUart* uart);
 bool pxaUartHostReceiveReady(const PxaUart* uart);
 void pxaUartResync(PxaUart* uart);
 // Live host peers: the receiver is clocked (IER[UUE] and a divisor), how often the

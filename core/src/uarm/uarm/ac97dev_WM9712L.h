@@ -13,6 +13,7 @@
 #include "pxa_GPIO.h"
 
 struct WM9712L;
+namespace tosa { enum class AudioOutput; }
 class StateReader;
 class StateWriter;
 namespace frondRadio { class GsmModem; class CdmaModem; }
@@ -52,6 +53,7 @@ void wm9712LsetAuxCount(struct WM9712L *wm, enum WM9712LauxPin which, uint16_t c
 void wm9712LsetPen(struct WM9712L *wm, int16_t x, int16_t y,
                    int16_t press);  // raw ADC values, negative for pen up
 void wm9712LsetHeadphones(WM9712L* wm, bool in);
+void wm9712LSetTosaOutput(WM9712L* wm, tosa::AudioOutput (*route)(void*), void* context);
 void wm9712LEnableTreoAudio(WM9712L* wm, struct GetEmuTime getTime);
 void wm9712LSetTreoRadio(WM9712L* wm, frondRadio::GsmModem* radio);
 void wm9712LSetTreoRadio(WM9712L* wm, frondRadio::CdmaModem* radio);

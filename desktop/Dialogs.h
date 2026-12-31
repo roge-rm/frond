@@ -19,12 +19,12 @@ class QScrollArea;
 class DanaViewControls;
 
 // The device's size in the window's pixels at 1x: its layout with the keyboard, jog controls and screen-only choices,
-// and for the netPad its case orientation.
+// for the netPad its case orientation, and for a machine that folds shut its closed view.
 QSize deviceWindowSize(frondFirmware::Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly = false,
-                       bool portrait = false);
+                       bool portrait = false, bool closed = false);
 // The window scale in quarter steps for a Size choice (Fit and Whole steps look at the screen).
 int sizeChoiceQuarters(int size, frondFirmware::Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly = false,
-                       bool portrait = false);
+                       bool portrait = false, bool closed = false);
 // Window scale in quarters that fits the screen, from the layout the core draws for the device.
 int fittingScaleQuarters(frondFirmware::Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly = false,
                          bool portrait = false);
@@ -248,8 +248,10 @@ class SettingsDialog : public QDialog {
     Q_OBJECT
  public:
     explicit SettingsDialog(QWidget* parent = nullptr);
+    QComboBox* autosave;
     QCheckBox* resume;
     QCheckBox* allowUnsupportedRoms;
+    QCheckBox* palmClipboard;
     // Show, Hide or Hide with a controller, for machines without their own choice.
     QComboBox* touchControls;
     QCheckBox* gdbServer;

@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextOverflow
 import com.rm.frond.Device
 import com.rm.frond.DeviceEmulator
+import com.rm.frond.HostAudio
 import com.rm.frond.MdePorts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.text.KeyboardOptions
@@ -211,17 +212,19 @@ fun MachineSettingsScreen(model: HomeModel) {
                             SetupImagePicker("Existing CF image", picks.cf) { pickCf.launch(arrayOf("*/*")) }
                         }
                     }
-                    val fontOnly = c3000 && picks.create
-                    val promLabel = when {
-                        fontOnly -> "CS0 font source"
-                        c3000 -> "CS0 boot PROM"
-                        else -> "CS0 dump"
-                    }
-                    SetupImagePicker("$promLabel (optional)", picks.prom) { pickProm.launch(arrayOf("*/*")) }
-                    if (picks.prom != null)
-                        TextButton(onClick = { model.chooseZaurusImages { it.copy(prom = null) } }) {
-                            Text(if (fontOnly) "Remove font source" else if (c3000) "Remove boot PROM" else "Remove CS0 dump")
+                    if (!device.zaurusCorgi && !device.zaurusTosa && !device.zaurusPoodle) {
+                        val fontOnly = c3000 && picks.create
+                        val promLabel = when {
+                            fontOnly -> "CS0 font source"
+                            c3000 -> "CS0 boot PROM"
+                            else -> "CS0 dump"
                         }
+                        SetupImagePicker("$promLabel (optional)", picks.prom) { pickProm.launch(arrayOf("*/*")) }
+                        if (picks.prom != null)
+                            TextButton(onClick = { model.chooseZaurusImages { it.copy(prom = null) } }) {
+                                Text(if (fontOnly) "Remove font source" else if (c3000) "Remove boot PROM" else "Remove CS0 dump")
+                            }
+                    }
                 }
                 if (draft.device.deviceEmulator) {
                     val settings = draft.settings.deviceEmulatorSettings
@@ -337,8 +340,8 @@ fun MachineSettingsScreen(model: HomeModel) {
                         TextButton(onClick = { importFiles.launch(arrayOf("*/*")) }, enabled = !transferring) { Text("Import files") }
                         TextButton(onClick = { exportFiles.launch(null) }, enabled = !transferring) { Text("Export files") }
                     }
-                    MachineSwitchRow("Speakerphone", settings.audioRoute and 4 != 0, listStyle = false) {
-                        change(settings.copy(audioRoute = if (it) 4 else 0))
+                    MachineSwitchRow("Speakerphone", settings.audioRoute and HostAudio.speakerphone() != 0, listStyle = false) {
+                        change(settings.copy(audioRoute = if (it) HostAudio.speakerphone() else 0))
                     }
                     DeviceEmulatorPort("Bluetooth", "", DeviceEmulator.NO_BLUETOOTH) {}
                     DeviceEmulatorPort("MMS", "", DeviceEmulator.NO_MMS) {}

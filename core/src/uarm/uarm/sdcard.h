@@ -112,7 +112,7 @@ class SdCardStore {
     std::vector<bool> writtenSectors;
 };
 
-constexpr unsigned sdCardStoreCount = 2;
+constexpr unsigned sdCardStoreCount = 3;
 // The store for `slot`: 0 for the first (and usually only) card slot, 1 for the Zodiac's second.
 SdCardStore& sdCardStore(unsigned slot);
 // Slot 1's sectors as vSD callbacks.

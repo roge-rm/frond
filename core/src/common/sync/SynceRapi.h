@@ -24,6 +24,7 @@ FrondRapi* FrondRapiOpen(FrondRapiStream stream);
 // Provision, SyncStart, SyncResume and SyncPause return false on it without sending anything. FrondRapiError
 // is the handheld's error, or an HRESULT when it couldn't run the command, and 0 after a call that worked.
 FrondRapi* FrondRapiOpenLegacy(FrondRapiStream stream);
+bool FrondRapiIsLegacy(const FrondRapi* client);
 void FrondRapiClose(FrondRapi* client);
 bool FrondRapiReady(FrondRapi* client);
 bool FrondRapiConnected(const FrondRapi* client);

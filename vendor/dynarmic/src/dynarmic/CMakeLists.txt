@@ -173,12 +173,16 @@ if ("A32" IN_LIST DYNARMIC_FRONTENDS)
         frontend/A32/translate/impl/vfp.cpp
         frontend/A32/translate/translate_arm.cpp
         frontend/A32/translate/translate_thumb.cpp
+        frontend/MIPS/translate.cpp
+        frontend/MIPS/translate.h
         interface/A32/a32.h
         interface/A32/arch_version.h
         interface/A32/config.h
         interface/A32/coprocessor.h
         interface/A32/coprocessor_util.h
         interface/A32/disassembler.h
+        interface/MIPS/mips.h
+        interface/MIPS/mips.cpp
         ir/opt/a32_constant_memory_reads_pass.cpp
         ir/opt/a32_get_set_elimination_pass.cpp
     )

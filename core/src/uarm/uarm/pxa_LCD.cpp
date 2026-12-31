@@ -719,7 +719,9 @@ static void pxaLcdPrvFrameSizeChanged(struct PxaLcd *lcd, uint32_t oldLccr1, uin
 static void pxaLcdPrvScreenDataDma(struct PxaLcd *lcd, uint32_t addr /*PA*/, uint32_t len) {
     uint8_t data[4];
     uint32_t i, j;
-    const uint8_t bpp = (lcd->lccr3 >> 24) & 7;
+    const uint8_t format = (lcd->lccr3 >> 24) & 7;
+    // The SL-A300 stock driver selects format 7 for its 16-bit framebuffer.
+    const uint8_t bpp = format == 7 && lcd->soc && lcd->soc->GetDeviceType() == deviceTypeA300 ? 4 : format;
     const uint32_t *const frameBefore = lcd->front_buffer;
     uint32_t ppl, lpp;
     const bool larger = pxaLcdPrvLargerFrame(lcd, lcd->lccr1, lcd->lccr2, bpp, len, ppl, lpp);

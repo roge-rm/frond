@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 
+#include "FoldView.h"
 #include "AttentionState.h"
 #include "audio_input.h"
 #include "BatteryPower.h"
@@ -295,6 +296,11 @@ class SoC {
     // Guest RAM, which sessions save, holds PACE dispatch hooks (the T|X's PACE runs from RAM).
     virtual bool PaceHooksInRam() { return false; }
     virtual uint64_t GetTime() = 0;
+
+    // For a machine that folds shut: which screen GetPendingFrame gives and its size. The guest hears of
+    // SetFoldOpen when it next takes input.
+    virtual std::optional<FoldView> Fold() const { return std::nullopt; }
+    virtual void SetFoldOpen(bool) {}
 
     // Actual SoC needs to implement those, the other virtuals are taken
     // care of in soc_generic.h

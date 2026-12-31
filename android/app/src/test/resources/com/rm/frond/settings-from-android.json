@@ -2,6 +2,7 @@
   "app": {
     "resume": false,
     "allowUnsupportedRoms": true,
+    "autosaveMinutes": 0,
     "debuggerNetwork": false,
     "debuggerPort": 2200,
     "debugger": true,

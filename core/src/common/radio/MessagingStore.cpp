@@ -171,6 +171,10 @@ bool MessagingStore::Init() {
 }
 
 std::string MessagingStore::Register(std::string_view machine, MessagingCapabilities capabilities) {
+    return Register(machine, capabilities, Registration::Force);
+}
+
+std::string MessagingStore::Register(std::string_view machine, MessagingCapabilities capabilities, Registration mode) {
     if (machine.empty() || machine.size() > 128 || machine.find('\0') != machine.npos) return {};
     const std::lock_guard lock(guard);
     Transaction transaction(db);
@@ -179,13 +183,22 @@ std::string MessagingStore::Register(std::string_view machine, MessagingCapabili
                      "WHERE NOT EXISTS(SELECT 1 FROM addresses WHERE machine=?)");
     if (!insert.Set(1, machine).Set(2, capabilities.sms).Set(3, capabilities.mms).Set(4, machine).Run())
         return {};
+    Query address(db, "SELECT number,sms,mms FROM addresses WHERE machine=?");
+    if (!address.Set(1, machine).Row()) return {};
+    auto number = address.Text(0);
+    if (mode == Registration::Attach && !AcquireLocked(number)) return {};
+    if (mode == Registration::Discover &&
+        (address.Int(1) != capabilities.sms || address.Int(2) != capabilities.mms)) {
+        // A running radio knows its capabilities better than the saved session.
+        // BEGIN IMMEDIATE keeps new attachments out until this update commits.
+        const int fd = LockNumber(number);
+        if (fd < 0) return number;
+        close(fd);
+    }
     Query update(db, "UPDATE addresses SET sms=?,mms=? WHERE machine=? AND (sms<>? OR mms<>?)");
     if (!update.Set(1, capabilities.sms).Set(2, capabilities.mms).Set(3, machine)
                .Set(4, capabilities.sms).Set(5, capabilities.mms).Run())
         return {};
-    Query address(db, "SELECT number FROM addresses WHERE machine=?");
-    if (!address.Set(1, machine).Row()) return {};
-    auto number = address.Text(0);
     Query fail(db, "UPDATE messages SET state=2 WHERE recipient=? AND state=0 "
                    "AND ((kind=0 AND ?=0) OR (kind=1 AND ?=0))");
     if (!fail.Set(1, number).Set(2, capabilities.sms).Set(3, capabilities.mms).Run()) return {};
@@ -196,21 +209,29 @@ bool MessagingStore::Acquire(std::string_view number) {
     const auto canonical = CanonicalNumber(number);
     if (canonical.empty() || canonical == centreNumber) return false;
     const std::lock_guard lock(guard);
+    return AcquireLocked(canonical);
+}
+
+bool MessagingStore::AcquireLocked(const std::string& canonical) {
     if (ownerLock >= 0) return owner == canonical;
+    const int fd = LockNumber(canonical);
+    if (fd < 0) return false;
+    ownerLock = fd;
+    owner = canonical;
+    return true;
+}
+
+int MessagingStore::LockNumber(const std::string& canonical) const {
     const auto path = std::filesystem::u8path(root) / (canonical + ".lock");
 #ifdef _WIN32
     const auto fd = _wopen(path.c_str(), O_RDWR | O_CREAT | O_NOINHERIT | O_BINARY, 0600);
 #else
     const auto fd = open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
 #endif
-    if (fd < 0) return false;
-    if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
-        close(fd);
-        return false;
-    }
-    ownerLock = fd;
-    owner = canonical;
-    return true;
+    if (fd < 0) return -1;
+    if (flock(fd, LOCK_EX | LOCK_NB) == 0) return fd;
+    close(fd);
+    return -1;
 }
 
 std::vector<MessagingStore::Address> MessagingStore::Addresses() const {
@@ -300,6 +321,15 @@ std::optional<MessagingRouter::Delivery> MessagingStore::Pending(std::string_vie
                     "AND created>? ORDER BY id LIMIT 1");
     if (!query.Set(1, canonical).Set(2, Now() - lifetime).Row()) return {};
     return Delivery{static_cast<uint64_t>(query.Int(0)), static_cast<MessageKind>(query.Int(1)), query.Bytes(2)};
+}
+
+bool MessagingStore::Reject(std::string_view destination, uint64_t id) {
+    const auto canonical = CanonicalNumber(destination);
+    const std::lock_guard lock(guard);
+    if (canonical != owner || ownerLock < 0) return false;
+    Query update(db, "UPDATE messages SET state=2 WHERE recipient=? AND id=? AND state=0 "
+                     "AND notified=0 AND created>?");
+    return update.Set(1, canonical).Set(2, id).Set(3, Now() - lifetime).Run() && sqlite3_changes(db) == 1;
 }
 
 bool MessagingStore::Acknowledge(std::string_view destination, uint64_t id) {

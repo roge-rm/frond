@@ -10,7 +10,13 @@
 // Ending a session: a read-only one, or one that was cancelled, ends as an interrupted HotSync, so the handheld's last
 // successful sync stays what it was. The handheld says so in an alert its user has to tap away.
 //
-// The handheld gives up on a quiet link, so give the session time with Idle every few seconds.
+// The handheld gives up on a quiet link, so give the session time with Idle every few seconds. While a sync's question
+// is open the session keeps it there by itself, between the calls to JobControl's decide. beforeFirstWrite is called
+// once and has to answer in a few seconds.
+//
+// PreviewSync and Sync do contacts, calendar, tasks and memos, in the older or the newer databases. The handheld needs
+// a HotSync user. The profile is locked for as long as they run, so not with a RunHotSync on the same one. In a
+// borrowed session the caller also sets the handheld's last sync computer and ends the HotSync.
 
 #include <cstdint>
 #include <memory>
@@ -19,6 +25,10 @@
 
 #include "DeviceLink.h"
 #include "DeviceSession.h"
+
+namespace frondSync {
+class DlpClient;
+}
 
 namespace frondDevice {
 
@@ -72,6 +82,17 @@ Result<std::unique_ptr<PalmSession>> OpenPalm(ByteLink& link, const PalmOptions&
 // Network HotSync, on TCP port 14238. The handheld first looks for this side with a UDP packet to port 14237, which the
 // caller answers.
 Result<std::unique_ptr<PalmSession>> OpenPalm(NetworkLink& network, const PalmOptions& options = {});
+
+// A session on a client that's open already, as in the middle of a HotSync. It reads who the handheld is, and neither
+// starts nor ends the HotSync: that stays the caller's, with the client usable and nothing the session opened left open.
+// Only the session may use the client meanwhile, and the client has to outlive it.
+// If the answer to an open makes no sense, its handle isn't known and stays open until the HotSync ends.
+// After a timeout or a lost link the client can't be used any more, as a late answer may still come: the caller has to
+// end the HotSync.
+//
+// Of the options, access, recoveryFolder and listDetails count. The client keeps its own time limit, and a cancel waits
+// for the answer in hand within it.
+Result<std::unique_ptr<PalmSession>> BorrowPalm(frondSync::DlpClient& client, const PalmOptions& options = {});
 
 // Whether a read-only session may send this DLP message.
 bool PalmOnlyReads(const std::vector<uint8_t>& message);

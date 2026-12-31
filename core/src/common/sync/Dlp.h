@@ -182,6 +182,8 @@ std::string EmptyResources(const PalmDb& db);
 enum class WriteProblem { none, tooLarge, emptyRecord, repeated };
 // largestRecord is what the handheld says, for the data alone. largestRequest counts what goes around it too.
 WriteProblem FindWriteProblem(const PalmDb& db, uint32_t largestRecord, uint32_t largestRequest);
+// Whether none of a program's resources would go.
+bool OnlyEmptyResources(const PalmDb& db);
 std::string WriteProblemText(WriteProblem problem, const std::string& name);
 
 // The desktop's DLP calls. Each returns the handheld's error code, or a negative value when
@@ -194,6 +196,9 @@ class DlpClient {
     // One request and its answer.
     int Call(uint8_t function, const std::vector<DlpArg>& args, std::vector<DlpArg>& answer);
     const std::string& LinkError() const { return link.error; }
+    // For calls that take more than one message each way, as DlpVfs has.
+    PacketLink& Link() const { return link; }
+    int TimeoutMs() const { return timeoutMs; }
 
     int ReadSysInfo(SysInfo& info);
     int ReadUserInfo(UserInfo& info);

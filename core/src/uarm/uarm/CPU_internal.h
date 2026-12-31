@@ -473,6 +473,7 @@ struct ArmCpu {
 
     struct stub *debugStub;
     struct PatchDispatch *patchDispatch;
+    bool epocKernel;  // cpuSetEpocKernel
     struct SystemState *systemState;
 
     uint32_t slowPath;
