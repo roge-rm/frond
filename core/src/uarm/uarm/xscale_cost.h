@@ -20,8 +20,7 @@
 // Issue cycles are the XScale core developer's manual's (section 10.4) and the ARM920T TRM's (chapter 12).
 // A branch's cost hangs on the branch target buffer, which isn't modelled: the table uses one fitted cost
 // per taken B or BL. Result latency stalls aren't modelled, except an average load-use stall in the load
-// cost. The cache and region charges are fitted to real FrondBench and Speedy times
-// (doc/step-cost-model-plan.md, M1 and M1b notes).
+// cost. The cache and region charges are fitted to real FrondBench and Speedy times.
 
 namespace cost {
 
