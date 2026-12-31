@@ -7,12 +7,12 @@ struct ArmCpu;
 struct SpinSkip;
 
 // Fast only: skips a program's idle loop, one that keeps asking Windows CE for work and gets none (an empty
-// PeekMessage loop, for one). It knows no program or ROM. API calls trap at 0xf000xxxx, so a loop is looked for there:
-// when the same call comes round with the same registers, one pass goes through the interpreter and every word of
+// PeekMessage loop, for one). Look at API traps at 0xf000xxxx and at the X51v scheduler's thread save on a yield.
+// When the same PC comes round with the same registers, one pass goes through the interpreter and every word of
 // memory it fetches, reads, writes or walks a page table through is noted. If the pass ends with the CPU and all
 // those words as they were, and touched no device, the next pass has to do the same again, until an interrupt or a
 // write from outside the CPU. From then on the loop's time passes with nothing run. The interrupt comes at its own
-// clock and is taken at the call.
+// clock and is taken at the loop head.
 // A few words may change on each pass (a count of idle passes, a random seed) if nothing but such words depends on
 // them: their values are followed through the pass, and one that reaches a flag, an address or a branch, or stays in a
 // register, refuses the skip. The skip makes the same changes to them for every pass it leaves out.
@@ -27,7 +27,7 @@ void spinDestroy(SpinSkip *spin);
 void spinForget(SpinSkip *spin);
 
 enum class SpinNext : uint8_t { run, record, hold };
-// At an API call's trap, clock clocks into the CPU's life and with left clocks of the CPU call to go: go on, note a
+// At a possible loop head, clock clocks into the CPU's life and with left clocks of the CPU call to go: go on, note a
 // pass from here, or skip the rest of the call.
 SpinNext spinAtTrap(ArmCpu *cpu, uint64_t clock, uint32_t left);
 bool spinRecording(const SpinSkip *spin);

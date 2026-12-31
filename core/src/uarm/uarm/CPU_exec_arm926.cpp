@@ -41,6 +41,21 @@ uint32_t cpuArm926RunFast(ArmCpu* cpu, uint32_t budget, uint32_t count, const ui
                           uint32_t rangeStart, uint32_t rangeEnd, ArmExactCheck check, void* context,
                           ArmExactRun* run) {
     FROND_COST_GRANT();
+    // The CLIÉ board still needs stop PCs, instruction limits and the faulting instruction's registers.
+    if (stopCount && cpu->arm920DataCache && !cpu->ic->costOn && !cpu->costMemory) {
+        auto& cache = *cpu->arm920DataCache;
+        const bool resident = cache.arm926ResidentRead;
+        const bool boardFast = cache.arm926BoardFast;
+        cache.arm926ResidentRead = true;
+        cache.arm926BoardFast = true;
+        const auto execute = cpu->T ? cpuPrvRunExact<true, true, true, true, true>
+                                    : cpuPrvRunExact<true, false, true, true, true>;
+        const auto clocks = execute(cpu, budget, count, stops, stopCount, rangeStart, rangeEnd, check, context, run,
+                                    UINT32_MAX, UINT32_MAX, false, nullptr);
+        cache.arm926BoardFast = boardFast;
+        cache.arm926ResidentRead = resident;
+        return clocks;
+    }
     if (cpu->T)
         return cpuPrvRunExact<true, true, true>(cpu, budget, count, stops, stopCount, rangeStart, rangeEnd, check,
                                                 context, run);

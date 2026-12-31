@@ -184,6 +184,10 @@ void Jornada720Board::frame(std::vector<uint16_t>& rgb565) const {
     else rgb565.assign(S1d13506::width * S1d13506::height, 0);
 }
 
+bool Jornada720Board::staticZero(unsigned chip, uint32_t offset, unsigned width) const {
+    return chip == 3 && offset >= 0x02000000 && uint64_t(offset) + width <= 0x02001000;
+}
+
 bool Jornada720Board::staticAccess(unsigned chip, uint32_t offset, uint16_t, unsigned width, bool write,
                                    uint32_t& value) {
     // The modem driver's ID read sees an open bus until the modem is modelled.
@@ -191,7 +195,7 @@ bool Jornada720Board::staticAccess(unsigned chip, uint32_t offset, uint16_t, uns
         value = 0xff;
         return true;
     }
-    if (chip == 3 && offset >= 0x02000000 && uint64_t(offset) + width <= 0x02001000) {
+    if (staticZero(chip, offset, width)) {
         if (!write) value = 0;
         return true;
     }

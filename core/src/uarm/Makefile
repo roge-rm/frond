@@ -464,7 +464,7 @@ LDFLAGS_NATIVE_EXTRA += $(shell pkg-config --libs slirp) -lz
 
 ifneq ($(FROND_DYNARMIC_SRC),)
 CXXFLAGS_NATIVE_EXTRA += -DFROND_DYNARMIC
-$(BUILDDIR_NATIVE)/uarm/CPU_jit.o $(BUILDDIR_NATIVE)/native/Be300Soc.o: INCLUDE += -I$(FROND_DYNARMIC_SRC)/src
+$(BUILDDIR_NATIVE)/uarm/CPU_jit.o $(BUILDDIR_NATIVE)/uarm/CPU_cost.o $(BUILDDIR_NATIVE)/native/Be300Soc.o: INCLUDE += -I$(FROND_DYNARMIC_SRC)/src
 $(BUILDDIR_NATIVE)/uarm/jit_dynarmic.o: STD_CXX = -std=c++20
 # Only Dynarmic's headers: the core's include folders hide system ones (uarm/syscall.h).
 $(BUILDDIR_NATIVE)/uarm/jit_dynarmic.o: INCLUDE = -I$(FROND_DYNARMIC_SRC)/src \

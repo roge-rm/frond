@@ -30,6 +30,7 @@ class Sa11x0 {
     Sa1110Dma::Memory dmaMemory;
     void enableJornadaSerial() { jornadaSerial = true; }
     bool dmaArmed() const;
+    bool dmaNeedsStep() const;
     bool serviceDma();
     void reset(Reset cause, uint32_t seconds = 0);
     Reset takeReset();

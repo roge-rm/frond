@@ -18,10 +18,8 @@
 
 namespace {
 
-uint32_t panelPixel(uint16_t rgb, unsigned backlight, int contrast) {
+uint32_t panelPixel(uint16_t rgb, int light, int contrast) {
     const unsigned red = rgb >> 11, green = (rgb >> 5) & 63, blue = rgb & 31;
-    // Approximate the LCD under room light with the backlight off.
-    const int light = 48 + backlight * 207 / 255;
     const int slope = 256 + 2 * std::clamp(contrast, -64, 64);
     const auto channel = [light, slope](int value) {
         return unsigned(std::clamp(128 + (value - 128) * slope / 256, 0, 255) * light / 255);
@@ -406,6 +404,9 @@ uint32_t* JornadaSoc::GetPendingFrame(uint32_t& first, uint32_t& last) {
     const int contrast = IsCollie() ? 0 : Is820() ? Board820().panelContrast() : Board720().panelContrast();
     const bool panelChanged = panelOn != panelWasOn || backlight != lastBacklight || contrast != lastContrast;
     if (redraw || panelChanged || now >= nextFrame) {
+        // Approximate the LCD under room light with the backlight off.
+        const unsigned ambient = IsCollie() ? 48 : 180;
+        const int light = ambient + backlight * (255 - ambient) / 255;
         nextFrame = now + 16'666'667;
         const unsigned width = displayConfiguration.width, height = displayConfiguration.height;
         const size_t size = size_t(width) * height;
@@ -435,7 +436,7 @@ uint32_t* JornadaSoc::GetPendingFrame(uint32_t& first, uint32_t& last) {
             const auto* row = scan.data() + offset;
             if (!redraw && !panelChanged && std::equal(row, row + width, screen.data() + offset)) continue;
             std::transform(row, row + width, pixels.data() + offset, [=](uint16_t pixel) {
-                return panelOn ? panelPixel(pixel, backlight, contrast) : 0xff000000u;
+                return panelOn ? panelPixel(pixel, light, contrast) : 0xff000000u;
             });
             dirtyFirst = std::min(dirtyFirst, y);
             dirtyLast = std::max(dirtyLast, y);

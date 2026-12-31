@@ -95,7 +95,13 @@ class Wm8750 {
         return left | (uint32_t(right) << 16);
     }
 
+    void SetBeforeWrite(void* context, void (*sync)(void*)) {
+        syncContext = context;
+        beforeWrite = sync;
+    }
+
     void WriteControl(uint8_t firstByte, uint8_t secondByte) {
+        if (beforeWrite) beforeWrite(syncContext);
         WriteRegister(firstByte >> 1, ((firstByte & 1) << 8) | secondByte);
     }
 
@@ -193,6 +199,8 @@ class Wm8750 {
     uint8_t phase{idle}, first{};
     std::array<uint16_t, resetValues.size()> registers = resetValues;
 
+    void* syncContext{};
+    void (*beforeWrite)(void*){};
     AudioQueue* queue{};
     AudioInputSource input{};
     unsigned inputFences{};
@@ -210,6 +218,8 @@ class Wm8750 {
 
     void ApplyState(Wm8750& state) {
         state.i2cAddress = i2cAddress;
+        state.syncContext = syncContext;
+        state.beforeWrite = beforeWrite;
         state.queue = queue;
         state.input = input;
         state.inputFences = inputFences;

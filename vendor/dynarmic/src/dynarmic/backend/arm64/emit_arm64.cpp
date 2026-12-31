@@ -7,6 +7,7 @@
 
 #include <oaknut/oaknut.hpp>
 
+#include "dynarmic/backend/arm64/a32_address_space.h"
 #include "dynarmic/backend/arm64/a32_jitstate.h"
 #include "dynarmic/backend/arm64/abi.h"
 #include "dynarmic/backend/arm64/emit_context.h"
@@ -194,6 +195,138 @@ static void EmitAddCycles(oaknut::CodeGenerator& code, EmitContext& ctx, size_t 
     }
 }
 
+#if defined(__linux__)
+static void EmitLearnedLoop(oaknut::CodeGenerator& code, EmitContext& ctx) {
+    const auto& loop = ctx.block.frond_loop;
+    const auto& conf = *ctx.conf.frond_page_guard_config;
+    const auto reg = [](u32 r) { return offsetof(A32JitState, regs) + 4 * r; };
+    const auto before = code.offset();
+    oaknut::Label hot, slow;
+    code.LDR(W0, Xhalt);
+    code.CBNZ(W0, slow);
+    // The guest thread owns the warmup byte until the code cache is cleared.
+    code.MOV(X1, reinterpret_cast<u64>(ctx.conf.frond_call_owner->NewLoopWarmup()));
+    code.LDRB(W0, X1);
+    code.CBZ(W0, hot);
+    code.SUB(W0, W0, 1);
+    code.STRB(W0, X1);
+    code.B(slow);
+    code.l(hot);
+    code.LDR(W0, Xstate, reg(loop.count));
+    code.CMP(W0, 2);
+    code.B(LT, slow);
+    // Keep the final iteration in the ordinary block, including the exit condition.
+    if (loop.kind == IR::Block::FrondLoop::Countdown) {
+        code.SUB(W1, W0, 1);
+        code.MOV(W2, 64);
+        code.CMP(W1, W2);
+        code.CSEL(W1, W1, W2, LO);
+        code.ADD(W2, W1, W1, LSL, 2);
+        code.CMP(Xticks, X2);
+        code.B(LE, slow);
+        code.SUB(Xticks, Xticks, X2);
+        code.SUB(W0, W0, W1);
+    } else {
+        oaknut::Label next, done;
+        code.MOV(X1, reinterpret_cast<u64>(conf.frond_cost_hint_on));
+        code.LDRB(W1, X1);
+        code.CBZ(W1, slow);
+        code.MOV(X2, reinterpret_cast<u64>(conf.frond_cost_hint));
+        code.LDR(W1, X2, 3072 * 4);
+        code.CBNZ(W1, slow);
+        code.LDR(W3, Xstate, reg(loop.src));
+        code.LDR(W4, Xstate, reg(loop.table));
+        code.TST(W4, 3);
+        code.B(NE, slow);
+        code.AND(W1, W4, 4095);
+        code.CMP(W1, 3072);
+        code.B(HI, slow);
+        // Split read tables hold a bias. Ordinary tables hold a tagged page base.
+        const auto page = [&](oaknut::XReg addr, oaknut::XReg bias) {
+            code.LSR(X1, addr, 12);
+            code.LDR(bias, Xpagetable, X1, LSL, 3);
+            if (!ctx.conf.frond_split_page_tables) code.AND(bias, bias, ~u64(1));
+            code.CBZ(bias, slow);
+            if (!ctx.conf.frond_split_page_tables) code.SUB(bias, bias, X1, LSL, 12);
+        };
+        const auto hit = [&](oaknut::WReg addr, oaknut::Label& miss) {
+            code.UBFX(W1, addr, 5, 10);
+            code.LDR(W1, X2, X1, LSL, 2);
+            code.EOR(W1, W1, addr);
+            code.CMP(W1, 31);
+            code.B(HI, miss);
+        };
+        hit(W3, slow);
+        page(X3, X5);
+        page(X4, X6);
+        code.LDR(W7, Xstate, reg(loop.sum));
+        code.l(next);
+        code.CMP(Xticks, 12 + ctx.frond_guard);
+        code.B(LE, done);
+        code.LDR(W1, Xhalt);
+        code.CBNZ(W1, done);
+        code.ADD(X8, X5, X3);
+        code.LDRB(W8, X8);
+        code.EOR(W8, W8, W7);
+        code.AND(W8, W8, 255);
+        code.ADD(W9, W4, W8, LSL, 2);
+        hit(W9, done);
+        code.ADD(X9, X6, X9);
+        code.LDR(W9, X9);
+        code.STR(W8, Xstate, reg(loop.index));
+        code.STR(W9, Xstate, reg(loop.value));
+        code.EOR(W7, W9, W7, LSR, 8);
+        code.SUB(Xticks, Xticks, 12);
+        code.ADD(W3, W3, 1);
+        code.SUB(W0, W0, 1);
+        code.CMP(W0, 1);
+        code.B(EQ, done);
+        code.TST(W3, 31);
+        code.B(NE, next);
+        code.l(done);
+        code.LDR(W1, Xstate, reg(loop.count));
+        code.SUBS(W1, W1, W0);
+        code.B(EQ, slow);
+        code.STR(W3, Xstate, reg(loop.src));
+        code.STR(W7, Xstate, reg(loop.sum));
+    }
+    if (conf.frond_loop_passes) {
+        code.MOV(X2, reinterpret_cast<u64>(conf.frond_loop_passes));
+        code.LDR(X3, X2);
+        code.ADD(X3, X3, X1);
+        code.STR(X3, X2);
+    }
+    code.STR(W0, Xstate, reg(loop.count));
+    code.MOV(W1, 1u << 29);
+    code.STR(W1, Xstate, offsetof(A32JitState, cpsr_nzcv));
+    code.l(slow);
+    ctx.ebi.frond_stub_bytes += static_cast<size_t>(code.offset() - before);
+}
+
+static void EmitLearnedCall(oaknut::CodeGenerator& code, EmitContext& ctx) {
+    const A32::LocationDescriptor loc{ctx.block.Location()};
+    if (loc.SingleStepping() || loc.TFlag() || loc.EFlag() || loc.IT().Value() ||
+        loc.PC() < 0x02000000 || loc.PC() >= 0x80000000) return;
+    auto* site = ctx.conf.frond_call_owner->NewLearnedSite(loc.PC(), loc.FPSCR().Value());
+    if (!site) return;
+
+    // At entry the guest registers and NZCV are in memory. Xticks and Xstate are callee-saved.
+    const auto before = code.offset();
+    oaknut::Label fallback;
+    code.MOV(X0, Xstate);
+    code.MOV(X1, Xticks);
+    code.MOV(X2, reinterpret_cast<u64>(site));
+    code.MOV(X3, Xhalt);
+    code.MOV(Xscratch0, reinterpret_cast<u64>(&A32AddressSpace::VisitLearnedCall));
+    code.BLR(Xscratch0);
+    code.CBZ(X0, fallback);
+    code.SUB(Xticks, Xticks, X0);
+    EmitRelocation(code, ctx, LinkTarget::ReturnToDispatcher);
+    code.l(fallback);
+    ctx.ebi.frond_stub_bytes += static_cast<size_t>(code.offset() - before);
+}
+#endif
+
 EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const EmitConfig& conf, FastmemManager& fastmem_manager) {
     if (conf.very_verbose_debugging_output) {
         std::puts(IR::DumpBlock(block).c_str());
@@ -205,7 +338,13 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
     // Never freed: compile workers can still be using it while exit runs static destructors.
     static const std::vector<int>& gpr_order = *new std::vector<int>{GPR_ORDER};
     static const std::vector<int>& fpr_order = *new std::vector<int>{FPR_ORDER};
-    RegAlloc reg_alloc{code, fpsr_manager, gpr_order, fpr_order};
+    // A32 blocks with cache hints keep their address in the callee-saved X23.
+    static const auto& hint_order = *([] {
+        auto* order = new std::vector<int>;
+        for (int reg : GPR_ORDER) if (reg != 23) order->push_back(reg);
+        return order;
+    }());
+    RegAlloc reg_alloc{code, fpsr_manager, conf.frond_cost_hint && conf.frond_cost_hint_entries ? hint_order : gpr_order, fpr_order};
     EmitContext ctx{block, reg_alloc, conf, ebi, fpsr_manager, fastmem_manager, {}};
 
     ebi.entry_point = code.xptr<CodePtr>();
@@ -296,6 +435,10 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
             }
             EmitRelocation(code, ctx, LinkTarget::ReturnFromRunCode);
         });
+#if defined(__linux__)
+        if (block.frond_loop.kind != IR::Block::FrondLoop::None && conf.frond_call_owner) EmitLearnedLoop(code, ctx);
+        if (block.frond_learn_call && conf.frond_call_owner) EmitLearnedCall(code, ctx);
+#endif
     }
 
     if (ctx.block.GetCondition() == IR::Cond::AL) {

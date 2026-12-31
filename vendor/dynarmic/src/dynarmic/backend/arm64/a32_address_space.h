@@ -6,6 +6,7 @@
 #pragma once
 
 #include <atomic>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -15,6 +16,10 @@
 #include "dynarmic/common/frond_compile_thread.h"
 #include "dynarmic/interface/A32/a32.h"
 #include "dynarmic/interface/A32/config.h"
+
+namespace Dynarmic::FrondCall {
+struct Site;
+}
 
 namespace Dynarmic::Backend::Arm64 {
 
@@ -53,6 +58,12 @@ public:
     // ClearCache and InvalidateCacheRanges for the Jit, with the compile thread told.
     void ClearCacheLocked();
 
+#if defined(__linux__)
+    u8* NewLoopWarmup() { return &loop_warmups.emplace_back(16); }
+    void* NewLearnedSite(u32 pc, u32 fpscr);
+    static u64 VisitLearnedCall(A32JitState* state, u64 ticks, void* site, const volatile u32* halt);
+#endif
+
     ~A32AddressSpace() override;
 
 protected:
@@ -68,6 +79,11 @@ protected:
 
     const A32::UserConfig conf;
     BlockRangeInformation<u32> block_ranges;
+#if defined(__linux__)
+    std::vector<std::unique_ptr<FrondCall::Site>> learned_sites;
+    unsigned learned_count = 0;
+    std::deque<u8> loop_warmups;
+#endif
 
     struct Compiled {
         EmittedBlockInfo info;

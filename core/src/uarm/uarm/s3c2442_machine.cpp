@@ -941,6 +941,7 @@ void S3c2442Machine::advance(uint64_t cpuCycles) {
 }
 
 void S3c2442Machine::boardSync() {
+    settleFast();
     catchUp();
     cpuSetSlowPath(cpuCore, SLOW_PATH_REASON_RESCHEDULE);
     sfrAccessed = true;
@@ -1596,12 +1597,13 @@ S3c2442Stop S3c2442Machine::run(uint64_t instructions) {
 
 // One interpreter call of up to n instructions (it ends early at an SFR access, an interrupt or another slow
 // path), then their time and the stops it may have hit.
-uint32_t S3c2442Machine::step(uint64_t n) {
+uint32_t S3c2442Machine::step(uint64_t n, bool defer) {
     batchAdvanced = 0;
     const uint32_t ran = cpuCycle<ARM_MEMORY_SYSTEM_ARM920T, false>(cpuCore, uint32_t(std::max<uint64_t>(n, 1)));
     retiredCount += ran;
     const uint64_t total = ran ? ran : 1;
-    advance(total - std::min(total, batchAdvanced));
+    if (defer && !sfrAccessed) fastOwed += total;
+    else advance(total - std::min(total, batchAdvanced));
     batchAdvanced = 0;
     const auto guard = cpuArm920DataGuard(cpuCore);
     if (guard.active && stopped.stop == S3c2442Stop::running) {
@@ -1637,10 +1639,12 @@ void S3c2442Machine::runFast(uint64_t n) {
         if (pcStopsArmed && !blPending && cpuArm920CodeHookAt(cpuCore, pc())) break;
         // A program's idle loop: its calls and the pass being noted go one instruction at a time, a skip to the end.
         if (spinOn && !pcStopsArmed && !blPending && (cpuSpinRecording(cpuCore) || pc() >> 16 == 0xf000)) {
-            settleFast();
+            // During recording, boardSync applies the preceding steps before any I/O.
+            if (!cpuSpinRecording(cpuCore)) settleFast();
             leanCount = UINT32_MAX;
             const uint32_t most = uint32_t(std::min<uint64_t>(left, UINT32_MAX / 2));
             const SpinNext next = cpuSpinStep(cpuCore, retiredCount, most);
+            if (next != SpinNext::record) settleFast();
             if (next == SpinNext::hold) {
                 retiredCount += most;
                 left -= most;
@@ -1648,7 +1652,7 @@ void S3c2442Machine::runFast(uint64_t n) {
                 continue;
             }
             if (next == SpinNext::record || pc() >> 16 == 0xf000) {
-                const uint32_t ran = step(1);
+                const uint32_t ran = step(1, options.deviceEmulator && next == SpinNext::record);
                 stepRetiredCount += ran;
                 left -= std::min<uint64_t>(left, ran ? ran : 1);
                 cpuSpinStepped(cpuCore, retiredCount);
