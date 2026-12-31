@@ -805,7 +805,8 @@ struct Be300Board : MipsBus {
             if (a == 8 || (a >= 0x10 && a < 0x50)) updateInterrupts();
             if (a == 0xa0c8 && (asic[0xa0c4] & 4) && v == 10) resetRequested = true;
             if (a == 0xa0c0) asic[0xa0c1] = 0x71;
-            if (a == 0x300 && (v & 0x1e) == 10) {
+            // Bits 1 and 2 start the two conversions with the converter on in bit 3. gwes uses 2.
+            if (a == 0x300 && ((v & 0x1e) == 10 || (v & 0x1e) == 12)) {
                 asic[0x304] |= 0x40;
                 inputIrq();
             }
