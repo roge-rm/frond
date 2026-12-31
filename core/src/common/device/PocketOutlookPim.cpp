@@ -399,7 +399,17 @@ class Job {
         auto& rra = Rra();
         p.connection = connection;
         const std::string item = PimKindName(p.Of().kind);
-        On([&] { rra.Listed(p.type), rra.Seen(p.type); });
+        bool late = false;
+        On([&] {
+            try {
+                rra.Listed(p.type), rra.Seen(p.type);
+            } catch (const RraSilent&) {
+                if (s.replication->Ended() || !s.alive() || s.cancelled()) throw;
+                late = true;
+            }
+        });
+        // Only this list is missing. The connections still work for the other kinds, and ending them can hang the handheld.
+        if (late) Stop(ErrorCode::failed, gone);
         p.objects.clear(), p.cut.clear();
         size_t bytes = 0;
         const auto read = [&](const std::vector<uint32_t>& ids) {
@@ -667,10 +677,11 @@ class Job {
             p.news |= !p.links.count(id);
         if (notes && !judge.Rule(PimKind::memos) && p.chosen)
             for (const auto& r : records) p.privates += r.secret && !Shape::Gone(r) && !linked.count(r.id);
+        // A memo for the Files folder stays too when the profile's own aren't sent, unless it has a file already.
         if (notes && s.hand)
             for (const auto& r : records)
-                if (!Shape::Gone(r) && !linked.count(r.id) && !IsFile(p, r) &&
-                    (r.secret || (!p.chosen && s.hand->sendMemos && !p.theirs.count(r.id)))) ++p.heldBack;
+                if (!Shape::Gone(r) && (IsFile(p, r) ? !p.chosen && s.hand->sendMemos && !r.secret && !r.extras.count(noteFileField)
+                                                     : !linked.count(r.id) && (r.secret || (!p.chosen && s.hand->sendMemos && !p.theirs.count(r.id))))) ++p.heldBack;
         for (const auto& version : Split(profile.DeviceValue(at, refusedKey), ','))
             if (Current(p, version)) p.refused.push_back(version);
     }
@@ -1090,8 +1101,9 @@ class Job {
             p.refused.push_back(version);
             tried = true;
             SaveRefused();
-            auto& rra = job.Rra();
-            if (id && rra.Answers(p.type, id)) return;
+            // It usually closes the connections itself. The next kind gets new ones if it needs any.
+            const auto& open = job.s.replication;
+            if (id && open && !open->Ended() && open->Client().Answers(p.type, id)) return;
             job.s.replication.reset();
             if (++job.refusals > mostRefusals) Stop(ErrorCode::refused, "The handheld refused several records. It may be full.", p.Of().type);
         }
@@ -1229,9 +1241,10 @@ class Job {
         Merge(p, true, counts);
         // Only now is it safe to say what is stored. What waits or stays there is listed as changed again.
         std::vector<uint32_t> stored;
-        auto& rra = Rra();
-        // A new connection has no history of changes since the read. Leave those flags for the next sync.
-        if (connection == p.connection && !p.unfinished) {
+        // A new connection has no history of changes since the read, so none is made for this. Leave those flags for
+        // the next sync.
+        if (s.replication && !s.replication->Ended() && connection == p.connection && !p.unfinished) {
+            auto& rra = s.replication->Client();
             for (const auto& link : profile.PimLinks(at, error))
                 if (const auto raw = p.raws.find(link.guestId); rra.Changed(p.type).count(link.guestId) && raw != p.raws.end() && Pack(raw->second) == link.guestHash)
                     stored.push_back(link.guestId);
