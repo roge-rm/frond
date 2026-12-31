@@ -164,6 +164,17 @@ struct KeyTrace {
         for(int i=0;i<72;++i)c.push_back({p.x+r*std::cos(i*0.0872665f),p.y+r*std::sin(i*0.0872665f)});
         return KeyOutline(c,p.x,p.y);
     }
+    // An oval w by h either side of its middle: power 2 is an ellipse, more squares it off.
+    KeyOutline oval(float x, float y, float w, float h, float power) const {
+        KeyCurve c;
+        for(int i=0;i<96;++i) {
+            const float u=std::cos(i*0.06544985f),v=std::sin(i*0.06544985f);
+            const float r=std::pow(std::pow(std::fabs(u),power)+std::pow(std::fabs(v),power),-1/power);
+            c.push_back(at(x+w*u*r,y+h*v*r));
+        }
+        const auto p=at(x,y);
+        return KeyOutline(c,p.x,p.y);
+    }
     // The key round photo point x, y: the field cut along every line that crosses it. Each cut leaves half the gap
     // and corners rounded to r.
     KeyOutline key(const KeyCurve& field, std::initializer_list<const KeyCurve*> lines, float x, float y, float gap,
@@ -250,6 +261,8 @@ struct TracedKeys {
     // select, or dead without one; the four directions share the rest along the diagonals.
     std::array<int,5> pad{-1,-1,-1,-1,-1};
     float padX=0, padY=0, padR=0, padInner=0;
+    // An oval five-way and its select key, for a profile with a navigator.
+    KeyOutline nav, select;
 
     // How far a point is outside a button's touch area, 0 or less on it.
     float distance(int button, float x, float y) const {

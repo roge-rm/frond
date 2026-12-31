@@ -8011,11 +8011,13 @@ class OutlineTile {
 };
 
 // Paints a bar drawn from traced keys. The bar at rest is kept for each of the last two canvases, an N-Gage's two
-// panels, so a press only paints the held keys' patches again. paint draws the whole bar for the keys it's given.
+// panels, so a press only paints the held keys' patches again. paint draws the whole bar for the keys it's given,
+// in one of a style's variants (its keyboard lit).
 template <class Paint>
-void paintTraced(Canvas& canvas, const DeviceControlProfile& profile, DeviceKeyMask pressed, Paint paint) {
+void paintTraced(Canvas& canvas, const DeviceControlProfile& profile, DeviceKeyMask pressed, Paint paint, int variant=0) {
     struct Rest {
         DeviceControlStyle style;
+        int variant;
         float s, originX, originY;
         int left, top, w, h;
         std::vector<Rgb> pixels;
@@ -8023,14 +8025,14 @@ void paintTraced(Canvas& canvas, const DeviceControlProfile& profile, DeviceKeyM
     thread_local std::vector<Rest> rests;
     const auto& t=*tracedKeys(profile.style);
     size_t at=0;
-    while(at<rests.size() && !(rests[at].style==profile.style && rests[at].s==canvas.s && rests[at].originX==canvas.originX &&
+    while(at<rests.size() && !(rests[at].style==profile.style && rests[at].variant==variant && rests[at].s==canvas.s && rests[at].originX==canvas.originX &&
                                rests[at].originY==canvas.originY && rests[at].left==canvas.left && rests[at].top==canvas.top &&
                                rests[at].w==canvas.w && rests[at].h==canvas.h))++at;
     if(at==rests.size()) {
         paint(DeviceKeyMask(0));
         OutlineTile::clear();
         if(rests.size()==2) {rests.erase(rests.begin());--at;}
-        rests.push_back({profile.style,canvas.s,canvas.originX,canvas.originY,canvas.left,canvas.top,canvas.w,canvas.h,canvas.pixels});
+        rests.push_back({profile.style,variant,canvas.s,canvas.originX,canvas.originY,canvas.left,canvas.top,canvas.w,canvas.h,canvas.pixels});
     } else canvas.pixels=rests[at].pixels;
     bool pad=false;
     for(size_t i=0;i<profile.count;++i) {
@@ -8137,6 +8139,13 @@ class KeyInk {
         KeyCurve c=KeyTrace{1,0,0,0,1,0}.line(points);
         for(auto& p:c)p=place(p.x,p.y);
         add(c,w*size,(w1<0 ? w : w1)*size,false);
+        return *this;
+    }
+    // A closed line through points already joined up, or their filled shape without w.
+    KeyInk& loop(KeyCurve c, float w) {
+        for(auto& p:c)p=place(p.x,p.y);
+        if(w<=0) {shapes.push_back(c);return *this;}
+        add(c,w*size,w*size,true);
         return *this;
     }
     KeyInk& fill(std::initializer_list<KeyKnot> points) {
@@ -8271,7 +8280,12 @@ class KeyInk {
             case 'r': return 8;
             case 'm': case 'w': return 16;
             case 'M': case 'W': return 16;
-            case 'I': return 1;
+            case 'I': case '!': case '.': case ':': case '\'': return 1;
+            case '"': case '(': case ')': return 5;
+            case ',': return 3;
+            case '/': case '-': return 8;
+            case '?': return 10;
+            case '@': return 18;
             case 'E': case 'F': case 'L': case 'J': return 10;
             case 'a': case 'b': case 'c': case 'd': case 'e': case 'g': case 'h': case 'k': case 'n': case 'o': case 'p':
             case 'q': case 's': case 'u': case 'v': case 'x': case 'y': case 'z': return 10;
@@ -8314,6 +8328,20 @@ class KeyInk {
             case '*': return "65!6f! 1c!b8! 18!bc!";
             case '+': return "65!6h! 0b!cb!";
             case '#': return "51!3k! a1!8k! 06!c6! 0e!ce!";
+            case '/': return "80!0k!";
+            case '(': return "50!050f5k!";
+            case ')': return "00!555f0k!";
+            case '-': return "0a!8a!";
+            case '!': return "00!0d! 0j!0k!";
+            case '?': return "0300a0a85a5e! 5j!5k!";
+            case '.': return "0j!0k!";
+            case ':': return "06!07! 0h!0i!";
+            case '\'': return "00!06!";
+            case '"': return "00!06! 50!56!";
+            case ',': return "3i!3k!0o!";
+            case '$': return "b5b3030ababh0h0f 60!6k!";
+            case '&': return "ck!353080850b0k8kcc!";
+            case '@': return "ej!0j01i1iecec6! c6!666ece!";
             case 'a': return "a6!060kak!z";
             case 'b': return "00!0k!aka606!";
             case 'c': return "a8a6060kakai";
@@ -9331,11 +9359,11 @@ void paintH4350Controls(Canvas& canvas, const DeviceControlProfile& profile, int
     }
 }
 
-// What's printed on each Treo 650 keyboard key, in treoKey order: the face, the Alt character at
-// its upper right, a drawn mark and whether the key is one of the dark number keys.
-enum class TreoMark { none, sun, backspace, enter, shiftFind, shift, contrast, menu };
-struct TreoLegend { const char* face; const char* alt; TreoMark mark; bool dark; };
-const TreoLegend treo650Legends[35]={
+// What's printed on each Treo and Centro keyboard key, in treoKey order: the face, the Alt character over it or a
+// drawn mark, and whether it's one of the number keys.
+enum class TreoMark { none, sun, backspace, enter, shiftFind, shift, menu, dot };
+struct TreoLegend { const char* face; const char* alt; TreoMark mark; bool number; };
+const TreoLegend treoLegends[36]={
     {"Q","/",TreoMark::none,false},{"W","+",TreoMark::none,false},{"E","1",TreoMark::none,true},
     {"R","2",TreoMark::none,true},{"T","3",TreoMark::none,true},{"Y","(",TreoMark::none,false},
     {"U",")",TreoMark::none,false},{"I","@",TreoMark::none,false},{"O","\"",TreoMark::none,false},
@@ -9344,424 +9372,365 @@ const TreoLegend treo650Legends[35]={
     {"F","5",TreoMark::none,true},{"G","6",TreoMark::none,true},{"H","$",TreoMark::none,false},
     {"J","!",TreoMark::none,false},{"K",":",TreoMark::none,false},{"L","'",TreoMark::none,false},
     {"","",TreoMark::backspace,false},
-    {"","",TreoMark::none,true},{"Z","*",TreoMark::none,false},{"X","7",TreoMark::none,true},
+    {"","",TreoMark::none,false},{"Z","*",TreoMark::none,false},{"X","7",TreoMark::none,true},
     {"C","8",TreoMark::none,true},{"V","9",TreoMark::none,true},{"B","#",TreoMark::none,false},
-    {"N","?",TreoMark::none,false},{"M",",",TreoMark::none,false},{".","",TreoMark::none,false},
+    {"N","?",TreoMark::none,false},{"M",",",TreoMark::none,false},{"","",TreoMark::dot,false},
     {"","",TreoMark::enter,false},
     {"","",TreoMark::shiftFind,false},{"0","",TreoMark::none,true},{"","",TreoMark::none,false},
-    {"Alt","",TreoMark::none,false},{"","",TreoMark::shift,false},
-};
-// The Treo 600's: the 650's rows with contrast on P, then Shift and Find, 0, the space bar and, at
-// treoKey 35, menu. 33 and 34 aren't on its keyboard.
-const TreoLegend treo600Legends[36]={
-    {"Q","/",TreoMark::none,false},{"W","+",TreoMark::none,false},{"E","1",TreoMark::none,true},
-    {"R","2",TreoMark::none,true},{"T","3",TreoMark::none,true},{"Y","(",TreoMark::none,false},
-    {"U",")",TreoMark::none,false},{"I","@",TreoMark::none,false},{"O","\"",TreoMark::none,false},
-    {"P","",TreoMark::contrast,false},
-    {"A","&",TreoMark::none,false},{"S","-",TreoMark::none,false},{"D","4",TreoMark::none,true},
-    {"F","5",TreoMark::none,true},{"G","6",TreoMark::none,true},{"H","$",TreoMark::none,false},
-    {"J","!",TreoMark::none,false},{"K",":",TreoMark::none,false},{"L","'",TreoMark::none,false},
-    {"","",TreoMark::backspace,false},
-    {"","",TreoMark::none,true},{"Z","*",TreoMark::none,false},{"X","7",TreoMark::none,true},
-    {"C","8",TreoMark::none,true},{"V","9",TreoMark::none,true},{"B","#",TreoMark::none,false},
-    {"N","?",TreoMark::none,false},{"M",",",TreoMark::none,false},{".","",TreoMark::none,false},
-    {"","",TreoMark::enter,false},
-    {"","",TreoMark::shiftFind,false},{"0","",TreoMark::none,true},{"","",TreoMark::none,false},
-    {"","",TreoMark::none,false},{"","",TreoMark::none,false},{"menu","",TreoMark::none,false},
-};
-// The Treo 680's, 700p's, 755p's and Centro's: the 650's rows, then Shift and Find, 0, the space
-// bar, Alt and, at treoKey 35, Menu with its list mark. 34 isn't on their keyboards.
-const TreoLegend treo700Legends[36]={
-    {"Q","/",TreoMark::none,false},{"W","+",TreoMark::none,false},{"E","1",TreoMark::none,true},
-    {"R","2",TreoMark::none,true},{"T","3",TreoMark::none,true},{"Y","(",TreoMark::none,false},
-    {"U",")",TreoMark::none,false},{"I","@",TreoMark::none,false},{"O","\"",TreoMark::none,false},
-    {"P","",TreoMark::sun,false},
-    {"A","&",TreoMark::none,false},{"S","-",TreoMark::none,false},{"D","4",TreoMark::none,true},
-    {"F","5",TreoMark::none,true},{"G","6",TreoMark::none,true},{"H","$",TreoMark::none,false},
-    {"J","!",TreoMark::none,false},{"K",":",TreoMark::none,false},{"L","'",TreoMark::none,false},
-    {"","",TreoMark::backspace,false},
-    {"","",TreoMark::none,true},{"Z","*",TreoMark::none,false},{"X","7",TreoMark::none,true},
-    {"C","8",TreoMark::none,true},{"V","9",TreoMark::none,true},{"B","#",TreoMark::none,false},
-    {"N","?",TreoMark::none,false},{"M",",",TreoMark::none,false},{".","",TreoMark::none,false},
-    {"","",TreoMark::enter,false},
-    {"","",TreoMark::shiftFind,false},{"0","",TreoMark::none,true},{"","",TreoMark::none,false},
-    {"Alt","",TreoMark::none,false},{"","",TreoMark::none,false},{"","",TreoMark::menu,false},
+    {"Alt","",TreoMark::none,false},{"","",TreoMark::shift,false},{"","",TreoMark::menu,false},
 };
 
-// One Treo keyboard key's legend centred at kx, ky: the face, the Alt character at its upper
-// right (upper left with altLeft) and its mark, all in ink. With bigDigits a number key's digit is
-// the big one, over a small letter.
-void paintTreoLegend(Canvas& canvas, const TreoLegend& legend, float kx, float ky, Rgb ink, bool altLeft=false, bool bigDigits=false) {
-    auto text=[&](const char* t,float gx,float gy,float size,float weight) {
-        const float hw=tg50TextWidth(t,size)*0.5f+2,ty=gy-3*size;
-        canvas.paint(gx-hw,ty-2*size-1,gx+hw,ty+8*size+1,[&](float x,float y) {
-            return canvas.edge(tg50TextDistance(t,x-gx,y-ty,size)-weight);
-        },[&](float,float,Rgb) {return ink;});
-    };
-    auto mark=[&](float gx,float gy,float reach,auto distance) {
-        canvas.paint(gx-reach,gy-reach,gx+reach,gy+reach,[&](float x,float y) {
-            return canvas.edge(distance(x-gx,y-gy));
-        },[&](float,float,Rgb) {return ink;});
-    };
-    // An outlined up arrow, for Shift.
-    auto upArrow=[&](float u,float v) {
-        const std::array<std::array<float,2>,7> a{{{0,-5},{4.6f,-0.4f},{1.8f,-0.4f},{1.8f,4},{-1.8f,4},{-1.8f,-0.4f},{-4.6f,-0.4f}}};
-        return std::fabs(polygon(u,v,a))-0.55f;
-    };
-    if(bigDigits && legend.dark && *legend.face) {
-        const bool zero=!*legend.alt;
-        text(zero ? "Alt" : legend.face,kx-5.5f,zero ? ky+2 : ky+5,zero ? 0.62f : 1.15f,zero ? 0.4f : 0.65f);
-        text(zero ? legend.face : legend.alt,zero ? kx+5.5f : kx+4,zero ? ky : ky-2,1.7f,0.95f);
-        return;
+// The marks on the Treos' keys, each about 1 unit across, w the half width of their lines.
+KeyInk& inkReceiver(KeyInk& ink, float w=0, bool mirrored=false) {
+    // A receiver standing on its lower end, its grip bowed to the left, or to the right mirrored; filled without w.
+    KeyCurve c=KeyTrace{mirrored ? -1.f : 1.f,0,0,0,1,0}.field({{-0.34f,-0.42f},{-0.2f,-0.52f},{-0.08f,-0.44f},{-0.01f,-0.24f},{-0.06f,-0.14f},
+        {-0.16f,-0.09f},{-0.1f,0.08f},{0.03f,0.2f},{0.11f,0.13f},{0.2f,0.12f},{0.38f,0.24f},{0.42f,0.35f},{0.32f,0.48f},{0.12f,0.5f},
+        {-0.14f,0.34f},{-0.34f,0.06f},{-0.42f,-0.22f}});
+    return ink.loop(c,w);
+}
+KeyInk& inkPowerMark(KeyInk& ink, float w) {
+    return ink.arc(0,0.03f,0.42f,-52,232,w).stroke({{0,-0.52f},{0,-0.02f}},w);
+}
+KeyInk& inkClockGrid(KeyInk& ink, float w) {
+    // A clock with a page of days beside it.
+    ink.arc(-0.27f,0.13f,0.24f,0,360,w).stroke({{-0.27f,-0.02f},{-0.27f,0.14f},{-0.17f,0.14f}},w*0.8f);
+    ink.fill({{-0.13f,-0.38f},{0.52f,-0.38f},{0.52f,-0.22f},{-0.13f,-0.22f}});
+    for(int i=0;i<4;++i) {
+        const float x=i&1 ? 0.35f : 0.1f,y=i&2 ? 0.19f : -0.09f;
+        ink.fill({{x,y},{x+0.17f,y},{x+0.17f,y+0.17f},{x,y+0.17f}});
     }
-    const bool word=std::strlen(legend.face)>1;
-    if(word)text(legend.face,kx,ky+0.5f,1.05f,0.6f);
-    else if(!std::strcmp(legend.face,"."))mark(kx,ky+4,3,[](float u,float v) {return std::hypot(u,v)-1.6f;});
-    else if(*legend.face)text(legend.face,altLeft && *legend.alt ? kx+2.5f :
-                              *legend.alt || legend.mark==TreoMark::sun || legend.mark==TreoMark::contrast ? kx-2.5f : kx,
-                              ky+2.5f,1.6f,0.95f);
-    if(*legend.alt)text(legend.alt,altLeft ? kx-7 : kx+7,ky-7.5f,0.85f,0.5f);
-    switch(legend.mark) {
-        case TreoMark::sun:
-            mark(kx+7,ky-8,6,[&](float u,float v) {
-                float d=ring(u,v,0,0,1.6f)-0.45f;
-                for(int n=0;n<8;++n) {
-                    const float c=std::cos(degrees(45*n)),sn=std::sin(degrees(45*n));
-                    d=std::min(d,segment(u,v,2.8f*c,2.8f*sn,4.2f*c,4.2f*sn)-0.4f);
-                }
-                return d;
-            });
-            break;
-        case TreoMark::contrast:
-            // A ring with its left half filled.
-            mark(kx+7,ky-8,6,[&](float u,float v) {
-                return std::min(ring(u,v,0,0,2.6f)-0.45f,std::max(std::hypot(u,v)-2.6f,u));
-            });
-            break;
-        case TreoMark::backspace:
-            mark(kx,ky,10,[&](float u,float v) {
-                return std::min({segment(u,v,-6,0,6,0),segment(u,v,-6,0,-2.6f,-3),segment(u,v,-6,0,-2.6f,3)})-0.9f;
-            });
-            break;
-        case TreoMark::enter:
-            mark(kx,ky,10,[&](float u,float v) {
-                return std::min({segment(u,v,5,-5,5,2),segment(u,v,5,2,-5,2),segment(u,v,-5,2,-2,-1),segment(u,v,-5,2,-2,5)})-0.9f;
-            });
-            break;
-        case TreoMark::shift:
-            mark(kx,ky,8,upArrow);
-            break;
-        case TreoMark::shiftFind:
-            // Shift's arrow, and Find's magnifier beside it.
-            mark(kx-7,ky,8,upArrow);
-            mark(kx+7,ky,8,[&](float u,float v) {
-                return std::min(ring(u,v,1.2f,-1.2f,3.2f)-0.6f,segment(u,v,-1.2f,1.2f,-4.6f,4.6f)-0.9f);
-            });
-            break;
-        case TreoMark::menu:
-            // A short list with a down arrow at its lower right.
-            mark(kx,ky,10,[&](float u,float v) {
-                return std::min({segment(u,v,-6,-4,4,-4),segment(u,v,-6,-0.5f,1,-0.5f),segment(u,v,-6,3,1,3),
-                                 segment(u,v,4.5f,-1,4.5f,4),segment(u,v,4.5f,4,2.6f,2),segment(u,v,4.5f,4,6.4f,2)})-0.7f;
-            });
-            break;
-        default: break;
+    return ink;
+}
+KeyInk& inkDayPage(KeyInk& ink, float w) {
+    // A calendar's page over another, showing the 1st.
+    ink.stroke({{-0.26f,-0.26f},{0.46f,-0.26f},{0.46f,0.5f},{-0.26f,0.5f}},w,-1,true);
+    ink.stroke({{-0.46f,0.3f},{-0.46f,-0.46f},{0.26f,-0.46f}},w);
+    return ink.stroke({{0,0},{0.12f,-0.1f,0},{0.12f,0.34f}},w*1.4f);
+}
+KeyInk& inkPadlock(KeyInk& ink) {
+    ink.arc(0,-0.14f,0.28f,180,360,0.08f);
+    return ink.fill({{-0.42f,-0.12f},{0.42f,-0.12f},{0.42f,0.5f},{-0.42f,0.5f}});
+}
+KeyInk& inkEnvelope(KeyInk& ink, float w) {
+    ink.stroke({{-0.5f,-0.32f,0.06f},{0.5f,-0.32f,0.06f},{0.5f,0.32f,0.06f},{-0.5f,0.32f,0.06f}},w,-1,true);
+    ink.stroke({{-0.46f,-0.27f},{0,0.12f,0.08f},{0.46f,-0.27f}},w*0.9f);
+    return ink.stroke({{-0.45f,0.28f},{-0.17f,0}},w*0.7f).stroke({{0.45f,0.28f},{0.17f,0}},w*0.7f);
+}
+KeyInk& inkHouse(KeyInk& ink, float w) {
+    ink.stroke({{-0.52f,0.02f},{0,-0.46f,0},{0.52f,0.02f}},w);
+    ink.stroke({{-0.36f,-0.06f},{-0.36f,0.44f,0.04f},{0.36f,0.44f,0.04f},{0.36f,-0.06f}},w);
+    return ink.fill({{-0.09f,0.12f},{0.09f,0.12f},{0.09f,0.44f},{-0.09f,0.44f}});
+}
+KeyInk& inkList(KeyInk& ink, float w) {
+    // An opened menu with an arrow down beside it.
+    ink.fill({{-0.5f,-0.4f},{0.42f,-0.4f},{0.42f,-0.24f},{-0.5f,-0.24f}});
+    ink.stroke({{-0.36f,-0.24f},{-0.36f,0.42f},{0.02f,0.42f}},w);
+    ink.stroke({{-0.18f,-0.04f},{0.1f,-0.04f}},w).stroke({{-0.18f,0.18f},{0.06f,0.18f}},w);
+    ink.stroke({{0.34f,-0.06f},{0.34f,0.16f}},w*1.4f);
+    return ink.fill({{0.1f,0.1f},{0.58f,0.1f},{0.34f,0.4f}});
+}
+KeyInk& inkSun(KeyInk& ink, float w) {
+    ink.arc(0,0,0.23f,0,360,w);
+    for(int i=0;i<8;++i) {
+        const float a=degrees(45*i),u=std::cos(a),v=std::sin(a);
+        ink.stroke({{u*0.37f,v*0.37f},{u*0.5f,v*0.5f}},w);
     }
+    return ink;
+}
+KeyInk& inkMagnifier(KeyInk& ink) {
+    ink.arc(0.14f,-0.14f,0.32f,0,360,0.05f).arc(0.14f,-0.14f,0.19f,190,290,0.035f);
+    return ink.stroke({{-0.12f,0.12f},{-0.46f,0.46f}},0.05f,0.1f);
+}
+KeyInk& inkSolidShift(KeyInk& ink) {
+    return ink.fill({{0,-0.5f},{0.42f,0.02f},{0.17f,0.02f},{0.17f,0.46f},{-0.17f,0.46f},{-0.17f,0.02f},{-0.42f,0.02f}});
+}
+KeyInk& inkBackArrow(KeyInk& ink, bool enter) {
+    // Left, or for Enter down first and then left.
+    const float y=enter ? 0.18f : 0;
+    ink.fill({{-0.55f,y},{-0.13f,y-0.33f},{-0.13f,y+0.33f}});
+    if(enter)return ink.stroke({{-0.2f,y},{0.42f,y,0},{0.42f,-0.46f}},0.085f);
+    return ink.stroke({{-0.2f,0},{0.5f,0}},0.085f);
 }
 
-// The 680 family's Send and End pills: a green bar across Send; on End the power mark at the
-// left and a red bar.
-void paintCallBars(Canvas& canvas, const SDL_Rect& r, bool end, bool held, Rgb ink) {
-    const float sink=held ? 0.7f : 0,cy=r.y+r.h*0.5f+sink,cx=r.x+r.w*0.5f;
-    const float shade=held ? 0.7f : 1;
-    const float b0=end ? cx-r.w*0.08f : cx-r.w*0.3f,b1=cx+r.w*0.3f;
-    canvas.paint(b0-2,cy-3,b1+2,cy+3,[&](float x,float y) {return canvas.edge(segment(x,y,b0,cy,b1,cy)-1.5f);},
-                 [&](float x,float,Rgb) {
-        const Rgb c=end ? Rgb{204,40,36} : Rgb{44,160,76};
-        return c*(shade*(1.08f-0.16f*clamp01((x-b0)/(b1-b0))));
-    });
-    if(!end)return;
-    const float px=cx-r.w*0.25f;
-    canvas.paint(px-6,cy-6,px+6,cy+6,[&](float x,float y) {
-        x-=px;y-=cy;
-        return canvas.edge(std::min(arc(x,y,0,0.4f,3.8f,degrees(-51),degrees(231)),segment(x,y,0,-4.4f,0,0))-0.65f);
-    },[&](float,float,Rgb) {return held ? ink*0.7f : ink;});
+// A Treo's or Centro's finish. The metal of the face is one colour, whatever a photo's reflections show.
+struct TreoKeysLook {
+    Rgb deck, face, lip;                       // lip the light edge under the 650's screen
+    CapLook bar, letter, number;
+    Rgb rim;                                   // round the five-way
+    CapLook pad, select;
+    Rgb icon, tick, letterInk, numberInk;
+    Rgb patch;                                 // on the Option key
+    bool litLetters{false};                    // the light is behind the letters' print, or the numbers'
+};
+constexpr Rgb treoGreen{22,132,66},treoRed{186,28,36};
+const CapLook treoPearl{{236,235,230},8,0.2f,0.75f},treoDark{{42,46,50},8,0.5f,0.3f,0.1f,{206,216,224}};
+const CapLook treoChrome{{122,125,130},7,0.6f,0.8f,0.4f};
+// GSM: grey deck, pearl keys and navy number keys.
+const TreoKeysLook treo650Look{{102,107,117},{138,141,146},{188,192,196},
+    {{226,228,229},6,0.2f,0.75f},treoPearl,{{27,39,68},8,0.5f,0.3f,0.1f,{186,200,226}},{206,209,212},{{218,220,222},7,0.12f,0.6f},treoChrome,
+    {34,46,104},{34,46,104},{22,24,30},{232,236,242},{27,39,68}};
+// Sprint: slate blue deck, silver keys and teal number keys.
+const TreoKeysLook treo650SprintLook=[] {
+    TreoKeysLook l=treo650Look;
+    l.deck={84,108,130};
+    l.letter.cap={214,218,220};
+    l.number={{20,74,98},8,0.5f,0.35f,0.12f,{170,210,226}};
+    l.patch={24,88,116};
+    return l;
+}();
+const TreoKeysLook treo700pLook{{66,65,70},{206,203,196},{},
+    {{214,212,206},5,0.2f,0.75f},treoPearl,treoDark,{160,158,154},{{212,210,205},7,0.12f,0.6f},treoChrome,
+    {38,82,176},{38,82,176},{22,24,28},{236,240,240},{38,44,48}};
+const TreoKeysLook treo680Look=[] {
+    TreoKeysLook l=treo700pLook;
+    l.deck={122,134,140};l.face={208,211,213};
+    l.bar.cap={188,190,192};l.pad.cap={202,205,207};l.rim={150,153,156};
+    l.letter.cap={228,228,225};
+    l.icon={30,36,58};l.tick={48,52,62};
+    return l;
+}();
+const TreoKeysLook treo755pLook=[] {
+    TreoKeysLook l=treo680Look;
+    l.deck={92,28,40};
+    l.letter={{86,27,39},7,0.5f,0.3f,0.17f,{236,206,212}};l.number={{240,241,243},7,0.2f,0.75f};
+    l.letterInk={242,240,240};l.numberInk={26,26,34};l.patch={240,241,243};l.litLetters=true;
+    return l;
+}();
+const TreoKeysLook treo600Look{{74,76,81},{212,213,212},{},
+    {{224,225,224},6,0.2f,0.75f},{{44,45,50},8,0.5f,0.35f,0.12f,{214,216,222}},{{214,215,216},8,0.22f,0.75f},
+    {196,198,198},{{226,227,226},7,0.12f,0.6f},{{196,199,202},7,0.4f,0.8f,0.2f},
+    {28,30,36},{28,30,36},{240,240,240},{24,26,30},{206,208,210},true};
+const TreoKeysLook centroLook{{30,31,35},{198,200,203},{},
+    {{208,210,212},5,0.16f,0.8f},{{40,42,47},6,0.55f,0.4f,0.12f,{214,220,230}},{{240,241,242},6,0.2f,0.8f},
+    {146,150,156},{{204,206,209},7,0.12f,0.6f},{{204,206,209},7,0.12f,0.7f},
+    {82,100,124},{82,100,124},{240,240,242},{32,44,72},{240,241,242},true};
+
+const TreoKeysLook& treoKeysLook(DeviceControlStyle s) {
+    using S=DeviceControlStyle;
+    return s==S::treo600 ? treo600Look : s==S::treo650Sprint ? treo650SprintLook : s==S::treo680 ? treo680Look :
+           s==S::treo700p ? treo700pLook : s==S::treo755p ? treo755pLook : s==S::centro ? centroLook : treo650Look;
 }
 
-// Colours of one Treo 650 finish: the body (and keyboard deck) from top to bottom, the dark rails
-// down its sides, the light screen surround, the chrome band, the bar keys, the five-way and the
-// letter and number keys.
-struct Treo650Look {
-    Rgb bodyTop, bodyBottom, rail;
-    float railWidth;
-    Rgb surroundTop, surroundBottom, bandTop, bandBottom;
-    float bandDark;
-    Rgb seam;
-    SilverKeyLook barKey;
-    NavigatorLook navigator;
-    Rgb arrow, arrowHeld;
-    SilverKeyLook letter, number;
-    // The keyboard's legends in treoKey order.
-    const TreoLegend* legends{treo650Legends};
-    int legendCount{35};
-    // The band's lower edge at the sides, how far it dips under the five-way and the dip's spread.
-    float bandBase{83}, bandDip{15}, bandSpread{64};
-    // How dark the seam is between the lip and the band; 0 where the band runs up to the screen.
-    float lipSeam{0.7f};
-    // The Phone and Power icons inked like the others, and the five-way's arrows filled.
-    bool plainIcons{false}, filledArrows{false};
-    // The body's lower corners and how far its lower edge bows down, with the keyboard shown.
-    float corner{24}, bow{9};
-    // How far down the band is painted.
-    float bandEnd{100};
-    // The Send and End pills carry a green bar, and the power mark with a red bar; the five-way's
-    // marks are short ticks in the tick colour instead of arrows (the 680, 700p and 755p).
-    bool callBars{false}, tickArrows{false};
-    Rgb tick{46,92,196};
-    // Alt characters at the keys' upper left.
-    bool altLeft{false};
-    // The number keys' digits are bigger than their letters, and the light is behind the letter keys.
-    bool bigDigits{false}, litLetters{false};
-    // How strong the bright sweep across the band is.
-    float sweep{1};
-};
-// The silver GSM unit: silver-grey metal, pearl letter keys and navy number keys.
-const Treo650Look treo650Look{
-    Rgb{146,152,160},Rgb{104,110,120},Rgb{104,110,120},0,
-    Rgb{214,217,220},Rgb{184,188,193},Rgb{240,243,246},Rgb{140,146,156},0.5f,Rgb{56,60,68},
-    {Rgb{70,74,84},Rgb{246,248,251},Rgb{176,182,192},Rgb{14,14,16},Rgb{250,251,253},Rgb{40,50,84},Rgb{36,42,66},1.3f,0.7f,0.12f},
-    {Rgb{60,64,74},Rgb{250,251,253},Rgb{170,176,188},Rgb{208,212,220},Rgb{168,174,184},Rgb{255,255,255},7,0.4f,0.25f,0.7f,
-     Rgb{34,36,44},Rgb{52,56,66},Rgb{132,138,150},Rgb{236,238,242}},
-    Rgb{40,56,120},Rgb{30,40,80},
-    {Rgb{58,62,70},Rgb{250,247,238},Rgb{206,202,192},Rgb{10,10,10},Rgb{176,182,192},Rgb{20,22,28},Rgb{20,22,28},1.1f,0.72f,0.22f},
-    {Rgb{30,34,44},Rgb{54,72,98},Rgb{20,28,44},Rgb{26,30,40},Rgb{150,158,172},Rgb{236,240,246},Rgb{236,240,246},1.1f,0.65f,0.22f},
-};
-// The Sprint (CDMA) unit: near-black rails round the same silver face and chrome band, a slate
-// blue keyboard deck, pale blue-silver letter keys and dark teal-blue number keys.
-const Treo650Look treo650SprintLook{
-    Rgb{112,130,148},Rgb{70,86,102},Rgb{22,26,30},5,
-    Rgb{206,212,214},Rgb{170,178,182},Rgb{232,236,240},Rgb{118,126,136},0.55f,Rgb{14,16,20},
-    {Rgb{24,28,34},Rgb{240,244,246},Rgb{168,176,184},Rgb{14,14,16},Rgb{150,158,166},Rgb{40,50,84},Rgb{36,42,66},1.3f,0.7f,0.12f},
-    {Rgb{18,20,24},Rgb{246,250,250},Rgb{168,178,182},Rgb{214,222,224},Rgb{170,180,184},Rgb{255,255,255},7,0.45f,0.25f,0.7f,
-     Rgb{12,14,18},Rgb{40,44,52},Rgb{124,130,142},Rgb{236,238,242}},
-    Rgb{40,56,120},Rgb{30,40,80},
-    {Rgb{36,44,54},Rgb{226,232,238},Rgb{168,178,188},Rgb{12,14,16},Rgb{150,168,184},Rgb{30,36,48},Rgb{30,36,48},1.1f,0.7f,0.22f},
-    {Rgb{18,30,40},Rgb{56,108,134},Rgb{18,52,76},Rgb{24,30,36},Rgb{130,160,180},Rgb{232,240,244},Rgb{232,240,244},1.1f,0.65f,0.22f},
-};
-
-// The Treo 600 (Sprint): a charcoal body and keyboard deck, a silver band up to the screen holding
-// round silver keys with dark icons, an oval silver five-way with small filled arrows round a
-// chrome select key, dark letter keys with white legends and light grey number keys.
-const Treo650Look treo600Look=[] {
-    Treo650Look l=treo650Look;
-    l.bodyTop=Rgb{70,72,76};l.bodyBottom=Rgb{44,46,50};l.rail=l.bodyBottom;l.railWidth=0;
-    l.surroundTop=Rgb{214,214,212};l.surroundBottom=Rgb{204,204,202};
-    l.bandTop=Rgb{226,226,223};l.bandBottom=Rgb{186,186,183};l.bandDark=0;l.sweep=0;l.seam=Rgb{26,27,30};
-    l.barKey={Rgb{40,42,46},Rgb{246,246,244},Rgb{184,186,186},Rgb{14,14,14},Rgb{236,236,234},
-              Rgb{34,36,40},Rgb{30,32,36},1.4f,0.7f,0.14f};
-    l.navigator={Rgb{40,42,46},Rgb{250,250,249},Rgb{170,172,172},Rgb{222,222,220},Rgb{186,188,188},Rgb{255,255,255},
-                 6,0.4f,0.2f,0.72f,Rgb{60,62,66},Rgb{220,222,224},Rgb{104,108,114},Rgb{255,255,255}};
-    l.arrow=Rgb{30,32,36};l.arrowHeld=Rgb{20,21,24};
-    l.letter={Rgb{18,19,22},Rgb{78,80,86},Rgb{40,42,46},Rgb{12,12,14},Rgb{108,110,116},
-              Rgb{240,240,240},Rgb{200,200,200},1.1f,0.65f,0.22f};
-    l.number={Rgb{18,19,22},Rgb{232,232,230},Rgb{180,182,182},Rgb{10,10,10},Rgb{108,110,116},
-              Rgb{24,26,30},Rgb{24,26,30},1.1f,0.72f,0.22f};
-    l.legends=treo600Legends;l.legendCount=36;l.bigDigits=true;l.litLetters=true;
-    l.bandBase=69;l.bandDip=20;l.bandSpread=70;l.lipSeam=0;
-    l.plainIcons=true;l.filledArrows=true;
-    l.corner=28;l.bow=8;
-    return l;
-}();
-
-// The Treo 680, 700p and 755p: a silver face from the screen down to a lower edge dipping under
-// the five-way, holding light keys with blue icons, the Send and End pills and a rounded square
-// chrome five-way with blue ticks; under it the body coloured keyboard deck with pearl letter keys
-// and dark grey number keys.
-const Treo650Look treo700pLook=[] {
-    Treo650Look l=treo600Look;
-    l.bodyTop=Rgb{58,64,82};l.bodyBottom=Rgb{30,34,46};l.rail=l.bodyBottom;l.railWidth=0;
-    l.surroundTop=Rgb{226,227,228};l.surroundBottom=Rgb{214,215,216};
-    l.bandTop=Rgb{236,237,238};l.bandBottom=Rgb{168,170,174};l.bandDark=0.12f;l.seam=Rgb{22,24,30};
-    l.barKey={Rgb{54,58,66},Rgb{248,248,249},Rgb{188,190,194},Rgb{12,12,12},Rgb{236,238,240},
-              Rgb{44,84,168},Rgb{34,60,120},1.4f,0.7f,0.14f};
-    l.navigator={Rgb{40,42,48},Rgb{252,252,253},Rgb{156,159,164},Rgb{214,216,220},Rgb{176,179,184},Rgb{255,255,255},
-                 7,0.4f,0.2f,0.72f,Rgb{56,58,64},Rgb{240,242,245},Rgb{112,116,122},Rgb{255,255,255}};
-    l.letter=treo650Look.letter;
-    l.number={Rgb{18,19,22},Rgb{86,88,94},Rgb{42,44,50},Rgb{12,12,14},Rgb{108,110,116},
-              Rgb{244,244,244},Rgb{200,200,200},1.1f,0.65f,0.22f};
-    l.legends=treo700Legends;l.legendCount=36;l.bigDigits=false;l.litLetters=false;l.sweep=1;
-    l.bandBase=95;l.bandDip=9;l.bandSpread=70;l.lipSeam=0;l.bandEnd=110;
-    l.plainIcons=true;l.filledArrows=false;l.tickArrows=true;l.callBars=true;l.altLeft=true;
-    l.corner=26;l.bow=8;
-    return l;
-}();
-// The 680 (graphite): the same face on a blue-grey body.
-const Treo650Look treo680Look=[] {
-    Treo650Look l=treo700pLook;
-    l.bodyTop=Rgb{96,104,118};l.bodyBottom=Rgb{60,66,78};l.rail=l.bodyBottom;
-    return l;
-}();
-// The 755p (burgundy).
-const Treo650Look treo755pLook=[] {
-    Treo650Look l=treo700pLook;
-    l.bodyTop=Rgb{106,36,50};l.bodyBottom=Rgb{66,20,30};l.rail=l.bodyBottom;
-    return l;
-}();
-
-// Treo 650: the body, a thin light lip under the screen, then a chrome band whose lower edge dips
-// under the egg-shaped five-way, holding silver keys with navy icons (the Phone handset green, End
-// red). Below it the keyboard deck: light letter keys with dark legends and dark number keys with
-// light ones, each Alt character small at its upper right, and a short chin with a curved lower
-// edge. Hidden, the strip ends just under the band with small rounded corners.
-void paintTreo650Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
-                          const DeviceControlView& view, const Treo650Look& look, bool keyboardLit) {
-    const float H=view.keyboard ? profile.height : profile.height-profile.keyboardHeight;
-    const float W=width,cx=W*0.5f;
-    const int ox=(width-profile.width)/2;
-    auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
-    auto shifted=[&](SDL_Rect r) {r.x+=ox;return r;};
-    // Body: rounded lower corners, and with the keyboard a lower edge that bows down in the middle.
-    const float corner=view.keyboard ? look.corner : 10,bow=view.keyboard ? look.bow : 0;
-    auto body=[&](float x,float y) {
-        const SDL_Rect r{0,-int(corner)-2,int(W),int(H+corner)+2};
-        const float u=(x-cx)/cx;
-        return std::max(deviceRoundedDistance(r,corner,x,y),y-(H-bow*u*u));
-    };
-    canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[](float,float,Rgb) {return Rgb{18,19,22};});
-    canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(body(x,y));},[&](float x,float y,Rgb) {
-        Rgb c=mix(look.bodyTop,look.bodyBottom,clamp01(y/profile.height));
-        c=c+Rgb{2.5f,2.5f,2.5f}*std::sin(y*7.9f+std::sin(x*0.27f)*0.8f);
-        const float t=std::fabs(x-cx)/cx;
-        // Dark rails down the sides and round the lower corners, with a faint lit edge.
-        if(look.railWidth>0) {
-            const float rail=clamp01((body(x,y)+look.railWidth)*canvas.s/1.5f+0.5f);
-            c=mix(c,look.rail+Rgb{30,32,36}*canvas.edge(std::fabs(body(x,y)+look.railWidth*0.45f)-0.4f),rail);
+void paintTreo(Canvas& canvas, const DeviceControlProfile& profile, DeviceKeyMask pressed, const DeviceControlView& view,
+               const TreoKeysLook& look, bool lit) {
+    using S=DeviceControlStyle;
+    const auto& layout=*treoLayout(profile.style);
+    const auto& t=layout.traced;
+    const S style=layout.profile.style;
+    const bool is600=style==S::treo600,is650=style==S::treo650,centro=style==S::centro,is700=!is600 && !is650 && !centro;
+    const bool tall=style==S::treo700p,is755=style==S::treo755p;
+    auto down=[&](size_t i) {return (pressed&deviceKeyBit(profile.buttons[i].key))!=0;};
+    // The deck, its edge rolling under, and the face standing on it.
+    const auto& deck=t.body[view.keyboard ? TreoLayout::deck : TreoLayout::deckHidden];
+    const auto& face=t.body[view.keyboard ? TreoLayout::face : TreoLayout::faceHidden];
+    canvas.paint(0,0,320,float(profile.height),[](float,float) {return 1.f;},[](float,float,Rgb) {return Rgb{18,19,22};});
+    {
+        const float roll=view.keyboard ? 14 : 5;
+        const auto& d=OutlineTile::get(canvas,deck,roll+1);
+        paintOver(canvas,deck,0,[&](float x,float y) {return canvas.edge(d(x,y));},[&](float x,float y,Rgb) {
+            const float k=clamp01(1+d(x,y)/roll);
+            return look.deck*(1-0.34f*k*k)+Rgb{3,3,3}*speckle(x,y);
+        });
+    }
+    paintSeam(canvas,face,1.1f,look.deck*0.3f,0.85f,true);
+    {
+        const auto& d=OutlineTile::get(canvas,face,6);
+        paintOver(canvas,face,0,[&](float x,float y) {return canvas.edge(d(x,y));},[&](float x,float y,Rgb) {
+            // Brushed across, darker where the edge turns down, with a fine lit line along it.
+            const float in=-d(x,y),k=clamp01(1-in/5),line=clamp01(1-std::fabs(in-1.4f)/std::max(0.8f,0.6f/canvas.s));
+            const Rgb c=look.face*(1.03f-0.0006f*y)*(1-0.13f*k*k)+Rgb{1.6f,1.6f,1.6f}*speckle(x*0.12f,y);
+            return mix(c,Rgb{255,255,255},0.45f*line);
+        });
+    }
+    if(is650) {
+        const auto& lip=t.body[TreoLayout::lip];
+        paintSurface(canvas,lip,look.lip,1.5f);
+        paintSeam(canvas,lip,0.55f,look.face*0.45f,0.8f);
+        // The fold that runs from under each wing round the five-way.
+        for(int side:{-1,1}) {
+            auto fold=[&](float y,float w0,float w1,Rgb colour) {
+                KeyInk(canvas,160,y).curve({{side*101.f,31},{side*92.f,34},{side*82.f,39},{side*70.f,47.5f},{side*59.f,60},{side*48.f,72},{side*33.f,82}},w0,w1)
+                    .paint(colour);
+            };
+            fold(2.4f,1.2f,2,look.face*0.9f);
+            fold(1.3f,0.3f,0.9f,look.face*0.72f);
+            fold(0,0.2f,0.8f,mix(look.face,Rgb{255,255,255},0.6f));
         }
-        // The chin rolls under along the lower edge.
-        return c*(1-0.14f*t*t)*(1-0.3f*clamp01(1+body(x,y)/5));
-    });
-    // A faint lit line where the chin turns under.
-    canvas.paint(0,H-16,W,H,[&](float x,float y) {return canvas.edge(std::fabs(body(x,y)+3.2f)-0.4f)*0.35f;},
-                 [](float,float,Rgb) {return Rgb{226,230,236};});
-    // Inside the rails, if the finish has them.
-    auto inner=[&](float x,float y) {return canvas.edge(body(x,y)+look.railWidth);};
-    // The thin light lip under the screen, with the screen's dark edge along its top.
-    auto lipBottom=[&](float x) {const float u=(x-cx)/cx;return 7-2.5f*u*u;};
-    canvas.paint(0,0,W,9,[&](float x,float y) {return canvas.edge(y-lipBottom(x))*inner(x,y);},[&](float x,float y,Rgb) {
-        return mix(look.surroundTop,look.surroundBottom,clamp01(y/7))+Rgb{3,3,3}*speckle(x,y);
-    });
-    canvas.paint(0,0,W,3,[&](float,float y) {return canvas.edge(y-1.2f);},[](float,float,Rgb) {return Rgb{40,42,46};});
-    // Chrome band: bright along its top, a dark reflection across the middle, lit again below.
-    // Hidden, its dip stops short of the strip's end.
-    auto bandBottom=[&](float x) {
-        const float b=look.bandBase+look.bandDip*std::exp(-std::pow((x-cx)/look.bandSpread,2.f));
-        return view.keyboard ? b : std::min(b,H-2.5f);
-    };
-    auto band=[&](float x,float y) {return std::max(lipBottom(x)-y,y-bandBottom(x));};
-    const float bandEnd=std::min(H,look.bandEnd);
-    canvas.paint(0,4,W,bandEnd,[&](float x,float y) {return canvas.edge(band(x,y))*inner(x,y);},[&](float x,float y,Rgb) {
-        const float t=clamp01((y-lipBottom(x))/(bandBottom(x)-lipBottom(x)));
-        Rgb c=mix(look.bandTop,look.bandBottom,t);
-        c=c*(1-look.bandDark*std::exp(-std::pow((t-0.52f)/0.13f,2.f)));
-        c=c+Rgb{24,24,26}*std::exp(-std::pow((t-0.86f)/0.07f,2.f));
-        // A bright sweep from the five-way out under the pills, as the raised chrome catches the light.
-        const float sweep=y-(30+0.0016f*(x-cx)*(x-cx));
-        c=c+Rgb{30,30,32}*std::exp(-sweep*sweep/6)*clamp01((std::fabs(x-cx)-50)/20)*look.sweep;
-        return c+Rgb{3,3,3}*std::sin(x*0.9f+y*0.2f);
-    });
-    // Dark seams above and below the band.
-    canvas.paint(0,4,W,bandEnd,[&](float x,float y) {
-        return std::max(canvas.edge(std::fabs(y-lipBottom(x))-0.5f)*look.lipSeam,canvas.edge(std::fabs(y-bandBottom(x))-0.6f)*0.8f);
-    },[&](float,float,Rgb) {return look.seam;});
+    } else if(is600) {
+        for(int side:{-1,1}) {
+            KeyInk(canvas,160,0).curve({{side*124.f,15.5f},{side*92.f,19},{side*62.f,25.5f}},0.2f,0.7f).paint(look.face*0.66f);
+            KeyInk(canvas,160,0).curve({{side*58.5f,30},{side*61.5f,46},{side*57.5f,62},{side*50.f,72}},0.7f,0.2f).paint(look.face*0.66f);
+        }
+    } else if(centro) {
+        for(size_t i=0;i<profile.count;++i) {
+            const auto key=profile.buttons[i].key;
+            if(down(i) && (key==keyIdHard1 || key==keyIdHard2 || key==keyIdHard3 || key==keyIdHome))
+                paintSurface(canvas,t.keys[i],look.face*0.78f,1.5f);
+        }
+        KeyInk(canvas,160,64.6f).stroke({{-106,0},{-50,0}},0.7f).stroke({{50,0},{106,0}},0.7f).paint(Rgb{44,46,52});
+        KeyInk(canvas,160,66).stroke({{-106,0},{-50,0}},0.45f).stroke({{50,0},{106,0}},0.45f).paint(Rgb{236,238,240});
+    } else if(is700)KeyInk(canvas,160,0).stroke({{-143,3},{-90,5},{0,5.8f},{90,5},{143,3}},0.6f).paint(mix(look.face,Rgb{255,255,255},0.6f));
 
-    const SilverKeyLook& silver=look.barKey;
+    // The five-way: a rim, the dished ring inside it and the select key.
+    const auto& nav=t.nav;
+    const float rim=is650 ? 2.6f : centro ? 0 : is700 ? 4.6f : 2;
+    paintSeam(canvas,nav,0.9f,look.face*0.35f,0.9f,true,14);
+    {
+        const auto& d=OutlineTile::get(canvas,nav,14);
+        const auto part=[&](int i) {return t.pad[i]>=0 && down(t.pad[i]) ? 1.f : 0.f;};
+        const float w=(nav.x1-nav.x0)/2,h=(nav.y1-nav.y0)/2;
+        const std::array<float,4> held{part(0),part(1),part(2),part(3)};
+        paintOver(canvas,nav,0,[&](float x,float y) {return canvas.edge(d(x,y));},[&](float x,float y,Rgb) {
+            const float in=-d(x,y);
+            const auto f=d.facing(x,y);
+            const float aim=in<13 ? -(0.42f*f[0]+0.9f*f[1]) : 0;
+            // The rim is a round moulding; the Centro's whole ring is one.
+            const float wide=centro ? 13 : rim,over=centro ? 0.f : clamp01((in-rim)*canvas.s+0.5f);
+            const float turn=clamp01(in/wide)*2-1;
+            Rgb c=look.rim*(1-0.42f*turn*aim);
+            c=mix(c,Rgb{255,255,255},0.55f*clamp01(1-std::fabs(turn+0.45f*aim)/0.35f));
+            const float slope=clamp01(1-(in-rim)/look.pad.roll),line=clamp01(1-std::fabs(in-rim-1.6f)/std::max(0.8f,0.6f/canvas.s));
+            Rgb p=look.pad.cap*(1.03f-0.06f*(y-nav.y0)/(2*h))*(1+look.pad.depth*aim*slope*slope);
+            p=mix(p,Rgb{255,255,255},line*look.pad.lit*clamp01(0.15f+aim));
+            p=p*(1-0.5f*clamp01(1-std::fabs(in-rim)/std::max(0.7f,0.6f/canvas.s))*(rim>0));
+            c=mix(c,p,over);
+            const float side=clamp01(0.5f+(std::fabs(x-nav.cx)/w-std::fabs(y-nav.cy)/h)*8);
+            return c*(1-0.2f*(side*held[x<nav.cx ? 2 : 3]+(1-side)*held[y<nav.cy ? 0 : 1]));
+        });
+        paintSeam(canvas,t.select,1.2f,look.face*0.28f,1,true,look.select.roll+1);
+        paintCap(canvas,t.select,look.select,down(t.pad[4]));
+        // Its marks: hollow arrows on the 650, solid ones on the 600, ticks on the 680 family, none on the Centro.
+        const float mx=is650 ? w-9 : w-(is700 ? 16 : 11),my=is650 ? h-9 : h-(is700 ? 15 : 9);
+        for(int i=0;i<4 && !centro;++i) {
+            KeyInk ink(canvas,nav.cx+(i==2 ? -mx : i==3 ? mx : 0),nav.cy+(i==0 ? -my : i==1 ? my : 0),1,degrees(i==0 ? 0 : i==1 ? 180 : i==2 ? -90 : 90));
+            if(is650)ink.stroke({{0,-4.6f},{2.9f,4.4f},{-2.9f,4.4f}},0.55f,-1,true);
+            else if(is600)ink.fill({{0,-3.2f},{3.4f,2.4f},{-3.4f,2.4f}});
+            else ink.stroke({{0,-4.4f},{0,4.4f}},0.75f);
+            ink.paint(look.tick,down(t.pad[i]));
+        }
+    }
+
+    // Icons at a bar key's place, on the left half's side; dx outwards from the key's own middle.
+    const auto place=[&](size_t i) {return std::array<float,2>{t.keys[i].cx,t.keys[i].cy};};
+    size_t letters=0;
     for(size_t i=0;i<profile.count;++i) {
         const auto& b=profile.buttons[i];
-        if(b.section!=DeviceControlSection::main || deviceNavigatorButton(profile,b))continue;
-        const SDL_Rect r=shifted(b.bounds);
-        const bool held=down(b.key);
-        auto dk=[&](float x,float y) {return deviceRoundedDistance(r,deviceButtonCorner(profile,b),x,y);};
-        canvas.paint(r.x-4,r.y-2,r.x+r.w+4,r.y+r.h+6,[&](float x,float y) {return clamp01((3-dk(x,y-2.2f))/5)*0.35f;},
-                     [](float,float,Rgb) {return Rgb{0,0,0};});
-        paintSilverKey(canvas,r,deviceButtonCorner(profile,b),held,b.icon,1,silver,false);
-        if(look.callBars && (b.key==keyIdHard4 || b.key==keyIdPower)) {
-            paintCallBars(canvas,r,b.key==keyIdPower,held,silver.ink);
-            continue;
+        const auto& k=t.keys[i];
+        if(k.line.empty())continue;
+        if(b.section==DeviceControlSection::keyboard) {if(!letters)letters=i;continue;}
+        const bool held=down(i),call=b.key==keyIdHard4 || (b.key==keyIdPower && !is600 && !is650);
+        if(!centro || call) {
+            paintSeam(canvas,k,is700 || centro ? 0.8f : 1,look.face*(is650 ? 0.4f : 0.34f),0.95f,true,look.bar.roll+1);
+            paintCap(canvas,k,look.bar,held);
         }
-        const Rgb ink=look.plainIcons ? silver.ink : b.key==keyIdHard1 ? Rgb{36,150,64} :
-                      b.key==keyIdPower ? Rgb{206,36,36} : silver.ink;
-        const float k=r.h<24 ? 0.8f : 1.05f,kcx=r.x+r.w*0.5f,kcy=r.y+r.h*0.5f+(held ? 0.7f : 0);
-        canvas.paint(kcx-11*k,kcy-11*k,kcx+11*k,kcy+11*k,[&](float x,float y) {
-            const float w=b.icon==DeviceControlIcon::phone || b.icon==DeviceControlIcon::phoneEnd ? 0.9f : 0.6f;
-            return canvas.edge(iconDistance(b.icon,(x-kcx)/k,(y-kcy)/k)*k-w*k);
-        },[&](float,float,Rgb) {return held ? ink*0.7f : ink;});
-    }
-    // Five-way: a silver egg with printed navy outline arrows round a dark chrome select key.
-    paintNavigator(canvas,profile,ox,pressed,look.navigator);
-    {
-        SDL_Rect n=profile.navigator;n.x+=ox;
-        const float ncx=n.x+n.w*0.5f,ncy=n.y+n.h*0.5f;
-        const struct {float x,y,a;} arrows[]={{ncx,n.y+7.f,-1.5708f},{ncx,n.y+n.h-7.f,1.5708f},
-                                               {n.x+8.f,ncy,3.14159f},{n.x+n.w-8.f,ncy,0}};
-        const KeyId keys[]={keyIdUp,keyIdDown,keyIdLeft,keyIdRight};
-        for(int i=0;i<4;++i) {
-            const auto& a=arrows[i];
-            const float ca=std::cos(a.a),sa=std::sin(a.a);
-            if(look.tickArrows) {
-                // A short tick pointing at the centre, a little in from the rim.
-                const float tx=a.x-ca*1.5f,ty=a.y-sa*1.5f;
-                const Rgb ink=down(keys[i]) ? look.tick*0.6f : look.tick;
-                canvas.paint(tx-6,ty-6,tx+6,ty+6,[&](float x,float y) {
-                    return canvas.edge(segment(x,y,tx-ca*2.8f,ty-sa*2.8f,tx+ca*2.8f,ty+sa*2.8f)-0.6f);
-                },[&](float,float,Rgb) {return ink;});
-                continue;
+        const auto [x,y]=place(i);
+        const float out=x<160 ? -1.f : 1.f;
+        if(call && centro) {
+            KeyInk ink(canvas,x,y);
+            if(b.key==keyIdHard4)ink.stroke({{0,-16},{0,16}},3.2f).paint(Rgb{112,176,58},held);
+            else {
+                ink.stroke({{0,-17},{0,-11}},3.1f).stroke({{0,11},{0,17}},3.1f).paint(treoRed,held);
+                KeyInk mark(canvas,x,y,8.6f);inkPowerMark(mark,0.085f).paint(treoRed,held);
             }
-            const Rgb ink=down(keys[i]) ? look.arrowHeld : look.arrow;
-            canvas.paint(a.x-6,a.y-6,a.x+6,a.y+6,[&](float x,float y) {
-                const float px=(x-a.x)*ca+(y-a.y)*sa,py=-(x-a.x)*sa+(y-a.y)*ca;
-                const float d=std::max(-px-2.2f,px*0.5f+std::fabs(py)*0.87f-1.8f);
-                return canvas.edge(look.filledArrows ? d : std::fabs(d+0.35f)-0.45f);
-            },[&](float,float,Rgb) {return ink;});
+        } else if(call) {
+            // A bar that narrows towards the outside.
+            const float cx=160+out*(tall ? 100 : is755 ? 97 : 99),cy=tall ? 35.2f : is755 ? 40.4f : 40.2f;
+            KeyInk ink(canvas,cx+(b.key==keyIdPower ? 5.5f : 0.f),cy,1,out*degrees(tall ? -3.5f : -1.5f));
+            const float s=-out,wide=b.key==keyIdPower ? 18.f : 21.f;
+            ink.fill({{-s*wide,-3.6f,0.8f},{s*wide,-3.6f,0.8f},{s*(wide-1),3.9f,0.8f},{-s*(wide-2),-0.4f,0.8f}}).paint(b.key==keyIdPower ? treoRed : treoGreen,held);
+            if(b.key==keyIdPower) {KeyInk mark(canvas,235.5f,cy+1.2f,9);inkPowerMark(mark,0.08f).paint(style==S::treo680 ? look.icon : treoRed,held);}
+        } else if(is650 && (b.key==keyIdHard1 || b.key==keyIdPower)) {
+            KeyInk ink(canvas,x+(b.key==keyIdPower ? 2.5f : 0.f),y,21,0);
+            if(b.key==keyIdHard1)inkReceiver(ink).paint(treoGreen,held);
+            else {
+                KeyInk up(canvas,x+2.4f,y+1,20);inkReceiver(up,0,true).paint(treoRed,held);
+                KeyInk mark(canvas,x-7,y-6,7);inkPowerMark(mark,0.085f).paint(treoRed,held);
+            }
+        } else {
+            const float w=is700 ? 0.055f : 0.05f,size=is600 ? 15 : is650 ? 14.5f : centro ? 16.5f : tall ? 17 : 14.5f;
+            KeyInk ink(canvas,x,y,size,degrees(is600 && b.key!=keyIdPower ? -out*8 : 0));
+            switch(b.key) {
+                case keyIdHard1: inkReceiver(ink,w);break;
+                case keyIdHard2:
+                    if(is600)inkDayPage(ink,w);
+                    else inkClockGrid(ink,w);
+                    break;
+                case keyIdHard3: inkEnvelope(ink,w);break;
+                case keyIdHome: inkHouse(ink,w);break;
+                case keyIdPower: {
+                    inkSun(ink,0.05f);
+                    KeyInk mark(canvas,x+6.5f,y-9.5f,6);inkPadlock(mark).paint(look.icon,held);
+                    break;
+                }
+                default: inkList(ink,w);
+            }
+            ink.paint(look.icon,held);
         }
     }
     if(!view.keyboard)return;
 
-    const SilverKeyLook& pearl=look.letter;
-    const SilverKeyLook& navy=look.number;
-    const TreoLegend* legends=look.legends;
-    const int legendCount=look.legendCount;
-    const bool altLeft=look.altLeft;
-    const auto& finish=look;
-    for(size_t i=0;i<profile.count;++i) {
+    for(size_t i=letters;i<profile.count;++i) {
         const auto& b=profile.buttons[i];
-        if(b.section==DeviceControlSection::keyboard && b.key==keyIdHome) {
-            // The Treo 600's Home key: a small round letter key with the house printed on it.
-            const SDL_Rect r=shifted(b.bounds);
-            const bool held=down(b.key);
-            const float kc=deviceButtonCorner(profile,b);
-            auto dk=[&](float x,float y) {return deviceRoundedDistance(r,kc,x,y);};
-            canvas.paint(r.x-4,r.y-2,r.x+r.w+4,r.y+r.h+6,[&](float x,float y) {return clamp01((3-dk(x,y-2.2f))/5)*0.45f;},
-                         [](float,float,Rgb) {return Rgb{0,0,0};});
-            SilverKeyLook home=pearl;
-            if(keyboardLit)home.ink=home.inkHeld=Rgb{210,229,249};
-            paintSilverKey(canvas,r,kc,held,b.icon,0.75f,home);
+        const auto& k=t.keys[i];
+        const bool held=down(i),home=b.key==keyIdHome;
+        const int index=home ? 33 : b.key-keyIdKeyboard;
+        const auto& legend=treoLegends[index];
+        const auto& cap=legend.number ? look.number : look.letter;
+        paintSeam(canvas,k,is755 ? 1.6f : 0.95f,look.deck*(is755 ? 0.28f : 0.4f),is755 ? 0.8f : 0.9f,true,cap.roll+1);
+        paintCap(canvas,k,cap,held);
+        const Rgb ink=lit && legend.number!=look.litLetters ? Rgb{210,229,249} : legend.number ? look.numberInk : look.letterInk;
+        const float x=k.cx,y=k.cy;
+        if(index==20) {
+            const auto& patch=t.body[TreoLayout::patch];
+            paintCap(canvas,patch,{look.patch,4,0.3f,0.2f},held);
             continue;
         }
-        const int index=b.key-keyIdKeyboard;
-        if(b.section!=DeviceControlSection::keyboard || index<0 || index>=legendCount)continue;
-        const auto& legend=legends[index];
-        const auto& look=legend.dark ? navy : pearl;
-        const SDL_Rect r=shifted(b.bounds);
-        const bool held=down(b.key);
-        const float kc=deviceButtonCorner(profile,b);
-        auto dk=[&](float x,float y) {return deviceRoundedDistance(r,kc,x,y);};
-        canvas.paint(r.x-4,r.y-2,r.x+r.w+4,r.y+r.h+6,[&](float x,float y) {return clamp01((3-dk(x,y-2.2f))/5)*0.45f;},
-                     [](float,float,Rgb) {return Rgb{0,0,0};});
-        paintSilverKey(canvas,r,kc,held,b.icon,1,look,false);
-        const float sink=held ? 0.7f : 0,kx=r.x+r.w*0.5f,ky=r.y+r.h*0.5f+sink;
-        const Rgb ink = keyboardLit && legend.dark != finish.litLetters ? Rgb{210, 229, 249} :
-                        held ? look.ink*0.8f+look.faceBottom*0.2f : look.ink;
-        paintTreoLegend(canvas,legend,kx,ky,ink,altLeft,finish.bigDigits);
+        if(home) {KeyInk mark(canvas,x,y,13.5f);inkHouse(mark,0.06f).paint(ink,held);continue;}
+        if(index==35 && is600) {KeyInk(canvas,x,y).text("menu",0,1,{9.4f,0.75f,0.95f,6,6}).paint(ink,held);continue;}
+        if(index==33) {KeyInk(canvas,x,y).text("Alt",0,0,{9.4f,1.05f,1.02f,6,5}).paint(ink,held);continue;}
+        const bool right=index%10>4,alt=*legend.alt || legend.mark==TreoMark::sun;
+        // The letter sits low, its Alt character high at the other side: always right on the 600 and 650, on the
+        // 680 family and the Centro towards the bar's nearer end.
+        const bool altLeft=!layout.egg && !right;
+        const bool big=is600 && legend.number;
+        const float lx=!alt ? 0 : big ? -5.2f : altLeft ? (centro ? 1.8f : 3.2f) : is600 ? -2.6f : is650 ? -2.2f : -2.8f;
+        const float ly=!alt ? 0 : big ? 3.6f : centro ? 5.2f : is600 ? 4.2f : is650 ? 4 : 3.8f;
+        const float ax=big ? 3.6f : altLeft ? (centro ? -7 : -6.4f) : is600 ? 5.6f : is650 ? 5.4f : 6.2f;
+        const float ay=big ? -3.4f : centro ? -7.4f : is600 ? -6.4f : is650 ? -4.6f : -5;
+        const KeyInk::Lettering letter{big ? 8.4f : is755 ? 9.6f : centro ? 11.2f : 10.2f,big ? 0.85f : 1.15f,big ? 1.f : 1.04f,7,5.5f};
+        const KeyInk::Lettering small{big ? 11.6f : is600 ? 7.4f : is755 ? 7.4f : 8.2f,big ? 1.05f : is600 || is755 ? 0.75f : 0.85f,0.95f,7,5.5f};
+        if(index==31) {
+            if(is600)KeyInk(canvas,x,y).text("Alt",-6.6f,2,{5.6f,0.5f,1,6,4.5f}).paint(ink,held);
+            KeyInk(canvas,x,y).text("0",is600 ? 5.f : is650 ? 5 : is700 ? 4 : 0,0,{is600 ? 11.6f : 10.2f,1.1f,0.92f,7}).paint(ink,held);
+            continue;
+        }
+        if(*legend.face)KeyInk(canvas,x+lx,y+ly).text(legend.face,0,0,letter).paint(ink,held);
+        if(*legend.alt)KeyInk(canvas,x+ax,y+ay-(*legend.alt==',' ? small.height*0.7f : 0.f)).text(legend.alt,0,0,small).paint(ink,held);
+        // The home key's raised dot under the 5.
+        if(is650 && index==13)KeyInk(canvas,x+6,y+8.5f).dot(0,0,1.3f).paint(mix(look.number.cap,ink,0.45f),held);
+        KeyInk mark(canvas,x,y,14);
+        switch(legend.mark) {
+            case TreoMark::sun: {
+                if(is600) {
+                    // Contrast: a ring with its left half solid.
+                    KeyInk ring(canvas,x+ax,y+ay+0.5f,7.4f);
+                    ring.arc(0,0,0.45f,0,360,0.07f).fillCurve({{0,-0.45f,0},{-0.32f,-0.32f},{-0.45f,0},{-0.32f,0.32f},{0,0.45f,0}}).paint(ink,held);
+                    break;
+                }
+                KeyInk sun(canvas,x+ax,y+ay,9.6f);inkSun(sun,0.05f).paint(ink,held);break;}
+            case TreoMark::backspace: inkBackArrow(mark,false).paint(ink,held);break;
+            case TreoMark::enter: inkBackArrow(mark,true).paint(ink,held);break;
+            case TreoMark::dot: mark.dot(centro ? 0.1f : 0,0.4f,0.115f).paint(ink,held);break;
+            case TreoMark::shift: inkSolidShift(mark).paint(ink,held);break;
+            case TreoMark::menu: {KeyInk list(canvas,x,y,14.5f);inkList(list,0.055f).paint(ink,held);break;}
+            case TreoMark::shiftFind: {
+                KeyInk arrow(canvas,x-8,y-0.5f,11.5f),glass(canvas,x+7,y+1,13);
+                inkSolidShift(arrow).paint(ink,held);
+                inkMagnifier(glass).paint(ink,held);
+                break;
+            }
+            default: break;
+        }
     }
 }
 
@@ -9874,124 +9843,6 @@ void paintLifeDriveControls(Canvas& canvas, const DeviceControlProfile& profile,
     paintNavigator(canvas,profile,ox,pressed,{Rgb{58,58,60},Rgb{222,220,216},Rgb{104,103,100},Rgb{74,74,74},
                                               Rgb{92,92,92},Rgb{250,250,250},12,0.45f,0,0.7f,
                                               Rgb{52,52,54},Rgb{176,174,170},Rgb{104,103,100},Rgb{226,226,224}});
-}
-
-// Palm Centro (black): a glossy body with big rounded lower corners. Under the screen a strip of
-// the face, then the silver band edge to edge: the tall raised Send key with its green bar at the
-// left end, End with the power mark between red bars at the right, the flat Phone, Calendar, Home
-// and Mail parts with grey-blue marks, split by seams, and an oval chrome ring round the big
-// silver select key. Below it the keyboard deck: glossy black keys with white legends, white
-// number keys with dark ones. Hidden, the strip ends just under the band.
-void paintCentroControls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
-                         const DeviceControlView& view, bool keyboardLit) {
-    const float H=view.keyboard ? profile.height : profile.height-profile.keyboardHeight;
-    const float W=width;
-    const int ox=(width-profile.width)/2;
-    auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
-    auto shifted=[&](SDL_Rect r) {r.x+=ox;return r;};
-    const float corner=view.keyboard ? 64 : 10;
-    auto body=[&](float x,float y) {
-        const SDL_Rect r{0,-int(corner)-2,int(W),int(H+corner)+2};
-        return deviceRoundedDistance(r,corner,x,y);
-    };
-    const Rgb black{36,37,42};
-    canvas.paint(0,0,W,H,[](float,float) {return 1.f;},[](float,float,Rgb) {return palmBackdrop;});
-    canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(body(x,y));},[&](float x,float y,Rgb) {
-        Rgb c=mix(black*1.2f,black*0.8f,clamp01(y/profile.height))+Rgb{1.2f,1.2f,1.2f}*speckle(x,y);
-        const float t=std::fabs(x-W*0.5f)/(W*0.5f);
-        return c*(1-0.1f*t*t)*(1-0.4f*clamp01(1+body(x,y)/6));
-    });
-    canvas.paint(0,H*0.4f,W,H,[&](float x,float y) {return canvas.edge(std::fabs(body(x,y)+2.6f)-0.45f)*0.4f;},
-                 [](float,float,Rgb) {return Rgb{150,152,160};});
-    canvas.paint(0,0,W,4,[&](float,float y) {return canvas.edge(y-1.2f);},[](float,float,Rgb) {return Rgb{10,10,12};});
-    // The silver band, edge to edge inside a thin rim of the body.
-    const SDL_Rect band{4,centroBandTop,int(W)-8,centroBandBottom-centroBandTop};
-    auto db=[&](float x,float y) {return deviceRoundedDistance(band,3,x,y);};
-    SDL_Rect nav=shifted(profile.navigator);
-    auto dn=[&](float x,float y) {return deviceNavigatorDistance(profile,nav,x,y);};
-    const float seam=band.y+band.h*0.5f;
-    canvas.paint(0,band.y-2,W,band.y+band.h+4,[&](float x,float y) {return clamp01((2-db(x,y-1.5f))/4)*0.5f;},
-                 [](float,float,Rgb) {return Rgb{0,0,0};});
-    canvas.paint(0,band.y-1,W,band.y+band.h+1,[&](float x,float y) {return canvas.edge(db(x,y));},[&](float x,float y,Rgb) {
-        Rgb c=mix(Rgb{214,215,217},Rgb{178,180,183},clamp01((y-band.y)/band.h))+Rgb{1.5f,1.5f,1.5f}*speckle(x,y);
-        for(size_t i=0;i<profile.count;++i) {
-            const auto& b=profile.buttons[i];
-            if(deviceNavigatorButton(profile,b) || !down(b.key) || b.key==keyIdHard4 || b.key==keyIdPower)continue;
-            if(b.section!=DeviceControlSection::main)continue;
-            const SDL_Rect r=shifted(b.bounds);
-            if(x>=r.x && x<r.x+r.w && y>=r.y && y<r.y+r.h)c=c*0.8f;
-        }
-        return c;
-    });
-    canvas.paint(0,band.y-1,W,band.y+3,[&](float x,float y) {return canvas.edge(std::fabs(db(x,y)+0.8f)-0.4f)*0.7f*float(y<seam);},
-                 [](float,float,Rgb) {return Rgb{250,250,252};});
-    // Seams from Send to the ring and from the ring to End.
-    const auto& send=profile.buttons[0].bounds;
-    const float s0=ox+send.x+send.w,s1=ox+profile.width-send.x-send.w;
-    canvas.paint(s0,seam-2,s1,seam+3,[&](float x,float y) {
-        return canvas.edge(std::fabs(y-seam+0.3f)-0.55f)*0.9f*clamp01(dn(x,y)-1);
-    },[](float,float,Rgb) {return Rgb{40,41,46};});
-    canvas.paint(s0,seam-1,s1,seam+4,[&](float x,float y) {
-        return canvas.edge(std::fabs(y-seam-1.2f)-0.5f)*0.6f*clamp01(dn(x,y)-1);
-    },[](float,float,Rgb) {return Rgb{238,239,241};});
-    const SilverKeyLook raised{Rgb{132,134,138},Rgb{246,246,246},Rgb{206,207,210},Rgb{10,10,10},Rgb{236,237,239},
-                               Rgb{90,100,116},Rgb{70,78,92},1.2f,0.75f,0.1f};
-    for(size_t i=0;i<profile.count;++i) {
-        const auto& b=profile.buttons[i];
-        if(b.section!=DeviceControlSection::main || deviceNavigatorButton(profile,b))continue;
-        const SDL_Rect r=shifted(b.bounds);
-        const bool held=down(b.key);
-        const float kcx=r.x+r.w*0.5f,kcy=r.y+r.h*0.5f;
-        if(b.key==keyIdHard4 || b.key==keyIdPower) {
-            paintSilverKey(canvas,r,deviceButtonCorner(profile,b),held,b.icon,1,raised,false);
-            const float sink=held ? 0.7f : 0,cy=kcy+sink,shade=held ? 0.7f : 1;
-            auto bar=[&](float ya,float yb,Rgb c) {
-                canvas.paint(kcx-4,ya-3,kcx+4,yb+3,[&](float x,float y) {return canvas.edge(segment(x,y,kcx,ya,kcx,yb)-1.4f);},
-                             [&](float,float,Rgb) {return c*shade;});
-            };
-            if(b.key==keyIdHard4)bar(cy-13,cy+13,Rgb{106,176,64});
-            else {
-                bar(cy-20,cy-10,Rgb{200,42,34});
-                bar(cy+10,cy+20,Rgb{200,42,34});
-                canvas.paint(kcx-6,cy-6,kcx+6,cy+6,[&](float x,float y) {
-                    x-=kcx;y-=cy;
-                    return canvas.edge(std::min(arc(x,y,0,0.4f,3.8f,degrees(-51),degrees(231)),segment(x,y,0,-4.4f,0,0))-0.6f);
-                },[&](float,float,Rgb) {return Rgb{200,42,34}*shade;});
-            }
-            continue;
-        }
-        // Flat parts of the band: the mark centred towards the outer end.
-        const float mx=kcx+(kcx<W*0.5f ? -4 : 4),k=0.85f;
-        const Rgb ink=held ? Rgb{78,86,100} : Rgb{104,114,130};
-        canvas.paint(mx-11*k,kcy-11*k,mx+11*k,kcy+11*k,[&](float x,float y) {
-            return canvas.edge(iconDistance(b.icon,(x-mx)/k,(y-kcy)/k)*k-0.6f*k);
-        },[&](float,float,Rgb) {return ink;});
-    }
-    paintNavigator(canvas,profile,ox,pressed,{Rgb{14,14,16},Rgb{252,252,253},Rgb{110,114,120},Rgb{150,152,156},
-                                              Rgb{112,114,118},Rgb{255,255,255},7,0.5f,0,0.7f,
-                                              Rgb{24,24,26},Rgb{242,242,243},Rgb{190,192,196},Rgb{255,255,255}});
-    if(!view.keyboard)return;
-    const SilverKeyLook letter{Rgb{6,6,8},Rgb{74,76,82},Rgb{22,23,26},Rgb{18,18,20},Rgb{64,66,72},
-                               Rgb{240,240,242},Rgb{190,190,192},1.0f,0.6f,0.25f};
-    const SilverKeyLook number{Rgb{6,6,8},Rgb{252,252,252},Rgb{202,203,206},Rgb{6,6,6},Rgb{64,66,72},
-                               Rgb{24,26,32},Rgb{24,26,32},1.0f,0.72f,0.22f};
-    for(size_t i=0;i<profile.count;++i) {
-        const auto& b=profile.buttons[i];
-        const int index=b.key-keyIdKeyboard;
-        if(b.section!=DeviceControlSection::keyboard || index<0 || index>=36)continue;
-        const auto& legend=treo700Legends[index];
-        const auto& look=legend.dark ? number : letter;
-        const SDL_Rect r=shifted(b.bounds);
-        const bool held=down(b.key);
-        const float kc=deviceButtonCorner(profile,b);
-        auto dk=[&](float x,float y) {return deviceRoundedDistance(r,kc,x,y);};
-        canvas.paint(r.x-4,r.y-2,r.x+r.w+4,r.y+r.h+6,[&](float x,float y) {return clamp01((3-dk(x,y-2.2f))/5)*0.5f;},
-                     [](float,float,Rgb) {return Rgb{0,0,0};});
-        paintSilverKey(canvas,r,kc,held,b.icon,1,look,false);
-        const float sink=held ? 0.7f : 0,kx=r.x+r.w*0.5f,ky=r.y+r.h*0.5f+sink;
-        const Rgb ink=keyboardLit && !legend.dark ? Rgb{214,230,250} : held ? look.inkHeld : look.ink;
-        paintTreoLegend(canvas,legend,kx,ky,ink,true);
-    }
 }
 
 // The CLIE TJ's Jog Dial: an upright chrome barrel lit along its upper middle, ridged across, in a
@@ -14607,11 +14458,20 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::deviceEmulatorSmartphone: paintDeviceEmulatorControls(canvas,profile,pressed,view);break;
         case DeviceControlStyle::rx1950: paintRx1950Controls(canvas,profile,width*u,pressed,stick);break;
         case DeviceControlStyle::h4350: paintH4350Controls(canvas,profile,width*u,pressed,view);break;
-        case DeviceControlStyle::treo650: paintTreo650Controls(canvas,profile,width*u,pressed,view,treo650Look,stick.keyboardLit);break;
-        case DeviceControlStyle::hp360lx: paintHp360lxControls(canvas,profile,width*u,pressed,view);break;
+        case DeviceControlStyle::treo600:
+        case DeviceControlStyle::treo650:
         case DeviceControlStyle::treo650Sprint:
-            paintTreo650Controls(canvas,profile,width*u,pressed,view,treo650SprintLook,stick.keyboardLit);
+        case DeviceControlStyle::treo680:
+        case DeviceControlStyle::treo700p:
+        case DeviceControlStyle::treo755p:
+        case DeviceControlStyle::centro: {
+            const auto& look=treoKeysLook(profile.style);
+            paintTraced(canvas,profile,pressed,[&](DeviceKeyMask held) {
+                paintTreo(canvas,profile,held,view,look,stick.keyboardLit);
+            },stick.keyboardLit);
             break;
+        }
+        case DeviceControlStyle::hp360lx: paintHp360lxControls(canvas,profile,width*u,pressed,view);break;
         case DeviceControlStyle::zire31: paintZire31Controls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::palmZ22: paintPalmZ22Controls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::pilot:
@@ -14732,19 +14592,10 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::tungstenE: paintTungstenEControls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::zire21: paintZire21Controls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::zire71: paintZire71Controls(canvas,profile,width*u,pressed,view);break;
-        case DeviceControlStyle::treo600: paintTreo650Controls(canvas,profile,width*u,pressed,view,treo600Look,stick.keyboardLit);break;
         case DeviceControlStyle::tungstenC: paintTungstenCControls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::tungstenT3: paintTungstenT3Controls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::tungstenT5: paintTungstenT5Controls(canvas,profile,width*u,pressed);break;
         case DeviceControlStyle::lifeDrive: paintLifeDriveControls(canvas,profile,width*u,pressed);break;
-        case DeviceControlStyle::treo680: paintTreo650Controls(canvas,profile,width*u,pressed,view,treo680Look,stick.keyboardLit);break;
-        case DeviceControlStyle::treo700p:
-            paintTreo650Controls(canvas,profile,width*u,pressed,view,treo700pLook,stick.keyboardLit);
-            break;
-        case DeviceControlStyle::treo755p:
-            paintTreo650Controls(canvas,profile,width*u,pressed,view,treo755pLook,stick.keyboardLit);
-            break;
-        case DeviceControlStyle::centro: paintCentroControls(canvas,profile,width*u,pressed,view,stick.keyboardLit);break;
         case DeviceControlStyle::tj25:
         case DeviceControlStyle::tj27:
         case DeviceControlStyle::tj37: paintClieTjControls(canvas,profile,width*u,pressed);break;
