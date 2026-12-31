@@ -175,6 +175,18 @@ void FrondCyclesNow(oaknut::CodeGenerator& code, EmitContext& ctx, u32 through, 
     }
 }
 
+// Zero-extends a read callback's result in X0, which can have anything above bitsize.
+template<size_t bitsize>
+void ZeroExtendReadResult(oaknut::CodeGenerator& code) {
+    if constexpr (bitsize == 8) {
+        code.UXTB(W0, W0);
+    } else if constexpr (bitsize == 16) {
+        code.UXTH(W0, W0);
+    } else if constexpr (bitsize == 32) {
+        code.MOV(W0, W0);
+    }
+}
+
 template<size_t bitsize>
 void CallbackOnlyEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
@@ -186,6 +198,7 @@ void CallbackOnlyEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, I
 
     FrondCyclesNow(code, ctx, through, true, apc);
     EmitRelocation(code, ctx, ReadMemoryLinkTarget(bitsize));
+    ZeroExtendReadResult<bitsize>(code);
     FrondCyclesNow(code, ctx, through, false);
     oaknut::Label end;
     ctx.conf.emit_check_memory_abort(code, ctx, inst, end);
@@ -211,6 +224,7 @@ void CallbackOnlyEmitExclusiveReadMemory(oaknut::CodeGenerator& code, EmitContex
     code.MOV(Wscratch0, 1);
     code.STRB(Wscratch0, Xstate, ctx.conf.state_exclusive_state_offset);
     EmitRelocation(code, ctx, ExclusiveReadMemoryLinkTarget(bitsize));
+    ZeroExtendReadResult<bitsize>(code);
     if (ordered) {
         code.DMB(oaknut::BarrierOp::ISH);
     }

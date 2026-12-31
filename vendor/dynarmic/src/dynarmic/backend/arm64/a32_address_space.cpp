@@ -79,6 +79,9 @@ static void* EmitReadCallTrampoline(oaknut::CodeGenerator& code, T* this_, s64* 
     return target;
 }
 
+template<typename R, typename C, typename... Args>
+static R CallbackResult(R (C::*)(Args...));
+
 template<auto mfp, typename T>
 static void* EmitWrappedReadCallTrampoline(oaknut::CodeGenerator& code, T* this_, s64* ticks, u64 save_regs = ABI_CALLER_SAVE) {
     using namespace oaknut::util;
@@ -98,7 +101,17 @@ static void* EmitWrappedReadCallTrampoline(oaknut::CodeGenerator& code, T* this_
     code.MOV(X1, Xscratch0);
     code.LDR(Xscratch0, l_addr);
     code.BLR(Xscratch0);
-    code.MOV(Xscratch0, X0);
+    // Frond: the callback can leave anything above its return type, and the block takes the value as zero-extended.
+    constexpr size_t result_size = sizeof(decltype(CallbackResult(mfp)));
+    if constexpr (result_size == 1) {
+        code.UXTB(Wscratch0, W0);
+    } else if constexpr (result_size == 2) {
+        code.UXTH(Wscratch0, W0);
+    } else if constexpr (result_size == 4) {
+        code.MOV(Wscratch0, W0);
+    } else {
+        code.MOV(Xscratch0, X0);
+    }
     code.LDR(X2, l_ticks);
     code.LDR(Xticks, X2);
     ABI_PopRegisters(code, save_regs, 0);
@@ -511,7 +524,7 @@ std::function<std::unique_ptr<A32::CodeSnapshot>(IR::LocationDescriptor)> A32Add
 // On the guest thread, with code_mutex held: installs a block that was emitted already.
 void A32AddressSpace::InstallJob(CompileThread::Job& job) {
     Install(job.location, std::move(job.result.info));
-    block_ranges.AddRange(boost::icl::discrete_interval<u32>::closed(job.first_pc, job.last_pc), job.location);
+    block_ranges.AddRange(block_ranges.CodeRange(job.first_pc, job.last_pc), job.location);
     compile_thread->NoteInstalled();
     if (job.ahead) {
         compile_thread->NoteAheadUsed();
@@ -1446,8 +1459,7 @@ void A32AddressSpace::RegisterNewBasicBlock(const IR::Block& block, const Emitte
     const A32::LocationDescriptor descriptor{block.Location()};
     const A32::LocationDescriptor end_location{block.EndLocation()};
     const u32 branch_bytes = block.frond_loop.kind != IR::Block::FrondLoop::None ? 4 : 0;
-    const auto range = boost::icl::discrete_interval<u32>::closed(descriptor.PC(), end_location.PC() + branch_bytes - 1);
-    block_ranges.AddRange(range, descriptor);
+    block_ranges.AddRange(block_ranges.CodeRange(descriptor.PC(), end_location.PC() + branch_bytes - 1), descriptor);
 }
 
 }  // namespace Dynarmic::Backend::Arm64

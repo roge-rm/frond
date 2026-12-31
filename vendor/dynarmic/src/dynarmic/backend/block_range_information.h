@@ -19,6 +19,12 @@ namespace Dynarmic::Backend {
 template<typename ProgramCounterType>
 class BlockRangeInformation {
 public:
+    // Frond: a block's guest code from first to last, both included. A block with no code ends where it starts
+    // (last is first - 1) and gets the empty interval, at address 0 too, where last wraps to the top.
+    static boost::icl::discrete_interval<ProgramCounterType> CodeRange(ProgramCounterType first, ProgramCounterType last) {
+        using Interval = boost::icl::discrete_interval<ProgramCounterType>;
+        return static_cast<ProgramCounterType>(last + 1) == first ? Interval{} : Interval::closed(first, last);
+    }
     void AddRange(boost::icl::discrete_interval<ProgramCounterType> range, IR::LocationDescriptor location);
     void ClearCache();
     tsl::robin_set<IR::LocationDescriptor> InvalidateRanges(const boost::icl::interval_set<ProgramCounterType>& ranges);

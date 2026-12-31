@@ -156,8 +156,7 @@ A32EmitX64::BlockDescriptor A32EmitX64::Install(const EmittedBlock& emitted) {
         code.DisableWriting();
     };
 
-    const auto range = boost::icl::discrete_interval<u32>::closed(emitted.first_pc, emitted.last_pc);
-    block_ranges.AddRange(range, emitted.descriptor);
+    block_ranges.AddRange(block_ranges.CodeRange(emitted.first_pc, emitted.last_pc), emitted.descriptor);
 
     DropFrondResume(emitted.descriptor);
     const BlockDescriptor block = RegisterBlock(emitted.descriptor, emitted.entrypoint, emitted.size);
