@@ -23,13 +23,13 @@ struct SiboFitSize { int width, height; };
 
 inline SiboFitSize siboWindowFit(SiboVariant variant, bool keyboard) {
     switch (variant) {
-        case SiboVariant::series3a: return keyboard ? SiboFitSize{640, 571} : SiboFitSize{508, 268};
-        case SiboVariant::pocketBook2: return keyboard ? SiboFitSize{640, 571} : SiboFitSize{508, 256};
+        case SiboVariant::series3a: return keyboard ? SiboFitSize{640, 571} : SiboFitSize{508, 278};
+        case SiboVariant::pocketBook2: return keyboard ? SiboFitSize{640, 571} : SiboFitSize{508, 266};
         case SiboVariant::series3c: case SiboVariant::series3mx:
-            return keyboard ? SiboFitSize{640, 571} : SiboFitSize{547, 268};
+            return keyboard ? SiboFitSize{640, 571} : SiboFitSize{508, 278};
         case SiboVariant::series3: case SiboVariant::pocketBook1:
-            return keyboard ? SiboFitSize{640, 571} : SiboFitSize{480, 248};
-        case SiboVariant::siena: return keyboard ? SiboFitSize{680, 572} : SiboFitSize{514, 268};
+            return keyboard ? SiboFitSize{640, 571} : SiboFitSize{484, 258};
+        case SiboVariant::siena: return keyboard ? SiboFitSize{680, 590} : SiboFitSize{526, 298};
         case SiboVariant::workabout: case SiboVariant::workaboutMx: case SiboVariant::workaboutLaser:
             return keyboard ? SiboFitSize{420, 813} : SiboFitSize{346, 164};
     }
