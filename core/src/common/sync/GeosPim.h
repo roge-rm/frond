@@ -60,8 +60,9 @@ inline bool DecodeGeosContacts(const std::string& input, std::map<uint32_t, PimG
         const auto hash = Sha256Hex(reinterpret_cast<const uint8_t*>(raw.data()), raw.size());
         uint32_t id = 0;
         if (std::from_chars(hash.data(), hash.data() + 8, id, 16).ec != std::errc{} || !id) return false;
-        order.push_back(id);
-        if (!entries.emplace(id, PimGuest{r, hash, id}).second) return false;
+        const auto [it, added] = entries.emplace(id, PimGuest{r, hash, id});
+        if (added) order.push_back(id);
+        else if (it->second.hash != hash) return false;
     }
     return true;
 }

@@ -10,11 +10,6 @@ class Class2Fax final : public FaxModem {
 public:
     explicit Class2Fax(SavePage save) : save(std::move(save)) {}
 
-    void Reset() override {
-        enabled = false;
-        EndCall();
-    }
-
     bool OffHook() const override { return phase != Phase::idle || replyAt; }
     bool PageMode() const override { return phase == Phase::page || phase == Phase::receiving; }
 
@@ -161,6 +156,11 @@ public:
     }
 
 private:
+    void ResetClass() override {
+        enabled = false;
+        EndCall();
+    }
+
     enum class Phase { idle, connected, page, pageReady, receiveReady, receiving, receiveDone };
     enum class Reply { xon, hangup, ok };
     static constexpr auto ok = std::string_view("\r\nOK\r\n");

@@ -14,11 +14,6 @@ class Class1Fax final : public FaxModem {
 public:
     explicit Class1Fax(SavePage save) : save(std::move(save)) {}
 
-    void Reset() override {
-        enabled = false;
-        EndCall();
-    }
-
     bool OffHook() const override { return phase != Phase::idle; }
     bool PageMode() const override { return stream != Stream::none; }
 
@@ -133,6 +128,11 @@ public:
     }
 
 private:
+    void ResetClass() override {
+        enabled = false;
+        EndCall();
+    }
+
     enum class Phase { idle, negotiating, training, image, postPage, disconnect,
                        receiveNegotiate, receiveTraining, receiveConfirm, receiveImage, receivePostPage };
     enum class Stream { none, hdlc, training, image, receiveTraining, receiveImage };

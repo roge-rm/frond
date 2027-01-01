@@ -22,7 +22,10 @@ public:
         incoming = std::move(page);
         return true;
     }
-    virtual void Reset() = 0;
+    void Reset() {
+        ringAt = 0;
+        ResetClass();
+    }
     virtual bool OffHook() const = 0;
     virtual bool PageMode() const = 0;
     virtual bool Command(std::string_view command, uint64_t now, std::deque<uint8_t>& output) = 0;
@@ -30,6 +33,7 @@ public:
     virtual void PageByte(uint8_t byte, std::deque<uint8_t>& output) = 0;
 
 protected:
+    virtual void ResetClass() = 0;
     std::vector<uint8_t> incoming;
 
     void Ring(uint64_t now, std::deque<uint8_t>& output) {
