@@ -287,7 +287,7 @@ FRONDBENCH_CE_DIR := $(OBJ_ROOT)/frondbench-ce
 FRONDBENCH_CE_SRC := tools/frondbench-ce
 FRONDBENCH_CE_SOURCES := $(addprefix $(FRONDBENCH_CE_SRC)/,main.c run.c util.c info.c processor.c memory.c system.c screen.c storage.c)
 FRONDBENCH_CE_TOOL = LD_LIBRARY_PATH=$(CEGCC)/compat PATH=$(CEGCC)/bin:$$PATH arm-mingw32ce-
-# Optional guest program. Copy it to the emulated h4350 and open it for each transfer.
+# Copy the helper to the emulated iPAQ h4350, Axim X51v or iPAQ 210 and open it for each transfer.
 .PHONY: ce-clipboard
 ce-clipboard: $(OBJ_ROOT)/FrondClipboard.exe
 $(OBJ_ROOT)/FrondClipboard.exe: tools/ce-clipboard.c $(FRONDBENCH_CE_SRC)/fixdate.py

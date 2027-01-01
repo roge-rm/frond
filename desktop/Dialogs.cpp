@@ -2223,6 +2223,19 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
     ipaq210Clipboard = new QCheckBox(tr("Allow all iPAQ 210 apps to share clipboard text while focused"), this);
     ipaq210Clipboard->setObjectName("ipaq210Clipboard");
     layout->addWidget(ipaq210Clipboard);
+    auto* saveHelper = new QPushButton(tr("Save FrondClipboard.exe…"), this);
+    saveHelper->setObjectName("saveClipboardHelper");
+    connect(saveHelper, &QPushButton::clicked, this, [this] {
+        const auto path = QFileDialog::getSaveFileName(this, tr("Save FrondClipboard.exe"),
+                                                       QDir::home().filePath("FrondClipboard.exe"), tr("Programs (*.exe)"));
+        if (path.isEmpty()) return;
+        QFile helper(":/clipboard/FrondClipboard.exe");
+        QSaveFile out(path);
+        if (!helper.open(QIODevice::ReadOnly) || !out.open(QIODevice::WriteOnly) ||
+            out.write(helper.readAll()) != helper.size() || !out.commit())
+            QMessageBox::critical(this, tr("Frond"), tr("Couldn't save FrondClipboard.exe."));
+    });
+    layout->addWidget(saveHelper);
     auto* touchRow = new QHBoxLayout;
     auto* touchLabel = new QLabel(tr("Touch controls"), this);
     touchControls = new QComboBox(this);
