@@ -25,12 +25,14 @@ LibertasCF::LibertasCF(ArmMem* memory, PxaGpio* pins, Reschedule scheduler, GetE
     for (auto pin : {wiring.power1, wiring.power2, wiring.reset}) pxaGpioSetNotif(gpio, pin, Power, this);
     Reset();
     irqDirty = false;
+    network->AttachWifi(this, [this] { DropLink(); });
 }
 void LibertasCF::Reset() {
     mask = 0x1f;
     cause = commandLength = txLength = 0;
     configured = false;
     associated = false;
+    network->wifi.Disconnect();
     if (!network->Frozen()) router.reset();
     rx.clear();
     rxPosition = 0;
@@ -59,6 +61,7 @@ void LibertasCF::Tick() {
     }
 }
 void LibertasCF::UpdateIrq() {
+    libertas::Lab().Trace("Libertas CF interrupt", cause & ~mask & 0x1f);
     pxaGpioSetState(gpio, wiring.irq, !(enabled && power1 && power2 && !reset && (cause & ~mask & 0x1f)));
 }
 void LibertasCF::Power(void* context, uint32_t pin, bool, bool value) {
@@ -109,16 +112,18 @@ void LibertasCF::Command() {
     }
     command.resize(declared);
     const auto id = le16(command, 0);
-    if (trace) {
+    if (trace && id != 0x5e && id != 0x13) {
         fprintf(stderr, "WIFI CMD %04x length %zu seq %u\n", id, command.size(), le16(command, 4));
         for (size_t i = 0; i < std::min<size_t>(command.size(), 96); ++i)
             fprintf(stderr, "%02x%s", command[i], i % 16 == 15 ? "\n" : " ");
         fprintf(stderr, "\n");
     }
     response = libertas::Reply(command, network->GetMode() == NetworkSimulation::wireless, associated, false,
-                               !wiring.helper);
-    if ((id == 0x12 || id == 0x50) && associated && !router)
+                               !wiring.helper, &network->wifi);
+    if ((id == 0x12 || id == 0x50) && associated && !router) {
         router = std::make_unique<frondNet::WifiRouter>();
+        router->Wireless();
+    }
     if (id == 0x24 || id == 0x26) {
         if (!network->Frozen()) router.reset();
         rx.clear();
@@ -131,7 +136,11 @@ void LibertasCF::Command() {
     // Joining takes a few exchanges with the access point. The LifeDrive's glue library only notes that a join is
     // under way after the driver has sent it, and drops an answer that comes before that.
     joinReply = id == 0x50 && !wiring.helper ? clock.getTimeF(clock.userdata) + 20000000 : 0;
-    if (!joinReply) cause |= 8;
+    if (dropCommand) {
+        response.clear();
+        dropCommand = false;
+        joinReply = 0;
+    } else if (!joinReply) cause |= 8;
     if (trace)
         fprintf(stderr, "WIFI RESPONSE %04x mask=%x cause=%x power=%u%u reset=%u\n", id, mask,
                 cause, power1, power2, reset);
@@ -139,7 +148,7 @@ void LibertasCF::Command() {
     UpdateIrq();
 }
 void LibertasCF::Send() {
-    if (trace) {
+    if (trace && !network->wifi.Protected()) {
         fprintf(stderr, "WIFI TX %zu bytes\n", tx.size());
         for (size_t i = 0; i < std::min<size_t>(tx.size(), 64); ++i)
             fprintf(stderr, "%02x%s", tx[i], i % 16 == 15 ? "\n" : " ");
@@ -153,12 +162,31 @@ void LibertasCF::Send() {
             length <= tx.size() - offset) {
             // Normal restore discards host sockets but retains association and
             // the transmit FIFO. A guest can finish that FIFO before Poll runs.
-            if (!router) router = std::make_unique<frondNet::WifiRouter>();
-            router->Input(tx.data() + offset, length, clock.getTimeF(clock.userdata));
+            if (!router) {
+                router = std::make_unique<frondNet::WifiRouter>();
+                router->Wireless();
+            }
+            if (dropData) dropData = false;
+            else if (network->wifi.Send(tx.data() + offset, length))
+                router->Input(tx.data() + offset, length, clock.getTimeF(clock.userdata));
         }
     }
     tx.clear();
-    cause |= 1;
+    if (dropTxDone) dropTxDone = false;
+    else cause |= 1;
+    UpdateIrq();
+}
+void LibertasCF::DropLink() {
+    router.reset();
+    tx.clear();
+    rx.clear();
+    rxPosition = 0;
+    cause &= ~2;
+    if (associated) {
+        associated = false;
+        network->wifi.Disconnect();
+        cause |= 0x10;
+    }
     UpdateIrq();
 }
 void LibertasCF::Poll() {
@@ -168,13 +196,23 @@ void LibertasCF::Poll() {
         cause |= 8;
         UpdateIrq();
     }
+    if (associated && !network->Frozen() && network->wifi.Lost(clock.getTimeF(clock.userdata)))
+        DropLink();
     if (joinReply || network->Frozen() || !associated ||
         network->GetMode() != NetworkSimulation::wireless)
         return;
-    if (!router) router = std::make_unique<frondNet::WifiRouter>();
+    if (!router) {
+        router = std::make_unique<frondNet::WifiRouter>();
+        router->Wireless();
+    }
+    if (network->wifi.Protected() && rx.size() < 64) {
+        const auto frame = network->wifi.Next();
+        if (!frame.empty()) rx.push_back(libertas::ReceiveFrame(frame, wiring.helper ? 4 : libertas::noise8305));
+    }
     router->Poll(clock.getTimeF(clock.userdata));
     std::vector<uint8_t> bytes;
     while (rx.size() < 64 && router->Receive(bytes)) {
+        if (!network->wifi.Receive(bytes.data())) continue;
         if (trace)
             fprintf(stderr, "WIFI RX %zu bytes ethertype=%02x%02x\n", bytes.size(), bytes[12],
                     bytes[13]);
@@ -253,7 +291,7 @@ bool LibertasCF::Access(uint32_t pa, uint_fast8_t size, bool write, void* data) 
             case 0x20:
                 value = (!running || bootAck) ? 4
                                               : (5 | (responsePosition < response.size() ? 8 : 0) |
-                                                 (rx.empty() ? 0 : 2) | (cause & 0x10));
+                                                 (rx.empty() ? 0 : 2) | ((cause & 0x10) ? (9 << 8) | 0x10 : 0));
                 bootAck = false;
                 break;
             case 0x22:
@@ -290,7 +328,7 @@ bool LibertasCF::Access(uint32_t pa, uint_fast8_t size, bool write, void* data) 
         }
         memcpy(data, &value, size);
     }
-    if (trace && traced++ < 350 && offset != 0x1a && offset != 0x12)
+    if (trace && traced++ < 350 && offset != 0x1a && offset != 0x12 && offset != 0x16 && offset != 0x10)
         fprintf(stderr, "WIFI %c %08x/%u=%08x\n", write ? 'W' : 'R', pa, unsigned(size), value);
     return true;
 }

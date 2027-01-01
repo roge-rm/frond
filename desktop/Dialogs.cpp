@@ -1455,6 +1455,16 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     peripheralsLayout->addWidget(network, 4, 1);
     networkLabel->setVisible(false);
     network->setVisible(false);
+    wifiSecurity = new QComboBox(peripherals);
+    wifiSecurity->setObjectName("machineWifiSecurity");
+    wifiLabel = new QLabel(tr("Wi-Fi security"), peripherals);
+    wifiLabel->setBuddy(wifiSecurity);
+    wifiPassword = new QLabel(peripherals);
+    peripheralsLayout->addWidget(wifiLabel, 5, 0);
+    peripheralsLayout->addWidget(wifiSecurity, 5, 1);
+    peripheralsLayout->addWidget(wifiPassword, 5, 2);
+    connect(network, qOverload<int>(&QComboBox::currentIndexChanged), this, &MachineSettings::showWifiSecurity);
+    connect(wifiSecurity, qOverload<int>(&QComboBox::currentIndexChanged), this, &MachineSettings::showWifiSecurity);
     webPages = new QCheckBox(tr("Web pages"), peripherals);
     webPages->setObjectName("machineWebPages");
     webPages->setChecked(prefs.webPages);
@@ -1463,16 +1473,16 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     webBlockLocal->setChecked(prefs.webBlockLocal);
     webBlockLocal->setEnabled(prefs.webPages);
     connect(webPages, &QCheckBox::toggled, webBlockLocal, &QWidget::setEnabled);
-    peripheralsLayout->addWidget(webPages, 5, 0, 1, 3);
-    peripheralsLayout->addWidget(webBlockLocal, 6, 0, 1, 3);
+    peripheralsLayout->addWidget(webPages, 6, 0, 1, 3);
+    peripheralsLayout->addWidget(webBlockLocal, 7, 0, 1, 3);
     webPages->setVisible(false);
     webBlockLocal->setVisible(false);
-    peripheralsLayout->addWidget(cliePendingRow(peripherals, "cliePendingConnections"), 7, 0, 1, 3);
+    peripheralsLayout->addWidget(cliePendingRow(peripherals, "cliePendingConnections"), 8, 0, 1, 3);
     auto* localTalk = new QLabel(frondLink::localTalkTitle(), peripherals);
     localTalk->setObjectName("machineLocalTalkUnavailable");
     localTalk->setEnabled(false);
     localTalk->hide();
-    peripheralsLayout->addWidget(localTalk, 8, 0, 1, 3);
+    peripheralsLayout->addWidget(localTalk, 9, 0, 1, 3);
     peripheralsLayout->setColumnStretch(1, 1);
     layout->addWidget(peripherals);
     peripherals->setVisible(false);
@@ -1821,6 +1831,7 @@ frondSessions::Preferences MachineSettings::values() const {
         prefs.peripheralsSet = true;
     }
     if (peripheralsShown && device != Device::automatic) {
+        prefs.wifiSecurity = frondFirmware::secureWifi(device) ? wifiSecurity->currentData().toString() : QStringLiteral("open");
         prefs.network = network->count() ? network->currentData().toString() : QStringLiteral("disabled");
     }
     if (peripheralsShown && frondFirmware::webPages(device)) {
@@ -1943,6 +1954,14 @@ void MachineSettings::updateMdeStorage() {
     if (newMachine) mdeStorage->setCurrentIndex(fitting);
 }
 
+void MachineSettings::showWifiSecurity() {
+    const bool show = peripheralsShown && wifiSecurity->count() && (!network->count() || network->currentData() == "wireless");
+    wifiPassword->setText(frondFirmware::wifiPasswordText(wifiSecurity->currentData().toString()));
+    wifiLabel->setVisible(show);
+    wifiSecurity->setVisible(show);
+    wifiPassword->setVisible(show && wifiSecurity->currentData() != "open");
+}
+
 void MachineSettings::setDevice(Device device) {
     // A map made for another device starts again from the new one's defaults.
     if (device != this->device && this->device != Device::automatic) {
@@ -1971,6 +1990,13 @@ void MachineSettings::setDevice(Device device) {
         network->setCurrentIndex(std::max(0, network->findData(keep)));
         networkLabel->setVisible(hasNetwork);
         network->setVisible(hasNetwork);
+        const QSignalBlocker blockSecurity(wifiSecurity);
+        const auto security = wifiSecurity->count() ? wifiSecurity->currentData().toString() : originalPreferences.wifiSecurity;
+        wifiSecurity->clear();
+        for (const auto& mode : frondFirmware::wifiSecurityModes(device))
+            wifiSecurity->addItem(frondFirmware::wifiLabel(mode), mode);
+        wifiSecurity->setCurrentIndex(std::max(0, wifiSecurity->findData(security)));
+        showWifiSecurity();
     }
     const auto showPeripheral = [device](DeviceHardware5 part, bool present, std::initializer_list<QWidget*> widgets) {
         for (auto* widget : widgets) {
@@ -1982,7 +2008,7 @@ void MachineSettings::setDevice(Device device) {
     const bool hasWebPages = known && frondFirmware::webPages(device);
     webPages->setVisible(hasWebPages);
     webBlockLocal->setVisible(hasWebPages);
-    peripherals->setVisible(hasInfrared || hasSerial || hasBluetooth || hasNetwork || hasWebPages || peripherals->findChild<QPushButton*>("machineSyncSettings") ||
+    peripherals->setVisible(hasInfrared || hasSerial || hasBluetooth || hasNetwork || (known && wifiSecurity->count()) || hasWebPages || peripherals->findChild<QPushButton*>("machineSyncSettings") ||
                             (known && frondFirmware::isClieHhe(device)));
     {
         const QSignalBlocker blocked(bluetooth);

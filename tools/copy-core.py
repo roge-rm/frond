@@ -62,6 +62,14 @@ def copy(destination, root=ROOT):
     if shim.is_file() and (not target.is_file() or target.read_bytes() != shim.read_bytes()):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(shim.read_bytes())
+    # Standalone network builds use the same AES implementation as the emulator.
+    for name in ('src/dynarmic/common/crypto/aes.cpp', 'src/dynarmic/common/crypto/aes.h',
+                 'externals/mcl/include/mcl/stdint.hpp'):
+        source = root / 'vendor' / 'dynarmic' / name
+        target = destination.parent / 'vendor' / 'dynarmic' / name
+        if source.is_file() and (not target.is_file() or target.read_bytes() != source.read_bytes()):
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(source.read_bytes())
     # SpringboardMiniJam includes ../../../../../vendor/minimp3/minimp3.h the same way.
     for header in sorted((root / 'vendor' / 'minimp3').glob('*.h')):
         target = destination.parent / 'vendor' / 'minimp3' / header.name

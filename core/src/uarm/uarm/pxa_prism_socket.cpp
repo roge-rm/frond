@@ -25,7 +25,7 @@ PxaPrismSocket::PxaPrismSocket(const Pins& pins, HhePrismCf::Board board)
     card.setTxSink([this](const HheWifiCf::Frame& frame) {
         if (!Wireless() || soc->networkSimulation.Frozen()) return;
         if (hostDropPending) DropHost();
-        if (!router) router = std::make_unique<frondNet::WifiRouter>();
+        if (!router) { router = std::make_unique<frondNet::WifiRouter>(); router->Wireless(); }
         router->Input(frame.data(), frame.size(), soc->GetTime());
         pollAt = soc->GetTime();
         if (trace) std::fprintf(stderr, "Prism TX %zu bytes ethertype=%02x%02x\n", frame.size(), frame[12], frame[13]);

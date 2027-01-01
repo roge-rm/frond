@@ -64,7 +64,6 @@ import androidx.compose.ui.unit.dp
 import com.rm.frond.R
 import com.rm.frond.BarMode
 import com.rm.frond.Device
-import com.rm.frond.NetworkMode
 import com.rm.frond.NetRelay
 import com.rm.frond.RunningModel
 import com.rm.frond.RunningBar
@@ -320,7 +319,7 @@ private fun Menu(state: RunningBarState, actions: RunningBarActions) {
                 onClick = {
                     state.menuOpen = false
                     when (row.id) {
-                        RunningMenu.Id.RESET, RunningMenu.Id.UPDATE_MODE, RunningMenu.Id.HARD_RESET, RunningMenu.Id.NETWORK -> state.dialog = row.id
+                        RunningMenu.Id.RESET, RunningMenu.Id.UPDATE_MODE, RunningMenu.Id.HARD_RESET, RunningMenu.Id.NETWORK, RunningMenu.Id.WIFI_SECURITY -> state.dialog = row.id
                         else -> actions.menuRow(row.id)
                     }
                 },
@@ -438,7 +437,11 @@ private fun MenuDialogs(state: RunningBarState, actions: RunningBarActions) {
             state.dialog = null
             model.hardReset(saveFirst)
         }
-        RunningMenu.Id.NETWORK -> NetworkDialog(model.network, NetworkMode.offered(device.networkWifiOnly), { state.dialog = null }) { mode ->
+        RunningMenu.Id.NETWORK, RunningMenu.Id.WIFI_SECURITY -> NetworkDialog(
+            model.network, device.networkModes, { state.dialog = null },
+            model.settings.wifiSecurity, device.wifiSecurityModes,
+            { state.dialog = null; model.changeWifiSecurity(it) },
+        ) { mode ->
             state.dialog = null
             model.changeNetwork(mode)
         }

@@ -1218,6 +1218,7 @@ bool SocPXA::SetSpitzCfNetwork(SpitzCfNetwork mode) {
     auto router = std::make_unique<frondNet::WifiRouter>();
     if (!router->Valid()) return false;
     const bool wifi = mode == SpitzCfNetwork::wifi;
+    if (wifi) router->Wireless();
     if (attached == SpitzCfNetwork::off) {
         auto insert = wifi ? spitzPcmciaInsertWifi : spitzPcmciaInsertEthernet;
         if (!insert(socket)) return false;

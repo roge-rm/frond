@@ -31,6 +31,7 @@
 #include "HostNotifications.h"
 #include "HardwareControls.h"
 #include "Commands.h"
+#include "WifiSecurity.h"
 #include "DesktopControl.h"
 #include "JornadaSoc.h"
 #include "Be300Soc.h"
@@ -238,7 +239,7 @@ struct Options {
     optional<string> syncFolder, syncProfile, syncMachine, syncUser;  // --sync-*
     optional<string> bluetooth;
     optional<string> messagingFolder, messagingMachine;
-    optional<string> rapiListen;
+    optional<string> rapiListen, wifiSecurity;
     optional<string> mdeNetwork, mdeFolder, mdeCom1, mdeCom2, mdeCom3, mdeInfrared, mdeSync, mdeCellular;
     optional<unsigned> mdeAudioRoute, mdeStorage;
     optional<string> mdeScreen, mdeEdition;  // a new machine's profile for an image Frond doesn't recognise
@@ -3330,6 +3331,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         frondNative::slotCards().cfProtected = false;
         frondNative::slotCards().jacketCfProtected = false;
         Options options = requested;
+        auto& lab = frondNet::WifiLab::Current();
+        lab.Reset();
+        if (options.wifiSecurity) lab.mode = *options.wifiSecurity;
         if (!options.cardSwap && (options.cardIdentity || options.cardProtected)) {
             cerr << "--card-identity and --card-protected go with --card-swap" << endl;
             return false;
@@ -4873,6 +4877,15 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const size_t resumeSize = (maemo && sdSwapped) || (n8x0 && sd2Swapped) ? 0 : savestate.size;
         if ((!be300 || resumeSize) && !soc->Load(resumeSize, savestate.data)) {
             cerr << "failed to restore savestate" << endl;
+            return false;
+        }
+        if (supportsWifiSecurity(soc->GetDeviceType())) {
+            if (!setWifiSecurity(*soc, options.wifiSecurity.value_or("open"))) {
+                cerr << "Unknown Wi-Fi security mode." << endl;
+                return false;
+            }
+        } else if (options.wifiSecurity && *options.wifiSecurity != "open") {
+            cerr << "Wi-Fi security unavailable on this machine." << endl;
             return false;
         }
         // A saved machine takes the setting from its next hard reset. It's checked against the flash attached above.
@@ -6707,6 +6720,7 @@ int main(int argc, char** argv) {
 
     program.add_argument("nor_or_session").help("Firmware image or saved session").required();
 
+    program.add_argument("--wifi-security").help("Virtual Wi-Fi security (open, wep, wpa, wpa2 or mixed)");
     program.add_argument("--mde-network").help("Device Emulator: Off, CS8900 or NE2000 network adapter");
     program.add_argument("--mde-folder").help("Device Emulator: Host folder shared as a Storage Card");
     program.add_argument("--mde-com1").help("Device Emulator: COM1 endpoint");
@@ -7306,6 +7320,7 @@ int main(int argc, char** argv) {
                        .messagingFolder = program.present("--messaging-folder"),
                        .messagingMachine = program.present("--messaging-machine"),
                        .rapiListen = program.present("--rapi-listen"),
+                       .wifiSecurity = program.present("--wifi-security"),
                        .mdeNetwork = program.present("--mde-network"),
                        .mdeFolder = program.present("--mde-folder"),
                        .mdeCom1 = program.present("--mde-com1"),

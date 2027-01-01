@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.rm.frond.Device
 import com.rm.frond.NetworkMode
+import com.rm.frond.WifiSecurity
 import com.rm.frond.RunningModel
 
 // Dialogs the running bar's menu and sheets use.
@@ -49,10 +50,11 @@ fun AlertBox(model: RunningModel) {
 }
 
 @Composable
-fun NetworkDialog(current: NetworkMode?, modes: List<NetworkMode>, onDismiss: () -> Unit, onChoose: (NetworkMode) -> Unit) {
+fun NetworkDialog(current: NetworkMode?, modes: List<NetworkMode>, onDismiss: () -> Unit,
+                  security: WifiSecurity, choices: List<WifiSecurity>, changeSecurity: (WifiSecurity) -> Unit, onChoose: (NetworkMode) -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Network") },
+        title = { Text(if (modes.isEmpty()) security.title else "Network") },
         text = {
             LazyColumn {
                 items(modes) { mode ->
@@ -63,6 +65,18 @@ fun NetworkDialog(current: NetworkMode?, modes: List<NetworkMode>, onDismiss: ()
                             if (mode != current) onChoose(mode) else onDismiss()
                         },
                     )
+                }
+                if ((modes.isEmpty() || current == NetworkMode.WIRELESS) && choices.isNotEmpty()) {
+                    if (modes.isNotEmpty()) item { Text(security.title) }
+                    items(choices) { choice ->
+                        ListItem(
+                            headlineContent = { Text(choice.label) },
+                            leadingContent = { RadioButton(selected = choice == security, onClick = null) },
+                            modifier = Modifier.clickableRow {
+                                if (choice != security) changeSecurity(choice) else onDismiss()
+                            },
+                        )
+                    }
                 }
             }
         },

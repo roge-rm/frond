@@ -263,7 +263,8 @@ void RunningBar::apply(const runningRules::Traits& traits, const runningRules::S
         action->setToolTip(!row.enabled && !row.reason.isEmpty() ? row.reason : row.value);
         if (row.id == Id::Network) {
             // Built once, so a menu that is open isn't replaced under the pointer.
-            if (networkMenu->actions().size() != networks.size()) {
+            const bool nested = wifiMenu && networkMenu->actions().contains(wifiMenu->menuAction());
+            if (networkMenu->actions().size() != networks.size() + int(nested)) {
                 networkMenu->clear();
                 auto* group = new QActionGroup(networkMenu);
                 for (const auto& [mode, label] : networks) {
@@ -279,6 +280,38 @@ void RunningBar::apply(const runningRules::Traits& traits, const runningRules::S
             for (const auto& [mode, label] : networks)
                 if (mode == row.value) networkMenu->menuAction()->setText(row.label + QStringLiteral(": ") + label);
         }
+    }
+    if (!state.wifiSecurity.isEmpty() && !wifiMenu) {
+        wifiMenu = new QMenu(tr("Wi-Fi security"), this);
+        auto* group = new QActionGroup(wifiMenu);
+        for (const auto& mode : frondFirmware::wifiModes) {
+            auto* item = wifiMenu->addAction(frondFirmware::wifiLabel(mode));
+            item->setData(mode);
+            item->setCheckable(true);
+            group->addAction(item);
+            connect(item, &QAction::triggered, this, [this, mode] { emit wifiSecurityChosen(mode); });
+        }
+        wifiMenu->addAction(QString())->setEnabled(false);
+    }
+    if (wifiMenu) {
+        auto* action = wifiMenu->menuAction();
+        if (state.separateWifiSecurity && !machineMenu->actions().contains(action)) {
+            networkMenu->removeAction(action);
+            machineMenu->insertMenu(networkMenu->menuAction(), wifiMenu);
+        } else if (!state.separateWifiSecurity && !networkMenu->actions().contains(action)) {
+            machineMenu->removeAction(action);
+            networkMenu->addMenu(wifiMenu);
+        }
+        action->setVisible(!state.wifiSecurity.isEmpty());
+        action->setEnabled(state.ready);
+        for (auto* item : wifiMenu->actions()) {
+            if (!item->isCheckable()) continue;
+            item->setVisible(state.wifiSecurityModes.contains(item->data().toString()));
+            item->setChecked(item->data().toString() == state.wifiSecurity);
+        }
+        auto* password = wifiMenu->actions().last();
+        password->setText(frondFirmware::wifiPasswordText(state.wifiSecurity));
+        password->setVisible(state.wifiSecurity != "open");
     }
     // A 68k device leaves out the rows for hardware it lacks.
     const auto present = runningRules::rows(traits, state);

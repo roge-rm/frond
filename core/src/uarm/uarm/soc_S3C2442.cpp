@@ -533,7 +533,10 @@ void SocS3C2442::ConnectMachine() {
     };
     machine->wifiEthernetOut = [s = this](const uint8_t* frame, size_t size) {
         if (s->networkSimulation.Frozen()) return;
-        if (!s->router) s->router = std::make_unique<frondNet::WifiRouter>();
+        if (!s->router) {
+            s->router = std::make_unique<frondNet::WifiRouter>();
+            s->router->Wireless();
+        }
         s->router->Input(frame, size, s->machine->nanoseconds());
         // A new router is polled from the next poll step.
         s->ScheduleHost(nextPoll(s->machine->nanoseconds()));
@@ -597,6 +600,11 @@ SocS3C2442* SocS3C2442::CreateRx5915(Rx5915Loader loader, const uint8_t* dump, s
         return nullptr;
     }
     soc->rx5915 = std::make_unique<Rx5915Board>(*soc->machine, soc->nand, std::move(loader));
+    soc->rx5915->attachWifiSecurity(soc->networkSimulation.wifi);
+    soc->networkSimulation.AttachWifi(soc.get(), [s = soc.get()] {
+        s->router.reset();
+        s->rx5915->dropWifiLink();
+    });
     soc->ConnectMachine();
     // The first boot formats the root store.
     if (dump && !soc->rx5915->start(Rx5915Boot::formatStore, error)) return nullptr;

@@ -11,6 +11,7 @@
 class PsionWaveLan {
    public:
     PsionWaveLan() {
+        router.Wireless();
         controller.transmitFrame = [this](const std::vector<uint8_t>& frame) {
             router.Input(frame.data(), frame.size(), accessAt);
         };
