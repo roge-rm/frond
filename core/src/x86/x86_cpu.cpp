@@ -379,12 +379,22 @@ Cpu::Decoded Cpu::decodeFast(CodeView code, bool wide) {
     decoded.prefixLength = at;
     const unsigned op = code.data[at++];
     // These register operations and in-segment branches cannot fault after fetch.
-    if ((op >= 0x40 && op <= 0x4f) || (op >= 0x90 && op <= 0x97)) {
+    if ((op >= 0x40 && op <= 0x4f) || (op >= 0x90 && op <= 0x99) ||
+        op == 0x9e || op == 0x9f || op == 0xf5 || op == 0xf8 || op == 0xf9 ||
+        op == 0xfc || op == 0xfd) {
+    } else if (op == 0xe9 && decoded.width <= (wide ? 4 : 2)) {
+        at += decoded.width;
+    } else if (op == 0xc0 || op == 0xc1 || (op >= 0xd0 && op <= 0xd3)) {
+        if (at == code.size || code.data[at++] < 0xc0) return {};
+        if (op < 0xd0) ++at;
+    } else if (op == 0xfe || op == 0xff) {
+        // Only register INC and DEC.
+        if (at == code.size || (code.data[at++] & 0xf0) != 0xc0) return {};
     } else if ((op >= 0x70 && op <= 0x7f) || (op >= 0xe0 && op <= 0xe3) || op == 0xeb) {
         ++at;
     } else if (op >= 0xb0 && op <= 0xbf) {
         at += op & 8 ? decoded.width : 1;
-    } else if (op < 0x40 && (op & 7) >= 4 && (op & 7) <= 5) {
+    } else if (op == 0xa8 || op == 0xa9 || (op < 0x40 && (op & 7) >= 4 && (op & 7) <= 5)) {
         at += op & 1 ? decoded.width : 1;
     } else if ((op < 0x40 && (op & 7) < 4) || (op >= 0x80 && op <= 0x8b)) {
         if (at == code.size || code.data[at++] < 0xc0) return {};
@@ -413,8 +423,9 @@ bool Cpu::tryFast(unsigned& firstByte) {
     if (!decoded.length || decoded.address != address || decoded.wide != wide ||
         decoded.length > code.size ||
         !std::equal(decoded.bytes.begin(), decoded.bytes.begin() + decoded.length, code.data)) {
-        decoded = decodeFast(code, wide);
-        if (!decoded.length) return false;
+        const auto candidate = decodeFast(code, wide);
+        if (!candidate.length) return false;
+        decoded = candidate;
         decoded.address = address;
     }
     if (uint64_t(s.eip) + decoded.length - 1 > cs.limit) return false;
