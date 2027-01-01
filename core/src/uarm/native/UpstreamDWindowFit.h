@@ -15,8 +15,8 @@ struct UpstreamDFitSize { int width, height; };
 
 inline UpstreamDFitSize upstreamDWindowFit(UpstreamDModel model, bool sliderOpen = false, bool keyboard = true) {
     switch (model) {
-        // 320x320 LCD, 120 silkscreen rows, 100 strip rows.
-        case UpstreamDModel::tungstenE: return {320, 320 + 120 + 100};
+        // 320x320 LCD, 120 silkscreen rows, 86 strip rows.
+        case UpstreamDModel::tungstenE: return {320, 320 + 120 + 86};
         // 160x160 LCD, 60 silkscreen rows, 128 strip units at 2 a pixel.
         case UpstreamDModel::zire21: return {160, 160 + 60 + 64};
         // 120 silkscreen rows, 100 strip rows, 48 more with the slider out.
@@ -36,8 +36,8 @@ inline UpstreamDFitSize upstreamDWindowFit(UpstreamDModel model, bool sliderOpen
         case UpstreamDModel::nx73v:
         case UpstreamDModel::nx80v: return keyboard ? UpstreamDFitSize{320, 480 + 238} : UpstreamDFitSize{358, 480 + 70};
         case UpstreamDModel::nz90: return keyboard ? UpstreamDFitSize{320, 480 + 249} : UpstreamDFitSize{358, 480 + 84};
-        // 320x480 LCD, no silkscreen; 112 strip rows.
-        case UpstreamDModel::tungstenT5: return {320, 480 + 112};
+        // 320x480 LCD, no silkscreen; 86 strip rows.
+        case UpstreamDModel::tungstenT5: return {320, 480 + 86};
         // 320x480 LCD, no silkscreen; 148 strip rows.
         case UpstreamDModel::lifeDrive: return {320, 480 + 148};
         // No silkscreen; 262 strip rows, 103 with the keyboard hidden.

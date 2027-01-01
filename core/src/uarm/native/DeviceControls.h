@@ -599,11 +599,11 @@ inline const DeviceControlProfile& visorEdgeControls(VisorEdgeColour colour) {
 // Option 20, Z to M 21-27, full stop 28, Enter 29, Shift and Find 30, 0 31, space 32, Menu and
 // Home 35. Each key hits its rounded rectangle.
 enum class TreoModel { treo90, treo180, treo180g, treo270, treo300 };
-// The closed lid's lower edge on the keyboard models, in strip units: just under the keyboard's
-// last row, dipping 2 units in the middle, clear of the app keys' arch.
+// The crease the closed lid's lower edge lies on, in strip units: under the keyboard's last row, falling to the middle
+// and rising again over the scroll keys.
 inline float treoLidEdge(float x) {
-    const float u=(x-160)/160;
-    return 149+2*(1-u*u);
+    const float u=x<160 ? 160-x : x-160;
+    return u<29 ? 152+11.5f*(u/29)*(u/29) : 163.5f-0.0014f*(u*u-841);
 }
 constexpr int treoKeyboardHeight=136;
 constexpr int treoStripHeight=214;
@@ -4332,11 +4332,11 @@ struct PalmOneLayout {
                 return;
             }
             case S::zire72: {
-                // Pills in stacked pairs, their inner ends cut in towards the five-way. Traced on the right.
+                // Pills in stacked pairs, each a little slacker at the corner nearest the five-way's middle.
                 const KeyTrace& q=zire72Map;
                 front({{c,113},{230,110},{284,103},{324,87.6f,0}});
-                const auto top=q.outline({{838,118,10},{1356,118,14.5f},{1356,304,14.5f},{922,304,27},{832,208,20}},1100,210);
-                const auto low=q.outline({{920,376,27},{1336,376,11},{1336,462,20},{1228,559,27},{828,559,14},{828,470,20}},1090,468);
+                const auto top=q.outline({{836,118,14.5f},{1356,118,14.5f},{1356,304,14.5f},{882,304,19},{836,252,14}},1100,210);
+                const auto low=q.outline({{872,376,19},{1336,376,14.2f},{1336,500,14},{1288,559,19},{828,559,14.2f},{828,428,14}},1090,468);
                 add(keyIdHard1,"Calendar",I::calendar,keyMirrored(top,c));
                 add(keyIdHard2,"Contacts",I::contacts,keyMirrored(low,c));
                 add(keyIdHard3,"Music",I::music,low);
@@ -4350,8 +4350,8 @@ struct PalmOneLayout {
             default: break;
         }
         const bool tx=style==S::tx,t5=style==S::tungstenT5,e2=style==S::e2;
-        const int height=t5 ? 112 : e2 ? 96 : 100;
-        const float cy=height-46.f;
+        constexpr int height=86;
+        constexpr float cy=40;
         front({{c,height-0.4f},{210,cy+44},{260,cy+38},{324,cy+24.8f,0}});
         t.body.push_back(both({{c,-80,0},{wide,-80,0},{wide,cy-23.6f,0},{c+49,cy-23.6f,7.5f},{c+49,cy+36.5f,26},{c,cy+36.5f}},cy));
         const float x[4]={c-116.5f,c-76.3f,c+76.3f,c+116.5f};
@@ -5070,37 +5070,26 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     };
     static const DeviceControlProfile palmZ22Profile{320,138,palmZ22,std::size(palmZ22),{94,13,132,105},48,{116,34,88,62},
                                                      DeviceControlStyle::palmZ22,0.5f,2};
-    // CLIE PEG-T415 under its 320-wide screen, 1 unit per pixel, the black surround round the
-    // silkscreen and keys spanning the strip: the keys' icons printed on it, then four wide, flat
-    // chrome slats edge to edge (Date Book, Address,
-    // To Do, Memo Pad) either side of a narrow rocker split across its middle, and a thin silver edge
-    // below the surround. The Jog Dial and Back are on the left side, beside the top half of the
-    // LCD, as on the TG50. Power is below the keys, left out with the chin.
-    static const DeviceButton t415[] = {
-        {keyIdHard1, {4,33,66,42}, "Date Book", DeviceControlIcon::clieDate, 3},
-        {keyIdHard2, {72,33,66,42}, "Address", DeviceControlIcon::cliePhone, 3},
-        {keyIdHard3, {182,33,66,42}, "To Do", DeviceControlIcon::clieTasks, 3},
-        {keyIdHard4, {250,33,66,42}, "Memo Pad", DeviceControlIcon::clieMemo, 3},
-        {keyIdUp, {143,33,34,21}, "Up", DeviceControlIcon::up, 3, DeviceControlSection::main, {143,33,34,42}},
-        {keyIdDown, {143,54,34,21}, "Down", DeviceControlIcon::down, 3, DeviceControlSection::main, {143,33,34,42}},
-        clieJogKey(0,-424),clieJogKey(1,-424),clieJogKey(2,-424),clieJogKey(3,-424),
+    // CLIE PEG-T415, and the T6xxC, under their 320-wide screen, 1 unit per pixel: a brushed plate with the keys' icons
+    // printed on it over four wide, flat metal bars edge to edge (Date Book, Address, To Do, Memo Pad) either side of a
+    // narrow rocker, and the body's thin edge below it. The Jog Dial and Back are on the left side, beside the top half
+    // of the LCD, as on the TG50. Power is on the body below, left out with the chin. The T415's silkscreen is 128 rows
+    // to the others' 120, so its side tab's top is 8 rows higher.
+    static const auto clieBarKeys=[](int top) {
+        return std::vector<DeviceButton>{
+            {keyIdHard1, {4,31,66,24}, "Date Book", DeviceControlIcon::clieDate, 3},
+            {keyIdHard2, {72,31,66,24}, "Address", DeviceControlIcon::cliePhone, 3},
+            {keyIdHard3, {182,31,66,24}, "To Do", DeviceControlIcon::clieTasks, 3},
+            {keyIdHard4, {250,31,66,24}, "Memo Pad", DeviceControlIcon::clieMemo, 3},
+            {keyIdUp, {143,31,34,12}, "Up", DeviceControlIcon::up, 3, DeviceControlSection::main, {143,31,34,24}},
+            {keyIdDown, {143,43,34,12}, "Down", DeviceControlIcon::down, 3, DeviceControlSection::main, {143,31,34,24}},
+            clieJogKey(0,top),clieJogKey(1,top),clieJogKey(2,top),clieJogKey(3,top),
+        };
     };
-    static const DeviceControlProfile t415Profile{320,94,t415,std::size(t415),{0,0,0,0},0,{0,0,0,0},
+    static const auto t415=clieBarKeys(-424),t615c=clieBarKeys(-416);
+    static const DeviceControlProfile t415Profile{320,86,t415.data(),t415.size(),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::t415,0.5f,1,0,0,clieJogTab(-424,208),clieJogWidth,0,0,128};
-    // CLIE PEG-T615C: the T415's keys and thin lower edge, with the surround only round the silkscreen:
-    // flatter chrome slats in a silver housing, their icons printed on it above them, with the down
-    // arrow under the rocker. Its silkscreen is 120 rows to the T415's 128, so the side tab's top
-    // moves up by the difference to stay beside the same LCD rows.
-    static const DeviceButton t615c[] = {
-        {keyIdHard1, {4,30,66,28}, "Date Book", DeviceControlIcon::clieDate, 3},
-        {keyIdHard2, {72,30,66,28}, "Address", DeviceControlIcon::cliePhone, 3},
-        {keyIdHard3, {182,30,66,28}, "To Do", DeviceControlIcon::clieTasks, 3},
-        {keyIdHard4, {250,30,66,28}, "Memo Pad", DeviceControlIcon::clieMemo, 3},
-        {keyIdUp, {143,30,34,14}, "Up", DeviceControlIcon::up, 3, DeviceControlSection::main, {143,30,34,28}},
-        {keyIdDown, {143,44,34,14}, "Down", DeviceControlIcon::down, 3, DeviceControlSection::main, {143,30,34,28}},
-        clieJogKey(0,-416),clieJogKey(1,-416),clieJogKey(2,-416),clieJogKey(3,-416),
-    };
-    static const DeviceControlProfile t615cProfile{320,86,t615c,std::size(t615c),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile t615cProfile{320,86,t615c.data(),t615c.size(),{0,0,0,0},0,{0,0,0,0},
                                                    DeviceControlStyle::t615c,0.5f,1,0,0,clieJogTab(-416,208),clieJogWidth,0,0,120};
     // CLIE PEG-N710C under its 320-wide screen, 1 unit per pixel, the black surround spanning the
     // strip: right under the silkscreen a chrome face with four oval keys (Date Book, Address, To Do, Memo
@@ -5323,16 +5312,16 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     static const DeviceControlProfile ux40Profile{666,466,ux50,std::size(ux50),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::ux40,0.3f,1,0,384,{0,0,0,0},0,
                                                   0,0,0,0,false,0};
-    // CLIE PEG-TH55 (1 unit a pixel of the 320x480 screen), like the T415: the charcoal strip
-    // under the LCD with four small square keys set into it, their icons on them: Date Book, CLIE
-    // Memo, Data (データ活用) and CLIE Organizer. The Jog Dial, BACK and the left and right keys
-    // are on the back: the jog and BACK are the shared side tab beside the screen's upper half,
-    // left and right aren't in the bar.
+    // CLIE PEG-TH55 (1 unit a pixel of the 320x480 screen): a gunmetal face under the LCD with the
+    // keys' marks printed on it, and along the body's black lower edge four thin flat keys joined end
+    // to end: Date Book, CLIE Memo, Data (データ活用) and CLIE Organizer. The Jog Dial, BACK and the
+    // left and right keys are on the back: the jog and BACK are the shared side tab beside the
+    // screen's upper half, left and right aren't in the bar.
     static const DeviceButton th55[] = {
-        {keyIdHard1, {34,12,36,30}, "Date Book", DeviceControlIcon::calendar, 4},
-        {keyIdHard2, {106,12,36,30}, "CLIE Memo", DeviceControlIcon::notes, 4},
-        {keyIdHard3, {178,12,36,30}, "データ活用", DeviceControlIcon::tasks, 4},
-        {keyIdHard4, {250,12,36,30}, "CLIE Organizer", DeviceControlIcon::memo, 4},
+        {keyIdHard1, {28,30,65,19}, "Date Book", DeviceControlIcon::calendar, 2},
+        {keyIdHard2, {94,30,65,19}, "CLIE Memo", DeviceControlIcon::notes, 2},
+        {keyIdHard3, {160,30,65,19}, "データ活用", DeviceControlIcon::tasks, 2},
+        {keyIdHard4, {226,30,65,19}, "CLIE Organizer", DeviceControlIcon::memo, 2},
         clieJogKey(0,-456),clieJogKey(1,-456),clieJogKey(2,-456),clieJogKey(3,-456),
     };
     static const DeviceControlProfile th55Profile{320,54,th55,std::size(th55),{0,0,0,0},0,{0,0,0,0},
@@ -5356,8 +5345,7 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
                                                   DeviceControlStyle::vz90,0.5f,1};
     static const DeviceControlProfile empty{0,0,nullptr,0,{0,0,0,0},0,{0,0,0,0}};
     static const auto naplesButtons = [] {
-        std::vector<DeviceButton> keys(std::begin(t615c),std::end(t615c));
-        keys.push_back({keyIdPower,{279,63,23,21},"Power",DeviceControlIcon::power,9});
+        auto keys=t615c;
         keys.push_back({keyIdHold,{-34,-242,30,24},"Hold",DeviceControlIcon::wireless,7,DeviceControlSection::sideTab});
         return keys;
     }();
@@ -5820,7 +5808,7 @@ inline bool deviceJogColumnBesideScreen(const DeviceControlProfile& profile, con
 // the view (deviceControlsUnits).
 inline float clieColumnFoot(const DeviceControlProfile& profile, int units) {
     switch(profile.style) {
-        case DeviceControlStyle::t415: return 84;
+        case DeviceControlStyle::t415:
         case DeviceControlStyle::t615c:
         case DeviceControlStyle::t600c:
         case DeviceControlStyle::t625c:
