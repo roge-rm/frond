@@ -95,6 +95,8 @@ SOURCE_CXX = 						\
 	sync/PsionSync.cpp \
 	device/DeviceSession.cpp \
 	device/PsionDevice.cpp \
+	device/ZaurusPcLinkFiles.cpp \
+	device/ZaurusDevice.cpp \
 	device/CasioDevice.cpp \
 	device/SymbianDevice.cpp \
 	device/WindowsMobileDevice.cpp \
