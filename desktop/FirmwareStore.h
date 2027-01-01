@@ -18,7 +18,7 @@
 #include <QTemporaryDir>
 #include "FirmwareInput.h"
 #include "treo650_import.h"
-#include "../zodiac-rom/ZodiacRom.h"
+#include "../shared/zodiac-rom/ZodiacRom.h"
 #include "treo600_import.h"
 #include "tungsten_import.h"
 
@@ -178,7 +178,7 @@ inline QString mdeImageLabel(const QString& root, const QString& id) {
 using frondImages::RitaSet;
 
 inline RitaSet::Family ritaFamily(Device device) {
-    return folds(device) ? RitaSet::Family::S80 : RitaSet::Family::PSeries;
+    return deviceTypeIsNokiaS80v25(int(device)) ? RitaSet::Family::S80 : RitaSet::Family::PSeries;
 }
 
 inline bool syncRitaFile(QFileDevice& file) {
@@ -225,7 +225,7 @@ inline QString readRitaSet(Device device, const QStringList& files, bool any, Ri
         if (images.last().size() != file.size()) return QStringLiteral("Couldn't read %1.").arg(path);
     }
     const auto bytes = [&](int i) { return std::string_view(images[i].constData(), images[i].size()); };
-    if (folds(device)) {
+    if (deviceTypeIsNokiaS80v25(int(device))) {
         nokiaS80Image::Firmware firmware;
         using Model = nokiaS80Image::Model;
         const auto model = int(device) == deviceTypeNokia9500 ? Model::nokia9500

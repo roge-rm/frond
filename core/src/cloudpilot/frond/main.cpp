@@ -119,6 +119,7 @@
 #include "device/ReplacementGuard.h"
 #include "ExternalStorage.h"
 #include "RuntimeCards.h"
+#include "Peripherals.h"
 #include "EmRegsSpringboard.h"
 #include "EmSPISlaveSD.h"
 #include "savestate/SavestateLoader.h"
@@ -518,6 +519,7 @@ string parseMetadata(const void* data, size_t size, SessionMetadata& metadata) {
 
 // Native linked sessions are deliberately refused by portable SessionFile5 readers.
 RuntimeCards runtimeCards;
+bool cfTestMode{};
 constexpr char linkedMagic[] = "FRONDLINKSD1\n";
 constexpr char portableMagic[] = "FRONDPORTSD1\n";
 bool isPortable(const vector<uint8_t>& data) {
@@ -545,7 +547,7 @@ struct SessionSnapshot {
 
 // Emulation thread.
 bool snapshotSession(const DeviceProfile5& profile, const SessionMetadata& metadata, SessionSnapshot& out) {
-    if (frondCF::Modem::Active()) {
+    if (cfTestMode) {
         cerr << "Session saves are unavailable during a CF modem test." << endl;
         return false;
     }
@@ -553,6 +555,8 @@ bool snapshotSession(const DeviceProfile5& profile, const SessionMetadata& metad
         cerr << "session save refused: unmanaged or failed external media" << endl;
         return false;
     }
+    // The receive FIFO changes the length of the optional chunk.
+    if (frondCF::Modem::Active()) gSession->GetSavestate().Reset();
     if (!gSession->Save()) return false;
     auto& savestate = gSession->GetSavestate();
     const auto rom = gSession->GetRomImage();
@@ -805,9 +809,38 @@ string applySession(const CheckedSession& session, const vector<pair<unsigned,st
     if (!EmMemory::LoadMemoryV4(memory.data(), memory.size())) return "session RAM image is damaged";
     vector<uint8_t> savestate(static_cast<const uint8_t*>(session.file.GetSavestate()),
                               static_cast<const uint8_t*>(session.file.GetSavestate()) + session.file.GetSavestateSize());
+    struct CfState {
+        vector<uint8_t> bytes;
+        void Load(SavestateLoader<ChunkType>& loader) {
+            if (!loader.HasChunk(ChunkType::cfModem)) return;
+            auto* chunk = loader.GetChunk(ChunkType::cfModem);
+            if (!chunk) return;
+            if (chunk->Get32() != 1) return loader.NotifyError();
+            auto n = chunk->Get32();
+            if (!n || n > 64) return loader.NotifyError();
+            bytes.resize(n);
+            chunk->GetBuffer(bytes.data(), n);
+            if (!chunk->IsAtEnd()) loader.NotifyError();
+        }
+    } cf;
+    SavestateLoader<ChunkType> reader;
+    if (!reader.Load(savestate.data(), savestate.size(), cf)) return "invalid machine state";
+    if (!cf.bytes.empty()) {
+        const bool second = session.profile->deviceType == deviceTypeHandEra330;
+        if (!deviceProfileRuns5(*session.profile, DeviceHardware5::compactFlashModem) ||
+            runtimeCards.Snapshot().card[second]) return "CompactFlash modem conflicts with machine or storage";
+        if (!frondCF::Modem::Restore(cf.bytes)) return "invalid CompactFlash modem state";
+    } else frondCF::Modem::Stop();
+    gSession->GetSavestate().Reset();
     EmHAL::loadedNewerState = false;
     if (!gSession->Load(savestate.size(), savestate.data()))
         return EmHAL::loadedNewerState ? "session machine state was saved by a newer Frond" : "session machine state is damaged";
+    if (auto* modem = frondCF::Socket::active) {
+        const auto slot = session.profile->deviceType == deviceTypeHandEra330 ? EmHAL::Slot::sdcard2 : EmHAL::Slot::sdcard;
+        if (gExternalStorage.IsMounted(slot)) return "CompactFlash slot is occupied";
+        modem->asserted = !modem->Interrupt();
+        modem->Notify();
+    }
     vector<EmHAL::Slot> emptied;
     for (const auto& d : dropped)
         if (const auto slot = gExternalStorage.ForgetSavedKey(d.second); slot != EmHAL::Slot::none) emptied.push_back(slot);
@@ -1328,6 +1361,39 @@ class Runner {
         bool ok{false};
         string code{"failed"}, message;
     };
+
+    bool HasCfModemSlot() const {
+        return deviceProfileRuns5(*profile, DeviceHardware5::compactFlashModem);
+    }
+
+    Reply CfModem(const string& mode) {
+        using frondCF::Modem;
+        if (!HasCfModemSlot()) return {false, "unsupported", "This machine has no CompactFlash modem slot."};
+        const bool active = Modem::Active();
+        if (mode.empty()) return {true, "cf-modem", active ? "modem" : "off"};
+        if (mode != "in" && mode != "out") return {false, "argument", "Use in or out."};
+        if (cfTestMode) return {false, "test-mode", "The test modem is fixed in its slot."};
+        const bool insert = mode == "in";
+        if (active == insert) return {true, "cf-modem", active ? "modem" : "off"};
+        const bool second = profile->deviceType == deviceTypeHandEra330;
+        const bool busy = runtimeCards.Snapshot().card[second] ||
+                          gExternalStorage.IsMounted(second ? EmHAL::Slot::sdcard2 : EmHAL::Slot::sdcard);
+        if (!frondPeripheral::Peripherals(profile->deviceType).card("modem", {active ? "modem" : "off", "", "", "", busy}, insert))
+            return {false, "occupied", "Remove the CompactFlash storage card first."};
+        if (insert) {
+            if (serialTransport->ModemMode()) return {false, "occupied", "Disconnect the serial modem first."};
+            string error;
+            if (!Modem::Start(error)) return {false, "failed", error};
+            if (second) frondCF::Socket::active->Pins(false, false);
+        } else {
+            frondCF::Socket::active->Pins(false, false);
+            ModemTransport68k::PumpHotSync(Modem::Sync(), modemSyncLink, cfPeerSeen);
+            Modem::Stop();
+        }
+        gSession->GetSavestate().Reset();
+        if (frondCF::Socket::detectChanged) frondCF::Socket::detectChanged();
+        return {true, "cf-modem", insert ? "modem" : "off"};
+    }
 
     EmRegsSpringboard* Springboard() const {
         if (!deviceTypeIsLego5(profile->deviceType) && !deviceTypeIsVzVisor5(profile->deviceType)) return nullptr;
@@ -1891,7 +1957,7 @@ class Runner {
             return false;
         }
         modemSyncLink.SetSyncTransport(int(frondSync::Transport::modem));
-        if (kind != HostLink68k::Kind::off && !profile->capabilities.modem) {
+        if (kind != HostLink68k::Kind::off && !profile->capabilities.modem && !HasCfModemSlot()) {
             error = string(profile->displayName) + " has no modem";
             return false;
         }
@@ -1900,6 +1966,10 @@ class Runner {
 
     // The serial port's mode: a host link, or modem for the snap-on modem on a device that has one.
     bool SetSerial(const string& mode, string& error) {
+        if (mode == "modem" && frondCF::Modem::Active()) {
+            error = "The CF modem owns the modem link.";
+            return false;
+        }
         if (mode != "off" && !profile->capabilities.serial) {
             error = "Transport is not qualified for this device.";
             return false;
@@ -2336,6 +2406,10 @@ class Runner {
     void ServiceLinks() {
         if (hostCamera.CurrentMode() != HostCamera::Mode::pattern && !gSession->IsPowerOn()) hostCamera.Disarm();
         if (auto* slot = Springboard()) slot->Service(UsbTime());
+        if (frondCF::Modem::Active()) {
+            modemSyncLink.Poll();
+            ModemTransport68k::PumpHotSync(frondCF::Modem::Sync(), modemSyncLink, cfPeerSeen);
+        }
         if (serialLink.GetKind() == HostLink68k::Kind::off && irLink.GetKind() == HostLink68k::Kind::off &&
             !serialTransport->ModemMode() && !serialTransport->DirectMode() && !serialTransport->KeyboardMode() &&
             !irTransport->PeerMode())
@@ -2344,7 +2418,7 @@ class Runner {
         irLink.SetAsleep(!on);
         serialLink.Poll();
         irLink.Poll();
-        modemSyncLink.Poll();
+        if (!frondCF::Modem::Active()) modemSyncLink.Poll();
         serialTransport->Service(on && EmHAL::GetLineDriverState(kUARTSerial));
         irTransport->Service(on && EmHAL::GetLineDriverState(kUARTIR));
     }
@@ -2843,7 +2917,13 @@ class Runner {
             return void(cout << "unsupported: " << refusal << endl);
         auto argument = [&](string& value) { return bool(words >> quoted(value)) && !value.empty(); };
         string path;
-        if (frondCF::Modem::Active() && (command.rfind("sd-",0)==0 || command.rfind("sd2-",0)==0 ||
+        if (command == "cf-modem") {
+            string arg;
+            getline(words >> ws, arg);
+            const auto reply = CfModem(arg);
+            return void(cout << "cf-modem: " << (reply.ok ? "" : "error: ") << reply.message << endl);
+        }
+        if (cfTestMode && (command.rfind("sd-",0)==0 || command.rfind("sd2-",0)==0 ||
             command == "load-session" || command == "import-portable"))
             return void(cout << "Card and session changes are unavailable during a CF modem test." << endl);
         if (command.rfind("sd-",0)==0 || command.rfind("sd2-",0)==0) {
@@ -3121,8 +3201,10 @@ class Runner {
         } else if (command == "bus-timing") {
             // LCD DMA and DRAM refresh as the guest programmed them, in system clocks.
             const EmBusSteal& steal = EmBusTiming::Get();
-            cout << "bus timing: lcd line " << steal.lcdLineClocks << " dma " << steal.lcdDmaClocks
-                 << ", refresh period " << steal.refreshPeriod << " hold " << steal.refreshClocks << endl;
+            cout << "bus timing: lcd line " << steal.lcdLineClocks << " dma "
+                 << (steal.lcdPeriod ? uint64(steal.lcdDmaClocks) * steal.lcdLineClocks / steal.lcdPeriod : 0)
+                 << ", refresh period " << steal.refreshPeriod << " hold " << steal.refreshClocks
+                 << ", lcd transfer every " << steal.lcdPeriod << endl;
             // The LCD frame rate those give: the line times LYMAX + 1 lines.
             const uint16 lines = profile->board == DeviceBoard5::sz328 ? EmMemGet16(0xfffe0804) & 0x1ff :
                                                                         EmMemGet16(0xfffffa0a) + 1;
@@ -3752,8 +3834,9 @@ class Runner {
             auto reply=runtimeCards.StickCommand(command.substr(3),argument);
             return {reply.rfind("error:",0)!=0,"card",reply};
         }
+        if (command == "cf-modem") return CfModem(argument);
         if ((command.rfind("sd-",0)==0 || command.rfind("sd2-",0)==0) && runtimeCards.Slots()) {
-            if (frondCF::Modem::Active()) return {false, "test-mode", "Card changes are unavailable during a CF modem test."};
+            if (cfTestMode) return {false, "test-mode", "Card changes are unavailable during a CF modem test."};
             const bool second=command.rfind("sd2-",0)==0;
             auto reply=runtimeCards.Command(second,command.substr(second?4:3),argument);
             return {reply.rfind("error:",0)!=0,"card",reply};
@@ -4014,7 +4097,7 @@ class Runner {
         }
         if (command == "serial-stats") return {true, "serial", serialTransport->Stats()};
         if (command == "modem-sync") {
-            if (!profile->capabilities.modem) return {false, "unsupported", string(profile->displayName) + " has no modem."};
+            if (!profile->capabilities.modem && !HasCfModemSlot()) return {false, "unsupported", string(profile->displayName) + " has no modem."};
             string error;
             if (argument.empty()) return {true, "modem-sync", modemSyncLink.Describe()};
             if (!SetModemSync(argument, error)) return {false, "argument", "Use off, pty, tcp:PORT, unix:PATH or sync. " + error};
@@ -5553,6 +5636,7 @@ class Runner {
     bool syncUsbPending{false};  // sync-start waits for USB enumeration
     bool syncUsbButtonPressed{false};
     std::chrono::steady_clock::time_point syncUsbReadyBy;
+    bool cfPeerSeen{false};
     HostLink68k serialLink, irLink, modemSyncLink;
     ModemTransport68k* serialTransport{nullptr};
     IrPhoneTransport68k* irTransport{nullptr};
@@ -5772,6 +5856,10 @@ int main(int argc, char** argv) {
         return 2;
     }
     if (options.runFor > 0) Platform::SetClock(HeadlessClock);
+    struct CfLifetime {
+        ~CfLifetime() { frondCF::Modem::Stop(); }
+    } cfLifetime;
+    cfTestMode = options.testCfModem;
     if (options.testCfModem && (options.saveOnDisconnect || options.checkOnly || options.cardSwap ||
         !options.sdAttach[0].empty() || !options.sdAttach[1].empty())) {
         cerr << "--test-cf-modem needs a disposable run without card attachments or save-on-disconnect" << endl;
@@ -5876,9 +5964,6 @@ int main(int argc, char** argv) {
     cerr << "frond-68k: " << profile->name << " (" << profile->displayName << ") from "
          << (isSession ? "session " : "ROM ") << options.image << endl;
 
-    struct CfTest {
-        ~CfTest() { if (frondCF::Modem::Active()) frondCF::Modem::Stop(); }
-    } cfTest;
     if (options.testCfModem) {
         const auto type = profile->deviceType;
         if ((type != deviceTypeTrgPro && type != deviceTypeHandEra330) || runtimeCards.HasCards() ||

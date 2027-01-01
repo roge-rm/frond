@@ -18,7 +18,7 @@
 #include <QTimer>
 #include <QUdpSocket>
 #include <memory>
-#include "../link/link.h"
+#include "../shared/link/link.h"
 #include "LinkCommon.h"
 #include "LinkStore.h"
 

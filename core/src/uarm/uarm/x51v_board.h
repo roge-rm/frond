@@ -54,6 +54,7 @@ public:
     void BeginReset() { resettingCards = true; }
     void SetHeadphones(bool inserted);
     void SetAudioQueue(AudioQueue* queue) { codec.SetQueue(queue); }
+    void SetBeforeCodecWrite(void* context, void (*sync)(void*)) { codec.SetBeforeWrite(context, sync); }
     void SetMicrophoneSource(const AudioInputSource* source) { codec.SetInputSource(source); }
     void FenceMicrophone(bool fence) { codec.FenceInput(fence); }
     AudioInputDemand MicrophoneDemand() const;

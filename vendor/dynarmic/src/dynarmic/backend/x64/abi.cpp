@@ -132,4 +132,19 @@ void ABI_PopCallerSaveRegistersAndAdjustStackExcept(BlockOfCode& code, HostLoc e
     ABI_PopRegistersAndAdjustStack(code, 0, regs);
 }
 
+static std::vector<HostLoc> CallerSaveGprsExcept(HostLoc exception) {
+    std::vector<HostLoc> regs;
+    std::copy_if(ABI_ALL_CALLER_SAVE.begin(), ABI_ALL_CALLER_SAVE.end(), std::back_inserter(regs),
+                 [&](HostLoc loc) { return HostLocIsGPR(loc) && loc != exception; });
+    return regs;
+}
+
+void ABI_PushCallerSaveGprsAndAdjustStackExcept(BlockOfCode& code, HostLoc exception) {
+    ABI_PushRegistersAndAdjustStack(code, 0, CallerSaveGprsExcept(exception));
+}
+
+void ABI_PopCallerSaveGprsAndAdjustStackExcept(BlockOfCode& code, HostLoc exception) {
+    ABI_PopRegistersAndAdjustStack(code, 0, CallerSaveGprsExcept(exception));
+}
+
 }  // namespace Dynarmic::Backend::X64

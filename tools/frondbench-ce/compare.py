@@ -4,10 +4,15 @@
 The ratio is the second file's speed over the first's: 2.00 means the second is twice as fast. Works for any two devices
 and FrondBench versions. A test whose work changed between versions, or that did other work on one of the devices, is
 listed apart with no ratio. The format is described in bench.h.
+
+A Palm without a card saves its results in Memos called FrondBench-part. Give the folder they were saved to as text files,
+one text file with all of them pasted in, or a copy of MemoDB.pdb. With more than one run in there the newest is read.
 """
 import argparse
 import math
+import re
 import signal
+import struct
 import sys
 from pathlib import Path
 
@@ -18,9 +23,42 @@ class Bad(Exception):
     pass
 
 
+def text_of(path):
+    """The results as text, with the parts from Palm Memos put back together."""
+    path = Path(path)
+    if path.is_dir():
+        text = '\n'.join(p.read_text(encoding='ascii', errors='replace') for p in sorted(path.glob('*.txt')))
+    else:
+        data = path.read_bytes()
+        if path.suffix.lower() == '.pdb' and len(data) > 78:
+            count = struct.unpack_from('>H', data, 76)[0]
+            at = [struct.unpack_from('>I', data, 78 + 8 * i)[0] for i in range(count)] + [len(data)]
+            data = b'\n'.join(data[a:b].split(b'\0')[0] for a, b in zip(at, at[1:]))
+        text = data.decode('ascii', errors='replace')
+    text = '\n'.join(text.splitlines())
+    pieces = re.split(r'^"?FrondBench-part (\d+) of (\d+) (\S+)[ \t]*$', text, flags=re.M)
+    if len(pieces) == 1:
+        return text
+    runs = {}
+    for number, count, stamp, body in zip(*[iter(pieces[1:])] * 4):
+        # What follows a part's last line is another Memo or the program it was pasted from.
+        kept = []
+        for line in body.strip('\n').split('\n'):
+            if line and line.split(' ')[0] not in ('FrondBench-results', 'info', 'test', 'value', 'skip', 'end'):
+                break
+            kept.append(line.rstrip('"'))
+        runs.setdefault(stamp, (int(count), {}))[1][int(number)] = '\n'.join(kept)
+    stamp = max(runs)
+    count, parts = runs[stamp]
+    missing = [str(n) for n in range(1, count + 1) if n not in parts]
+    if missing:
+        raise Bad(f'{path}: part {", ".join(missing)} of {count} is missing from the run of {stamp}')
+    return '\n'.join(parts[n] for n in range(1, count + 1))
+
+
 def read(path):
     """Returns (info, results, how it ended). A result is a dict by name."""
-    lines = Path(path).read_text(encoding='ascii', errors='replace').splitlines()
+    lines = text_of(path).splitlines()
     head = lines[0].split() if lines else []
     if len(head) != 2 or head[0] != 'FrondBench-results' or not head[1].isdigit():
         raise Bad(f'{path}: not a FrondBench results file')

@@ -55,6 +55,8 @@ void jitSetExecutionCounts(FrondJit* jit, uint64_t blocks, uint64_t instructions
 void jitDestroy(FrondJit *jit);
 // Drops the code and makes the levels again, for a change to what their dynarmic configs read (late charges).
 void jitRemakeLevels(FrondJit *jit);
+// From a callback: the run ends at the next link, or carries on when none is running.
+void jitEndRun(FrondJit *jit);
 const FrondJitAbort &jitLastAbort(const FrondJit *jit);
 // The first access the last run refused without a fault status (an ARM920T lean path exit), or null. The run
 // stopped at its instruction (FROND_JIT_INTERPRET) without running it.

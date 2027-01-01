@@ -533,6 +533,10 @@ class MainWindow : public QMainWindow {
     QString waveLanState;
     QCheckBox* netPadGsmCard{};
     QString netPadGsmState;
+    QCheckBox* cfModem{};
+    QString cfModemState;
+    bool cfModemStartup{};
+    bool cfModemBlocks(int slot) const;
     QCheckBox *psionPcModem{}, *netBookEthernet{};
     QString psionPcModemState, netBookEthernetState;
     QPushButton* netPadPower{};
@@ -555,6 +559,8 @@ class MainWindow : public QMainWindow {
     QPushButton *cfCreate{}, *zaurusCfAttach{}, *zaurusCfReinsert{}, *zaurusCfEject{}, *zaurusCfFiles{}, *zaurusCfExport{}, *zaurusCfRetry{};
     QCheckBox* zaurusCfProtect{};
     QPushButton *zaurusEthernet{}, *zaurusWifi{}, *zaurusCfNetworkEject{}, *zaurusCfReconnect{};
+    QPushButton *casioLan{}, *casioCamera{}, *casioModem{};
+    QString casioCameraState, casioModemState;
     QString zaurusCfNetwork, zaurusCfNetworkStatus;
     QWidget* zaurusUsbDrivePanel{};
     ZaurusPcLinkDialog* zaurusPcLink{};

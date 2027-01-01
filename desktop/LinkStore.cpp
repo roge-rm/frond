@@ -7,7 +7,7 @@
 #include <QJsonObject>
 #include <QSaveFile>
 #include <QSysInfo>
-#include "../link/crypto.h"
+#include "../shared/link/crypto.h"
 
 namespace frondLink {
 using namespace frond::link;

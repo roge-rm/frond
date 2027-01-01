@@ -64,6 +64,9 @@ void run_clocks(void)
 {
     LARGE_INTEGER f;
     U64 low, mid, high, ratio, idle;
+#ifndef __arm__
+    U64 step;
+#endif
     DWORD a, b;
     int i;
     if (g_stop) return;
@@ -71,6 +74,9 @@ void run_clocks(void)
     keep_awake();
     clock_steps(FALSE, 0, &low, &mid, &high);
     value("clock.tick.step", 1, low, mid, high, "ns");
+#ifndef __arm__
+    step = mid;
+#endif
     f.QuadPart = 0;
     if (QueryPerformanceFrequency(&f) && f.QuadPart > 0 &&
         clock_steps(TRUE, (U64)f.QuadPart, &low, &mid, &high)) {
@@ -92,6 +98,9 @@ void run_clocks(void)
     ratio = (U64)5000 * 1000000 / (b - a);
     value("clock.rtc_per_tick", 1, ratio, ratio, ratio, "ppm");
     info("clock.used", g_fineClock ? "counter" : "tick");
+#ifndef __arm__
+    g_targetUs = g_fineClock || step < 10000000 ? 200000 : step / 1000 * 20;
+#endif
 }
 
 static BOOL w_add(void *c, DWORD n) { (void)c; asm_add(n); return TRUE; }
@@ -159,19 +168,29 @@ FLOAT_WORK(w_dadd, double, v_double, v_dsink, x = x + y, x = x - z)
 FLOAT_WORK(w_dmul, double, v_double, v_dsink, x = y * z, z = x * y)
 FLOAT_WORK(w_ddiv, double, v_double, v_dsink, x = y / z, z = y / x)
 
-/* A whole number to double and back. */
+/* A whole number to double and back. Newer compilers leave both out unless the double is kept. */
+#ifdef __arm__
+#define KEPT(d) (d)
+#else
+static double KEPT(double d)
+{
+    __asm__ volatile("" : "+r"(d));
+    return d;
+}
+#endif
+
 static BOOL w_convert(void *c, DWORD n)
 {
     int a = v_s32[0], sum = 0;
     (void)c;
-    while (n--) sum += (int)(double)a--;
+    while (n--) sum += (int)KEPT((double)a--);
     v_sink = (DWORD)sum;
     return TRUE;
 }
 
 static void code_test(const char *name, DWORD bytes)
 {
-    test(name, 1, "op", bytes / 4, w_code, &bytes, NULL);
+    test(name, VERSION_CODE, "op", bytes / CPU_OP_BYTES, w_code, &bytes, NULL);
 }
 
 /*
@@ -189,10 +208,10 @@ U64 run_clock_speed(const char *name)
         DWORD loops = 1000;
         do {
             loops *= 2;
-            t = now_us();
+            t = CLOCK_START();
             asm_add(loops);
             t = now_us() - t;
-        } while (t < 100000 && loops < 0x400000);
+        } while (t < CLOCK_US && loops < 0x400000);
         khz = (U64)loops * ASM_ADDS * 1000 / (t ? t : 1);
         for (j = i; j > 0 && all[j - 1] > khz; j--) all[j] = all[j - 1];
         all[j] = khz;
@@ -205,34 +224,34 @@ void run_cpu(void)
 {
     DWORD small = 0x55, large = 0x87654321;
     test("cpu.add", 1, "op", ASM_ADDS, w_add, NULL, NULL);
-    test("cpu.logic", 1, "op", ASM_ADDS, w_logic, NULL, NULL);
-    test("cpu.shift", 1, "op", ASM_ADDS, w_shift, NULL, NULL);
-    test("cpu.mul.small", 1, "op", ASM_ADDS, w_mul, &small, NULL);
-    test("cpu.mul.large", 1, "op", ASM_ADDS, w_mul, &large, NULL);
+    test("cpu.logic", VERSION_LOGIC, "op", ASM_ADDS, w_logic, NULL, NULL);
+    test("cpu.shift", VERSION_SHIFT, "op", ASM_ADDS, w_shift, NULL, NULL);
+    test("cpu.mul.small", VERSION_MUL, "op", ASM_ADDS, w_mul, &small, NULL);
+    test("cpu.mul.large", VERSION_MUL, "op", ASM_ADDS, w_mul, &large, NULL);
     if (CPU_HAS_LONG_MUL) {
-        test("cpu.mull.small", 1, "op", ASM_ADDS, w_mull, &small, NULL);
-        test("cpu.mull.large", 1, "op", ASM_ADDS, w_mull, &large, NULL);
+        test("cpu.mull.small", VERSION_MUL, "op", ASM_ADDS, w_mull, &small, NULL);
+        test("cpu.mull.large", VERSION_MUL, "op", ASM_ADDS, w_mull, &large, NULL);
     } else {
-        skip("cpu.mull.small", 1, "not on this processor");
-        skip("cpu.mull.large", 1, "not on this processor");
+        skip("cpu.mull.small", VERSION_MUL, "not on this processor");
+        skip("cpu.mull.large", VERSION_MUL, "not on this processor");
     }
     test("cpu.loop", 1, "op", 1, w_loop, NULL, NULL);
-    test("cpu.branch.taken", 1, "op", ASM_BRANCHES, w_branch, NULL, NULL);
-    test("cpu.branch.not", 1, "op", ASM_NOTTAKEN, w_nottaken, NULL, NULL);
-    test("cpu.call", 1, "op", ASM_BRANCHES, w_call, NULL, NULL);
+    test("cpu.branch.taken", VERSION_BRANCH, "op", ASM_BRANCHES, w_branch, NULL, NULL);
+    test("cpu.branch.not", VERSION_NOTTAKEN, "op", ASM_NOTTAKEN, w_nottaken, NULL, NULL);
+    test("cpu.call", VERSION_BRANCH, "op", ASM_BRANCHES, w_call, NULL, NULL);
     code_test("cpu.code.4k", 4096);
     code_test("cpu.code.8k", 8192);
     code_test("cpu.code.16k", 16384);
     code_test("cpu.code.32k", 32768);
     code_test("cpu.code.64k", 65536);
-    test("cpu.div.u32", 1, "op", 1, w_divu, NULL, NULL);
-    test("cpu.div.s32", 1, "op", 1, w_divs, NULL, NULL);
-    test("cpu.div.u64", 1, "op", 1, w_divu64, NULL, NULL);
-    test("cpu.float.add", 1, "op", 8, w_fadd, NULL, NULL);
-    test("cpu.float.mul", 1, "op", 8, w_fmul, NULL, NULL);
-    test("cpu.float.div", 1, "op", 8, w_fdiv, NULL, NULL);
-    test("cpu.double.add", 1, "op", 8, w_dadd, NULL, NULL);
-    test("cpu.double.mul", 1, "op", 8, w_dmul, NULL, NULL);
-    test("cpu.double.div", 1, "op", 8, w_ddiv, NULL, NULL);
-    test("cpu.double.int", 1, "op", 2, w_convert, NULL, NULL);
+    test("cpu.div.u32", VERSION_DIV, "op", 1, w_divu, NULL, NULL);
+    test("cpu.div.s32", VERSION_DIV, "op", 1, w_divs, NULL, NULL);
+    test("cpu.div.u64", VERSION_SOFT, "op", 1, w_divu64, NULL, NULL);
+    test("cpu.float.add", VERSION_SOFT, "op", 8, w_fadd, NULL, NULL);
+    test("cpu.float.mul", VERSION_SOFT, "op", 8, w_fmul, NULL, NULL);
+    test("cpu.float.div", VERSION_SOFT, "op", 8, w_fdiv, NULL, NULL);
+    test("cpu.double.add", VERSION_SOFT, "op", 8, w_dadd, NULL, NULL);
+    test("cpu.double.mul", VERSION_SOFT, "op", 8, w_dmul, NULL, NULL);
+    test("cpu.double.div", VERSION_SOFT, "op", 8, w_ddiv, NULL, NULL);
+    test("cpu.double.int", VERSION_SOFT, "op", 2, w_convert, NULL, NULL);
 }

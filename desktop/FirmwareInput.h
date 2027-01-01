@@ -6,6 +6,7 @@
 #include "../core/src/common/device_emulator_firmware.h"
 #include "../core/src/uarm/uarm/ipaq210_nand_image.h"
 #include "../core/src/common/Nokia770Firmware.h"
+#include "../core/src/common/Nokia9210Firmware.h"
 #include "../core/src/common/NokiaN8x0Firmware.h"
 #include "../core/src/common/NokiaN900Firmware.h"
 
@@ -22,6 +23,7 @@
 #include "clie_hhe_import.h"
 #include "device_profile5.h"
 #include "Firmware.h"
+#include "be300_image.h"
 #include "a300_firmware.h"
 #include "ZipfileWalker.h"
 #include "h4350_firmware.h"
@@ -288,6 +290,7 @@ inline rx5915Image::Status rx5915Firmware(QFile& file, rx5915Image::Info* info =
 inline bool isHp360lx(Device device) { return int(device) == deviceTypeHp360lx; }
 inline bool isPsionPro(Device device) { return int(device) == deviceTypePsion5mxPro; }
 inline bool isNetBook(Device device) { return int(device) == deviceTypePsionNetBook; }
+inline bool isLinda(Device device) { return deviceTypeIsLinda5(int(device)); }
 inline bool isNetPad(Device device) { return int(device) == deviceTypePsionNetPad; }
 inline bool psionBootSetup(Device device) { return isPsionPro(device) || isNetBook(device); }
 inline bool isRita(Device device) {
@@ -371,8 +374,8 @@ inline bool runs(Device device, DeviceHardware5 part) {
     return deviceProfileRuns5(profile(device), part);
 }
 // A machine that folds shut to a cover screen, which the core's fold command opens and closes.
-inline bool folds(Device device) { return device != Device::automatic && deviceTypeIsNokiaS80v25(int(device)); }
-inline bool splitFirmware(Device device) { return isRita(device) || folds(device); }
+inline bool folds(Device device) { return isLinda(device) || deviceTypeIsNokiaS80v25(int(device)); }
+inline bool splitFirmware(Device device) { return isRita(device) || deviceTypeIsNokiaS80v25(int(device)); }
 // The Network modes a device offers, as the core's network-mode names: none when it has no emulated network,
 // Disabled and Virtual Wi-Fi when it is Wi-Fi only (the Palm modes do nothing there), else all of them.
 inline QStringList networkModes(Device device) {
@@ -418,6 +421,9 @@ inline bool serialKeyboard(Device device) { return frondInput::HostInput(int(dev
 // DragonBall devices run in frond-68k. Their capabilities list all the hardware they have, so
 // controls for anything else are hidden rather than greyed.
 inline bool runs68k(Device device) { return device != Device::automatic && deviceProfileRuns68k5(int(device)); }
+inline bool palmCfModem(Device device) {
+    return runs68k(device) && runs(device, DeviceHardware5::compactFlashModem);
+}
 // A 68k device whose slots take linked card files through frond-68k's sd-, sd2- and ms- commands:
 // the Dana's two slots and a VZ Palm's one.
 inline bool linkedCards(Device device) {
@@ -447,7 +453,7 @@ inline bool caseFitsWindow(Device device) { return isSibo(device) || (isPsion(de
 inline bool psionLink(Device device) { return deviceTypeIsPsionEpoc5(int(device)) && capabilities(device).serial; }
 // Frond Printer on the serial port: the Psions and the HP 360LX's COM1.
 inline bool infraredPrinter(Device device) {
-    return !isRita(device) && (!deviceTypeIsNewton5(int(device)) || deviceProfileInfraredPrinter5(profile(device)));
+    return !isLinda(device) && !isRita(device) && (!deviceTypeIsNewton5(int(device)) || deviceProfileInfraredPrinter5(profile(device)));
 }
 inline bool serialPrinter(Device device) { return psionLink(device) || ((isSibo(device) || isHp360lx(device)) && capabilities(device).serial); }
 inline bool headphonesSupported(Device device) {
@@ -455,7 +461,7 @@ inline bool headphonesSupported(Device device) {
 }
 // Windows CE hard reset clears RAM or starts the stock clean boot.
 inline bool ceHardReset(Device device) {
-    return installsToCard(device) || isHp360lx(device) || isMde(device) || int(device) == deviceTypeAximX51v ||
+    return int(device) == deviceTypeCasioBe300 || installsToCard(device) || isHp360lx(device) || isMde(device) || int(device) == deviceTypeAximX51v ||
            deviceTypeIsJornada5(int(device));
 }
 // The infrared phone links on Windows CE but its infrared dial-up isn't checked there, so the choice is greyed.
@@ -822,10 +828,27 @@ inline bool a300Stock(QFile& nor) {
            a300Firmware::IsStock(reinterpret_cast<const uint8_t*>(bytes.constData()), size_t(bytes.size()));
 }
 
+inline Device lindaImage(QFile& nor) {
+    using namespace nokia9210Firmware;
+    const auto size = nor.size();
+    if ((size != packedSize(Model::nokia9210) && size != packedSize(Model::nokia9210i)) ||
+        !nor.peek(4).endsWith(char(0xea))) return Device::automatic;
+    const auto bytes = nor.peek(size);
+    if (bytes.size() != size) return Device::automatic;
+    const auto model = identify(reinterpret_cast<const uint8_t*>(bytes.constData()), size_t(bytes.size()));
+    if (model == Model::nokia9210) return Device(deviceTypeNokia9210);
+    if (model == Model::nokia9210i) return Device(deviceTypeNokia9210i);
+    return Device::automatic;
+}
+
 inline Device detectDevice(const QString& norPath) {
+    if (QFileInfo(norPath).size() == 16384 && be300Image::acceptsFiles(norPath.toStdString()))
+        return Device(deviceTypeCasioBe300);
     if (auto model = treoArchive(norPath); model != Device::automatic) return model;
     QFile nor(norPath);
     if (!QFileInfo(norPath).isFile() || !nor.open(QIODevice::ReadOnly)) return Device::automatic;
+    if (const auto linda = lindaImage(nor); isLinda(linda))
+        return pickerOffers(int(linda)) ? linda : Device::automatic;
     if (const auto updater = palmUpdater(nor); updater.device != Device::automatic)
         return pickerOffers(int(updater.device)) ? updater.device : Device::automatic;
     if (a300Stock(nor))
@@ -930,6 +953,21 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
                  : isRx5915(chosen) ? QStringLiteral("Choose the DSK1 dump of the HP iPAQ rx5915.")
                  : isPalmUpdater(chosen) ? palmUpdaterChoose(chosen)
                                       : QStringLiteral("Choose a readable firmware file.");
+    if (const auto linda = lindaImage(nor); isLinda(chosen) || isLinda(linda)) {
+        if (!isLinda(linda)) return QStringLiteral("Choose a packed NOR image for %1.").arg(deviceName(chosen));
+        if ((chosen != Device::automatic && chosen != linda) || !pickerOffers(int(linda)))
+            return QStringLiteral("This is a %1 NOR image.").arg(deviceName(linda));
+        if (!nandPath.isEmpty()) return QStringLiteral("Choose just the packed NOR image.");
+        if (resolved) *resolved = linda;
+        return {};
+    }
+    if (int(chosen) == deviceTypeCasioBe300 ||
+        (chosen == Device::automatic && nor.size() == 16384 && be300Image::acceptsFiles(norPath.toStdString()))) {
+        if (nandPath.isEmpty() || !be300Image::acceptsFiles(norPath.toStdString(), nandPath.toStdString()))
+            return QStringLiteral("Choose the BE-300 boot ROM and Windows CE 3.0 NAND image.");
+        if (resolved) *resolved = Device(deviceTypeCasioBe300);
+        return {};
+    }
     const auto model = treoArchive(norPath);
     if (model != Device::automatic || treoSdUpdater(chosen) || int(chosen) == deviceTypePalmCentro) {
         if (model == Device::automatic || (chosen != Device::automatic && chosen != model))

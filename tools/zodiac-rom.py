@@ -4,7 +4,7 @@
   zodiac-rom.py Zodiac_1.1_ROM_Update.zip zodiac.rom
 
 The input is the update zip or the zodiac_1.1_update.prc inside it. The ROM is the PRC's
-ROMZ resource with id 2, unpacked. Same checks as zodiac-rom/ZodiacRom.cpp.
+ROMZ resource with id 2, unpacked. Same checks as shared/zodiac-rom/ZodiacRom.cpp.
 """
 import hashlib
 import struct

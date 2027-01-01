@@ -6,7 +6,7 @@
 #include <QString>
 #include <QVector>
 #include <memory>
-#include "../link/pairing.h"
+#include "../shared/link/pairing.h"
 
 namespace frondLink {
 

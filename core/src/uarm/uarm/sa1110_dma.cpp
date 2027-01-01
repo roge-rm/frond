@@ -94,6 +94,29 @@ bool Sa11x0::dmaArmed() const {
     return false;
 }
 
+bool Sa11x0::dmaNeedsStep() const {
+    if (liveDmaUsb || !jornadaSerial) return dmaArmed();
+    if (!dmaMemory || sleep) return false;
+    for (const auto& channel : dma) {
+        if (!dmaChannelLive(channel) || !dmaChannelArmed(channel)) continue;
+        const uint32_t state = channel[3];
+        const bool b = (state & Sa1110Dma::startB) &&
+                       ((state & Sa1110Dma::bufferInUse) || !(state & Sa1110Dma::startA));
+        if (!channel[b ? 7 : 5]) return true;
+
+        // The FIFO can change at the next serial or audio event, or on MMIO.
+        const unsigned request = (channel[0] >> 4) & 15;
+        if (request == 10 || request == 11) {
+            const auto bit = request == 11 ? Sa11x0McpAudio::receiveRequest : Sa11x0McpAudio::transmitRequest;
+            if (mcpAudio.status(mcp[0] & Sa11x0McpAudio::enabledBit) & bit) return true;
+        } else {
+            const auto& uart = uarts[(request - 4) / 2];
+            if ((request & 1) ? uart.rx.size() >= 8 : uart.tx.size() <= 4) return true;
+        }
+    }
+    return false;
+}
+
 bool Sa11x0::serviceDma() {
     if (!dmaArmed()) return false;
 

@@ -35,7 +35,7 @@ inline UpstreamAFitSize upstreamAWindowFit(UpstreamAModel model, bool jogHidden,
         case UpstreamAModel::palmVIIx:
         case UpstreamAModel::trgPro: return {160, 160 + 60 + 55};
         case UpstreamAModel::i705: return {160, 160 + 60 + 58};
-        case UpstreamAModel::acerS11: return {160, 160 + 70 + 50};
+        case UpstreamAModel::acerS11: return {160, 160 + 70 + 58};
     }
     return {0, 0};
 }

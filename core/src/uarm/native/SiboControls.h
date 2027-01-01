@@ -62,15 +62,14 @@ inline const char* siboVariantName(SiboVariant variant) {
 // with an original glyph.
 enum class SiboMark { none, enter, del, up, down, left, right, brand, diamond, app, infrared, contrast, backlight };
 enum class SiboApp { none, system, data, word, agenda, time, world, calc, sheet, jotter, desktop, cards, write,
-                     schedule, abacus, key1, key2 };
-// Cap colours: pale and mid grey, dark (the Workabout's letters), the Workabout's yellow or orange
-// keys and the Siena's red On/CE and Off.
+                     schedule, abacus, key1, key2, program };
+// Cap colours: pale letters, the clamshells' grey and the Siena's darker mid function keys, dark (the Workabout's letters),
+// the Workabout's yellow keys and the Siena's red On/CE and Off.
 enum class SiboCap { pale, grey, mid, dark, bright, red };
 struct SiboKeyArt {
     const char* name;
-    // In body units (SiboGeometry); Enter's lower half in lower, w 0 for other keys.
+    // In body units (SiboGeometry), round the key's outline.
     SDL_Rect bounds;
-    SDL_Rect lower;
     // On the cap: the main legend and the shifted one above it. above is printed on the body over
     // the key (the Psion layer's symbols and functions).
     const char* legend;
@@ -113,11 +112,10 @@ constexpr SiboGeometry siboGeometrySeries3a{640, 571, 261, {74, 50, 492, 172}, {
 // The Pocket Book II's lid has a deeper band above the window.
 constexpr SiboGeometry siboGeometryPocketBook2{640, 571, 261, {74, 62, 492, 172}, {80, 68, 480, 160}, 480, 160};
 constexpr SiboGeometry siboGeometrySeries3{640, 571, 261, {131, 70, 378, 156}, {143, 89, 354, 118}, 240, 80};
-// The Siena's: a shallower lid (0.40 of the width) with the 240x160 LCD at 1.15 units a pixel and
-// the keypad right of it, over a deeper keyboard half.
-constexpr SiboGeometry siboGeometrySiena{680, 572, 272, {94, 70, 302, 196}, {107, 76, 276, 184}, 240, 160};
-// The Workabout's: a slab 2.05 times as tall as wide, the 240x100 LCD at 1.3 units a pixel.
-constexpr SiboGeometry siboGeometryWorkabout{420, 860, 0, {58, 40, 330, 148}, {67, 49, 312, 130}, 240, 100};
+// The Siena's: the 240x160 LCD at 1.15 units a pixel with the keypad right of it, over a keyboard half as deep as the lid.
+constexpr SiboGeometry siboGeometrySiena{680, 590, 290, {88, 70, 302, 196}, {101, 76, 276, 184}, 240, 160};
+// The Workabout's: the front from just above the LCD to just below the keys, the 240x100 LCD at 1.3 units a pixel.
+constexpr SiboGeometry siboGeometryWorkabout{420, 813, 0, {58, 40, 330, 148}, {67, 49, 312, 130}, 240, 100};
 inline const SiboGeometry& siboGeometry(SiboVariant variant) {
     if (variant == SiboVariant::pocketBook2) return siboGeometryPocketBook2;
     switch (siboFamily(variant)) {
@@ -179,20 +177,30 @@ inline SDL_Rect siboKeyRect(const SiboLayout& layout, const SiboKeyArt& key) {
     if (!layout.keyboard && key.app == SiboApp::none) return {0, 0, 0, 0};
     return siboScaledRect(layout, key.bounds);
 }
-inline SDL_Rect siboKeyLowerRect(const SiboLayout& layout, const SiboKeyArt& key) {
-    if (!layout.keyboard && key.app == SiboApp::none) return {0, 0, 0, 0};
-    return siboScaledRect(layout, key.lower);
-}
-// Key under a window point, or -1 in the gaps, on the body and on the LCD.
+// How far a point in body units is outside a key's outline, negative inside. Application keys have none.
+float siboKeyDistance(SiboVariant variant, size_t index, float x, float y);
+// Key under a window point, or -1 in the gaps, on the body and on the LCD. A key reaches a few units past its outline, an
+// application key has its whole place on the strip.
 inline int siboKeyAt(const SiboLayout& layout, int x, int y) {
     const auto& art = siboArt(layout.variant);
     const SDL_Point p{x, y};
-    if (SDL_PointInRect(&p, &layout.screen)) return -1;
+    if (layout.body.w <= 0 || SDL_PointInRect(&p, &layout.screen)) return -1;
+    const float k = float(layout.shown.w) / layout.body.w;
+    const float u = layout.shown.x + (x - layout.body.x + 0.5f) * k, v = layout.shown.y + (y - layout.body.y + 0.5f) * k;
+    int best = -1;
+    float near = 3;
     for (size_t i = 0; i < art.count; ++i) {
-        const auto r = siboKeyRect(layout, art.keys[i]), lower = siboKeyLowerRect(layout, art.keys[i]);
-        if ((r.w > 0 && SDL_PointInRect(&p, &r)) || (lower.w > 0 && SDL_PointInRect(&p, &lower))) return int(i);
+        if (art.keys[i].app != SiboApp::none) {
+            const SDL_Rect r = siboKeyRect(layout, art.keys[i]);
+            if (r.w > 0 && SDL_PointInRect(&p, &r)) return int(i);
+            continue;
+        }
+        const SDL_Rect& b = art.keys[i].bounds;
+        if (!layout.keyboard || u < b.x - 4 || u > b.x + b.w + 4 || v < b.y - 4 || v > b.y + b.h + 4) continue;
+        const float d = siboKeyDistance(layout.variant, i, u, v);
+        if (d <= near) { near = d; best = int(i); }
     }
-    return -1;
+    return best;
 }
 // Held keys by art index, any number at once.
 class SiboKeysHeld {

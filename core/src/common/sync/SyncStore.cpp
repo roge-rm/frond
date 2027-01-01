@@ -100,6 +100,21 @@ int SchemaVersion(sqlite3* db) {
     return q.Row() ? int(q.Int(0)) : -1;
 }
 
+bool ExistingDb(const fs::path& path, int expected, sqlite3*& db, std::string& error) {
+    if (sqlite3_open_v2(path.string().c_str(), &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, nullptr) != SQLITE_OK ||
+        sqlite3_db_config(db, SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, 1, nullptr) != SQLITE_OK) {
+        error = "Could not open " + path.string() + ": " + LastError(db);
+        return false;
+    }
+    sqlite3_busy_timeout(db, 5000);
+    if (!Exec(db, "PRAGMA foreign_keys=ON", error)) return false;
+    const int version = SchemaVersion(db);
+    if (version == expected) return true;
+    error = path.string() + (version < 0 ? " could not be read." :
+                             version < expected ? " needs a database upgrade." : " is from a newer Frond.");
+    return false;
+}
+
 bool Migrate(sqlite3* db, int version, const char* sql, std::string& error) {
     if (!Exec(db, "BEGIN IMMEDIATE", error)) return false;
     if ((SchemaVersion(db) >= version || Exec(db, sql, error)) && Exec(db, "COMMIT", error)) return true;
@@ -252,6 +267,16 @@ void SyncLibrary::Close() {
     if (db) sqlite3_close_v2(db);
     db = nullptr;
     root.clear();
+}
+
+bool SyncLibrary::OpenExisting(const std::string& folder, std::string& error) {
+    Close();
+    if (!ExistingDb(fs::path(folder) / "profiles.db", 2, db, error)) {
+        Close();
+        return false;
+    }
+    root = folder;
+    return true;
 }
 
 bool SyncLibrary::Open(const std::string& folder, std::string& error) {
@@ -446,6 +471,15 @@ void SyncProfile::Close() {
     upgraded = durable = false;
 }
 
+bool SyncProfile::OpenExisting(const std::string& folder, std::string& error) {
+    Close();
+    if (!ExistingDb(fs::path(folder) / "profile.db", schemaVersion, db, error)) {
+        Close();
+        return false;
+    }
+    return ReadPcId(false, error);
+}
+
 bool SyncProfile::Open(const std::string& folder, std::string& error) {
     Close();
     if (!OpenDb(fs::path(folder) / "profile.db", db, error)) return false;
@@ -524,6 +558,10 @@ bool SyncProfile::Open(const std::string& folder, std::string& error) {
         Close();
         return false;
     }
+    return ReadPcId(true, error);
+}
+
+bool SyncProfile::ReadPcId(bool allowCreate, std::string& error) {
     Query q(db, "SELECT value FROM meta WHERE key='pc_id'");
     if (q.Row()) {
         const auto value = q.Text(0);
@@ -535,6 +573,11 @@ bool SyncProfile::Open(const std::string& folder, std::string& error) {
             return false;
         }
     } else {
+        if (!allowCreate) {
+            error = "The profile has no HotSync PC ID.";
+            Close();
+            return false;
+        }
         pcId = RandomId();
         Query put(db, "INSERT INTO meta(key,value) VALUES('pc_id',?),('created',?)");
         put.Bind(1, std::to_string(pcId)).Bind(2, std::to_string(NowSeconds()));

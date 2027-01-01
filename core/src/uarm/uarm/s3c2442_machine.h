@@ -24,6 +24,9 @@
 
 struct ArmCpu;
 struct ArmMem;
+struct PacePatch;
+struct PatchDispatch;
+struct SystemState;
 struct ArmRam;
 struct VSD;
 
@@ -410,7 +413,7 @@ class S3c2442Machine {
     // Applies the time of the instructions the running interpreter call has finished (batchAdvanced of them
     // already), so an SFR access sees the time at its instruction.
     void catchUp();
-    uint32_t step(uint64_t n);
+    uint32_t step(uint64_t n, bool defer = false);
     void runFast(uint64_t n);
     uint64_t skipDelay(uint64_t left, bool exact = false, uint32_t probeHead = 0);
     uint64_t skipCountLoop(uint64_t left);
@@ -455,6 +458,7 @@ class S3c2442Machine {
     bool codecResetHigh = false;
     uint64_t iisRest = 0;
     // After an SDI or DMA access: SDI DMA requests served, INT_SDI's level.
+    void sdClock();
     void sdiService();
     // After a GPIO write: the card's supply.
     void sdPowerPins();
@@ -485,6 +489,9 @@ class S3c2442Machine {
     bool pcStopsArmed{}, leaveStop{};
     ArmCpu* cpuCore = nullptr;
     ArmMem* mem = nullptr;
+    PatchDispatch* patches = nullptr;
+    std::unique_ptr<PacePatch> pacePatch;
+    SystemState* systemState = nullptr;
     ArmRam* ram[4] = {};
     uint8_t* ramBuffer = nullptr;
     MemoryBuffer ramMemory{};
@@ -506,9 +513,9 @@ class S3c2442Machine {
     uint32_t lastWake = 0;
     uint64_t batchAdvanced = 0;
     uint32_t leanAdvanced = 0;  // of the running lean call, by leanRead
-    // Cycles runFast's translated and lean runs have retired but not yet applied with advance(). With no event
+    // Cycles runFast's translated, lean and recorded runs have retired but not yet applied with advance(). With no event
     // due in the span, applying them in one go gives the same state, so it waits for anything that reads the
-    // blocks' time: the interpreter, a delay skip, a WTCNT read and the end of the span.
+    // blocks' time: board I/O, a delay skip, a WTCNT read and the end of the span.
     uint64_t fastOwed = 0;
     void settleFast() {
         if (!fastOwed) return;

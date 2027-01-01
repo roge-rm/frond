@@ -26,7 +26,7 @@ class MachineControlTest {
             check(Action.Cradle, d.zodiac, "cradle", "attached", "detached")
             check(Action.Flip, d.rita, "rita-flip", "open", "closed")
             check(Action.Case, d.epoc && !d.geofox && !d.netPad, "psion-case", "open", "closed")
-            check(Action.Lid, d.runs(Device.LID), if (d.nokiaS80) "fold" else "treo-lid", "open", "closed")
+            check(Action.Lid, d.runs(Device.LID), if (d.folds) "fold" else "treo-lid", "open", "closed")
             check(Action.BatteryDoor, d.h4350, "ipaq-battery-door", "open", "closed")
             check(Action.Slider, d.hasSlider, "--slider", "open", "closed")
             check(Action.ZaurusDoor, d.zaurus && !d.zaurusTosa, "zaurus-battery-door", "locked", "unlocked")
@@ -46,6 +46,22 @@ class MachineControlTest {
             val shot = "0 snapshot \"/a b/c\\\"d.png\"\n"
             check(Action.Screenshot, true, "input-replay", shot, shot, "/a b/c\"d.png")
         }
+    }
+
+    @Test fun casioControls() {
+        val device = Device.entries.first { it.id == "casio-be300" }
+        val expected = setOf(Action.Power, Action.Reset, Action.HardReset, Action.Battery,
+            Action.BatteryLaunch, Action.BatterySet, Action.Screenshot)
+        for (action in Action.entries) {
+            val value = when (action) {
+                Action.Screenshot -> "/capture.png"
+                Action.BatteryLaunch, Action.BatterySet -> "max battery"
+                else -> ""
+            }
+            val result = MachineControl.decide(device.id, action, value = value).result
+            assertEquals(action.name, if (action in expected) MachineControl.Result.Ready else MachineControl.Result.Unsupported, result)
+        }
+        for (source in Printing.Source.entries) assertNull(Printing.command(device, source))
     }
 
     @Test fun invalidArguments() {

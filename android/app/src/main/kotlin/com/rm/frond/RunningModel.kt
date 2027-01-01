@@ -102,9 +102,13 @@ class RunningModel(
                 try {
                     val modemIn = device.geofox && saved.inserted &&
                         link?.request("geofox-modem-state", timeoutSeconds = 10)?.message?.startsWith("modem ") == true
+                    val casioBusy = device.id == "casio-be300" && saved.inserted &&
+                        listOf("cf-network", "cf-modem", "cf-camera").any { part ->
+                            link?.request(part, timeoutSeconds = 5)?.let { it.ok && it.message in listOf("off", "out") } != true
+                        }
                     val networkIn = (device.ipaq210 || device.clieNx73) && saved.inserted &&
                         link?.request(cfNetworkCommand, timeoutSeconds = 5)?.let { it.ok && it.message != "off" } == true
-                    s = c.restoreCompactFlash(s, if (modemIn || networkIn) saved.copy(inserted = false) else saved)
+                    s = c.restoreCompactFlash(s, if (modemIn || networkIn || casioBusy) saved.copy(inserted = false) else saved)
                 } catch (e: Exception) {
                     startPutInError = "Couldn't restore the removable CF card" to SdCard.message(e)
                     return SdCard.State.UNKNOWN
@@ -113,8 +117,9 @@ class RunningModel(
             startPutIns[n] = true
             return s
         }
-        startPutIns[n] = true
-        if (s != SdCard.State.NONE || (n == 0 && !device.runs68k)) return s
+        if (!RunningSheets.takeStartPutIn(device, n, s, startPutIns) {
+                link?.request("cf-modem", timeoutSeconds = 10)?.let { it.ok && it.message == "off" } == true
+            }) return s
         val dir = machineDir ?: return s
         val argument = if (device.runs68k) Cards.startAttachArgument(sessions, dir, n) else Cards.secondPutIn(sessions, dir)
         if (argument != null) try {
@@ -363,6 +368,39 @@ class RunningModel(
         val reply = l.request(command, if (insert) "ethernet" else "off", timeoutSeconds = 10)
         if (reply.ok) activity.runOnUiThread { netBookEthernet = reply.message }
         if (reply.ok) null else reply.message
+    }
+
+    var cfModem by mutableStateOf<String?>(null)
+        private set
+
+    fun readCfModem() {
+        if (RunningSheets.cfModemSlot(device) < 0 || busy != null || waitingForGdb) return
+        val l = link ?: return
+        cfModem = null
+        activity.lifecycleScope.launch {
+            val reply = withContext(Dispatchers.IO) { l.request("cf-modem", timeoutSeconds = 10) }
+            if (link !== l || busy != null) return@launch
+            if (reply.ok) cfModem = reply.message
+            else alert = "Couldn't read the CompactFlash modem" to reply.message
+        }
+    }
+
+    fun changeCfModem(insert: Boolean) {
+        val slot = RunningSheets.cfModemSlot(device)
+        if (slot < 0) return
+        val command = Peripherals.card(device.id, "modem", insert, cfModem.orEmpty(), "", "", "",
+            stateOf(slot) != SdCard.State.NONE) ?: return
+        val l = link ?: return
+        // The card job reads both slots again, including a card waiting for the modem to come out.
+        job("Changing CompactFlash modem", "Couldn't change the CompactFlash modem") {
+            val reply = l.request(command, if (insert) "in" else "out", timeoutSeconds = 10)
+            if (!reply.ok) throw SdCard.Failed(reply.message)
+            activity.runOnUiThread { cfModem = reply.message }
+            if (sessionId != null) {
+                val sync = l.request("modem-sync", if (insert) "sync" else "off", timeoutSeconds = 30)
+                if (!sync.ok) throw SdCard.Failed(sync.message)
+            }
+        }
     }
 
     var geofoxModem by mutableStateOf<String?>(null)
@@ -1614,7 +1652,7 @@ class RunningModel(
 
     // The camera's source as the app chose it, and the core's camera-state.
     private var springboardCameraFitted by mutableStateOf(false)
-    val cameraAvailable: Boolean get() = device.camera || springboardCameraFitted
+    val cameraAvailable: Boolean get() = (device.camera && (device.id != "casio-be300" || casioCamera == "in")) || springboardCameraFitted
 
     var camera by mutableStateOf(CameraFrames.Choice.PATTERN)
         private set
@@ -1622,6 +1660,7 @@ class RunningModel(
         private set
 
     fun readCamera() {
+        if (device.id == "casio-be300") readCasioCards()
         if (!device.camera && !device.springboard) return
         activity.lifecycleScope.launch {
             val state = withContext(Dispatchers.IO) { link?.request("camera-state", timeoutSeconds = 10) }
@@ -2073,6 +2112,56 @@ class RunningModel(
         if (reply.ok) null else reply.message
     }
 
+    private var casioCamera by mutableStateOf<String?>(null)
+    private var casioModem by mutableStateOf<String?>(null)
+    private var casioRequest = 0
+
+    fun casioCommand(name: String, insert: Boolean): String? {
+        val state = stateOf(1)
+        return Peripherals.card(device.id, name, insert, casioModem.orEmpty(), cfNetworkCard.orEmpty(),
+            "", "", state == SdCard.State.INSERTED, casioCamera.orEmpty(), state != SdCard.State.UNKNOWN)
+    }
+
+    private fun readCasioCards() {
+        val l = link ?: return
+        if (waitingForGdb) return
+        val request = ++casioRequest
+        activity.lifecycleScope.launch {
+            val states = withContext(Dispatchers.IO) {
+                listOf("cf-network", "cf-modem", "cf-camera").map { command ->
+                    l.request(command, timeoutSeconds = 5).takeIf { it.ok }?.message?.substringBefore(' ')
+                }
+            }
+            if (request != casioRequest) return@launch
+            cfNetworkCard = states[0]
+            casioModem = states[1]
+            casioCamera = states[2]
+            if (casioCamera == "out") cameraFromCore("unavailable")
+        }
+    }
+
+    fun changeCasioCard(name: String, insert: Boolean) {
+        val command = casioCommand(name, insert) ?: return
+        val mode = if (name == "ethernet") (if (insert) "ne2000" else "off")
+            else if (insert) "in" else "out"
+        ++casioRequest
+        device("Changing CF card", "Couldn't change the CF card", false) { l ->
+            val reply = l.request(command, mode, timeoutSeconds = 30)
+            activity.runOnUiThread {
+                when (name) {
+                    "modem" -> casioModem = reply.takeIf { it.ok }?.message
+                    "camera" -> {
+                        casioCamera = reply.takeIf { it.ok }?.message
+                        if (casioCamera == "out") cameraFromCore("unavailable")
+                    }
+                    "ethernet" -> cfNetworkCard = reply.takeIf { it.ok }?.message
+                }
+                readCasioCards()
+            }
+            if (reply.ok) null else reply.message
+        }
+    }
+
     var cfNetworkCard by mutableStateOf<String?>(null)
         private set
     private val cfNetworkCommand get() = when {
@@ -2082,6 +2171,7 @@ class RunningModel(
     }
 
     fun readCfNetworkCard() {
+        if (device.id == "casio-be300") return readCasioCards()
         val l = link ?: return
         if (!device.cfNetwork || waitingForGdb) return
         activity.lifecycleScope.launch {
@@ -2107,12 +2197,13 @@ class RunningModel(
                    onVisibilityChanged: () -> Unit) {
         val l = link ?: return
         val driveAttached = if (!device.zaurusUsbHost || device.zaurusTosa) false else zaurusUsbDriveAttached
-        if (!(device.zaurusPcLink || device.rita && profileFiles != null) || pcLink != null || busy != null || waiting() ||
+        val casio = device.id == "casio-be300"
+        if (!(casio || device.zaurusPcLink || device.rita && profileFiles != null) || pcLink != null || busy != null || waiting() ||
             device.zaurusPcLink && !ZaurusUsbMode.portFree(zaurusUsbCable, driveAttached)) return
         val browser = ZaurusPcLink(activity, l, pauseAudio, soundEnabled, onClose = {
             pcLink = null
             onVisibilityChanged()
-        }, notify = { note = it }, profileFiles = profileFiles)
+        }, notify = { note = it }, profileFiles = profileFiles, casio = casio)
         pcLink = browser
         onVisibilityChanged()
         browser.refresh()

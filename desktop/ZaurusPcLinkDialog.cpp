@@ -96,11 +96,12 @@ ZaurusPcLinkDialog::ZaurusPcLinkDialog(DesktopClient& client, QWidget* parent)
     updateButtons();
 }
 
-void ZaurusPcLinkDialog::browse(const QString& profileFiles) {
+void ZaurusPcLinkDialog::browse(const QString& profileFiles, bool casioFiles) {
     if (connection != Connection::disconnected) return;
+    casio = casioFiles;
     phoneFiles = profileFiles;
-    setWindowTitle(phoneFiles.isEmpty() ? tr("PC Link") : tr("Phone files"));
-    entries->setAccessibleName(phoneFiles.isEmpty() ? tr("Zaurus files") : tr("Phone files"));
+    setWindowTitle(casio ? tr("Files") : phoneFiles.isEmpty() ? tr("PC Link") : tr("Phone files"));
+    entries->setAccessibleName(casio ? tr("Files") : phoneFiles.isEmpty() ? tr("Zaurus files") : tr("Phone files"));
     status->clear();
     folder.clear();
     haveListing = removable = false;
@@ -110,6 +111,12 @@ void ZaurusPcLinkDialog::browse(const QString& profileFiles) {
 }
 
 void ZaurusPcLinkDialog::connectCable() {
+    if (casio) {
+        connection = Connection::ready;
+        list({});
+        updateButtons();
+        return;
+    }
     if (phoneFiles.isEmpty() ? client.request("zaurus-pc-link-open")
                              : client.request("pc-link-mode", "cable-if-off")) {
         connection = Connection::opening;
@@ -123,7 +130,7 @@ void ZaurusPcLinkDialog::connectCable() {
 
 void ZaurusPcLinkDialog::done(int result) {
     if (connection == Connection::opening || connection == Connection::ready) {
-        if (!phoneFiles.isEmpty() && job != Job::none) client.cancelFiles();
+        if (usesPcFiles() && job != Job::none) client.cancelFiles();
         job = Job::none;
         closeCable();
     }
@@ -131,7 +138,7 @@ void ZaurusPcLinkDialog::done(int result) {
 }
 
 void ZaurusPcLinkDialog::closeCable() {
-    if (!phoneFiles.isEmpty() && !attaching && !ownsCable) {
+    if (!casio && !phoneFiles.isEmpty() && !attaching && !ownsCable) {
         connection = Connection::disconnected;
         timer.stop();
         updateButtons();
@@ -153,7 +160,7 @@ void ZaurusPcLinkDialog::machineStopped() {
 void ZaurusPcLinkDialog::pump() {
     if (attaching) return;
     if (connection == Connection::closing) {
-        if (phoneFiles.isEmpty() ? client.request("zaurus-pc-link-close") : client.request("pc-link-mode", "off")) timer.stop();
+        if (casio ? client.request("pc-files-close") : phoneFiles.isEmpty() ? client.request("zaurus-pc-link-close") : client.request("pc-link-mode", "off")) timer.stop();
     } else if (!phoneFiles.isEmpty() && connection == Connection::opening) {
         if (phoneWait.hasExpired(60000)) {
             status->setText(tr("Connect the phone in PC connect mode."));
@@ -161,7 +168,7 @@ void ZaurusPcLinkDialog::pump() {
             return;
         }
         client.request("pc-link-state");
-    } else if (phoneFiles.isEmpty() && job != Job::none) {
+    } else if (!usesPcFiles() && job != Job::none) {
         client.request("zaurus-pc-link-result");
     }
 }
@@ -180,7 +187,7 @@ void ZaurusPcLinkDialog::start(Job next, const QString& command, const QString& 
 void ZaurusPcLinkDialog::list(const QString& nextFolder) {
     if (job != Job::none) return;
     requestedFolder = nextFolder;
-    if (phoneFiles.isEmpty()) start(Job::list, "zaurus-pc-link-list", nextFolder, tr("Reading files…"));
+    if (!usesPcFiles()) start(Job::list, "zaurus-pc-link-list", nextFolder, tr("Reading files…"));
     else start(Job::list, "pc-files-list", hexPath(nextFolder.endsWith(':') ? nextFolder + '/' : nextFolder),
                tr("Reading files…"));
 }
@@ -197,12 +204,12 @@ QString ZaurusPcLinkDialog::cardName(const QString& name) const {
 }
 
 void ZaurusPcLinkDialog::sendFile() {
-    if ((removable || !phoneFiles.isEmpty()) && folder.isEmpty()) return;
+    if ((casio || removable || !phoneFiles.isEmpty()) && folder.isEmpty()) return;
     const auto file = QFileDialog::getOpenFileName(this, tr("Send a file"), phoneFiles);
     if (file.isEmpty()) return;
     const QFileInfo info(file);
     const auto remote = pathFor(info.fileName());
-    if (phoneFiles.isEmpty()) start(Job::send, "zaurus-pc-link-send",
+    if (!usesPcFiles()) start(Job::send, "zaurus-pc-link-send",
                                    transferArgument(remote, info.absoluteFilePath()), tr("Sending file…"));
     else {
         uploadName = info.fileName();
@@ -247,7 +254,7 @@ void ZaurusPcLinkDialog::receiveFile() {
     const auto defaultPath = QDir(phoneFiles.isEmpty() ? QDir::homePath() : phoneFiles).filePath(name);
     const auto file = QFileDialog::getSaveFileName(this, tr("Save a file"), defaultPath);
     if (file.isEmpty()) return;
-    if (phoneFiles.isEmpty()) start(Job::receive, "zaurus-pc-link-receive",
+    if (!usesPcFiles()) start(Job::receive, "zaurus-pc-link-receive",
                                    transferArgument(remote, QFileInfo(file).absoluteFilePath()), tr("Receiving file…"));
     else start(Job::receive, "pc-files-get", hexPath(remote) + '\n' + hexPath(QFileInfo(file).absoluteFilePath()),
                tr("Receiving file…"));
@@ -262,7 +269,7 @@ void ZaurusPcLinkDialog::makeFolder() {
 
 void ZaurusPcLinkDialog::removeEntry() {
     const auto* row = entries->currentItem();
-    if (!row || folder.isEmpty()) return;
+    if (!row || folder.isEmpty() || (casio && row->data(Qt::UserRole).toBool())) return;
     const auto name = row->data(Qt::UserRole + 1).toString();
     const auto remote = pathFor(name) + (row->data(Qt::UserRole).toBool() ? "/" : "");
     if (QMessageBox::question(this, tr("Delete"), tr("Delete %1?").arg(name)) == QMessageBox::Yes)
@@ -272,7 +279,7 @@ void ZaurusPcLinkDialog::removeEntry() {
 void ZaurusPcLinkDialog::showListing(const QString& listing) {
     struct Entry { QString name; bool directory; };
     QList<Entry> files;
-    if (phoneFiles.isEmpty()) {
+    if (!usesPcFiles()) {
         const auto document = QJsonDocument::fromJson(listing.toUtf8());
         if (!document.isArray()) {
             status->setText(tr("Couldn't read the folder listing."));
@@ -345,7 +352,7 @@ void ZaurusPcLinkDialog::reply(const QString& command, bool ok, const QString& c
         }
         return;
     }
-    if (command == "zaurus-pc-link-close") {
+    if (command == "zaurus-pc-link-close" || command == "pc-files-close") {
         connection = Connection::disconnected;
         timer.stop();
         return;
@@ -374,13 +381,13 @@ void ZaurusPcLinkDialog::reply(const QString& command, bool ok, const QString& c
     const auto completed = job;
     job = Job::none;
     timer.stop();
-    if (!ok && completed == Job::send && code == "exists" && !phoneFiles.isEmpty()) {
+    if (!ok && completed == Job::send && code == "exists" && usesPcFiles()) {
         QTimer::singleShot(0, this, [this] {
             if (isVisible() && connection == Connection::ready && job == Job::none) askAboutUpload();
         });
     }
     else if (!ok) status->setText(message);
-    else if (phoneFiles.isEmpty() && code != "done") status->setText(tr("Couldn't read the transfer result."));
+    else if (!usesPcFiles() && code != "done") status->setText(tr("Couldn't read the transfer result."));
     else if (completed == Job::list) showListing(message);
     else if ((completed == Job::send || completed == Job::change)) list(folder);
     else status->setText(tr("File saved."));
@@ -388,7 +395,7 @@ void ZaurusPcLinkDialog::reply(const QString& command, bool ok, const QString& c
 }
 
 void ZaurusPcLinkDialog::updateButtons() {
-    if (!phoneFiles.isEmpty()) path->setText(folder.isEmpty() ? tr("Drives") : folder);
+    if (usesPcFiles()) path->setText(folder.isEmpty() ? tr("Drives") : folder);
     else if (!removable) path->setText(folder.isEmpty() ? tr("Internal Disk") : tr("Internal Disk / %1").arg(folder));
     else if (folder.isEmpty()) path->setText(tr("Storage"));
     else {
@@ -401,12 +408,12 @@ void ZaurusPcLinkDialog::updateButtons() {
     refresh->setEnabled(idle || connection == Connection::disconnected);
     up->setEnabled(idle && !folder.isEmpty());
     entries->setEnabled(idle && haveListing);
-    send->setEnabled(idle && haveListing && ((!removable && phoneFiles.isEmpty()) ||
+    send->setEnabled(idle && haveListing && ((!removable && !usesPcFiles()) ||
                                         (!folder.isEmpty() && (phoneFiles.isEmpty() || !folder.startsWith("Z:")))));
     const auto* row = entries->currentItem();
     mkdir->setVisible(!phoneFiles.isEmpty());
-    remove->setVisible(!phoneFiles.isEmpty());
+    remove->setVisible(usesPcFiles());
     mkdir->setEnabled(idle && haveListing && !folder.isEmpty() && !folder.startsWith("Z:"));
-    remove->setEnabled(idle && !folder.isEmpty() && !folder.startsWith("Z:") && row);
+    remove->setEnabled(idle && !folder.isEmpty() && !folder.startsWith("Z:") && row && (!casio || !row->data(Qt::UserRole).toBool()));
     receive->setEnabled(idle && row && !row->data(Qt::UserRole).toBool());
 }

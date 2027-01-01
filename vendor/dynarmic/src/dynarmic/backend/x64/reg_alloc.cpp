@@ -580,6 +580,7 @@ std::optional<HostLoc> RegAlloc::ValueLocation(const IR::Inst* value) const {
 void RegAlloc::DefineValueImpl(IR::Inst* def_inst, HostLoc host_loc) {
     ASSERT_MSG(!ValueLocation(def_inst), "def_inst has already been defined");
     LocInfo(host_loc).AddValue(def_inst, ValueLocations());
+    held_xmm |= HostLocIsXMM(host_loc);
     value_locations[def_inst->GetName()] = host_loc;
 }
 
@@ -636,6 +637,7 @@ void RegAlloc::Move(HostLoc to, HostLoc from) {
         return;
     }
 
+    held_xmm |= HostLocIsXMM(to);
     EmitMove(bit_width, to, from);
 
     auto& destination = LocInfo(to);
@@ -646,6 +648,7 @@ void RegAlloc::Move(HostLoc to, HostLoc from) {
 void RegAlloc::CopyToScratch(size_t bit_width, HostLoc to, HostLoc from) {
     ASSERT(LocInfo(to).IsEmpty() && !LocInfo(from).IsEmpty());
 
+    held_xmm |= HostLocIsXMM(to);
     EmitMove(bit_width, to, from);
 }
 
@@ -664,6 +667,7 @@ void RegAlloc::Exchange(HostLoc a, HostLoc b) {
         return;
     }
 
+    held_xmm |= HostLocIsXMM(a) || HostLocIsXMM(b);
     EmitExchange(a, b);
 
     auto& first = LocInfo(a);

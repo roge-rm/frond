@@ -130,8 +130,6 @@ std::unique_ptr<S3c2442Machine> S3c2442Machine::create(const S3c2442Options& opt
     }
     std::unique_ptr<S3c2442Machine> m(new S3c2442Machine(options));
     m->mem = memInit();
-    // uARM has no teardown for the bus, RAM regions or CPU, which live as long as the process, as with the
-    // other machines; the destructor gives back the SDRAM, the only large part.
     MemoryBuffer& buffer = m->ramMemory;
     if (!memoryBufferAllocate(&buffer, options.ramBytes)) {
         error = "SDRAM could not be allocated";
@@ -153,14 +151,16 @@ std::unique_ptr<S3c2442Machine> S3c2442Machine::create(const S3c2442Options& opt
         error = "the SFR space could not be mapped";
         return nullptr;
     }
-    auto* patches = initPatchDispatch();
-    m->cpuCore = cpuInit(0, m->mem, ARM_MEMORY_SYSTEM_MMU, false, false, -1, 0, 0, patches, new PacePatch{},
-                         createSystemState(), ArmCpuModel::arm920t);
+    m->patches = initPatchDispatch();
+    m->pacePatch = std::make_unique<PacePatch>();
+    m->systemState = createSystemState();
+    m->cpuCore = cpuInit(0, m->mem, ARM_MEMORY_SYSTEM_MMU, false, false, -1, 0, 0, m->patches, m->pacePatch.get(),
+                         m->systemState, ArmCpuModel::arm920t);
     if (!m->cpuCore) {
         error = "the ARM920T could not be made";
         return nullptr;
     }
-    patchDispatchSetCpu(patches, m->cpuCore);
+    patchDispatchSetCpu(m->patches, m->cpuCore);
     if (options.s3c2410) mmuSetArm920Z22BootCompatibility(cpuGetMMU(m->cpuCore), true);
     // Fast keys code and table watches by the first copy of the SDRAM (leanPage folds the copies onto one buffer).
     if (!options.deviceEmulator)
@@ -262,8 +262,13 @@ S3c2442Machine::S3c2442Machine(const S3c2442Options& options)
 }
 
 S3c2442Machine::~S3c2442Machine() {
-    cpuDropJit(cpuCore);
-    // The CPU's RAM regions point into this buffer.
+    // About 36 MB with its caches' host tables.
+    cpuArm920Destroy(cpuCore);
+    destroyPatchDispatch(patches);
+    std::free(systemState);
+    for (ArmRam* each : ram) std::free(each);
+    std::free(mem);
+    // The RAM regions pointed into this buffer.
     if (ramMemory.buffer) memoryBufferRelease(&ramMemory);
 }
 
@@ -620,6 +625,9 @@ bool S3c2442Machine::mmio(uint32_t address, unsigned size, bool write, uint32_t&
         case 0x5a000000:
             if (options.deviceEmulator) break;
             name = "SD interface";
+            sdClock();
+            // The driver polls SDIDSTA for the end of a transfer: once it goes round, time goes on to the next event.
+            if (!write && (word == 0x34 || word == 0x38) && sdi.polledWait()) boardWait(sdi.nextNs());
             // SDIDAT takes bytes, halfwords and words; the other registers words.
             if (word == 0x40) result = write ? sdi.write(offset, value, size) : sdi.read(offset, size, value);
             else if (write) result = sdi.write(offset, value, size);
@@ -932,11 +940,13 @@ void S3c2442Machine::advance(uint64_t cpuCycles) {
     }
     if (elapsedNs >= wifiNext) wifiService();
     if (elapsedNs >= boardNextNs) boardBus->boardTick(elapsedNs);
+    if (elapsedNs >= sdi.nextNs()) sdiService();
     // A watchdog reset (watchdog.resetRequested) waits for the run loop, as this runs inside SFR accesses.
     updateLines();
 }
 
 void S3c2442Machine::boardSync() {
+    settleFast();
     catchUp();
     cpuSetSlowPath(cpuCore, SLOW_PATH_REASON_RESCHEDULE);
     sfrAccessed = true;
@@ -1004,6 +1014,7 @@ uint64_t S3c2442Machine::cyclesToEvent(bool wakeOnly, bool fast) const {
     if (hostNextNs != UINT64_MAX && hostService)
         consider(hostNextNs <= elapsedNs ? 0 : hostNextNs - elapsedNs, 1000000000, nsRest);
     if (boardNextNs != UINT64_MAX) consider(boardNextNs <= elapsedNs ? 0 : boardNextNs - elapsedNs, 1000000000, nsRest);
+    if (const uint64_t sd = sdi.nextNs(); sd != UINT64_MAX) consider(sd <= elapsedNs ? 0 : sd - elapsedNs, 1000000000, nsRest);
     if (!wakeOnly) {
         const uint32_t timers = fast ? (~intc.intmsk >> s3cIrq::timer0) & 0x1f : 0x1f;
         consider(std::min({pwm.ticksToEvent(timers), watchdog.ticksToEvent(), adc.ticksToEvent()}), peripheralHz(), pclkRest);
@@ -1181,13 +1192,22 @@ void S3c2442Machine::sdPowerPins() {
     sdPowerWas = on;
 }
 
+// The S3C2410's SDIPRE divides half of PCLK.
+void S3c2442Machine::sdClock() { sdi.at(elapsedNs, options.s3c2410 ? peripheralHz() / 2 : peripheralHz()); }
+
+// Moves the SDI on to now, with its DMA after each event, so a block's bytes are out of the way at the time it came.
 void S3c2442Machine::sdiService() {
-    const int ch = dma.channelFor(S3cDmaRequest::sdi);
-    if (ch >= 0) {
-        const unsigned unit = dma.transferBytes(unsigned(ch));
-        // Each request moves one unit (or a burst); the guard stops at the channel's whole count.
-        for (uint32_t guard = 0; guard < 0x100000 && dma.on(unsigned(ch)) && sdi.dmaWants(unit); ++guard)
-            dma.service(unsigned(ch), intc);
+    sdClock();
+    for (;;) {
+        const int ch = dma.channelFor(S3cDmaRequest::sdi);
+        if (ch >= 0) {
+            const unsigned unit = dma.transferBytes(unsigned(ch));
+            // Each request moves one unit (or a burst); the guard stops at the channel's whole count.
+            for (uint32_t guard = 0; guard < 0x100000 && dma.on(unsigned(ch)) && sdi.dmaWants(unit); ++guard)
+                dma.service(unsigned(ch), intc);
+        }
+        if (sdi.nextNs() > elapsedNs) break;
+        sdi.advance();
     }
     intc.level(s3cIrq::sdi, sdi.irq());
 }
@@ -1582,12 +1602,13 @@ S3c2442Stop S3c2442Machine::run(uint64_t instructions) {
 
 // One interpreter call of up to n instructions (it ends early at an SFR access, an interrupt or another slow
 // path), then their time and the stops it may have hit.
-uint32_t S3c2442Machine::step(uint64_t n) {
+uint32_t S3c2442Machine::step(uint64_t n, bool defer) {
     batchAdvanced = 0;
     const uint32_t ran = cpuCycle<ARM_MEMORY_SYSTEM_ARM920T, false>(cpuCore, uint32_t(std::max<uint64_t>(n, 1)));
     retiredCount += ran;
     const uint64_t total = ran ? ran : 1;
-    advance(total - std::min(total, batchAdvanced));
+    if (defer && !sfrAccessed) fastOwed += total;
+    else advance(total - std::min(total, batchAdvanced));
     batchAdvanced = 0;
     const auto guard = cpuArm920DataGuard(cpuCore);
     if (guard.active && stopped.stop == S3c2442Stop::running) {
@@ -1622,19 +1643,21 @@ void S3c2442Machine::runFast(uint64_t n) {
         // by a block at most (slack instructions, 2 clocks for a pair), so it gets what's left less two blocks.
         if (pcStopsArmed && !blPending && cpuArm920CodeHookAt(cpuCore, pc())) break;
         // A program's idle loop: its calls and the pass being noted go one instruction at a time, a skip to the end.
-        if (spinOn && !pcStopsArmed && !blPending && (cpuSpinRecording(cpuCore) || pc() >> 16 == 0xf000)) {
-            settleFast();
+        if (spinOn && !pcStopsArmed && !blPending && (cpuSpinRecording(cpuCore) || spinTrapPc(pc()))) {
+            // During recording, boardSync applies the preceding steps before any I/O.
+            if (!cpuSpinRecording(cpuCore)) settleFast();
             leanCount = UINT32_MAX;
             const uint32_t most = uint32_t(std::min<uint64_t>(left, UINT32_MAX / 2));
             const SpinNext next = cpuSpinStep(cpuCore, retiredCount, most);
+            if (next != SpinNext::record) settleFast();
             if (next == SpinNext::hold) {
                 retiredCount += most;
                 left -= most;
                 advance(most);
                 continue;
             }
-            if (next == SpinNext::record || pc() >> 16 == 0xf000) {
-                const uint32_t ran = step(1);
+            if (next == SpinNext::record || spinTrapPc(pc())) {
+                const uint32_t ran = step(1, options.deviceEmulator && next == SpinNext::record);
                 stepRetiredCount += ran;
                 left -= std::min<uint64_t>(left, ran ? ran : 1);
                 cpuSpinStepped(cpuCore, retiredCount);
@@ -2194,12 +2217,16 @@ namespace {
     // they start with the FIFOs empty, no DMA run and the codec reset.
     constexpr uint32_t secAudio = stateFourcc("AUDI"), audioStateVersion = 1;
     // The SD card (in or not, its id and uARM card state, its supply) and the SDI's transfer, its own section so
-    // states saved before it load with the slot empty and no transfer.
-    constexpr uint32_t secCard = stateFourcc("SDCD"), cardStateVersion = 1;
+    // states saved before it load with the slot empty and no transfer. Version 1 had no times: its transfer goes on at
+    // once.
+    constexpr uint32_t secCard = stateFourcc("SDCD"), cardStateVersion = 2;
     template <class A> void cardState(A& a, bool& in, std::vector<uint8_t>& id, std::vector<uint8_t>& card, bool& powered,
-                                      S3cSdi& sdi) {
+                                      S3cSdi& sdi, uint32_t version) {
         a.DoBool(in).DoVector(id, 64).DoVector(card, 1u << 20).DoBool(powered);
         sdi.runState(a);
+        if (version >= 2) sdi.timeState(a);
+        else sdi.clearTime();
+        a.Require(sdi.transferFits(), "SDI transfer");
     }
     // The Wi-Fi chip and the access point, its own section so states saved before it load with the chip off.
     constexpr uint32_t secWifi = stateFourcc("ACXW"), wifiStateVersion = 1;
@@ -2313,7 +2340,7 @@ bool S3c2442Machine::saveState(std::vector<uint8_t>& out, std::string& why) {
         bool in = sdVsd;
         std::vector<uint8_t> id(sdCardId.begin(), sdCardId.end()), card;
         if (in) vsdMachineSave(sdVsd, card);
-        cardState(a, in, id, card, sdPowerWas, sdi);
+        cardState(a, in, id, card, sdPowerWas, sdi, cardStateVersion);
         file.end();
     }
     {
@@ -2441,10 +2468,12 @@ bool S3c2442Machine::loadState(const uint8_t* data, size_t size, std::string& wh
     SavedCard savedCard;
     bool savedSdPower = true;
     savedCard.section = file.find(secCard);
-    if (savedCard.section) {
-        if (!open(secCard, cardStateVersion, a)) { why = "the saved SD card is from another version"; return false; }
+    if (const auto* section = file.find(secCard)) {
+        const uint32_t version = section->version;
+        if (version != 1 && version != cardStateVersion) { why = "the saved SD card is from another version"; return false; }
+        a = file.reader(*section);
         std::vector<uint8_t> id;
-        cardState(a, savedCard.in, id, savedCard.card, savedSdPower, blocks.sdi);
+        cardState(a, savedCard.in, id, savedCard.card, savedSdPower, blocks.sdi, version);
         if (!done(a, "SD card")) return false;
         savedCard.id.assign(id.begin(), id.end());
     } else {
@@ -2506,6 +2535,7 @@ bool S3c2442Machine::loadState(const uint8_t* data, size_t size, std::string& wh
     uint32_t wake = 0;
     machineCounts(a, counts, std::size(counts), flags, std::size(flags), wake);
     if (!done(a, "machine counts")) return false;
+    if (!blocks.sdi.timesFit(counts[3])) { why = "a saved SD card time is out of range"; return false; }
 
     // Nothing from here on can fail. No cpuIrq call, so the restored lines make no new edge.
     if (pcStopsArmed) setPcStops(nullptr, 0);

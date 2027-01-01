@@ -1,5 +1,5 @@
-// FROND_JIT_STATS counts of the words the JIT run hands to the interpreter, for the XScale kernel ops
-// (step-wince-ek-plan.md EK1). Only the stats code uses it. Counted per 100 ms of guest time from 7.5 s on.
+// FROND_JIT_STATS counts of the words the JIT run hands to the interpreter, for the XScale kernel
+// ops. Only the stats code uses it. Counted per 100 ms of guest time from 7.5 s on.
 #pragma once
 
 #include <cstdint>

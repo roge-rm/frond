@@ -3194,7 +3194,7 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
                                bool loopFolds = false, Arm926MixedState* mixedState = nullptr) {
     static_assert(!mixed || (arm926 && !thumb && !fast && !observe && unitCost));
     static_assert(observe || !fast || unitCost);
-    static_assert(!unitCost || (arm926 && !observe));
+    static_assert(!unitCost || (arm926 && (!observe || fast)));
     static_assert(!timedStop || (arm926 && fast && observe && !unitCost));
     run->count = 0;
     if constexpr (observe) run->stopAfter = false;
@@ -3214,6 +3214,8 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
     CycleProgress progress(cpu, &cycleAcc);
     const uint64_t sequence = cpu->exceptionSequence;
     uint32_t done = 0;
+    // Group nearby board stops so sequential fetches usually skip the exact stop list.
+    constexpr unsigned stopShift = unitCost && observe ? 9 : 2;
     uint64_t stopMask = 0;
     constexpr unsigned size = thumb ? 2 : 4;
     uint32_t lineVa = 0, lineEpoch = 0, lineTlb = 0;
@@ -3223,7 +3225,7 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
     const auto* mmu = ic->memorySystem.mmu;
     const uint32_t stopPc = timedStop ? stops[0] : 0;
     if constexpr (arm926 && observe && !timedStop) {
-        for (uint32_t i = 0; i < stopCount; ++i) stopMask |= uint64_t(1) << ((stops[i] >> 2) & 63);
+        for (uint32_t i = 0; i < stopCount; ++i) stopMask |= uint64_t(1) << ((stops[i] >> stopShift) & 63);
     }
     constexpr uint32_t jitMinLength = 6;
 #ifdef FROND_DYNARMIC
@@ -3231,7 +3233,7 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
 #else
     constexpr bool jitOn = false;
 #endif
-    while (acc < budget && (unitCost || done < count)) {
+    while (acc < budget && ((unitCost && !observe) || done < count)) {
         const uint32_t pc = cpu->regs[REG_NO_PC];
         if constexpr (timedStop) {
             if (pc == stopPc) break;
@@ -3239,7 +3241,7 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
             if constexpr (arm926) {
                 if (pc >= rangeStart && pc < rangeEnd) break;
             }
-            if (!arm926 || ((stopMask >> ((pc >> 2) & 63)) & 1)) {
+            if (!arm926 || ((stopMask >> ((pc >> stopShift) & 63)) & 1)) {
                 bool stop = false;
                 for (uint32_t i = 0; i < stopCount; ++i) stop |= stops[i] == pc;
                 if (stop) break;
@@ -3258,7 +3260,8 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
             } else {
                 if (!cpuPrvArm920FetchHit<true, thumb, unitCost>(cpu, ic, pc, instr, decoded, &line)) {
                     if constexpr (!unitCost && !timedStop) break;
-                    if (!icacheArm926FetchHeld(ic, pc, thumb, cpu->privileged, &instr, &decoded, &line)) break;
+                    if (!icacheArm926FetchHeld(ic, pc, thumb, cpu->privileged, &instr, &decoded, &line,
+                                              unitCost && observe)) break;
                     if constexpr (timedStop) {
                         // Exact runs this instruction on its own and starts a new run after it.
                         heldFetch = true;
@@ -3326,7 +3329,14 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
 #ifdef FROND_DYNARMIC
         if constexpr (fast) {
             const auto left = std::min(budget - acc, count - done);
-            if (jitOn && left >= jitMinLength && ((pc & 31) + jitMinLength * size <= 32) && !cpu->jitHint.pending) {
+            bool fits = (pc & 31) + jitMinLength * size <= 32;
+            if constexpr (unitCost && observe && !thumb) {
+                // Every six-word ARM run includes slots 2 to 5. jitArm926Plain rejects bits 27 or 26.
+                static_assert(jitMinLength == 6);
+                const auto middle = line->words[2] | line->words[3] | line->words[4] | line->words[5];
+                fits = unlikely(fits && !(middle & 0x0c000000));
+            }
+            if (fits && jitOn && left >= jitMinLength && !cpu->jitHint.pending) {
                 const auto length = cpuPrvArm926JitLength<thumb>(*line, pc);
                 // Dynarmic may finish a whole block at a deadline. Admit only
                 // complete straight-line runs that fit before every boundary.
@@ -3379,7 +3389,7 @@ static uint32_t cpuPrvRunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, con
             }
         }
 #endif
-        if constexpr (unitCost && fast && !thumb) {
+        if constexpr (unitCost && fast && !thumb && !observe) {
             // A resident span must not pass a slot that can start the existing six-instruction JIT run.
             constexpr unsigned firstShortSlot = 32 / size - jitMinLength + 1;
             const unsigned slot = (pc & 31) / size;

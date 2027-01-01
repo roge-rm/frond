@@ -33,8 +33,10 @@
 #include "Commands.h"
 #include "DesktopControl.h"
 #include "JornadaSoc.h"
+#include "Be300Soc.h"
 #include "RitaSoc.h"
 #include "HelenSoc.h"
+#include "LindaSoc.h"
 #include "WindowId.h"
 #include "CardSwap.h"
 #include "CardTool.h"
@@ -434,17 +436,17 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         });
     }
 
-    DeviceType5 zaurusNandDevice(NAND* chip) {
+    // The model Sharp's parameter block names.
+    SpitzNandModel zaurusNandModel(NAND* chip) {
         const size_t size = nandRawBytes(chip);
         const size_t pageBytes = nandPageBytes(chip);
         const size_t prefix = spitzNandBootPrefixSize(size);
-        if (!prefix || !pageBytes) return deviceTypeInvalid;
+        if (!prefix || !pageBytes) return SpitzNandModel::unknown;
         vector<uint8_t> bytes((prefix + pageBytes - 1) / pageBytes * pageBytes);
         for (size_t i = 0; i < bytes.size(); i += pageBytes)
-            if (!nandReadRawPage(chip, i / pageBytes, bytes.data() + i)) return deviceTypeInvalid;
+            if (!nandReadRawPage(chip, i / pageBytes, bytes.data() + i)) return SpitzNandModel::unknown;
         SpitzNandInfo info;
-        return spitzReadNandInfoFromPrefix(bytes.data(), prefix, size, info)
-            ? spitzNandDevice(info.model) : deviceTypeInvalid;
+        return spitzReadNandInfoFromPrefix(bytes.data(), prefix, size, info) ? info.model : SpitzNandModel::unknown;
     }
 
     DeviceType5 clieDevice(clieHheFirmware::Model model) {
@@ -516,10 +518,18 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "Sony Ericsson session requires its firmware and saved machine state" << endl;
             return false;
         }
+        if (sessionDevice == deviceTypeCasioBe300 &&
+            (contents.nor.size() != 16384 || !contents.nand.empty() || !contents.memory.empty() ||
+             contents.savestate.empty() || contents.ramSize != (16u << 20))) {
+            cerr << "Invalid BE-300 session." << endl;
+            return false;
+        }
+        const bool linda = deviceTypeIsLinda5(sessionDevice);
         const bool helen = profile->board == DeviceBoard5::omap1510Helen;
         const bool helenOtherMedia = std::any_of(contents.media.begin(), contents.media.end(),
             [](const auto& media) { return media.kind != frondMachine::kindSd; });
-        if (helen && (!HelenSoc::MatchesFirmware(contents.nor) || !contents.nand.empty() || !contents.memory.empty() ||
+        if ((helen || linda) && ((helen ? !HelenSoc::MatchesFirmware(contents.nor)
+                                      : !LindaSoc::Matches(sessionDevice, contents.nor.data(), contents.nor.size())) || !contents.nand.empty() || !contents.memory.empty() ||
                       helenOtherMedia || contents.savestate.empty() || contents.ramSize != profile->minRam ||
                       contents.displayMode != int(profile->defaultDisplay))) {
             cerr << "Nokia session requires its firmware and saved machine state" << endl;
@@ -687,7 +697,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         nandFromMalloc = true;
         for (const auto& media : contents.media) {
             if (media.kind != frondMachine::kindNand) continue;
-            if (nandMedia || nand.data) {
+            if (sessionDevice == deviceTypeCasioBe300 || nandMedia || nand.data) {
                 cerr << "session NAND is described twice" << endl;
                 return false;
             }
@@ -797,7 +807,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         sdSwapped = contents.sdSwapped;
         sd2Swapped = contents.sd2Swapped;
         msSwapped = contents.msSwapped;
-        if (rita || helen || x51v || hplx || sa1110 || siboSession || ipaq210 || clieRom || sessionDevice == deviceTypeMicrosoftDeviceEmulator ||
+        if (sessionDevice == deviceTypeCasioBe300 || rita || helen || linda || x51v || hplx || sa1110 || siboSession || ipaq210 || clieRom || sessionDevice == deviceTypeMicrosoftDeviceEmulator ||
             sessionDevice == deviceTypeNokia770 || profile->cohort == DeviceCohort5::magiccapRom) return true;
         if (profile->board == DeviceBoard5::s3c2442Rx5915) {
             // The kernel region, the flash and, once saved, the machine state, which holds SDRAM.
@@ -1007,6 +1017,17 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 return false;
             }
         }
+        if (requestedDevice == deviceTypeCasioBe300) {
+            unique_ptr<uint8_t[]> flash;
+            size_t size{};
+            if (norOrSessionLen != 16384 || !options.nand || !util::ReadFile(options.nand, flash, size)) {
+                cerr << "The BE-300 needs its boot ROM and NAND image." << endl;
+                return false;
+            }
+            nor = {norOrSessionLen, norOrSessionData.release()};
+            nand = {size, flash.release()};
+            return true;
+        }
         if (requestedDevice == deviceTypeInvalid || requestedDevice == deviceTypePsionNetBook) {
             if (auto flash = frondNative::psionNetBookZipMember(norOrSessionData.get(), norOrSessionLen, psionNetBookBootFlash5)) {
                 norOrSessionLen = psionNetBookBootFlash5.bytes;
@@ -1020,6 +1041,19 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const auto* image = norOrSessionData.get();
         const auto* requestedProfile = deviceProfile5(requestedDevice);
         const std::string_view coreFile(reinterpret_cast<const char*>(image), norOrSessionLen);
+        const auto lindaModel = nokia9210Firmware::identify(image, norOrSessionLen);
+        if (deviceTypeIsLinda5(requestedDevice) ||
+            (requestedDevice == deviceTypeInvalid && lindaModel != nokia9210Firmware::Model::unknown)) {
+            if (requestedDevice == deviceTypeInvalid)
+                requestedDevice = lindaModel == nokia9210Firmware::Model::nokia9210 ? deviceTypeNokia9210 : deviceTypeNokia9210i;
+            if (options.nand || options.nokiaLanguage || options.nokiaUser ||
+                !LindaSoc::Matches(requestedDevice, image, norOrSessionLen)) {
+                cerr << "This communicator needs one packed NOR image for the selected model." << endl;
+                return false;
+            }
+            nor = {norOrSessionLen, norOrSessionData.release()};
+            return true;
+        }
         const bool namedNokiaS80 = deviceTypeIsNokiaS80v25(requestedDevice);
         if (namedNokiaS80 || options.nokiaLanguage || options.nokiaUser ||
             (norOrSessionLen && image[0] == 0xa2 && nokiaS80Image::LooksLikeCore(coreFile))) {
@@ -3490,14 +3524,17 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool treoStaged = treo680 || deviceTypeIsTreo700p5(deviceType);
         const bool h4350 = deviceType == deviceTypeH4350;
         const bool x51v = deviceType == deviceTypeAximX51v;
+        const bool be300 = deviceType == deviceTypeCasioBe300;
         const bool jornada = deviceTypeIsJornada5(deviceType);
         const bool collie = deviceType == deviceTypeZaurusCollie;
         const bool sa1110 = jornada || collie;
         const bool rita = deviceProfile5(deviceType) && deviceProfile5(deviceType)->board == DeviceBoard5::rita;
+        const bool linda = deviceTypeIsLinda5(deviceType);
         const bool helen = deviceProfile5(deviceType) && deviceProfile5(deviceType)->board == DeviceBoard5::omap1510Helen;
-        if (rita || helen) {
+        if (rita || helen || linda) {
             using Port = DeviceHardware5;
-            if ((options.infrared && !frond::symbian::routed(deviceType, Port::infrared, *options.infrared)) ||
+            if ((linda && options.serial && !frond::symbian::routed(deviceType, Port::serial, *options.serial)) ||
+                (options.infrared && !frond::symbian::routed(deviceType, Port::infrared, *options.infrared)) ||
                 (options.bluetooth && !frond::symbian::routed(deviceType, Port::bluetooth, *options.bluetooth)) ||
                 (options.usb && *options.usb != "off" && !frond::symbian::routed(deviceType, Port::usb, *options.usb))) {
                 cerr << "This connection is unavailable on this phone." << endl;
@@ -3518,7 +3555,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         std::unique_ptr<uint8_t[], decltype(releaseX51vDisk)> x51vDisk(
             x51v ? static_cast<uint8_t*>(nor.data) : nullptr, releaseX51vDisk);
         std::unique_ptr<uint8_t[], decltype(releaseX51vDisk)> sa1110Rom(
-            sa1110 ? static_cast<uint8_t*>(nor.data) : nullptr, releaseX51vDisk);
+            sa1110 || be300 ? static_cast<uint8_t*>(nor.data) : nullptr, releaseX51vDisk);
+        std::unique_ptr<uint8_t[], decltype(releaseX51vDisk)> be300Nand(
+            be300 ? static_cast<uint8_t*>(nand.data) : nullptr, releaseX51vDisk);
         const auto treoVariant = treo ? treo650Firmware::identifyIpl(static_cast<const uint8_t*>(nor.data), nor.size)
                                       : treo650Firmware::Variant::Unknown;
         const bool revo = deviceTypeIsPsionEpoc5(deviceType);
@@ -3639,8 +3678,12 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool hasSlider = deviceTypeHasSlider5(deviceType);
         if (options.sliderOpen && !hasSlider) throw runtime_error("--slider requires a Tungsten T, T2, T3 or Zire 71");
         const bool pxaTungsten = deviceTypeIsPxaTungsten5(deviceType);
-        const bool fastByDefault = collie || a300 || rita || helen || pxaTungsten || tungstenT || zaurus || revo || deviceType == deviceTypeZire31 || z22 || treo || treoStaged || t5 || lifeDrive || mde || h4350 || x51v || rx5915 || ipaq210 || clieHhe || n8x0;
+        const bool fastByDefault = be300 || collie || a300 || rita || helen || pxaTungsten || tungstenT || zaurus || revo || deviceType == deviceTypeZire31 || z22 || treo || treoStaged || t5 || lifeDrive || mde || h4350 || x51v || rx5915 || ipaq210 || clieHhe || n8x0;
         const bool fastEngine = options.engine.value_or(fastByDefault ? "fast" : "exact") == "fast";
+        if (be300 && (options.gdbPort || options.mips)) {
+            cerr << "The BE-300 uses its own clock and has no GDB server." << endl;
+            return false;
+        }
         if (rx5915 && (options.gdbPort || options.experimentalFastAudio)) {
             cerr << "--gdb and --fast-audio are not available on the rx5915" << endl;
             return false;
@@ -3683,7 +3726,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool unknownIdentity = romInfo.IsValid() && romInfo.GetDeviceType() == deviceTypeInvalid &&
             (romInfo.GetCompanyId() == 0x736f6e79 /* sony */ || !deviceProfile5(deviceType) ||
              (!treoStaged && deviceProfile5(deviceType)->detect != DeviceDetect5::norSize));
-        const bool identityFailed = !a300 && !rita && !helen && !magicCap && !maemo && !zaurus && !ipaq210 && !clieHhe && !sa1110 && (
+        const bool identityFailed = !be300 && !a300 && !rita && !helen && !linda && !magicCap && !maemo && !zaurus && !ipaq210 && !clieHhe && !sa1110 && (
             (romInfo.IsValid() && deviceProfile5(romInfo.GetDeviceType()) && !deviceProfileTakesArmRom5(deviceType, romInfo.GetDeviceType())) ||
             unknownIdentity ||
             (!revo && !z22 && !treo && !treoStaged && !t5 && !lifeDrive && !hplx && !siboDevice && !(deviceProfile5(deviceType) && deviceProfile5(deviceType)->detect == DeviceDetect5::norSize) && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid)) ||
@@ -3757,9 +3800,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "device: hp-360lx (Windows CE ROM, " << nor.size << " bytes)" << endl;
         } else if (rita) {
             cerr << "device: " << deviceName5(deviceType) << " (Sony Ericsson flash set)" << endl;
-        } else if (helen) {
+        } else if (helen || linda) {
             cerr << "device: " << deviceName5(deviceType) << " (Nokia flash set)" << endl;
-        } else if (sa1110) {
+        } else if (sa1110 || be300) {
             cerr << "device: " << deviceName5(deviceType) << " ("
                  << (collie ? "NOR" : "Windows CE ROM") << ", " << nor.size << " bytes)" << endl;
         } else if (ipaq210 || maemo) {
@@ -3770,7 +3813,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             romInfo.Print(cerr, deviceType);
         }
 
-        if (!rita && !helen && !magicCap && !anyRom && !zaurus && !a300 && !revo && !z22 && !treo && !treoStaged && !t5 && !lifeDrive && !h4350 && !x51v && !rx5915 && !hplx && !sa1110 && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
+        if (!be300 && !rita && !helen && !linda && !magicCap && !anyRom && !zaurus && !a300 && !revo && !z22 && !treo && !treoStaged && !t5 && !lifeDrive && !h4350 && !x51v && !rx5915 && !hplx && !sa1110 && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
             return false;
 
         // A new rx1950 takes HP's CEBL.nbf as its NOR and an OS .nbf (HP's CEOS.nbf, or one that lays out the same) as --nand, made into the 64 MB flash here.
@@ -3835,7 +3878,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                                                                                            : romInfo.GetRecommendedRamSize();
         // The ROM header doesn't distinguish the Zodiac models or report their RAM sizes.
         if (!options.ramSize && sessionDevice == deviceTypeInvalid &&
-            (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || ipaq210 || zaurus || a300 || revo || z22 || treo || treoStaged || t5 || lifeDrive || h4350 || x51v || rx5915 || hplx || sa1110 || clieHhe || maemo || magicCap || rita || helen))
+            (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || ipaq210 || zaurus || a300 || revo || z22 || treo || treoStaged || t5 || lifeDrive || h4350 || x51v || rx5915 || hplx || sa1110 || be300 || clieHhe || maemo || magicCap || rita || helen || linda))
             ramSize = deviceType == deviceTypeGeofoxOne ? 16u << 20 :
                       deviceType == deviceTypePsionSeries5 || deviceType == deviceTypeOregonOsaris ? 8u << 20 :
                       deviceProfile5(deviceType)->minRam;
@@ -3856,7 +3899,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return false;
         }
 
-        auto firmwareError = clieHhe || x51v || rx5915 || sa1110 || rita || helen ? DeviceFirmwareError5::none : deviceProfileValidateFirmware5(deviceType, nor.size, nand.size,
+        auto firmwareError = be300 || clieHhe || x51v || rx5915 || sa1110 || rita || helen || linda ? DeviceFirmwareError5::none : deviceProfileValidateFirmware5(deviceType, nor.size, nand.size,
             sessionDevice != deviceTypeInvalid, options.nand.has_value() || zaurus || z22 || treoStaged || t5 || ipaq210 || maemo, romInfo.GetFirmwareVariant());
         if (firmwareError == DeviceFirmwareError5::none && romInfo.IsValid())
             firmwareError = deviceProfileValidateNorLayout5(deviceType, romInfo.GetHeaderOffset(),
@@ -3881,8 +3924,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
 
         // Windows CE, EPOC and Linux boards also run here.
-        if (!rita && !helen && !treoStaged && !pxaTungsten && !t5 && !lifeDrive && !deviceProfileRunnerEligible5(deviceType) && !magicCap && !rx1950 && !zaurus && !a300 && !revo && !h4350 && !x51v && !rx5915 && !hplx &&
-            !sa1110 && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo && !deviceTypeIsClieNx5(deviceType)) {
+        if (!rita && !helen && !linda && !treoStaged && !pxaTungsten && !t5 && !lifeDrive && !deviceProfileRunnerEligible5(deviceType) && !magicCap && !rx1950 && !zaurus && !a300 && !revo && !h4350 && !x51v && !rx5915 && !hplx &&
+            !be300 && !sa1110 && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo && !deviceTypeIsClieNx5(deviceType)) {
             cerr << deviceName5(deviceType) << ": native board is not implemented" << endl;
             return false;
         }
@@ -3991,7 +4034,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         const int gdbPort = options.gdbPort ? static_cast<int>(*options.gdbPort) : -1;
 
-        if (options.desktopSocket && !rita && !helen && !magicCap && !revo && !x51v && !sa1110 && !rx5915 && !deviceTypeIsClieNx5(deviceType) && !deviceProfileSupportsDesktop5(deviceType)) {
+        if (options.desktopSocket && !be300 && !rita && !helen && !linda && !magicCap && !revo && !x51v && !sa1110 && !rx5915 && !deviceTypeIsClieNx5(deviceType) && !deviceProfileSupportsDesktop5(deviceType)) {
             cerr << deviceProfile5(deviceType)->displayName << " doesn't run in the desktop app yet" << endl;
             return false;
         }
@@ -4046,6 +4089,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return false;
         }
         SoC* soc = nullptr;
+        std::unique_ptr<Be300Soc> casioMachine;
         std::unique_ptr<JornadaSoc> sa1110Machine;
         std::unique_ptr<SocHhe> clieMachine;
         SocClieTj* tjSoc = nullptr;  // kept for the life of the process, as the Zodiac's
@@ -4070,6 +4114,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         unique_ptr<deviceEmulator::Soc> mdeSoc;
         std::unique_ptr<RitaSoc> ritaSoc;
         std::unique_ptr<HelenSoc> helenSoc;
+        std::unique_ptr<LindaSoc> lindaSoc;
         if (rita) {
             if (options.gdbPort || options.lowLatencyQueue) {
                 cerr << "GDB and low-latency audio are unavailable on Sony Ericsson phones" << endl;
@@ -4087,6 +4132,33 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 return false;
             }
             soc = ritaSoc.get();
+        } else if (be300) {
+            const auto* bytes = static_cast<const uint8_t*>(nor.data);
+            const Be300Soc::Bytes rom(bytes, bytes + nor.size);
+            if (sessionDevice != deviceTypeInvalid)
+                casioMachine = Be300Soc::ForRestore(rom, fastEngine);
+            else if (be300Nand && nand.size)
+                casioMachine = Be300Soc::Create(rom, {be300Nand.get(), be300Nand.get() + nand.size}, fastEngine);
+            if (!casioMachine) {
+                cerr << "Invalid BE-300 boot ROM or CE 3.0 NAND image." << endl;
+                return false;
+            }
+            soc = casioMachine.get();
+        } else if (linda) {
+            if (options.gdbPort || options.lowLatencyQueue) {
+                cerr << "GDB and low-latency audio are unavailable on the 9210 and 9210i" << endl;
+                return false;
+            }
+            const auto* bytes = static_cast<const uint8_t*>(nor.data);
+            lindaSoc = LindaSoc::Create(deviceType, {bytes, bytes + nor.size}, fastEngine);
+            if (sessionDevice != deviceTypeInvalid) free(nor.data);
+            else delete[] bytes;
+            nor = {};
+            if (!lindaSoc) {
+                cerr << "Could not initialise the Nokia communicator" << endl;
+                return false;
+            }
+            soc = lindaSoc.get();
         } else if (helen) {
             if (options.gdbPort || options.lowLatencyQueue) {
                 cerr << "GDB and low-latency audio are unavailable on Nokia Series 80 phones" << endl;
@@ -4632,7 +4704,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 return false;
             }
             if (sessionDevice != deviceTypeInvalid && zaurus && deviceType != deviceTypeSpitz) {
-                const auto nandDevice = zaurusNandDevice(chip);
+                const auto nandDevice = spitzNandDevice(zaurusNandModel(chip));
                 if (nandDevice != deviceTypeInvalid && nandDevice != deviceType) {
                     cerr << "session NAND does not match its Zaurus device profile" << endl;
                     return false;
@@ -4781,6 +4853,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         if (thera) static_cast<SocRevo*>(soc)->Machine().setSeries7PcCardSwapOnLoad(sdSwapped);
         if (deviceType == deviceTypePsionNetPad) {
             static_cast<SocRevo*>(soc)->Machine().setNetPadMmcSwapOnLoad(sdSwapped);
+        }
+        if (lindaSoc) lindaSoc->SetCardSwapOnLoad(sdSwapped);
+        if (deviceType == deviceTypePsionNetPad || linda) {
             if (embeddedCard && sdInsertOnSwap && !sdSwapped) {
                 soc->SetSdWriteProtect(frondNative::slotCards().sdProtected);
                 soc->SdInsert();
@@ -4796,7 +4871,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return false;
         }
         const size_t resumeSize = (maemo && sdSwapped) || (n8x0 && sd2Swapped) ? 0 : savestate.size;
-        if (!soc->Load(resumeSize, savestate.data)) {
+        if ((!be300 || resumeSize) && !soc->Load(resumeSize, savestate.data)) {
             cerr << "failed to restore savestate" << endl;
             return false;
         }
@@ -5049,6 +5124,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         DeviceControlView controlView = deviceTypeIsClieTg5(deviceType)
             ? deviceControlView(display.keyboard, display.jog) : DeviceControlView{};
         controlView.treoSprint = treoVariant == treo650Firmware::Variant::Sprint112;
+        controlView.zaurus5600 = deviceType == deviceTypeZaurusB500 && soc->GetNand() &&
+                                 zaurusNandModel(soc->GetNand()) == SpitzNandModel::sl5600;
         if (zaurusClamshell) controlView.zaurus = spitzSwivelled ? ZaurusStyle::view : ZaurusStyle::clamshell;
         if (revo) controlView.revo = revoVariant(deviceType, *static_cast<SocRevo*>(soc));
         if (deviceArt(deviceType) == DeviceArt::sibo)
@@ -5305,6 +5382,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             commandContext.camera = &camera;
             camera.attach = [&](const CameraSource* source) {
                 if (soc->PowerSleeping()) return false;
+                if (casioMachine) return casioMachine->CameraInput(source);
                 if (n8x0Machine) n8x0Machine->SetCameraSource(source);
                 else if (n900Machine) n900Machine->SetCameraSource(source);
                 else if (helenSoc) helenSoc->SetCameraSource(source);
@@ -5315,6 +5393,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 return true;
             };
             camera.detach = [&] {
+                if (casioMachine) { casioMachine->CameraInput(nullptr); return; }
                 if (n8x0Machine) n8x0Machine->SetCameraSource(nullptr);
                 else if (n900Machine) n900Machine->SetCameraSource(nullptr);
                 else if (helenSoc) helenSoc->SetCameraSource(nullptr);
@@ -5921,6 +6000,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     auto* revoSoc = dynamic_cast<SocRevo*>(soc);
                     cout << "bounded run complete; PC=0x" << hex
                          << (soc->GetCpu() ? cpuGetRegExternal(soc->GetCpu(), 15)
+                             : lindaSoc ? lindaSoc->Pc()
                              : revoSoc ? revoSoc->Machine().pc() : sa1110Machine ? sa1110Machine->Machine().pc()
                              : z22Soc ? z22Soc->Pc() : hplxSoc ? hplxSoc->Pc() : magicCapSoc ? magicCapSoc->Pc() : 0) << dec
                          << ", LCD=" << soc->LcdEnabled() << endl;

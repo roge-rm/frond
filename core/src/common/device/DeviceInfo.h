@@ -15,7 +15,7 @@ namespace frondDevice {
 
 using frondSync::PimKind;
 
-enum class Family { unknown, palm, windowsMobile, psionEpoc, psionSibo, zaurus, sonyEricsson, nokiaSymbian, nokiaGeos };
+enum class Family { unknown, palm, windowsMobile, psionEpoc, psionSibo, zaurus, sonyEricsson, nokiaSymbian, nokiaGeos, casio };
 
 struct DeviceInfo {
     Family family{Family::unknown};

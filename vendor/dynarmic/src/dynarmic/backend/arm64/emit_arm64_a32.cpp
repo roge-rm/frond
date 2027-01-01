@@ -89,7 +89,8 @@ void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::In
 }
 
 void EmitA32Terminal(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Term::ReturnToDispatch, IR::LocationDescriptor, bool) {
-    EmitRelocation(code, ctx, LinkTarget::ReturnToDispatcher);
+    const auto* config = ctx.conf.frond_page_guard_config;
+    EmitRelocation(code, ctx, config && config->frond_translate ? LinkTarget::ReturnFromRunCode : LinkTarget::ReturnToDispatcher);
 }
 
 static void EmitSetUpperLocationDescriptor(oaknut::CodeGenerator& code, EmitContext& ctx, IR::LocationDescriptor new_location, IR::LocationDescriptor old_location) {

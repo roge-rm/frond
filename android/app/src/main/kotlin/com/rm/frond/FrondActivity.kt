@@ -463,7 +463,8 @@ open class FrondActivity : SDLActivity() {
         }
         val serialLink = serialWired || serialModem || serialPpp || serialSync || serialKeyboard || serialListen || serialPrinter
         val bluetoothLink = machineSettings.bluetooth != BluetoothChoice.OFF && launchDevice().bluetooth
-        if (infraredLink || serialLink || bluetoothLink) {
+        val cfModem = RunningSheets.cfModemSlot(launchDevice()) >= 0
+        if (infraredLink || serialLink || bluetoothLink || cfModem) {
             if ((infraredLink && !infraredPhone && !infraredPrinter && !infraredSync && !infraredListen) || serialWired || InfraredChoice.linkId(machineSettings.bluetooth) != null) askLocalNetwork()
             link.whenConnected {
                 Thread({
@@ -476,6 +477,14 @@ open class FrondActivity : SDLActivity() {
                         SerialLink.apply(applicationContext, link, machineSettings.serial, name, launchDevice(),
                         modemSync = session != null && launchDevice().runs68k)
                         ?.let { Log.w(TAG, "serial: connection failed") }
+                    if (cfModem && session != null) {
+                        val state = link.request("cf-modem", timeoutSeconds = 10)
+                        val reply = if (state.ok && state.message == "modem")
+                            link.request("modem-sync", "sync", timeoutSeconds = 30) else state
+                        if (!reply.ok) runOnUiThread {
+                            if (!leaving) android.widget.Toast.makeText(this, reply.message, android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }
                     if (serialKeyboard) runOnUiThread { if (!leaving) readKeyboard() }
                     if (bluetoothLink && (!launchDevice().clieHhe ||
                             link.readBluetoothState()?.message != "unavailable")) BluetoothLink.apply(applicationContext, link, machineSettings.bluetooth, name, launchDevice(), session?.id)
@@ -1332,7 +1341,7 @@ open class FrondActivity : SDLActivity() {
                 device.workabout -> PalmKeyboard(this) {
                     SiboKeys.forWorkaboutText(it, machineSettings.workaboutSerialFor(device) == "laser")
                 }
-                device.sibo -> PalmKeyboard(this) { SiboKeys.forText(it, device.asic1Sibo) }
+                device.sibo -> PalmKeyboard(this) { SiboKeys.forText(it, device.asic1Sibo, device.pocketBook2) }
                 device.epoc -> PalmKeyboard(this) {
                     RevoKeys.forText(it, RevoKeys.layout(device, machineSettings.psionModel,
                         psionKeyboardLayout ?: machineSettings.geofoxKeyboard.takeIf { device.geofox }))

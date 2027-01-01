@@ -152,6 +152,8 @@ public:
     void AssertNoMoreUses();
     // Frond: no value is held for a later instruction.
     bool NoMoreUses() const;
+    // Frond: whether an XMM register has held a value anywhere in the block so far.
+    bool HeldXmm() const { return held_xmm; }
 
     void EmitVerboseDebuggingOutput();
 
@@ -185,6 +187,7 @@ private:
     std::span<HostLoc> ValueLocations() { return {value_locations.data(), value_locations.size()}; }
     // Frond: locations changed since the last EndOfAllocScope (ReleaseAll is a no-op on the rest).
     std::array<u64, 2> touched_locs{};
+    bool held_xmm = false;
     HostLocInfo& LocInfo(HostLoc loc);
     const HostLocInfo& LocInfo(HostLoc loc) const;
 

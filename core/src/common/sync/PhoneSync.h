@@ -45,7 +45,9 @@ class PhoneSync {
         });
     }
 
-    static std::string RunNokia(NokiaObex& link) {
+    // writing is called before the first reply with changes for the phone, and may throw to stop the sync. After it
+    // the link has to run on to the end.
+    static std::string RunNokia(ObexClient& link, const std::function<void()>& writing) {
         PhoneSync job;
         return job.Job([&] {
             std::vector<std::string> wanted;
@@ -53,14 +55,24 @@ class PhoneSync {
                 if (SyncMlServer::Wanted(job.profile, job.key, store))
                     wanted.push_back(store.name == "./Contacts" ? "contacts" : "calendar");
             if (wanted.empty()) return std::string("Nothing is set to sync.");
-            const auto result = SyncNokiaPhone(link, job.profile, job.key, job.key + "/" + job.assignment.generation,
-                [](const std::string& stage, int done, int total) {
-                    SyncManager::Get().Update([&](SyncStatus& s) {
-                        s.stage = stage;
-                        s.done = done;
-                        s.total = total;
-                    });
-                });
+            SyncMlResult result;
+            try {
+                result = SyncNokiaPhone(link, job.profile, job.key, job.key + "/" + job.assignment.generation,
+                    [&](const std::string& stage, int done, int total) {
+                        if (total) writing();
+                        SyncManager::Get().Update([&](SyncStatus& s) {
+                            s.stage = stage;
+                            s.done = done;
+                            s.total = total;
+                        });
+                    }, {}, &result);
+            } catch (const std::exception& e) {
+                // Nothing left the computer, so the error says it all.
+                if (!result.deviceChanged && result.unconfirmed.empty()) throw;
+                throw std::runtime_error(std::string(e.what()) + (result.unconfirmed.empty() ?
+                    " Some changes are already on the phone. Sync again to finish." :
+                    " Some changes may already be on the phone. Sync again to finish."));
+            }
             job.assignment.lastSync = NowSeconds();
             std::string ignored;
             job.library.FinishAssignment(job.assignment, ignored);
