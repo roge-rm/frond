@@ -2584,6 +2584,7 @@ void EmRegsSZ::UpdateBusTiming() {
                                   pixelDivider * clockRatio;
             const uint32 bitsPerPixel = 1u << ((READ_REGISTER(lcdPanelControl1) >> 9) & 7);
             const uint32 words = (width * bitsPerPixel + 15) / 16;
+            steal.lcdPeriod = steal.lcdLineClocks;
             // FIFO fill uses SDRAM page bursts after the first read.
             steal.lcdDmaClocks = timing.szActivateClocks + timing.szCas + words;
         }
