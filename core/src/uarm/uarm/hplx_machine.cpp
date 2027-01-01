@@ -111,8 +111,6 @@ bool romWords(const std::vector<uint8_t>& rom, uint32_t offset, const uint16_t (
     return true;
 }
 
-constexpr uint32_t delayLoopAddress = 0x8000b5f6;
-constexpr uint32_t fillLoopAddress = 0x8000c3a0;
 constexpr uint16_t delayWords[] = {0x7101, 0x3143, 0x8bfc};
 constexpr uint16_t fillWords[] = {0x2668, 0x8905, 0x6143, 0x7404, 0x2182, 0x76fc, 0xaff8, 0x0009};
 
@@ -278,6 +276,7 @@ void Machine::reset(bool cold) {
     audioActive = false;
     initialiseInputs();
     for (unsigned socket = 0; socket < cards.size(); ++socket) resetCard(socket);
+    resetTools();
 }
 
 void Machine::softReset() { reset(false); }
@@ -574,7 +573,7 @@ bool Machine::deferClocks(Sh7707::ClockRates rates, uint64_t halfTicks) {
     return true;
 }
 
-Sh7707::Soc::Step Machine::step(uint64_t budgetTicks, bool batchClocks) {
+Sh7707::Soc::Step Machine::plainStep(uint64_t budgetTicks, bool batchClocks) {
     if (!batchClocks) flushClocks();
     const bool clocksDeferred = deferredHalfTicks != 0;
     // Clock changes flush the window before touching the clock generator.

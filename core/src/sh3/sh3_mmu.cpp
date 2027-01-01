@@ -181,6 +181,18 @@ bool Mmu::hotLineSlow(uint32_t va, Access access, bool privileged, uint32_t& phy
     return true;
 }
 
+Mmu::Peek Mmu::peek(uint32_t va, bool privileged, uint32_t& physical) {
+    const auto oldPteh = pteh, oldTea = tea, oldMmucr = mmucr;
+    const auto mapping = translate(va, Access::read, privileged);
+    pteh = oldPteh;
+    tea = oldTea;
+    mmucr = oldMmucr;
+    if (mapping.event) return mapping.event == 0x40 ? Peek::absent : Peek::bad;
+    if (mapping.internal) return Peek::bad;
+    physical = mapping.address;
+    return Peek::ok;
+}
+
 bool Mmu::isDirectWriteBackHit(uint32_t va, uint32_t codePc) const {
     if (va >> 29 != 4 || !(ccr & cacheEnabled) || (ccr & cacheP1WriteThrough) ||
         cacheIndex(va) == cacheIndex(codePc))

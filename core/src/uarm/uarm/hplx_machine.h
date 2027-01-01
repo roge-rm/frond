@@ -4,11 +4,13 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "BatteryPower.h"
+#include "guest_tools/Profiler.h"
 #include "sh7707_soc.h"
 
 namespace HpLx {
@@ -25,7 +27,9 @@ class Machine {
             bool fastEngine = false);
     // A run loop can defer device clocks between steps. Flush before handing
     // control back to the host or using a borrowed device reference.
-    Sh7707::Soc::Step step(uint64_t budgetTicks = 1, bool batchClocks = false);
+    Sh7707::Soc::Step step(uint64_t budgetTicks = 1, bool batchClocks = false) {
+        return observing ? observedStep(budgetTicks, batchClocks) : plainStep(budgetTicks, batchClocks);
+    }
     void flushClocks() { chip.flushClocks(); }
     uint64_t batchedClockSteps() const { return deferredSteps; }
     uint64_t clockBatches() const { return deferredBatches; }
@@ -35,6 +39,10 @@ class Machine {
     uint64_t shortPlanInstructions() const { return shortInstructions; }
     uint64_t skippedLoopInstructions() const { return loopInstructions; }
     uint64_t skippedIdleSteps() const { return idleSteps; }
+    // The guest profiler, made when first asked for. An open window runs one instruction a step, with the
+    // same results and timing. The guest channel's instruction is illegal until it is turned on.
+    frondTools::Profiler& profiler();
+    void enableGuestChannel();
     void softReset();
     void hardReset();
 
@@ -89,6 +97,7 @@ class Machine {
     const bool idleSkip;
     const std::vector<uint8_t> flash;
     const std::string romHash;
+    static constexpr uint32_t delayLoopAddress = 0x8000b5f6, fillLoopAddress = 0x8000c3a0;
     const bool delayLoop;
     const bool fillLoop;
     std::vector<uint8_t> ram;
@@ -148,6 +157,13 @@ class Machine {
     uint64_t shortInstructions{};
     uint64_t loopInstructions{};
 
+    struct Tools;  // hplx_tools.cpp
+    std::shared_ptr<Tools> tools;
+    bool observing{};  // The profiler needs to see every step
+
+    Sh7707::Soc::Step plainStep(uint64_t budgetTicks, bool batchClocks);
+    Sh7707::Soc::Step observedStep(uint64_t budgetTicks, bool batchClocks);
+    void resetTools();
     bool read(uint32_t address, unsigned size, uint32_t& value);
     bool write(uint32_t address, unsigned size, uint32_t value);
     void initialiseInputs();

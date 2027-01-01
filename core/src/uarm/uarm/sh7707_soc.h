@@ -30,6 +30,10 @@ class Soc {
     unsigned cpuCycles() const { return processor.pipelineCycles(); }
     uint64_t busCycles() const { return stepBusCycles; }
     void clearBusTiming() { stepBusCycles = 0; }
+    // For the profiler: told of each CPU transfer's bus cycles, which add up to busCycles(). waited is
+    // the part spent behind DMA and refresh.
+    using BusMeter = void (*)(void*, uint32_t address, unsigned size, bool write, uint64_t waited, uint64_t cycles);
+    void setBusMeter(BusMeter meter) { busMeter = meter; }
 
     // Each limit stops before the next event in that clock domain.
     struct IdleLimits {
@@ -124,6 +128,7 @@ class Soc {
     mutable void (*flushDeferredClocks)(void*){};
     bool clockBatchBarrier{};
     uint64_t stepBusCycles{};
+    BusMeter busMeter{};  // Called with the board's bus context
     uint32_t previousBusAddress{};
     bool previousBusWrite{};
     bool previousBusAccess{};

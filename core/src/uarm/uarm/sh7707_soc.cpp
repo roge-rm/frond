@@ -196,6 +196,7 @@ void Soc::accountTransfer(uint32_t address, unsigned size, bool write) {
     dmac.cpuBusGranted();
     advanceRefresh(cycles, quarterBus, false);
     stepBusCycles += stalled + cycles;
+    if (busMeter) busMeter(external.context, address, size, write, stalled, cycles);
     cpuBusTicksAhead += stalled + cycles;
     previousBusAddress = address;
     previousBusWrite = write;

@@ -261,7 +261,7 @@ class DesktopControl {
                                    command != "cf-identity" && command != "cf-protection") || (command.rfind("sd-", 0) == 0 && command != "sd-state") || (command.rfind("sd2-", 0) == 0 && command != "sd2-state") || (command.rfind("ms-",0)==0&&command!="ms-state"&&command!="ms-type"&&command!="ms-protection");
                 // Installs sent one after another finish together once they stop coming; any other
                 // command except a read-only query waits for that first.
-                const bool readOnly = command == "window-id" || command == "app-active" || command == "irda-stats" ||
+                const bool readOnly = command == "window-id" || command == "app-active" || command == "irda-stats" || command == "guest-log" ||
                                       (command.size() > 6 && command.compare(command.size() - 6, 6, "-state") == 0);
                 if (GuestDatabaseOps::FinishWaiting() && command != "install" && command != "install-copy" && !readOnly)
                     finishInstalls(ctx);
@@ -1989,6 +1989,12 @@ class DesktopControl {
             else return {false, "argument", "Choose backlight, contrast-down or contrast-up."};
             ctx.replayStartedAt = commands::replayClockUsec(ctx);
             return {true, "hp-panel-key", path};
+        }
+        if (command == "guest-log" || command.compare(0, 8, "profile-") == 0) {
+            auto* profiler = ctx.soc->GuestProfiler();
+            if (!profiler) return {false, "unsupported", "The guest profiler is unavailable for this machine."};
+            const auto reply = profiler->command(command, path);
+            return {reply.ok, reply.code, reply.text};
         }
         if (command == "hp-cf-socket") {
             if (ctx.soc->GetDeviceType() != deviceTypeHp360lx)

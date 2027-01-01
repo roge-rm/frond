@@ -255,6 +255,10 @@ class Mmu {
         return true;
     }
     void clearFetchPair() { pairedFetch = 0; }
+    // A host read's translation: no fault, timing or replacement state changes. absent has no TLB entry loaded.
+    enum class Peek { ok, absent, bad };
+    Peek peek(uint32_t va, bool privileged, uint32_t& physical);
+    uint8_t asid() const { return uint8_t(pteh & asidMask); }
     void loadTlb();
     void addressError(uint32_t va);
 

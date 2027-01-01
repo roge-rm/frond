@@ -23,6 +23,12 @@ class SocHpLx final : public SoC {
     uint64_t RetiredInstructions() const { return machine.retiredInstructions(); }
     uint64_t JitInstructions() const { return machine.compiledInstructions(); }
 
+    frondTools::Profiler* GuestProfiler() override { return &machine.profiler(); }
+    bool EnableGuestChannel() override {
+        machine.enableGuestChannel();
+        return true;
+    }
+
     void Reset() override;
     void HardReset() override;
     bool Save() override;

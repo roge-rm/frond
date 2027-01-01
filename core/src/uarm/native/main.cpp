@@ -214,6 +214,8 @@ struct Options {
     optional<unsigned> newtonBackupBattery;
     bool newtonCardProtected, newtonCardEject, newtonCardReinsert;
     bool emulatedTime;  // --emulated-time
+    bool guestChannel;
+    optional<string> profile, profileStart;
     optional<string> desktopSocket;
     bool pcLinkCable;
     bool testPalmWifi;
@@ -4646,6 +4648,18 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "--music-hooks, --music-soundfont and --music-midi-out are for the Tapwave Zodiac only; ignored" << endl;
 
         if (anyFirmwareRecorded) soc->SetAnyFirmware(true);
+        if (options.guestChannel && !soc->EnableGuestChannel()) {
+            cerr << "--guest-channel is unavailable for this device" << endl;
+            return false;
+        }
+        if (options.profile || options.profileStart) {
+            auto* profiler = soc->GuestProfiler();
+            if (!profiler) {
+                cerr << "the guest profiler is unavailable for this device" << endl;
+                return false;
+            }
+            if (options.profile) profiler->setOutput(*options.profile);
+        }
         // Before the load, which applies it again over the session's saved inputs.
         if (soc->BatterySupported()) soc->SetBattery(options.battery);
         else if (options.battery != BatteryPower{}) cerr << "this device's battery can't be set yet, it stays full" << endl;
@@ -5074,6 +5088,13 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             mainLoop.SetSpeed(speed, deviceProfileOriginalHz5(deviceType));
         }
         mainLoop.SetEmulatedTime(options.emulatedTime);
+        if (options.profileStart) {
+            const auto reply = soc->GuestProfiler()->command("profile-start", *options.profileStart);
+            if (!reply.ok) {
+                cerr << "--profile-start: " << reply.text << endl;
+                return false;
+            }
+        }
         // The rx1950 idles between UI bursts that can run past real time; up to a second of lag is made up then.
         if (dynamic_cast<SocS3C2442*>(soc)) mainLoop.SetCatchUpUsec(1000000);
 
@@ -6462,6 +6483,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         else audioDriver.Pause();
         reportAudioUnderruns();
         if (!options.runFor && !options.desktopSocket) cli::Stop();
+        // A window still open is written out.
+        if (auto* profiler = options.profile || options.profileStart ? soc->GuestProfiler() : nullptr)
+            profiler->stop(false);
         // A candidate card no save adopted holds nothing the folder needs.
         sdCardReset();
         frondSdCandidate::releaseUnused();
@@ -6808,6 +6832,13 @@ int main(int argc, char** argv) {
     program.add_argument("--emulated-time")
         .help("give every guest second the full --mips, however slow the host, and time input replays in guest time")
         .default_value(false).implicit_value(true);
+
+    program.add_argument("--guest-channel")
+        .help("let guest programs send markers and log lines and register their code (HP 360LX)")
+        .default_value(false).implicit_value(true);
+    program.add_argument("--profile").help("where the guest profiler writes its windows (HP 360LX)").metavar("<path prefix>");
+    program.add_argument("--profile-start")
+        .help("open or arm a profile window at start, with the profile-start command's options").metavar("<options>");
 
     program.add_argument("--sd", "-s").help("SD card file").metavar("<SD card file>");
     program.add_argument("--pc-card").help("Raw ATA image for the Series 7 PC Card slot").metavar("<disk image>");
@@ -7216,6 +7247,9 @@ int main(int argc, char** argv) {
                        .newtonCardEject = program.get<bool>("--newton-card-eject"),
                        .newtonCardReinsert = program.get<bool>("--newton-card-reinsert"),
                        .emulatedTime = program.get<bool>("--emulated-time"),
+                       .guestChannel = program.get<bool>("--guest-channel"),
+                       .profile = program.present("--profile"),
+                       .profileStart = program.present("--profile-start"),
                        .desktopSocket = program.present("--desktop-socket"),
                        .pcLinkCable = program.get<bool>("--pc-link-cable"),
                        .testPalmWifi = program.get<bool>("--test-palm-wifi"),

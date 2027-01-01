@@ -135,6 +135,7 @@ SOURCE_CXX =		 					\
 	uarm/ipaq210_nand_image.cpp			\
 	uarm/soc_HpLx.cpp \
 	uarm/hplx_machine.cpp \
+	uarm/hplx_tools.cpp \
 	uarm/sh7707_bsc.cpp \
 	uarm/sh7707_cpg.cpp \
 	uarm/sh7707_dmac.cpp \

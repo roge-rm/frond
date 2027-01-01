@@ -51,6 +51,19 @@ class Cpu {
     void setInterrupt(uint16_t event, unsigned priority);
     void setInterrupt(uint16_t event, uint16_t event2, unsigned priority, bool ignoreBlock = false);
     void clearInterrupt();
+    // The guest channel's reserved instruction. Without a handler, or when it returns false, it is illegal.
+    static constexpr uint16_t hostCallWord = 0xfacf;
+    void setHostCall(void* context, bool (*call)(void*, Registers&)) { hostCallContext = context; hostCall = call; }
+    // Copies guest memory for the host, RAM and ROM only. missing is the first byte that couldn't be read.
+    Mmu::Peek peek(uint32_t address, uint8_t* out, uint32_t size, uint32_t& missing);
+    // After a step of one instruction, for the profiler.
+    struct Instruction {
+        uint8_t loads, stores;  // Accesses, each at most one 32-bit word
+        unsigned issueCycles;   // pipelineCycles() without its stalls
+    };
+    Instruction lastInstruction() const;
+    // True during an instruction's own fetch, when it runs in a step by itself.
+    bool fetching() const { return state.pc == instructionPc; }
     // fast runs decoded blocks of quiet instructions (both HP LX engines); results and timing match
     // one-instruction steps.
     StepResult step(bool fast = false, RunBudget budget = {});
@@ -144,6 +157,9 @@ class Cpu {
     Interrupt interrupt;
     uint32_t instructionPc{};
     uint16_t lastEventCode{};
+    uint16_t lastWord{};  // The last instruction that ran in a step by itself
+    void* hostCallContext{};
+    bool (*hostCall)(void*, Registers&){};
     bool powerDown{};
     unsigned retired{};
     unsigned fastCycles{};
