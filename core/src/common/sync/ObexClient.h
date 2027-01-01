@@ -88,6 +88,13 @@ struct ObexLinkError : std::runtime_error {
     const ObexLink::Status status;
 };
 
+// The phone answered a request with something other than success.
+struct ObexRefusal : std::runtime_error {
+    explicit ObexRefusal(uint8_t status)
+        : std::runtime_error("The phone refused the OBEX request (status " + std::to_string(status) + ")."), status(status) {}
+    const uint8_t status;  // the OBEX response code, with the final bit
+};
+
 constexpr std::string_view obexSyncMlTarget = "SYNCML-SYNC";
 constexpr std::string_view obexFilesTarget{"\xf9\xec\x7b\xc4\x95\x3c\x11\xd2\x98\x4e\x52\x54\x00\xdc\x9e\x09", 16};
 
@@ -121,6 +128,7 @@ class ObexClient {
             state = State::open;
         }
         connection.clear();
+        named = false;
         // OBEX 1.0, no flags, and the largest reply.
         Packet request{0x80, 0, 0, 0x10, 0, maxReply >> 8, maxReply & 255};
         Header(request, 0x46, reinterpret_cast<const uint8_t*>(target.data()), target.size());
@@ -133,10 +141,16 @@ class ObexClient {
             if (maxOut < 255) throw std::runtime_error("The phone's OBEX packet size is too small.");
             ForHeaders(response, 7, [&](uint8_t type, size_t off, size_t bytes) {
                 if (type == 0xcb) connection.assign(response.begin() + off - 1, response.begin() + off + bytes);
+                if (type == 0x4a)
+                    named = bytes == target.size() && std::equal(target.begin(), target.end(), response.begin() + off,
+                                                                 [](char a, uint8_t b) { return uint8_t(a) == b; });
             });
         });
         state = State::connected;
     }
+
+    // Whether the phone's last Connect reply named the target, as OBEX asks. Some phones accept any without that.
+    bool TargetNamed() const { return named; }
 
     // transmitted is called once the whole object has gone out and before its reply is read. If Put throws after
     // that, the phone may have the object.
@@ -213,6 +227,7 @@ class ObexClient {
     State state = State::closed;
     bool spent = false;
     ObexLink::Transfer late;  // the failure that came along with a whole reply
+    bool named = false;
     size_t maxOut = 1024;
     Packet connection;
 
@@ -315,8 +330,7 @@ class ObexClient {
     }
 
     static void Check(const Packet& packet, uint8_t expected) {
-        if (packet.front() != expected)
-            throw std::runtime_error("The phone refused the OBEX request (status " + std::to_string(packet.front()) + ").");
+        if (packet.front() != expected) throw ObexRefusal(packet.front());
     }
 
     static void Header(Packet& packet, uint8_t id, const uint8_t* bytes, size_t size) {

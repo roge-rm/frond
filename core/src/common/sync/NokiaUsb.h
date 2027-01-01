@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
+#include <string_view>
 
 // Where Nokia phones keep their OBEX services on USB. Plain data, nothing here opens a device.
 // On a real phone, check its descriptors against the table before claiming anything.
@@ -35,6 +37,14 @@ constexpr const NokiaUsbService* FindNokiaUsbService(uint16_t vendor, uint16_t p
     for (const auto& entry : nokiaUsbServices)
         if (entry.vendor == vendor && entry.product == product && entry.service == service) return &entry;
     return nullptr;
+}
+
+// Which service an interface name from the phone's string descriptors stands for. Also for phones that aren't listed,
+// whose interface and endpoints come from FindUsbObexServices in UsbObex.h.
+constexpr std::optional<NokiaService> NokiaServiceNamed(std::string_view name) {
+    if (name == "SYNCML-SYNC") return NokiaService::sync;
+    if (name == "PC Suite Services") return NokiaService::files;
+    return std::nullopt;
 }
 
 }  // namespace frondSync

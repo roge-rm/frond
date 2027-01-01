@@ -757,8 +757,10 @@ class DesktopControl {
             }
         } cable{usb, helen, attached, fine};
         auto next = std::chrono::steady_clock::time_point{};
+        bool writing = false;  // a sync finishes its writes once they start
+        const auto checkCancel = [&] { GuestFiles::CheckCancel([&] { return cancelFiles(id); }); };
         frondSync::NokiaBusLink cableLink(*usb.Host(), [&] { return helen.GetUsbPort(); }, [&](bool quick) {
-            GuestFiles::CheckCancel([&] { return cancelFiles(id); });
+            if (!writing) checkCancel();
             const auto now = std::chrono::steady_clock::now();
             if (now >= next) {
                 next = now + std::chrono::seconds(1);
@@ -770,7 +772,10 @@ class DesktopControl {
         }, service);
         frondSync::ObexClient link(cableLink, frondSync::NokiaBusLink::guestTimed);
         if (service == frondSync::NokiaService::sync) {
-            const auto message = frondSync::PhoneSync::RunNokia(link);
+            const auto message = frondSync::PhoneSync::RunNokia(link, [&] {
+                if (!writing) checkCancel();
+                writing = true;
+            });
             fine = link.Reusable();
             return {true, "synced", message};
         }

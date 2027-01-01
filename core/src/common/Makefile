@@ -106,6 +106,8 @@ SOURCE_CXX = 						\
 	sync/SyncMl.cpp \
 	sync/SyncMlDoc.cpp \
 	sync/SyncMlWbxml.cpp \
+	sync/SyncMlDiscovery.cpp \
+	sync/ObexIdentify.cpp \
 	sync/NokiaSync.cpp \
 	sync/VObject.cpp \
 	sync/MagicCapSync.cpp \
