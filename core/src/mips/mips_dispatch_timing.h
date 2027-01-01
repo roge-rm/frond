@@ -41,7 +41,7 @@ static inline void quickLine(MipsCpu& c, unsigned va, unsigned pa, unsigned byte
         if (auto x = c.bus.costs) {
             constexpr unsigned line = 1u << shift, old = valid | 128;
             c.cost.cycles += x->refill(kind, pa & ~(line - 1), line, c.cp0.reg[16]);
-            if (data && ((second ? b : a) & old) == old) c.cost.cycles += x->writeback;
+            if (data && ((second ? b : a) & old) == old) c.cost.cycles += x->eviction(kind, bytes);
         }
         if (second) {
             a &= ~lru;

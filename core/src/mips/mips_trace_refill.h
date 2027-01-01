@@ -36,6 +36,7 @@ std::unique_ptr<RefillBlock[]> refillBlocks;
     unsigned n = std::min(block.size, room);
     if (!n) return 0;
     auto& t = c.cost;
+    t.word = {};
     c.cop = 0;
     c.refill = c.uncached = false;
     c.r[0] = 0;

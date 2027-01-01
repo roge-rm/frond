@@ -36,7 +36,25 @@ struct MipsBus {
         unsigned portRead, portWord, portWrite;  // Uncached I/O. A write costs the same per word.
         unsigned tlbRefill;  // Each exception to the TLB refill vector.
         unsigned multiply;  // Clocks between MULT or MULTU and its MFLO.
+        unsigned ramWrite{};  // First word of an uncached RAM store.
 
+        unsigned pageChange{}, pageReplace{};  // Dependent mapped word loads.
+        unsigned indexInvalidate{};  // CACHE index operation, before any dirty writeback.
+        unsigned exceptionEntry{};  // General vector, outside a nested exception.
+        bool directJumps{}, subwordOverlap{};
+        unsigned redirect(uint32_t pc, uint32_t target) const {
+            // Keep the taken penalty including redirection within DispatchStalls::branch.
+            return directJumps && ((pc >> 30 == 2) != (target >> 30 == 2)) ? 3 : 0;
+        }
+        unsigned pageLimit() const { return pageReplace > pageChange ? pageReplace : pageChange; }
+
+        // Approximate overlap on dirty evictions from byte and halfword stores.
+        // Estimate one bus clock per extra store needed to fill a word.
+        unsigned eviction(Access kind, unsigned bytes) const {
+            if (!subwordOverlap || kind != Write) return writeback;
+            const unsigned overlap = (bytes == 1 ? 3 : bytes == 2 ? 1 : 0) * ramWord;
+            return writeback > overlap ? writeback - overlap : 0;
+        }
         unsigned refill(Access kind, uint32_t pa, unsigned bytes, uint32_t config) const {
             if (uint64_t(pa) + bytes > ramSize) return 0;
             if (kind != Fetch) return dataLine + (bytes - 16) / 2;
@@ -52,6 +70,8 @@ struct MipsBus {
             return port(pa, bytes) ? portRead + extra * portWord : 0;
         }
         unsigned write(uint32_t pa, unsigned bytes) const {
+            if (ramWrite && uint64_t(pa) + bytes <= ramSize)
+                return ramWrite + ((pa & 3) + bytes - 1) / 4 * ramWord;
             return port(pa, bytes) ? portWrite * (((pa & 3) + bytes + 3) / 4) : 0;
         }
     };

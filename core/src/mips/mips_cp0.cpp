@@ -50,6 +50,8 @@ void MipsCpu::reset(Reset kind, bool mips16) {
         cp0.reg[1] = 31;
     }
     for (auto& entry : cost.history) entry = {};
+    cost.word = {};
+    cost.chain = {};
     cost.pair = false; cost.previousLoad = 0; cost.load = 0; cost.store = false;
     cost.mdReady = cost.accumulateReady = cost.cycles;
     cp0.reg[30] = int32_t(delay ? branchPc : pc);
@@ -190,7 +192,10 @@ MipsCpu::Fault MipsCpu::control(uint32_t op, uint32_t& next) {
         if (rd == 11) cp0.timer = false;
         if (rd == 10 || (rd == 16 && config.core == 4130))
             for (auto& entry : cost.history) entry = {};
-        if (rd == 10 || rd == 16) clearSoftTranslations();
+        if (rd == 10 || rd == 16) {
+            cost.chain = {};
+            clearSoftTranslations();
+        }
         pending();
         return Ok;
     }
@@ -204,6 +209,7 @@ MipsCpu::Fault MipsCpu::control(uint32_t op, uint32_t& next) {
             v[3] = e.lo[1];
             v[5] = e.mask;
             for (auto& entry : cost.history) entry = {};
+            cost.chain = {};
             clearSoftTranslations();
             break;
         }
@@ -222,6 +228,7 @@ MipsCpu::Fault MipsCpu::control(uint32_t op, uint32_t& next) {
                 unindexed &= ~bit;
             }
             for (auto& entry : cost.history) entry = {};
+            cost.chain = {};
             clearSoftTranslations();
             break;
         }
@@ -261,6 +268,8 @@ MipsCpu::Fault MipsCpu::stepSystem() {
 
 MipsCpu::Fault MipsCpu::finishFault(Fault f) {
     auto& v = cp0.reg;
+    cost.word = {};
+    cost.chain = {};
     cost.pair = false;
     if (f == Modified || f == TlbLoad || f == TlbStore) {
         v[10] = (faultAddress & (extended() ? 0xc00000fffffff800ULL : 0xfffff800ULL)) | (v[10] & 255);
@@ -278,7 +287,8 @@ MipsCpu::Fault MipsCpu::finishFault(Fault f) {
         refill = false;
     }
     v[13] = (v[13] & 0x8000ff00) | (cop << 28) | (exceptionCode[f] << 2);
-    if (refill && bus.costs) cost.cycles += bus.costs->tlbRefill;
+    if (bus.costs && !(v[12] & EXL))
+        cost.cycles += refill ? bus.costs->tlbRefill : bus.costs->exceptionEntry;
     const unsigned vector = refill ? (extended() ? 0x80 : 0) : 0x180;
     v[12] |= EXL;
     pc = ((v[12] & BEV) ? 0xbfc00200 : 0x80000000) + vector;

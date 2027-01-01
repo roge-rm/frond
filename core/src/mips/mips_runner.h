@@ -64,13 +64,13 @@ class MipsRunner {
     }
 
     // Most PClocks one instruction can take in a batch. Six to issue, then with board
-    // costs a fetch line and a data line, uncached RAM read or port access.
+    // costs a fetch line and a data line, uncached RAM or port access.
     static unsigned opClocks(const MipsCpu& c) {
         auto x = c.bus.costs;
         if (!x) return 6;
         // A 32-byte line or a fetch without streaming takes longer.
         return 6 + x->fetchLine + (c.cp0.reg[16] >> 31 ? 14 : 0) +
-               std::max({x->dataLine + 8 + x->writeback, x->ramRead, x->portRead, x->portWrite});
+               std::max({x->dataLine + 8 + x->writeback + x->pageLimit(), x->ramRead, x->ramWrite, x->portRead, x->portWrite});
     }
 
     struct TraceOp {
@@ -222,7 +222,12 @@ class MipsRunner {
                 touch<MipsBus::Fetch>(c, c.pc, phys, 4);
                 line = off & ~lineMask;
             }
-            unsigned key = state | (unsigned(c.pc == pairPc) << 17);
+            if (c.delay && op) {
+                state &= ~65536u;
+                if constexpr (!direct) t.pair = false;
+            }
+            unsigned key = state | (unsigned(c.pc == pairPc) << 17) |
+                           (unsigned(c.bus.costs != nullptr) << 18);
             if (!direct || a.before != key) {
                 if constexpr (direct) {
                     unpack(state);
@@ -230,11 +235,13 @@ class MipsRunner {
                 }
                 // Count pairing and data dependencies using the cached input mask.
                 bool load = a.bytes && !a.store;
-                bool stall = a.inputs >> t.load & 1;
+                bool stall = (a.inputs >> t.load & 1) ||
+                             (load && a.dest && a.dest == t.load && c.bus.costs);
                 bool previous = a.inputs >> t.previousLoad & 1;
                 bool pair = t.pair && c.pc == t.pairPc && a.alu && !(a.inputs >> t.pairDest & 1)
                             && (!a.dest || a.dest != t.pairDest) && !previous;
                 a.charge = 1 - pair + (stall ? 2 : previous || (t.store && load));
+                if (a.store && c.bus.costs && be300ForwardStore(op, t.load)) --a.charge;
                 t.pair = !pair && a.alu && !(c.pc & 4);
                 t.pairPc = c.pc + 4;
                 t.pairDest = a.dest;
@@ -285,6 +292,10 @@ class MipsRunner {
                     }
 #endif
                     c.predict(taken, target);
+                    if (!taken && c.bus.costs && be300BranchPair(c.pc, op)) {
+                        state |= 65536;
+                        if constexpr (!direct) t.pair = true;
+                    }
                     if (likely && !taken) {
                         c.delay = false;
                         next += 4;
@@ -340,8 +351,13 @@ class MipsRunner {
                 c.r[0] = 0;
                 c.pc = next;
             }
+            if (major == 35 && c.bus.costs)
+                t.wordLoad(va, op >> 21 & 31, a.dest, key & 31, c.r[a.dest],
+                           c.bus.costs->pageChange, c.bus.costs->pageReplace);
+            else t.word = {};
             c.uncached = uncached;
-            if (uncached && !a.store && c.bus.costs) clocks += c.bus.costs->read(addr, a.bytes);
+            if (uncached && c.bus.costs)
+                clocks += a.store ? c.bus.costs->write(addr, a.bytes) : c.bus.costs->read(addr, a.bytes);
             if (a.bytes && !uncached) {
                 if (a.store) touch<MipsBus::Write>(c, va, addr, a.bytes);
                 else touch<MipsBus::Read>(c, va, addr, a.bytes);
@@ -411,7 +427,7 @@ class MipsRunner {
     unsigned runLine(MipsCpu& c, uint32_t pa, unsigned remaining, uint32_t& last, MipsCpu::Fault& result) {
         unsigned bytes = (c.cp0.reg[16] & 32) ? 32 : 16;
         unsigned n = std::min(remaining, (bytes - (pa & (bytes - 1))) / 4);
-        if (!canBatch(c.pc, n * 3)) return 0;
+        if (!canBatch(c.pc, n * (c.bus.costs ? opClocks(c) : 3))) return 0;
         auto p = c.bus.direct(pa, 4 * n);
         if (!p) return 0;
         unsigned count = 0;

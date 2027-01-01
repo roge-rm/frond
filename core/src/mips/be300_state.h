@@ -5,8 +5,8 @@
 // Restore into a fresh board with its own CPU. Discard the runner after loading.
 template<class A>
 void be300State(A& a, Be300Board& b, MipsCpu& cpu, bool detachStorage = false) {
-    uint32_t version = 8;
-    a.Do32(version).Require(version >= 1 && version <= 8, "BE-300 version");
+    uint32_t version = b.cf.program ? 9 : 8;
+    a.Do32(version).Require(version >= 1 && version <= 9, "BE-300 version");
     cpu.state(a);
     b.units.state(a);
     if constexpr (A::loading) {
@@ -35,6 +35,7 @@ void be300State(A& a, Be300Board& b, MipsCpu& cpu, bool detachStorage = false) {
     uint32_t sectors = version >= 4 ? b.cf.bus.sectors : 0;
     if (version >= 4) a.Do32(sectors);
     a.Require(detachStorage || sectors == b.cf.bus.sectors, "BE-300 CF size");
+    a.Require(version < 9 || sectors, "BE-300 CF programming without card");
     if (version >= 5) b.cf.camera.state(a);
     uint8_t expected = b.cf.link ? uint8_t(b.cf.link->kind) : 0;
     uint8_t card = version >= 7 ? expected : 0;
@@ -46,6 +47,9 @@ void be300State(A& a, Be300Board& b, MipsCpu& cpu, bool detachStorage = false) {
         a.Do8(cfg.option).Do8(cfg.status).Do8(cfg.pins).Do8(cfg.copy);
         b.cf.ata.SaveLoad(a);
         a.Require(b.cf.ata.ValidTransfer(sectors), "BE-300 CF transfer");
+        if (version >= 9)
+            a.Do64(b.cf.program).Require(b.cf.program && b.cf.program < b.units.hz &&
+                (b.cf.ata.Writing() || (b.cf.ata.PendingIrq() && !b.cf.ata.Reading())), "BE-300 CF program time");
         // An offline card move leaves the saved controller with no medium to flush.
         if (detachStorage) b.detachCf();
     }

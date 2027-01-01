@@ -6,10 +6,10 @@
 // Save between system steps. Translations and decoded instructions are host caches.
 template<class A>
 void MipsCpu::state(A& a) {
-    uint32_t version = 2, chip = uint32_t(config.chip);
+    uint32_t version = cost.chain.pages[0] ? 4 : cost.word.page ? 3 : 2, chip = uint32_t(config.chip);
     auto cfg = config;
     uint32_t accumulate = uint32_t(cfg.accumulate);
-    a.Fixed32(version).Fixed32(chip).Fixed32(cfg.core).Fixed32(cfg.instructionKiB)
+    a.Do32(version).Require(version >= 2 && version <= 4, "MIPS version").Fixed32(chip).Fixed32(cfg.core).Fixed32(cfg.instructionKiB)
         .Fixed32(cfg.dataKiB).Fixed32(cfg.branchEntries).Fixed32(accumulate)
         .FixedBool(cfg.llsc).Fixed32(cfg.pclockHz);
     for (auto& v : r) a.Do64(v);
@@ -25,6 +25,24 @@ void MipsCpu::state(A& a) {
         .DoBool(cost.store).DoBool(cost.pair).Do32(cost.pairPc)
         .Do32(cost.pairDest).Require(cost.pairDest < 32, "pair destination")
         .Do32(cost.previousLoad).Require(cost.previousLoad < 32, "previous load register");
+    if constexpr (A::loading) {
+        cost.word = {};
+        cost.chain = {};
+    }
+    if (version >= 3) {
+        auto valid = [](uint32_t p) { return p && p <= 0x100000 && ((p - 1) >> 18) != 2; };
+        a.Do32(cost.word.page).Require(config.chip == MipsChip::VR4131 &&
+            (cost.word.page ? cost.load && valid(cost.word.page) : version == 4), "MIPS pending word page");
+        if (version == 4) {
+            auto& pages = cost.chain.pages;
+            a.DoBuffer32(pages, 4).Do32(cost.chain.next).Do32(cost.word.remaining);
+            for (unsigned i = 0; i < 4; ++i)
+                a.Require(pages[i] ? valid(pages[i]) && (!i || pages[i-1]) : i >= 2, "MIPS chain page");
+            a.Require(!cost.chain.next || valid(cost.chain.next), "MIPS chain link");
+            a.Require(!cost.word.remaining || (cost.word.remaining <= 4 && pages[3] &&
+                      cost.word.page == pages[0]), "MIPS load stall");
+        }
+    }
     a.DoBuffer32(cost.instruction, std::size(cost.instruction));
     a.DoBuffer32(cost.data, std::size(cost.data));
     for (auto& p : cost.history) a.Do32(p.pc).Do32(p.target).DoBool(p.valid);

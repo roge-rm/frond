@@ -58,6 +58,7 @@
         auto put = [&](unsigned va, unsigned value) {
             unsigned addr = va & 0x1fffffff;
             if (cached(va)) touch<MipsBus::Write>(c, va, addr, 1);
+            else if (c.bus.costs) c.cost.cycles += c.bus.costs->write(addr, 1);
             ram.base[addr] = value;
         };
         unsigned x = r[src], y = r[out], z = r[n], p = ring ? r[pos] : 0;

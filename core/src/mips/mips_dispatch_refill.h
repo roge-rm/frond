@@ -144,6 +144,8 @@ struct DispatchRefill {
     bool cached = !mapping.uncached;
     // The directory, mask and both saved words use this mapping.
     if (auto x = cached ? nullptr : c.bus.costs) {
+        for (unsigned va : {s.save, s.save + 4})
+            c.cost.cycles += x->write(mappedWord(va), 4);
         for (unsigned va : {directory, s.mask, s.save, s.save + 4})
             c.cost.cycles += x->read(mappedWord(va), 4);
     }
@@ -164,6 +166,7 @@ struct DispatchRefill {
         updateFetch(c, fetch, pc, pa & ~1023u, last, lines);
     t.cycles += s.clocks[(pc >> 2) & 1] + (t.load == s.tmp);
     t.pairPc = last + 4;
+    t.word = {};
     t.load = t.pairDest = t.previousLoad = 0;
     t.store = t.pair = false;
 

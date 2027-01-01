@@ -13,8 +13,10 @@ void MipsCpu::issue(uint32_t op) {
         unsigned inputs = (m == 16 ? 0u : 1u << rs) |
                           (move || store || m == 34 || m == 38 ? 1u << rt : 0u);
         inputs &= ~1u;
-        bool stall = (inputs >> c.load) & 1;
+        // Consecutive loads to the same register wait for writeback.
+        bool stall = ((inputs >> c.load) & 1) || (load && rt && rt == c.load && bus.costs);
         c.cycles += stall ? 2 : ((inputs >> c.previousLoad & 1) || (c.store && load));
+        if (store && bus.costs && be300ForwardStore(op, c.load)) --c.cycles;
         if (move && (rd == 12 || rd == 16)) ++c.cycles;
         c.pair = false;
         c.pairPc = pc + 4;
@@ -54,6 +56,10 @@ void MipsCpu::issue(uint32_t op) {
     if (m) return;
     bool mac = f == 40 || f == 41;
     if (mac || (f >= 16 && f <= 19) || (f >= 24 && f <= 31)) {
+        // On the BE-300 a MULT result can be read immediately, but after
+        // reading it the next MULT starts at least four clocks after the first.
+        if (bus.costs && (f == 24 || f == 25) && c.accumulateReady > c.mdReady)
+            c.cycles = std::max(c.cycles, c.mdReady + 3);
         c.cycles = std::max(c.cycles, mac ? c.accumulateReady : c.mdReady);
         if (f == 16 || f == 18) {
             c.load = rd;
@@ -74,6 +80,7 @@ void MipsCpu::predict(bool taken, uint32_t destination) {
         cost.cycles += t.compactTaken;
         return;
     }
+    if (taken && bus.costs) c.cycles += bus.costs->redirect(pc, destination);
     unsigned count = (cp0.reg[16] & (1 << 16)) ? 0 : config.branchEntries;
     unsigned i = 0;
     while (i < count && (!c.history[i].valid || c.history[i].pc != pc)) ++i;
@@ -136,12 +143,13 @@ void MipsCpu::access(MipsBus::Access kind, uint32_t va, uint32_t pa, unsigned by
     auto writeback = [&] {
         if ((tag & valid) && (!data || (tag & dirty))) {
             cost.cycles += bus.waitCycles(MipsBus::Write, (tag & mask) | (va & 1023 & ~(line - 1)), line);
-            if (data && bus.costs) cost.cycles += bus.costs->writeback;
+            if (data && bus.costs) cost.cycles += bus.costs->eviction(kind, bytes);
             tag &= ~dirty;
         }
     };
     switch (action) {
         case 0:
+            if (bus.costs) cost.cycles += bus.costs->indexInvalidate;
             if (data) writeback();
             tag = 0;
             return;

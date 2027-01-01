@@ -319,6 +319,7 @@ reload:
         quickTouch<MipsBus::Read>(c, imported, ip, 4);
         if (auto x = c.bus.costs) {
             unsigned port = dest & 0x1fffffffu, from = line.frame | (src & 1023);
+            clocks += x->redirect(pc-8, thunk) + x->redirect(thunk+8, body) + x->redirect(last-4, pc);
             c.cost.cycles += x->read(from, 1) + x->read(from+1, 1) + x->write(port, 1) + x->write(port+1, 1);
         }
         r[8] = int8_t(b);
@@ -333,6 +334,7 @@ reload:
         c.faultAddress = int32_t(dest+1);
         c.linked = false;
         count += 36;
-        clocks += cost;
+        // Both aligned forward zero tests in the copy fall through.
+        clocks += cost - (c.bus.costs ? 2 : 0);
     }
 }
