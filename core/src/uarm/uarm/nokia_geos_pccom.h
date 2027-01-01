@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <deque>
 #include <map>
 #include <set>
@@ -63,6 +64,7 @@ public:
     size_t remainingBytes() const { return capacity - used; }
     const auto& sharedFiles() const { return files; }
     const auto& sharedDirectories() const { return directories; }
+    bool pcSuiteOpen() const { return suiteOpen; }
     bool backupComplete() const { return backupCompleted; }
     bool backupReplyDrained() const { return backupCompleted && output.empty(); }
     const std::string& exportedContactsPath() const { return contactsPath; }
@@ -71,6 +73,24 @@ public:
     bool restoreTransferFailed() const { return restoreFailed; }
     void readOnly() { writable = false; backupStarted = false; }
     void setRobustDownloads(bool enabled) { robustDownloads = enabled; }
+
+    // Startup commands may span several robust frames. EBoff hands control to the PC.
+    std::string startupReply(std::string_view payload, bool& finalReply) {
+        if (payload == "\x1b" "RK") return {};
+        for (const uint8_t byte : payload) {
+            if (input == Input::argument && command == tag('E', 'B') &&
+                argument == "off" && byte == '!') {
+                input = Input::idle;
+                argument.clear();
+                echo = false;
+                send("Echoback = off;\r\n");
+                finalReply = true;
+            } else write(byte);
+        }
+        std::string response;
+        while (!output.empty()) response += char(read());
+        return response;
+    }
 
     SerialHostHooks hooks() {
         return {
@@ -99,6 +119,7 @@ private:
         receiveEndLow, receiveEndHigh
     };
 
+    bool suiteOpen = false;
     bool writable;
     const bool contactExport;
     std::string contactsPath;
@@ -155,6 +176,7 @@ private:
     }
 
     void reset() {
+        suiteOpen = false;
         if (restoreStarted && sending) restoreFailed = true;
         output.clear();
         argument.clear();
@@ -415,7 +437,32 @@ private:
         return found;
     }
 
+    // CSERV sends *PCCOM001*[OPEN]N9110,%s,%d,%d,%ld as a NUL-terminated remark.
+    static bool isSuiteOpen(std::string_view text) {
+        constexpr std::string_view prefix = "*PCCOM001*[OPEN]N9110,";
+        if (text.substr(0, prefix.size()) != prefix) return false;
+        text.remove_prefix(prefix.size());
+        const auto comma = text.find(',');
+        if (!comma || comma == text.npos ||
+            !std::all_of(text.begin(), text.begin() + comma,
+                         [](unsigned char c) { return c >= 32 && c <= 126; })) return false;
+        const char* next = text.data() + comma;
+        const char* end = text.data() + text.size();
+        for (unsigned i = 0; i < 3; ++i) {
+            if (next == end || *next != ',') return false;
+            int32_t value;
+            const auto field = std::from_chars(next + 1, end, value);
+            if (field.ec != std::errc{}) return false;
+            next = field.ptr;
+        }
+        return next == end;
+    }
+
     void dispatch() {
+        if (command == tag('R', 'E')) {
+            if (isSuiteOpen(argument)) suiteOpen = true;
+            else if (argument == "*PCCOM001*[SYNC_CLOSING]") suiteOpen = false;
+        }
         input = Input::idle;
         const auto arg = upper(argument);
         argument.clear();

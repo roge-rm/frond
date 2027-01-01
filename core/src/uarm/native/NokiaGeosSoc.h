@@ -153,7 +153,7 @@ public:
         if (!faxFolder.empty()) saveFax = [folder = faxFolder](const std::vector<uint8_t>& page) {
             std::filesystem::path saved;
             if (!sibo::saveFaxPage(folder, page, false, saved)) return false;
-            std::clog << "Saved Nokia fax page to " << saved << '\n' << std::flush;
+            std::clog << "Saved Nokia fax page " << saved.filename() << '\n' << std::flush;
             return true;
         };
         const bool dataCalls = bool(network);
@@ -269,6 +269,11 @@ public:
         if (port == DeviceHardware5::infrared) return bool(pccomInfrared);
         return port == DeviceHardware5::serial && (pccomQuery || (pccom && !pccomInfrared));
     }
+    const char* PcComState() const {
+        if (!pccom && !pccomQuery) return "detached";
+        const bool open = pccom ? pccom->pcSuiteOpen() : pccomQuery->pcSuiteOpen();
+        return open ? "suite-open" : "attached";
+    }
     bool OpenPcComQuery(std::string pattern, std::filesystem::path destination) {
         if (pccom || pccomQuery) return false;
         auto query = std::make_unique<frond::nokiaGeos::PcComQuery>(std::move(pattern), !destination.empty());
@@ -360,11 +365,14 @@ public:
         if (restoreState == RestoreState::rollbackFailed)
             return "The earlier state could not be restored. Reopen the last save.";
         if (pccom || pccomQuery || !board.cableAvailable()) return "The Nokia cable is already in use.";
+        if (board.phoneBusy()) return "Wait for the call or text message to finish before restoring.";
         auto peer = ReadPcComRestore(source);
         if (!peer) return "Choose a valid Nokia backup ZIP.";
         auto snapshot = board.saveState();
         if (snapshot.empty()) return "Could not make a checkpoint before restore.";
         if (!AttachPcCom(std::move(peer))) return "The Nokia cable is already in use.";
+        // A rollback cannot put a delivered SMS back in the external mailbox.
+        board.pausePhoneLink(true);
         restoreCheckpoint = std::move(snapshot);
         restoreState = RestoreState::pending;
         return {};
@@ -542,6 +550,7 @@ private:
     };
 
     void DetachManagedRestore() {
+        board.pausePhoneLink(false);
         board.setCableHooks(nullptr);
         pccom.reset();
     }

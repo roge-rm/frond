@@ -2294,6 +2294,11 @@ class DesktopControl {
             }
         }
         if (command == "device-state") return {true, "device", deviceProfile5(ctx.soc->GetDeviceType())->name};
+        if (command == "geos-pccom-state") {
+            const auto* machine = dynamic_cast<NokiaGeosSoc*>(ctx.soc);
+            if (!machine) return {false, "unsupported", "This device has no Nokia PC Link."};
+            return {true, "pc-link", machine->PcComState()};
+        }
         if (command == "geos-pccom-restore" || command == "geos-pccom-restore-state" ||
             command == "geos-pccom-restore-cancel") {
             auto* machine = dynamic_cast<NokiaGeosSoc*>(ctx.soc);

@@ -96,6 +96,7 @@ public:
         return stage == Stage::failed ? Result::failed : Result::pending;
     }
 
+    bool pcSuiteOpen() const { return passive.pcSuiteOpen(); }
     bool isDriveQuery() const { return pattern.empty(); }
     const std::string& resultText() const { return listing; }
     const std::vector<uint8_t>& contents() const { return contentsBuffer; }
@@ -121,7 +122,6 @@ private:
     uint16_t runningCrc = 0xffff, packetCrc = 0;
     unsigned crcBytes = 0;
     PcComHost passive;
-    SerialHostHooks passiveHooks = passive.hooks();
     std::deque<uint8_t> outbound;
     std::string pattern, payload, reply, listing;
     bool download, progress = false;
@@ -296,16 +296,8 @@ private:
             acceptFile();
             return;
         }
-        if (stage == Stage::startup && !payload.empty() && payload.front() == '\x1b') {
-            if (payload == "\x1b" "RK") return;
-            for (const uint8_t byte : payload) passiveHooks.write(byte, passiveHooks.context);
-            std::string response;
-            while (passiveHooks.pending(passiveHooks.context))
-                response += char(passiveHooks.read(passiveHooks.context));
-            if (payload == "\x1b" "EBoff!") {
-                response = "Echoback = off;\r\n";
-                finalReply = true;
-            }
+        if (stage == Stage::startup) {
+            const auto response = passive.startupReply(payload, finalReply);
             if (!response.empty()) {
                 if (awaitingAck) stage = Stage::failed;
                 else sendFrame(response);
