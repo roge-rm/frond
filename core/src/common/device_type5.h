@@ -165,8 +165,15 @@ enum DeviceType5 {
     deviceTypeClieTJ27 = 168,
     deviceTypeClieTJ35 = 169,
     deviceTypeClieTJ37 = 170,
+    deviceTypeTosa = 184,
+    deviceTypeNokia9210 = 188,
+    deviceTypeNokia9210i = 189,
     deviceTypeInvalid = -1
 };
+
+inline constexpr bool deviceTypeIsLinda5(int deviceType) {
+    return deviceType == deviceTypeNokia9210 || deviceType == deviceTypeNokia9210i;
+}
 
 inline constexpr bool deviceTypeIsNewton5(int deviceType) {
     return deviceType >= deviceTypeNewtonNotepad && deviceType <= deviceTypeNewtonMp2100;
@@ -306,6 +313,11 @@ constexpr bool deviceTypeIsPalmOmap15xx5(int deviceType) {
 constexpr bool deviceTypeHasSlider5(int deviceType) {
     return deviceTypeIsTungstenSlider5(deviceType) || deviceType == deviceTypePalmTungstenT3 ||
            deviceType == deviceTypePalmZire71;
+}
+
+inline constexpr bool deviceTypeIsSpitz5(int deviceType) {
+    return deviceType == deviceTypeSpitz || deviceType == deviceTypeAkita ||
+           deviceType == deviceTypeBorzoi || deviceType == deviceTypeTerrier;
 }
 
 inline constexpr bool deviceTypeIsZaurus5(int deviceType) {
