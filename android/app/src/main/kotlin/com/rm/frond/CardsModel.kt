@@ -2,7 +2,6 @@ package com.rm.frond
 
 import android.net.Uri
 import android.os.ParcelFileDescriptor
-import android.provider.DocumentsContract
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
@@ -139,35 +138,35 @@ class CardsModel(private val activity: HomeActivity, private val home: HomeModel
     // private copy.
     fun export(row: CardChoices.Row, to: Uri) =
         home.runJob("Exporting the image", "Couldn't export the image", "Card image exported", cancellable = true) { cancelled, progress ->
-            val direct = if (row.card.kind == "ms") null else openRegular(to, "wt")
-            if (direct != null) {
-                val error = direct.use { Cards.exportCardImageFd(sessions, row.card.id, it.fd, cancelled, progress) }
-                if (error != null) removeDocument(to)
-                return@runJob error
-            }
-            // The card tool writes a classic stick as a .frondms only when the file is named so.
-            val temp = File(app.cacheDir, if (row.card.kind == "ms") "card-export.frondms" else "card-export.img")
-            try {
-                temp.delete()
-                Cards.exportCardImage(sessions, row.card.id, temp, cancelled, progress)?.let { return@runJob it }
-                try {
-                    app.contentResolver.openOutputStream(to, "wt")?.use { out ->
-                        temp.inputStream().use { input ->
-                            val buffer = ByteArray(1 shl 20)
-                            while (true) {
-                                if (cancelled()) return@runJob COPY_CANCELLED
-                                val n = input.read(buffer)
-                                if (n < 0) break
-                                out.write(buffer, 0, n)
-                            }
-                        }
-                    } ?: return@runJob "Couldn't write the image."
-                } catch (e: IOException) {
-                    return@runJob "Couldn't write the image."
+            val document = ExportDocument(app.contentResolver, to)
+            document.guard {
+                // Only an empty document is written in place; one with content waits for the whole image.
+                val direct = if (row.card.kind == "ms" || document.hadContent) null else openRegular(to, "wt")
+                if (direct != null) {
+                    return@guard direct.use { Cards.exportCardImageFd(sessions, row.card.id, it.fd, cancelled, progress) }
                 }
-                null
-            } finally {
-                temp.delete()
+                if (document.hadContent && row.card.kind != "ms") {
+                    val free = Cards.freeSpace(app.cacheDir)
+                    if (free >= 0 && free < row.card.bytes + Cards.SPARE_BYTES) return@guard "Choose a new file for the image."
+                }
+                // The card tool writes a classic stick as a .frondms only when the file is named so.
+                val temp = File(app.cacheDir, if (row.card.kind == "ms") "card-export.frondms" else "card-export.img")
+                try {
+                    temp.delete()
+                    Cards.exportCardImage(sessions, row.card.id, temp, cancelled, progress)?.let { return@guard it }
+                    try {
+                        document.copy(temp, "Couldn't write the image.", cancelled)
+                    } catch (e: ExportCancelled) {
+                        return@guard COPY_CANCELLED
+                    } catch (e: IOException) {
+                        return@guard "Couldn't write the image."
+                    } catch (e: SecurityException) {
+                        return@guard "Couldn't write the image."
+                    }
+                    null
+                } finally {
+                    temp.delete()
+                }
             }
         }
 
@@ -267,10 +266,6 @@ class CardsModel(private val activity: HomeActivity, private val home: HomeModel
         true
     } catch (e: ErrnoException) {
         false
-    }
-
-    private fun removeDocument(uri: Uri) {
-        try { DocumentsContract.deleteDocument(app.contentResolver, uri) } catch (_: Exception) { }
     }
 
     private var pendingName = ""

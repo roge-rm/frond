@@ -96,7 +96,7 @@ class PsionFiles(
                     message = task()
                     null
                 } catch (e: Exception) {
-                    if (stopped || (e as? Failed)?.code == "cancelled") {
+                    if (e !is ExportDamaged && (stopped || (e as? Failed)?.code == "cancelled")) {
                         message = "Cancelled"
                         null
                     } else failure(e)
@@ -238,9 +238,9 @@ class PsionFiles(
     override fun exportFile(entry: FatImage.Entry, to: Uri) {
         if (entry.directory) return
         work("Copying", "Couldn't export the file", cancellable = true) {
-            fetch(entry.name) { copy ->
-                val out = host.contentResolver.openOutputStream(to, "wt") ?: throw IOException("Couldn't write there.")
-                out.use { o -> copy.inputStream().use { it.copyTo(o, 1 shl 16) } }
+            val document = ExportDocument(host.contentResolver, to)
+            document.cleanup {
+                fetch(entry.name) { copy -> document.copy(copy) { stopped } }
             }
             "${entry.name} exported"
         }
@@ -317,7 +317,7 @@ class PsionFiles(
         }
 
         private fun failure(e: Exception) = when (e) {
-            is Failed -> e.message ?: "Couldn't read or write the file."
+            is Failed, is ExportDamaged -> e.message ?: "Couldn't read or write the file."
             is IOException -> e.message ?: "Couldn't read or write the file."
             else -> "Couldn't read or write the file."
         }

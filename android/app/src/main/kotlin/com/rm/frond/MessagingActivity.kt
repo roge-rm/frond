@@ -271,7 +271,7 @@ class MessagingActivity : ComponentActivity() {
         var machine by rememberSaveable { mutableStateOf<String?>(null) }
         var filename by rememberSaveable { mutableStateOf<String?>(null) }
         var saving by remember { mutableStateOf(false) }
-        var error by remember { mutableStateOf(false) }
+        var error by remember { mutableStateOf<String?>(null) }
         LaunchedEffect(Unit) {
             while (true) {
                 pages = withContext(Dispatchers.IO) { MessagingCentre.faxes(applicationContext) }
@@ -285,20 +285,26 @@ class MessagingActivity : ComponentActivity() {
             filename = null
             if (uri != null && id != null && name != null) scope.launch {
                 saving = true
-                error = false
-                val saved = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val bytes = MessagingCentre.faxPage(applicationContext, id, name)
-                            ?: return@runCatching false
-                        contentResolver.openOutputStream(uri)?.use { it.write(bytes) } != null
-                    }.getOrDefault(false)
+                error = null
+                error = withContext(Dispatchers.IO) {
+                    val document = ExportDocument(contentResolver, uri)
+                    document.guard {
+                        try {
+                            val bytes = MessagingCentre.faxPage(applicationContext, id, name)
+                                ?: return@guard "Couldn't save the fax."
+                            document.stage(cacheDir) { it.write(bytes) }
+                            null
+                        } catch (e: Exception) {
+                            if (e is ExportDamaged) throw e
+                            "Couldn't save the fax."
+                        }
+                    }
                 }
-                error = !saved
                 saving = false
             }
         }
 
-        if (error) Text("Couldn't save the fax.", color = MaterialTheme.colorScheme.error)
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         val rows = pages.orEmpty()
         if (pages?.isEmpty() == true) Text("No fax pages yet.", Modifier.padding(top = 16.dp))
         LazyColumn(Modifier.fillMaxWidth()) {
@@ -311,7 +317,7 @@ class MessagingActivity : ComponentActivity() {
                     supportingContent = { Text("${page.name} · $date") },
                     trailingContent = {
                         TextButton(enabled = !saving && filename == null, onClick = {
-                            error = false
+                            error = null
                             machine = page.machineId
                             filename = page.name
                             save.launch(page.name)

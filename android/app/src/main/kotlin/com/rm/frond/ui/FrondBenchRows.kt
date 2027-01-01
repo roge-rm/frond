@@ -20,7 +20,7 @@ import com.rm.frond.FrondBench
 fun FrondBenchRows(enabled: Boolean, onInstall: (() -> Unit)?) {
     val context = LocalContext.current
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        if (uri != null && !FrondBench.save(context, uri)) Toast.makeText(context, "Couldn't save the file.", Toast.LENGTH_LONG).show()
+        if (uri != null) FrondBench.save(context, uri)?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
     }
     HorizontalDivider(Modifier.padding(top = 8.dp))
     ListItem(headlineContent = { Text("FrondBench") })

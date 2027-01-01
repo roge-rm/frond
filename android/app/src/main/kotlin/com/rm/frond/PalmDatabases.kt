@@ -2,7 +2,6 @@ package com.rm.frond
 
 import android.content.Context
 import android.net.Uri
-import android.provider.DocumentsContract
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -128,17 +127,10 @@ class PalmDatabases(private val context: Context, private val link: ControlLink,
     }
 
     // Writes every RAM database, or the one named, as a ZIP to a picked document.
-    // The picked document is removed again when the export fails, so no empty file is left.
+    // A new document is removed again when the export fails, so no empty file is left.
     fun export(to: Uri, name: String? = null) {
-        try {
-            withExport(name) { zip ->
-                val output = context.contentResolver.openOutputStream(to, "wt") ?: throw Failed("Couldn't write there.")
-                output.use { o -> zip.inputStream().use { it.copyTo(o, 1 shl 16) } }
-            }
-        } catch (e: Exception) {
-            try { DocumentsContract.deleteDocument(context.contentResolver, to) } catch (_: Exception) {}
-            throw e
-        }
+        val document = ExportDocument(context.contentResolver, to)
+        document.cleanup { withExport(name) { zip -> document.copy(zip) } }
     }
 
     // The RAM databases, from the core's database directory (db-list), sorted by name.

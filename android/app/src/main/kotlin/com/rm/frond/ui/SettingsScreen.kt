@@ -45,6 +45,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.rm.frond.ExportDocument
+import com.rm.frond.guard
 import com.rm.frond.ControllerMap
 import com.rm.frond.Device
 import com.rm.frond.HomeModel
@@ -72,18 +74,22 @@ private fun SettingsList(model: HomeModel) {
     val scope = rememberCoroutineScope()
     val saveHelper = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         if (uri != null) scope.launch {
-            val saved = withContext(Dispatchers.IO) {
-                try {
-                    context.assets.open("clipboard/FrondClipboard.exe").use { input ->
-                        context.contentResolver.openOutputStream(uri)?.use { input.copyTo(it) } != null
+            val error = withContext(Dispatchers.IO) {
+                val document = ExportDocument(context.contentResolver, uri)
+                document.guard {
+                    try {
+                        context.assets.open("clipboard/FrondClipboard.exe").use { input ->
+                            document.stage(context.cacheDir) { input.copyTo(it) }
+                        }
+                        null
+                    } catch (_: java.io.IOException) {
+                        "Couldn't save FrondClipboard.exe."
+                    } catch (_: SecurityException) {
+                        "Couldn't save FrondClipboard.exe."
                     }
-                } catch (_: java.io.IOException) {
-                    false
-                } catch (_: SecurityException) {
-                    false
                 }
             }
-            if (!saved) Toast.makeText(context, "Couldn't save FrondClipboard.exe.", Toast.LENGTH_LONG).show()
+            if (error != null) Toast.makeText(context, error, Toast.LENGTH_LONG).show()
         }
     }
     var mailOpen by remember { mutableStateOf(false) }

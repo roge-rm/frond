@@ -245,13 +245,15 @@ class CardImageFiles private constructor(private val app: Context, private val s
         val at = path ?: return
         val home = home ?: return
         home.runJob("Copying", "Couldn't export the file", null, cancellable = true, reload = false) { _, _ ->
-            try {
-                val out = app.contentResolver.openOutputStream(to, "wt") ?: return@runJob "Couldn't write there."
-                out.use { o -> fat { it.read(it.find(SdCard.joined(at, entry.name)) ?: throw IOException("Not on the card."), o) } }
-                ui { note = "${entry.name} exported" }
-                null
-            } catch (e: IOException) {
-                e.message ?: "Couldn't write there."
+            val document = ExportDocument(app.contentResolver, to)
+            document.guard {
+                try {
+                    document.stage(app.cacheDir) { o -> fat { it.read(it.find(SdCard.joined(at, entry.name)) ?: throw IOException("Not on the card."), o) } }
+                    ui { note = "${entry.name} exported" }
+                    null
+                } catch (e: IOException) {
+                    e.message ?: "Couldn't write there."
+                }
             }
         }
     }

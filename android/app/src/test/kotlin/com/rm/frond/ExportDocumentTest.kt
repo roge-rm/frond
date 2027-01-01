@@ -1,0 +1,179 @@
+package com.rm.frond
+
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.io.OutputStream
+
+class ExportDocumentTest {
+    // One picked document. Opening it truncates, as "wt" does.
+    private class Store(var bytes: ByteArray?, var sizeKnown: Boolean = true) : ExportTarget {
+        var opened = 0
+        var failWrite = false
+        var refuseOpen = false
+        var reported: Long? = null
+        override fun size() = reported?.takeIf { opened > 0 } ?: bytes?.size?.toLong()?.takeIf { sizeKnown }
+        override fun open(): OutputStream? {
+            if (refuseOpen) return null
+            opened++
+            bytes = ByteArray(0)
+            return object : ByteArrayOutputStream() {
+                override fun write(b: ByteArray, off: Int, len: Int) {
+                    super.write(b, off, if (failWrite) len / 2 else len)
+                    bytes = toByteArray()
+                    if (failWrite) throw IOException("full")
+                }
+            }
+        }
+        override fun delete() { bytes = null }
+    }
+
+    private val old = "an older good copy".toByteArray()
+    private val new = "the new export".toByteArray()
+
+    private fun cache(work: (File) -> Unit) {
+        val dir = java.nio.file.Files.createTempDirectory("export-test").toFile()
+        try {
+            work(dir)
+            assertEquals(emptyList<String>(), dir.list()!!.toList())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    private fun export(store: Store, dir: File, fill: (OutputStream) -> Unit = { it.write(new) }): String? {
+        val document = ExportDocument(store)
+        return document.guard {
+            try {
+                document.stage(dir, fill = fill)
+                null
+            } catch (e: IOException) {
+                "failed"
+            }
+        }
+    }
+
+    @Test fun refusalKeepsAnExistingDocument() {
+        val store = Store(old)
+        assertEquals("refused", ExportDocument(store).guard { "refused" })
+        assertArrayEquals(old, store.bytes)
+        assertEquals(0, store.opened)
+    }
+
+    @Test fun refusalRemovesANewDocument() {
+        val store = Store(ByteArray(0))
+        assertEquals("refused", ExportDocument(store).guard { "refused" })
+        assertNull(store.bytes)
+        assertEquals(0, store.opened)
+    }
+
+    @Test fun failureBeforeWritingKeepsAnExistingDocument() = cache { dir ->
+        val store = Store(old)
+        assertEquals("failed", export(store, dir) { it.write(1); throw IOException("no data") })
+        assertArrayEquals(old, store.bytes)
+        assertEquals(0, store.opened)
+    }
+
+    @Test fun failureBeforeWritingRemovesANewDocument() = cache { dir ->
+        val store = Store(ByteArray(0))
+        assertEquals("failed", export(store, dir) { throw IOException("no data") })
+        assertNull(store.bytes)
+        assertEquals(0, store.opened)
+    }
+
+    @Test fun otherExceptionsCleanUpTheSameWay() = cache { dir ->
+        for (start in listOf(old, ByteArray(0))) {
+            val store = Store(start)
+            val document = ExportDocument(store)
+            assertThrows(IllegalStateException::class.java) {
+                document.cleanup { document.stage(dir) { error("broken") } }
+            }
+            if (start.isEmpty()) assertNull(store.bytes) else assertArrayEquals(old, store.bytes)
+        }
+    }
+
+    @Test fun failedCopyOverAnExistingDocumentSaysItMayBeDamaged() = cache { dir ->
+        val store = Store(old).apply { failWrite = true }
+        assertEquals("Couldn't finish writing. The file may be damaged.", export(store, dir))
+        assertNotNull(store.bytes)
+    }
+
+    @Test fun failedCopyRemovesANewDocument() = cache { dir ->
+        val store = Store(ByteArray(0)).apply { failWrite = true }
+        assertEquals("failed", export(store, dir))
+        assertNull(store.bytes)
+    }
+
+    @Test fun shortFileIsAFailure() = cache { dir ->
+        val store = Store(old).apply { reported = 3 }
+        assertEquals("Couldn't finish writing. The file may be damaged.", export(store, dir))
+        val fresh = Store(ByteArray(0)).apply { reported = 3 }
+        assertEquals("failed", export(fresh, dir))
+        assertNull(fresh.bytes)
+    }
+
+    @Test fun documentThatWontOpenIsLeftAlone() = cache { dir ->
+        val store = Store(old).apply { refuseOpen = true }
+        assertEquals("failed", export(store, dir))
+        assertArrayEquals(old, store.bytes)
+    }
+
+    // Cancelled while the export is prepared, and just before the copy.
+    @Test fun cancelBeforeTheCopyKeepsAnExistingDocument() = cache { dir ->
+        val store = Store(old)
+        assertEquals("cancelled", ExportDocument(store).guard { "cancelled" })
+        val document = ExportDocument(store)
+        assertThrows(ExportCancelled::class.java) {
+            document.cleanup { withStaging(dir) { it.writeBytes(new); document.copy(it) { true } } }
+        }
+        assertArrayEquals(old, store.bytes)
+        assertEquals(0, store.opened)
+    }
+
+    @Test fun cancelRemovesANewDocument() = cache { dir ->
+        for (after in listOf(0, 1)) {
+            val store = Store(ByteArray(0))
+            val document = ExportDocument(store)
+            var checks = 0
+            assertThrows(ExportCancelled::class.java) {
+                document.cleanup { withStaging(dir) { it.writeBytes(new); document.copy(it) { checks++ >= after } } }
+            }
+            assertNull(store.bytes)
+        }
+    }
+
+    @Test fun cancelDuringTheCopySaysTheFileMayBeDamaged() = cache { dir ->
+        val store = Store(old)
+        val document = ExportDocument(store)
+        var checks = 0
+        assertEquals("Cancelled. The file may be damaged.", document.guard {
+            withStaging(dir) { it.writeBytes(new); document.copy(it) { checks++ >= 1 }; null }
+        })
+        assertNotNull(store.bytes)
+    }
+
+    @Test fun successReplacesOrFillsTheDocument() = cache { dir ->
+        for (start in listOf(old, ByteArray(0))) {
+            val store = Store(start)
+            assertNull(export(store, dir))
+            assertArrayEquals(new, store.bytes)
+            assertEquals(1, store.opened)
+        }
+    }
+
+    @Test fun unknownSizeCountsAsContent() = cache { dir ->
+        val store = Store(old, sizeKnown = false)
+        assertEquals("refused", ExportDocument(store).guard { "refused" })
+        assertArrayEquals(old, store.bytes)
+        assertNull(export(store, dir))
+        assertArrayEquals(new, store.bytes)
+    }
+
+    @Test fun exportsWithoutADocumentJustRun() {
+        val none: ExportDocument? = null
+        assertEquals("message", none.guard { "message" })
+        assertNull(none.guard { null })
+    }
+}

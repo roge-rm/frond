@@ -3,7 +3,6 @@ package com.rm.frond
 import android.app.Activity
 import android.content.Context
 import android.net.Uri
-import android.provider.DocumentsContract
 import android.print.PrintJobInfo
 import android.print.PrintManager
 import androidx.compose.runtime.getValue
@@ -140,19 +139,13 @@ class PrintJobs(
         }, PagesAdapter.paper(h.pages))
     }
 
-    // Copies the held job to the chosen file, then deletes it. A failed copy deletes the new file and keeps the job.
+    // Copies the held job to the chosen file, then deletes it. A failed copy keeps the job and removes a new file.
     fun saveRaw(uri: Uri?, snapshot: Int) {
         if (uri == null || held == null) return
         host.lifecycleScope.launch(Dispatchers.IO) {
-            val error = store.saveRaw(::publish, snapshot) { file ->
-                try {
-                    val out = host.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("Couldn't open the file.")
-                    val copied = out.use { o -> val n = file.inputStream().use { it.copyTo(o) }; o.flush(); n }
-                    if (copied != file.length()) throw IOException("The file was not fully written.")
-                } catch (e: Exception) {
-                    try { DocumentsContract.deleteDocument(host.contentResolver, uri) } catch (_: Exception) { }
-                    throw e
-                }
+            val document = ExportDocument(host.contentResolver, uri)
+            val error = document.guard {
+                store.saveRaw(::publish, snapshot) { file -> document.copy(file, "Couldn't open the file.") }
             }
             if (error != null) host.runOnUiThread { problem(error) }
         }

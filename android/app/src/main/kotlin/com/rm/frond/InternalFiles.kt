@@ -137,9 +137,11 @@ class InternalFiles(
     override fun exportFile(entry: FatImage.Entry, to: Uri) {
         val name = named[entry.name]?.name ?: return
         work("Copying", "Couldn't export the file") { d ->
-            d.exported(name) { zip ->
-                val out = host.contentResolver.openOutputStream(to, "wt") ?: throw IOException("Couldn't write there.")
-                out.use { o -> zip.inputStream().use { unzip(it) { _ -> NoClose(o) } } }
+            val document = ExportDocument(host.contentResolver, to)
+            document.cleanup {
+                d.exported(name) { zip ->
+                    document.stage(host.cacheDir) { o -> zip.inputStream().use { unzip(it) { _ -> NoClose(o) } } }
+                }
             }
             "${entry.name} exported"
         }
@@ -165,7 +167,7 @@ class InternalFiles(
 
     companion object {
         private fun failure(e: Exception) = when (e) {
-            is PalmDatabases.Failed -> e.message ?: "Couldn't read or write the file."
+            is PalmDatabases.Failed, is ExportDamaged -> e.message ?: "Couldn't read or write the file."
             is IOException -> e.message ?: "Couldn't read or write the file."
             else -> "Couldn't read or write the file."
         }
