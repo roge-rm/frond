@@ -310,6 +310,22 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(settingsDialog->palmClipboard, &QCheckBox::toggled, this, [this](bool enabled) {
         settings.setValue("palmClipboard", enabled);
     });
+    settingsDialog->txClipboard->setChecked(settings.value("txClipboard", false).toBool());
+    settingsDialog->h4350Clipboard->setChecked(settings.value("h4350Clipboard", false).toBool());
+    settingsDialog->aximX51vClipboard->setChecked(settings.value("aximX51vClipboard", false).toBool());
+    settingsDialog->ipaq210Clipboard->setChecked(settings.value("ipaq210Clipboard", false).toBool());
+    connect(settingsDialog->txClipboard, &QCheckBox::toggled, this, [this](bool enabled) {
+        settings.setValue("txClipboard", enabled);
+    });
+    connect(settingsDialog->h4350Clipboard, &QCheckBox::toggled, this, [this](bool enabled) {
+        settings.setValue("h4350Clipboard", enabled);
+    });
+    connect(settingsDialog->aximX51vClipboard, &QCheckBox::toggled, this, [this](bool enabled) {
+        settings.setValue("aximX51vClipboard", enabled);
+    });
+    connect(settingsDialog->ipaq210Clipboard, &QCheckBox::toggled, this, [this](bool enabled) {
+        settings.setValue("ipaq210Clipboard", enabled);
+    });
     settingsDialog->touchControls->setCurrentIndex(std::max(0, settingsDialog->touchControls->findData(appTouchControls())));
     connect(settingsDialog->touchControls, &QComboBox::currentIndexChanged, this, [this] {
         settings.setValue("touchControls", settingsDialog->touchControls->currentData().toString());
@@ -2150,6 +2166,10 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     file->addAction(tr("S&tored firmware…"), this, [this] { showStoredFirmware(this, firmwareRoot(), sessionFolder()); })->setObjectName("storedFirmware");
     file->addAction(tr("&Settings…"), this, [this] {
         settingsDialog->palmClipboard->setEnabled(!client.running() || !frondFirmware::runs68k(runningDevice));
+        settingsDialog->txClipboard->setEnabled(!client.running() || int(runningDevice) != deviceTypeTX);
+        settingsDialog->h4350Clipboard->setEnabled(!client.running() || int(runningDevice) != deviceTypeH4350);
+        settingsDialog->aximX51vClipboard->setEnabled(!client.running() || int(runningDevice) != deviceTypeAximX51v);
+        settingsDialog->ipaq210Clipboard->setEnabled(!client.running() || int(runningDevice) != deviceTypeIpaq210);
         settingsDialog->exec();
     });
     file->addSeparator();
@@ -6065,6 +6085,10 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     buttonsHiddenSent = buttonsHidden();
     runningBar->setBarShown(runningPreferences.barShown);
     if (runningPreferences.smooth) arguments << "--smooth-lcd";
+    if (int(startDevice) == deviceTypeTX && settingsDialog->txClipboard->isChecked()) arguments << "--clipboard";
+    if (int(startDevice) == deviceTypeH4350 && settingsDialog->h4350Clipboard->isChecked()) arguments << "--ce-clipboard";
+    if (int(startDevice) == deviceTypeAximX51v && settingsDialog->aximX51vClipboard->isChecked()) arguments << "--ce-clipboard";
+    if (int(startDevice) == deviceTypeIpaq210 && settingsDialog->ipaq210Clipboard->isChecked()) arguments << "--ce-clipboard";
     if (m68k) {
         if (runningPreferences.contrastSet && frondFirmware::lcdContrast(startDevice))
             arguments << "--contrast" << QString::number(runningPreferences.contrast);

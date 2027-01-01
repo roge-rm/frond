@@ -252,6 +252,10 @@ class SettingsDialog : public QDialog {
     QCheckBox* resume;
     QCheckBox* allowUnsupportedRoms;
     QCheckBox* palmClipboard;
+    QCheckBox* txClipboard;
+    QCheckBox* h4350Clipboard;
+    QCheckBox* aximX51vClipboard;
+    QCheckBox* ipaq210Clipboard;
     // Show, Hide or Hide with a controller, for machines without their own choice.
     QComboBox* touchControls;
     QCheckBox* gdbServer;

@@ -191,6 +191,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     uint32_t *GetPendingFrame(uint32_t &firstDirtyLine, uint32_t &lastDirtyLine) override;
     void ResetPendingFrame() override;
     DeviceType5 GetDeviceType() override;
+    PatchDispatch* PalmPatches() { return patchDispatch; }
     bool InstallsToCard() const override { return h4350Board != nullptr; }
     DisplayMode GetDisplayMode() override;
     void SuspendTimerInterrupts(bool suspendInterrupts) override;

@@ -119,6 +119,8 @@ void frondGuestAttentionChanged(int ledColour, bool vibrate, bool lamp);
 #include "sdcard.h"
 #include "session/session_file5.h"
 #include "soc_PXA.h"
+#include "TxClipboard.h"
+#include "CeClipboardBridge.h"
 #include "soc_pv.h"
 #include "soc_ClieTj.h"
 #include "soc_IMX1.h"
@@ -174,6 +176,8 @@ struct Options {
     optional<unsigned int> mips; // MHz of the core clock; unset follows the device's own clock (Original).
     optional<string> speed;      // --speed: original, a Faster multiplier (2x) or uncapped
     bool disableAudio;
+    bool clipboard;
+    bool ceClipboard;
     unsigned int audioPeriod;
     optional<string> script;
     optional<unsigned int> ramSize;
@@ -3703,6 +3707,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return false;
         }
         const bool isTx = deviceType == DeviceType5::deviceTypeTX;
+        const bool shareText = options.clipboard && isTx &&
+            md5(static_cast<uint8_t*>(nor.data), nor.size) == "85b048a692aa317763a7077ea72da6cb";
+        if (options.clipboard && !shareText) cerr << "Clipboard sharing unavailable for this firmware" << endl;
         // Devices told by NOR size alone have no card header for RomInfo5.
         const bool sizeDetected = deviceProfile5(deviceType) && deviceProfile5(deviceType)->detect == DeviceDetect5::norSize;
         const bool rx1950 = deviceProfile5(deviceType) && deviceProfile5(deviceType)->board == DeviceBoard5::s3c2442Rx1950;
@@ -5537,6 +5544,43 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         // carries SDL events to it in order and its LCD frames back.
         RenderLink link(soc->FrameQuarterTurn() ? displayConfiguration.height : displayConfiguration.width,
                         soc->FrameQuarterTurn() ? displayConfiguration.width : displayConfiguration.height);
+        // Clipboard access belongs on the SDL thread. Check focus again inside each call.
+        auto focused = [&] {
+            return SDL_GetKeyboardFocus() == window &&
+                   !(SDL_GetWindowFlags(window) & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED));
+        };
+        optional<frondDevice::TxClipboard> clipboard;
+        const bool ceShare = options.ceClipboard && (h4350 || x51v || ipaq210);
+        const size_t clipboardLimit = ceShare ? 3 * frondDevice::CeClipboard::maxUnits : 3000;
+        frondDevice::HostClipboard hostClipboard;
+        if ((shareText && socPxa) || ceShare) {
+            hostClipboard = {
+                [&] {
+                    if (sdlEventHandler.InBackground()) return false;
+                    bool active = false;
+                    link.Call([&] { active = focused(); });
+                    return active;
+                },
+                [&]() -> optional<string> {
+                    optional<string> result;
+                    link.Call([&] {
+                        if (!focused()) return;
+                        unique_ptr<char, decltype(&SDL_free)> text(SDL_GetClipboardText(), SDL_free);
+                        if (!text || !*text || !focused()) return;
+                        size_t n = 0;
+                        while (n <= clipboardLimit && text.get()[n]) ++n;
+                        if (n <= clipboardLimit) result.emplace(text.get(), n);
+                    });
+                    return result;
+                },
+                [&](const string& text) {
+                    bool copied = false;
+                    link.Call([&] { copied = focused() && SDL_SetClipboardText(text.c_str()) == 0; });
+                    return copied;
+                }
+            };
+            if (shareText) clipboard.emplace(*soc, socPxa->PalmPatches(), hostClipboard);
+        }
         // Rows in a handed-over frame, for uploading a whole one again: the Zodiac's panel has 480.
         uint32_t frameRows = soc->FrameQuarterTurn() ? displayConfiguration.width : displayConfiguration.height;
         // Game controllers are opened, closed and rumbled on this thread; the guest thread asks for it.
@@ -6243,6 +6287,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
 #ifdef __linux__
             pthread_setname_np(pthread_self(), "FrondCore");
 #endif
+            frondDevice::CeClipboardBridge bridge{soc->GetCpu(), hostClipboard};
+            frondDevice::CeClipboardCall call{bridge.cpu, &bridge, frondDevice::CeClipboardBridge::Transfer};
+            if (ceShare) frondDevice::CeClipboardCall::current = &call;
             soc->SetHostInputPending(&link.inputPending);
             try {
                 guestLoop();
@@ -6250,6 +6297,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 guestError = current_exception();
             }
             commandContext.stopMotor();
+            frondDevice::CeClipboardCall::current = nullptr;
             soc->SetHostInputPending(nullptr);
             // A save still writing finishes here, on this thread, before the core stops.
             if (desktop) desktop->finishPendingSave(commandContext);
@@ -6789,6 +6837,16 @@ int main(int argc, char** argv) {
         .default_value(false)
         .implicit_value(true);
 
+    program.add_argument("--ce-clipboard")
+        .help("allow h4350, X51v and iPAQ 210 guest apps to exchange clipboard text while focused")
+        .default_value(false)
+        .implicit_value(true);
+
+    program.add_argument("--clipboard")
+        .help("share text with the stock Palm T|X while focused")
+        .default_value(false)
+        .implicit_value(true);
+
     program.add_argument("--no-sound", "-q")
         .help("start with audio off")
         .default_value(false)
@@ -7095,6 +7153,8 @@ int main(int argc, char** argv) {
                        .mips = program.present<unsigned int>("--mips"),
                        .speed = program.present("--speed"),
                        .disableAudio = program.get<bool>("--no-sound"),
+                       .clipboard = program.get<bool>("--clipboard"),
+                       .ceClipboard = program.get<bool>("--ce-clipboard"),
                        .audioPeriod = program.get<unsigned int>("--audio-period"),
                        .script = program.present("--script"),
                        .ramSize = program.present<unsigned int>("--ram-size"),

@@ -3,6 +3,7 @@
 // The interpreter: instruction handlers, decoders and cycle loops. Each CPU_exec_*.cpp includes this and
 // instantiates it for its own kinds, so each kind's handlers build in their own file.
 #include "CPU_internal.h"
+#include "CeClipboardCall.h"
 #include "arm1136_crc.h"
 #include <cassert>
 #include "gles_hle_interp.h"
@@ -1714,6 +1715,17 @@ static void execFn_swi(struct ArmCpu *cpu, uint32_t instr) {
         ((wasT && (instr & 0x00fffffful) == 0xab) ||
          (!wasT && (instr & 0x00fffffful) == 0x123456ul))) {
         if (cpu->regs[0] == 4) {
+            // The CE helper prints an empty string when sharing is off.
+            if constexpr (!wasT && memorySystemKind == ARM_MEMORY_SYSTEM_MMU) {
+                auto* call = frondDevice::CeClipboardCall::current;
+                if (call && call->cpu == cpu && cpu->regs[2] == 0x46524342) {
+                    uint8_t first;
+                    if (cpuNativeBuffer(cpu, cpu->regs[1], &first, 1, false, false) && !first) {
+                        cpu->regs[2] = call->transfer(call->context, cpu->regs[3], cpu->regs[4], cpu->regs[5]);
+                        return;
+                    }
+                }
+            }
             uint32_t addr = cpu->regs[1];
             uint8_t ch;
 
