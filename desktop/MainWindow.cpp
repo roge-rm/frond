@@ -2591,12 +2591,18 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         }
         if (command == "cf-modem" && frondFirmware::palmCfModem(runningDevice)) {
             const bool startup = cfModemStartup;
+            const bool ejected = ok && cfModemState == "modem" && message == "off";
             cfModemStartup = false;
             if (ok) cfModemState = message.section(' ', 0, 0);
             else if (!stopping) failure(message);
             refresh();
             if (stopping) save();
             else if (startup) send(cardCommand("state", 0));
+            else if (ejected) {
+                const int slot = secondSlot() ? 1 : 0;
+                const auto argument = frondCards::startAttachArgument(sessionFolder(), runningMachineDir(), slot);
+                if (!argument.isEmpty()) send(cardCommand("put-in", slot), argument);
+            }
             return;
         }
         if (command == "series7-modem" || command == "series7-modem-state" ||

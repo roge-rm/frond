@@ -252,6 +252,19 @@ class RunningSheetsTest {
         }
     }
 
+    @Test fun savedModemDefersCardUntilEject() {
+        for ((id, slot) in mapOf("trgpro" to 0, "handera-330" to 1)) {
+            val device = checkNotNull(Device.byId(id))
+            val done = BooleanArray(2)
+            fun attach(off: Boolean) = RunningSheets.takeStartPutIn(device, slot, SdCard.State.NONE, done) { off }
+            if (slot == 1) assertTrue(RunningSheets.takeStartPutIn(device, 0, SdCard.State.NONE, done) { error("SD") })
+            assertFalse(attach(false))
+            assertFalse(attach(false))
+            assertTrue(attach(true))
+            assertFalse(attach(true))
+        }
+    }
+
     @Test fun cfModemSharesOnlyTheCompactFlashSlot() {
         val slots = mapOf("trgpro" to 0, "handera-330" to 1)
         for (device in Device.entries + stagedDeviceInventory) {

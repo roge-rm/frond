@@ -113,6 +113,15 @@ object RunningSheets {
     fun cfModemSlot(device: Device): Int =
         if (device.runs68k && device.runs(Device.COMPACT_FLASH_MODEM)) device.storageSlots.indexOfFirst { it.kind == "pc-card" } else -1
 
+    // A saved modem can occupy the slot until the first read after eject.
+    fun takeStartPutIn(device: Device, n: Int, state: SdCard.State, done: BooleanArray, modemOff: () -> Boolean): Boolean {
+        if (done[n] || state == SdCard.State.UNKNOWN) return false
+        val empty = state == SdCard.State.NONE
+        if (empty && n == cfModemSlot(device) && !modemOff()) return false
+        done[n] = true
+        return empty && (n != 0 || device.runs68k)
+    }
+
     fun canInsertCfModem(state: SdCard.State, modem: String?) =
         modem == "off" && state == SdCard.State.NONE
 

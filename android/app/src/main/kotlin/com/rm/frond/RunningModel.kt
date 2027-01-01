@@ -117,8 +117,9 @@ class RunningModel(
             startPutIns[n] = true
             return s
         }
-        startPutIns[n] = true
-        if (s != SdCard.State.NONE || (n == 0 && !device.runs68k)) return s
+        if (!RunningSheets.takeStartPutIn(device, n, s, startPutIns) {
+                link?.request("cf-modem", timeoutSeconds = 10)?.let { it.ok && it.message == "off" } == true
+            }) return s
         val dir = machineDir ?: return s
         val argument = if (device.runs68k) Cards.startAttachArgument(sessions, dir, n) else Cards.secondPutIn(sessions, dir)
         if (argument != null) try {
@@ -389,15 +390,16 @@ class RunningModel(
         if (slot < 0) return
         val command = Peripherals.card(device.id, "modem", insert, cfModem.orEmpty(), "", "", "",
             stateOf(slot) != SdCard.State.NONE) ?: return
-        device("Changing CompactFlash modem", "Couldn't change the CompactFlash modem", false) { l ->
+        val l = link ?: return
+        // The card job reads both slots again, including a card waiting for the modem to come out.
+        job("Changing CompactFlash modem", "Couldn't change the CompactFlash modem") {
             val reply = l.request(command, if (insert) "in" else "out", timeoutSeconds = 10)
-            if (!reply.ok) return@device reply.message
+            if (!reply.ok) throw SdCard.Failed(reply.message)
             activity.runOnUiThread { cfModem = reply.message }
             if (sessionId != null) {
                 val sync = l.request("modem-sync", if (insert) "sync" else "off", timeoutSeconds = 30)
-                if (!sync.ok) return@device sync.message
+                if (!sync.ok) throw SdCard.Failed(sync.message)
             }
-            null
         }
     }
 
