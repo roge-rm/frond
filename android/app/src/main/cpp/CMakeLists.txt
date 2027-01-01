@@ -148,6 +148,8 @@ target_link_options(frondcore INTERFACE
     "LINKER:--exclude-libs=libavcodec.a" "LINKER:--exclude-libs=libavutil.a"
     "LINKER:--exclude-libs=libilbc.a" "LINKER:--exclude-libs=libfaad.a")
 set(network "${FROND_NETWORK_ROOT}/${ANDROID_ABI}/install")
+set_source_files_properties("${COMMON}/device/ZaurusPcLinkFiles.cpp" PROPERTIES INCLUDE_DIRECTORIES "${network}/include")
+target_link_libraries(frondcommon PRIVATE "${network}/lib/libiconv.a")
 add_library(slirp STATIC IMPORTED)
 set_target_properties(slirp PROPERTIES
     IMPORTED_LOCATION "${network}/lib/libslirp.a"

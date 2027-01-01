@@ -334,7 +334,6 @@ SOURCE_CXX_NATIVE =						\
 	native/InputReplay.cpp				\
 	native/WindowId.cpp				\
 	native/ZaurusPcLink.cpp			\
-	native/ZaurusPcLinkFiles.cpp		\
 	native/main.cpp
 
 # The infrared phone's and Wi-Fi's slirp side (common/net), ahead of libcommon.a.
