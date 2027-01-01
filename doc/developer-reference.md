@@ -579,6 +579,14 @@ Call `PreviewSync`, show the changes and pass the plan token in `expected` to `S
 
 The adapter reads the Casio time zone for appointments. Recurring records, private contacts, standalone notes and mail aren't supported. An unreadable record stops the sync so it can't be mistaken for a deletion. Use an off rule to skip its kind. A record that can't be sent is left for a later sync. Check the receipts.
 
+### Real phones over SyncML and OBEX
+
+`PhonePimSession` in `core/src/common/device` syncs Contacts, Calendar and Tasks with a phone on an `ObexLink` you supply, also one Frond doesn't know. Run `IdentifyObex` to see whether the service is there. `DiscoverStoresByStartingSync` lists the stores and formats, but the phone shows it as a sync, so ask the user first. Keep the `PhoneIdentity` it fills in, as some phones only say it once.
+
+Only stores and formats the phone confirmed are used, as vCard 2.1 and vCalendar 1.0. `Left()` has the others with a reason. A session is receive only until `PhonePimSetup::allowWrites` is set. Preview and rules are unsupported.
+
+Give `deviceKey` the result of `PhonePairingKey` for the phone's device ID or its serial, and use the same one every time. If both are empty, make up a key for each phone the user adds. Don't use the model name.
+
 ### Nokia 9300
 
 Pass the stock `.c01` file with `--device nokia-9300` for 05.22, or `--device nokia-9300i` or `--device nokia-9500` with the model’s own 06.27 set. Supply the matching flash files with `--nokia-language FILE` and `--nokia-user FILE`. Saved machines include the firmware.

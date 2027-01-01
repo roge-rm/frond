@@ -111,6 +111,7 @@ SOURCE_CXX = 						\
 	sync/SyncMlDiscovery.cpp \
 	sync/ObexIdentify.cpp \
 	sync/NokiaSync.cpp \
+	sync/PhoneStores.cpp \
 	sync/VObject.cpp \
 	sync/MagicCapSync.cpp \
 	sync/PimRecord.cpp			\

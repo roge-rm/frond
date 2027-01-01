@@ -18,6 +18,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -32,6 +33,14 @@ struct SyncMlStore {
     std::string name;            // the PC's name for the database, which the phone is set up with
     std::vector<PimKind> kinds;  // what the phone's database holds
     std::string type, version;   // the items' MIME type
+    // Takes the phone's changes and never sends it an item or a delete. What changed in the profile waits for a sync
+    // without this.
+    bool receiveOnly{false};
+};
+
+// The phone said no, or can't be synced with this key.
+struct SyncMlRefusal : std::runtime_error {
+    using std::runtime_error::runtime_error;
 };
 
 struct SyncMlResult {
@@ -44,10 +53,13 @@ struct SyncMlResult {
     std::map<PimKind, unsigned> unconfirmed{};
     struct Detail {
         unsigned unsupported{0}, refused{0};
+        unsigned deferred{0};   // possible matches waiting for an answer
         bool confirmed{false};  // a change on the phone, even if the profile rolls back
         bool finished{false};   // this kind's store committed
     };
     std::map<PimKind, Detail> details{};
+    // With separateStores, those that weren't synced and why. Their anchor, links and records are as they were.
+    std::map<std::string, std::string> left{};
 };
 
 class SyncMlServer {
@@ -59,6 +71,10 @@ class SyncMlServer {
                  Progress progress = {});
     ~SyncMlServer();
     SyncJudge* decisions{nullptr};  // optional answers for possible matches, borrowed during Handle
+    // For phones Frond doesn't know. A store the phone refuses or doesn't send whole is left out and the others go on,
+    // where otherwise the sync stops. Throws SyncMlRefusal if none is left, or if another phone used this scope before.
+    // Set before the first Handle.
+    bool separateStores{false};
     // The reply to one message. Throws std::runtime_error, with the session's changes dropped.
     std::string Handle(const std::string& request);
     // Call when a reply has gone out, so a cut before the next request leaves a count by kind.
