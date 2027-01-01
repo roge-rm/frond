@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* One clipboard transfer per launch, for supported Frond handhelds only. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
