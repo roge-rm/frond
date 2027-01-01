@@ -285,9 +285,10 @@ struct Omap2420SnapshotCodec {
         fields(ar, s.nextWake, s.powered, s.resetRequested, s.remoteWake, s.receiveReady, s.requestWords,
                s.e90Announced, s.e90HeaderRead, s.e90TxReady, s.sysConfig, s.gddStatus, s.gddEnable, s.gddConfig,
                s.portEnable, s.wake, s.portRegs);
-        constexpr unsigned packetBytes = s.maxPacketWords * 4;
+        using Ssi = omap3430::Ssi;
+        constexpr unsigned packetBytes = Ssi::maxPacketWords * 4;
         ar.DoVector(s.request, packetBytes);
-        ar.Require((s.link == s.Link::waiting || s.link == s.Link::active) && s.requestWords <= s.maxPacketWords &&
+        ar.Require((s.link == Ssi::Link::waiting || s.link == Ssi::Link::active) && s.requestWords <= s.maxPacketWords &&
                    s.request.size() % 4 == 0 && s.request.size() + s.requestWords * 4 <= packetBytes, "modem request");
         sequence(ar, s.pending, s.maxQueuedPackets, [&](auto& packet) {
             ar.DoVector(packet, packetBytes);

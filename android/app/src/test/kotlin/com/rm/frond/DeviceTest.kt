@@ -63,6 +63,16 @@ class DeviceTest {
         assertEquals(listOf("--device", "palm-zire-72"), Device.ZIRE72.coreFlags)
     }
 
+    @Test fun nokiaE90UsesBothScreensAndTheBuiltInKeyboard() {
+        val device = checkNotNull(Device.byId("nokia-e90"))
+        assertTrue(device in Device.shown)
+        assertTrue(device.coreDefaultsFast && device.folds && device.turnsScreen && device.splitFirmware)
+        assertEquals("fold", device.lidCommand)
+        assertTrue(device.runs(Device.LID) && device.runs("built-in-keyboard"))
+        assertFalse(device.hardResetWorks || device.cardSupported || device.symbianMessaging || device.usb || device.bluetooth)
+        assertNull(SyncProtocol.forDevice(device))
+    }
+
     @Test fun nokia9300ControlsMatchTheStockDevice() {
         val device = checkNotNull(Device.byId("nokia-9300"))
         assertTrue(device in Device.shown)

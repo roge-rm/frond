@@ -165,7 +165,7 @@ data class Device internal constructor(
     val installsToCard: Boolean get() = rx1950 || rx5915 || h4350 || ipaq210
     // The core refuses rotate on the Revo; the 68k Palms have no rotate either.
     val rotates: Boolean get() = !runs68k && !epoc && !sibo && os != "newton-os"
-    val hardResetWorks: Boolean get() = id == "casio-be300" || a300 || zaurusCorgi || zaurusTosa || zaurusPoodle || collie || splitFirmware || palmOs || installsToCard || epoc || sibo || hp360lx || deviceEmulator || aximX51v || maemo || jornada || os == "newton-os"
+    val hardResetWorks: Boolean get() = id == "casio-be300" || a300 || zaurusCorgi || zaurusTosa || zaurusPoodle || collie || rita || nokiaS80 || palmOs || installsToCard || epoc || sibo || hp360lx || deviceEmulator || aximX51v || maemo || jornada || os == "newton-os"
     // Windows CE links to the infrared phone but its infrared dial-up isn't checked there: the choice is greyed with this.
     val irPhoneGreyed: String? get() = if (irPhone && (hp360lx || aximX51v || h4350 || rx1950 || jornada820)) HARDWARE_REASON else null
     val irPhoneUsable: Boolean get() = irPhone && irPhoneGreyed == null
@@ -351,10 +351,12 @@ data class Device internal constructor(
     // ARM devices use the preview on qualified firmware, otherwise the queue limits only. The core refuses
     // both on the machines left out here.
     val lowLatencyAudio: Boolean get() = hostAudio.lowLatency
+    val nokiaE90: Boolean get() = cohort == "nokia-e90-flash"
     val nokiaS80: Boolean get() = cohort == "nokia-s80-flash"
     // Folds shut to a portrait cover screen, which the core's fold command opens and closes.
-    val folds: Boolean get() = nokiaS80
-    val splitFirmware: Boolean get() = rita || nokiaS80
+    val folds: Boolean get() = nokiaS80 || nokiaE90
+    val splitFirmware: Boolean get() = rita || folds
+    val symbianMessaging: Boolean get() = rita || nokiaS80
     val lidCommand: String get() = if (folds) "fold" else "treo-lid"
     // The core says which way round its screen is.
     val turnsScreen: Boolean get() = zodiac || zaurus || netPad || rx5915 || folds
