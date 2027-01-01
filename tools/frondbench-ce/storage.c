@@ -1,11 +1,14 @@
 /*
  * Files on the built-in storage and each card. Everything is in one FrondBench folder on each and is deleted after,
- * or on the next start if a run was cut off. Only names made here are ever deleted.
+ * or on the next start if a run was cut off. A folder without the mark made here is never used, cleaned or removed.
  */
 #include "bench.h"
 
 #define FOLDER L"\\FrondBench"
+#define FOLDERS 5              /* FrondBench, FrondBench-2 and up when it's taken */
 #define BIG_FILE L"\\fbtest.tmp"
+#define MARK_FILE L"\\fbmark.tmp"
+#define MARK "FrondBench made this folder and deletes it.\n"
 #define SMALL_FILES 50
 #define BIG_PIECE 65536
 #define SMALL_PIECE 4096
@@ -63,7 +66,7 @@ void find_volumes(void)
 }
 
 typedef struct {
-    WCHAR folder[MAX_PATH], big[MAX_PATH];
+    WCHAR folder[MAX_PATH], big[MAX_PATH], mark[MAX_PATH];
     DWORD bytes, piece, flags;
     BYTE *buffer;
 } Files;
@@ -77,12 +80,53 @@ static void small_name(const Files *f, int n, WCHAR *path)
     wide_add(path, name, MAX_PATH);
 }
 
-static void set_folder(Files *f, const Volume *v)
+static void set_folder(Files *f, const Volume *v, int number)
 {
+    WCHAR more[] = L"-2";
+    more[1] = (WCHAR)('0' + number);
     wide_copy(f->folder, v->path, MAX_PATH);
     wide_add(f->folder, FOLDER, MAX_PATH);
+    if (number > 1) wide_add(f->folder, more, MAX_PATH);
     wide_copy(f->big, f->folder, MAX_PATH);
     wide_add(f->big, BIG_FILE, MAX_PATH);
+    wide_copy(f->mark, f->folder, MAX_PATH);
+    wide_add(f->mark, MARK_FILE, MAX_PATH);
+}
+
+/* Whether the folder has the mark in it. A card put in during the run can have a folder of the same name. */
+static BOOL own_folder(const Files *f)
+{
+    char b[sizeof MARK + 1];
+    DWORD got = 0, i;
+    BOOL ok;
+    HANDLE h = CreateFileW(f->mark, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return FALSE;
+    ok = ReadFile(h, b, sizeof b, &got, NULL) && got == sizeof MARK - 1;
+    CloseHandle(h);
+    for (i = 0; ok && i < got; i++) ok = b[i] == MARK[i];
+    return ok;
+}
+
+/* Makes a new folder under the first free name, and marks it. */
+static BOOL make_folder(Files *f, const Volume *v)
+{
+    int n;
+    for (n = 1; n <= FOLDERS; n++) {
+        DWORD done = 0;
+        BOOL ok;
+        HANDLE h;
+        set_folder(f, v, n);
+        if (!CreateDirectoryW(f->folder, NULL)) continue;
+        h = CreateFileW(f->mark, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (h != INVALID_HANDLE_VALUE) {
+            ok = WriteFile(h, MARK, sizeof MARK - 1, &done, NULL) && done == sizeof MARK - 1;
+            if (CloseHandle(h) && ok) return TRUE;
+            DeleteFileW(f->mark);
+        }
+        RemoveDirectoryW(f->folder);
+        return FALSE;
+    }
+    return FALSE;
 }
 
 /* Removes this program's files, and the folder if nothing else is in it. */
@@ -90,30 +134,37 @@ static void clean(const Files *f)
 {
     WCHAR path[MAX_PATH];
     int i;
-    DWORD a = GetFileAttributesW(f->folder);
-    if (a == 0xffffffff || !(a & FILE_ATTRIBUTE_DIRECTORY)) return;
+    if (!own_folder(f)) return;
     DeleteFileW(f->big);
     for (i = 0; i < SMALL_FILES; i++) {
         small_name(f, i, path);
         DeleteFileW(path);
     }
+    DeleteFileW(f->mark);
     RemoveDirectoryW(f->folder);
 }
 
 void clean_volumes(void)
 {
     Files f;
-    int i;
-    for (i = 0; i < g_volumeCount; i++) {
-        set_folder(&f, &g_volumes[i]);
-        clean(&f);
-    }
+    int i, n;
+    for (i = 0; i < g_volumeCount; i++)
+        for (n = 1; n <= FOLDERS; n++) {
+            set_folder(&f, &g_volumes[i], n);
+            clean(&f);
+        }
+}
+
+static BOOL w_check(void *c, DWORD n)
+{
+    (void)n;
+    return own_folder(c);
 }
 
 static BOOL w_delete_big(void *c, DWORD n)
 {
     Files *f = c;
-    (void)n;
+    if (!w_check(c, n)) return FALSE;
     DeleteFileW(f->big);
     return TRUE;
 }
@@ -211,14 +262,14 @@ static BOOL w_delete_small(void *c, DWORD n)
 
 static BOOL w_clear_small(void *c, DWORD n)
 {
+    if (!w_check(c, n)) return FALSE;
     w_delete_small(c, n);
     return TRUE;
 }
 
 static BOOL w_make_small(void *c, DWORD n)
 {
-    w_clear_small(c, n);
-    return w_create_small(c, n);
+    return w_clear_small(c, n) && w_create_small(c, n);
 }
 
 /* Bytes that don't squeeze, as the built-in storage of some devices compresses files. */
@@ -258,7 +309,7 @@ static void kilobytes(const char *label, U64 bytes)
 static BOOL usable(const Volume *v, const Files *f, DWORD began)
 {
     if (g_stop) return FALSE;
-    if (GetFileAttributesW(f->folder) == 0xffffffff) {
+    if (!own_folder(f)) {
         skip(named(v, "rest"), 1, "the storage is gone");
         if (v->path[0]) g_cardLost = TRUE;
         return FALSE;
@@ -283,10 +334,10 @@ static void run_volume(const Volume *v, BYTE *buffer)
 {
     static const struct { const char *name; Work prepare, work; DWORD piece; BOOL unbuffered; } big[] = {
         { "write.64k", w_delete_big, w_create_big, BIG_PIECE, FALSE },
-        { "rewrite.64k", NULL, w_rewrite, BIG_PIECE, FALSE },
+        { "rewrite.64k", w_check, w_rewrite, BIG_PIECE, FALSE },
         { "read.64k", NULL, w_read, BIG_PIECE, FALSE },
         { "write.4k", w_delete_big, w_create_big, SMALL_PIECE, FALSE },
-        { "rewrite.4k", NULL, w_rewrite, SMALL_PIECE, FALSE },
+        { "rewrite.4k", w_check, w_rewrite, SMALL_PIECE, FALSE },
         { "read.4k", NULL, w_read, SMALL_PIECE, FALSE },
         { "write.direct.64k", w_delete_big, w_create_big, BIG_PIECE, TRUE },
         { "read.direct.64k", NULL, w_read, BIG_PIECE, TRUE },
@@ -304,7 +355,6 @@ static void run_volume(const Volume *v, BYTE *buffer)
     Text t;
     if (g_stop) return;
     memset(&f, 0, sizeof f);
-    set_folder(&f, v);
     f.buffer = buffer;
     if (!GetDiskFreeSpaceExW(v->path[0] ? v->path : L"\\", &free, &total, &all)) {
         skip(named(v, "all"), 1, "the storage is gone");
@@ -314,8 +364,6 @@ static void run_volume(const Volume *v, BYTE *buffer)
     info_begin(named(v, "storage"));
     kilobytes("total=", total.QuadPart);
     kilobytes(" free=", free.QuadPart);
-    add_text(&g_results, " folder=");
-    add_wide(&g_results, f.folder);
     line_end();
     /* An eighth of the free space at most. */
     f.bytes = MOST_BYTES;
@@ -333,12 +381,13 @@ static void run_volume(const Volume *v, BYTE *buffer)
         add_number(&t, f.bytes >> 10);
         add_text(&t, "K");
     }
-    clean(&f);
-    CreateDirectoryW(f.folder, NULL);
-    if (GetFileAttributesW(f.folder) == 0xffffffff) {
-        skip(named(v, "all"), 1, "can't write to it");
+    if (!make_folder(&f, v)) {
+        skip(named(v, "all"), 1, "no new folder can be made on it");
         return;
     }
+    info_begin(named(v, "folder"));
+    add_wide(&g_results, f.folder);
+    line_end();
     for (i = 0; i < sizeof big / sizeof big[0] && usable(v, &f, began); i++) {
         f.piece = big[i].piece;
         f.flags = big[i].unbuffered ? FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH : 0;
@@ -348,7 +397,7 @@ static void run_volume(const Volume *v, BYTE *buffer)
         }
         test_fixed(named(v, big[i].name), 1, "byte", f.bytes, big[i].prepare, big[i].work, &f, with[0] ? with : NULL);
     }
-    DeleteFileW(f.big);
+    w_delete_big(&f, 1);
     for (i = 0; i < sizeof small / sizeof small[0] && usable(v, &f, began); i++)
         test_fixed(named(v, small[i].name), 1, "file", SMALL_FILES, small[i].prepare, small[i].work, &f, NULL);
     clean(&f);

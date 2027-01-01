@@ -61,8 +61,15 @@ static BOOL w_copym(void *c, DWORD n)
 }
 
 /* Through pointers, so the compiler calls the system's own. */
-static void *(*volatile p_memcpy)(void *, const void *, size_t) = memcpy;
-static void *(*volatile p_memset)(void *, int, size_t) = memset;
+typedef void *(*Copy)(void *, const void *, size_t);
+typedef void *(*Set)(void *, int, size_t);
+#ifdef __arm__
+static Copy volatile p_memcpy = memcpy;
+static Set volatile p_memset = memset;
+#else
+static Copy volatile p_memcpy;      /* Windows CE 2.0 has neither */
+static Set volatile p_memset;
+#endif
 
 static BOOL w_memcpy(void *c, DWORD n)
 {
@@ -175,14 +182,15 @@ static void ring_test(const char *base, const char *size, BYTE *p, DWORD count, 
 
 void run_memory(void)
 {
-    MEMORYSTATUS m;
     DWORD largest = BIG, i;
     BYTE *a = NULL, *b, *u;
     if (g_stop) return;
-    m.dwLength = sizeof m;
-    GlobalMemoryStatus(&m);
-    /* Two blocks, and never more than half of what is free. */
-    while (largest >= 65536 && m.dwAvailPhys / 4 < largest) largest /= 4;
+#ifndef __arm__
+    p_memcpy = (Copy)find_function(L"coredll.dll", L"memcpy");
+    p_memset = (Set)find_function(L"coredll.dll", L"memset");
+#endif
+    /* Two blocks. */
+    while (largest >= 65536 && !enough_memory(largest * 2)) largest /= 4;
     if (largest >= 65536) a = VirtualAlloc(NULL, largest * 2, MEM_COMMIT, PAGE_READWRITE);
     if (!a) {
         skip("mem", 1, "not enough free memory");
@@ -209,6 +217,12 @@ void run_memory(void)
     for (i = 0; i < 2; i++) {
         const char *s = i ? "1m" : "4k";
         DWORD n = i ? SMALL : 4096;
+#ifndef __arm__
+        if (n > largest) {
+            n = largest;
+            s = n == 262144 ? "256k" : "64k";
+        }
+#endif
         if (n > largest) {
             skip(named("mem.widths.", s), 1, "not enough free memory");
             break;
@@ -227,6 +241,13 @@ void run_memory(void)
             skip(named("mem.writemulti.", s), writing_version(n), "not on this processor");
             skip(named("mem.copymulti.", s), writing_version(n), "not on this processor");
         }
+#ifndef __arm__
+        if (!p_memcpy || !p_memset) {
+            skip(named("mem.memcpy.", s), writing_version(n), "not in this Windows");
+            skip(named("mem.memset.", s), writing_version(n), "not in this Windows");
+            continue;
+        }
+#endif
         copy_test("mem.memcpy.", s, w_memcpy, a, b, n);
         copy_test("mem.memset.", s, w_memset, a, b, n);
     }

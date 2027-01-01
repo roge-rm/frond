@@ -467,6 +467,10 @@ void run_direct_screen(void)
     Screen s;
     int turn;
     if (g_stop) return;
+    if (!CPU_HAS_DIRECT) {
+        skip("screen.direct", 1, "no safe way to the screen's memory");
+        return;
+    }
     show_warning("The screen flashes again, for about 5 seconds. Tap it to stop.");
     if (g_stop) return;
     if (!open_window(&s)) {
