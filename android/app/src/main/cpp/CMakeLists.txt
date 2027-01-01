@@ -426,3 +426,9 @@ target_compile_options(main PRIVATE -O2 -g
 target_link_libraries(main PRIVATE frondcore SDL2 SDL2main SDL2_image log z)
 # Calls inside libmain.so bind to its own functions at link time, with no PLT stub on each call into the core.
 target_link_options(main PRIVATE "-Wl,-Bsymbolic-functions")
+
+if(FROND_JIT_DIFFERENTIAL AND TARGET dynarmic)
+    add_executable(nokia-9210-boot-probe EXCLUDE_FROM_ALL "${FROND_DEV}/tools/nokia-9210-boot-probe.cpp")
+    target_compile_options(nokia-9210-boot-probe PRIVATE -O2 -g)
+    target_link_libraries(nokia-9210-boot-probe PRIVATE frondcore log z)
+endif()
