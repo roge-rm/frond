@@ -563,6 +563,7 @@ class MipsRunner {
 
     unsigned runBudget(MipsCpu& c, MipsBus::FlatRam ram, unsigned pa, unsigned left, uint32_t& last) {
         const unsigned budget = clockBudget();
+        if (!budget) return 0;
         const auto start = c.cost.cycles;
         [[maybe_unused]] const auto costs = c.bus.costs;
         const unsigned most = opClocks(c);
@@ -574,8 +575,12 @@ class MipsRunner {
         unsigned count = 0;
         for (;;) {
             auto elapsed = c.cost.cycles - start;
-            if (elapsed >= budget) break;
-            unsigned room = std::min({left - count, (budget - unsigned(elapsed)) / most, 128u});
+            // With board costs an instruction can start while any clocks are left, as in
+            // single steps. Only the last one runs past the grant.
+            if (costs ? elapsed > budget : elapsed >= budget) break;
+            unsigned fits = (budget - unsigned(elapsed)) / most;
+            if (costs) fits = std::max(fits, 1u);
+            unsigned room = std::min({left - count, fits, 128u});
             if (!room) break;
             unsigned pc = c.pc;
 #if defined(FROND_MIPS_REGION) && defined(__linux__) && defined(__aarch64__)
@@ -592,7 +597,7 @@ class MipsRunner {
             unsigned n = 0;
             bool fallback = true;
             if (dispatchEnabled) {
-                auto available = std::min(left - count, (budget - unsigned(elapsed)) / most);
+                auto available = std::min(left - count, fits);
 #if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
                 if (fast && dynTraceEnabled && !costs) {
                     n = dynSample(available)

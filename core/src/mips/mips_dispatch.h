@@ -430,7 +430,9 @@ static void scalarFetch(MipsCpu& c, unsigned pc, unsigned pa) {
     unsigned f = op & 63;
     if (!(op >> 26)) {
         if (!((f >= 16 && f <= 19) || (f >= 24 && f <= 31))) return false;
-        if (c.cost.mdReady > c.cost.cycles + 6 && (!end || c.cost.mdReady > end || !quickDispatch(c)))
+        // With board costs the caller has checked that this instruction can start.
+        if (!(end && c.bus.costs) && c.cost.mdReady > c.cost.cycles + 6 &&
+            (!end || c.cost.mdReady > end || !quickDispatch(c)))
             return false;
     } else {
         // Count needs the elapsed board clocks. Compare writes rearm the timer.
@@ -890,8 +892,8 @@ template<bool tracing = false, bool playback = false, bool quick = false>
         // for one trip of the longest loop shortcut.
         if (room < left && room - count < 40) {
             unsigned used = unsigned(t.cycles - initial) + clocks;
-            if (used >= budget) break;
-            room = count + std::min(left - count, (budget - used) / opClocks(c));
+            if (used > budget) break;
+            room = count + std::min(left - count, std::max(1u, (budget - used) / opClocks(c)));
         }
         if (count == room) break;
         if (!advance(next, linked)) break;
