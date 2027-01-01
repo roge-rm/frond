@@ -68,7 +68,7 @@ class UsbWifiRuntime {
         }
     }
     // A fresh slirp: host connections drop, the guest keeps its address and the link.
-    void resetRouter() { router=std::make_unique<frondNet::WifiRouter>(); }
+    void resetRouter() { router=std::make_unique<frondNet::WifiRouter>(); router->Wireless(); }
     // After a session load: a router kept from earlier Wi-Fi use starts again too, since its
     // timers ran on the old guest clock.
     void sessionLoaded() { if(router) resetRouter(); }

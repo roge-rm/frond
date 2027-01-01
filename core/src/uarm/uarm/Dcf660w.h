@@ -58,6 +58,7 @@ class Dcf660w {
     uint16_t ReadBap(Bap& bap);
     void WriteBap(Bap& bap, uint16_t value);
 
+    uint64_t generation{};
     Variant variant;
     uint8_t option{0};
     bool enabled{false}, associated{false}, networkAvailable{false};

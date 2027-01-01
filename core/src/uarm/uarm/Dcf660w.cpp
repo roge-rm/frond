@@ -1,4 +1,5 @@
 #include "Dcf660w.h"
+#include "net/PrismPrivacy.h"
 #include "machine_state_archive.h"
 #include "PalmPrismFrame.h"
 #include "wifi_access_point.h"
@@ -191,6 +192,7 @@ void Dcf660w::WriteAttribute(uint32_t address, uint8_t value) {
 bool Dcf660w::IrqAsserted() const { return IoConfigured() && (events & interruptMask); }
 
 uint16_t Dcf660w::ReadIo(uint32_t address) {
+    SetNetworkAvailable(networkAvailable);
     if (!IoConfigured()) return 0xffff;
     switch (address & 0x3f) {
         case 0x00: return status & 0x003f;
@@ -240,6 +242,8 @@ void Dcf660w::WriteIo(uint32_t address, uint16_t value) {
 }
 
 void Dcf660w::CompleteCommand(uint16_t command) {
+    prismPrivacy::lab().Trace("prism-command", command & 0x3f);
+    SetNetworkAvailable(networkAvailable);
     bool ok = true;
     const uint16_t code = command & 0x003f;
     switch (code) {
@@ -267,6 +271,7 @@ void Dcf660w::CompleteCommand(uint16_t command) {
     }
     status = code | (ok ? 0 : 0x7f00);
     events |= eventCommand;
+    prismPrivacy::lab().Trace("prism-event", events);
 }
 
 bool Dcf660w::Allocate(uint16_t size) {
@@ -300,7 +305,7 @@ bool Dcf660w::AccessRecord(uint16_t id, bool write) {
         if (id == 0xfce5 && value.size() != 38) return false;
         records[id] = std::move(value);
         if (id == 0xfce5 && variant != Variant::sychip) Scan(records[id]);
-        if (Sychip() && (id == 0xfc00 || id == 0xfc02 || id == 0xfc28 || id == 0xfc2a))
+        if (prismPrivacy::wep() || (Sychip() && (id == 0xfc00 || id == 0xfc02 || id == 0xfc28 || id == 0xfc2a)))
             EvaluateLink();
         return true;
     }
@@ -374,7 +379,8 @@ void Dcf660w::Acknowledge(uint16_t mask) {
 }
 
 void Dcf660w::SetNetworkAvailable(bool available) {
-    if (networkAvailable == available) return;
+    if (networkAvailable == available && generation == prismPrivacy::lab().generation) return;
+    generation = prismPrivacy::lab().generation;
     networkAvailable = available;
     EvaluateLink();
 }
@@ -386,16 +392,20 @@ void Dcf660w::EvaluateLink() {
     const auto privacy = records.find(0xfc28);
     const bool encrypted = Sychip() && privacy != records.end() &&
                            privacy->second.size() == 2 && (Word(privacy->second, 0) & 1);
-    const bool linked = enabled && networkAvailable && nameMatches && !encrypted &&
-                        Word(records.at(0xfc00), 0) == stationPort &&
-                        Word(records.at(0xfc2a), 0) == openAuthentication &&
-                        (variant != Variant::hermes || !Word(records.at(0xfc20), 0));
+    const auto auth = Word(records.at(0xfc2a), 0);
+    const bool accepted = prismPrivacy::wep()
+        ? (auth & 3) && prismPrivacy::matches(records, variant == Variant::hermes)
+        : prismPrivacy::lab().mode == "open" && !encrypted && auth == openAuthentication &&
+          (variant != Variant::hermes || !Word(records.at(0xfc20), 0));
+    const bool linked = enabled && networkAvailable && nameMatches && prismPrivacy::available() && accepted &&
+                        Word(records.at(0xfc00), 0) == stationPort;
     if (linked && !associated && Sychip()) {
         if (!associationDelay) associationDelay = sychipAssociationNs;
         return;
     }
     associationDelay = 0;
     if (associated == linked) return;
+    prismPrivacy::lab().Trace("prism-link", linked);
     associated = linked;
     if (!linked) {
         receiveFrames.clear();
@@ -405,6 +415,7 @@ void Dcf660w::EvaluateLink() {
 }
 
 bool Dcf660w::Advance(uint64_t elapsedNs) {
+    SetNetworkAvailable(networkAvailable);
     if (!associationDelay) return false;
     if (elapsedNs < associationDelay) {
         associationDelay -= uint32_t(elapsedNs);
@@ -425,19 +436,20 @@ void Dcf660w::QueueInfo(uint16_t type, const std::vector<uint8_t>& body) {
 }
 
 void Dcf660w::Scan(const std::vector<uint8_t>& request, uint16_t resultType) {
-    const bool hit = request.size() >= 2 && enabled && networkAvailable &&
-                     (Word(request, 0) & (1u << (WifiAccessPoint::apChannel - 1))) &&
+    const bool hit = request.size() >= 2 && enabled && networkAvailable && prismPrivacy::available() &&
+                     (Word(request, 0) & (1u << (prismPrivacy::channel() - 1))) &&
                      (request.size() < 6 || Word(request, 4) == 0 || Ssid(request, 4) == WifiAccessPoint::ssid);
     std::vector<uint8_t> body;
     if (resultType == 0xf101) body = Words({0, 1});  // Reserved word and scan reason.
     if (resultType == 0xf103) body = Words({uint16_t(hit), 0});
     if (hit) {
-        AppendWord(body, WifiAccessPoint::apChannel);
+        AppendWord(body, prismPrivacy::channel());
         AppendWord(body, 27);
-        AppendWord(body, 80);
+        AppendWord(body, prismPrivacy::signal(80));
         body.insert(body.end(), std::begin(WifiAccessPoint::bssid), std::end(WifiAccessPoint::bssid));
+        body.back() ^= prismPrivacy::lab().ap;
         AppendWord(body, 100);
-        AppendWord(body, 1);  // Infrastructure BSS, open authentication.
+        AppendWord(body, prismPrivacy::capabilities());
         const auto name = FrondSsid();
         body.insert(body.end(), name.begin(), name.end());
         const uint8_t rates[10] = {0x82, 0x84, 0x0b, 0x16};
@@ -451,14 +463,19 @@ void Dcf660w::Scan(const std::vector<uint8_t>& request, uint16_t resultType) {
 
 std::vector<uint8_t> Dcf660w::Record(uint16_t id) const {
     switch (id) {
+        case 0xfd4f: return prismPrivacy::wep() ? Words({1}) : records.at(id);
         case 0xfd40: return Words({!enabled ? firmwareDisabled : associated ? firmwareAssociated : firmwareListening});
         case 0xfd41: return associated ? FrondSsid() : std::vector<uint8_t>(34);
         case 0xfd42:
-            if (associated) return {std::begin(WifiAccessPoint::bssid), std::end(WifiAccessPoint::bssid)};
+            if (associated) {
+                std::vector<uint8_t> address(std::begin(WifiAccessPoint::bssid), std::end(WifiAccessPoint::bssid));
+                address.back() ^= prismPrivacy::lab().ap;
+                return address;
+            }
             return std::vector<uint8_t>(6);
-        case 0xfd43: return associated ? Words({53, 80, 27}) : std::vector<uint8_t>(6);
+        case 0xfd43: return associated ? Words({53, prismPrivacy::signal(80), 27}) : std::vector<uint8_t>(6);
         case 0xfd44: return Words({uint16_t(associated ? 8 : 0)});
-        case 0xfdc1: return Words({uint16_t(associated ? WifiAccessPoint::apChannel : 0)});
+        case 0xfdc1: return Words({uint16_t(associated ? prismPrivacy::channel() : 0)});
         default: {
             const auto it = records.find(id);
             return it == records.end() ? std::vector<uint8_t>{} : it->second;
@@ -499,16 +516,18 @@ bool Dcf660w::Transmit(uint16_t id, bool reclaim) {
         allocations.push_back(id);
         events |= eventAllocate;
     }
-    if (transmitFrame) transmitFrame(frame);
+    if (transmitFrame && !prismPrivacy::lab().Drop()) transmitFrame(frame);
     return true;
 }
 
 bool Dcf660w::ReceiveFrame(const std::vector<uint8_t>& frame) {
-    if (!Associated() || frame.size() < 14 || receiveFrames.size() >= maxReceiveQueue) return false;
+    SetNetworkAvailable(networkAvailable);
+    if (!Associated() || frame.size() < 14 || receiveFrames.size() >= maxReceiveQueue || prismPrivacy::lab().Drop()) return false;
     if (!(frame[0] & 1) && !std::equal(frame.begin(), frame.begin() + 6, records.at(0xfc01).begin()))
         return false;
     std::array<uint8_t, 6> bssid{};
     std::copy_n(WifiAccessPoint::bssid, bssid.size(), bssid.begin());
+    bssid.back() ^= prismPrivacy::lab().ap;
     auto descriptor = palmPrismFrame::Receive(frame, bssid);
     if (descriptor.empty()) return false;
     receiveFrames.push_back(std::move(descriptor));
@@ -625,6 +644,17 @@ bool Dcf660w::Load(const uint8_t* bytes, size_t size) {
     for (const auto& frame : candidate.infoFrames)
         if (frame.size() < 4 || 2u * (1u + Word(frame, 0)) != frame.size()) return false;
 
+    // Startup can select a different access point before the first radio poll.
+    candidate.generation = prismPrivacy::lab().generation;
+    const bool hadLink = candidate.associated;
+    if (hadLink || candidate.associationDelay) candidate.EvaluateLink();
+    if (hadLink && !candidate.associated) {
+        auto& info = candidate.infoFrames;
+        info.erase(std::remove_if(info.begin(), info.end(), [](const auto& packet) {
+            return packet.size() >= 6 && Word(packet, 2) == 0xf200 && Word(packet, 4) == 1;
+        }), info.end());
+        if (info.empty()) candidate.events &= ~eventInfo;
+    }
     candidate.transmitFrame = std::move(transmitFrame);
     *this = std::move(candidate);
     return true;

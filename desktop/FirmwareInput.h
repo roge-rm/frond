@@ -380,6 +380,24 @@ inline bool folds(Device device) { return device != Device::automatic && deviceT
 inline bool splitFirmware(Device device) { return isRita(device) || deviceTypeIsNokiaS80v25(int(device)) || int(device) == deviceTypeNokiaE90; }
 // The Network modes a device offers, as the core's network-mode names: none when it has no emulated network,
 // Disabled and Virtual Wi-Fi when it is Wi-Fi only (the Palm modes do nothing there), else all of them.
+inline const QStringList wifiModes{"open", "wep", "wpa", "wpa2", "mixed"};
+inline QStringList wifiSecurityModes(Device) {
+    // Enable each mode only after the stock driver joins and transfers data.
+    return {};
+}
+inline bool secureWifi(Device device) {
+    return !wifiSecurityModes(device).isEmpty();
+}
+inline QString wifiPasswordText(const QString& mode) {
+    return mode == "wep" ? QStringLiteral("ASCII key: Frond") : QStringLiteral("Password: FrondWifi");
+}
+inline QString wifiLabel(const QString& mode) {
+    if (mode == "wep") return QStringLiteral("WEP");
+    if (mode == "wpa") return QStringLiteral("WPA (TKIP)");
+    if (mode == "wpa2") return QStringLiteral("WPA2 (CCMP)");
+    if (mode == "mixed") return QStringLiteral("WPA + WPA2");
+    return QStringLiteral("Open");
+}
 inline QStringList networkModes(Device device) {
     // The Tungsten W and Nokia configure their mobile data in the guest.
     if (!runs(device, DeviceHardware5::network) || int(device) == deviceTypePalmTungstenW || folds(device)) return {};

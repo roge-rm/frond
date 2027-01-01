@@ -1766,6 +1766,22 @@ class RunningModel(
     }
 
     // Live, like the desktop's Network menu; changing it closes the Palm's connections.
+    fun changeWifiSecurity(mode: WifiSecurity) = device("Changing Wi-Fi security", "Couldn't change Wi-Fi security", false) { l ->
+        if (mode !in device.wifiSecurityModes) return@device "Wi-Fi security unavailable."
+        val reply = l.request("wifi-security", mode.id, timeoutSeconds = 30)
+        if (!reply.ok) return@device reply.message
+        val now = WifiSecurity.byId(reply.message) ?: return@device "Unknown Wi-Fi security mode."
+        activity.runOnUiThread { settings = settings.copy(wifiSecurity = now) }
+        try {
+            sessionId?.let { id ->
+                Sessions.updateSettings(activity.applicationContext, id) { it.copy(wifiSecurity = now) }
+            }
+            null
+        } catch (e: Exception) {
+            "Couldn't write the machine settings. Free some space and try again."
+        }
+    }
+
     fun changeNetwork(mode: NetworkMode) = device("Changing the network", "Couldn't change the network", false) { l ->
         val reply = l.request("network-mode", mode.id, timeoutSeconds = 30)
         if (!reply.ok) return@device reply.message

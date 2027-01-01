@@ -25,6 +25,7 @@ class HelenWifi {
         ap.ethernetOut = [this](const uint8_t* frame, size_t size) {
             if (hostPaused) return;
             if (!router) router = std::make_unique<frondNet::WifiRouter>();
+            router->Wireless();
             router->Input(frame, size, clockNs);
             pollAt = clockNs;
         };
@@ -98,7 +99,7 @@ class HelenWifi {
    private:
     // Three guest clocks in 20 ns on Helen.
     static uint64_t toNs(uint64_t clocks) { return clocks / 3 * 20 + clocks % 3 * 20 / 3; }
-    bool listening() const { return chip.listening() == WifiAccessPoint::apChannel; }
+    bool listening() const { return chip.listening() == WifiAccessPoint::channelNumber(); }
 
     Acx100 chip{Acx100::Board::nokia9500};
     WifiAccessPoint ap;

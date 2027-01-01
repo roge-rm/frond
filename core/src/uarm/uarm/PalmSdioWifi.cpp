@@ -9,6 +9,7 @@
 
 #include "NetworkSimulation.h"
 #include "net/WifiRouter.h"
+#include "net/PrismPrivacy.h"
 
 namespace {
 constexpr uint32_t commonCisAddress = 0x1000;
@@ -40,22 +41,25 @@ class PalmSdioWifi::Functions final : public SdioFunctions {
     void Poll(uint64_t now) {
         now_ = now;
         if (network.Frozen()) return;
+        ReconcileLink();
         if (!associated || !Wireless()) {
             router.reset();
             PublishReclaim();
             return;
         }
         if (now < nextPoll) return;
-        if (!router) router = std::make_unique<frondNet::WifiRouter>();
+        if (!router) { router = std::make_unique<frondNet::WifiRouter>(); router->Wireless(); }
         nextPoll = now + 1'000'000;
         router->Poll(now);
         if (events & eventReceive) return;
         std::vector<uint8_t> frame;
-        if (!router->Receive(frame)) {
+        if (!router->Receive(frame) || prismPrivacy::lab().Drop()) {
             PublishReclaim();
             return;
         }
-        auto descriptor = palmPrismFrame::Receive(frame, bssid);
+        auto address = bssid;
+        address.back() ^= prismPrivacy::lab().ap;
+        auto descriptor = palmPrismFrame::Receive(frame, address);
         if (descriptor.empty()) return;
         bapWrites[rxFid] = std::move(descriptor);
         events |= eventReceive;
@@ -191,6 +195,7 @@ class PalmSdioWifi::Functions final : public SdioFunctions {
             SetByte(command, reg, value);
             if (reg == 0) return true;
             if (!primary) return false;
+            prismPrivacy::lab().Trace("prism-sdio-command", command);
             switch (command) {
                 case 0x000b:
                 case 0x010b:
@@ -354,6 +359,21 @@ class PalmSdioWifi::Functions final : public SdioFunctions {
                (!station || primary) && (!associated || station);
     }
 
+    void ReconcileLink() {
+        if (generation != prismPrivacy::lab().generation || (associated && (!PrivacyMatches() || !prismPrivacy::available()))) {
+            generation = prismPrivacy::lab().generation;
+            if (associated) {
+                associated = false;
+                router.reset();
+                events &= ~eventReceive;
+                bapWrites.erase(rxFid);
+                bapWrites[infoFid] = {2, 0, 0, 0xf2, 2, 0};
+                events |= eventInfo;
+                UpdateIrq();
+            }
+        }
+    }
+
     void TakeHost(Functions& previous) { router = std::move(previous.router); }
     void DropHost() { router.reset(); }
 
@@ -403,8 +423,8 @@ class PalmSdioWifi::Functions final : public SdioFunctions {
             pendingReclaims.size() >= reclaimLimit) return false;
         auto frame = palmPrismFrame::Transmit(it->second, mac);
         if (frame.empty()) return false;
-        if (Wireless()) {
-            if (!router) router = std::make_unique<frondNet::WifiRouter>();
+        if (Wireless() && PrivacyMatches() && !prismPrivacy::lab().Drop()) {
+            if (!router) { router = std::make_unique<frondNet::WifiRouter>(); router->Wireless(); }
             router->Input(frame.data(), frame.size(), now_);
             TraceFrame("TX", frame);
         }
@@ -434,10 +454,17 @@ class PalmSdioWifi::Functions final : public SdioFunctions {
     std::unique_ptr<frondNet::WifiRouter> router;
     uint64_t now_ = 0, nextPoll = 0;
 
+    uint64_t generation{};
+    bool PrivacyMatches() const {
+        return prismPrivacy::lab().mode == "open" || prismPrivacy::matches(bapWrites, false, 4);
+    }
+    static uint8_t Channel() { return prismPrivacy::lab().ap ? prismPrivacy::channel() : 1; }
     void EvaluateLink() {
+        generation = prismPrivacy::lab().generation;
+        if (!PrivacyMatches()) { associated = false; return; }
         const auto desired = bapWrites.find(0xfc02);
         constexpr std::array<uint8_t, 5> ssid{'F', 'r', 'o', 'n', 'd'};
-        if (!Wireless() || desired == bapWrites.end() || desired->second.size() < 11 ||
+        if (!Wireless() || !prismPrivacy::available() || desired == bapWrites.end() || desired->second.size() < 11 ||
             desired->second[4] != ssid.size() || desired->second[5] != 0 ||
             !std::equal(ssid.begin(), ssid.end(), desired->second.begin() + 6)) return;
         associated = true;
@@ -458,15 +485,16 @@ class PalmSdioWifi::Functions final : public SdioFunctions {
                 break;
             case 0xfd42:
                 compatibilityRecord = {4, 0, 0x42, 0xfd, 2, 0, 0, 0, 0, 2};
+                compatibilityRecord.back() ^= prismPrivacy::lab().ap;
                 break;
             case 0xfd43:
-                compatibilityRecord = {4, 0, 0x43, 0xfd, 92, 0, 154, 0, 27, 0};
+                compatibilityRecord = {4, 0, 0x43, 0xfd, 92, 0, uint8_t(prismPrivacy::signal(154)), 0, 27, 0};
                 break;
             case 0xfd44:
                 compatibilityRecord = {2, 0, 0x44, 0xfd, 8, 0};
                 break;
             case 0xfdc1:
-                compatibilityRecord = {2, 0, 0xc1, 0xfd, 1, 0};
+                compatibilityRecord = {2, 0, 0xc1, 0xfd, Channel(), 0};
                 break;
             default:
                 return false;
@@ -476,13 +504,13 @@ class PalmSdioWifi::Functions final : public SdioFunctions {
     }
 
     void QueueScanResult() {
-        if (!Wireless()) {
+        if (!Wireless() || !prismPrivacy::available()) {
             bapWrites[infoFid] = {3, 0, 0x03, 0xf1, 64, 0, 0, 0};
             events |= eventInfo;
             return;
         }
 
-        // One open virtual AP and a 64-byte host-scan result.
+        // One virtual AP and a 64-byte host-scan result.
         bapWrites[infoFid] = {
             35, 0, 0x03, 0xf1, 64, 0, 0, 0,
             1, 0, 0xa1, 0xff, 0xd3, 0xff,
@@ -495,6 +523,11 @@ class PalmSdioWifi::Functions final : public SdioFunctions {
             0x82, 0x84, 0x0b, 0x16, 0, 0, 0, 0, 0, 0,
             2, 0, 0, 0,
         };
+        auto& record = bapWrites[infoFid];
+        record[8] = Channel();
+        record[12] = uint8_t(prismPrivacy::lab().signal - 5);
+        record[19] ^= prismPrivacy::lab().ap;
+        record[22] = prismPrivacy::capabilities();
         events |= eventInfo;
     }
 
@@ -521,6 +554,7 @@ class PalmSdioWifi::Functions final : public SdioFunctions {
 
     void UpdateIrq() {
         const bool next = (functionIrq != 0) && (events & interruptMask);
+        if (next) prismPrivacy::lab().Trace("prism-sdio-irq", events & interruptMask);
         if (card_) card_->SetPending(next ? 2 : 0);
     }
 
@@ -666,6 +700,7 @@ bool PalmSdioWifi::Load(SavestateLoader<ChunkType>& loader) {
         loader.NotifyError();
         return false;
     }
+    functions->ReconcileLink();
     return true;
 }
 

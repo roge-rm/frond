@@ -39,7 +39,7 @@ TosaWifi::TosaWifi(NetworkSimulation& config, GetEmuTime clock, std::function<vo
             !adapter.linkUp())
             return;
         if (hostDropPending) DropHost();
-        if (!router) router = std::make_unique<frondNet::WifiRouter>();
+        if (!router) { router = std::make_unique<frondNet::WifiRouter>(); router->Wireless(); }
         if (!router->Valid()) return;
         pollAt = time.getTimeF(time.userdata);
         router->Input(frame.data(), frame.size(), pollAt);

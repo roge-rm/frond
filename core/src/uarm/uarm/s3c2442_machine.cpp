@@ -1143,7 +1143,7 @@ void S3c2442Machine::wifiService() {
     if (!options.rx1950Board) return;
     if (wifiLiveWas) {
         wifi.advance(elapsedNs);
-        const bool listening = accessPointOn && wifi.listening() == WifiAccessPoint::apChannel;
+        const bool listening = accessPointOn && wifi.listening() == WifiAccessPoint::channelNumber();
         accessPoint.advance(elapsedNs, listening);
         wifi.advance(elapsedNs);
         wifiNext = std::min(wifi.nextEvent(), accessPoint.nextEvent(listening));

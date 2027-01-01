@@ -617,6 +617,7 @@ void SocHhe::ServiceWifi() {
     }
     if (!router || (wifiLinked && !card->linkUp())) {
         router = std::make_unique<frondNet::WifiRouter>();
+        router->Wireless();
         if (!router->Valid()) {
             router.reset();
             card->setTxSink({});

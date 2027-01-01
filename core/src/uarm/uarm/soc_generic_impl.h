@@ -75,6 +75,7 @@ void SocGeneric<T>::Reset() {
     paceBreakSyscall = 0;
     SoC::Reset();
 
+    const std::string security = networkSimulation.GetWifiSecurity();
     const auto networkMode = std::string(networkSimulation.GetModeName());
     const bool keyboardAttached = KeyboardAttached();
     const bool gamepadAttached = GamepadAttached();
@@ -90,6 +91,7 @@ void SocGeneric<T>::Reset() {
         ERR("failed to restore power-on state");
 
     networkSimulation.SetMode(networkMode);
+    networkSimulation.SetWifiSecurity(security);
     networkSimulation.Reset();
     AttachKeyboard(keyboardAttached);
     // The pad stays plugged in; the rebooted ROM has forgotten it until its next press.
@@ -121,7 +123,7 @@ void SocGeneric<T>::DumpMMU() {
 template <class T>
 bool SocGeneric<T>::Save() {
     Defer discard([&] { this->DiscardMemoryStickSaveImage(); });
-    if (deviceTypeIsClieTg5(GetDeviceType())) savestate->Reset();
+    if (deviceTypeIsClieTg5(GetDeviceType()) || networkSimulation.RefreshWifiLayout()) savestate->Reset();
     return savestate->Save(*this);
 }
 

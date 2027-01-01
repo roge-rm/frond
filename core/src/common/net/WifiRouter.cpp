@@ -1,4 +1,5 @@
 #include "WifiRouter.h"
+#include "WifiLab.h"
 #include <arpa/inet.h>
 #ifndef _WIN32
 #include <sys/un.h>
@@ -55,6 +56,29 @@ struct WifiRouter::Impl {
         int64_t deadline{-1};
     };
     uint64_t now{};
+    bool wireless{};
+    struct Delayed {
+        uint64_t due;
+        std::vector<uint8_t> data;
+    };
+    std::deque<Delayed> tx, rx;
+    uint64_t txFree{}, rxFree{}, generation{};
+    void SyncLink() {
+        const auto& lab = WifiLab::Current();
+        if (generation == lab.generation && !lab.sleep && lab.online) return;
+        generation = lab.generation;
+        tx.clear();
+        rx.clear();
+        incoming.clear();
+        txFree = rxFree = 0;
+    }
+    uint64_t Due(size_t size, uint64_t& available, const std::deque<Delayed>& queue) {
+        const auto& lab = WifiLab::Current();
+        available = std::max(now, available);
+        if (lab.kbps) available += (size * 8000000ULL + lab.kbps - 1) / lab.kbps;
+        uint64_t due = available + uint64_t(lab.latencyMs) * 1000000;
+        return queue.empty() ? due : std::max(queue.back().due, due);
+    }
     Slirp* slirp{};
     std::string unixListener;
     SlirpCb callbacks{};
@@ -134,7 +158,24 @@ WifiRouter::WifiRouter(const RouterLayout& layout, std::shared_ptr<frondSync::Ac
 WifiRouter::~WifiRouter() = default;
 bool WifiRouter::ActiveSyncControlConnected() const { return impl->activeSync.ControlConnected(); }
 bool WifiRouter::Valid() const { return impl->slirp; }
+void WifiRouter::Wireless() { impl->wireless = true; }
 void WifiRouter::Input(const uint8_t* data, size_t size, uint64_t now) {
+    if (size < 14 || size > 1518) return;
+    if (impl->wireless) {
+        impl->SyncLink();
+        const auto& lab = WifiLab::Current();
+        if (lab.sleep || !lab.online) return;
+        if (lab.latencyMs || lab.kbps || !impl->tx.empty()) {
+            impl->now = now;
+            auto& queue = impl->tx;
+            if (queue.size() < queueLimit)
+                queue.push_back({impl->Due(size, impl->txFree, queue), {data, data + size}});
+            return;
+        }
+    }
+    Deliver(data, size, now);
+}
+void WifiRouter::Deliver(const uint8_t* data, size_t size, uint64_t now) {
     if (!Valid() || size < 14 || size > 1518) return;
     impl->now = now;
     if (auto answer = WakeupFrame(data, size); !answer.empty()) {
@@ -156,6 +197,14 @@ void WifiRouter::Input(const uint8_t* data, size_t size, uint64_t now) {
 void WifiRouter::Poll(uint64_t now) {
     if (!Valid()) return;
     impl->now = now;
+    if (impl->wireless) {
+        impl->SyncLink();
+        while (!impl->tx.empty() && impl->tx.front().due <= now) {
+            const auto& frame = impl->tx.front().data;
+            Deliver(frame.data(), frame.size(), now);
+            impl->tx.pop_front();
+        }
+    }
     std::vector<Impl::Timer*> due;
     for (auto* timer : impl->timers)
         if (timer->deadline >= 0 && uint64_t(timer->deadline) <= now / 1000000)
@@ -213,6 +262,22 @@ int WifiRouter::AddUnixTcpForward(const std::string& path, uint32_t guest, uint1
 #endif
 }
 bool WifiRouter::Receive(std::vector<uint8_t>& bytes) {
+    if (impl->wireless) {
+        impl->SyncLink();
+        const auto& lab = WifiLab::Current();
+        auto& queue = impl->rx;
+        if (lab.latencyMs || lab.kbps || !queue.empty()) {
+            while (!impl->incoming.empty() && queue.size() < queueLimit) {
+                auto& frame = impl->incoming.front();
+                queue.push_back({impl->Due(frame.size(), impl->rxFree, queue), std::move(frame)});
+                impl->incoming.pop_front();
+            }
+            if (queue.empty() || queue.front().due > impl->now) return false;
+            bytes = std::move(queue.front().data);
+            queue.pop_front();
+            return true;
+        }
+    }
     if (impl->incoming.empty()) return false;
     bytes = std::move(impl->incoming.front());
     impl->incoming.pop_front();

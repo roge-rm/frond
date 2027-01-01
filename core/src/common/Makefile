@@ -152,6 +152,7 @@ LIBRARY_NATIVE = $(FROND_CORE_OBJ_DIR)libcommon.a
 # libslirp behind PPP and Wi-Fi, a library of its own so only the cores link libslirp.
 LIBRARY_NET = $(FROND_CORE_OBJ_DIR)libcommon-net.a
 OBJECTS_NET = $(BUILDDIR_NATIVE)/net/SlirpIp.o $(BUILDDIR_NATIVE)/net/WifiRouter.o $(BUILDDIR_NATIVE)/net/DesktopLink.o \
+	$(BUILDDIR_NATIVE)/net/WifiAuthenticator.o $(BUILDDIR_NATIVE)/net/WifiFrames.o $(BUILDDIR_NATIVE)/aes.o \
 	$(BUILDDIR_NATIVE)/web/K163.o $(BUILDDIR_NATIVE)/web/SpinCrypto.o $(BUILDDIR_NATIVE)/web/SpinPki.o \
 	$(BUILDDIR_NATIVE)/web/SpinSession.o $(BUILDDIR_NATIVE)/web/SpinTls.o $(BUILDDIR_NATIVE)/web/WebService.o \
 	$(BUILDDIR_NATIVE)/web/CurlFetcher.o $(BUILDDIR_NATIVE)/web/HtmlToWmlc.o $(BUILDDIR_NATIVE)/web/WebText.o \
@@ -167,6 +168,10 @@ endif
 bin: $(LIBRARY_NATIVE)
 
 net: $(LIBRARY_NET)
+
+wifi_vendor = ../../../vendor/dynarmic
+vpath aes.cpp $(wifi_vendor)/src/dynarmic/common/crypto
+$(BUILDDIR_NATIVE)/aes.o $(BUILDDIR_NATIVE)/net/WifiAuthenticator.o $(BUILDDIR_NATIVE)/net/WifiFrames.o: CXXFLAGS_NATIVE_EXTRA += -I$(wifi_vendor)/src -I$(wifi_vendor)/externals/mcl/include
 
 $(OBJECTS_NET): CXXFLAGS_NATIVE_EXTRA += $(shell pkg-config --cflags slirp)
 # The desktop's page fetcher. Only binaries that install it (frond-68k) link libcurl.

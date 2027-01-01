@@ -135,6 +135,7 @@ enum class ChunkType : uint32_t {
     palmSdioWifi = 0x10100,
     libertasSdio = 0x10110,
     treoUsbBluetooth = 0x10120,
+    wifiSecurity = 0x10130,
 };
 
 inline ChunkType operator+(ChunkType chunkType, uint32_t index) {

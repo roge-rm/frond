@@ -25,6 +25,7 @@
 #include "BackgroundJob.h"
 #include "BoardLab.h"
 #include "Commands.h"
+#include "WifiSecurity.h"
 #include "DesktopMatches.h"
 #include "device_profile5.h"
 #include "ReadOnlyGuest.h"
@@ -2194,7 +2195,7 @@ class DesktopControl {
             command == "ms-mkdir" || command == "ms-delete" || command == "ms-rename";
         const bool fileCommand = command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "sd-insert" || command == "sd-export" || command == "sd2-insert" || command == "sd2-export" || command == "ms-insert" || command == "ms-export" || command == "input-replay";
         if (fileCommand && !frondPosix::IsAbsolutePath(path)) return {false, "argument", "An absolute file path is required."};
-        if (!fileCommand && !msFilesCommand && command != "fold" && command != "sd-create" && command != "ms-create" && command != "sd-put-in" && command != "ms-put-in" && command != "sd2-create" && command != "sd2-put-in" && command != "ms-read-only" && command != "launch-app" && command != "delete-db" && command != "db-list" && command != "network-mode" && command != "hardware-lab" && command != "keyboard-attach" && command != "keyboard-key" && command != "gamepad" && command != "gamepad-key" && command != "controller-map" && command != "rumble" && command != "app-active" && command != "serial-mode" && command != "usb-mode" && command != "irda-mode" && command != "irprinter" && command != "serialprinter" && command != "wprt-printer" && command != "printer" && command != "bluetooth-mode" && command != "pc-link-mode" && command != "sound-mode" && command != "display" && command != "microphone-mode" && command != "camera-mode" && command != "hold" && command != "phone-power" && command != "phone-sim" && command != "phone-signal" && command != "battery" && command != "rita-flip" && command != "zaurus-lid" && command != "treo-lid" && command != "swivel" && command != "zaurus-battery-door" && command != "ipaq-battery-door" && command != "headphones" && command != "headphones-preference" && command != "zaurus-remote" && command != "zaurus-remote-key" && command != "cradle-button" && command != "voice-key" && command != "cradle" && command != "speed" && command != "sync-profile" && command != "sync-start" && command != "activesync-start" && command != "activesync-answer" && !path.empty()) return {false, "argument", "This command takes no argument."};
+        if (!fileCommand && !msFilesCommand && command != "fold" && command != "sd-create" && command != "ms-create" && command != "sd-put-in" && command != "ms-put-in" && command != "sd2-create" && command != "sd2-put-in" && command != "ms-read-only" && command != "launch-app" && command != "delete-db" && command != "db-list" && command != "network-mode" && command != "hardware-lab" && command != "wifi-security" && command != "wifi-fault" && command != "wifi-lab" && command != "keyboard-attach" && command != "keyboard-key" && command != "gamepad" && command != "gamepad-key" && command != "controller-map" && command != "rumble" && command != "app-active" && command != "serial-mode" && command != "usb-mode" && command != "irda-mode" && command != "irprinter" && command != "serialprinter" && command != "wprt-printer" && command != "printer" && command != "bluetooth-mode" && command != "pc-link-mode" && command != "sound-mode" && command != "display" && command != "microphone-mode" && command != "camera-mode" && command != "hold" && command != "phone-power" && command != "phone-sim" && command != "phone-signal" && command != "battery" && command != "rita-flip" && command != "zaurus-lid" && command != "treo-lid" && command != "swivel" && command != "zaurus-battery-door" && command != "ipaq-battery-door" && command != "headphones" && command != "headphones-preference" && command != "zaurus-remote" && command != "zaurus-remote-key" && command != "cradle-button" && command != "voice-key" && command != "cradle" && command != "speed" && command != "sync-profile" && command != "sync-start" && command != "activesync-start" && command != "activesync-answer" && !path.empty()) return {false, "argument", "This command takes no argument."};
         if (command == "install") {
             if (dynamic_cast<RitaSoc*>(ctx.soc)) return phoneJob(ctx, command, path, job);
             if (X51v(ctx.soc)) {
@@ -2944,6 +2945,26 @@ class DesktopControl {
             cancelReplacedSyncPress(ctx);
             if (!started) return {false, "usb", ctx.usbError};
             return {true, "usb", UsbState(ctx)};
+        }
+        if (command == "wifi-lab") {
+            if (!supportsWifiSecurity(ctx.soc->GetDeviceType()))
+                return {false, "unsupported", "Wi-Fi unavailable on this machine."};
+            if (!frondNet::WifiLab::Current().Set(path))
+                return {false, "argument", "Invalid Wi-Fi test condition."};
+            return {true, "wifi-lab", path};
+        }
+        if (command == "wifi-fault") {
+            const auto result = wifiFault(*ctx.soc, path);
+            if (result == WifiTestResult::argument) return {false, "argument", "Unknown Wi-Fi test."};
+            if (result == WifiTestResult::unavailable) return {false, "unsupported", "Wi-Fi test unavailable."};
+            return {true, "wifi-fault", path};
+        }
+        if (command == "wifi-security" || command == "wifi-security-state") {
+            if (!supportsWifiSecurity(ctx.soc->GetDeviceType()))
+                return {false, "unsupported", "Wi-Fi security unavailable on this machine."};
+            if (command == "wifi-security" && !setWifiSecurity(*ctx.soc, path))
+                return {false, "argument", "Unknown Wi-Fi security mode."};
+            return {true, "wifi-security", frondNet::WifiLab::Current().mode};
         }
         if (command == "hardware-lab") {
             if (!frondLab::SetBoard(*ctx.soc, ctx.serialUart && !ctx.serialPort, path))
