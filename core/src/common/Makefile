@@ -16,6 +16,7 @@ SOURCE_CXX = 						\
 	CardImage.cpp 					\
 	CardVolume.cpp 					\
 	CPCrc.cpp 						\
+	debug/Debugger.cpp					\
 	RndisHost.cpp					\
 	UsbDrive.cpp					\
 	GunzipContext.cpp 				\

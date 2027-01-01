@@ -173,6 +173,7 @@ struct Options {
     optional<string> sd;
     bool pcCard = false;
     optional<unsigned int> gdbPort;
+    optional<string> faultHistory, faultHistoryFile;
     optional<unsigned int> mips; // MHz of the core clock; unset follows the device's own clock (Original).
     optional<string> speed;      // --speed: original, a Faster multiplier (2x) or uncapped
     bool disableAudio;
@@ -3676,6 +3677,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool pxaTungsten = deviceTypeIsPxaTungsten5(deviceType);
         const bool fastByDefault = be300 || collie || a300 || rita || helen || pxaTungsten || tungstenT || zaurus || revo || deviceType == deviceTypeZire31 || z22 || treo || treoStaged || t5 || lifeDrive || mde || h4350 || x51v || rx5915 || ipaq210 || clieHhe || n8x0;
         const bool fastEngine = options.engine.value_or(fastByDefault ? "fast" : "exact") == "fast";
+        if ((options.faultHistory || options.faultHistoryFile) && deviceType != deviceTypeHp360lx) {
+            cerr << "--fault-history is for the HP 360LX" << endl;
+            return false;
+        }
         if (be300 && (options.gdbPort || options.mips)) {
             cerr << "The BE-300 uses its own clock and has no GDB server." << endl;
             return false;
@@ -4534,8 +4539,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             else free(nor.data);
             nor = {};
         } else if (board == DeviceBoard5::sh7707HpLx) {
-            if (options.gdbPort || options.lowLatencyQueue) {
-                cerr << "--gdb and --low-latency-queue are unavailable on the HP 360LX" << endl;
+            if (options.lowLatencyQueue) {
+                cerr << "--low-latency-queue is unavailable on the HP 360LX" << endl;
                 return false;
             }
             cpuSetFastEngine(false);
@@ -4545,6 +4550,14 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             if (sessionDevice == deviceTypeInvalid) delete[] image;
             else free(nor.data);
             nor = {};
+            if (options.gdbPort || options.faultHistory) {
+                std::string error;
+                if (!hp->StartDebugger({options.gdbPort, options.faultHistory.value_or(""),
+                                        options.faultHistoryFile.value_or("")}, error)) {
+                    cerr << "HP 360LX debugger: " << error << endl;
+                    return false;
+                }
+            }
             if (fastEngine && !hp->FastEngine()) cerr << "HP 360LX: the Fast engine is unavailable, running Exact" << endl;
         } else if (deviceTypeIsPsionEpoc5(deviceType)) {
             if (options.gdbPort || options.experimentalFastAudio || options.lowLatencyQueue) {
@@ -6875,9 +6888,17 @@ int main(int argc, char** argv) {
         .implicit_value(true);
 
     program.add_argument("--gdb")
-        .help("wait for native ARM/Thumb GDB on 127.0.0.1 (port 1..65535)")
+        .help("wait for ARM/Thumb or SH-3 GDB on 127.0.0.1 (port 1..65535)")
         .metavar("<port>")
         .scan<'u', unsigned int>();
+
+    program.add_argument("--fault-history")
+        .help("HP 360LX: write the last instructions when the guest takes one of these faults, such as address,illegal")
+        .metavar("<faults>");
+
+    program.add_argument("--fault-history-file")
+        .help("file for --fault-history; default: the terminal")
+        .metavar("<file>");
 
     program.add_argument("--mips")
         .help("fixed core clock in MHz; default: the device's own clock (Original)")
@@ -7172,6 +7193,8 @@ int main(int argc, char** argv) {
                        .sd = pcCard ? pcCard : program.present("--sd"),
                        .pcCard = bool(pcCard),
                        .gdbPort = program.present<unsigned int>("--gdb"),
+                       .faultHistory = program.present("--fault-history"),
+                       .faultHistoryFile = program.present("--fault-history-file"),
                        .mips = program.present<unsigned int>("--mips"),
                        .speed = program.present("--speed"),
                        .disableAudio = program.get<bool>("--no-sound"),

@@ -394,6 +394,13 @@ SocHpLx::SocHpLx(std::vector<uint8_t> rom, bool emulatedTime, bool fastEngine)
 
 SocHpLx::~SocHpLx() = default;
 
+bool SocHpLx::StartDebugger(const Debug::Options& options, std::string& error) {
+    debugger = std::make_unique<HpLx::MachineDebugger>(machine);
+    if (debugger->start(options, error)) return true;
+    debugger.reset();
+    return false;
+}
+
 void SocHpLx::ClearInputAndFrame() {
     if (serial) serial->Replaced();
     if (infrared) infrared->Replaced();
@@ -574,6 +581,7 @@ void SocHpLx::PumpInput() {
 }
 
 uint64_t SocHpLx::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
+    if (debugger && Halted()) debugger->halted(StopText());
     if (Halted() || !maxCycles || !cyclesPerSecond) return maxCycles;
     const uint64_t hz = CoreHz();
     const uint64_t start = machine.ticks();
@@ -596,8 +604,10 @@ uint64_t SocHpLx::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
             }
             do {
                 const auto budget = uint64_t(stop - (machine.ticks() - start));
-                if (machine.step(budget, true) == Sh7707::Soc::Step::busFault) {
+                const auto result = debugger ? debugger->step(budget) : machine.step(budget, true);
+                if (result == Sh7707::Soc::Step::busFault) {
                     machine.flushClocks();
+                    if (debugger) debugger->halted(StopText());
                     return maxCycles;
                 }
             } while (machine.ticks() - start < stop);

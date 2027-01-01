@@ -601,14 +601,14 @@ Sh7707::Soc::Step Machine::step(uint64_t budgetTicks, bool batchClocks) {
         uint64_t budget;
     };
     const auto pc = chip.cpu().registers().pc;
-    const auto loop = delayLoop && pc == delayLoopAddress ? Sh3::RomLoop::delay :
+    const auto loop = debugStep ? Sh3::RomLoop::none : delayLoop && pc == delayLoopAddress ? Sh3::RomLoop::delay :
                       fillLoop && pc == fillLoopAddress ? Sh3::RomLoop::fill : Sh3::RomLoop::none;
     constexpr uint64_t delayLoopLimit = 65536;
     const uint64_t limit = loop == Sh3::RomLoop::delay ? delayLoopLimit :
                            (loop == Sh3::RomLoop::none && fastOn) ? 1024 : 256;
     Context context{*this, rates, std::min(budgetTicks, limit)};
     // Both engines run the block runner; Exact keeps its shorter step limit.
-    const auto result = chip.step(runnerOn, {&context, [](void* opaque) {
+    const auto result = chip.step(runnerOn && !debugStep, {&context, [](void* opaque) {
         const auto& context = *static_cast<Context*>(opaque);
         auto& machine = context.machine;
         if (context.budget < 2) return 0u;
@@ -618,7 +618,7 @@ Sh7707::Soc::Step Machine::step(uint64_t budgetTicks, bool batchClocks) {
         // requested stop tick. This also preserves the probe's end-of-run state.
         const auto budget = 2 * context.budget - (now & 1) - 1;
         return unsigned(std::min(budget, machine.executionDeadline - now) / machine.lastRunningHalfTicks);
-    }, loop, !singleStep});
+    }, loop, !singleStep && !debugStep});
     if (result == Sh7707::Soc::Step::retired) {
         const auto& cpu = chip.cpu();
         retiredCount += cpu.retiredInstructions();

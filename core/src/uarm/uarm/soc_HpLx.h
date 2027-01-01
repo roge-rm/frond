@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SoC.h"
+#include "hplx_debugger.h"
 #include "hplx_machine.h"
 
 class SocHpLx final : public SoC {
@@ -18,6 +19,8 @@ class SocHpLx final : public SoC {
     bool SetCfInPcCard(bool value);
     bool CfInPcCard() const { return cfInPcCard; }
     std::string PcCardState() const;
+    // A GDB server and fault history, for the machine's lifetime.
+    bool StartDebugger(const Debug::Options& options, std::string& error);
     bool FastEngine() const { return machine.fastEngine(); }
     uint64_t BoardTicks() const { return machine.ticks(); }
     uint64_t RetiredInstructions() const { return machine.retiredInstructions(); }
@@ -72,6 +75,7 @@ class SocHpLx final : public SoC {
     struct InfraredPort;
     struct PcCard;
     HpLx::Machine machine;
+    std::unique_ptr<HpLx::MachineDebugger> debugger;
     std::unique_ptr<SerialPort> serial;
     std::unique_ptr<InfraredPort> infrared;
     std::unique_ptr<PcCard> pcCard;

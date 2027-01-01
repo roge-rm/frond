@@ -248,6 +248,18 @@ void Cpu::setRegisters(const Registers& registers) {
     memory.clearFetchPair();
 }
 
+void Cpu::debugRegisters(const Registers& registers) {
+    if (registers.pc != state.pc) {
+        delay = {};
+        memory.clearFetchPair();
+    }
+    const auto sr = state.sr;
+    state = registers;
+    state.sr = sr;
+    state.ssr &= srMask;
+    setStatus(registers.sr);
+}
+
 bool Cpu::privileged() const { return state.sr & srMD; }
 
 bool Cpu::t() const { return state.sr & srT; }
