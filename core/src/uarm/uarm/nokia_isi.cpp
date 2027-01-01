@@ -1,8 +1,6 @@
 #include "nokia_isi.h"
 
 #include <algorithm>
-#include <cstdio>
-#include <cstdlib>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -127,8 +125,6 @@ void NokiaIsi::setSender(Send callback, void* context) {
 
 void NokiaIsi::reply(const Request& request, uint8_t id, std::vector<uint8_t> data) {
     const auto* message = request.message;
-    if (std::getenv("FROND_E90_ISI"))
-        std::fprintf(stderr, "isi tx res=%02x replyid=%02x to_req_id=%02x\n", message[resource], id, request.id());
     const size_t counted = header - toObject + data.size();
     data.insert(data.begin(), {message[media], message[fromDevice], message[toDevice], message[resource],
                                uint8_t(counted), uint8_t(counted >> 8), message[fromObject], message[toObject],
@@ -139,13 +135,6 @@ void NokiaIsi::reply(const Request& request, uint8_t id, std::vector<uint8_t> da
 void NokiaIsi::receive(const uint8_t* message, size_t size, uint64_t now) {
     if (size < header) return;
     const Request request{message, size, now};
-    // FROND_E90_ISI: log every incoming ISI message. An rx with no matching "isi tx" is unanswered,
-    // i.e. a resource/sub-command this model does not handle - e.g. a DSecEngine secure request.
-    if (std::getenv("FROND_E90_ISI"))
-        std::fprintf(stderr, "isi rx res=%02x id=%02x to=%02x from=%02x size=%zu data=%02x%02x%02x%02x now=%llu\n",
-                     message[resource], request.id(), message[toObject], message[fromObject], size,
-                     request.data(0), request.data(1), request.data(2), request.data(3),
-                     static_cast<unsigned long long>(now));
     // The guest's notice that it had no use for a message. Answering one makes it send another.
     constexpr uint8_t commonMessage = 0xf0;
     if (request.id() == commonMessage) return;

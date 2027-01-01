@@ -57,7 +57,13 @@ class Omap2420 {
     // Loads an inflated Symbian core at symbianLoad and starts it at +0x200 in SVC. The core is linked
     // at virtual 0x80000000 and keeps reserved blocks in the RAM below its load address.
     static constexpr uint32_t symbianLoad = ramBase + 0x100000;
-    struct SymbianCore { bool sim = false; };
+    struct SymbianCore {
+        bool sim = false;
+        // Two records the E90's loader leaves in RAM for its secure side, at most certificatesMax and
+        // protectedAppsMax bytes.
+        std::vector<uint8_t> certificates = {}, protectedApps = {};
+    };
+    static constexpr uint32_t certificatesMax = 0x1000, protectedAppsMax = 0xdd00;
     Omap2420(SymbianCore, const std::vector<uint8_t>& core, std::vector<uint8_t> oneNand,
              Engine engine = Engine::automatic);
     ~Omap2420();
@@ -65,7 +71,6 @@ class Omap2420 {
     void reboot(const std::vector<uint8_t>& kernel, const std::vector<Partition>& partitions,
                 const std::string& commandLine, bool fast, bool powerCycle);
     NAND* flashStorage() const;
-    void traceFlashWrites();
     void powerOnFlash();
     uint64_t instructions() const;
     bool canSaveLive() const;
@@ -95,12 +100,8 @@ class Omap2420 {
     void forwardClock(uint64_t seconds);
     void setHeadphones(bool inserted);
     void setUsbCable(bool connected);
-    // Probe only, off by default: backs the E90 on-chip ROM with zeros and version 0x1026 at 0x1104.
     bool setE90InnerKey(unsigned number, bool pressed);
     void setE90LidOpen(bool open);
-    void setE90SecureStub(bool on);
-    // Probe only: return early from runUntil when an armed native-PC break fires (for ROM-call bypass).
-    void setE90SecureBypass(bool on);
     UsbDevicePort usbPort();
     void setUsbHostPeripheral(Pxa270Ohci* peripheral);
     void setTemperature(int milliCelsius);

@@ -627,6 +627,7 @@ struct ArmCpu {
     bool armv6k;
     bool arm1136ExactOptimisations;
     bool arm1136ExactRam;
+    uint32_t arm1136CallStop;  // With the Thumb bit, 0 for none.
     ArmVfpV2 vfpV2;
 
     template <typename T>

@@ -1,7 +1,6 @@
 #include "omap_onenand.h"
 
 #include <algorithm>
-#include <cstdio>
 #include <cstring>
 #include <stdexcept>
 #include <utility>
@@ -268,10 +267,6 @@ bool OmapOneNand::transferPage(bool writing, bool spareOnly) {
         if (!spareOnly && !(sysConfig1 & 0x200))
             for (unsigned i = 0; i < count; ++i)
                 mainEcc(flashMain + i * sectorBytes, flashSpare + i * sectorSpare + 8);
-        if (watchCycle != UINT64_MAX)
-            std::fprintf(stderr, "nandwr page=%u block=%u unit=%u spareOnly=%d cyc=%llu\n",
-                         page, block(), page / pagesPerBlock, spareOnly ? 1 : 0,
-                         (unsigned long long)watchCycle);
         return nandProgramRawPage(nand, page, transfer.data());
     }
     if (!spareOnly) std::copy_n(flashMain, count * sectorBytes, main);
@@ -342,9 +337,6 @@ void OmapOneNand::command(uint16_t value) {
                 pendingErase.fill(blocks);
                 if (!nandEraseRawBlock(nand, block() * pagesPerBlock)) ok = false;
             }
-            if (watchCycle != UINT64_MAX)
-                std::fprintf(stderr, "nanderase block=%u cyc=%llu\n", block(),
-                             (unsigned long long)watchCycle);
             break;
         case 0x71:
             interrupt |= irqRead;

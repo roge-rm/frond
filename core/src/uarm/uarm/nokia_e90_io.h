@@ -112,8 +112,8 @@ class NokiaE90Io {
     }
 
    private:
-    static void tracePacket(const char* direction, const std::vector<uint8_t>& packet) {
-        if (packet.size() < NokiaIsi::header || !std::getenv("FROND_E90_ISI")) return;
+    void tracePacket(const char* direction, const std::vector<uint8_t>& packet) const {
+        if (!trace || packet.size() < NokiaIsi::header) return;
         std::fprintf(stderr, "E90 ISI %s resource=%02x id=%02x length=%02x%02x bytes=%zu\n",
                      direction, packet[3], packet[9], packet[5], packet[4], packet.size());
         for (const uint8_t byte : packet) std::fprintf(stderr, "%02x", byte);
@@ -121,7 +121,7 @@ class NokiaE90Io {
     }
 
     static void receivePacket(void* context, const std::vector<uint8_t>& packet, uint64_t now) {
-        tracePacket("request", packet);
+        static_cast<NokiaE90Io*>(context)->tracePacket("request", packet);
         if (packet.size() < NokiaIsi::header) return;
         const unsigned length = packet[NokiaIsi::length] | (unsigned(packet[NokiaIsi::length + 1]) << 8);
         const size_t size = NokiaIsi::toObject + length;
@@ -170,8 +170,6 @@ class NokiaE90Io {
         }
         if (packet[3] == 0 && packet[6] == 76 && size == 12 &&
             (packet[9] == 1 || packet[9] == 7) && packet[10] <= 75) {
-            if (std::getenv("FROND_E90_ISI"))
-                std::fprintf(stderr, "E90 ISC channel=%02x type=%02x\n", packet[10], packet[11]);
             // Assign each ISC channel a distinct object outside the multiplexer.
             sendPacket(context, {0, 0, 0, 0, 7, 0, 0, 76, packet[8], 2, packet[10],
                                  uint8_t(0x80 + packet[10]), 0}, now);
@@ -213,7 +211,7 @@ class NokiaE90Io {
             packet.resize(16, 0);
             packet[4] = 10;
         }
-        tracePacket("reply", packet);
+        static_cast<NokiaE90Io*>(context)->tracePacket("reply", packet);
         static_cast<NokiaE90Io*>(context)->ssi.queueE90(std::move(packet));
     }
 
@@ -295,6 +293,7 @@ class NokiaE90Io {
     }
 
     ArmMem& memory;
+    const bool trace = std::getenv("FROND_E90_ISI") != nullptr;  // Logs the messages to and from the phone side.
     omap2420::Interrupts intc;
     std::array<bool, 2> claimed{};
     std::array<omap2420::Gpio, 4> gpio{};

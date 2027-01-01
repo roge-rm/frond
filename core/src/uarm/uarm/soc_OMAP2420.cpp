@@ -27,6 +27,7 @@
 #include "omap_onenand.h"
 #include "nokia_e90_dsp_bridge.h"
 #include "nokia_e90_io.h"
+#include "nokia_e90_secure.h"
 #include "patch_dispatch.h"
 #include "pxa270_OHCI.h"
 #include "system_state.h"
@@ -233,15 +234,14 @@ struct Omap2420::Impl {
     uint32_t pendingMmcDma = 0;
     SerialHostHooks serial{};
     UnsupportedAccess unsupported = nullptr;
-    bool e90SecureStub = false;
-    bool e90SecureBypass = false;  // Probe only: stop the run loop when a native-PC break fires.
+    bool e90Secure = false;  // Answers the E90's secure calls. Follows from the core, so a save doesn't need it.
     void* traceContext = nullptr;
     uint64_t cycle = 0, idle = 0;
     bool irq = false, fiq = false;
 
     Impl(Model model, const std::vector<uint8_t>& kernel, std::vector<uint8_t> oneNand,
          const std::vector<Partition>& partitions, const std::string& commandLine, std::vector<uint8_t> otp,
-         bool symbianCore = false)
+         const SymbianCore* symbianCore = nullptr)
         : bluetooth(cpuHz, model == Model::n810 ? "Nokia N810" : "Nokia N800", btAddress(model),
                     NokiaH4Radio::Firmware::csr),
           consoleUart(commandLine.find("console=ttyS1") != std::string::npos ? 2 : 0),
@@ -293,6 +293,7 @@ struct Omap2420::Impl {
             // The SSI version field is provisional.
             e90 = std::make_unique<NokiaE90Io>(*mem, 0x10000fff);
             e90->setModemPower(true, 0);
+            e90->setSim(symbianCore->sim);
             spi[0].attach(2, {&e90->innerPanel(),
                               [](void* device, bool selected) { static_cast<Omap2420Display*>(device)->selectPanel(selected); },
                               [](void* device, uint32_t word, unsigned bits, bool read) {
@@ -327,6 +328,14 @@ struct Omap2420::Impl {
         ramSetNoFramebuffer(dspMemory.get());
         if (symbianCore) {
             std::memcpy(dram.data.buffer + symbianLoad - ramBase, kernel.data(), kernel.size());
+            // The records keep the places the stock loader gives them.
+            constexpr uint32_t certificatesAddress = ramBase + 0xf0000, protectedAppsAddress = ramBase + 0xf1000;
+            const auto& certificates = symbianCore->certificates;
+            const auto& apps = symbianCore->protectedApps;
+            if (certificates.size() > certificatesMax || apps.size() > protectedAppsMax)
+                throw std::invalid_argument("invalid E90 boot record size");
+            std::copy(certificates.begin(), certificates.end(), dram.data.buffer + certificatesAddress - ramBase);
+            std::copy(apps.begin(), apps.end(), dram.data.buffer + protectedAppsAddress - ramBase);
         } else {
             std::memcpy(dram.data.buffer + tagsAddress - ramBase, tags.bytes.data(), tags.bytes.size());
             std::memcpy(dram.data.buffer + kernelAddress - ramBase, kernel.data(), kernel.size());
@@ -358,7 +367,11 @@ struct Omap2420::Impl {
         patchDispatchSetCpu(patches.get(), core.get());
         cpuArm920EnableWait(core.get());
         cpuSetAbortLogLimit(core.get(), true);
-        if (symbianCore) return;  // The core's bootstrap takes no register arguments.
+        if (symbianCore) {
+            e90Secure = nokiaE90Secure::knownCore(kernel);
+            if (e90Secure) cpuArm1136SetCallStop(core.get(), nokiaE90Secure::gateway);
+            return;  // The core's bootstrap takes no register arguments.
+        }
         cpuSetReg(core.get(), 0, 0);
         cpuSetReg(core.get(), 1, model == Model::n800 ? 1271 : 1548);
         cpuSetReg(core.get(), 2, tagsAddress);
@@ -941,12 +954,6 @@ struct Omap2420::Impl {
                 self.updateInterrupts();
                 return true;
             }
-            if (self.e90SecureStub && self.e90 && !write && address < 0xc000) {
-                auto* out = static_cast<uint8_t*>(data);
-                for (unsigned i = 0; i < size; ++i)  // Little-endian 0x00001026 at 0x1104.
-                    out[i] = address + i == 0x1104 ? 0x26 : address + i == 0x1105 ? 0x10 : 0;
-                return true;
-            }
             if (self.e90 && self.unsupported && !write && address < 0x10000)
                 self.unsupported(self.traceContext, {cpuGetRegExternal(self.core.get(), 15), address, 0, size, false});
             return false;
@@ -1000,8 +1007,7 @@ Omap2420::Omap2420(Model model, const std::vector<uint8_t>& kernel, uint8_t* one
 
 Omap2420::Omap2420(SymbianCore options, const std::vector<uint8_t>& core, std::vector<uint8_t> oneNand, Engine engine)
     : impl(std::make_unique<Impl>(Model::n800, core, std::move(oneNand), std::vector<Partition>{}, std::string{},
-                                 std::vector<uint8_t>{}, true)) {
-    impl->e90->setSim(options.sim);
+                                 std::vector<uint8_t>{}, &options)) {
     if (!setFast(engine != Engine::exact)) {
         if (engine == Engine::fast) throw std::runtime_error("ARM1136 Fast engine is unavailable");
         setFast(false);
@@ -1023,9 +1029,6 @@ void Omap2420::reboot(const std::vector<uint8_t>& kernel, const std::vector<Part
         else impl->flash->warmReset();
     }
     setFast(fast);
-}
-void Omap2420::traceFlashWrites() {
-    if (impl->flash) impl->flash->watchCycle = cycles();
 }
 
 NAND* Omap2420::flashStorage() const { return impl->flash ? impl->flash->storage() : nullptr; }
@@ -1275,8 +1278,6 @@ bool Omap2420::setE90InnerKey(unsigned number, bool pressed) {
 void Omap2420::setE90LidOpen(bool open) {
     if (impl->e90) impl->e90->setLidOpen(open);
 }
-void Omap2420::setE90SecureStub(bool on) { impl->e90SecureStub = on; }
-void Omap2420::setE90SecureBypass(bool on) { impl->e90SecureBypass = on; }
 
 void Omap2420::setUnsupportedAccess(UnsupportedAccess callback, void* context) {
     impl->unsupported = callback;
@@ -1291,6 +1292,9 @@ static void runOmap2420Until(Board& board, ArmCpu* cpu, uint64_t end, Sample sam
     const uint32_t* regs = cpuGetRegisters(cpu);
     while (board.cycle < end) {
         board.tick(board.cycle);
+        // The kernel gets there from ARM code, which ends a batch in both engines.
+        if (regs[15] == nokiaE90Secure::gateway && board.e90Secure && cpuIsThumb(cpu) && nokiaE90Secure::answer(cpu))
+            continue;
         const uint64_t next = std::min(end, std::max(board.nextEvent(), board.cycle + 1));
         if (cpuArm920Waiting(cpu)) {
             board.idle += next - board.cycle;
@@ -1308,8 +1312,6 @@ static void runOmap2420Until(Board& board, ArmCpu* cpu, uint64_t end, Sample sam
         const auto ran = cpuCycleAnyKind(cpu, budget);
         board.cycle += ran ? ran : 1;
         sample(ran, regs[15]);
-        // Probe bypass: hand control back when the armed native-PC break fires at the ROM entry.
-        if (board.e90SecureBypass && (cpuGetSlowPathReason(cpu) & SLOW_PATH_REASON_NATIVE_PC)) break;
     }
     board.tick(board.cycle);
 }

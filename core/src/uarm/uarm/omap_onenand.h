@@ -29,8 +29,6 @@ public:
 
     bool access(uint32_t offset, uint_fast8_t size, bool write, void* value);
     bool irq() const;
-
-    uint64_t watchCycle = UINT64_MAX;  // Approximate cycle for the probe’s write log.
     bool readRegisters(uint32_t offset, unsigned size, void* value) const;
     const uint8_t* mainReadPage(uint32_t offset) const {
         return !readId && (offset == 0 || offset == 4096) ? mainWindow.data() + offset : nullptr;
