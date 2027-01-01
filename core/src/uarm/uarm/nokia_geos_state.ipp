@@ -6,6 +6,7 @@ constexpr uint32_t BoardStateWithBatteryIndicator = 10;
 constexpr uint32_t BoardStateWithClockAlert = 11;
 constexpr uint32_t BoardStateWithE3g = 12;
 constexpr uint32_t BoardStateWithCoverHistory = 13;
+constexpr uint32_t BoardStateWithCoverMemory = 14;
 constexpr uint32_t BoardStateWithData = 8;
 constexpr uint32_t BoardStateWithVoice = 7;
 constexpr uint32_t BoardStateBeforeVoice = 6;
@@ -118,16 +119,34 @@ template <class Archive> void Board::stateFields(Archive& a, uint32_t version) {
     if (version >= BoardStateWithCoverHistory) {
         for (auto& entries : coverHistory) {
             uint8_t count = entries.size();
-            a.Do8(count).Require(count <= coverHistoryLength, "9000 cover call history length");
+            a.Do8(count).Require(count <= coverHistoryLength, "GEOS cover call history length");
             if (!a.ok()) return;
             entries.resize(count);
             for (auto& number : entries)
                 a.DoString(number, coverNumberLength)
                     .Require(!number.empty() && number.find_first_not_of("+0123456789*#") == number.npos,
-                             "9000 cover call number");
+                             "GEOS cover call number");
         }
     } else if constexpr (Archive::loading) {
         for (auto& entries : coverHistory) entries.clear();
+    }
+    if (version >= BoardStateWithCoverMemory) {
+        a.DoBool(silent);
+        for (auto* list : {&coverBook, &coverMessages}) {
+            uint8_t count = list->size();
+            a.Do8(count).Require(count <= coverHistoryLength, "GEOS cover memory length");
+            if (!a.ok()) return;
+            list->resize(count);
+            for (auto& item : *list) {
+                a.DoString(item, list == &coverBook ? coverDigits.size() : 180);
+                a.Require(!item.empty() && (list != &coverBook || item.find_first_not_of("0123456789*#") == item.npos),
+                          "GEOS cover entry");
+            }
+        }
+    } else if constexpr (Archive::loading) {
+        silent = false;
+        coverBook.clear();
+        coverMessages.clear();
     }
     if constexpr (Archive::loading) {
         closeCoverMenu();
@@ -148,7 +167,11 @@ template <class Archive> void Board::stateFields(Archive& a, uint32_t version) {
 std::vector<uint8_t> Board::saveState() {
     std::vector<uint8_t> bytes;
     const auto section = isE3g() ? E3gBoardSection : BoardSection;
-    const auto version = isE3g() ? BoardStateWithCoverHistory : BoardStateWithClockAlert;
+    // Saves without call history still open in earlier 9110 builds.
+    const bool history = std::any_of(coverHistory.begin(), coverHistory.end(),
+                                     [](const auto& entries) { return !entries.empty(); });
+    const auto version = silent || !coverBook.empty() || !coverMessages.empty() ? BoardStateWithCoverMemory :
+                         isE3g() || history ? BoardStateWithCoverHistory : BoardStateWithClockAlert;
     StateContainerWriter archive(bytes, version, stateLayoutMix(14695981039346656037ull, section), 0);
     auto payload = archive.begin(section, version);
     stateFields(payload, version);
@@ -160,13 +183,14 @@ std::vector<uint8_t> Board::saveState() {
 bool Board::loadState(const std::vector<uint8_t>& bytes) {
     StateContainerReader archive;
     const auto sectionId = isE3g() ? E3gBoardSection : BoardSection;
-    const auto version = isE3g() ? BoardStateWithCoverHistory : BoardStateWithClockAlert;
+    const auto version = BoardStateWithCoverMemory;
     const auto layout = isE3g() ? stateLayoutMix(14695981039346656037ull, sectionId) : BoardLayout;
-    const size_t coverHistoryBytes = isE3g() ? coverHistory.size() * (1 + coverHistoryLength * (4 + coverNumberLength)) : 0;
-    const size_t otherStateLimit = 16384 + coverHistoryBytes;
+    const size_t coverHistoryBytes = coverHistory.size() * (1 + coverHistoryLength * (4 + coverNumberLength));
+    const size_t otherStateLimit = 16384 + coverHistoryBytes + coverHistoryLength * (180 + 12 + 8);
     if (bytes.size() > osFlash.size() + userFlash.size() + ram.size() + RbusPeer::vserCapacity + otherStateLimit ||
         archive.open(bytes.data(), bytes.size()) != StateContainerError::ok ||
         (archive.coreRevision < (isE3g() ? BoardStateWithE3g : BoardStateBeforeVoice) || archive.coreRevision > version) ||
+        (!isE3g() && archive.coreRevision == BoardStateWithE3g) ||
         archive.layoutFingerprint != layout || archive.flags != 0) return false;
     const auto* section = archive.find(sectionId);
     if (!section || section->version != archive.coreRevision) return false;
@@ -208,9 +232,12 @@ void Board::powerCycle() {
     reset.coverDigits = coverDigits;
     reset.coverLength = coverLength;
     reset.coverHistory = coverHistory;
+    reset.coverBook = coverBook;
+    reset.coverMessages = coverMessages;
+    reset.silent = silent;
     std::vector<uint8_t> bytes;
     StateWriter writer(bytes);
-    const auto version = isE3g() ? BoardStateWithCoverHistory : BoardStateWithClockAlert;
+    const auto version = BoardStateWithCoverMemory;
     reset.stateFields(writer, version);
     StateReader reader(bytes.data(), bytes.size());
     stateFields(reader, version);

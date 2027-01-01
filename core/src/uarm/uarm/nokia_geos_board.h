@@ -92,6 +92,7 @@ public:
     bool queueIncomingFax(std::vector<uint8_t> page);
     void disableCircuitData();
     bool circuitDataEnabled() const { return bool(circuitData); }
+    bool setMessaging(std::shared_ptr<frondRadio::MessagingRouter> router, std::string_view number);
     void setPhonePeer(std::unique_ptr<frondRadio::CellularLink> peer);
     bool reportOutgoingCallStarted(uint8_t slot, uint8_t kind, std::string_view number) {
         return phonePowered && phone.sendOutgoingCallStarted(slot, kind, number);
@@ -275,7 +276,12 @@ private:
     uint16_t coverKeys = 0;
     uint8_t coverLength = 0;
     std::array<uint8_t, 12> coverDigits{};
-    enum class CoverPage : uint8_t { dial, menu, number, calls, help };
+    enum class CoverPage : uint8_t { dial, menu, number, calls, help, book, messages, sim, ring };
+    static constexpr size_t coverOptions = 8;
+    std::vector<std::string> coverBook, coverMessages;
+    std::string offeredText;
+    size_t coverOffset = 0;
+    bool silent = false;
     enum class CoverCallKind : uint8_t { dialled, received, missed };
     static constexpr size_t coverHistoryLength = 20, coverNumberLength = 24;
     std::array<std::vector<std::string>, 3> coverHistory;
@@ -302,6 +308,7 @@ private:
     const AudioInputSource* microphone = nullptr;
     bool deskAudio = false;
     bool callAudio = false;
+    uint64_t ringStartFrame = UINT64_MAX;
     void syncCallAudio();
     uint64_t clockAlertAt = UINT64_MAX;
     void resetSpeakerOutput();

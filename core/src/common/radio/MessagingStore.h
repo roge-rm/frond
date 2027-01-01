@@ -40,6 +40,7 @@ public:
     Result Submit(std::string_view destination, MessageKind kind, std::vector<uint8_t> pdu) override;
     std::optional<Delivery> Pending(std::string_view destination) const override;
     uint64_t PollInterval() const override { return 250'000'000; }
+    bool Reject(std::string_view destination, uint64_t id) override;
     bool Acknowledge(std::string_view destination, uint64_t id) override;
     bool SendText(std::string_view recipient, std::string_view text);
     bool Discard(uint64_t id);

@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "NokiaGeosControls.h"
+#include "NokiaGeosConnections.h"
 #include "NokiaTerminalLine.h"
 #include "SoC.h"
 #include "communicator_image.h"
@@ -117,6 +118,9 @@ public:
     HostInfraredPort* InfraredHostPort() override { return &board; }
     AudioInputDemand MicrophoneDemand() override { return board.microphoneDemand(); }
     void SetMicrophoneSource(const AudioInputSource* source) override { board.setMicrophoneSource(source); }
+    bool SetMessaging(std::shared_ptr<frondRadio::MessagingRouter> router, std::string_view number) {
+        return board.setMessaging(std::move(router), number);
+    }
     void SetPhonePeer(std::unique_ptr<frondRadio::CellularLink> peer) {
         board.setPhonePeer(std::move(peer));
     }
@@ -219,7 +223,7 @@ public:
             const char key = code >= 0x02 && code <= 0x0a ? char('1' + code - 0x02)
                 : code == 0x0b ? '0' : code == 0x0e ? '\b' : 0;
             if (key) board.setCoverKey(key, down);
-            else if (isNokiaE3g(type)) {
+            else {
                 using Button = frond::nokiaGeos::Board::CoverButton;
                 switch (code) {
                     case 0xc8: board.setCoverButton(Button::up, down); return true;
@@ -261,6 +265,10 @@ public:
         dirty = true;
     }
     bool HardResetSupported() const override { return false; }
+    bool PcComUses(DeviceHardware5 port) const {
+        if (port == DeviceHardware5::infrared) return bool(pccomInfrared);
+        return port == DeviceHardware5::serial && (pccomQuery || (pccom && !pccomInfrared));
+    }
     bool OpenPcComQuery(std::string pattern, std::filesystem::path destination) {
         if (pccom || pccomQuery) return false;
         auto query = std::make_unique<frond::nokiaGeos::PcComQuery>(std::move(pattern), !destination.empty());
@@ -653,10 +661,13 @@ private:
         if (key == keyIdLid) {
             if (down) SetLidOpen(!LidOpen());
         } else if (!LidOpen()) {
-            if (auto cover = nokiaGeosCoverKey(key)) board.setCoverKey(*cover, down);
-            else if (down && (key == communicatorPhoneKey(6) || key == communicatorPhoneKey(7)))
-                board.coverCall(key == communicatorPhoneKey(7));
-            else if (isNokiaE3g(type)) {
+            const bool e3g = isNokiaE3g(type);
+            const auto call = communicatorPhoneKey(e3g ? 6 : 3);
+            const auto end = communicatorPhoneKey(e3g ? 7 : 5);
+            if (auto cover = nokiaGeosCoverKey(key, e3g)) board.setCoverKey(*cover, down);
+            else if (key == call || key == end) {
+                if (down) board.coverCall(key == end);
+            } else {
                 using Button = frond::nokiaGeos::Board::CoverButton;
                 switch (int(key) - int(communicatorPhoneKey(0))) {
                     case 0: board.setCoverButton(Button::left, down); break;
@@ -664,6 +675,7 @@ private:
                     case 2: board.setCoverButton(Button::right, down); break;
                     case 4: board.setCoverButton(Button::down, down); break;
                     case 5: board.setCoverButton(Button::help, down); break;
+                    case 6: board.setCoverButton(Button::left, down); break;
                 }
             }
         } else if (auto matrix = isNokiaE3g(type) ? nokiaE3gMatrixKey(key) : nokiaGeosMatrixKey(key)) {

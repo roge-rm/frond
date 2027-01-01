@@ -795,11 +795,15 @@ bool HostSerial::Connected() const { return impl->shared && impl->shared->connec
 std::string HostSerial::Endpoint() const { return impl->endpoint; }
 
 std::string HostSerial::Describe() const {
+    if (impl->config.kind == Kind::hostTty) {
+        if (impl->restart) return "host suspended";
+        if (impl->shared) return Connected() ? "host connected" : "host waiting";
+    }
     if (!impl->shared) return impl->restart ? Format(impl->config)+" suspended" :
         impl->error.empty()?"off":"off error: "+impl->error;
     if (impl->config.kind == Kind::syncManager) return "sync " + frondSync::SyncManager::Get().Status().Describe();
     const auto kind = impl->config.kind;
-    const char* name = kind == Kind::pty ? "pty " : kind == Kind::unixSocket ? "unix " : kind == Kind::hostTty ? "host " : "tcp ";
+    const char* name = kind == Kind::pty ? "pty " : kind == Kind::unixSocket ? "unix " : "tcp ";
     return std::string(name) +
            impl->endpoint +
            (Connected() ? " connected" : " waiting");

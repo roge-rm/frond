@@ -104,6 +104,9 @@ void frondGuestAttentionChanged(int ledColour, bool vibrate, bool lamp);
 #include "magiccap_image.h"
 #include "MagicCapSoc.h"
 #include "NokiaGeosSoc.h"
+#if __has_include("radio/MessagingCentre.h")
+#include "radio/MessagingCentre.h"
+#endif
 #include "gles_hle.h"
 #include "lifedrive_import.h"
 #include "treo600_import.h"
@@ -3543,7 +3546,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool magicCap = deviceType == deviceTypeMagicLinkPic2000 || deviceType == deviceTypeMotorolaEnvoy;
         const bool geos = isNokiaGeosRunner(deviceType);
         if (serialConfig.kind == HostSerial::Kind::hostTty && !geos) {
-            cerr << "--serial " << *options.serial << " requires a Nokia 9110, Nokia 9110i or Original MessagePad" << endl;
+            cerr << "--serial host:PATH requires a Nokia GEOS Communicator or Original MessagePad" << endl;
             return false;
         }
         if (geos && infraredPrinter && !deviceProfileInfraredPrinter5(*deviceProfile5(deviceType))) {
@@ -3579,9 +3582,14 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const auto pccomOperations = int(bool(options.pcComFiles)) + int(bool(options.pcComBackup)) +
             int(bool(options.pcComContacts)) +
             int(bool(options.pcComRestore)) + int(options.pcComListDrives) + int(bool(options.pcComList)) + int(bool(options.pcComGet));
-        if (geos && serialConfig.kind != HostSerial::Kind::off &&
-            (pccomOperations || serialConfig.kind == HostSerial::Kind::syncManager)) {
-            cerr << "Choose a raw Nokia serial connection or a PCCom operation" << endl;
+        if (geos && options.serial && frond::nokiaGeos::route(deviceType, DeviceHardware5::serial,
+                *options.serial, pccomOperations && !options.pcComInfrared, true) != frondConnection::Result::Ready) {
+            cerr << "The Nokia cable is busy or this serial connection is unavailable." << endl;
+            return false;
+        }
+        if (geos && options.infrared && frond::nokiaGeos::route(deviceType, DeviceHardware5::infrared,
+                *options.infrared, options.pcComInfrared) != frondConnection::Result::Ready) {
+            cerr << "The Nokia infrared port is busy or this connection is unavailable." << endl;
             return false;
         }
         if (pccomOperations > 1 || (options.pcComBackup && options.pcComBackup->empty()) ||
@@ -4577,6 +4585,18 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 }
                 machine->SetPhonePeer(std::move(peer));
             }
+            if (options.messagingFolder && options.messagingMachine) {
+                constexpr frondRadio::MessagingCapabilities smsOnly{true, false};
+#if __has_include("radio/MessagingCentre.h")
+                auto radio = frondRadio::MessagingCentre::Attach(*options.messagingFolder, *options.messagingMachine, smsOnly);
+                if (!radio || !machine->SetMessaging(radio->router, radio->number))
+#else
+                auto store = frondRadio::MessagingStore::Open(*options.messagingFolder);
+                const auto number = store ? store->Register(*options.messagingMachine, smsOnly) : string{};
+                if (number.empty() || !store->Acquire(number) || !machine->SetMessaging(store, number))
+#endif
+                    cerr << "Messaging Centre is unavailable for this session" << endl;
+            }
             if (options.pcComFiles) {
                 const auto error = machine->StagePcComFiles(*options.pcComFiles, options.pcComInfrared);
                 if (!error.empty()) {
@@ -5462,7 +5482,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 cerr << "This serial connection takes off, pty, tcp:PORT or unix:PATH" << endl;
                 return false;
             }
-            if (!capabilities.serial && !options.ipaqUart && !magicCap && !geos) {
+            if (!capabilities.serial && !options.ipaqUart && !magicCap) {
                 cerr << "--serial is not available on this device" << endl;
                 return false;
             }
@@ -7010,7 +7030,7 @@ int main(int argc, char** argv) {
               "(tcp:PORT), a Unix socket (unix:PATH, in a 0700 folder you own), one client at a time, or the "
               "built-in sync manager (sync), the Hayes modem (modem), or a printer on a Psion "
               "(printer for raw serial, plp-printer for Printer via PC). "
-              "The Nokia 9110, 9110i and Original MessagePad accept a POSIX tty (host:PATH). "
+              "Nokia GEOS Communicators and the Original MessagePad accept a POSIX tty (host:PATH). "
               "The Original MessagePad also takes LocalTalk over UDP (localtalk[:IPv4]). Default off")
         .metavar("<off|pty|tcp:PORT|unix:PATH|host:PATH|localtalk[:IPv4]|sync|modem|printer|plp-printer>");
 

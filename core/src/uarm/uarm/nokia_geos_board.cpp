@@ -1,5 +1,6 @@
 #include "nokia_geos_board.h"
 #include "nokia_geos_sms.h"
+#include "radio/VirtualSim.h"
 #include "nokia_geos_clock.h"
 #include "machine_state_archive.h"
 #include "audio_queue.h"
@@ -282,6 +283,12 @@ void Board::pollCircuitData() {
     if (data.pending && phone.sendVser(data.output.data(), data.pending)) data.pending = 0;
 }
 
+bool Board::setMessaging(std::shared_ptr<frondRadio::MessagingRouter> router, std::string_view number) {
+    if (!voiceLine.SetMessaging(std::move(router), number, {true, false})) return false;
+    voiceDeadline = timerCycles;
+    return true;
+}
+
 void Board::setPhonePeer(std::unique_ptr<frondRadio::CellularLink> peer) {
     if (voiceLine.Linked()) resetSmsTransfer();
     voiceLine.SetLink(std::move(peer));
@@ -295,7 +302,7 @@ void Board::clearVoiceConnection() {
     guestVoiceConnected = false;
     deskAudio = false;
     syncCallAudio();
-    voiceDeadline = voiceLine.Linked() || guestVoiceSlot || smsSubmitReply ? timerCycles : UINT64_MAX;
+    voiceDeadline = voiceLine.Connected() || guestVoiceSlot || smsSubmitReply ? timerCycles : UINT64_MAX;
 }
 
 void Board::receivePhoneByte(uint8_t byte) {
@@ -319,7 +326,7 @@ void Board::receivePhoneByte(uint8_t byte) {
         resetCircuitData();
     }
     if (phone.eciReceived() != eci) {
-        if (voiceLine.Linked()) phone.answerEmptyVirtualSimQuery();
+        if (voiceLine.Connected()) phone.answerEmptyVirtualSimQuery();
         const auto count = phone.lastEciFieldCount();
         if (phone.lastEciStartsClockAlert()) {
             flushSpeaker();
@@ -337,10 +344,17 @@ void Board::receivePhoneByte(uint8_t byte) {
             }
         }
         if (phone.lastEci() == 8011 && phone.lastEciFieldCount() == 1 && smsOffered) {
-            if (phone.lastEciFields()[0] == 1) voiceLine.AcceptSms();
+            if (phone.lastEciFields()[0] == 1) {
+                voiceLine.AcceptSms();
+                if (!offeredText.empty()) {
+                    if (coverMessages.size() == coverHistoryLength) coverMessages.pop_back();
+                    coverMessages.insert(coverMessages.begin(), offeredText);
+                    coverOffset = 0;
+                }
+            }
             else smsRetryAt = timerCycles + 5 * cpuClock();
             smsOffered = false;
-        } else if (phone.lastEci() == 8101 && voiceLine.Linked() && !smsSubmitReply) {
+        } else if (phone.lastEci() == 8101 && voiceLine.Connected() && !smsSubmitReply) {
             const auto message = sms::submit(phone.lastEciFields(), phone.lastEciFieldCount(), e3g);
             using Result = frondRadio::MessagingRouter::Result;
             smsSubmitReply = !message.empty() && voiceLine.SendSms(message) == Result::Accepted ? 1 : 2;
@@ -350,12 +364,14 @@ void Board::receivePhoneByte(uint8_t byte) {
     if (phone.eciReceived() != eci && phone.lastEci() == 2012 && phone.lastEciFieldCount() == 1 &&
         guestVoiceSlot && phone.lastEciFields()[0] == guestVoiceSlot && voiceLine.Answer()) {
         rememberCoverCall(CoverCallKind::received, voiceLine.PeerNumber());
+        syncCallAudio();
         voiceDeadline = timerCycles + cpuClock() / 100;
     }
     if (phone.hangupRequests() != hangups && guestVoiceSlot == phone.lastHangupSlot()) {
         if (voiceLine.State() == frondRadio::PhoneLine::Call::Incoming)
             rememberCoverCall(CoverCallKind::missed, voiceLine.PeerNumber());
         voiceLine.HangUp();
+        syncCallAudio();
         voiceDeadline = timerCycles + cpuClock() / 100;
     }
     if (phone.dialRequests() == dials || guestVoiceSlot) return;
@@ -423,10 +439,11 @@ void Board::pollVoice() {
             break;
     }
     syncCallAudio();
-    if (!voiceLine.Linked() && !guestVoiceSlot && !smsSubmitReply) voiceDeadline = UINT64_MAX;
+    if (!voiceLine.Connected() && !guestVoiceSlot && !smsSubmitReply) voiceDeadline = UINT64_MAX;
 }
 
 void Board::resetSmsTransfer() {
+    offeredText.clear();
     smsOffered = false;
     smsReady = smsSubmitReply = 0;
     smsRetryAt = 0;
@@ -434,7 +451,7 @@ void Board::resetSmsTransfer() {
 
 void Board::pollSms() {
     if (smsSubmitReply && phone.sendSmsSubmitResult(smsSubmitReply == 1)) smsSubmitReply = 0;
-    if (!voiceLine.Linked()) return;
+    if (!voiceLine.Connected()) return;
     if (smsReady == 0 && phone.sendDataPhonePowered()) ++smsReady;
     else if (smsReady == 1 && phone.sendDataNetworkRegistered()) ++smsReady;
     if (smsReady != 2 || smsOffered || timerCycles < smsRetryAt) return;
@@ -442,11 +459,15 @@ void Board::pollSms() {
     if (!message) return;
     std::array<uint8_t, sms::incomingBytes> fields;
     if (!sms::delivery(*message, fields)) {
-        // The peer has no error reply for data that cannot be shown by GEOS.
-        voiceLine.AcceptSms();
+        voiceLine.RejectSms();
         return;
     }
     smsOffered = phone.sendSmsDelivery(fields);
+    if (smsOffered) {
+        offeredText = reinterpret_cast<const char*>(fields.data() + 5);
+        offeredText += " ";
+        offeredText.append(reinterpret_cast<const char*>(fields.data() + 62), fields[60]);
+    }
 }
 
 bool Board::CablePort::Attach(Read read, Write write, Active active, Detached detached, void* context) {
@@ -591,8 +612,10 @@ void Board::setMicrophoneSource(const AudioInputSource* source) {
 
 void Board::syncCallAudio() {
     const bool enabled = voiceLine.VoiceActive() && (!lidOpened || deskAudio);
-    if (callAudio == enabled) return;
+    const bool ringing = !silent && voiceLine.State() == frondRadio::PhoneLine::Call::Incoming;
+    if (callAudio == enabled && ringing == (ringStartFrame != UINT64_MAX)) return;
     flushSpeaker();
+    ringStartFrame = ringing ? speakerFramesBefore(timerCycles, cpuClock()) : UINT64_MAX;
     callAudio = enabled;
     callVoice.Reset();
 }
@@ -629,6 +652,14 @@ void Board::flushSpeaker() {
             // The phone-side alert uses a plain beep, in half-second bursts.
             const auto phase = (speakerFrame - alertStart) % SpeakerRate;
             if (phase < SpeakerRate / 2) sample += (phase * 880 * 2 / SpeakerRate) % 2 ? -4096 : 4096;
+        }
+        if (speakerFrame >= ringStartFrame) {
+            // The phone rings for one second in three, alternating two pitches.
+            const auto phase = (speakerFrame - ringStartFrame) % (3 * SpeakerRate);
+            if (phase < SpeakerRate) {
+                const unsigned frequency = (phase * 10 / SpeakerRate) % 2 ? 1200 : 900;
+                sample += (phase * frequency * 2 / SpeakerRate) % 2 ? -4096 : 4096;
+            }
         }
         if (callAudio) {
             callVoice.Mix(&sample, 1, [this] {
@@ -895,7 +926,10 @@ void Board::setCoverKey(char key, bool pressed) {
     if (coverKeys & bit) return;
     coverKeys |= bit;
     if (coverPage != CoverPage::dial) {
-        if (index == 12) closeCoverMenu();
+        if (index == 12 && coverPage == CoverPage::book && !coverLength && !coverBook.empty()) {
+            coverBook.erase(coverBook.begin() + coverCallIndex);
+            coverCallIndex = 0;
+        } else if (index == 12) closeCoverMenu();
         return;
     }
     if (index == 12) {
@@ -912,7 +946,7 @@ void Board::closeCoverMenu() {
 }
 
 void Board::rememberCoverCall(CoverCallKind kind, std::string_view number) {
-    if (!isE3g() || number.empty() || number.size() > coverNumberLength ||
+    if (number.empty() || number.size() > coverNumberLength ||
         number.find_first_not_of("+0123456789*#") != number.npos) return;
     auto& list = coverHistory[unsigned(kind)];
     if (list.size() == coverHistoryLength) list.pop_back();
@@ -920,11 +954,12 @@ void Board::rememberCoverCall(CoverCallKind kind, std::string_view number) {
 }
 
 const std::vector<std::string>& Board::coverCallList() const {
+    if (coverPage == CoverPage::book) return coverBook;
     return coverHistory.at(coverSelection);
 }
 
 void Board::setCoverButton(CoverButton button, bool pressed) {
-    if (!isE3g() || lidOpened) return;
+    if (lidOpened) return;
     const uint8_t bit = uint8_t(1 << unsigned(button));
     if (!pressed) {
         coverButtons &= ~bit;
@@ -951,9 +986,29 @@ void Board::setCoverButton(CoverButton button, bool pressed) {
     if (button == CoverButton::left) {
         if (coverPage == CoverPage::dial) coverPage = CoverPage::menu;
         else if (coverPage == CoverPage::menu) {
-            coverPage = coverSelection == coverHistory.size() ? CoverPage::number : CoverPage::calls;
+            constexpr std::array<CoverPage, coverOptions> pages{
+                CoverPage::calls, CoverPage::calls, CoverPage::calls, CoverPage::number,
+                CoverPage::book, CoverPage::messages, CoverPage::sim, CoverPage::ring};
+            coverPage = pages[coverSelection];
+            coverOffset = 0;
             coverCallIndex = 0;
-        } else if (coverPage == CoverPage::calls) {
+        } else if (coverPage == CoverPage::ring) {
+            flushSpeaker();
+            silent = !silent;
+            syncCallAudio();
+        } else if (coverPage == CoverPage::book && coverLength) {
+            std::string number;
+            for (unsigned i = 0; i < coverLength; ++i) number += "0123456789*#"[coverDigits[i]];
+            auto found = std::find(coverBook.begin(), coverBook.end(), number);
+            if (found != coverBook.end()) coverBook.erase(found);
+            if (coverBook.size() == coverHistoryLength) return;
+            coverBook.insert(coverBook.begin(), number);
+            coverDigits.fill(0);
+            coverLength = coverCallIndex = 0;
+        } else if (coverPage == CoverPage::messages && !coverMessages.empty()) {
+            coverOffset += 24;
+            if (coverOffset >= coverMessages[coverCallIndex].size()) coverOffset = 0;
+        } else if (coverPage == CoverPage::calls || coverPage == CoverPage::book) {
             coverCall(false);
         }
         return;
@@ -964,9 +1019,13 @@ void Board::setCoverButton(CoverButton button, bool pressed) {
         coverSelection = 0;
         coverCallIndex = 0;
     } else if (coverPage == CoverPage::menu) {
-        const size_t count = coverHistory.size() + 1;
+        const size_t count = coverOptions;
         coverSelection = (coverSelection + (up ? count - 1 : 1)) % count;
-    } else if (coverPage == CoverPage::calls && !coverCallList().empty()) {
+    } else if (coverPage == CoverPage::messages && !coverMessages.empty()) {
+        const size_t count = coverMessages.size();
+        coverCallIndex = (coverCallIndex + (up ? count - 1 : 1)) % count;
+        coverOffset = 0;
+    } else if ((coverPage == CoverPage::calls || coverPage == CoverPage::book) && !coverCallList().empty()) {
         const size_t count = coverCallList().size();
         coverCallIndex = (coverCallIndex + (up ? count - 1 : 1)) % count;
     }
@@ -975,7 +1034,7 @@ void Board::setCoverButton(CoverButton button, bool pressed) {
 void Board::coverCall(bool end) {
     if (lidOpened) return;
     using Call = frondRadio::PhoneLine::Call;
-    if (isE3g() && end && coverPage != CoverPage::dial && voiceLine.State() == Call::Idle) {
+    if (end && coverPage != CoverPage::dial && voiceLine.State() == Call::Idle) {
         closeCoverMenu();
         return;
     }
@@ -995,7 +1054,7 @@ void Board::coverCall(bool end) {
     } else {
         constexpr std::string_view digits = "0123456789*#";
         std::string number;
-        if (coverPage == CoverPage::calls) {
+        if (coverPage == CoverPage::calls || coverPage == CoverPage::book) {
             if (coverCallIndex >= coverCallList().size()) return;
             number = coverCallList()[coverCallIndex];
         } else {
@@ -1010,6 +1069,7 @@ void Board::coverCall(bool end) {
         coverLength = 0;
     }
     closeCoverMenu();
+    syncCallAudio();
     voiceDeadline = timerCycles + cpuClock() / 100;
 }
 
@@ -1023,7 +1083,7 @@ std::array<uint8_t, Board::coverWidth * Board::coverHeight> Board::coverFrame() 
         for (unsigned row = y; row < y + h; ++row)
             std::fill_n(frame.data() + row * width + x, w, uint8_t(0));
     };
-    if (compact && coverPage != CoverPage::dial) {
+    if (coverPage != CoverPage::dial) {
         constexpr std::string_view characters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+#*";
         // Each octal digit is one row of a 3 by 5 glyph, from top to bottom.
         constexpr std::array<unsigned, 39> glyphs{
@@ -1035,7 +1095,7 @@ std::array<uint8_t, Board::coverWidth * Board::coverHeight> Board::coverFrame() 
         };
         const auto text = [&](unsigned x, unsigned y, std::string_view line) {
             for (unsigned i = 0; i < line.size() && x + i * 4 + 3 <= width; ++i) {
-                const auto index = characters.find(line[i]);
+                const auto index = characters.find(line[i] >= 'a' && line[i] <= 'z' ? line[i] - 32 : line[i]);
                 if (index == characters.npos) continue;
                 for (unsigned row = 0; row < 5; ++row)
                     for (unsigned col = 0; col < 3; ++col)
@@ -1047,8 +1107,9 @@ std::array<uint8_t, Board::coverWidth * Board::coverHeight> Board::coverFrame() 
             text(1, 14, value.substr(0, 12));
             if (value.size() > 12) text(1, 21, value.substr(12));
         };
-        constexpr std::array<std::string_view, 4> options{"DIALLED", "RECEIVED", "MISSED", "MY NUMBER"};
-        stroke(1, 9, 48, 1);
+        constexpr std::array<std::string_view, coverOptions> options{
+            "DIALLED", "RECEIVED", "MISSED", "MY NUMBER", "PHONE BOOK", "MESSAGES", "SIM", "RING"};
+        stroke(1, 9, width - 2, 1);
         switch (coverPage) {
             case CoverPage::dial: break;
             case CoverPage::menu:
@@ -1061,10 +1122,42 @@ std::array<uint8_t, Board::coverWidth * Board::coverHeight> Board::coverFrame() 
                 if (voiceLine.Number().empty()) text(1, 15, "NO LINE");
                 else number(voiceLine.Number());
                 break;
+            case CoverPage::ring:
+                text(1, 2, "RING");
+                text(1, 15, silent ? "SILENT" : "ON");
+                text(1, 31, "CHANGE");
+                break;
+            case CoverPage::sim:
+                text(1, 2, "SIM");
+                if (!voiceLine.Connected()) text(1, 15, "NO LINE");
+                else {
+                    text(1, 14, frondRadio::VirtualSim::operatorName);
+                    text(1, 21, frondRadio::VirtualSim::operatorCode);
+                }
+                break;
+            case CoverPage::messages:
+                text(1, 2, "MESSAGES");
+                if (coverMessages.empty()) text(1, 15, "EMPTY");
+                else {
+                    const auto message = std::string_view(coverMessages[coverCallIndex]);
+                    number(message.substr(coverOffset, 24));
+                    if (message.size() > 24) text(1, 31, "MORE");
+                }
+                break;
+            case CoverPage::book:
+                if (coverLength) {
+                    text(1, 2, "PHONE BOOK");
+                    std::string value;
+                    for (unsigned i = 0; i < coverLength; ++i) value += "0123456789*#"[coverDigits[i]];
+                    number(value);
+                    text(1, 31, coverBook.size() == coverHistoryLength ? "FULL" : "SAVE");
+                    break;
+                }
+                [[fallthrough]];
             case CoverPage::calls: {
                 text(1, 2, options[coverSelection]);
                 const auto& list = coverCallList();
-                if (coverCallIndex >= list.size()) text(1, 15, "NO CALLS");
+                if (coverCallIndex >= list.size()) text(1, 15, coverPage == CoverPage::book ? "EMPTY" : "NO CALLS");
                 else {
                     number(list[coverCallIndex]);
                     text(1, 31, "CALL");
@@ -1077,7 +1170,7 @@ std::array<uint8_t, Board::coverWidth * Board::coverHeight> Board::coverFrame() 
                 text(1, 20, "LEFT OPENS");
                 break;
         }
-        text(33, 31, "BACK");
+        text(width - 17, 31, "BACK");
         return frame;
     }
     // A small handset mark and two rows of digits.

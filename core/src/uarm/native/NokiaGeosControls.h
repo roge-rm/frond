@@ -84,8 +84,8 @@ inline constexpr std::optional<NokiaGeosMatrixKey> nokiaE3gMatrixKey(KeyId id) {
     return nokiaE3gMatrixScanCode(codes[index]);
 }
 
-inline constexpr std::optional<char> nokiaGeosCoverKey(KeyId id) {
-    if (id == keyIdBack || id == communicatorPhoneKey(3)) return '\b';
+inline constexpr std::optional<char> nokiaGeosCoverKey(KeyId id, bool e3g = false) {
+    if (id == keyIdBack || (e3g && id == communicatorPhoneKey(3))) return '\b';
     constexpr std::string_view keys = "123456789*0#";
     const int index = int(id) - int(keyIdKeyboard) - 8;
     if (index < 0 || unsigned(index) >= keys.size()) return std::nullopt;

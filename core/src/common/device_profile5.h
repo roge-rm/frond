@@ -356,7 +356,7 @@ constexpr DeviceProfile5 geosCommunicatorProfile5(DeviceType5 type, const char* 
             DeviceSupport5::desktop, DeviceDetect5::communicatorFlash, 0, 0,
             elan ? DeviceBoard5::elanSc400 : DeviceBoard5::intelE3g,
             elan ? DeviceArt::nokia9110 : DeviceArt::nokia9000,
-            {.network = true, .keyboard = false, .serial = false, .usb = false, .fastAudio = false,
+            {.network = true, .keyboard = false, .serial = true, .usb = false, .fastAudio = false,
              .infrared = true, .bluetooth = false, .sound = true, .microphone = elan},
             4u << 20, 0, 2u << 20, 2u << 20, DisplayMode::mode_640x200,
             1u << int(DisplayMode::mode_640x200), false, DeviceNorLayout5::any, 0, 0, false, 512, UINT64_MAX,
@@ -2619,6 +2619,7 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
             ? uint64_t(DeviceHardware5::display) | uint64_t(DeviceHardware5::buttons) |
               uint64_t(DeviceHardware5::builtInKeyboard) | uint64_t(DeviceHardware5::lid) |
               uint64_t(DeviceHardware5::battery) |
+              (p.capabilities.serial ? uint64_t(DeviceHardware5::serial) : 0) |
               (p.capabilities.infrared ? uint64_t(DeviceHardware5::infrared) : 0) |
               (p.capabilities.network ? uint64_t(DeviceHardware5::network) : 0) |
               (p.capabilities.sound ? uint64_t(DeviceHardware5::speaker) : 0)

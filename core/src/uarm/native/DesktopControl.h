@@ -2023,6 +2023,16 @@ class DesktopControl {
             return {true, "battery-door", ipaq.H4350BatteryDoorOpen() ? "open" : "closed"};
         }
         const auto& caps = capabilities(ctx);
+        if (command == "serial-mode" || command == "irda-mode") {
+            if (auto* geos = dynamic_cast<NokiaGeosSoc*>(ctx.soc)) {
+                const auto port = command == "serial-mode" ? DeviceHardware5::serial : DeviceHardware5::infrared;
+                const auto result = frond::nokiaGeos::route(geos->GetDeviceType(), port, path, geos->PcComUses(port));
+                if (result == frondConnection::Result::Busy)
+                    return {false, "busy", "PC Link is using this port."};
+                if (result != frondConnection::Result::Ready)
+                    return {false, "unsupported", "This connection is unavailable on this port."};
+            }
+        }
         if (!caps.serial && command == "serial-mode")
             return {false, "unsupported", std::string("The ") + deviceProfile5(ctx.soc->GetDeviceType())->displayName + " has no serial port."};
         const bool palmWifi = deviceProfileHasPalmSdioWifi5(ctx.soc->GetDeviceType());
