@@ -105,7 +105,7 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.microphone = frondFirmware::runs(device, DeviceHardware5::microphone);
     t.hasMicrophone = frondFirmware::has(device, DeviceHardware5::microphone);
     t.network = !frondFirmware::folds(device) && frondFirmware::runs(device, DeviceHardware5::network);
-    t.hasNetwork = profile.deviceType != deviceTypePalmTungstenW && !frondFirmware::folds(device) &&
+    t.hasNetwork = profile.deviceType != deviceTypePalmTungstenW && !deviceTypeIsNokiaS80v25(profile.deviceType) &&
         frondFirmware::has(device, DeviceHardware5::network);
     t.sound = caps.sound;
     t.palmOs = frondFirmware::palmOs(device);
@@ -114,7 +114,7 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.hardReset = device == frondFirmware::Device::automatic ||
                   frondControl::MachineControl(int(device)).supports(frondControl::Action::HardReset);
     t.saveCopy = !frondFirmware::hasInternalDisk(device);
-    t.cardSlot = profile.frontend.sdSlot || profile.frontend.memoryStick || frondFirmware::folds(device) ||
+    t.cardSlot = profile.frontend.sdSlot || profile.frontend.memoryStick || deviceTypeIsNokiaS80v25(profile.deviceType) ||
                  frondFirmware::isMaemo(device);
     t.powerKey = powerSupported;
     const frondInput::HostInput input(profile);

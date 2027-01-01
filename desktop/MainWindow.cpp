@@ -3654,7 +3654,7 @@ void MainWindow::refresh() {
         serialState->setToolTip({});
         serialState->setVisible(has(DeviceHardware5::serial));
     }
-    shown(int(currentDevice()) != deviceTypePalmTungstenW && !frondFirmware::folds(currentDevice()) &&
+    shown(int(currentDevice()) != deviceTypePalmTungstenW && !deviceTypeIsNokiaS80v25(int(currentDevice())) &&
           has(DeviceHardware5::network), {networkLabel, network});
     shown(has(DeviceHardware5::infraredKeyboard), {keyboardLabel, keyboard});
     shown(has(DeviceHardware5::infrared), {irdaLabel, irda, irdaPort});

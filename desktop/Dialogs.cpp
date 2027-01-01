@@ -1604,6 +1604,10 @@ void fillJogPlacementBox(QComboBox* box, Device device) {
 QSize deviceWindowSize(Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly, bool portrait, bool closed) {
     const auto& display = frondFirmware::profile(device).frontend;
     if (frondFirmware::folds(device)) {
+        if (int(device) == deviceTypeNokiaE90) {
+            const auto fit = nokiaE90WindowFit(!closed, keyboard, screenOnly);
+            return {fit.width, fit.height};
+        }
         const auto fit = int(device) == deviceTypeNokia9500 ? nokia9500WindowFit(!closed, keyboard, screenOnly)
                                                             : nokia9300WindowFit(!closed, keyboard, screenOnly);
         // The small cover screen is drawn at twice its pixel size at 1×.

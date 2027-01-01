@@ -178,7 +178,8 @@ inline QString mdeImageLabel(const QString& root, const QString& id) {
 using frondImages::RitaSet;
 
 inline RitaSet::Family ritaFamily(Device device) {
-    return folds(device) ? RitaSet::Family::S80 : RitaSet::Family::PSeries;
+    return int(device) == deviceTypeNokiaE90 ? RitaSet::Family::E90
+         : folds(device) ? RitaSet::Family::S80 : RitaSet::Family::PSeries;
 }
 
 inline bool syncRitaFile(QFileDevice& file) {
@@ -225,6 +226,19 @@ inline QString readRitaSet(Device device, const QStringList& files, bool any, Ri
         if (images.last().size() != file.size()) return QStringLiteral("Couldn't read %1.").arg(path);
     }
     const auto bytes = [&](int i) { return std::string_view(images[i].constData(), images[i].size()); };
+    if (int(device) == deviceTypeNokiaE90) {
+        auto status = nokiaE90Image::Status::unrelated;
+        try {
+            nokiaE90Image::Firmware firmware;
+            status = nokiaE90Image::Import(bytes(0), bytes(1), bytes(2), firmware);
+        } catch (const std::bad_alloc&) {
+            return QStringLiteral("There isn't enough memory to check the Nokia E90 firmware.");
+        }
+        if (status != nokiaE90Image::Status::accepted) return QString::fromUtf8(nokiaE90Image::Error(status));
+        const auto order = nokiaE90Image::Order(bytes(0), bytes(1), bytes(2));
+        result = {{images[order[0]], images[order[1]], images[order[2]]}, false};
+        return {};
+    }
     if (folds(device)) {
         nokiaS80Image::Firmware firmware;
         using Model = nokiaS80Image::Model;

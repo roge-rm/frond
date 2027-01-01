@@ -39,6 +39,7 @@
 #include "rx5915_image.h"
 #include "lifedrive_import.h"
 #include "tungsten_t5_import.h"
+#include "nokia_e90_image.h"
 #include "nokia_s80_image.h"
 
 namespace frondFirmware {
@@ -372,7 +373,7 @@ inline bool runs(Device device, DeviceHardware5 part) {
     return deviceProfileRuns5(profile(device), part);
 }
 // A machine that folds shut to a cover screen, which the core's fold command opens and closes.
-inline bool folds(Device device) { return device != Device::automatic && deviceTypeIsNokiaS80v25(int(device)); }
+inline bool folds(Device device) { return device != Device::automatic && deviceTypeIsNokiaCommunicator5(int(device)); }
 inline bool splitFirmware(Device device) { return isRita(device) || folds(device); }
 // The Network modes a device offers, as the core's network-mode names: none when it has no emulated network,
 // Disabled and Virtual Wi-Fi when it is Wi-Fi only (the Palm modes do nothing there), else all of them.
@@ -859,6 +860,12 @@ inline Device detectDevice(const QString& norPath) {
             return Device(deviceTypeNokia9500);
         if (model == nokiaS80Image::Model::nokia9300i && pickerOffers(deviceTypeNokia9300i))
             return Device(deviceTypeNokia9300i);
+    }
+    // Any of the E90's three files does, as they can be picked in any order.
+    if (pickerOffers(deviceTypeNokiaE90) && nor.size() <= qint64(nokiaE90Image::maxFlashFileBytes) &&
+        nor.seek(0) && nor.peek(1) == QByteArray(1, char(0xb2))) {
+        const auto bytes = nor.readAll();
+        if (nokiaE90Image::LooksLikePart(std::string_view(bytes.constData(), bytes.size()))) return Device(deviceTypeNokiaE90);
     }
     if (nokiaN900Nand(nor)) return static_cast<Device>(deviceTypeNokiaN900);
     if (const auto n8x0 = nokiaN8x0Nand(nor); n8x0 != Device::automatic) return n8x0;
