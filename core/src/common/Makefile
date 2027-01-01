@@ -43,6 +43,7 @@ SOURCE_CXX = 						\
 	newton_image.cpp \
 	x51v_image.cpp \
 	p900_image.cpp \
+	be300_image.cpp \
 	nokia_s80_image.cpp \
 	jornada720_image.cpp \
 	jornada820_image.cpp \
@@ -94,6 +95,9 @@ SOURCE_CXX = 						\
 	sync/PsionSync.cpp \
 	device/DeviceSession.cpp \
 	device/PsionDevice.cpp \
+	device/ZaurusPcLinkFiles.cpp \
+	device/ZaurusDevice.cpp \
+	device/CasioDevice.cpp \
 	device/SymbianDevice.cpp \
 	device/WindowsMobileDevice.cpp \
 	device/WindowsMobilePim.cpp \

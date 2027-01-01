@@ -111,7 +111,7 @@ object RunningSheets {
     }
 
     fun cfModemSlot(device: Device): Int =
-        if (device.runs(Device.COMPACT_FLASH_MODEM)) device.storageSlots.indexOfFirst { it.kind == "pc-card" } else -1
+        if (device.runs68k && device.runs(Device.COMPACT_FLASH_MODEM)) device.storageSlots.indexOfFirst { it.kind == "pc-card" } else -1
 
     fun canInsertCfModem(state: SdCard.State, modem: String?) =
         modem == "off" && state == SdCard.State.NONE

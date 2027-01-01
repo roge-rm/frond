@@ -8,7 +8,8 @@ internal object Peripherals {
 
     @JvmStatic private external fun usbChoices(device: String, current: String, cable: Boolean): String
     @JvmStatic external fun card(device: String, name: String, insert: Boolean, modem: String, ethernet: String,
-                                 waveLan: String, gsm: String, storageBusy: Boolean): String?
+                                 waveLan: String, gsm: String, storageBusy: Boolean,
+                                 camera: String = "", storageKnown: Boolean = false): String?
 
     fun dockChoices(device: Device, current: String?) =
         usbChoices(device.id, current.orEmpty(), false).split(' ').filter { it.isNotEmpty() }

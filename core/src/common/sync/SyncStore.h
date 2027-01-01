@@ -71,6 +71,8 @@ class SyncLibrary {
 
     // Opens or makes root/profiles.db, making the root folder too.
     bool Open(const std::string& root, std::string& error);
+    // Requires a current database. Skips creation, journal changes and upgrades.
+    bool OpenExisting(const std::string& root, std::string& error);
     void Close();
     const std::string& Root() const { return root; }
 
@@ -202,6 +204,8 @@ class SyncProfile {
     // Opens or makes folder/profile.db. A newer schema than this build knows is refused. An older one is copied first,
     // then brought up to this one, which earlier versions of Frond can't open.
     bool Open(const std::string& folder, std::string& error);
+    // Requires a current database. Skips creation, journal changes and upgrades.
+    bool OpenExisting(const std::string& folder, std::string& error);
     // Once that happened, the name of the copy in the profile's folder. The profile's log says so too.
     std::string OlderCopy();
     // True when this Open did it.
@@ -312,6 +316,7 @@ class SyncProfile {
                         std::string* error = nullptr);
 
    private:
+    bool ReadPcId(bool allowCreate, std::string& error);
     bool AddInstall(const std::string& deviceKey, const std::string& fileName, const Bytes& file, InstallItem& out,
                     std::string& error, const std::string& target);
     bool PutBlob(const Bytes& data, std::string& sha, std::string& error);

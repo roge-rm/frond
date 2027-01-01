@@ -165,7 +165,7 @@ data class Device internal constructor(
     val installsToCard: Boolean get() = rx1950 || rx5915 || h4350 || ipaq210
     // The core refuses rotate on the Revo; the 68k Palms have no rotate either.
     val rotates: Boolean get() = !runs68k && !epoc && !sibo && os != "newton-os"
-    val hardResetWorks: Boolean get() = a300 || zaurusCorgi || zaurusTosa || zaurusPoodle || collie || splitFirmware || palmOs || installsToCard || epoc || sibo || hp360lx || deviceEmulator || aximX51v || maemo || jornada || os == "newton-os"
+    val hardResetWorks: Boolean get() = id == "casio-be300" || a300 || zaurusCorgi || zaurusTosa || zaurusPoodle || collie || splitFirmware || palmOs || installsToCard || epoc || sibo || hp360lx || deviceEmulator || aximX51v || maemo || jornada || os == "newton-os"
     // Windows CE links to the infrared phone but its infrared dial-up isn't checked there: the choice is greyed with this.
     val irPhoneGreyed: String? get() = if (irPhone && (hp360lx || aximX51v || h4350 || rx1950 || jornada820)) HARDWARE_REASON else null
     val irPhoneUsable: Boolean get() = irPhone && irPhoneGreyed == null
@@ -207,6 +207,7 @@ data class Device internal constructor(
     val threeFax: Boolean get() = id == "psion-3a"
     val acornSpell: Boolean get() = id == "acorn-pocket-book"
     val asic1Sibo: Boolean get() = id == "psion-3" || id == "acorn-pocket-book"
+    val pocketBook2: Boolean get() = id == "acorn-pocket-book-2"
     val siena: Boolean get() = id == "psion-siena"
     val workaboutLaserOption: Boolean get() = id == "psion-workabout"
     val workabout: Boolean get() = workaboutLaserOption || id == "psion-workabout-mx"
@@ -319,6 +320,7 @@ data class Device internal constructor(
     val jornada: Boolean get() = jornada720 || jornada820
     val hasSecondaryNand: Boolean get() = hasNand && !singleNand && !treoSdUpdater && !treo650 && !ipaq210 && !clieSplit && !palmUpdater
     val firmwareLabel: String get() = when {
+        id == "casio-be300" -> "Boot ROM"
         a300 -> "NOR image (all.nb0)"
         splitFirmware -> "Core firmware image"
         os == "newton-os" -> "Newton ROM or MAME ZIP"

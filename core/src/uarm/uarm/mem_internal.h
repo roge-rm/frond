@@ -112,7 +112,13 @@ struct ArmMem {
     struct ArmMemRegion heldRam;
     int heldSlot;
     struct HostTlb hostTlb;
+    // A board may accept aligned cache fills and writebacks through its bus callback.
+    uint32_t burstBase, burstEnd;
 };
+
+static inline bool memCacheBurst(ArmMem* mem, uint32_t pa, uint32_t size, bool write) {
+    return (pa >= mem->burstBase && uint64_t(pa) + size <= mem->burstEnd) || memIsBufferRange(mem, pa, size, write);
+}
 
 // memAccess with its first branch (primary RAM) inlined. Other addresses and sizes
 // go through memAccess, which repeats the RAM test and then checks ROM and devices.

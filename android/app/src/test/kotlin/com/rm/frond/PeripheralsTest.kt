@@ -22,6 +22,23 @@ class PeripheralsTest {
         assertEquals("netpad-gsm-card", Peripherals.card(pad.id, "gsm", true, "", "", "off", "off", false))
     }
 
+    @Test fun casioSlot() {
+        fun card(name: String, modem: String = "out", network: String = "off", camera: String = "out",
+                 busy: Boolean = false, known: Boolean = true, insert: Boolean = true) =
+            Peripherals.card("casio-be300", name, insert, modem, network, "", "", busy, camera, known)
+        assertEquals("cf-card", card("storage"))
+        assertNull(card("storage", modem = "in"))
+        assertNull(card("storage", network = "ne2000"))
+        assertNull(card("storage", camera = "in"))
+        for (name in listOf("ethernet", "camera", "modem")) {
+            assertNull(card(name, busy = true))
+            assertNull(card(name, known = false))
+        }
+        assertEquals("cf-network", card("ethernet", "", "ne2000", "", known = false, insert = false))
+        assertEquals("cf-camera", card("camera"))
+        assertEquals("cf-modem", card("modem"))
+    }
+
     @Test fun usbDock() {
         val dock = requireNotNull(Device.byId("hp-ipaq-210"))
         assertEquals("ipaq-usb-host", Peripherals.usbHost(dock))

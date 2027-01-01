@@ -9,8 +9,9 @@ namespace frondRadio {
 bool PhoneLine::SetMessaging(std::shared_ptr<MessagingRouter> router, std::string_view value,
                              MessagingCapabilities enabled) {
     if (!router || !messaging.Bind(std::move(router), value, enabled)) return false;
+    if (routed) RestartSms();
+    else nextMessagePoll = 0;
     pendingReceipt.reset();
-    nextMessagePoll = 0;
     return true;
 }
 

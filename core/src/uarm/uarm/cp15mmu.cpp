@@ -904,7 +904,7 @@ static bool cp15prvCoprocRegXferFunc(struct ArmCpu* cpu, void* userData, bool tw
                     }
                     const bool cacheOn = (val & 0x00000004UL) != 0;
                     bool clearCostHints = true;
-#if defined(FROND_DYNARMIC) && (defined(__x86_64__) || defined(_M_X64))
+#ifdef FROND_DYNARMIC
                     // PXA270 hints survive writes that leave C, M, S and R unchanged.
                     if (cp15->xscale && cpuJitWmmx(cp15->cpu))
                         clearCostHints = (tmp & 0x00000301UL) || cacheOn != bool(cp15->mmu->dcOn);

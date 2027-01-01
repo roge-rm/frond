@@ -43,7 +43,7 @@ class HostNotificationsTest {
                 "oregon-osaris", "geofox-one", "sonyericsson-p900", "sonyericsson-p800",
                 "sonyericsson-p910", "nokia-9300", "nokia-9300i", "nokia-9500",
                 "hp-360lx", "sharp-zaurus-sl-5500", "hp-jornada-720", "hp-jornada-728",
-                "hp-jornada-820",
+                "hp-jornada-820", "casio-be300",
             ).forEach { put(it, 0) }
             listOf(
                 "palm-tungsten-c", "palm-tungsten-t3", "visor-edge", "treo-90",

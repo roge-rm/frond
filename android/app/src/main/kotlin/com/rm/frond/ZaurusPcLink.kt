@@ -29,6 +29,7 @@ internal class ZaurusPcLink(
     private val onClose: () -> Unit,
     private val notify: (String) -> Unit,
     private val profileFiles: File? = null,
+    val casio: Boolean = false,
 ) {
     data class Entry(val name: String, val directory: Boolean)
     private data class Download(val file: File, val name: String, val picking: Boolean = false)
@@ -49,12 +50,13 @@ internal class ZaurusPcLink(
     val idle get() = operation == null && download == null && !closing
     private var removable by mutableStateOf(false)
     val phone get() = profileFiles != null
-    val canChange get() = idle && phone && folder.isNotEmpty() && !folder.startsWith("Z:")
+    private val usesPcFiles get() = casio || phone
+    val canChange get() = idle && usesPcFiles && folder.isNotEmpty() && !folder.startsWith("Z:")
     val choosingCard get() = removable && folder.isEmpty()
-    val canSend get() = idle && entries != null && if (phone) canChange else !choosingCard
+    val canSend get() = idle && entries != null && if (usesPcFiles) canChange else !choosingCard
     val pathLabel: String
         get() = when {
-            phone -> folder.ifEmpty { "Drives" }
+            usesPcFiles -> folder.ifEmpty { "Drives" }
             !removable -> if (folder.isEmpty()) "Internal Disk" else "Internal Disk / $folder"
             choosingCard -> "Storage"
             '/' in folder -> "${cardName(folder.substringBefore('/'))} / ${folder.substringAfter('/')}"
@@ -90,7 +92,7 @@ internal class ZaurusPcLink(
     }
 
     fun send(uri: Uri) = work("Sending file") {
-        if (choosingCard || (phone && folder.isEmpty())) return@work
+        if (choosingCard || (usesPcFiles && folder.isEmpty())) return@work
         val name = withContext(Dispatchers.IO) { HostFiles.displayName(host.contentResolver, uri) }
         if (name == null || !validName(name)) throw IOException("This file needs a valid name.")
         withCacheFile { file ->
@@ -99,7 +101,7 @@ internal class ZaurusPcLink(
                 input.use { source -> file.outputStream().use { copy(source, it) } }
             }
             connect()
-            val sentName = if (phone) upload(name, file) ?: return@withCacheFile else {
+            val sentName = if (usesPcFiles) upload(name, file) ?: return@withCacheFile else {
                 zaurusTransfer("send", name, file)
                 name
             }
@@ -147,7 +149,7 @@ internal class ZaurusPcLink(
         val file = cacheFile()
         try {
             connect()
-            if (phone) phoneJob("get", phoneTransferArgument(name, file))
+            if (usesPcFiles) phoneJob("get", phoneTransferArgument(name, file))
             else zaurusTransfer("receive", name, file)
             download = Download(file, name)
         } finally {
@@ -207,7 +209,7 @@ internal class ZaurusPcLink(
         host.lifecycleScope.launch {
             if (waitForSave) running?.join() else {
                 running?.cancel()
-                if (phone) link.cancelFiles()
+                if (usesPcFiles) link.cancelFiles()
                 running?.join()
             }
             disconnect()
@@ -247,7 +249,11 @@ internal class ZaurusPcLink(
         // Recheck the cable after a guest reset. The reply can race with cancellation.
         try {
             if (!attached && pauseAudio) holdSound()
-            val reply = if (phone) withContext(NonCancellable + Dispatchers.IO) {
+            if (casio) {
+                attached = true
+                return
+            }
+            val reply = if (usesPcFiles) withContext(NonCancellable + Dispatchers.IO) {
                 link.request("pc-link-mode", "cable-if-off", timeoutSeconds = 10).also {
                     if (it.ok) {
                         attached = true
@@ -261,11 +267,11 @@ internal class ZaurusPcLink(
             currentCoroutineContext().ensureActive()
             if (!reply.ok) {
                 // A refused connection leaves other uses of the USB port alone.
-                if (!phone) attached = reply.code == "timeout"
+                if (!usesPcFiles) attached = reply.code == "timeout"
                 throw IOException(reply.message)
             }
             removable = reply.message == "removable"
-            if (phone && reply.message == "waiting") {
+            if (usesPcFiles && reply.message == "waiting") {
                 operation = "Waiting for PC connect mode"
                 val deadline = System.nanoTime() + 60_000_000_000L
                 while (true) {
@@ -298,8 +304,9 @@ internal class ZaurusPcLink(
         val sound = pausedSound
         if (!attached && sound == null) return
         withContext(NonCancellable + Dispatchers.IO) {
+            if (casio && attached) link.request("pc-files-close", timeoutSeconds = 10)
             if (ownsCable) link.request("pc-link-mode", "off", timeoutSeconds = 20)
-            if (attached && !phone) link.request("zaurus-pc-link-close", timeoutSeconds = 10)
+            if (attached && !usesPcFiles) link.request("zaurus-pc-link-close", timeoutSeconds = 10)
             if (sound != null) {
                 link.request("audio-on", timeoutSeconds = 5)
                 if (sound == "muted" || !soundEnabled()) link.request("sound-mode", "off", timeoutSeconds = 5)
@@ -311,7 +318,7 @@ internal class ZaurusPcLink(
     }
 
     private suspend fun list(path: String) {
-        val listed = if (phone) {
+        val listed = if (usesPcFiles) {
             val remote = if (path.endsWith(':')) "$path/" else path
             phoneJob("list", ControlLink.encode(remote)).lineSequence().mapNotNull { line ->
                 val fields = line.split('\t')

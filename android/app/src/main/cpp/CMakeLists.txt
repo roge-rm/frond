@@ -103,9 +103,10 @@ target_include_directories(opencoreamr PRIVATE ${opencore_amr_include})
 target_compile_options(opencoreamr PRIVATE -O2 -g -w -fwrapv -fvisibility=hidden -Dnorm_l=opencore_norm_l)
 set_source_files_properties("${UARM}/uarm/amr_encoder.cpp" PROPERTIES INCLUDE_DIRECTORIES "${opencore_amr_include}")
 core_sources("${UARM}" SOURCE_CXX_SH3 sh3_cxx)
+core_sources("${UARM}" SOURCE_CXX_MIPS mips_cxx)
 core_sources("${UARM}" SOURCE_CXX_V30 v30_cxx)
 core_sources("${UARM}" M68K32_SOURCES m68k32_cxx)
-list(APPEND uarm_cxx ${sh3_cxx} ${v30_cxx} ${m68k32_cxx})
+list(APPEND uarm_cxx ${mips_cxx} ${sh3_cxx} ${v30_cxx} ${m68k32_cxx})
 core_sources("${COMMON}" SOURCE_C common_c)
 core_sources("${COMMON}" SOURCE_CXX common_cxx)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
@@ -117,6 +118,8 @@ list(FILTER front_end INCLUDE REGEX "/native/")
 list(FILTER uarm_cxx EXCLUDE REGEX "/native/")
 # The Zodiac's MIDI out goes through MidiManager here (ZodiacMidiJni.cpp), not RtMidi.
 list(FILTER front_end EXCLUDE REGEX "/native/ZodiacRtMidi\\.cpp$")
+# The Nokia 9300's boot probe needs its decoders too, so they go in frondcore.
+list(FILTER front_end EXCLUDE REGEX "/native/HelenDecoders\\.cpp$")
 
 # src/common (sessions, zip, card images) has no SoC code, so both cores link it.
 add_library(frondcommon STATIC ${common_c} ${common_cxx})
@@ -126,7 +129,7 @@ target_compile_options(frondcommon PRIVATE -O2 -g -Wno-unused-parameter)
 
 set(maemo_board "${UARM}/uarm/soc_OMAP1710.cpp" "${UARM}/uarm/soc_OMAP2420.cpp")
 add_library(frondcore STATIC ${uarm_c} ${uarm_cxx} ${maemo_board} "${UARM}/uarm/omap2420_display.cpp"
-    "${UARM}/uarm/soc_OMAP3430.cpp" "${UARM}/maemo-gpu/host.cpp")
+    "${UARM}/uarm/soc_OMAP3430.cpp" "${UARM}/maemo-gpu/host.cpp" "${UARM}/native/HelenDecoders.cpp")
 target_sources(frondcore PRIVATE $<TARGET_OBJECTS:opencoreamr>)
 target_link_libraries(frondcore PRIVATE EGL GLESv2)
 target_include_directories(frondcore PUBLIC
@@ -145,6 +148,8 @@ target_link_options(frondcore INTERFACE
     "LINKER:--exclude-libs=libavcodec.a" "LINKER:--exclude-libs=libavutil.a"
     "LINKER:--exclude-libs=libilbc.a" "LINKER:--exclude-libs=libfaad.a")
 set(network "${FROND_NETWORK_ROOT}/${ANDROID_ABI}/install")
+set_source_files_properties("${COMMON}/device/ZaurusPcLinkFiles.cpp" PROPERTIES INCLUDE_DIRECTORIES "${network}/include")
+target_link_libraries(frondcommon PRIVATE "${network}/lib/libiconv.a")
 add_library(slirp STATIC IMPORTED)
 set_target_properties(slirp PROPERTIES
     IMPORTED_LOCATION "${network}/lib/libslirp.a"
@@ -261,6 +266,8 @@ if(FROND_JIT_DIFFERENTIAL AND TARGET dynarmic)
     add_executable(jit-differential "${FROND_DEV}/tests/jit-differential.cpp")
     # C++20 like the JIT file: it includes Dynarmic's headers.
     set_target_properties(jit-differential PROPERTIES CXX_STANDARD 20)
+    target_include_directories(jit-differential PRIVATE "${boost}/include"
+        "${FROND_DYNARMIC}/externals/mcl/include" "${FROND_DYNARMIC}/externals/fmt/include")
     # The test does its setup inside assert(), so it keeps asserts on.
     target_compile_options(jit-differential PRIVATE -O2 -g -UNDEBUG -Wno-macro-redefined)
     target_link_libraries(jit-differential PRIVATE frondcore dynarmic log)
@@ -277,8 +284,8 @@ if(FROND_JIT_DIFFERENTIAL AND TARGET dynarmic)
     target_compile_definitions(device-emulator-boot PRIVATE SDL_MAIN_HANDLED)
     target_compile_options(device-emulator-boot PRIVATE -O2 -g)
     target_link_libraries(device-emulator-boot PRIVATE frondcore SDL2 log z)
-    add_executable(rx1950-boot "${FROND_DEV}/tools/rx1950-boot.cpp" "${FROND_REPO}/zodiac-rom/ZodiacRom.cpp")
-    target_include_directories(rx1950-boot PRIVATE "${FROND_DEV}/tools" "${FROND_REPO}/zodiac-rom")
+    add_executable(rx1950-boot "${FROND_DEV}/tools/rx1950-boot.cpp" "${FROND_REPO}/shared/zodiac-rom/ZodiacRom.cpp")
+    target_include_directories(rx1950-boot PRIVATE "${FROND_DEV}/tools" "${FROND_REPO}/shared/zodiac-rom")
     target_compile_options(rx1950-boot PRIVATE -O2 -g)
     target_link_libraries(rx1950-boot PRIVATE frondcore log z)
     add_executable(clie-boot-probe "${FROND_DEV}/tools/clie-boot-probe.cpp")
@@ -371,11 +378,11 @@ endif()
 # The card tool (native/CardTool.h) and the storage library (common/storage) for the app's home
 # process as libfrondcard.so: the core's card file code and the JNI entries, without SDL, so it
 # loads outside the :emulator process. Unit tests load a host build of CardStorageJni.cpp and ZaurusCfJni.cpp.
-# ZodiacRomJni.cpp and firmware/ZodiacRom.cpp make the Zodiac ROM from Tapwave's update (zlib from the NDK).
+# ZodiacRomJni.cpp and shared/zodiac-rom/ZodiacRom.cpp make the Zodiac ROM from Tapwave's update (zlib from the NDK).
 # ZaurusCfJni.cpp builds the Zaurus internal CF from a Sharp HDD1 archive.
-set(ZODIAC_ROM "${FROND_REPO}/zodiac-rom")
+set(ZODIAC_ROM "${FROND_REPO}/shared/zodiac-rom")
 add_library(frondcard SHARED PrintWprtJni.cpp CardToolJni.cpp HandspringRomJni.cpp ClieHheFirmwareJni.cpp H4350FirmwareJni.cpp X51vFirmwareJni.cpp NewtonFirmwareJni.cpp MagicCapFirmwareJni.cpp JornadaFirmwareJni.cpp P900FirmwareJni.cpp Rx5915FirmwareJni.cpp CardStorageJni.cpp ZaurusCfJni.cpp ZodiacRomJni.cpp TungstenRomJni.cpp TreoMessagingJni.cpp DeviceEmulatorJni.cpp "${ZODIAC_ROM}/ZodiacRom.cpp")
-target_include_directories(frondcard PRIVATE "${FROND_REPO}/print" "${COMMON}/sync/vendor/arduinojson" "${UARM}/native" "${UARM}/uarm" "${ZODIAC_ROM}")
+target_include_directories(frondcard PRIVATE "${FROND_REPO}/shared/print" "${COMMON}/sync/vendor/arduinojson" "${UARM}/native" "${UARM}/uarm" "${ZODIAC_ROM}")
 target_compile_options(frondcard PRIVATE -O2 -g -Wno-unused-parameter)
 target_link_libraries(frondcard PRIVATE frondcore log z)
 
@@ -384,9 +391,9 @@ add_library(frondsync SHARED SyncJni.cpp PalmNetMailJni.cpp)
 target_include_directories(frondsync PRIVATE "${COMMON}/sync/vendor/arduinojson")
 target_link_libraries(frondsync PRIVATE frondcommon)
 
-# The link library (link/: pairing, Noise KK, records, mux) for Connections as libfrondlink.so,
+# The link library (shared/link/: pairing, Noise KK, records, mux) for Connections as libfrondlink.so,
 # loaded by LinkNative.kt in the home and emulator processes. Same sources as the desktop's.
-set(LINK "${FROND_REPO}/link")
+set(LINK "${FROND_REPO}/shared/link")
 add_library(frondlink SHARED LinkJni.cpp
     "${LINK}/crypto.cpp" "${LINK}/noise.cpp" "${LINK}/wire.cpp" "${LINK}/pairing.cpp"
     "${LINK}/messages.cpp" "${LINK}/mux.cpp" "${LINK}/link.cpp" "${LINK}/monocypher/monocypher.c")
@@ -409,7 +416,10 @@ endif()
 # The desktop front end (what out/frond runs) with the readline CLI swapped for a
 # stub. Its main() is renamed so android_main.cpp can set up the process first.
 add_library(main SHARED android_main.cpp CliNone.cpp ZodiacMidiJni.cpp ShareDocumentsJni.cpp ${front_end})
-target_include_directories(main PRIVATE "${UARM}/native" "${network}/include" "${FROND_REPO}/print")
+target_include_directories(main PRIVATE "${UARM}/native" "${network}/include" "${FROND_REPO}/shared/print")
+if(TARGET dynarmic)
+    target_include_directories(main PRIVATE "${FROND_DYNARMIC}/src")
+endif()
 set_source_files_properties("${UARM}/native/main.cpp" PROPERTIES
     COMPILE_DEFINITIONS "SDL_MAIN_HANDLED;main=frond_core_main")
 target_compile_options(main PRIVATE -O2 -g

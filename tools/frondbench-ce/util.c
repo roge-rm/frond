@@ -45,11 +45,23 @@ void add_hex(Text *t, DWORD n)
     add_text(t, b);
 }
 
+BOOL enough_memory(DWORD bytes)
+{
+    MEMORYSTATUS m;
+    m.dwLength = sizeof m;
+    GlobalMemoryStatus(&m);
+    return m.dwAvailPhys / 2 >= bytes;
+}
+
 /* A function that isn't on every Windows CE, or NULL. */
 FARPROC find_function(const WCHAR *dll, const WCHAR *name)
 {
     HINSTANCE h = LoadLibraryW(dll);
+#ifdef __sh__
+    return h ? with_home(GetProcAddressW(h, name)) : NULL;
+#else
     return h ? GetProcAddressW(h, name) : NULL;
+#endif
 }
 
 int wide_length(const WCHAR *s)

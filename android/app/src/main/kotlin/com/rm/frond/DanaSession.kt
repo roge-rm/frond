@@ -85,24 +85,27 @@ internal object DanaSession {
     // Materialise the cards beside a movable copy of the save. Swapped slots attach these
     // siblings on startup and never need the original absolute paths.
     fun stage(file: File, dest: File, packed: Boolean, includeCards: Boolean = true,
-              cancelled: () -> Boolean = { false }, library: File? = null): String? {
+              cancelled: () -> Boolean = { false }, library: File? = null,
+              drawer: Map<Int, BackupCard> = emptyMap()): String? {
         val header = inspect(file) ?: return "That machine's card list is damaged."
         val device = Device.byId(header.device) ?: return "That machine's device is unknown."
         val dir = file.absoluteFile.parentFile ?: return "Couldn't read the session."
+        if (drawer.isNotEmpty() && header.portable) return "Open and save the machine with its linked card first."
         val rows = Cards.linkedRows(file).associateBy { it.n }
         val manifest = StringBuilder("frond-linked-sd 3\n")
         val mismatch = "That machine's card files don't match."
         val cardRows = header.rows.toMutableList()
         if (!packed && includeCards && !header.portable && library != null) {
             for (n in 0 until Cards.SLOTS) {
-                val name = Cards.cardFileIn(dir, n) ?: continue
+                val copy = drawer[n]
+                val name = copy?.sibling ?: Cards.cardFileIn(dir, n) ?: continue
                 val slot = Cards.readSlot(dir, n)
                 val previous = cardRows.firstOrNull { (it[0] == "2") == (n == 1) }
-                if (!slot.swap && previous != null) continue
-                val card = slot.card?.let { Cards.readCard(Cards.entryDir(library, it)) } ?: return mismatch
+                if (copy == null && !slot.swap && previous != null) continue
+                val card = copy?.card ?: slot.card?.let { Cards.readCard(Cards.entryDir(library, it)) } ?: return mismatch
                 val stick = name == "ms.frondms"
                 if (name != sibling(n, stick)) return mismatch
-                val info = CardFile.info(File(dir, name)) ?: return mismatch
+                val info = CardFile.info(copy?.source ?: File(dir, name)) ?: return mismatch
                 val used = cardRows.filter { it != previous }.map { it[3].take(8) }
                 var key = card.key?.takeIf { Cards.validKey(it) } ?: String(Cards.newIdentity(), Charsets.US_ASCII)
                 while (key.take(8) in used) key = String(Cards.newIdentity(), Charsets.US_ASCII)
@@ -133,7 +136,7 @@ internal object DanaSession {
             val size = row[5].toLong()
             if (!stick && !family.accepts(size)) return mismatch
             val slot = Cards.readSlot(dir, n)
-            val source = File(dir, if (header.portable) row[2] else name)
+            val source = drawer[n]?.source ?: File(dir, if (header.portable) row[2] else name)
             val target = File(dest, name)
             val detached = row[2] == archivePath(name) && row.subList(8, 11).all { it == "0" }
             val omitted = slot.swap && !source.isFile && !header.portable && (!packed || detached)
@@ -169,7 +172,7 @@ internal object DanaSession {
             }
             val saved = row.subList(3, 8).joinToString(" ")
             manifest.append("${row[0]} ${row[1]} ${archivePath(name)} $saved 0 0 0 $protocol 0\n")
-            if (!Cards.writeSlot(dest, Cards.Slot(present = true, swap = true, name = slot.name), n))
+            if (!Cards.writeSlot(dest, Cards.Slot(present = true, swap = true, name = drawer[n]?.card?.name ?: slot.name), n))
                 return "Couldn't save the machine's card list."
         }
         val bytes = manifest.toString().toByteArray(Charsets.UTF_8)

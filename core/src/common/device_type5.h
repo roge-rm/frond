@@ -176,6 +176,7 @@ enum DeviceType5 {
     deviceTypeNokia9300 = 171,
     deviceTypeNokia9500 = 173,
     deviceTypeNokia9300i = 174,
+    deviceTypeCasioBe300 = 187,
     deviceTypeInvalid = -1
 };
 
@@ -403,6 +404,7 @@ constexpr bool deviceTypeIsJornada5(int type) {
 
 // The NX70V, NX60 and NZ90 have a CF slot too, but nothing in their ROMs drives a card.
 constexpr bool deviceTypeHasCompactFlash5(int deviceType) {
+    if (deviceType == deviceTypeCasioBe300) return true;
     return deviceTypeIsZaurusNand5(deviceType) || deviceType == deviceTypeA300 || deviceType == deviceTypeZaurusCollie ||
            deviceTypeIsPsion5mxFamily5(deviceType) ||
            deviceType == deviceTypeHp360lx || deviceType == deviceTypePsionSeries5 ||

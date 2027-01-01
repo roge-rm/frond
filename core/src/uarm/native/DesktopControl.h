@@ -2,6 +2,8 @@
 #ifndef FROND_DESKTOP_CONTROL_H
 #define FROND_DESKTOP_CONTROL_H
 
+#include "Be300Soc.h"
+#include "CasioFiles.h"
 #include <algorithm>
 #include <charconv>
 #include <chrono>
@@ -71,6 +73,7 @@
 #include "RunningPalmApplications.h"
 #include "GuestFiles.h"
 #include "net/MRouterFileSession.h"
+#include "sync/NokiaBusLink.h"
 #include "sync/PhoneBackup.h"
 #include "sync/PhoneSync.h"
 #include "HelenSoc.h"
@@ -213,6 +216,8 @@ class DesktopControl {
     // The save when the launcher went away failed; the core exits non-zero.
     bool SaveFailed() const { return saveFailed; }
     bool poll(commands::Context& ctx) {
+        // PCLASRV times out after idle. Let CE observe unplug before the next request.
+        if (casioLink && casioLink->NowNs() - casioLastUse >= 4000000000ULL) closeCasio();
         if (psionIrLink && psionIrLink->WasReplaced()) psionIrLink.reset();
         if (ctx.soc->GetDeviceType() == deviceTypeGeofoxOne && !psionIrLink &&
             (!ctx.infrared || !ctx.infrared->Active())) {
@@ -319,6 +324,7 @@ class DesktopControl {
     }
 
     bool lost(commands::Context& ctx) {
+        closeCasio();
         finishPendingSave(ctx);
         zaurusPcLink.Close();
         if (GuestDatabaseOps::FinishWaiting() && !saveOnLoss.empty() && !quit && channel.Lost() && !channel.QuitPending())
@@ -518,6 +524,138 @@ class DesktopControl {
         if (state == DesktopChannel::Cancel::gone) throw GuestFiles::Cancelled();
         return state == DesktopChannel::Cancel::cancelled;
     }
+    std::shared_ptr<CasioFiles> casioLink;
+    std::unique_ptr<frondDevice::Session> casioSession;
+
+    uint64_t casioLastUse{}, casioDetached{};
+    void closeCasio() {
+        if (casioLink && casioLink->Acquired()) casioDetached = casioLink->NowNs();
+        casioSession.reset();
+        casioLink.reset();
+    }
+
+    Reply casioFiles(Be300Soc& soc, const std::string& command, const std::string& argument,
+                     const std::string& job) {
+        if (command == "pc-files-close") {
+            closeCasio();
+            return {true, "closed", {}};
+        }
+        const bool list = command == "pc-files-list", download = command == "pc-files-get";
+        const bool replace = command == "pc-files-put-replace";
+        const bool upload = replace || command == "pc-files-put";
+        if (!list && !upload && !download && command != "pc-files-delete")
+            return {false, "unsupported", "PC Connect cannot do that."};
+        if (argument.empty() && list) return {true, "files", "d\t0\t" + encode("C:") + "\n"};
+
+        std::string path, host;
+        const auto split = argument.find('\n');
+        if ((download || upload) != (split != std::string::npos) ||
+            !decode(argument.substr(0, split), path) ||
+            ((download || upload) && (!decode(argument.substr(split + 1), host) ||
+                                      host.find(char(0)) != std::string::npos ||
+                                      !frondPosix::IsAbsolutePath(host))))
+            return {false, "argument", "Invalid file paths."};
+        if (path.rfind("C:/", 0) != 0 || (!list && path.back() == '/'))
+            return {false, "argument", "Choose an absolute Casio path."};
+        if (path.size() > 3 && path.back() == '/') path.pop_back();
+        if (path.find(char(0)) != std::string::npos || path.find("//") != std::string::npos ||
+            path.find_first_of("\\:*?\"<>|", 3) != std::string::npos)
+            return {false, "argument", "Invalid Casio path."};
+        for (size_t pos = 3; pos < path.size();) {
+            const auto end = path.find('/', pos);
+            auto part = path.substr(pos, end - pos);
+            if (part == "." || part == "..") return {false, "argument", "Invalid Casio path."};
+            if (end == std::string::npos) break;
+            pos = end + 1;
+        }
+        frondDevice::Path remote{"root", path.substr(2)};
+        std::ifstream input;
+        if (upload) {
+            input.open(std::filesystem::u8path(host), std::ios::binary);
+            if (!input) return {false, "read", "Could not open the host file."};
+        }
+        auto next = std::chrono::steady_clock::time_point{};
+        auto cancelled = [&] {
+            auto now = std::chrono::steady_clock::now();
+            if (now >= next) {
+                event("file-progress", "");
+                flush();
+                next = now + std::chrono::seconds(1);
+            }
+            return cancelFiles(job);
+        };
+        try {
+            if (!casioLink) {
+                // Allow a socket-change interrupt between a close and an immediate reopen.
+                while (casioDetached && soc.GetTime() - casioDetached < 500000000) {
+                    GuestFiles::CheckCancel(cancelled);
+                    auto then = soc.GetTime();
+                    soc.Run(soc.CoreHz() / 1000, 0);
+                    if (soc.GetTime() == then) break;
+                }
+                casioLink = std::make_shared<CasioFiles>(soc);
+                if (!casioLink->Acquired()) {
+                    closeCasio();
+                    return {false, "busy", "The Casio dock is in use."};
+                }
+            }
+            casioLink->poll = [&] { GuestFiles::CheckCancel(cancelled); return true; };
+            struct Clear {
+                std::shared_ptr<CasioFiles> link;
+                uint64_t& last;
+                ~Clear() { last = link->NowNs(); link->poll = {}; }
+            } clear{casioLink, casioLastUse};
+            if (!casioSession) {
+                if (casioLink->Connect()) {
+                    auto opened = frondDevice::OpenCasio(casioLink, frondDevice::Access::readWrite);
+                    casioSession = std::move(opened.value);
+                }
+                if (!casioSession) {
+                    closeCasio();
+                    return {false, "connect", "Could not open PC Connect over USB."};
+                }
+            }
+            auto check = [&](const frondDevice::Error& error) {
+                if (error.ok()) return;
+                if (!casioSession->Usable()) closeCasio();
+                throw std::runtime_error(std::string("PC Connect: ") + frondDevice::ErrorCodeName(error.code));
+            };
+            if (list) {
+                auto listing = casioSession->List(remote);
+                check(listing.error);
+                std::string result;
+                for (const auto& entry : listing.value) {
+                    result += std::string(entry.folder ? "d\t" : "f\t") + std::to_string(entry.size.value_or(0)) +
+                              '\t' + encode(entry.name) + '\n';
+                    if (result.size() > 500000) return {false, "size", "This folder listing is too large."};
+                }
+                return {true, "files", result};
+            }
+            if (download) {
+                writeAtomicFile(host, cancelled, [&](auto writer) {
+                    check(casioSession->Read(remote, [&](const uint8_t* data, size_t n) {
+                        writer(data, n);
+                        return true;
+                    }).error);
+                });
+            } else if (upload) {
+                using frondDevice::WriteMode;
+                auto mode = replace ? WriteMode::replace : WriteMode::create;
+                auto result = casioSession->Write(remote, mode, [&](uint8_t* data, size_t n) {
+                    input.read(reinterpret_cast<char*>(data), n);
+                    return input.bad() || (input.fail() && !input.eof()) ? -1L : long(input.gcount());
+                });
+                if (result.error.code == frondDevice::ErrorCode::alreadyExists)
+                    return {false, "exists", "A file with that name already exists."};
+                check(result.error);
+            } else check(casioSession->Remove(remote));
+            return {true, "changed", "Casio files updated."};
+        } catch (...) {
+            closeCasio();
+            throw;
+        }
+    }
+
     // A job over a P800, P900 or P910i's PC link. A cable attached for the job comes off after it.
     struct PhoneJob {
         DesktopControl& control;
@@ -598,7 +736,7 @@ class DesktopControl {
             return ok;
         }
     };
-    Reply nokiaPcJob(commands::Context& ctx, HelenSoc& helen, const std::string& id, frondSync::NokiaObex::Service service) {
+    Reply nokiaPcJob(commands::Context& ctx, HelenSoc& helen, const std::string& id, frondSync::NokiaService service) {
         if (!ctx.usb) return {false, "unsupported", "The 9300 USB host is unavailable."};
         auto& usb = *ctx.usb;
         const bool attached = !usb.Host();
@@ -619,7 +757,7 @@ class DesktopControl {
             }
         } cable{usb, helen, attached, fine};
         auto next = std::chrono::steady_clock::time_point{};
-        frondSync::NokiaObex link(*usb.Host(), [&] { return helen.GetUsbPort(); }, [&](bool quick) {
+        frondSync::NokiaBusLink cableLink(*usb.Host(), [&] { return helen.GetUsbPort(); }, [&](bool quick) {
             GuestFiles::CheckCancel([&] { return cancelFiles(id); });
             const auto now = std::chrono::steady_clock::now();
             if (now >= next) {
@@ -630,12 +768,13 @@ class DesktopControl {
             if (helen.Halted()) throw std::runtime_error("The 9300 stopped during the PC link.");
             helen.Run(helen.CoreHz() / (quick ? 100000 : 200), 0);
         }, service);
-        if (service == frondSync::NokiaObex::Service::sync) {
+        frondSync::ObexClient link(cableLink, frondSync::NokiaBusLink::guestTimed);
+        if (service == frondSync::NokiaService::sync) {
             const auto message = frondSync::PhoneSync::RunNokia(link);
             fine = link.Reusable();
             return {true, "synced", message};
         }
-        link.Connect();
+        link.Connect(frondSync::obexFilesTarget);
         const auto list = link.Get("x-obex/folder-listing");
         link.Disconnect();
         fine = true;
@@ -644,7 +783,7 @@ class DesktopControl {
 
     Reply phoneJob(commands::Context& ctx, const std::string& command, const std::string& argument, const std::string& id) {
         if (auto* helen = dynamic_cast<HelenSoc*>(ctx.soc); helen && command == "phone-sync")
-            return nokiaPcJob(ctx, *helen, id, frondSync::NokiaObex::Service::sync);
+            return nokiaPcJob(ctx, *helen, id, frondSync::NokiaService::sync);
         auto* rita = dynamic_cast<RitaSoc*>(ctx.soc);
         if (!rita) return {false, "unsupported", "This device has no mRouter PC link."};
         const auto device = rita->GetDeviceType();
@@ -700,6 +839,7 @@ class DesktopControl {
     }
     Reply pcFiles(commands::Context& ctx, const std::string& command, const std::string& argument,
                   const std::string& job) {
+        if (auto* be = dynamic_cast<Be300Soc*>(ctx.soc)) return casioFiles(*be, command, argument, job);
         auto* rita = dynamic_cast<RitaSoc*>(ctx.soc);
         if (!rita) return {false, "unsupported", "This device has no mRouter PC link."};
         auto* network = rita->PcLink();
@@ -1032,6 +1172,9 @@ class DesktopControl {
         if (command == "cf-state")
             return {true, "card", !store.initialized() ? "none" : inserted ? "inserted" : "ejected"};
         const bool puttingIn = command == "cf-put-in" && !frondMachine::endsWith(path, " ejected");
+        if (auto* casio = dynamic_cast<Be300Soc*>(&soc); casio && casio->AccessoryInserted() &&
+            (command == "cf-create" || command == "cf-insert" || command == "cf-reinsert" || puttingIn))
+            return {false, "busy", "Eject the current CF card first."};
         if (device == deviceTypeGeofoxOne && static_cast<SocRevo&>(soc).Machine().pcCardModemInserted() &&
             (command == "cf-create" || command == "cf-insert" || command == "cf-reinsert" || puttingIn))
             return {false, "busy", "Eject the PC Card modem first."};
@@ -1078,6 +1221,7 @@ class DesktopControl {
         if (command == "cf-eject") {
             if (!inserted) return {false, "empty", "No CF card is inserted."};
             soc.EjectCompactFlash();
+            if (soc.CompactFlashInserted()) return {false, "card", "Could not flush the CF card."};
             frondNative::noteEjected(soc, true);
             return {true, "ejected", "CF card ejected. Its contents remain in this session."};
         }
@@ -1686,6 +1830,19 @@ class DesktopControl {
         }
         if (command.rfind("jacket-cf-", 0) == 0)
             return dispatchJacketCf(ctx, command, path, job);
+        if (auto* casio = dynamic_cast<Be300Soc*>(ctx.soc); casio) {
+            if (command == "cf-modem" || command == "cf-camera" || command == "cf-network") {
+                std::string result;
+                if (command == "cf-camera" && path == "out" && ctx.camera) ctx.camera->Disarm();
+                const bool ok = casio->CardCommand(command,path,result);
+                return {ok, ok ? command : "card", result};
+            }
+            if (command == "cf-card") {
+                if (path.empty()) return {true, command, casio->CompactFlashInserted() ? "in" : "out"};
+                if (path != "in" && path != "out") return {false, "argument", "Use in or out."};
+                return dispatchCompactFlash(ctx, *casio, path == "in" ? "cf-reinsert" : "cf-eject", "", job);
+            }
+        }
         if (command.rfind("cf-", 0) == 0) {
             if (!ctx.soc->HasCompactFlashSlot())
                 return {false, "unsupported", "This device has no CompactFlash slot."};
@@ -2018,7 +2175,7 @@ class DesktopControl {
         if (command == "nokia-pc-files") {
             if (!path.empty()) return {false, "argument", "This command takes no argument."};
             if (auto* helen = dynamic_cast<HelenSoc*>(ctx.soc))
-                return nokiaPcJob(ctx, *helen, job, frondSync::NokiaObex::Service::files);
+                return nokiaPcJob(ctx, *helen, job, frondSync::NokiaService::files);
             return {false, "unsupported", "This device has no Nokia PC Suite link."};
         }
         if (command.rfind("pc-files-", 0) == 0) return pcFiles(ctx, command, path, job);
@@ -3236,6 +3393,7 @@ class DesktopControl {
             return {true, "sound", state};
         }
         if (command == "reset" || command == "hard-reset") {
+            closeCasio();
             if (auto* rita = dynamic_cast<RitaSoc*>(ctx.soc)) {
                 std::string error;
                 if (!rita->Restart(command == "hard-reset", error)) return {false, "reset", error};

@@ -14,6 +14,7 @@
 #include "cp15mmu.h"
 #include "gles_hle.h"
 #include "mem_internal.h"
+#include "pxa270_WMMX.h"
 
 #ifdef FROND_DYNARMIC
 
@@ -30,7 +31,7 @@ constexpr uint32_t kHeads = 16, kProofs = 4, kMostHints = 32, kMostLoose = 256, 
 
 // Everything a pass can read that isn't memory.
 struct State {
-    uint32_t regs[16], psr, spsr, banks[6][3], extra[5], cpar, pid, domains, cp15[6], psfs;
+    uint32_t regs[16], psr, spsr, banks[6][3], extra[5], cpar, pid, domains, cp15[6], psfs, wcon;
     uint32_t clocks[3];  // the cost model's: a pass takes another number of clocks at others
 };
 
@@ -142,11 +143,13 @@ struct SpinSkip {
     uint64_t began = 0, nextClock = 0;
     uint32_t nextPc = 0;
     std::vector<Note> notes;
+    const uint32_t *lastTable[2] = {};
     std::vector<uint16_t> slots;
     std::vector<Step> steps;
     std::vector<uint16_t> touches;
     uint64_t noted = 0;     // the clock noting began at, before began if it started again
     bool restarted = false;
+    bool waitingForReturn = false;
     // Late charges: the lines the pass touches, and the cache model as it began.
     std::vector<uint32_t> lines;
     std::vector<uint32_t> cacheLines;
@@ -199,6 +202,9 @@ void capture(const ArmCpu *cpu, State &s) {
     s.domains = mmuGetDomainCfg(cpu->memorySystem.mmu);
     cp15MMUSpinState(cpu->cp15.cp15mmu, s.cp15);
     s.psfs = psfs(const_cast<ArmCpu *>(cpu));
+    s.wcon = 0;
+    if (cpu->delayProfile == CpuDelayProfile::x51v && cpu->wmmx)
+        pxa270wmmxMrc(cpu->wmmx, true, 0, 1, 0, 0, &s.wcon);
     s.clocks[0] = cpu->costClocks.core;
     s.clocks[1] = cpu->costClocks.bus;
     s.clocks[2] = cpu->costClocks.memory;
@@ -309,11 +315,9 @@ Proof *findProof(SpinSkip &spin, const State &state) {
 }
 
 // Notes the word at pa and gives its number. False when it isn't RAM or the pass touches too much.
-bool note(ArmCpu *cpu, uint32_t pa, Use use, uint16_t *number = nullptr) {
+bool noteHost(SpinSkip &spin, const uint32_t *host, uint32_t pa, Use use, uint16_t *number) {
     const bool written = use == Use::store;
-    SpinSkip &spin = *cpu->spin;
-    const uint32_t *host = reinterpret_cast<const uint32_t *>(wordHost(cpu, pa & ~3u, written));
-    if (!host) return false;
+
     uint32_t at = (uint32_t(uintptr_t(host) >> 2) * 2654435761u) >> 17;
     static_assert(kSlots == 1u << 15);
     while (spin.slots[at]) {
@@ -335,17 +339,28 @@ bool note(ArmCpu *cpu, uint32_t pa, Use use, uint16_t *number = nullptr) {
     return true;
 }
 
+bool note(ArmCpu *cpu, uint32_t pa, Use use, uint16_t *number) {
+    const auto *host = reinterpret_cast<const uint32_t *>(wordHost(cpu, pa & ~3u, use == Use::store));
+    return host && noteHost(*cpu->spin, host, pa, use, number);
+}
+
 // The physical address of mva by the tables as they stand, with the table words noted. mapped is false on a fault.
 bool walk(ArmCpu *cpu, uint32_t mva, uint32_t &pa, bool &mapped) {
     mapped = false;
-    const auto table = [cpu](uint32_t at, uint32_t &word) {
+    const auto table = [cpu](unsigned level, uint32_t at, uint32_t &word) {
         const uint8_t *host = wordHost(cpu, at, false);
         if (!host) return false;
         std::memcpy(&word, host, 4);
-        return note(cpu, at, Use::table);
+        // Only the table flag survives a hit. Read the descriptor again on every walk.
+        auto &last = cpu->spin->lastTable[level];
+        const auto *ptr = reinterpret_cast<const uint32_t *>(host);
+        if (last == ptr) return true;
+        if (!noteHost(*cpu->spin, ptr, at, Use::table, nullptr)) return false;
+        last = ptr;
+        return true;
     };
     uint32_t l1, l2, at;
-    if (!table((cpu->memorySystem.mmu->transTablPA & ~0x3fffu) + ((mva >> 18) & 0x3ffc), l1)) return false;
+    if (!table(0, (cpu->memorySystem.mmu->transTablPA & ~0x3fffu) + ((mva >> 18) & 0x3ffc), l1)) return false;
     switch (l1 & 3) {
         case 0: return true;
         case 2:
@@ -355,7 +370,7 @@ bool walk(ArmCpu *cpu, uint32_t mva, uint32_t &pa, bool &mapped) {
         case 1: at = (l1 & 0xfffffc00) + ((mva & 0x000ff000) >> 10); break;
         default: at = (l1 & 0xfffff000) + ((mva & 0x000ffc00) >> 8); break;
     }
-    if (!table(at, l2)) return false;
+    if (!table(1, at, l2)) return false;
     switch (l2 & 3) {
         case 0: return true;
         case 1: pa = (l2 & 0xffff0000) | (mva & 0xffff); break;
@@ -424,6 +439,10 @@ bool noteAccesses(ArmCpu *cpu, const Access *accesses, uint32_t count) {
 }
 
 bool armCoprocessor(const ArmCpu *cpu, uint32_t w) {
+    // The X51v scheduler reads wCon to decide whether to save iWMMXt. Its writes still end the recording.
+    if (w == 0xee111110 && cpu->delayProfile == CpuDelayProfile::x51v && cpu->wmmx &&
+        cpu->spin->start.regs[REG_NO_PC] == 0x8c20de88)
+        return true;
     if (readsPsfs(cpu, w)) return true;
     // Else only MCR and MRC on CP15, for the registers in State and cache and TLB upkeep.
     if ((w & 0x0f000010) != 0x0e000010 || ((w >> 8) & 15) != 15 || ((w >> 21) & 7)) return false;
@@ -548,9 +567,10 @@ bool noteInstruction(ArmCpu *cpu) {
     if (!walk(cpu, mva, pa, mapped)) return false;
     const MMUTranslateResult r = mmuTranslateCached<false>(cpu->memorySystem.mmu, mva, cpu->privileged);
     if (!MMU_TRANSLATE_RESULT_OK(r)) return true;  // a prefetch abort
-    if (!mapped || MMU_TRANSLATE_RESULT_PA(r) != pa || !note(cpu, pa, Use::code)) return false;
+    uint16_t code;
+    if (!mapped || MMU_TRANSLATE_RESULT_PA(r) != pa || !note(cpu, pa, Use::code, &code)) return false;
     uint32_t word;
-    std::memcpy(&word, wordHost(cpu, pa & ~3u, false), 4);
+    std::memcpy(&word, cpu->spin->notes[code].host, 4);
     SpinSkip &spin = *cpu->spin;
     Step step{};
     step.w = word;
@@ -967,6 +987,7 @@ void beginNotes(ArmCpu *cpu, const State &now, uint64_t clock) {
     spin.start = now;
     spin.began = clock;
     spin.notes.clear();
+    spin.lastTable[0] = spin.lastTable[1] = nullptr;
     spin.steps.clear();
     spin.touches.clear();
     std::memset(spin.slots.data(), 0, kSlots * sizeof spin.slots[0]);
@@ -1060,6 +1081,16 @@ SpinNext spinAtTrap(ArmCpu *cpu, uint64_t clock, uint32_t left) {
     spin.recheck = spin.restarted = false;
     spin.warmups = 0;
     beginNotes(cpu, now, clock);
+    // Native kernel code can leave a different supervisor r14. Run the first pass
+    // without notes when the return to a known state looks likely.
+    spin.waitingForReturn = false;
+    if (lean920(cpu)) {
+        for (const Proof &p : spin.proofs)
+            if (p.valid && !same(now, p.state) && sameButReturn(now, p.state)) {
+                spin.waitingForReturn = true;
+                break;
+            }
+    }
     ++spin.stats.records;
     return SpinNext::record;
 }
@@ -1088,7 +1119,11 @@ SpinNext spinBeforeInstruction(ArmCpu *cpu, uint64_t clock, uint32_t left) {
     if (cpu->regs[REG_NO_PC] == spin.start.regs[REG_NO_PC] && clock != spin.began) {
         State now;
         capture(cpu, now);
-        if (same(now, spin.start) && cpu->lateOn && !cacheCameRound(cpu, clock)) {
+        if (spin.waitingForReturn && same(now, spin.start)) {
+            // No notes for this pass. Start a full recording before trying to prove one.
+            spin.waitingForReturn = false;
+            beginNotes(cpu, now, clock);
+        } else if (same(now, spin.start) && cpu->lateOn && !cacheCameRound(cpu, clock)) {
             // A pass with other charges than the next one's: noted again from here.
             if (++spin.warmups > kMostWarmups) {
                 giveUp(cpu);
@@ -1120,10 +1155,11 @@ SpinNext spinBeforeInstruction(ArmCpu *cpu, uint64_t clock, uint32_t left) {
             spin.head->failures = 0;
             spin.head->clock = clock;
             ++spin.stats.proofs;
-            return hold(cpu, *proof, clock, left);
+            return use(cpu, *proof, clock, left);
         }
         // The pass began with the r14 native kernel code left: it has a proof from its end, or is noted again from there.
-        if (lean920(cpu) && !spin.restarted && sameButReturn(now, spin.start)) {
+        else if (lean920(cpu) && !spin.restarted && sameButReturn(now, spin.start)) {
+            spin.waitingForReturn = false;
             if (Proof *proof = findProof(spin, now)) {
                 spin.recording = false;
                 spin.head->failures = 0;
@@ -1134,7 +1170,7 @@ SpinNext spinBeforeInstruction(ArmCpu *cpu, uint64_t clock, uint32_t left) {
             beginNotes(cpu, now, clock);
         }
     }
-    if (!noteInstruction(cpu)) {
+    if (!spin.waitingForReturn && !noteInstruction(cpu)) {
         giveUp(cpu);
         return SpinNext::run;
     }

@@ -354,7 +354,7 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
     description = "Builds the storage library's JNI for the host, for unit tests"
     dependsOn(prepareCore)
     val printJni = File(projectDir, "src/main/cpp/PrintWprtJni.cpp")
-    val printing = File(repoRoot, "print")
+    val printing = File(repoRoot, "shared/print")
     inputs.file(printJni)
     inputs.dir(printing)
     val jni = File(projectDir, "src/main/cpp/CardStorageJni.cpp")
@@ -374,7 +374,7 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
     val zaurusNand = File(uarm, "spitz_nand_image.cpp")
     val zaurusSources = listOf("TarStream", "Ext3Writer", "Fat32Writer", "ZaurusCf", "ZaurusLcFonts")
         .joinToString(" ") { "\"$common/storage/$it.cpp\"" }
-    val messagingSources = listOf("palm_updater", "treo600_import", "treo650_import", "tungsten_t5_import", "lifedrive_import", "tungsten_import", "ZipfileWalker", "plp/PlpLink", "radio/MessagingStore",
+    val messagingSources = listOf("be300_image", "palm_updater", "treo600_import", "treo650_import", "tungsten_t5_import", "lifedrive_import", "tungsten_import", "ZipfileWalker", "plp/PlpLink", "radio/MessagingStore",
         "radio/MessagingRouter", "radio/MmsService", "radio/SmsPdu").map { File(common, "$it.cpp") }
     val clieSources = listOf("clie_hhe_import", "sync/PalmDb").map { File(common, "$it.cpp") }
     val jornadaImages = listOf("jornada720_image", "jornada820_image")

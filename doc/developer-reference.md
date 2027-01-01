@@ -311,6 +311,7 @@ The core reads these from the terminal and from `--script`. A command with no ar
 | `mount IMAGE` | Insert an SD card image. The built-in help says "Unmount SD card." |
 | `cf-card`, `save-cf` | Show the CompactFlash card or pass `in` or `out` to change the slot. Pass an output image path to `save-cf`. |
 | `cf-network` | Read the iPAQ 210 CF adapter or pass `off`, `ne2000` or `ethernet`. Eject CF storage first. |
+| `cf-camera`, `cf-modem` | Show the BE-300 card state or pass `in` or `out`. Use `cf-network ne2000` or `cf-network off` for Ethernet. All share the storage slot. |
 | `ipaq-wifi` | Read the iPAQ 210 virtual Wi-Fi state or pass `on` or `off`. |
 | `ipaq-usb-host` | Read the USB dock or pass `off`, `keyboard`, `mouse`, `printer` or a raw flash drive image path. Use `key MODIFIERS USAGE` or `move BUTTONS DX DY` to send HID input, or `save PATH` to write raw printer output. |
 | `usb-power` | Read iPAQ 210 USB cable power or pass `in` or `out`. |
@@ -559,6 +560,24 @@ Start the native core with `--pc-link-cable`, or attach the cable through the co
 `phone-sync` needs `--sync-machine`, and uses the profile from `--sync-profile`, else the machine's assignment, else Default. It adds a Frond profile to the phone's Remote sync over ConSvr (TCP 20000) and starts it. The phone then posts SyncML 1.0 messages to `http://169.254.1.1:8080/sync`, one session for each database, and Frond answers as the server. Items are vCard 2.1 and vCalendar 1.0. A session's changes to the profile are kept together when the phone has reported on it, and dropped if it breaks off. `cancel-files` with the job ID stops it.
 
 When reopening a connected save, pass `--pc-link-cable` to attach the cable and let the phone register again. The `pc-link` event reports changes to the link state. File commands take paths such as `C:/Documents/example.jpg`. The `file-progress` event keeps the control request open during a transfer.
+
+### Casio BE-300 PC Connect
+
+Use the file commands above with hex UTF-8 paths. An empty `pc-files-list` returns the single drive `C:`. Listing `C:/` opens the USB dock and shows the CE root, including `C:/Storage Card` when mounted. Another dock user gets `busy`. The dock disconnects after four idle guest seconds and reconnects on the next file operation.
+
+The BE-300 supports list, get, put, put-replace and file deletion. Folder creation and deletion are unavailable.
+
+| Command | Argument | Reply |
+| --- | --- | --- |
+| `pc-files-close` | None | Release the BE-300 dock and return `closed`. |
+
+The C++ Device Access API also synchronises Contacts, Calendar and Tasks through Casio PC Connect. Open the byte link with `frondDevice::OpenCasio`. Use `Access::readWrite` to sync in either direction. A read-only session can preview. Preview requires an existing library and profile with current database versions. These operations are separate from the desktop file commands.
+
+Give `SyncRequest::deviceKey` a stable value unique to the pairing. Set `root` to the sync library and `profile` to an existing profile name, or leave them empty for the current library and assigned profile. An unassigned device uses Default if that profile exists. Set rules for the kinds to receive, send or skip. Use ordinary synchronisation. Whole-profile overwrites are unsupported.
+
+Call `PreviewSync`, show the changes and pass the plan token in `expected` to `Sync` with the same rules. A stale token returns `changed`. Reopen the connection and preview again after `uncertain`. A write may have reached the Casio even when its reply was lost.
+
+The adapter reads the Casio time zone for appointments. Recurring records, private contacts, standalone notes and mail aren't supported. An unreadable record stops the sync so it can't be mistaken for a deletion. Use an off rule to skip its kind. A record that can't be sent is left for a later sync. Check the receipts.
 
 ### Nokia 9300
 
@@ -864,6 +883,14 @@ Breakpoints and snapshots aren't saved in sessions. On Android, Settings > Debug
 
 ## 68k Palms (frond-68k)
 
+### Clipboard
+
+`--clipboard` lets Palm apps read and replace host clipboard text while the emulator window has focus. It is off by default. Only enable it for trusted software. The limit is 1,000 Palm bytes. Pasting uses the Western Palm character set and converts line endings to LF. An absent, oversized or unencodable host clip leaves the Palm clipboard alone.
+
+For another host, supply synchronous UTF-8 callbacks in `frondDevice::HostClipboard` (`core/src/common/device/HostClipboard.h`). On the emulator thread set `Feature::SetClipboardIntegration(host.active())` before each `RunEmulation`, then call `frondDevice::ServicePalmClipboard(host)` from `core/src/cloudpilot/frond/PalmClipboard.h` immediately afterwards. The host's `allowed` callback checks user consent and foreground status. Return `std::nullopt` when reading is unavailable. Keep callbacks non-throwing and outside any guest calls. Disable integration at shutdown.
+
+### Running the 68k core
+
 `frond-68k` runs the 68k Palms on the CloudpilotEmu 68k core: the DragonBall EZ ones (Palm IIIx, IIIe, IIIxe, IIIc, V, Vx, m100, m105, Palm OS 3.1 to 4.1), the Palm III (the original DragonBall 328, Palm OS 3.0) and the DragonBall VZ ones (m125, m130, m500, c500, m505, m515, m520, Dana, Palm OS 4.0 and 4.1). It is a separate program from `frond`, built by `make out/frond-68k` (the cloudpilot sources with `FROND_68K=1`, no network proxy, readline or Fast engine) and shipped in the Debian package as `/usr/lib/frond/frond-68k-core` beside `frond-core`. The desktop and Android apps start it for 68k devices. Run it by hand like this:
 
 ```sh
@@ -1074,7 +1101,7 @@ Use `faxLimit` for a portable `cards/fax-XXXXXX.tif` path. For the Nokia 9000, 9
 
 ## Printing API
 
-Use `frondPrint::Printers` in `print/Printing.h` with the machine’s USB printer, infrared printer, Printer via PC and serial printer capabilities. `available` lists the choices, `command` gives the control socket name and `poll` checks the current selection. Serial and Printer via PC may still have output after disconnecting.
+Use `frondPrint::Printers` in `shared/print/Printing.h` with the machine’s USB printer, infrared printer, Printer via PC and serial printer capabilities. `available` lists the choices, `command` gives the control socket name and `poll` checks the current selection. Serial and Printer via PC may still have output after disconnecting.
 
 - Call `ready` with the attachment, completed byte count and idle time in milliseconds. Collect after three seconds of quiet. Keep incoming infrared bytes separate until the job finishes.
 - Append each saved job to the held bytes under the spool lock or on the desktop UI thread. Call `Ledger::received` with the new total and keep the returned state’s version with the preview.
@@ -1179,7 +1206,7 @@ To try GSM voice on one computer, start two native cores with `FROND_TREO_GSM_LI
 | Variable | Meaning |
 | --- | --- |
 | `FROND_JIT` | `1` or `0` picks the Fast or Exact engine at run time, over `--engine`. |
-| `FROND_JIT_SYNC` | `1` waits for each compile where it was asked for, so runs repeat exactly. `0` uses the compile thread. Tests and replays default to sync. |
+| `FROND_JIT_SYNC` | `1` waits for each compile where it was asked for, so runs repeat exactly. `0` uses the compile thread. Tests and replays default to sync. On Linux x86-64 with X51v Fast defaults, each JIT has a 96 MiB code cache with background compilation and 64 MiB in sync mode. |
 | `FROND_JIT_THREAD` | `0` compiles in place instead of on the compile thread. |
 | `FROND_JIT_AHEAD` | How many links on from a requested block to compile ahead. `0` is off, the default. |
 | `FROND_JIT_HOT` | Times a block is reached before it's compiled. `1` compiles at once. Default 4. |
@@ -1187,6 +1214,7 @@ To try GSM voice on one computer, start two native cores with `FROND_TREO_GSM_LI
 | `FROND_JIT_STATS` | Print JIT counters at exit. |
 | `FROND_JIT_REUSE_PROFILE`, `FROND_JIT_INVAL_LINE_PROFILE` | With `FROND_JIT_STATS`, also count the reuse of saved blocks across translation tables, or the instruction cache line invalidates by instruction address. |
 | `FROND_JIT_TTB_TAGS` | `0` turns off the Zaurus Fast engine's keeping of each process's user code by translation table. |
+| `FROND_JIT_TTB_LAZY` | On ARM64 and x64, Zaurus Fast with background compilation checks guarded user code pages when execution reaches them after a mapping change. Set to `0` to check all pages for the current process at once. |
 | `FROND_JIT_TTB_GUARD` | `0` makes the Zaurus Fast engine drop user code pages Linux unmaps instead of keeping them behind a page guard. |
 | `FROND_JIT_NO_KEEP` | Any value turns off the ARM920T (Zodiac) Fast engine's keeping of page table word records. |
 | `FROND_JIT_XSCALE_FULL_MAP` | Set to `1` to check all compiled code pages on XScale FCSE mapping checks. |
@@ -1196,7 +1224,7 @@ To try GSM voice on one computer, start two native cores with `FROND_TREO_GSM_LI
 | `FROND_JIT_FASTMEM` | Set to `1` on arm64 with 4 KiB pages to let generated code reach guest memory through the reserved arena directly. Off by default. |
 | `FROND_JIT_FASTMEM_VERIFY` | Any value but empty or `0` reserves that arena on any host and checks its mapping against the JIT's page tables, stopping on a mismatch. For tests. |
 | `FROND_PXA270_IRQ_MASK` | Set to `1` to check IRQ and FIQ against their own CPSR masks on PXA270 devices (the ARM920T checks them that way already). Used by the JIT differential test. |
-| `FROND_PXA270_TTB_HEAT` | Android arm64 builds, set to `1`: the user level JIT of a PXA270 counts block heat per translation table base and compiles a block at 16 visits. |
+| `FROND_PXA270_TTB_HEAT` | On ARM64 and Linux x64, `1` counts PXA270 user block visits per translation table with background compilation. Zaurus defaults to 16 visits per user block and 2 per kernel block unless `FROND_JIT_HOT` is set. |
 | `FROND_QUEUED_BRANCHES` | `2` or `4` lets a PXA270 Fast run queue that many branches in generated code. Default 1. |
 | `FROND_DELAY_SKIP`, `FROND_POLL_SKIP` | Set to `0` to disable Fast delay-loop or GPIO polling-loop skips, respectively. |
 | `FROND_COMMIT` | The commit `libraries.tsv` in a package names, for a container without git. The package targets set it. |
@@ -1206,7 +1234,10 @@ To try GSM voice on one computer, start two native cores with `FROND_TREO_GSM_LI
 | `FROND_JIT_LOOKUP_CACHE` | Set to `0` to turn off the Fast engine's lookup caches in front of its code page and store page maps. |
 | `FROND_JIT_HINT_DROP_WALK` | Set to `1` to walk all of a page's cache hint entries each time the hint drops them, for measuring. |
 | `FROND_JIT_NO_HINT_WORDS` | Set to `1` to turn off the XScale Fast store word masks for pages with 1 KiB subpages. |
-| `FROND_JIT_MEMORY_RUNS` | Set to `0` so an ARM920T Windows CE Fast LDM or STM looks its page up once a word instead of once a page. |
+| `FROND_JIT_MEMORY_RUNS` | Set to `0` to look up each word separately in Fast LDM and STM transfers. This also turns off call learning. |
+| `FROND_JIT_FIXED_POINT` | In Fast with XScale FCSE, grouped memory transfers and the full memory model, Linux x86-64 recognises whole fixed-point divide and reciprocal routines. Set to `0` to disable whole calls or `1` to include multiplication. Other x64 hosts default to off. |
+| `FROND_JIT_LEARN_CALLS` | Set to `0` to turn off learning and replaying repeated ARM calls. On by default for the Axim X51v in Fast on Linux x86-64, Linux ARM64 and Android ARM64 with the full memory model and grouped transfers. Fastmem disables learning. |
+| `FROND_JIT_LEARN_LOOPS` | Set to `1` to try batching hot ARM countdown and checksum loops on Linux x64, Linux ARM64 and Android ARM64 in Fast with background compilation on XScale without FCSE or late memory charges. Set `FROND_JIT_LOOP_STATS=1` as well to print native iteration counts when the JIT closes. |
 | `FROND_JIT_SHARED_HIGH` | Set to `0` so ARM920T Windows CE Fast keeps a copy of the code above 32 MB for each process instead of one shared copy. |
 | `FROND_JIT_WORD_HIDE` | Set to `0` to turn off the Fast hiding of page table words the kernel clears and puts back, on the Device Emulator and the iPAQ h4350. |
 | `FROND_JIT_XSCALE_KERNEL_OPS` | Set to `0` to run the Windows CE kernel's coprocessor and mode instructions in the interpreter on the XScale machines that run them in generated code. |
@@ -1244,6 +1275,7 @@ To try GSM voice on one computer, start two native cores with `FROND_TREO_GSM_LI
 | `FROND_TWGFX_CHECK_OUT` | With `FROND_TWGFX_HLE=check`, write the summary and a sample line per call to this file instead of stderr. |
 | `FROND_ZODIAC_GPU_READ_RGBA` | Read GPU pages back as RGBA integers, the GLES path every driver has. |
 | `FROND_GLES_HLE` | Dell Axim X51v: `1` runs Dell's OpenGL ES calls on the host GPU, `trace` counts the calls by export and passes them on to the guest driver, `0` turns it off. Overrides the machine's Host GPU 3D setting. Fast only, on by default; when set, a summary prints at exit. |
+| `FROND_GLES_HLE_ANY_CORE` | Set to `1` to let the system pick the core for the GLES HLE's drawing thread. On ARM64 it otherwise stays off the slowest cores when there are three or more faster ones. |
 | `FROND_GLES_HLE_DEBUG` | Set to `1` to print every GLES HLE call with its arguments. |
 | `FROND_PACE_FAULT_DIAGNOSTICS` | Log guest permission faults seen from PACE. |
 | `FROND_TG50_ORIGINAL_PACE_DIAGNOSTIC` | TG50 PACE entry diagnostics. |
@@ -1300,7 +1332,8 @@ While it is on the machine runs one instruction at a time on the interpreter, Fa
 | `PKG_ROOT` | Where the arm64 and AppImage Docker builds work. Default `build`. |
 | `UARM_BIN`, `CLOUDPILOT_BIN` | Where the ARM and 68k runners are linked before they're copied to `out/`. Set by `make`, with a separate place for package builds. |
 | `PALM_SDK` | Palm OS SDK for `make frondbench`. |
-| `CEGCC` | The cegcc compiler for `make frondbench-ce`. Default `/opt/mingw32ce`. |
+| `CEGCC` | The cegcc compiler for `make frondbench-ce`, and its headers for the MIPS and SH-3 builds. Default `/opt/mingw32ce`. |
+| `FRONDBENCH_LINUX_GCC` | The ARM compiler for `make frondbench-linux`. Default `arm-linux-gnueabi-gcc`. |
 | `SLIRP_RESOLV_CONF` | `resolv.conf` the Android build gives libslirp. |
 
 ## Tools
@@ -1321,9 +1354,10 @@ In `tools/` unless the name has a folder. Most take `--help`.
 | `packaging/library_list.py` | Writes `libraries.tsv`, the version and origin of every library in a package. The packaging scripts run it. |
 | `packaging/library-sources.py PACKAGE...` | Makes `out/Frond-VERSION-library-sources.tar`, the source of the libraries in those packages whose licences ask for it. `packaging/library-sources.tsv` says which do. Needs python3-yaml, zstd, 7z, unsquashfs and dpkg-deb. |
 | `installer_shims.py` | Finds the installer helpers for the packages, and stops if any are missing. |
-| `frondbench/` | FrondBench, a Palm benchmark app (`make frondbench`). |
-| `frondbench-ce/` | FrondBench for Windows CE on ARM (`make frondbench-ce`). The results format is in `bench.h`. |
-| `frondbench-ce/compare.py FIRST SECOND` | Lists two FrondBench results files test by test, the biggest differences first. |
+| `frondbench/` | FrondBench, a Palm benchmark app (`make frondbench`). Its detailed run writes the format in `frondbench-ce/bench.h`. |
+| `frondbench-ce/` | FrondBench for Windows CE on ARM, MIPS and SH-3 (`make frondbench-ce frondbench-ce-mips frondbench-ce-sh3`). The results format is in `bench.h`. |
+| `frondbench-linux/` | FrondBench for the ARM Zaurus models (`make frondbench-linux`), a static program with its own system calls and an `.ipk` of it. Its results are in the same format. |
+| `frondbench-ce/compare.py FIRST SECOND` | Lists two FrondBench results files test by test, the biggest differences first. Also takes a folder of Palm Memos as text, or MemoDB.pdb. |
 | `prepare-e3-wifi.py INSTALLER OUTPUT` | Makes the numbered Tungsten E3 Wi-Fi driver PRCs from Palm's Wi-Fi Installer 1.2 (its SHA-256 is checked) into a new private folder, see `using-frond.md`. |
 | `build-wince-autorun.py OUTPUT` | Rebuilds the Windows CE ARMv4T autorun helper with LLVM 19 (`clang-19`): a `.exe` writes the image itself, any other name writes the C++ header `WinCeAutorunData.h`. |
 | `build-bluetooth-provider.py`, `build-bluetooth-opp-peer.py` | Build the BlueZ H4 provider (`btvirt`, also installed by `make deb` as `/usr/lib/frond/btvirt`) and the virtual peer (OPP and SPP test peer, and the Bluetooth phone, installed as `/usr/lib/frond/bluetooth-phone`). |
@@ -1445,8 +1479,11 @@ command. Reconnect after a failed sync to restore RAPI access.
 | `clean` | Remove build output. |
 | `device-profiles` | Build the device profile dump. |
 | `generate-device-data`, `check-device-data` | Write, or check, the generated profile data. |
-| `frondbench` | Build FrondBench with m68k-palmos-gcc. |
+| `frondbench` | Build FrondBench with m68k-palmos-gcc and arm-palmos-gcc. |
 | `frondbench-ce` | Build FrondBench for Windows CE with arm-mingw32ce-gcc. |
+| `frondbench-linux` | Build FrondBench for the Zaurus and its `.ipk` with arm-linux-gnueabi-gcc. |
+| `frondbench-ce-mips` | Build it for the BE-300 with mipsel-linux-gnu-gcc. |
+| `frondbench-ce-sh3` | Build it for the HP 360LX with sh4-linux-gnu-gcc. |
 | `bluetooth-opp-peer` | Build the virtual peer for OPP tests, the Bluetooth phone, HotSync and GPS replay. |
 
 ## Palm Portable Keyboard

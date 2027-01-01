@@ -323,6 +323,7 @@ SOURCE_CXX_NATIVE =						\
 	native/SdlRenderer.cpp				\
 	native/SdlEventHandler.cpp			\
 	native/JornadaSoc.cpp				\
+	native/Be300Soc.cpp \
 	native/HelenDecoders.cpp			\
 	native/SdlAudioDriver.cpp			\
 	native/ZodiacRtMidi.cpp				\
@@ -333,10 +334,11 @@ SOURCE_CXX_NATIVE =						\
 	native/InputReplay.cpp				\
 	native/WindowId.cpp				\
 	native/ZaurusPcLink.cpp			\
-	native/ZaurusPcLinkFiles.cpp		\
 	native/main.cpp
 
 # The infrared phone's and Wi-Fi's slirp side (common/net), ahead of libcommon.a.
+SOURCE_CXX_MIPS = ../mips/vr41xx_units.cpp ../mips/MipsCpu.cpp ../mips/mips_cost.cpp ../mips/mips_cp0.cpp ../mips/mips_disasm.cpp
+MIPS_OBJECTS = $(SOURCE_CXX_MIPS:../mips/%.cpp=$(BUILDDIR_NATIVE)/mips/%.o)
 SOURCE_CXX_SH3 = ../sh3/sh3_cpu.cpp ../sh3/sh3_mmu.cpp
 SH3_OBJECTS = $(SOURCE_CXX_SH3:../sh3/%.cpp=$(BUILDDIR_NATIVE)/sh3/%.o)
 SOURCE_CXX_V30 = ../v30/v30_blocks.cpp ../v30/v30_cpu.cpp ../v30/v30_execute.cpp ../v30/v30_extended.cpp
@@ -344,7 +346,7 @@ V30_OBJECTS = $(SOURCE_CXX_V30:../v30/%.cpp=$(BUILDDIR_NATIVE)/v30/%.o)
 M68K32_SOURCES = $(wildcard ../m68k32/mc68349_*.cpp ../m68k32/magiccap_*.cpp) ../m68k32/m68k32_cpu.cpp
 M68K32_OBJECTS = $(M68K32_SOURCES:../m68k32/%.cpp=$(BUILDDIR_NATIVE)/m68k32/%.o)
 OPENCORE_AMR_OBJECTS = $(OPENCORE_AMR_CXX:$(OPENCORE_AMR_NB)/%.cpp=$(BUILDDIR_NATIVE)/opencore-amr/%.o)
-OBJECTS_EXTRA_NATIVE = $(M68K32_OBJECTS) $(BUILDDIR_NATIVE)/native/soc_OMAP1710.o $(BUILDDIR_NATIVE)/native/soc_OMAP2420.o $(BUILDDIR_NATIVE)/native/omap2420_display.o $(SH3_OBJECTS) $(V30_OBJECTS) $(OPENCORE_AMR_OBJECTS) $(COMMON_LIB_DIR)libcommon-net.a $(COMMON_LIB_DIR)libcommon.a
+OBJECTS_EXTRA_NATIVE = $(M68K32_OBJECTS) $(BUILDDIR_NATIVE)/native/soc_OMAP1710.o $(BUILDDIR_NATIVE)/native/soc_OMAP2420.o $(BUILDDIR_NATIVE)/native/omap2420_display.o $(SH3_OBJECTS) $(MIPS_OBJECTS) $(V30_OBJECTS) $(OPENCORE_AMR_OBJECTS) $(COMMON_LIB_DIR)libcommon-net.a $(COMMON_LIB_DIR)libcommon.a
 
 # Fast engine: FROND_DYNARMIC_SRC is a patched Dynarmic source tree and FROND_DYNARMIC_LIBS its
 # built static libraries, in link order. Without them the core builds with the interpreter only.
@@ -378,6 +380,11 @@ $(BUILDDIR_NATIVE)/opencore-amr/%.o: $(OPENCORE_AMR_NB)/%.cpp
 $(BUILDDIR_NATIVE)/sh3/%.o: ../sh3/%.cpp
 	mkdir -p $(dir $@) $(DEPDIR_NATIVE)/sh3
 	$(CXX_NATIVE) -MT '$$(BUILDDIR_NATIVE)/sh3/$*.o' -MMD -MP -MF $(DEPDIR_NATIVE)/sh3/$*.d \
+		$(STD_CXX) $(CXXFLAGS_COMMON) $(CXXFLAGS_NATIVE) $(CXXFLAGS_NATIVE_EXTRA) $(INCLUDE) $(INCLUDE_EXTRA) -c -o $@ $<
+
+$(BUILDDIR_NATIVE)/mips/%.o: ../mips/%.cpp
+	mkdir -p $(dir $@) $(DEPDIR_NATIVE)/mips
+	$(CXX_NATIVE) -MT '$$(BUILDDIR_NATIVE)/mips/$*.o' -MMD -MP -MF $(DEPDIR_NATIVE)/mips/$*.d \
 		$(STD_CXX) $(CXXFLAGS_COMMON) $(CXXFLAGS_NATIVE) $(CXXFLAGS_NATIVE_EXTRA) $(INCLUDE) $(INCLUDE_EXTRA) -c -o $@ $<
 
 $(BUILDDIR_NATIVE)/v30/%.o: ../v30/%.cpp
@@ -456,7 +463,7 @@ LDFLAGS_NATIVE_EXTRA += $(shell pkg-config --libs slirp) -lz
 
 ifneq ($(FROND_DYNARMIC_SRC),)
 CXXFLAGS_NATIVE_EXTRA += -DFROND_DYNARMIC
-$(BUILDDIR_NATIVE)/uarm/CPU_jit.o: INCLUDE += -I$(FROND_DYNARMIC_SRC)/src
+$(BUILDDIR_NATIVE)/uarm/CPU_jit.o $(BUILDDIR_NATIVE)/uarm/CPU_cost.o $(BUILDDIR_NATIVE)/native/Be300Soc.o: INCLUDE += -I$(FROND_DYNARMIC_SRC)/src
 $(BUILDDIR_NATIVE)/uarm/jit_dynarmic.o: STD_CXX = -std=c++20
 # Only Dynarmic's headers: the core's include folders hide system ones (uarm/syscall.h).
 $(BUILDDIR_NATIVE)/uarm/jit_dynarmic.o: INCLUDE = -I$(FROND_DYNARMIC_SRC)/src \
@@ -474,7 +481,8 @@ endif
 
 # These objects change with FROND_DYNARMIC, so switching it rebuilds them.
 JIT_STAMP := $(BUILDDIR_NATIVE)/.jit-$(if $(FROND_DYNARMIC_SRC),on,off)
-$(CPU_OBJECTS) $(BUILDDIR_NATIVE)/uarm/icache.o $(BUILDDIR_NATIVE)/uarm/guest_memory.o: $(JIT_STAMP)
+$(CPU_OBJECTS) $(BUILDDIR_NATIVE)/uarm/icache.o $(BUILDDIR_NATIVE)/uarm/guest_memory.o \
+	$(BUILDDIR_NATIVE)/native/Be300Soc.o: $(JIT_STAMP)
 $(JIT_STAMP):
 	mkdir -p $(BUILDDIR_NATIVE) && rm -f $(BUILDDIR_NATIVE)/.jit-* && touch $@
 

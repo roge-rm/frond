@@ -1,12 +1,10 @@
 // FrondBench: times fixed amounts of integer, memory, drawing and database
 // work so an emulated device can be compared with a real one.
 // Needs Palm OS 3.5 or later. Results go on screen and into a new Memo.
+// Detailed is the other run, in detail.c.
 #include <PalmOS.h>
 #include "frondbench.h"
-
-#define appCreator 'FBnc'
-#define versionText "1.1"
-#define tempName "FrondBenchTemp"
+#include "detail.h"
 
 // Work per test, sized for roughly 2 to 5 seconds on a Palm TX.
 #define intLoops 3000000UL
@@ -18,7 +16,6 @@
 #define dbRecordSize 32
 
 #define testCount 4
-#define lineLength 40
 #define firstLineY 16
 
 static const Char* testNames[testCount] = { "Integer", "Memory", "Drawing", "Database" };
@@ -80,6 +77,11 @@ static void drawLine(Int16 row, const Char* left, const Char* middle, const Char
     if (left) WinDrawChars(left, StrLen(left), 2, y);
     if (middle) WinDrawChars(middle, StrLen(middle), 88 - FntCharsWidth(middle, StrLen(middle)), y);
     if (right) WinDrawChars(right, StrLen(right), 158 - FntCharsWidth(right, StrLen(right)), y);
+}
+
+void showLine(Int16 row, const Char* text) {
+    FntSetFont(stdFont);
+    drawLine(row, text, 0, 0);
 }
 
 static void drawResults(void) {
@@ -192,12 +194,14 @@ static UInt32 databaseTest(void) {
     UInt8 data[dbRecordSize];
     UInt32 sum = 0;
     Int16 round, i;
-    LocalID id = DmFindDatabase(0, tempName);
+    LocalID id;
+    if (!dbName) return 0;
+    id = DmFindDatabase(0, dbName);
     if (id) DmDeleteDatabase(0, id);
     for (round = 0; round < dbRounds; round++) {
         DmOpenRef db;
-        if (DmCreateDatabase(0, tempName, appCreator, 'TEMP', false)) return 0;
-        id = DmFindDatabase(0, tempName);
+        if (DmCreateDatabase(0, dbName, appCreator, tempType, false)) return 0;
+        id = DmFindDatabase(0, dbName);
         db = id ? DmOpenDatabase(0, id, dmModeReadWrite) : 0;
         if (!db) return 0;
         for (i = 0; i < dbRecords; i++) {
@@ -285,6 +289,7 @@ static void runTests(FormType* form) {
     haveResults = false;
     checksum = 0;
     drawResults();
+    pickDatabase();
     for (i = 0; i < testCount; i++) {
         UInt32 start, ticks, ops = 0;
         StrPrintF(status, "Running %s...", testNames[i]);
@@ -322,6 +327,10 @@ static Boolean mainFormHandleEvent(EventType* event) {
         case ctlSelectEvent:
             if (event->data.ctlSelect.controlID == RunButton) {
                 runTests(form);
+                return true;
+            }
+            if (event->data.ctlSelect.controlID == DetailedButton) {
+                runDetailed();
                 return true;
             }
             break;
@@ -367,6 +376,7 @@ UInt32 PilotMain(UInt16 cmd, MemPtr params, UInt16 flags) {
     ticksPerSecond = SysTicksPerSecond();
     if (ticksPerSecond == 0) ticksPerSecond = 100;
     readDeviceInfo();
+    cleanUp();
     StrCopy(statusLine, "Tap Run to start");
     FrmGotoForm(MainForm);
     eventLoop();

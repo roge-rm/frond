@@ -5,8 +5,8 @@ import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
 
-// What the link engine shares with the desktop hub outside the link/ library: the enums LinkNative
-// returns by ordinal (link/*.h), the beacon and pair request frames (desktop/LinkHub.cpp), addresses
+// What the link engine shares with the desktop hub outside the shared/link/ library: the enums LinkNative
+// returns by ordinal (shared/link/*.h), the beacon and pair request frames (desktop/LinkHub.cpp), addresses
 // and the status texts. Pure Kotlin, so the JVM tests cover it.
 object LinkWire {
     const val DEFAULT_PORT = 5035

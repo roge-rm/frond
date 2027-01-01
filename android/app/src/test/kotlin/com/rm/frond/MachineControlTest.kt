@@ -48,6 +48,22 @@ class MachineControlTest {
         }
     }
 
+    @Test fun casioControls() {
+        val device = Device.entries.first { it.id == "casio-be300" }
+        val expected = setOf(Action.Power, Action.Reset, Action.HardReset, Action.Battery,
+            Action.BatteryLaunch, Action.BatterySet, Action.Screenshot)
+        for (action in Action.entries) {
+            val value = when (action) {
+                Action.Screenshot -> "/capture.png"
+                Action.BatteryLaunch, Action.BatterySet -> "max battery"
+                else -> ""
+            }
+            val result = MachineControl.decide(device.id, action, value = value).result
+            assertEquals(action.name, if (action in expected) MachineControl.Result.Ready else MachineControl.Result.Unsupported, result)
+        }
+        for (source in Printing.Source.entries) assertNull(Printing.command(device, source))
+    }
+
     @Test fun invalidArguments() {
         val device = Device.entries.first { it.zaurusCorgi }
         assertEquals(MachineControl.Result.Unsupported, MachineControl.decide("missing", Action.HardReset).result)

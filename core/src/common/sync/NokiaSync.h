@@ -1,6 +1,6 @@
 #pragma once
 
-#include "NokiaObex.h"
+#include "ObexClient.h"
 #include "SyncMl.h"
 
 namespace frondSync {
@@ -13,8 +13,13 @@ inline const std::vector<SyncMlStore>& NokiaSyncStores() {
     return stores;
 }
 
-SyncMlResult SyncNokiaPhone(NokiaObex& link, SyncProfile& profile, const std::string& key,
+SyncMlResult SyncNokiaPhone(ObexClient& link, SyncProfile& profile, const std::string& key,
                            const std::string& scope, SyncMlServer::Progress progress = {},
                            std::function<void(const std::string&)> trace = {});
 
-}
+// Also returns the phone's answers so far if the link breaks.
+SyncMlResult SyncNokiaPhone(ObexClient& link, SyncProfile& profile, const std::string& key,
+                           const std::string& scope, SyncMlServer::Progress progress,
+                           std::function<void(const std::string&)> trace, SyncMlResult* partial);
+
+}  // namespace frondSync

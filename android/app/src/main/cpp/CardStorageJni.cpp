@@ -25,6 +25,7 @@
 #include "Location.h"
 #include "Connections.h"
 #include "Firmware.h"
+#include "be300_image.h"
 #include "RitaSet.h"
 #include "session/MachineStore.h"
 #include <unordered_set>
@@ -599,10 +600,11 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_Peripherals_usbChoices(
 
 extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_Peripherals_card(
     JNIEnv* env, jclass, jstring device, jstring name, jboolean insert, jstring modem, jstring ethernet,
-    jstring waveLan, jstring gsm, jboolean storageBusy) {
+    jstring waveLan, jstring gsm, jboolean storageBusy, jstring camera, jboolean storageKnown) {
     const frondPeripheral::Peripherals parts(deviceTypeNamed5(utf8(env, device).c_str()));
     const auto result = parts.card(utf8(env, name),
-        {utf8(env, modem), utf8(env, ethernet), utf8(env, waveLan), utf8(env, gsm), bool(storageBusy)}, insert);
+        {utf8(env, modem), utf8(env, ethernet), utf8(env, waveLan), utf8(env, gsm), bool(storageBusy),
+         utf8(env, camera), bool(storageKnown)}, insert);
     return result ? env->NewStringUTF(result.command) : nullptr;
 }
 
@@ -693,6 +695,13 @@ extern "C" JNIEXPORT jint JNICALL MACHINE(duplicateCards)(JNIEnv*, jclass, jint 
     return static_cast<jint>(frondMachine::duplicateCards(static_cast<Cards>(choice), hasCard, linkAway));
 }
 #undef MACHINE
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_FirmwareStore_be300(
+    JNIEnv* env, jclass, jstring boot, jstring nand) {
+    return guarded(env, jboolean(false), [&] {
+        return jboolean(be300Image::acceptsFiles(utf8(env, boot), utf8(env, nand)));
+    });
+}
 
 extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_FirmwareStore_primary(
     JNIEnv* env, jclass, jstring id) {

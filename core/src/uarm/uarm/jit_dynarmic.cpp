@@ -30,6 +30,10 @@
 #include <boost/container/small_vector.hpp>
 #endif
 
+#if defined(__aarch64__) || (defined(__linux__) && defined(__x86_64__) && !defined(__ANDROID__))
+#define FROND_PXA270_CONTEXT_HEAT
+#endif
+
 #include "CPU.h"
 #include "cortex_a8_jit.h"
 #include "arm1136_crc.h"
@@ -39,6 +43,7 @@
 #include "MMU.h"
 #include "pxa270_WMMX.h"
 #include "pxa3xx_WMMX.h"
+#include "spin_skip.h"
 #include "wince_hle.h"
 #include "wince_lzx_hle.h"
 #include "gles_hle.h"
@@ -895,6 +900,7 @@ struct Snapshot final : public A32::CodeSnapshot {
 };
 
 struct Env final : public A32::UserCallbacks {
+    uint64_t loopPasses = 0;
     ArmCpu *cpu = nullptr;
     bool arm926 = false;
     bool arm926Blocks = false;
@@ -910,6 +916,7 @@ struct Env final : public A32::UserCallbacks {
     bool arm920 = false;
     bool fcse = false;
     bool xscaleFcse = false;  // an XScale in the JIT's FCSE mode (FrondJit::xscaleFcse)
+    bool retryUnmappedEntry = false;
     // ARM920T: lineBound for the probe's single-step diagnostic mode, blocks ended at each 32-byte line.
     // Otherwise (Fast blocks) code pages are watched by physical page and 64-byte line through the lean
     // path's stores (jitCodeWrittenPa), so the guest's I-cache invalidations change nothing.
@@ -1070,7 +1077,7 @@ struct Env final : public A32::UserCallbacks {
     // A page found unmapped is suspended behind its tag's page guard instead of dropped (Linux unmaps code
     // pages at exits and execs and faults them back in at the same physical page): its blocks stay, and the
     // guard checks it again before any of them runs. Tag 0's runs aren't guarded, so tags start at 1.
-    bool ttbTags = false;
+    bool ttbTags = false, deferPages = false;
     uint32_t codeKey = 0;
     struct TtbTagSlot {
         uint32_t ttb = 0;
@@ -1084,9 +1091,9 @@ struct Env final : public A32::UserCallbacks {
     uint64_t ttbOwners = 0;  // never goes back, so a reset's tags differ too
     uint64_t ttbRuns = 0;
     uint8_t lastTtbTag = 0;
-    // Each tag's code page keys, kept with code while ttbTags is set, so a check or a tag's eviction walks
-    // only that tag's pages.
-    std::array<std::unordered_set<uint32_t>, kPidTags> tagPages;
+    // Rehashing code keeps page addresses stable. Forget removes the entry before erasing the page.
+    struct CodePage;
+    std::array<std::vector<std::pair<uint32_t, CodePage *>>, kPidTags> tagPages;
     void ResetTtbTags() {
         ttbSlots = {};
         ttbRuns = 0;
@@ -1592,9 +1599,9 @@ struct Env final : public A32::UserCallbacks {
         uint8_t *lines = nullptr;
         bool rom = false;
         uint8_t *host = pa == ~0u ? nullptr : cpuJitWatchCode(cpu, pa << 12, &lines, rom);
-        const auto it = code.emplace(page, CodePage{pa, host, lines, access, rom && arm7100}).first;
+        const auto [it, added] = code.emplace(page, CodePage{pa, host, lines, access, rom && arm7100});
         codeWordsSet = false;
-        if (ttbTags) tagPages[page >> 20].insert(page);
+        if (ttbTags && added) tagPages[page >> 20].emplace_back(page, &it->second);
         mapVersion++;
         if (fillWatch) fillWatch[PageOf(page)] |= watchBit;
         accessPages[access]++;
@@ -1659,7 +1666,12 @@ struct Env final : public A32::UserCallbacks {
         const auto n = accessPages.find(it->second.access);
         if (!--n->second) accessPages.erase(n);
         if (fillWatch) fillWatch[PageOf(page)] &= ~watchBit;
-        if (ttbTags) tagPages[page >> 20].erase(page);
+        if (ttbTags) {
+            auto &pages = tagPages[page >> 20];
+            const auto pos = std::find_if(pages.rbegin(), pages.rend(), [page](auto &item) { return item.first == page; });
+            *pos = pages.back();
+            pages.pop_back();
+        }
         mapVersion++;
         // A page ever gated may still be listed (a resume elsewhere leaves its entry), so it leaves its gate here.
         if (it->second.gateGen)
@@ -1914,8 +1926,6 @@ struct Env final : public A32::UserCallbacks {
         Drop(va >> 12);
     }
 
-    // After a TLB flush, or a change to the table words code pages' walks read (TablesMoved), drop the code
-    // of every page whose mapping moved (CheckPage).
     // keepCompare: the table words each code page's walk read, so a check only walks the pages of words that changed.
     // Set again by a full check once the code pages change. looseCode: pages with no walk to go by.
     struct CodeWord {
@@ -1969,7 +1979,9 @@ struct Env final : public A32::UserCallbacks {
         return true;
     }
 
-    void CheckMappings() {
+    // After a TLB flush, or a change to the table words code pages' walks read (TablesMoved), drop the code
+    // of every page whose mapping moved (CheckPage), or guard it until first use.
+    void CheckMappings(uint32_t entry = ~0u) {
         stats.mapChecks++;
         const uint64_t oldPages = stats.mapPagesChecked;
         auto &profile = stats.mapping[privileged];
@@ -1995,8 +2007,18 @@ struct Env final : public A32::UserCallbacks {
             const bool summed = !fcse && !ttbTags && !arm920 && cpuJitXscale(cpu);
             if (ttbTags) {
                 // Only this tag's pages: the other TTBs' pages wait for their tag's check.
-                for (uint32_t page : tagPages[codeKey >> 20])
-                    if (const auto c = code.find(page); c != code.end()) check(page, c->second);
+                const auto &pages = tagPages[codeKey >> 20];
+                if (deferPages && entry != ~0u) {
+                    // Check the entry page now. Other pages below the guard limit wait until first use.
+                    auto *guard = &GuardByte(uint8_t(codeKey >> 20), 0);
+                    for (const auto &[page, c] : pages) {
+                        const uint32_t va = PageOf(page);
+                        if (va >= guardPages || va == entry) check(page, *c);
+                        else if (!guard[va]) TtbSuspend(page, *c);
+                    }
+                } else {
+                    for (const auto &[page, c] : pages) check(page, *c);
+                }
             } else if (!summed || !CheckSummary(check)) {
                 for (auto &[page, c] : code) {
                     if (c.suspended && !c.noted) continue;
@@ -2250,7 +2272,7 @@ struct Env final : public A32::UserCallbacks {
         PageGuard(page) = 1;
     }
 
-    // TTB tags: suspends an unmapped page if its tag is guarded and the guard reaches it.
+    // TTB tags: suspend a page if its tag is guarded and the guard reaches it.
     bool TtbSuspend(uint32_t page, CodePage &c) {
         if (!guardBase || !(page >> 20) || PageOf(page) >= guardPages) return false;
         stats.suspends++;
@@ -2677,9 +2699,9 @@ struct Env final : public A32::UserCallbacks {
             }
             if (ttbSlots[pick].used) {
                 stats.ttbEvicts++;
-                const std::vector<uint32_t> keys(tagPages[pick].begin(), tagPages[pick].end());
-                stats.ttbEvictedPages += keys.size();
-                for (uint32_t key : keys) Drop(key);
+                auto &pages = tagPages[pick];
+                stats.ttbEvictedPages += pages.size();
+                while (!pages.empty()) Drop(pages.back().first);
             }
             stats.ttbAssigns++;
             ttbSlots[pick] = TtbTagSlot{ttb, cpar, true};
@@ -2719,7 +2741,7 @@ struct Env final : public A32::UserCallbacks {
         ClearPages();
         jit->ClearCache();
         std::fill(heat.begin(), heat.end(), Heat{});
-#if defined(__ANDROID__) && defined(__aarch64__)
+#ifdef FROND_PXA270_CONTEXT_HEAT
         if (!contextHeat.empty()) {
             std::fill(contextHeat.begin(), contextHeat.end(), ContextHeat{});
             heatTtb = cpuJitTtb(cpu);
@@ -4138,7 +4160,7 @@ struct Env final : public A32::UserCallbacks {
     static constexpr unsigned kHeatBits = 14;
     std::vector<Heat> heat = std::vector<Heat>(size_t(1) << kHeatBits);
     uint32_t hot = 1;
-#if defined(__ANDROID__) && defined(__aarch64__)
+#ifdef FROND_PXA270_CONTEXT_HEAT
     struct ContextHeat {
         uint64_t key = 0;
         uint32_t count = 0;
@@ -4146,6 +4168,7 @@ struct Env final : public A32::UserCallbacks {
     std::vector<ContextHeat> contextHeat;
     uint32_t heatTtb = 0;
     bool chooseContextHeat = false;
+    bool chooseKernelHeat = false;
 #endif
 
     bool ShouldCompile(A32::VAddr pc, bool thumb) override {
@@ -4167,7 +4190,7 @@ struct Env final : public A32::UserCallbacks {
         }
         if (hot <= 1) return true;
         const uint32_t pcKey = pc | uint32_t(thumb);  // PC is even
-#if defined(__ANDROID__) && defined(__aarch64__)
+#ifdef FROND_PXA270_CONTEXT_HEAT
         if (!contextHeat.empty()) {
             const uint64_t key = (uint64_t(heatTtb) << 32) | pcKey;
             const uint32_t hash = (pcKey ^ (heatTtb >> 14)) * 0x9e3779b1u;
@@ -4646,6 +4669,7 @@ struct Env final : public A32::UserCallbacks {
     // ends the block (whole: up to the block length limit), stopping early at one the JIT
     // can't run, as the hook would.
     uint32_t maxInstructions = 0;
+    bool fixedPoint = false;
 
     // Shadow cache of rejected jobs, bounded per guest privilege level.
     struct ReuseProbe {
@@ -4752,7 +4776,7 @@ struct Env final : public A32::UserCallbacks {
             }
             return i;
         };
-        const uint32_t limit = maxInstructions ? maxInstructions : 1024;
+        uint32_t limit = maxInstructions ? maxInstructions : 1024;
         uint32_t at = pc;
         for (uint32_t n = 0; n < limit; n++) {
             if (codeBoundaryShift && (at >> codeBoundaryShift) != (pc >> codeBoundaryShift)) break;
@@ -4774,6 +4798,14 @@ struct Env final : public A32::UserCallbacks {
                 size = h >= 0xe800 ? 4 : 2;
                 if (size == 4) word(at + 2);
             }
+#if defined(__x86_64__)
+            // A full retry can include both quotient loops. The normal translator keeps its block limit.
+            if (fixedPoint && whole && !thumb && n == 8 && limit >= 64 && limit < 115 &&
+                s->words[0] == 0xe3520000 && s->words[3] == 0xe3510000) {
+                const unsigned words = w == 0xe92d4ff0 ? 115 : w == 0xe92d07f0 ? 70 : 0;
+                if ((pc & 4095) + words * 4 <= 4096) limit = std::max(limit, words);
+            }
+#endif
             if (!whole && EndsBlock(w, at, thumb)) break;
             // p15 slot instructions end their block.
             if (!thumb && Cp15Slot(w, arm920) && !(quiet925 && jitCp15QuietWord925(w))) break;
@@ -4831,6 +4863,10 @@ struct Env final : public A32::UserCallbacks {
             return true;
         }
         auto &s = static_cast<Snapshot &>(snapshot);
+        // An unmapped entry emits only an interpreter exit, with no instruction read for the page watch.
+        // Retry after the guest maps it so later calls can run as translated code. API traps are never mapped and
+        // need the exit for the idle loop skip.
+        if (retryUnmappedEntry && !s.fetched.front() && !spinTrapPc(s.base)) return false;
         // Queued under another TTB tag: its pages would be noted under this one, so its tag's mapping
         // checks wouldn't cover it (FrondInstallLater keeps it for that tag).
         if (ttbTags && (s.codeKey != codeKey || !OwnsTag(s))) return false;
@@ -5819,6 +5855,15 @@ struct Env final : public A32::UserCallbacks {
         for (unsigned i = 0; i < j.count; i++) {
             if (!pas[i]) continue;
             const twgfxhle::Write &w = j.writes[i];
+            if (pas[i] >= 0x16080000 && pas[i] < 0x160c0000) {
+                unsigned n = 1;
+                while (i + n < j.count && pas[i + n] == pas[i] + 4 * n) ++n;
+                if (n > 1 && WriteRing(cpu, pas[i], &w, n, ranNow)) {
+                    i += n - 1;
+                    chip = true;
+                    continue;
+                }
+            }
             if (!cpuJitHleDeviceWrite(cpu, pas[i], w.value, w.pc ? w.pc : pc, ranNow, h.write)) {
                 if (live.ticks) *live.ticks = before;
                 if (chip) h.late++;
@@ -5964,7 +6009,7 @@ struct Env final : public A32::UserCallbacks {
             if (stats.on) ++stats.arm926Resumed;
             return;
         }
-        if (arm920 && (pc >> 16) == 0xf000u && !psrInterpret && TrapAbort(pc)) return;
+        if (arm920 && spinTrapPc(pc) && !psrInterpret && TrapAbort(pc)) return;
         if (arm920 && wincehle::anyHeadAt(pc) && !psrInterpret && Hle(pc))
             return;
         if (arm920 && !psrInterpret && fcse && wincelzx::loopAt(pc) && LzxHle(pc)) return;
@@ -6265,7 +6310,7 @@ struct Env final : public A32::UserCallbacks {
         CheckHidden(slot, true);  // sets TablesMoved
         if (const uint32_t g = cpuJitMapGen(cpu); g != mapGen) {
             mapGen = g;
-#if defined(__ANDROID__) && defined(__aarch64__)
+#ifdef FROND_PXA270_CONTEXT_HEAT
             if (!contextHeat.empty()) heatTtb = cpuJitTtb(cpu);
 #endif
             if (!code.empty()) CheckMappings();
@@ -6458,6 +6503,7 @@ struct Env final : public A32::UserCallbacks {
         Env &e = *x.env;
         stats.wmmx++;
         stats.wmmxXfer++;
+        if (e.lateCharged) cpuLateWmmx(e.cpu);
         Pxa270wmmxFault f;
         if (!pxa270wmmxTransfer(cpuJitWmmx(e.cpu), e.cpu, x.cp1, x.N, x.store, x.wR, ea, &f)) {
             stats.wmmxFaults++;
@@ -6908,13 +6954,15 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     e.pidTags = j->pidTags;
     e.privileged = privileged;
     e.hot = j->hot;
-#if defined(__ANDROID__) && defined(__aarch64__)
+#ifdef FROND_PXA270_CONTEXT_HEAT
     static const bool pxaUserContextHeat = [] {
         const char *value = std::getenv("FROND_PXA270_TTB_HEAT");
         return value && std::strcmp(value, "1") == 0;
     }();
-    e.chooseContextHeat = pxaUserContextHeat && !privileged &&
-                          j->mode == A32::Jit::CompileThread::On;
+    const bool async = j->mode == A32::Jit::CompileThread::On;
+    const bool boardHeat = async && !j->singleStep && !getenv("FROND_JIT_HOT");
+    e.chooseKernelHeat = boardHeat && privileged;
+    e.chooseContextHeat = !privileged && async && (pxaUserContextHeat || (boardHeat && j->ttbTags));
 #endif
     A32::UserConfig conf;
     conf.callbacks = &e;
@@ -6922,6 +6970,7 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     e.arm920 = jitPrvFastBlocksModel(j->cpu);
     e.fcse = model == ArmCpuModel::arm920t || strongArm || j->xscaleFcse;
     e.xscaleFcse = j->xscaleFcse;
+    e.retryUnmappedEntry = j->xscaleFcse && j->mode == A32::Jit::CompileThread::On;
     e.arm926 = model == ArmCpuModel::arm926ejs;
     e.arm926Blocks = j->arm926Blocks;
     e.arm1136 = model == ArmCpuModel::arm1136jfs;
@@ -7006,6 +7055,13 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     conf.frond_cost_lite = &e.costLite;
     // Late charges: generated code logs its accesses in place of the hint check.
     conf.frond_late_log = (cpuLateAsked(j->cpu) && !e.arm920 && !arm925) || e.saLate;
+#if defined(__linux__) && (defined(__aarch64__) || (defined(__x86_64__) && !defined(__ANDROID__)))
+    conf.frond_learn_loops = cpuJitXscale(j->cpu) && !e.fcse && !conf.frond_late_log &&
+        !j->singleStep && j->mode == A32::Jit::CompileThread::On && Env::KeepEnv("FROND_JIT_LEARN_LOOPS", false);
+    if (conf.frond_learn_loops && Env::KeepEnv("FROND_JIT_LOOP_STATS", false))
+        conf.frond_loop_passes = &e.loopPasses;
+#endif
+    conf.frond_subcc = cpuJitXscale(j->cpu) && (!conf.frond_late_log || !j->xscaleFcse);
     // StrongARM: ticks are clocks << 32 | instructions, and each line's first fetch is logged too.
     conf.frond_late_high_ticks = e.saLate;
     conf.frond_late_fetch_lines = e.saLate;
@@ -7038,7 +7094,7 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
         conf.frond_compiled_tails = compiledTails && !e.arm1136;
     }
     conf.max_unchecked_instructions = j->maxUnchecked;
-    conf.frond_mixed_block_keys = e.arm1136 || j->xscaleFcse || (e.arm920 && cpuArm920JitMixedBlockKeys(j->cpu));
+    conf.frond_mixed_block_keys = j->ttbTags || e.arm1136 || j->xscaleFcse || (e.arm920 && cpuArm920JitMixedBlockKeys(j->cpu));
     if ((e.arm920 || e.fcse) && !e.lineBound) {
         if (!j->fillWatch) {
             j->fillWatch = std::make_unique<uint8_t[]>(size_t(1) << 20);
@@ -7063,6 +7119,7 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
         e.ttbGuard.reset(static_cast<uint8_t *>(calloc(size_t(kGuardTags) * e.guardPages, 1)));
         if (!e.ttbGuard) abort();
         e.guardBase = e.ttbGuard.get();
+        e.deferPages = j->mode == A32::Jit::CompileThread::On && Env::KeepEnv("FROND_JIT_TTB_LAZY", true);
     }
     // ARM920T Fast blocks and XScale ones in FCSE mode, for a guest that uses FCSE PIDs (cpuArm920SetJitFcseMva),
     // keep the page table by MVA (FROND_JIT_NO_MVA=1: by VA, dropping the low entries at each PID change). On the
@@ -7079,6 +7136,17 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     e.mva = ((e.arm920 && cpuGetModel(j->cpu) == ArmCpuModel::arm920t) || j->xscaleFcse) &&
             cpuArm920JitFcseMva(j->cpu) && !e.lineBound && !fastmemOn && !noMva;
     conf.frond_fcse_mva = e.mva;
+#if defined(__x86_64__)
+    const char *calls = getenv("FROND_JIT_FIXED_POINT");
+    // The whole divide and reciprocal skip long chains of conditional blocks.
+    // The short multiply keeps its inline path unless explicitly requested.
+    conf.frond_fixed_multiply = calls && !strcmp(calls, "1");
+    bool whole = conf.frond_fixed_multiply;
+#if defined(__linux__) && !defined(__ANDROID__)
+    if (!calls) whole = true;
+#endif
+    e.fixedPoint = conf.frond_fixed_point = j->xscaleFcse && e.mva && conf.frond_late_log && whole;
+#endif
     // ARM920T WinCE: an LDM or STM in one page looks the page up once (FROND_JIT_MEMORY_RUNS=0: once a word).
     static const bool memoryRuns = [] {
         const char *v = getenv("FROND_JIT_MEMORY_RUNS");
@@ -7086,6 +7154,16 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     }();
     conf.frond_memory_runs = memoryRuns && (e.arm1136 || conf.frond_arm926_write_lines ||
         (e.mva && e.arm920 && cpuGetModel(j->cpu) == ArmCpuModel::arm920t));
+#if defined(__x86_64__) || (defined(__linux__) && defined(__aarch64__))
+    // XScale late charges can log a single-page transfer in one record.
+    if (memoryRuns && e.mva && j->xscaleFcse && conf.frond_late_log) conf.frond_memory_runs = true;
+#endif
+#if defined(__linux__) && (defined(__aarch64__) || (defined(__x86_64__) && !defined(__ANDROID__)))
+    // Learned calls replay grouped transfers through the XScale memory worker.
+    const char *learn = getenv("FROND_JIT_LEARN_CALLS");
+    conf.frond_learn_calls = j->xscaleFcse && e.mva && conf.frond_late_log && conf.frond_memory_runs &&
+                             (!learn || strcmp(learn, "0") != 0);
+#endif
     // ARM920T WinCE: data aborts taken in the run need the accessing instruction's pc (Env::AbortInRun).
     const bool abortPc = Env::AbortInRunOn() && cpuWinceHleOn() && e.mva && e.arm920 && cpuGetModel(j->cpu) == ArmCpuModel::arm920t;
     conf.frond_access_pc = abortPc || cpuGetModel(j->cpu) == ArmCpuModel::pxa310;
@@ -7110,6 +7188,13 @@ static Level *jitPrvMakeLevel(FrondJit *j, bool privileged) {
     conf.only_detect_misalignment_via_page_table_on_page_boundary = false;
     conf.always_little_endian = true;
     conf.code_cache_size = jitPrvCodeCache ? jitPrvCodeCache : privileged || e.ttbTags ? kCodeCache : kUserCodeCache;
+#if defined(__linux__) && defined(__x86_64__) && !defined(__ANDROID__)
+    // Keep frequently used XScale translations across larger working sets. Synchronous
+    // runs keep their fixed cache size so recorded slice boundaries stay reproducible.
+    if (!jitPrvCodeCache && j->mode == A32::Jit::CompileThread::On && j->xscaleFcse &&
+        e.mva && conf.frond_late_log && conf.frond_memory_runs)
+        conf.code_cache_size = 96u << 20;
+#endif
     conf.coprocessors[kPsrCoprocessor] = std::make_shared<PsrCoprocessor>(&e);
     conf.psr_coprocessor = kPsrCoprocessor;
     // An MSR CPSR that only masks or unmasks interrupts, with none waiting, runs in place.
@@ -7188,6 +7273,9 @@ FrondJit *jitCreate(ArmCpu *cpu, bool singleStep, bool arm926Blocks) {
 }
 
 void jitDestroy(FrondJit *j) {
+    for (const auto& level : j->level)
+        if (level && level->env.loopPasses)
+            fprintf(stderr, "Native loop iterations %llu\n", (unsigned long long)level->env.loopPasses);
     if (j->fillWatch) cpuJitSetFillWatch(j->cpu, nullptr);
     if (stats.on) {
         std::lock_guard<std::mutex> lock(stats.jitsMutex);
@@ -7636,7 +7724,12 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
     Level *l = j->level[privileged].get();
     if (!l) l = jitPrvMakeLevel(j, privileged);
     Env &e = l->env;
-#if defined(__ANDROID__) && defined(__aarch64__)
+#ifdef FROND_PXA270_CONTEXT_HEAT
+    // The Zaurus shares kernel code across processes. Compile it after two visits.
+    if (e.chooseKernelHeat) {
+        e.chooseKernelHeat = false;
+        if (j->ttbTags && cpuJitWmmx(j->cpu)) e.hot = 2;
+    }
     if (e.chooseContextHeat) {
         e.chooseContextHeat = false;
         // The PXA270 coprocessor is attached after the JIT is created.
@@ -7675,7 +7768,7 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
         bool check = g != e.mapGen;
         if (check) {
             e.mapGen = g;
-#if defined(__ANDROID__) && defined(__aarch64__)
+#ifdef FROND_PXA270_CONTEXT_HEAT
             if (!e.contextHeat.empty()) e.heatTtb = cpuJitTtb(e.cpu);
 #endif
         }
@@ -7688,7 +7781,7 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
             if (check) stats.ttbChecks++;
         }
         if (check) {
-            if (!e.code.empty()) e.CheckMappings();
+            if (!e.code.empty()) e.CheckMappings(regs[15] >> 12);
         } else if (e.watchTables && e.TablesMoved()) {
             stats.tableMoves++;
             e.CheckMappings();
@@ -7819,9 +7912,13 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
             cpuExitStatsNote(cause, regs[15], word, clocks, cycles);
         }
         // Late charges: every exit but a budget end settles (cpuLateRunExit).
-        if (latePrevious) cpuLateRunExit(j->cpu, cause);
+        if (latePrevious) cpuLateRunExit(j->cpu, cause, clocks);
     }
     return clocks;
+}
+
+void jitEndRun(FrondJit *j) {
+    if (j->running && j->running->inRun) j->running->jit->HaltExecution(kStepped);
 }
 
 unsigned jitQueuedBranches(const FrondJit *j) { return j->queuedBranches; }

@@ -235,6 +235,11 @@ class Job {
                 Write(p);
                 if (s.hand) Count(p);
             } catch (const Fail& f) {
+                // Refusals aren't a cut, and a full handheld needs the deletes to make room.
+                if (p.writes && p.action == PimAction::desktopOverwrites && f.error.code == ErrorCode::refused && refusals > mostRefusals) {
+                    SetMark(true);
+                    SetCut(p.Of().kind, false);
+                }
                 if (s.hand && f.error.code == ErrorCode::refused && refusals > mostRefusals) {
                     p.unfinished = true;
                     ++judge.Receipt(p.Of().kind).unsupported;
@@ -399,7 +404,17 @@ class Job {
         auto& rra = Rra();
         p.connection = connection;
         const std::string item = PimKindName(p.Of().kind);
-        On([&] { rra.Listed(p.type), rra.Seen(p.type); });
+        bool late = false;
+        On([&] {
+            try {
+                rra.Listed(p.type), rra.Seen(p.type);
+            } catch (const RraSilent&) {
+                if (s.replication->Ended() || !s.alive() || s.cancelled()) throw;
+                late = true;
+            }
+        });
+        // Only this list is missing. The connections still work for the other kinds, and ending them can hang the handheld.
+        if (late) Stop(ErrorCode::failed, gone);
         p.objects.clear(), p.cut.clear();
         size_t bytes = 0;
         const auto read = [&](const std::vector<uint32_t>& ids) {
@@ -660,6 +675,10 @@ class Job {
         });
         for (auto& [id, link] : links) Link(p, id, link, *Existing(find(link.record)), stored);
         for (const auto id : others) {
+            if (HoldsDeletes(p)) {
+                HoldDelete(p, id);
+                continue;
+            }
             const auto& raw = p.raws.at(id);
             p.guests.emplace(id, PimGuest{shape.View(raw), Pack(raw), id});
         }
@@ -667,12 +686,21 @@ class Job {
             p.news |= !p.links.count(id);
         if (notes && !judge.Rule(PimKind::memos) && p.chosen)
             for (const auto& r : records) p.privates += r.secret && !Shape::Gone(r) && !linked.count(r.id);
+        // A memo for the Files folder stays too when the profile's own aren't sent, unless it has a file already.
         if (notes && s.hand)
             for (const auto& r : records)
-                if (!Shape::Gone(r) && !linked.count(r.id) && !IsFile(p, r) &&
-                    (r.secret || (!p.chosen && s.hand->sendMemos && !p.theirs.count(r.id)))) ++p.heldBack;
+                if (!Shape::Gone(r) && (IsFile(p, r) ? !p.chosen && s.hand->sendMemos && !r.secret && !r.extras.count(noteFileField)
+                                                     : !linked.count(r.id) && (r.secret || (!p.chosen && s.hand->sendMemos && !p.theirs.count(r.id))))) ++p.heldBack;
         for (const auto& version : Split(profile.DeviceValue(at, refusedKey), ','))
             if (Current(p, version)) p.refused.push_back(version);
+    }
+    // When the desktop overwrites, the sync after one that was cut off deletes nothing on the handheld. The record is passed
+    // over with its link as it is, and the sync after that deletes it.
+    bool HoldsDeletes(const Part& p) const { return p.action == PimAction::desktopOverwrites && wasCut.count(p.Of().kind); }
+    static void HoldDelete(Part& p, uint32_t id) {
+        p.left.insert(id);
+        p.raws.erase(id);
+        p.deletesWait = true;
     }
     static const PimRecord* Existing(const PimRecord* local) {
         if (!local) throw std::runtime_error("Missing mapped profile record");
@@ -852,6 +880,8 @@ class Job {
                 p.unsupported += !stays;
                 p.left.insert(id);
                 p.raws.erase(id);
+            } else if (dead && HoldsDeletes(p)) {
+                HoldDelete(p, id);
             } else {
                 auto hash = Pack(raw);
                 if (same) link.text = hash;
@@ -1090,8 +1120,9 @@ class Job {
             p.refused.push_back(version);
             tried = true;
             SaveRefused();
-            auto& rra = job.Rra();
-            if (id && rra.Answers(p.type, id)) return;
+            // It usually closes the connections itself. The next kind gets new ones if it needs any.
+            const auto& open = job.s.replication;
+            if (id && open && !open->Ended() && open->Client().Answers(p.type, id)) return;
             job.s.replication.reset();
             if (++job.refusals > mostRefusals) Stop(ErrorCode::refused, "The handheld refused several records. It may be full.", p.Of().type);
         }
@@ -1153,6 +1184,7 @@ class Job {
             plan.parts.push_back({{kind}, counts.uploaded, counts.downloaded, counts.deleted, counts.conflicts});
             // Any of these changes the partnership's mark there.
             p.writes = !judge.Receipt(kind).touched.empty() || p.news || (known && wasCut.count(kind)) ||
+                       (p.deletesWait && HoldsDeletes(p)) ||
                        (p.action != PimAction::synchronize && !judge.Receipt(kind).deferred);
             plan.writes |= p.writes;
             if (!p.complete) plan.complete = false;
@@ -1229,9 +1261,10 @@ class Job {
         Merge(p, true, counts);
         // Only now is it safe to say what is stored. What waits or stays there is listed as changed again.
         std::vector<uint32_t> stored;
-        auto& rra = Rra();
-        // A new connection has no history of changes since the read. Leave those flags for the next sync.
-        if (connection == p.connection && !p.unfinished) {
+        // A new connection has no history of changes since the read, so none is made for this. Leave those flags for
+        // the next sync.
+        if (s.replication && !s.replication->Ended() && connection == p.connection && !p.unfinished) {
+            auto& rra = s.replication->Client();
             for (const auto& link : profile.PimLinks(at, error))
                 if (const auto raw = p.raws.find(link.guestId); rra.Changed(p.type).count(link.guestId) && raw != p.raws.end() && Pack(raw->second) == link.guestHash)
                     stored.push_back(link.guestId);

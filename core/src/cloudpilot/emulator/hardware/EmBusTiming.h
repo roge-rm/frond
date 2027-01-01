@@ -9,16 +9,20 @@
 #include <cstdint>
 
 struct EmBusSteal {
-    // System clocks per LCD line and the bus clocks the line's DMA takes; 0 with the DMA off.
-    uint32_t lcdLineClocks{0};
+    // System clocks between LCD DMA transfers and the bus clocks each takes; 0 with the DMA off.
+    // A transfer is one burst from SDRAM, otherwise a whole line.
+    uint32_t lcdPeriod{0};
     uint32_t lcdDmaClocks{0};
     // System clocks between DRAM refresh requests and the clocks one refresh holds the DRAM;
     // 0 without CAS-before-RAS refresh.
     uint32_t refreshPeriod{0};
     uint32_t refreshClocks{0};
+    // System clocks per LCD line.
+    uint32_t lcdLineClocks{0};
 
     bool operator==(const EmBusSteal& o) const {
-        return lcdLineClocks == o.lcdLineClocks && lcdDmaClocks == o.lcdDmaClocks &&
+        return lcdPeriod == o.lcdPeriod && lcdDmaClocks == o.lcdDmaClocks &&
+               lcdLineClocks == o.lcdLineClocks &&
                refreshPeriod == o.refreshPeriod && refreshClocks == o.refreshClocks;
     }
 };
@@ -69,7 +73,9 @@ EmBusSteal EmVzBusSteal(const EmVzBusRegisters& r);
 
 // MC68VZ328 SDRAM page state for CPU accesses (VZ manual 7.3.3 and figures 19-15 to 19-19, CAS
 // latency 1): a read waits 1 clock on a page hit and 3 on a miss, a write 0 and 1. CAS latency
-// 2 adds a clock to reads. Without continuous page mode every access is a miss.
+// 2 adds a clock to reads, and to a miss one clock each for precharge to active and active to
+// read or write (table 19-16, numbers 11 and 15). A miss closes the rows of every bank. Without
+// continuous page mode every access is a miss.
 struct EmSdramTiming {
     bool continuousPage{false};
     bool casLatency2{false};
@@ -92,7 +98,8 @@ namespace EmSdram {
     // charged the write: the read meets the page as the write did and the write then hits.
     uint32_t ReadFirst(uint32_t writeWait, uint32_t words);
     // The SDRAM bank the LCD DMA reads the screen from, or ~0u when it isn't in SDRAM. Each
-    // line's DMA opens its own row there (VZ manual figure 19-24), closing the CPU's.
+    // transfer opens its own row there, closing the CPU's: in every bank on the VZ (figure
+    // 19-24), in that bank on the SZ.
     void SetLcdAddress(uint32_t address);
     // A refresh closes every page.
     void PrechargeAll();
@@ -110,6 +117,9 @@ namespace EmBusTiming {
     State Capture();
     // Validates against the register-derived model before changing any running state.
     bool Restore(const State& state);
+    // The same for a version 1 chunk, which has one LCD transfer a line. Where the model has
+    // smaller transfers or other clocks for them now, the bus phase starts afresh at now.
+    bool RestoreVersion1(State state, uint64_t now);
     void Reset(uint64_t now);
     // Clears the model and history when replacing the machine.
     void Clear();
