@@ -6,6 +6,7 @@
 #include "../core/src/common/device_emulator_firmware.h"
 #include "../core/src/uarm/uarm/ipaq210_nand_image.h"
 #include "../core/src/common/Nokia770Firmware.h"
+#include "../core/src/common/Nokia9210Firmware.h"
 #include "../core/src/common/NokiaN8x0Firmware.h"
 #include "../core/src/common/NokiaN900Firmware.h"
 
@@ -289,6 +290,7 @@ inline rx5915Image::Status rx5915Firmware(QFile& file, rx5915Image::Info* info =
 inline bool isHp360lx(Device device) { return int(device) == deviceTypeHp360lx; }
 inline bool isPsionPro(Device device) { return int(device) == deviceTypePsion5mxPro; }
 inline bool isNetBook(Device device) { return int(device) == deviceTypePsionNetBook; }
+inline bool isLinda(Device device) { return deviceTypeIsLinda5(int(device)); }
 inline bool isNetPad(Device device) { return int(device) == deviceTypePsionNetPad; }
 inline bool psionBootSetup(Device device) { return isPsionPro(device) || isNetBook(device); }
 inline bool isRita(Device device) {
@@ -372,8 +374,8 @@ inline bool runs(Device device, DeviceHardware5 part) {
     return deviceProfileRuns5(profile(device), part);
 }
 // A machine that folds shut to a cover screen, which the core's fold command opens and closes.
-inline bool folds(Device device) { return device != Device::automatic && deviceTypeIsNokiaS80v25(int(device)); }
-inline bool splitFirmware(Device device) { return isRita(device) || folds(device); }
+inline bool folds(Device device) { return isLinda(device) || deviceTypeIsNokiaS80v25(int(device)); }
+inline bool splitFirmware(Device device) { return isRita(device) || deviceTypeIsNokiaS80v25(int(device)); }
 // The Network modes a device offers, as the core's network-mode names: none when it has no emulated network,
 // Disabled and Virtual Wi-Fi when it is Wi-Fi only (the Palm modes do nothing there), else all of them.
 inline QStringList networkModes(Device device) {
@@ -448,7 +450,7 @@ inline bool caseFitsWindow(Device device) { return isSibo(device) || (isPsion(de
 inline bool psionLink(Device device) { return deviceTypeIsPsionEpoc5(int(device)) && capabilities(device).serial; }
 // Frond Printer on the serial port: the Psions and the HP 360LX's COM1.
 inline bool infraredPrinter(Device device) {
-    return !isRita(device) && (!deviceTypeIsNewton5(int(device)) || deviceProfileInfraredPrinter5(profile(device)));
+    return !isLinda(device) && !isRita(device) && (!deviceTypeIsNewton5(int(device)) || deviceProfileInfraredPrinter5(profile(device)));
 }
 inline bool serialPrinter(Device device) { return psionLink(device) || ((isSibo(device) || isHp360lx(device)) && capabilities(device).serial); }
 inline bool headphonesSupported(Device device) {
@@ -474,7 +476,7 @@ inline bool usbNetwork(Device device) {
 }
 // These cores start on Fast and need an explicit Exact override.
 inline bool coreDefaultsFast(Device device) {
-    return isA300(device) || isCollie(device) || splitFirmware(device) || isZaurus(device) || device == Device::zire31 || nandBootDevice(device) || deviceTypeIsPsionEpoc5(int(device)) ||
+    return isA300(device) || isCollie(device) || isLinda(device) || splitFirmware(device) || isZaurus(device) || device == Device::zire31 || nandBootDevice(device) || deviceTypeIsPsionEpoc5(int(device)) ||
            deviceTypeIsPsion5mxFamily5(int(device)) || deviceTypeIsPxaTreo5(int(device)) || isPalmUpdater(device) || int(device) == deviceTypePalmTungstenC || int(device) == deviceTypePalmTungstenT3 || isMde(device) || isH4350(device) || isIpaq210(device) || device == aximX51vDevice || deviceTypeIsPalmOmap15xx5(int(device)) || (isClieSplit(device) && !deviceTypeIsClieNx5(int(device))) || isNokiaN8x0(device) || isRx5915(device);
 }
 // A 68k device has no JIT to pick and the HP 360LX and Jornadas always run Exact.
@@ -823,12 +825,27 @@ inline bool a300Stock(QFile& nor) {
            a300Firmware::IsStock(reinterpret_cast<const uint8_t*>(bytes.constData()), size_t(bytes.size()));
 }
 
+inline Device lindaImage(QFile& nor) {
+    using namespace nokia9210Firmware;
+    const auto size = nor.size();
+    if ((size != packedSize(Model::nokia9210) && size != packedSize(Model::nokia9210i)) ||
+        !nor.peek(4).endsWith(char(0xea))) return Device::automatic;
+    const auto bytes = nor.peek(size);
+    if (bytes.size() != size) return Device::automatic;
+    const auto model = identify(reinterpret_cast<const uint8_t*>(bytes.constData()), size_t(bytes.size()));
+    if (model == Model::nokia9210) return Device(deviceTypeNokia9210);
+    if (model == Model::nokia9210i) return Device(deviceTypeNokia9210i);
+    return Device::automatic;
+}
+
 inline Device detectDevice(const QString& norPath) {
     if (QFileInfo(norPath).size() == 16384 && be300Image::acceptsFiles(norPath.toStdString()))
         return Device(deviceTypeCasioBe300);
     if (auto model = treoArchive(norPath); model != Device::automatic) return model;
     QFile nor(norPath);
     if (!QFileInfo(norPath).isFile() || !nor.open(QIODevice::ReadOnly)) return Device::automatic;
+    if (const auto linda = lindaImage(nor); isLinda(linda))
+        return pickerOffers(int(linda)) ? linda : Device::automatic;
     if (const auto updater = palmUpdater(nor); updater.device != Device::automatic)
         return pickerOffers(int(updater.device)) ? updater.device : Device::automatic;
     if (a300Stock(nor))
@@ -933,6 +950,14 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
                  : isRx5915(chosen) ? QStringLiteral("Choose the DSK1 dump of the HP iPAQ rx5915.")
                  : isPalmUpdater(chosen) ? palmUpdaterChoose(chosen)
                                       : QStringLiteral("Choose a readable firmware file.");
+    if (const auto linda = lindaImage(nor); isLinda(chosen) || isLinda(linda)) {
+        if (!isLinda(linda)) return QStringLiteral("Choose a packed NOR image for %1.").arg(deviceName(chosen));
+        if ((chosen != Device::automatic && chosen != linda) || !pickerOffers(int(linda)))
+            return QStringLiteral("This is a %1 NOR image.").arg(deviceName(linda));
+        if (!nandPath.isEmpty()) return QStringLiteral("Choose just the packed NOR image.");
+        if (resolved) *resolved = linda;
+        return {};
+    }
     if (int(chosen) == deviceTypeCasioBe300 ||
         (chosen == Device::automatic && nor.size() == 16384 && be300Image::acceptsFiles(norPath.toStdString()))) {
         if (nandPath.isEmpty() || !be300Image::acceptsFiles(norPath.toStdString(), nandPath.toStdString()))
