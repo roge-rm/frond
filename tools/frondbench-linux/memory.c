@@ -1,6 +1,7 @@
 /* Memory by size, width and order. The sizes run from inside the data cache to well past it. */
 #include "bench.h"
 
+#define KEEP_FREE 8192         /* KB */
 #define BIG (4 * 1048576)
 #define SMALL (1048576)
 
@@ -153,19 +154,19 @@ static void ring_test(const char *base, const char *size, BYTE *p, DWORD count, 
     test(named(base, size), 1, "op", 64, w_chase, &b, NULL);
 }
 
-/* What the kernel could still hand out: free pages and its own caches. */
-DWORD memory_left(void)
+/*
+ * The free pages and a quarter of the kernel's cache, less what is always left to the system. The rest of the cache holds
+ * the programs that are running and files kept in memory, so it isn't free.
+ */
+DWORD memory_safe(void)
 {
-    static const char *const names[] = { "MemFree:", "Buffers:", "\nCached:" };
     char b[1024];
+    const char *p;
     DWORD total = 0;
-    int i;
     read_file("/proc/meminfo", b, sizeof b);
-    for (i = 0; i < 3; i++) {
-        const char *p = find(b, names[i]);
-        if (p) total += number_at(p + length(names[i]));
-    }
-    return total << 10;
+    if ((p = find(b, "MemFree:"))) total = number_at(p + 8);
+    if ((p = find(b, "\nCached:"))) total += number_at(p + 8) / 4;
+    return total > KEEP_FREE ? (total - KEEP_FREE) << 10 : 0;
 }
 
 void run_memory(void)
@@ -174,8 +175,8 @@ void run_memory(void)
     DWORD largest = BIG, i;
     BYTE *a = NULL, *b;
     if (g_stop) return;
-    /* Two blocks, and never more than half of what is left. */
-    while (largest >= 65536 && memory_left() / 4 < largest) largest /= 4;
+    /* Two blocks. */
+    while (largest >= 65536 && memory_safe() / 2 < largest) largest /= 4;
     if (largest >= 65536) a = big_block(largest * 2);
     if (!a) {
         skip("mem", 1, "not enough free memory");

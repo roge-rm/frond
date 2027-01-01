@@ -24,6 +24,7 @@ typedef int BOOL;
 #define PATH_SIZE 256
 
 /* linux.c. Calls return what the kernel does: a negative error number when they fail. */
+#define ENOENT 2
 #define EINTR 4
 #define EEXIST 17
 #define O_RDONLY 0
@@ -65,7 +66,9 @@ long sys_unlink(const char *path);
 long sys_execve(const char *path, char *const *argv, char *const *envp);
 long sys_mkdir(const char *path, int mode);
 long sys_rmdir(const char *path);
+long sys_rewind(int fd);
 long sys_getpid(void);
+long sys_getppid(void);
 long sys_getuid(void);
 long sys_kill(int pid, int signal);
 long sys_pipe(int *fds);
@@ -74,13 +77,16 @@ long sys_ioctl(int fd, DWORD request, void *p);
 long sys_statfs(const char *path, StatFs *s);
 long sys_stat(const char *path, Stat *s);
 long sys_lstat(const char *path, Stat *s);
+long sys_fstat(int fd, Stat *s);
 long sys_fsync(int fd);
 long sys_wait(int pid, int *status);
 long sys_uname(char *names);   /* six fields of 65 bytes */
 long sys_getdents(int fd, void *p, DWORD n);
 long sys_nanosleep(long seconds, long nanos);
+long sys_ftruncate(int fd, DWORD size);
 long sys_getpriority(void);    /* 20 minus the nice level */
 long sys_gettimeofday(TimeVal *t);
+long sys_die_with_parent(void);         /* prctl: the kernel kills this process when its parent ends */
 long sys_mincore(void *p, DWORD n, BYTE *pages);
 void *sys_mmap(DWORD bytes, int protection, int flags, int fd);
 long sys_munmap(void *p, DWORD bytes);
@@ -140,7 +146,7 @@ void run_system(void);
 void run_screen(void);
 void run_storage(void);
 DWORD rtc_seconds(void);       /* 0 when the kernel doesn't show its real-time clock */
-DWORD memory_left(void);       /* bytes free or in the system's caches */
+DWORD memory_safe(void);       /* bytes that can be taken without other programs running short */
 extern char g_device[48];
 
 /* storage.c */

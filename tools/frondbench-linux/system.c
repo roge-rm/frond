@@ -125,6 +125,9 @@ static int answer(void *c)
 {
     Pair *p = c;
     BYTE b;
+    /* A thread shares the pipes, so it never sees them end. */
+    sys_die_with_parent();
+    if (sys_getppid() == 1) return 0;
     for (;;) {
         long r = sys_read(p->ping[0], &b, 1);
         if (r == -EINTR) continue;
@@ -172,7 +175,15 @@ static void switches(BOOL thread)
         id = stack ? start_thread(stack + 16384, answer, &p) : -1;
     } else {
         id = sys_fork();
-        if (!id) sys_exit(answer(&p));
+        if (!id) {
+            sys_close(p.ping[1]);
+            sys_close(p.pong[0]);
+            sys_exit(answer(&p));
+        }
+        /* Each keeps only its own ends, so either one sees the end of the pipe when the other is gone. */
+        sys_close(p.ping[0]);
+        sys_close(p.pong[1]);
+        p.ping[0] = p.pong[1] = -1;
     }
     if (id > 0) {
         test(name, 1, "switch", 2, w_pair, &p, NULL);
@@ -183,8 +194,8 @@ static void switches(BOOL thread)
     }
     if (stack) sys_munmap(stack, 16384);
     for (i = 0; i < 2; i++) {
-        sys_close(p.ping[i]);
-        sys_close(p.pong[i]);
+        if (p.ping[i] >= 0) sys_close(p.ping[i]);
+        if (p.pong[i] >= 0) sys_close(p.pong[i]);
     }
 }
 

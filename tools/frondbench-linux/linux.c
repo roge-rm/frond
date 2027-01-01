@@ -19,7 +19,9 @@ long sys_open(const char *path, int flags, int mode) { return CALL(5, path, flag
 long sys_close(int fd) { return CALL(6, fd, 0, 0, 0); }
 long sys_unlink(const char *path) { return CALL(10, path, 0, 0, 0); }
 long sys_execve(const char *path, char *const *argv, char *const *envp) { return CALL(11, path, argv, envp, 0); }
+long sys_rewind(int fd) { return CALL(19, fd, 0, 0, 0); }
 long sys_getpid(void) { return CALL(20, 0, 0, 0, 0); }
+long sys_getppid(void) { return CALL(64, 0, 0, 0, 0); }
 long sys_getuid(void) { return CALL(24, 0, 0, 0, 0); }
 long sys_kill(int pid, int signal) { return CALL(37, pid, signal, 0, 0); }
 long sys_mkdir(const char *path, int mode) { return CALL(39, path, mode, 0, 0); }
@@ -28,14 +30,17 @@ long sys_pipe(int *fds) { return CALL(42, fds, 0, 0, 0); }
 long sys_ioctl(int fd, DWORD request, void *p) { return CALL(54, fd, request, p, 0); }
 long sys_gettimeofday(TimeVal *t) { return CALL(78, t, 0, 0, 0); }
 long sys_munmap(void *p, DWORD bytes) { return CALL(91, p, bytes, 0, 0); }
+long sys_ftruncate(int fd, DWORD size) { return CALL(93, fd, size, 0, 0); }
 long sys_getpriority(void) { return CALL(96, 0, 0, 0, 0); }
 long sys_statfs(const char *path, StatFs *s) { return CALL(99, path, s, 0, 0); }
 long sys_stat(const char *path, Stat *s) { return CALL(106, path, s, 0, 0); }
 long sys_lstat(const char *path, Stat *s) { return CALL(107, path, s, 0, 0); }
 long sys_wait(int pid, int *status) { return CALL(114, pid, status, 0, 0); }
+long sys_fstat(int fd, Stat *s) { return CALL(108, fd, s, 0, 0); }
 long sys_fsync(int fd) { return CALL(118, fd, 0, 0, 0); }
 long sys_uname(char *names) { return CALL(122, names, 0, 0, 0); }
 long sys_getdents(int fd, void *p, DWORD n) { return CALL(141, fd, p, n, 0); }
+long sys_die_with_parent(void) { return CALL(172, 1, SIGKILL, 0, 0); }
 long sys_mincore(void *p, DWORD n, BYTE *pages) { return CALL(219, p, n, pages, 0); }
 
 long sys_times(void)

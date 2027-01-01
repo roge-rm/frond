@@ -5,6 +5,7 @@
 
 static BOOL g_terminal;
 static char g_file[PATH_SIZE];
+static DWORD g_saved;          /* how much of the results is in that file */
 
 static void say(const char *s)
 {
@@ -38,8 +39,37 @@ static void on_stop(int signal)
     g_stop = 1;
 }
 
-/* A new name in that folder: frondbench-DEVICE-DATE.txt, with -2 and up when it's taken. */
-static BOOL pick_name(const char *folder)
+/* Adds the results from g_saved on where the file is at. */
+static BOOL write_rest(int fd)
+{
+    while (g_saved < g_results.used) {
+        long r = sys_write(fd, g_results.text + g_saved, g_results.used - g_saved);
+        if (r == -EINTR) continue;
+        if (r <= 0) return FALSE;
+        g_saved += (DWORD)r;
+    }
+    return sys_fsync(fd) >= 0;
+}
+
+/*
+ * Whether the file has what this run has saved so far and nothing else, and so also its run.id line. Another card in the
+ * same place can have a file of the same name. The inode number doesn't tell: on a card the kernel makes up new ones.
+ */
+static BOOL is_ours(int fd)
+{
+    char b[512];
+    DWORD at = 0;
+    for (;;) {
+        long r = sys_read(fd, b, sizeof b), i;
+        if (r == -EINTR) continue;
+        if (r <= 0) return !r && at && at == g_saved;
+        if ((DWORD)r > g_saved - at) return FALSE;
+        for (i = 0; i < r; i++) if (b[i] != g_results.text[at++]) return FALSE;
+    }
+}
+
+/* Starts a file with a new name in that folder: frondbench-DEVICE-DATE.txt, with -2 and up when it's taken. */
+static BOOL new_file(const char *folder)
 {
     char base[PATH_SIZE], b[256];
     const char *p;
@@ -71,8 +101,17 @@ static BOOL pick_name(const char *folder)
         add_text(&t, ".txt");
         fd = (int)sys_open(g_file, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0644);
         if (fd >= 0) {
+            Stat made, there;
+            g_saved = 0;
+            if (write_rest(fd)) {
+                sys_close(fd);
+                return TRUE;
+            }
+            /* Full, or gone. Takes away what was just made here. */
+            if (sys_fstat(fd, &made) >= 0 && sys_lstat(g_file, &there) >= 0 && made.device == there.device
+                && made.inode == there.inode) sys_unlink(g_file);
             sys_close(fd);
-            return TRUE;
+            break;
         }
         if (fd != -EEXIST) break;
     }
@@ -80,28 +119,22 @@ static BOOL pick_name(const char *folder)
     return FALSE;
 }
 
+/* Adds the new results to this run's file. The file is never cut short, so one that isn't ours can't lose anything. */
 static BOOL write_file(void)
 {
-    DWORD at = 0;
     BOOL ok;
     int fd;
-    if (!g_file[0] || (fd = (int)sys_open(g_file, O_WRONLY | O_TRUNC | O_NOFOLLOW, 0)) < 0) return FALSE;
-    while (at < g_results.used) {
-        long r = sys_write(fd, g_results.text + at, g_results.used - at);
-        if (r == -EINTR) continue;
-        if (r <= 0) break;
-        at += (DWORD)r;
-    }
-    ok = at == g_results.used && sys_fsync(fd) >= 0;
+    if (!g_file[0] || (fd = (int)sys_open(g_file, O_RDWR | O_NOFOLLOW, 0)) < 0) return FALSE;
+    ok = is_ours(fd) && write_rest(fd);
     return sys_close(fd) >= 0 && ok;
 }
 
 static BOOL save_in_documents(void)
 {
-    return (pick_name("/home/zaurus/Documents") || pick_name("/hdd3/Documents") || pick_name("/home/zaurus")) && write_file();
+    return new_file("/home/zaurus/Documents") || new_file("/hdd3/Documents") || new_file("/home/zaurus");
 }
 
-/* Writes what there is so far, to the documents when the card is gone. */
+/* Writes what there is so far, to a new file in the documents when the card is gone or is another one. */
 void save_results(void)
 {
     if (!write_file()) save_in_documents();
@@ -111,7 +144,7 @@ static void first_file(void)
 {
     int i;
     for (i = 0; i < g_volumeCount; i++)
-        if (g_volumes[i].tag[0] == 'c' && pick_name(g_volumes[i].path)) return;
+        if (g_volumes[i].tag[0] == 'c' && new_file(g_volumes[i].path)) return;
     save_in_documents();
 }
 
@@ -196,6 +229,20 @@ static BOOL launcher_told(void)
     return !status;
 }
 
+/* A line no other run has: the time in seconds and microseconds, and the process. */
+static void run_id(void)
+{
+    TimeVal t;
+    sys_gettimeofday(&t);
+    info_begin("run.id");
+    add_hex(&g_results, (DWORD)t.seconds);
+    add_text(&g_results, "-");
+    add_hex(&g_results, (DWORD)t.micros);
+    add_text(&g_results, "-");
+    add_hex(&g_results, (DWORD)sys_getpid());
+    line_end();
+}
+
 /* How long a part of the run took by the kernel's ticks, its time of day and the real-time clock. */
 static void part(const char *name)
 {
@@ -225,6 +272,7 @@ static void run(BOOL storage)
     long ticks = sys_times();
     DWORD seconds = rtc_seconds(), ran, slept;
     results_begin();
+    run_id();
     find_volumes();
     clean_volumes();
     run_info();

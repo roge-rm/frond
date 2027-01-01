@@ -1,6 +1,6 @@
 /*
- * Files on the built-in flash, the internal disk and each card. Everything is in one FrondBench folder on each and is
- * deleted after, or on the next start if a run was cut off. Only names made here are ever deleted.
+ * Files on the built-in flash, the internal disk and each card. Everything is in one new FrondBench folder on each, with a
+ * mark in it, and is deleted after, or on the next start if a run was cut off. A folder without the mark is left alone.
  */
 #include "bench.h"
 
@@ -10,7 +10,9 @@
 #define MOST_BYTES (2 * 1048576)
 #define LEAST_BYTES (128 * 1024)
 #define VOLUME_US 90000000     /* no new test on a storage that has taken this long */
-#define KEEP_FREE (12 * 1048576) /* memory always left to the system */
+#define HOLE_BYTES (64 * 1048576) /* more than the memory of these models */
+#define FOLDERS 5
+#define MARK "FrondBench made this folder and deletes it.\n"
 
 Volume g_volumes[MAX_VOLUMES];
 int g_volumeCount;
@@ -68,11 +70,14 @@ void find_volumes(void)
 }
 
 typedef struct {
-    char folder[PATH_SIZE], big[PATH_SIZE];
+    char folder[PATH_SIZE], big[PATH_SIZE], mark[PATH_SIZE], hole[PATH_SIZE];
     DWORD bytes, piece;
     BYTE *buffer;
     BOOL sync;
 } Files;
+
+/* The folder on the flash that has the empty file w_forget reads. */
+static Files g_home;
 
 static void small_name(const Files *f, int n, char *path)
 {
@@ -82,10 +87,16 @@ static void small_name(const Files *f, int n, char *path)
     join(path, f->folder, name);
 }
 
-static void set_folder(Files *f, const Volume *v)
+/* FrondBench, FrondBench-2 and so on. */
+static void set_folder(Files *f, const Volume *v, int n)
 {
-    join(f->folder, v->path, "/FrondBench");
+    char name[] = "/FrondBench-1";
+    if (n) name[12] = (char)('1' + n);
+    else name[11] = 0;
+    join(f->folder, v->path, name);
     join(f->big, f->folder, "/fbtest.tmp");
+    join(f->mark, f->folder, "/fbmark.tmp");
+    join(f->hole, f->folder, "/fbhole.tmp");
 }
 
 /* Really a folder, so a link by that name is left alone. */
@@ -95,28 +106,62 @@ static BOOL is_folder(const char *path)
     return sys_lstat(path, &s) >= 0 && (s.mode & 0170000) == 0040000;
 }
 
-/* Removes this program's files, and the folder if nothing else is in it. */
+/* Whether it's a folder with the mark in it that is put there when one is made here. */
+static BOOL own_folder(const Files *f)
+{
+    char b[sizeof MARK + 1];
+    long n;
+    int fd;
+    if (!is_folder(f->folder) || (fd = (int)sys_open(f->mark, O_RDONLY | O_NOFOLLOW, 0)) < 0) return FALSE;
+    n = sys_read(fd, b, sizeof b - 1);
+    sys_close(fd);
+    if (n != sizeof MARK - 1) return FALSE;
+    b[n] = 0;
+    return same(b, MARK);
+}
+
+/* Removes this program's files, then the mark, and the folder if nothing else is in it. */
 static void clean(const Files *f)
 {
     char path[PATH_SIZE];
     int i;
-    if (!is_folder(f->folder)) return;
+    if (!own_folder(f)) return;
     sys_unlink(f->big);
+    sys_unlink(f->hole);
     for (i = 0; i < SMALL_FILES; i++) {
         small_name(f, i, path);
         sys_unlink(path);
     }
+    sys_unlink(f->mark);
     sys_rmdir(f->folder);
+}
+
+static void clean_volume(Files *f, const Volume *v)
+{
+    int n;
+    for (n = 0; n < FOLDERS; n++) {
+        set_folder(f, v, n);
+        clean(f);
+    }
 }
 
 void clean_volumes(void)
 {
     static Files f;
     int i;
-    for (i = 0; i < g_volumeCount; i++) {
-        set_folder(&f, &g_volumes[i]);
-        clean(&f);
+    for (i = 0; i < g_volumeCount; i++) clean_volume(&f, &g_volumes[i]);
+}
+
+/* Sets the first name nothing has yet. */
+static BOOL free_folder(Files *f, const Volume *v)
+{
+    Stat s;
+    int n;
+    for (n = 0; n < FOLDERS; n++) {
+        set_folder(f, v, n);
+        if (sys_lstat(f->folder, &s) == -ENOENT) return TRUE;
     }
+    return FALSE;
 }
 
 /* Reads or writes all of the bytes. */
@@ -132,6 +177,22 @@ static BOOL whole(int fd, BYTE *p, DWORD n, BOOL out)
     return TRUE;
 }
 
+/* Makes the folder and marks it. FALSE when it can't, or when there is one by now. */
+static BOOL make_folder(const Files *f)
+{
+    BOOL ok;
+    int fd;
+    if (sys_mkdir(f->folder, 0755) < 0) return FALSE;
+    fd = (int)sys_open(f->mark, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0644);
+    if (fd >= 0) {
+        ok = whole(fd, (BYTE *)MARK, sizeof MARK - 1, TRUE) && sys_fsync(fd) >= 0;
+        if (sys_close(fd) >= 0 && ok) return TRUE;
+        sys_unlink(f->mark);
+    }
+    sys_rmdir(f->folder);
+    return FALSE;
+}
+
 static BOOL sync_big(Files *f)
 {
     int fd = (int)sys_open(f->big, O_WRONLY | O_NOFOLLOW, 0);
@@ -142,18 +203,24 @@ static BOOL sync_big(Files *f)
     return ok;
 }
 
+/* Before every test that writes over or deletes files, as the card can have been changed for another one. */
+static BOOL w_own(void *c, DWORD n)
+{
+    (void)n;
+    return own_folder(c);
+}
+
 static BOOL w_delete_big(void *c, DWORD n)
 {
     Files *f = c;
-    (void)n;
+    if (!w_own(c, n)) return FALSE;
     sys_unlink(f->big);
     return TRUE;
 }
 
 static BOOL w_sync_big(void *c, DWORD n)
 {
-    (void)n;
-    return sync_big(c);
+    return w_own(c, n) && sync_big(c);
 }
 
 static BOOL write_big(Files *f, int how)
@@ -210,42 +277,38 @@ static int pages_kept(const Files *f)
     return kept;
 }
 
-/* Reads a file and does nothing with it. */
-static void read_past(const Files *f, const char *path)
+/* An empty file of HOLE_BYTES on the flash. Its system keeps the length only, so nothing is written for the rest. */
+static void make_hole(const Files *f)
 {
-    int fd = (int)sys_open(path, O_RDONLY, 0);
+    int fd = (int)sys_open(f->hole, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0644);
     if (fd < 0) return;
-    while (!g_stop && sys_read(fd, f->buffer + BIG_PIECE, BIG_PIECE) > 0) ;
+    sys_ftruncate(fd, HOLE_BYTES);
     sys_close(fd);
 }
 
 /*
  * Gets the big file out of the kernel's cache, so that reading it reads the storage. This kernel has no call for that, so
- * most of the free memory is taken, always leaving some to the system, and then big files of the system's are read until
- * they have pushed it out of the rest.
+ * the empty file is read until it has pushed the big one out. No memory is taken for it: the kernel drops those pages
+ * again as soon as another program needs room.
  */
 static BOOL w_forget(void *c, DWORD n)
 {
-    static const char *const others[] = { "lib/libejduet.so.1.1.1", "binlib/hancomsheet.so", "bin/netfront3", "etc/kanwadict" };
     Files *f = c;
-    BYTE *taken[48];
-    char path[PATH_SIZE];
-    int count = 0, i, kept = pages_kept(f);
+    int fd, pass, kept = pages_kept(f);
     (void)n;
-    while (kept > 0 && !g_stop && count < 48 && memory_left() > KEEP_FREE + 1048576) {
+    if (!kept) return TRUE;
+    fd = (int)sys_open(g_home.hole, O_RDONLY | O_NOFOLLOW, 0);
+    if (fd < 0) return FALSE;
+    for (pass = 0; kept > 0 && !g_stop && pass < 3; pass++) {
         DWORD at;
-        BYTE *p = big_block(1048576);
-        if (!p) break;
-        for (at = 0; at < 1048576; at += 4096) p[at] = 1;
-        taken[count++] = p;
+        sys_rewind(fd);
+        for (at = 0; kept > 0 && !g_stop && at < HOLE_BYTES; at += BIG_PIECE) {
+            if (sys_read(fd, f->buffer + BIG_PIECE, BIG_PIECE) <= 0) break;
+            if (!(at & 0x1fffff)) kept = pages_kept(f);
+        }
         kept = pages_kept(f);
     }
-    for (i = 0; kept > 0 && !g_stop && i < 8; i++) {
-        join(path, "/hdd1/usr/QtPalmtop.rom/", others[i % 4]);
-        read_past(f, path);
-        kept = pages_kept(f);
-    }
-    while (count) sys_munmap(taken[--count], 1048576);
+    sys_close(fd);
     return kept == 0;
 }
 
@@ -304,14 +367,14 @@ static BOOL w_delete_small(void *c, DWORD n)
 
 static BOOL w_clear_small(void *c, DWORD n)
 {
+    if (!w_own(c, n)) return FALSE;
     w_delete_small(c, n);
     return TRUE;
 }
 
 static BOOL w_make_small(void *c, DWORD n)
 {
-    w_clear_small(c, n);
-    return w_create_small(c, n);
+    return w_clear_small(c, n) && w_create_small(c, n);
 }
 
 /* Bytes that don't squeeze, as the flash's file system compresses files. */
@@ -343,7 +406,7 @@ static BOOL usable(const Volume *v, const Files *f, U64 began)
 {
     char type[16];
     if (g_stop) return FALSE;
-    if (!is_folder(f->folder) || !mounted(v->point, type, sizeof type)) {
+    if (!own_folder(f) || !mounted(v->point, type, sizeof type)) {
         skip(named(v, "rest"), 1, "the storage is gone");
         if (v->tag[0] == 'c') g_cardLost = TRUE;
         return FALSE;
@@ -359,10 +422,10 @@ static void run_volume(const Volume *v, BYTE *buffer)
 {
     static const struct { const char *name; Work prepare, work; DWORD piece; BOOL sync; } big[] = {
         { "write.64k", w_delete_big, w_create_big, BIG_PIECE, TRUE },
-        { "rewrite.64k", NULL, w_rewrite, BIG_PIECE, TRUE },
+        { "rewrite.64k", w_own, w_rewrite, BIG_PIECE, TRUE },
         { "read.64k", w_forget, w_read, BIG_PIECE, TRUE },
         { "write.4k", w_delete_big, w_create_big, SMALL_PIECE, TRUE },
-        { "rewrite.4k", NULL, w_rewrite, SMALL_PIECE, TRUE },
+        { "rewrite.4k", w_own, w_rewrite, SMALL_PIECE, TRUE },
         { "read.4k", w_forget, w_read, SMALL_PIECE, TRUE },
         { "read.cached.64k", NULL, w_read, BIG_PIECE, TRUE },
         { "rewrite.cached.64k", w_sync_big, w_rewrite, BIG_PIECE, FALSE },
@@ -380,10 +443,14 @@ static void run_volume(const Volume *v, BYTE *buffer)
     Text t;
     DWORD i;
     if (g_stop) return;
-    set_folder(&f, v);
     f.buffer = buffer;
     if (sys_statfs(v->path, &s) < 0) {
         skip(named(v, "all"), 1, "the storage is gone");
+        return;
+    }
+    clean_volume(&f, v);
+    if (!free_folder(&f, v)) {
+        skip(named(v, "all"), 1, "other folders have the names FrondBench to FrondBench-5");
         return;
     }
     room = (U64)(DWORD)s.available * (DWORD)s.block;
@@ -410,27 +477,33 @@ static void run_volume(const Volume *v, BYTE *buffer)
         add_number(&t, f.bytes >> 10);
         add_text(&t, "K");
     }
-    clean(&f);
-    sys_mkdir(f.folder, 0755);
-    if (!is_folder(f.folder)) {
-        skip(named(v, "all"), 1, "can't write to it");
+    if (!make_folder(&f)) {
+        skip(named(v, "all"), 1, "no new folder can be made on it");
         return;
+    }
+    /* Only a file system that can hold an empty file without writing it out. */
+    if (starts(g_volumes[0].type, "jffs2")) {
+        BOOL made = v == &g_volumes[0];
+        if (made) memcpy(&g_home, &f, sizeof f);
+        else made = free_folder(&g_home, &g_volumes[0]) && make_folder(&g_home);
+        if (made) make_hole(&g_home);
     }
     for (i = 0; i < sizeof big / sizeof big[0] && usable(v, &f, began); i++) {
         f.piece = big[i].piece;
         f.sync = big[i].sync;
         if (big[i].prepare == w_forget && !w_forget(&f, 1)) {
-            skip(named(v, big[i].name), 1, "the file stayed in the system's cache");
+            skip(named(v, big[i].name), 1, "can't get the file out of the system's cache");
             continue;
         }
         test_fixed(named(v, big[i].name), 1, "byte", f.bytes, big[i].prepare, big[i].work, &f, with[0] ? with : NULL);
     }
-    sys_unlink(f.big);
+    w_delete_big(&f, 1);
     for (i = 0; i < sizeof small / sizeof small[0] && usable(v, &f, began); i++) {
         f.sync = small[i].sync;
         test_fixed(named(v, small[i].name), 1, "file", SMALL_FILES, small[i].prepare, small[i].work, &f, NULL);
     }
     clean(&f);
+    clean(&g_home);
 }
 
 void run_storage(void)
