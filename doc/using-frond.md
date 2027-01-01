@@ -377,7 +377,7 @@ Which file each device takes. The sections below cover the ones that need more.
 | Nokia 9300 | Stock 05.22 core (`.c01`) and matching language pack (`.l18` or similar) | User disk (`.u18` or similar) |
 | Nokia 9300i | Stock 06.27 core (`.c01`) and matching language pack (`.l18` or similar) | User disk (`.u18` or similar) |
 | Nokia 9500 | Stock 06.27 core (`.c01`) and matching language pack (`.l18` or similar) | User disk (`.u18` or similar) |
-| Nokia E90 | Stock 300.34.84 core (`.c00`), language pack (`.v16` or similar) and user disk (`.01U`), in any order | none |
+| Nokia E90 | Stock 300.34.84 or 400.34.93 core (`.c00`), language pack (`.v16` or `.v15`) and user disk (`.01U`), in any order | none |
 | Nokia 770 | | `nand.bin` from the [Maemo 2.2 firmware import](#nokia-770) |
 | Nokia N800 | | `onenand.bin` from the [Diablo firmware import](#nokia-n800-and-n810) |
 | Nokia N810 | | `onenand.bin` from the [Diablo firmware import](#nokia-n800-and-n810) |
@@ -700,7 +700,7 @@ On the 9300i and 9500, use the phone’s wireless LAN settings to find and join 
 
 ### Nokia E90
 
-In **Import firmware**, choose **Nokia E90** and pick the core, language pack and user disk of firmware 300.34.84, in any order. On first start, pick a country and city, then set the date and time.
+In **Import firmware**, choose **Nokia E90** and pick the core, language pack and user disk of firmware 300.34.84 or 400.34.93, in any order. All three have to be from the same version. On first start, pick a country and city, then set the date and time.
 
 **Close lid** and **Open lid** switch between the cover screen with its keypad and the inner screen with its keyboard. On a hardware keyboard F1 to F8 are the application keys, Page Up and Page Down the soft keys beside the screen, Insert the middle of the directional pad, Home and End the call keys and F10 power. Closed, F1 and F2 are the soft keys.
 

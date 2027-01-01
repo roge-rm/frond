@@ -8,7 +8,7 @@
 #include <string_view>
 #include <vector>
 
-// Nokia E90 (RA-6) firmware: the core (.c00), a language pack (.v16 or another number) and the user
+// Nokia E90 (RA-6) firmware: the core (.c00), a language pack (.v15, .v16 or another number) and the user
 // disk (.01U) as Nokia's flash files. The versions it takes are in the table in the .cpp file.
 namespace nokiaE90Image {
 

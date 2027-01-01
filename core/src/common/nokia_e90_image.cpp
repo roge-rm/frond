@@ -31,6 +31,10 @@ constexpr Release releases[] = {
      {58523865, "a66e3820fa1b188fcec98f096147659b37740cf889a00d30e1002d59d05e3cd4"},
      {16652548, "5a41ecf580fdf4e8ec8db1c7a3e469d998b9ac089c3e5ed7a00ed0a714111014"},
      {111503, "a31c0565a426f695a853d563958aeb9f7e3341a1e5d2b607668ce722eac548a4"}},
+    {"400.34.93", 20230144,
+     {58688023, "08b06a388a712d45d9c80f275a0ff5d7339f0925a1362335b03564460dbe49d6"},
+     {16454669, "2126ecfebe3190d85f7d763a4586d4fddec1b7e241cdcbbfe825ba1c6a6daec6"},
+     {111503, "ef33532903adb278ba1513e33bc883c50dce97c019ea36791e876cb95b05c127"}},
 };
 
 // The record that tells each kind of file, in any version.
@@ -280,7 +284,7 @@ void writeBlockMaps(Flash& flash) {
 bool writeUserDisk(Flash& flash, std::string_view file) {
     constexpr uint32_t magic = 0x32525358;  // XSR2
     constexpr uint32_t inUse = 0xa5a5a5a5, seedBlock = userBlock + userBlocks - 6;
-    // What this number counts isn't known. It's the driver's for this seed.
+    // What this number counts isn't known. The driver writes it for both versions' seeds.
     constexpr uint32_t seedNumber = 89;
 
     auto formatted = filled(0);
@@ -426,13 +430,13 @@ const char* Error(Status status) {
         case Status::unrelated: return "One of these files isn't Nokia E90 firmware.";
         case Status::missingCore: return "The Nokia E90 also needs its core file (.c00).";
         case Status::invalidCore: return "The Nokia E90 core file (.c00) is damaged or incomplete.";
-        case Status::otherFirmware: return "Only firmware 300.34.84 is supported for the Nokia E90.";
-        case Status::missingLanguage: return "The Nokia E90 also needs its language pack (.v16 or similar).";
+        case Status::otherFirmware: return "Only firmware 300.34.84 and 400.34.93 are supported for the Nokia E90.";
+        case Status::missingLanguage: return "The Nokia E90 also needs its language pack (.v15, .v16 or similar).";
         case Status::invalidLanguage: return "The Nokia E90 language pack is damaged or incomplete.";
-        case Status::otherLanguage: return "The Nokia E90 language pack is for a different firmware version or region.";
+        case Status::otherLanguage: return "The Nokia E90 language pack is for a different firmware version or region than the core file.";
         case Status::missingUser: return "The Nokia E90 also needs its user disk (.01U).";
         case Status::invalidUser: return "The Nokia E90 user disk is damaged or incomplete.";
-        case Status::otherUser: return "The Nokia E90 user disk is for a different firmware version.";
+        case Status::otherUser: return "The Nokia E90 user disk is for a different firmware version than the core file.";
         case Status::accepted: return "";
     }
     return "";

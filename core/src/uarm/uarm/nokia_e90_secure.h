@@ -16,20 +16,35 @@
 // emulated, so these answer the calls in its place as a blank phone's would, with a made up key. Nothing is kept
 // between calls, every answer comes from the guest's own registers and memory.
 namespace nokiaE90Secure {
-constexpr uint32_t gateway = 0xcb1eed00;
+// The answers go by return addresses, so each core has a row and nothing is answered on any other.
+struct Core {
+    size_t bytes;
+    uint32_t gateway;
+    // The jump to the gateway and the calls before the return addresses, by offset.
+    std::array<std::pair<uint32_t, uint32_t>, 7> code;
+    // Three checks of the secure side's state, and the register each has its result word's address in.
+    std::array<std::pair<uint32_t, unsigned>, 3> checks;
+    uint32_t seal;  // PA_CRYPT's return address.
+};
+constexpr Core cores[] = {
+    // 300.34.84 and 400.34.93, which have the same SecLdd at the same place.
+    {20230144,
+     0xcb1eed00,
+     {{{0x113418, 0xe8bd4070}, {0x11341c, 0xe12fff1c}, {0x114070, 0xebfffcc3}, {0x114074, 0xe3500007},
+       {0x114330, 0xebfffc13}, {0x11446c, 0xebfffbc4}, {0x114668, 0xebfffb45}}},
+     {{{0x80114334, 6}, {0x8011466c, 5}, {0x80114470, 5}}},
+     0x80114074},
+};
 
-// The answers go by return addresses in this one core, 300.34.84, so nothing is answered on any other.
-inline bool knownCore(const std::vector<uint8_t>& core) {
-    constexpr size_t coreBytes = 20230144;
-    // The jump to the gateway, and the calls before the return addresses used below.
-    constexpr std::pair<uint32_t, uint32_t> code[] = {
-        {0x113418, 0xe8bd4070}, {0x11341c, 0xe12fff1c}, {0x114070, 0xebfffcc3}, {0x114074, 0xe3500007},
-        {0x114330, 0xebfffc13}, {0x11446c, 0xebfffbc4}, {0x114668, 0xebfffb45}};
-    if (core.size() != coreBytes) return false;
-    return std::all_of(std::begin(code), std::end(code), [&](const auto& word) {
-        const auto* at = core.data() + word.first;
-        return (at[0] | at[1] << 8 | at[2] << 16 | uint32_t(at[3]) << 24) == word.second;
-    });
+// The core's row, or null if its calls aren't known.
+inline const Core* knownCore(const std::vector<uint8_t>& image) {
+    for (const auto& core : cores)
+        if (image.size() == core.bytes && std::all_of(core.code.begin(), core.code.end(), [&](const auto& word) {
+                const auto* at = image.data() + word.first;
+                return (at[0] | at[1] << 8 | at[2] << 16 | uint32_t(at[3]) << 24) == word.second;
+            }))
+            return &core;
+    return nullptr;
 }
 
 // AES-128, encrypting one block at a time (FIPS-197).
@@ -144,20 +159,16 @@ inline void seal(ArmCpu* cpu) {
 
 // Answers the call the CPU is about to make and returns to its caller. False if the code there isn't SecLdd's,
 // which leaves the guest to run it.
-inline bool answer(ArmCpu* cpu) {
-    // b.n to the next line; push {lr}; bl 0xcb1eeea0; pop {pc}
-    if (load(cpu, gateway) != 0xb500e7ff || load(cpu, gateway + 4) != 0xf8ccf000 ||
-        (load(cpu, gateway + 8) & 0xffff) != 0xbd00)
+inline bool answer(ArmCpu* cpu, const Core& core) {
+    // b.n to the next line; push {lr}; bl; pop {pc}
+    if (load(cpu, core.gateway) != 0xb500e7ff || load(cpu, core.gateway + 4) != 0xf8ccf000 ||
+        (load(cpu, core.gateway + 8) & 0xffff) != 0xbd00)
         return false;
 
     const uint32_t back = cpuGetRegExternal(cpu, 14);
-    switch (back) {
-        // Three checks of the secure side's state. Their result word is still in a register, and 1 is ready.
-        case 0x80114334: store(cpu, cpuGetRegExternal(cpu, 6), 1); break;
-        case 0x8011466c:
-        case 0x80114470: store(cpu, cpuGetRegExternal(cpu, 5), 1); break;
-        case 0x80114074: seal(cpu); break;
-    }
+    for (const auto& [address, result] : core.checks)
+        if (back == address) store(cpu, cpuGetRegExternal(cpu, result), 1);  // Ready.
+    if (back == core.seal) seal(cpu);
     // 1 is success for every call.
     cpuSetReg(cpu, 0, 1);
     const uint32_t cpsr = cpuGetRegExternal(cpu, ARM_REG_NUM_CPSR);

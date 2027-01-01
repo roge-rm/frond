@@ -236,7 +236,8 @@ struct Omap2420::Impl {
     uint32_t pendingMmcDma = 0;
     SerialHostHooks serial{};
     UnsupportedAccess unsupported = nullptr;
-    bool e90Secure = false;  // Answers the E90's secure calls. Follows from the core, so a save doesn't need it.
+    // Answers the E90's secure calls. Follows from the core, so a save doesn't need it.
+    const nokiaE90Secure::Core* e90Secure = nullptr;
     void* traceContext = nullptr;
     uint64_t cycle = 0, idle = 0;
     bool irq = false, fiq = false;
@@ -367,7 +368,7 @@ struct Omap2420::Impl {
         cpuSetAbortLogLimit(core.get(), true);
         if (symbianCore) {
             e90Secure = nokiaE90Secure::knownCore(kernel);
-            if (e90Secure) cpuArm1136SetCallStop(core.get(), nokiaE90Secure::gateway);
+            if (e90Secure) cpuArm1136SetCallStop(core.get(), e90Secure->gateway);
             return;  // The core's bootstrap takes no register arguments.
         }
         cpuSetReg(core.get(), 0, 0);
@@ -1343,7 +1344,8 @@ static void runOmap2420Until(Board& board, ArmCpu* cpu, uint64_t end, Sample sam
     while (board.cycle < end) {
         board.tick(board.cycle);
         // The kernel gets there from ARM code, which ends a batch in both engines.
-        if (regs[15] == nokiaE90Secure::gateway && board.e90Secure && cpuIsThumb(cpu) && nokiaE90Secure::answer(cpu))
+        if (board.e90Secure && regs[15] == board.e90Secure->gateway && cpuIsThumb(cpu) &&
+            nokiaE90Secure::answer(cpu, *board.e90Secure))
             continue;
         const uint64_t next = std::min(end, std::max(board.nextEvent(), board.cycle + 1));
         if (cpuArm920Waiting(cpu)) {
