@@ -27,9 +27,15 @@ class Omap2420Display {
     uint64_t deadline() const { return transferDeadline; }
     bool irq() const;
     const uint16_t* pixels() const { return screen.data(); }
+    void attachCover() { cover.resize(240 * 320); }
+    const uint16_t* coverPixels() const { return cover.data(); }
     unsigned panelHeight() const { return rows; }
     unsigned frames() const { return completedFrames; }
     bool panelVisible() const;
+
+    // Makes the first DISPC_SYSSTATUS read after a soft reset report it still busy. The Symbian
+    // display driver waits for that. Not held in save states, which the Symbian load lacks.
+    void modelDispcResetBusy() { dispcResetModelled = true; }
 
     // The board owns the device on chip select 1.
     void connectRfbiCs1(RfbiTarget target, void* context) {
@@ -73,13 +79,15 @@ class Omap2420Display {
     std::array<uint8_t, 128> blizzard{};
     const Panel panel;
     const unsigned rows;
-    std::vector<uint16_t> screen;
+    std::vector<uint16_t> screen, cover;
     std::vector<uint16_t> transferPixels;
     ArmMem* transferMem = nullptr;
     uint64_t transferDeadline = UINT64_MAX;
     unsigned completedFrames = 0;
     bool transferPending = false;
     bool transferActive = false;
+    bool dispcResetModelled = false;
+    bool dispcResetBusy = false;
 
     RfbiTarget rfbiCs1 = nullptr;
     void* rfbiCs1Context = nullptr;

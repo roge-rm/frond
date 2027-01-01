@@ -2873,7 +2873,7 @@ uint32_t cpuPrvCycleArm1136Jit(ArmCpu* cpu, uint32_t cycles) {
         // With SCTLR.L4 set, loading PC must preserve ARM state even for odd addresses.
         if (!(cpu->armv6Status & ARM_SR_E) &&
             !(*cpu->cp15ControlWord & 0x8000) && !cpu->costMemory &&
-            !(pc & (cpu->T ? 1u : 3u)) && cpuArm1136StartBlock(cpu, pc)) {
+            !cpu->ic->arm920ContinuationCount && !(pc & (cpu->T ? 1u : 3u)) && cpuArm1136StartBlock(cpu, pc)) {
             jitArm1136Context(cpu->jit, icacheFetchKey(cpu->ic, cpu->privileged));
             uint32_t cpsr = cpuPrvMaterializeCPSR(cpu);
             int stop;

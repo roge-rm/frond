@@ -54,11 +54,18 @@ class Omap2420 {
              std::vector<uint8_t> otp = {}, Engine engine = Engine::automatic);
     Omap2420(Model model, const std::vector<uint8_t>& kernel, uint8_t* oneNand,
              const std::vector<Partition>& partitions, const std::string& commandLine);
+    // Loads an inflated Symbian core at symbianLoad and starts it at +0x200 in SVC. The core is linked
+    // at virtual 0x80000000 and keeps reserved blocks in the RAM below its load address.
+    static constexpr uint32_t symbianLoad = ramBase + 0x100000;
+    struct SymbianCore { bool sim = false; };
+    Omap2420(SymbianCore, const std::vector<uint8_t>& core, std::vector<uint8_t> oneNand,
+             Engine engine = Engine::automatic);
     ~Omap2420();
 
     void reboot(const std::vector<uint8_t>& kernel, const std::vector<Partition>& partitions,
                 const std::string& commandLine, bool fast, bool powerCycle);
     NAND* flashStorage() const;
+    void traceFlashWrites();
     void powerOnFlash();
     uint64_t instructions() const;
     bool canSaveLive() const;
@@ -70,6 +77,7 @@ class Omap2420 {
     ArmCpu* cpu() const;
     bool setFast(bool fast);
     const uint16_t* displayPixels() const;
+    const uint16_t* coverPixels() const;
     bool displayVisible() const;
     unsigned displayFrames() const;
     void setTouchRaw(unsigned x, unsigned y, bool pressed);
@@ -87,6 +95,12 @@ class Omap2420 {
     void forwardClock(uint64_t seconds);
     void setHeadphones(bool inserted);
     void setUsbCable(bool connected);
+    // Probe only, off by default: backs the E90 on-chip ROM with zeros and version 0x1026 at 0x1104.
+    bool setE90InnerKey(unsigned number, bool pressed);
+    void setE90LidOpen(bool open);
+    void setE90SecureStub(bool on);
+    // Probe only: return early from runUntil when an armed native-PC break fires (for ROM-call bypass).
+    void setE90SecureBypass(bool on);
     UsbDevicePort usbPort();
     void setUsbHostPeripheral(Pxa270Ohci* peripheral);
     void setTemperature(int milliCelsius);
@@ -110,6 +124,7 @@ class Omap2420 {
     void setConsole(const SerialHostHooks& hooks);
     void setUnsupportedAccess(UnsupportedAccess callback, void* context);
     void runUntil(uint64_t end);
+    uint64_t nextEvent() const;
     uint64_t cycles() const;
     uint64_t idleCycles() const;
 

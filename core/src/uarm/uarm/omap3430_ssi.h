@@ -252,6 +252,11 @@ private:
     }
 
     bool portAccess(unsigned port, bool rx, unsigned offset, bool write, uint32_t& value, uint64_t now) {
+        if (e90.linkUpWord && !port && !rx && offset == 0x20) {
+            if (write && (value & 1)) e90Control(0);  // SST_BREAK starts the E90 handshake.
+            if (!write) value = 0;
+            return true;
+        }
         if (offset >= 0x80 && offset < 0xa0) {
             const unsigned channel = (offset - 0x80) / 4;
             if (port != 0) return readOnly(0, write, value);

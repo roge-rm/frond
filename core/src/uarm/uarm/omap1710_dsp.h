@@ -101,6 +101,9 @@ class Omap1710Dsp {
         return true;
     }
 
+    // What a DSP byte address reaches, or null when nothing is mapped there.
+    uint8_t* memory(uint32_t offset, uint32_t size) const { return address(offset, size); }
+
     uint64_t deadline() const { return nextAudio; }
 
     AudioInputDemand inputDemand() const {

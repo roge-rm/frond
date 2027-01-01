@@ -1,9 +1,18 @@
 #ifndef FROND_NOKIA_E90_IO_H
 #define FROND_NOKIA_E90_IO_H
 
+#include <algorithm>
+#include <array>
+#include <cstdio>
+#include <cstdlib>
+#include <string_view>
+#include <vector>
+
 #include "HostUartPort.h"
 #include "ir/Sir.h"
 #include "mem.h"
+#include "nokia_e90_cover_panel.h"
+#include "nokia_e90_tone.h"
 #include "nokia_e90_wifi.h"
 #include "omap1710_bluetooth.h"
 #include "nokia_isi.h"
@@ -22,10 +31,18 @@ class NokiaE90Io {
    public:
     NokiaE90Io(ArmMem& memory, uint32_t linkUpWord)
         : memory(memory), ssi(Omap2420::cpuHz / 1000, {linkUpWord, receivePacket, this}) {
+        display.modelDispcResetBusy();
+        display.attachCover();
+        display.connectRfbiCs1(NokiaE90CoverPanel::cycle, &coverPanel);
+        phone.enablePacketData();
+        // A made-up, locally administered address. The phone side keeps it and WLAN starts with it.
+        phone.setWlanAddress({0x02, 0x46, 0x72, 0x45, 0x39, 0x30});
         phone.setSender(sendPacket, this);
         i2c.attachE90Keyboard(&keyboard);
         refresh();
     }
+
+    void setSim(bool inserted) { phone.setSim(inserted); }
 
     void setLidOpen(bool open) {
         cover.setLidOpen(open);
@@ -61,14 +78,25 @@ class NokiaE90Io {
         refresh();
     }
 
-    bool irq() const { return intc.signal(0); }
-    bool fiq() const { return intc.signal(1); }
+    const Omap2420Display& screen() const { return display; }
+    Omap2420Display& innerPanel() { return display; }
+    omap2420::Interrupts& interrupts() { return intc; }
+    void setFlashIrq(bool high) {
+        gpio[0].set(26, high);
+        intc.set(29, gpio[0].irq());
+    }
+
+    bool irq() const { return !claimed[0] && intc.signal(0); }
+    bool fiq() const { return !claimed[1] && intc.signal(1); }
     uint64_t deadline() const {
-        return std::min({display.deadline(), ssi.deadline(), wifi.deadline(), uart.deadline(), bluetooth.deadline()});
+        return std::min({phone.radioDeadline(), display.deadline(), ssi.deadline(), wifi.deadline(), uart.deadline(), bluetooth.deadline(),
+                         tone.deadline()});
     }
 
     void advance(uint64_t now) {
         cycle = now;
+        if (now >= phone.radioDeadline()) phone.pollRadio(now);
+        if (now >= tone.deadline()) sendPacket(this, tone.finish(), now);
         bluetooth.poll(now);
         uart.tick(now, true, &bluetoothPeer);
         display.tick(now);
@@ -84,17 +112,108 @@ class NokiaE90Io {
     }
 
    private:
+    static void tracePacket(const char* direction, const std::vector<uint8_t>& packet) {
+        if (packet.size() < NokiaIsi::header || !std::getenv("FROND_E90_ISI")) return;
+        std::fprintf(stderr, "E90 ISI %s resource=%02x id=%02x length=%02x%02x bytes=%zu\n",
+                     direction, packet[3], packet[9], packet[5], packet[4], packet.size());
+        for (const uint8_t byte : packet) std::fprintf(stderr, "%02x", byte);
+        std::fputc('\n', stderr);
+    }
+
     static void receivePacket(void* context, const std::vector<uint8_t>& packet, uint64_t now) {
+        tracePacket("request", packet);
         if (packet.size() < NokiaIsi::header) return;
         const unsigned length = packet[NokiaIsi::length] | (unsigned(packet[NokiaIsi::length + 1]) << 8);
         const size_t size = NokiaIsi::toObject + length;
         if (size < NokiaIsi::header || (size + 3) / 4 != packet.size() / 4) return;
-        // Only the clock resource has been checked through the E90 transport.
-        if (packet[NokiaIsi::resource] == 0x19)
-            static_cast<NokiaE90Io*>(context)->phone.receive(packet.data(), size, now);
+        if (packet[NokiaIsi::resource] == 0 && packet[NokiaIsi::messageId] == 5 && size == 10) {
+            // ISC negotiates a 2048-byte frame and the multiplexer object number.
+            sendPacket(context, {0, 0, 0, 0, 10, 0, 0, 0, packet[8], 6, 8, 0, 0, 76, 1, 0}, now);
+            return;
+        }
+        if (packet[3] == 0x15 && packet[9] == 0x16) {
+            // NOKIATSY asks the modem for its radio state.
+            sendPacket(context, {0, packet[2], packet[1], 0x15, 6, 0, packet[7], packet[6],
+                                 packet[8], 0x79, 1, 1}, now);
+            return;
+        }
+        if (packet[3] == 0x3a && packet[9] >= 0x20 && packet[9] <= 0x28 && !(packet[9] & 1)) {
+            if (packet[9] == 0x22) lightChannels(context, packet, size, now);
+            // Fades, settings and patterns of those channels. Taken as done, the screen and keys always look lit.
+            else if (packet[9] != 0x26)
+                sendPacket(context, {0, packet[2], packet[1], 0x3a, 6, 0, packet[7], packet[6],
+                                     packet[8], uint8_t(packet[9] + 1), 0, 0}, now);
+            return;
+        }
+        if (packet[3] == 0x35 && (packet[9] == 0 || packet[9] == 2)) {
+            // Startup self-tests and the self-test state change. The phone side always passes.
+            sendPacket(context, {0, packet[2], packet[1], 0x35, 6, 0, packet[7], packet[6],
+                                 packet[8], uint8_t(packet[9] + 1), 0, 0}, now);
+            return;
+        }
+        if (packet[3] == 0x59 && packet[9] == 0x42) {
+            // Last step of the phone's startup checks, zero is done.
+            sendPacket(context, {0, packet[2], packet[1], 0x59, 6, 0, packet[7], packet[6],
+                                 packet[8], 0x43, 0, 0}, now);
+            return;
+        }
+        if (packet[3] == NokiaE90Tone::resource) {
+            for (auto& answer : static_cast<NokiaE90Io*>(context)->tone.receive(packet, size, now))
+                sendPacket(context, std::move(answer), now);
+            return;
+        }
+        if (packet[3] == 0xd7 && packet[9] == 9 && size == 12) {
+            // USB accessory query. No cable is connected.
+            sendPacket(context, {0, packet[2], packet[1], 0xd7, 8, 0, packet[7], packet[6],
+                                 packet[8], 10, packet[10], 0, 0, 0}, now);
+            return;
+        }
+        if (packet[3] == 0 && packet[6] == 76 && size == 12 &&
+            (packet[9] == 1 || packet[9] == 7) && packet[10] <= 75) {
+            if (std::getenv("FROND_E90_ISI"))
+                std::fprintf(stderr, "E90 ISC channel=%02x type=%02x\n", packet[10], packet[11]);
+            // Assign each ISC channel a distinct object outside the multiplexer.
+            sendPacket(context, {0, 0, 0, 0, 7, 0, 0, 76, packet[8], 2, packet[10],
+                                 uint8_t(0x80 + packet[10]), 0}, now);
+            return;
+        }
+        static_cast<NokiaE90Io*>(context)->phone.receive(packet.data(), size, now);
+    }
+
+    // The phone numbers its light channels and the computer asks for them by name. Each block asked for comes
+    // back with its channel number, and a light the E90 doesn't have is left out.
+    static void lightChannels(void* context, const std::vector<uint8_t>& packet, size_t size, uint64_t now) {
+        constexpr std::array<std::string_view, 4> lights{"KBD", "DISPLAY", "KBD2", "DISPLAY2"};
+        constexpr size_t blocks = NokiaIsi::header + 2, name = 4;
+        constexpr uint8_t lightBlock = 0x16;
+        std::vector<uint8_t> found;
+        uint8_t count = 0;
+        for (size_t at = blocks; at + name < size && packet[at + 1] > name && at + packet[at + 1] <= size;
+             at += packet[at + 1]) {
+            if (packet[at] != lightBlock) continue;
+            const auto first = packet.begin() + at, last = first + packet[at + 1];
+            const std::string_view asked(reinterpret_cast<const char*>(&*first) + name,
+                                         size_t(std::find(first + name, last, 0) - first) - name);
+            const auto light = std::find(lights.begin(), lights.end(), asked);
+            if (light == lights.end()) continue;
+            found.insert(found.end(), first, last);
+            found[found.size() - packet[at + 1] + 2] = uint8_t(light - lights.begin() + 1);
+            ++count;
+        }
+        const size_t length = 6 + found.size();
+        found.insert(found.begin(), {0, packet[2], packet[1], 0x3a, uint8_t(length), uint8_t(length >> 8),
+                                     packet[7], packet[6], packet[8], 0x23, 0, count});
+        sendPacket(context, std::move(found), now);
     }
 
     static void sendPacket(void* context, std::vector<uint8_t> packet, uint64_t) {
+        // NOKIATSY reads four status bytes on a successful SIM service 0x35 reply.
+        if (packet.size() == 12 && packet[3] == 9 && packet[9] == 0x2a &&
+            packet[10] == 0x35 && packet[11] == 1) {
+            packet.resize(16, 0);
+            packet[4] = 10;
+        }
+        tracePacket("reply", packet);
         static_cast<NokiaE90Io*>(context)->ssi.queueE90(std::move(packet));
     }
 
@@ -107,9 +226,11 @@ class NokiaE90Io {
         uart.setModem(bluetooth.clearToSend(uart.rts(), awake) ? hostUartCts : 0);
         gpio[3].set(98 - 96, bluetooth.pending());
         uart.arm(cycle, true, bluetooth.pending());
-        // Assume the same active-low reset and data-ready lines as the Series 80 keyboard.
-        keyboard.setReset(!gpio[0].out(1));
-        gpio[1].set(35 - 32, !keyboard.ready());
+        // GPIO1 pulses high for reset. The controller reports its status on release.
+        const bool resetting = keyboard.inReset;
+        keyboard.setReset(gpio[0].output & ~gpio[0].oe & 2);
+        if (resetting && !keyboard.inReset) keyboard.push(0xf1);
+        gpio[1].set(35 - 32, keyboard.ready());
         gpio[1].set(62 - 32, ssi.cawake());
         i2c.power().updateE90CardPins(gpio, cardSwitchHigh);
         mmc.power(i2c.power().slotPowered(0));
@@ -130,8 +251,20 @@ class NokiaE90Io {
         constexpr uint32_t i2cBase = 0x48070000, mmcBase = 0x4809c000;
         if (address - gpioBase < 0x8000 && size == 4)
             return gpio[(address - gpioBase) / 0x2000].access((address - gpioBase) % 0x2000, write, value);
-        if (address - intcBase < 0x1000 && size == 4 && !(address & 3))
-            return intc.access(address - intcBase, write, value);
+        if (address - intcBase < 0x1000 && size == 4 && !(address & 3)) {
+            // Hold the selected source until NEWIRQAGR, without re-entering its handler.
+            const unsigned offset = address - intcBase;
+            if (!write && (offset == 0x40 || offset == 0x44)) {
+                const unsigned line = (offset - 0x40) / 4;
+                claimed[line] = intc.active[line] >= 0;
+            }
+            if (write && offset == 0x48) {
+                if (value & 1) claimed[0] = false;
+                if (value & 2) claimed[1] = false;
+            }
+            if (write && offset == 0x10 && (value & 2)) claimed = {};
+            return intc.access(offset, write, value);
+        }
         if (address - NokiaE90Wifi::base < NokiaE90Wifi::aperture) {
             wifi.update(gpio, now);
             return wifi.access(address, size, write, value);
@@ -140,8 +273,11 @@ class NokiaE90Io {
         if (address - uartBase < 0x60) {
             const auto offset = address - uartBase;
             if (size != 1 && size != 2 && size != 4) return false;
-            if (offset == 0x54 && write && (value & 2)) uart = nokiaE90::OmapUart{Omap2420::cpuHz};
-            else if (!uart.access(offset, size, write, value, now, true)) return false;
+            if (offset == 0x54 && write && (value & 2)) {
+                // MDR1 resets to mode 7, UART off. The Bluetooth driver waits for it.
+                uart = nokiaE90::OmapUart{Omap2420::cpuHz};
+                uart.registers[8] = 7;
+            } else if (!uart.access(offset, size, write, value, now, true)) return false;
             if (write && offset == 0x20 && (value & 7) != 7) bluetooth.speedChanged();
             return true;
         }
@@ -160,11 +296,13 @@ class NokiaE90Io {
 
     ArmMem& memory;
     omap2420::Interrupts intc;
+    std::array<bool, 2> claimed{};
     std::array<omap2420::Gpio, 4> gpio{};
     NokiaE90CoverInput cover;
     HelenKeyboard keyboard{HelenKeyboard::LidSignal::gpio};
     Omap2420I2c i2c{true};
     Omap2420Display display{Omap2420Display::Panel::e90Inner};
+    NokiaE90CoverPanel coverPanel;
     uint64_t cycle = 0;
     NokiaE90Wifi wifi;
     nokiaE90::OmapUart uart{Omap2420::cpuHz};
@@ -177,6 +315,7 @@ class NokiaE90Io {
         },
         [](void* context) { return static_cast<NokiaE90Io*>(context)->bluetooth.pending(); }};
     NokiaIsi phone{Omap2420::cpuHz};
+    NokiaE90Tone tone{Omap2420::cpuHz};
     omap3430::Ssi ssi;
     Omap1710Mmc mmc;
     VSD* card = nullptr;
