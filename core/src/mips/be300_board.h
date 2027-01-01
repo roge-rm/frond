@@ -666,9 +666,15 @@ struct Be300Board : MipsBus {
     bool startsNand(uint8_t value) const {
         return asic[0xa414] == 3 ? value == 0x10 || value == 0xd0 || value == 0xff : asic[0xa414] == 6 && addressBytes == 2;
     }
+    // Display memory the CPU reads and writes like RAM. Drawing commands finish at once.
+    static uint8_t* picture(MipsBus& bus, unsigned pa, unsigned n) {
+        pa -= 0x0a000000u + frame;
+        return pa <= 0x100000 - n ? static_cast<Be300Board&>(bus).asic.data() + frame + pa : nullptr;
+    }
     // NAND data transfers advance the buffer without changing RAM,
     // timers or IRQs. Keep the normal transfer and parity updates.
     static bool quietRead(MipsBus& bus, unsigned pa, unsigned n, uint64_t& value) {
+        if (auto p = picture(bus, pa, n)) return value = load(p, n), true;
         // VR timer period, masks and control stay fixed until written.
         // Leave the live counters and pending interrupts to single steps.
         if (n == 2 && (pa == 0x0f000118 || pa == 0x0f00008c ||
@@ -685,6 +691,7 @@ struct Be300Board : MipsBus {
 
     // Drawing only touches ASIC memory.
     static bool quietMappedRead(MipsBus& bus, unsigned pa, unsigned n, uint64_t& value) {
+        if (auto p = picture(bus, pa, n)) return value = load(p, n), true;
         auto& b = static_cast<Be300Board&>(bus);
         if ((pa == 0x0a000234 && b.drawBusy) || (pa == 0x0a00a440 && b.nandBusy)) return false;
         return n == 4 && (pa == 0x0a000230 || pa == 0x0a000234 || quietWord(bus, pa)) && bus.read(pa, n, value);
@@ -705,6 +712,7 @@ struct Be300Board : MipsBus {
         return true;
     }
     static bool quietDispatchWrite(MipsBus& bus, unsigned pa, unsigned n, uint64_t value) {
+        if (auto p = picture(bus, pa, n)) return store(p, n, value), true;
         if (n == 4 && quietWord(bus, pa))
             return !(pa == 0x0a00a420 && static_cast<Be300Board&>(bus).startsNand(value)) && bus.write(pa, n, value);
         return n == 1 ? quietWrite(bus, pa, n, value) : quietGraphicsWrite(bus, pa, n, value);
