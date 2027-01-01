@@ -14,6 +14,7 @@ WCHAR g_device[64];
 static HWND g_window, g_text, g_full, g_quick, g_stopButton, g_close;
 static BOOL g_running, g_storage, g_closing, g_pocket;
 static WCHAR g_file[MAX_PATH];
+static DWORD g_saved;            /* how much of the results is in g_file */
 static WCHAR g_shown[1024];
 
 static void append(WCHAR *to, int size, const char *s)
@@ -60,8 +61,32 @@ static void documents(WCHAR *path)
     if (a == 0xffffffff || !(a & FILE_ATTRIBUTE_DIRECTORY)) path[0] = 0;
 }
 
-/* A new name in that folder: frondbench-DEVICE-DATE.txt, with -2 and up when it's taken. */
-static BOOL pick_name(const WCHAR *folder)
+/* Adds what is new in the results to the file. */
+static BOOL write_rest(HANDLE h)
+{
+    DWORD done = 0, more = g_results.used - g_saved;
+    BOOL ok = WriteFile(h, g_results.text + g_saved, more, &done, NULL) && done == more;
+    if (!CloseHandle(h) || !ok) return FALSE;
+    g_saved = g_results.used;
+    return TRUE;
+}
+
+/* Whether the file holds exactly what was saved last. Another card can have one of the same name. Leaves it at its end. */
+static BOOL is_ours(HANDLE h)
+{
+    char b[512];
+    DWORD at = 0, got, i;
+    while (ReadFile(h, b, sizeof b, &got, NULL)) {
+        if (!got) return at == g_saved;
+        if (got > g_saved - at) return FALSE;
+        for (i = 0; i < got; i++) if (b[i] != g_results.text[at + i]) return FALSE;
+        at += got;
+    }
+    return FALSE;
+}
+
+/* Saves to a new file in that folder: frondbench-DEVICE-DATE.txt, with -2 and up when it's taken. */
+static BOOL new_file(const WCHAR *folder)
 {
     char b[96];
     Text t;
@@ -103,8 +128,9 @@ static BOOL pick_name(const WCHAR *folder)
         append(g_file, MAX_PATH, ".txt");
         h = CreateFileW(g_file, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
         if (h != INVALID_HANDLE_VALUE) {
-            CloseHandle(h);
-            return TRUE;
+            g_saved = 0;
+            if (write_rest(h)) return TRUE;
+            break;
         }
         if (GetLastError() != ERROR_FILE_EXISTS && GetLastError() != ERROR_ALREADY_EXISTS) break;
     }
@@ -112,35 +138,35 @@ static BOOL pick_name(const WCHAR *folder)
     return FALSE;
 }
 
-static BOOL write_file(void)
+static BOOL add_to_file(void)
 {
-    DWORD done = 0;
     HANDLE h;
     if (!g_file[0]) return FALSE;
-    h = CreateFileW(g_file, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    h = CreateFileW(g_file, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE) return FALSE;
-    if (!WriteFile(h, g_results.text, g_results.used, &done, NULL)) done = 0;
-    return CloseHandle(h) && done == g_results.used;
+    if (is_ours(h)) return write_rest(h);
+    CloseHandle(h);
+    return FALSE;
 }
 
-static BOOL save_in_documents(void)
+static void save_in_documents(void)
 {
     WCHAR folder[MAX_PATH];
     documents(folder);
-    return pick_name(folder) && write_file();
+    new_file(folder);
 }
 
-/* Writes what there is so far, to the documents when the card is gone. */
+/* Saves what there is so far, to the documents when the card is gone, full or another one. */
 void save_results(void)
 {
-    if (!write_file()) save_in_documents();
+    if (!add_to_file()) save_in_documents();
 }
 
 static void first_file(void)
 {
     int i;
     for (i = 0; i < g_volumeCount; i++)
-        if (g_volumes[i].tag[0] == 'c' && pick_name(g_volumes[i].path)) return;
+        if (g_volumes[i].tag[0] == 'c' && new_file(g_volumes[i].path)) return;
     save_in_documents();
 }
 

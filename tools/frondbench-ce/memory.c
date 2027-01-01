@@ -182,7 +182,6 @@ static void ring_test(const char *base, const char *size, BYTE *p, DWORD count, 
 
 void run_memory(void)
 {
-    MEMORYSTATUS m;
     DWORD largest = BIG, i;
     BYTE *a = NULL, *b, *u;
     if (g_stop) return;
@@ -190,10 +189,8 @@ void run_memory(void)
     p_memcpy = (Copy)find_function(L"coredll.dll", L"memcpy");
     p_memset = (Set)find_function(L"coredll.dll", L"memset");
 #endif
-    m.dwLength = sizeof m;
-    GlobalMemoryStatus(&m);
-    /* Two blocks, and never more than half of what is free. */
-    while (largest >= 65536 && m.dwAvailPhys / 4 < largest) largest /= 4;
+    /* Two blocks. */
+    while (largest >= 65536 && !enough_memory(largest * 2)) largest /= 4;
     if (largest >= 65536) a = VirtualAlloc(NULL, largest * 2, MEM_COMMIT, PAGE_READWRITE);
     if (!a) {
         skip("mem", 1, "not enough free memory");

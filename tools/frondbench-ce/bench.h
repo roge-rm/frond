@@ -25,7 +25,7 @@
 #include <windows.h>
 #include "cpu.h"
 
-#define VERSION_TEXT "1.1"
+#define VERSION_TEXT "1.2"
 #define PASSES 3
 
 typedef unsigned long long U64;
@@ -48,6 +48,7 @@ int wide_length(const WCHAR *s);
 void wide_copy(WCHAR *to, const WCHAR *from, int size);
 void wide_add(WCHAR *to, const WCHAR *from, int size);
 BOOL wide_has(const WCHAR *s, const WCHAR *part); /* ignores ASCII case */
+BOOL enough_memory(DWORD bytes);  /* without taking more than half of what is free */
 
 /* run.c. Everything here runs on the worker thread. */
 typedef BOOL (*Work)(void *context, DWORD loops);

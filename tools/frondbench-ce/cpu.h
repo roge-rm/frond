@@ -10,19 +10,19 @@
 #define CPU_FAMILY "arm"
 #define CPU_HAS_MULTI 1        /* loads and stores of eight registers */
 #define CPU_HAS_LONG_MUL 1
-#define CPU_HAS_GAPI 1
+#define CPU_HAS_DIRECT 1       /* a safe way to the screen's memory */
 #define CPU_OP_BYTES 4
 #elif defined(__sh__)
 #define CPU_FAMILY "sh3"
 #define CPU_HAS_MULTI 0
 #define CPU_HAS_LONG_MUL 1
-#define CPU_HAS_GAPI 0         /* GXGetDisplayProperties returns a structure another way than GCC */
+#define CPU_HAS_DIRECT 0       /* also, GXGetDisplayProperties returns a structure another way than GCC */
 #define CPU_OP_BYTES 2
 #elif defined(__mips__)
 #define CPU_FAMILY "mips"
 #define CPU_HAS_MULTI 0
 #define CPU_HAS_LONG_MUL 1
-#define CPU_HAS_GAPI 1
+#define CPU_HAS_DIRECT 0
 #define CPU_OP_BYTES 4
 #else
 #error No FrondBench processor file for this family
