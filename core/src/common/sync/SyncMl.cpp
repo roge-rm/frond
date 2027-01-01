@@ -64,7 +64,7 @@ struct SyncMlServer::Session {
     std::map<std::string, Store> stores;
     size_t incoming{0};
     std::vector<Write> writes;
-    size_t sent{0};
+    size_t sent{0}, delivered{0};
     std::map<std::pair<int, int>, size_t> commands;  // our message and command numbers to a write
     std::map<std::pair<int, int>, std::string> alerts;  // and to the database an Alert was for
     bool merged{false}, opened{false}, ended{false};
@@ -396,7 +396,15 @@ bool SyncMlServer::Wanted(SyncProfile& profile, const std::string& deviceKey, co
 
 bool SyncMlServer::Finished(const std::string& store) const { return finished.count(store) != 0; }
 
+void SyncMlServer::ReplySent() {
+    if (!session) return;
+    while (session->delivered < session->sent)
+        ++result.unconfirmed[session->writes[session->delivered++].kind];
+}
+
 std::string SyncMlServer::Handle(const std::string& request) {
+    // A request after a reply also covers transports that only call Handle.
+    ReplySent();
     try {
         SyncMlNode root;
         std::string error;
@@ -562,6 +570,8 @@ std::string SyncMlServer::Handle(const std::string& request) {
                 auto& w = s.writes[write->second];
                 // A pending status still needs a final answer. Keep the first final status.
                 if (w.answered || code < 200 || code == 202) continue;
+                if (!--result.unconfirmed.at(w.kind)) result.unconfirmed.erase(w.kind);
+                if (code < 300) result.deviceChanged = true;
                 w.answered = true;
                 w.accepted = (code >= 200 && code < 300) || (w.command[0] == 'D' && (code == 404 || code == 410));
             } else {
@@ -637,7 +647,8 @@ std::string SyncMlServer::Handle(const std::string& request) {
             result.refused += s.result.refused;
             // Kept for a repeat of the last message.
             s.writes.clear();
-            s.sent = 0;
+            s.delivered = s.sent = 0;
+            s.commands.clear();
             s.stores.clear();
             s.merged = false;
             s.ended = true;

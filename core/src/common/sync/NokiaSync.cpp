@@ -7,6 +7,13 @@ namespace frondSync {
 SyncMlResult SyncNokiaPhone(NokiaObex& link, SyncProfile& profile, const std::string& key,
                                  const std::string& scope, SyncMlServer::Progress progress,
                                  std::function<void(const std::string&)> trace) {
+    return SyncNokiaPhone(link, profile, key, scope, std::move(progress), std::move(trace), nullptr);
+}
+
+SyncMlResult SyncNokiaPhone(NokiaObex& link, SyncProfile& profile, const std::string& key,
+                            const std::string& scope, SyncMlServer::Progress progress,
+                            std::function<void(const std::string&)> trace, SyncMlResult* partial) {
+    if (partial) *partial = {};
     std::vector<SyncMlStore> stores;
     for (const auto& store : NokiaSyncStores())
         if (SyncMlServer::Wanted(profile, key, store)) stores.push_back(store);
@@ -23,20 +30,25 @@ SyncMlResult SyncNokiaPhone(NokiaObex& link, SyncProfile& profile, const std::st
     }
     alert += "<Final/></SyncBody></SyncML>";
     SyncMlServer sync(profile, key, scope, stores, std::move(progress));
-    link.Connect();
-    link.Put(type, EncodeSyncMlWbxml(alert));
-    for (unsigned message = 0; message < 4096; ++message) {
-        const auto request = DecodeSyncMlWbxml(link.Get());
-        if (trace) trace(request);
-        const auto reply = sync.Handle(request);
-        if (std::all_of(stores.begin(), stores.end(), [&](const auto& store) { return sync.Finished(store.name); })) {
-            // The phone's last package acknowledges our changes and ends the SyncML exchange.
-            link.FinishSync();
-            return sync.Result();
+    try {
+        link.Connect();
+        link.Put(type, EncodeSyncMlWbxml(alert));
+        for (unsigned message = 0; message < 4096; ++message) {
+            const auto request = DecodeSyncMlWbxml(link.Get());
+            if (trace) trace(request);
+            const auto reply = sync.Handle(request);
+            if (std::all_of(stores.begin(), stores.end(), [&](const auto& store) { return sync.Finished(store.name); })) {
+                // The phone's last package acknowledges our changes and ends the SyncML exchange.
+                link.FinishSync();
+                return sync.Result();
+            }
+            link.Put(type, EncodeSyncMlWbxml(reply), [&] { sync.ReplySent(); });
         }
-        link.Put(type, EncodeSyncMlWbxml(reply));
+        throw std::runtime_error("The phone did not finish its SyncML session.");
+    } catch (...) {
+        if (partial) *partial = sync.Result();
+        throw;
     }
-    throw std::runtime_error("The phone did not finish its SyncML session.");
 }
 
 }  // namespace frondSync

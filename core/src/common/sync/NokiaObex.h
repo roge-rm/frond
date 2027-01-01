@@ -60,7 +60,7 @@ class NokiaObex {
         });
     }
 
-    void Put(std::string_view type, const Packet& body) {
+    void Put(std::string_view type, const Packet& body, std::function<void()> transmitted = {}) {
         size_t offset = 0;
         do {
             Packet request = Request(0x02);
@@ -69,7 +69,7 @@ class NokiaObex {
             const bool last = offset + count == body.size();
             request[0] = last ? 0x82 : 0x02;
             Header(request, last ? 0x49 : 0x48, count ? body.data() + offset : nullptr, count);
-            const auto response = Exchange(std::move(request));
+            const auto response = Exchange(std::move(request), false, last ? &transmitted : nullptr);
             Check(response, last ? 0xa0 : 0x90);
             offset += count;
         } while (offset < body.size());
@@ -145,7 +145,7 @@ class NokiaObex {
         return out;
     }
 
-    Packet Exchange(Packet request, bool quick = false) {
+    Packet Exchange(Packet request, bool quick = false, const std::function<void()>* transmitted = nullptr) {
         request[1] = request.size() >> 8;
         request[2] = request.size();
         size_t sent = 0;
@@ -157,6 +157,7 @@ class NokiaObex {
             return sent == request.size();
         }, quick);
 
+        if (transmitted && *transmitted) (*transmitted)();
         Packet response;
         Wait([&] {
             std::array<uint8_t, 64> bytes;
