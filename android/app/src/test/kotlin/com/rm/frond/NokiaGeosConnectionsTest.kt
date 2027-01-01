@@ -34,6 +34,25 @@ class NokiaGeosConnectionsTest {
         assertFalse(CommunicatorFirmwareNative.mmcImageFits(1L))
     }
 
+    @Test fun savedCableAndInfraredChoices() {
+        val palm = requireNotNull(Device.byId("palm-tx"))
+        for (device in Device.entries.filter { it.nokiaGeos }) {
+            for (choice in listOf("sync", "modem", "ppp", "keyboard", "phone", "plp-printer", "localtalk", "host:/tty")) {
+                val saved = MachineSettings(serial = choice, infrared = choice)
+                for (settings in listOf(MachineSettings.from(saved.json()).forDevice(device), saved.forDevice(palm, device))) {
+                    assertEquals(choice, "off", settings.serial)
+                    assertEquals(choice, "off", settings.infrared)
+                }
+            }
+            for (choice in listOf("link:paired", "listen-local:5023", "listen-network:5030", "printer")) {
+                val saved = MachineSettings(serial = choice, infrared = choice)
+                val settings = MachineSettings.from(saved.json()).forDevice(device)
+                assertEquals(choice, if (choice == "printer") "off" else choice, settings.serial)
+                assertEquals(choice, settings.infrared)
+            }
+        }
+    }
+
     @Test fun routeByDeviceId() {
         for (id in listOf("nokia-9000", "nokia-9000i", "nokia-9110", "nokia-9110i")) {
             val device = requireNotNull(Device.byId(id))

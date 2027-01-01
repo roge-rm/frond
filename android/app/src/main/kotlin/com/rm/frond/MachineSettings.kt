@@ -272,12 +272,14 @@ data class MachineSettings(
         engine = if (device.engineChoice) engine else Engine.EXACT,
         speed = if (device.jornada) CpuSpeed.ORIGINAL else speed,
         infrared = if (device.has(Device.INFRARED) &&
+            (!device.nokiaGeos || infrared == InfraredChoice.PRINTER || InfraredChoice.normalise(infrared) == infrared) &&
             (!device.rita || device.infrared && infrared != InfraredChoice.PHONE && infrared != InfraredChoice.SYNC_MANAGER) &&
             (device.rita || InfraredChoice.direct(infrared) == null) &&
             (!infrared.startsWith(InfraredChoice.UNIX) || InfraredChoice.direct(infrared) != null) &&
             (infrared != InfraredChoice.PRINTER || device.infraredPrinterGreyed == null)) infrared else InfraredChoice.OFF,
         serial = when {
             !device.has(Device.SERIAL) -> InfraredChoice.OFF
+            device.nokiaGeos -> InfraredChoice.normalise(serial)
             serial == InfraredChoice.LOCAL_TALK && !device.runs(Device.LOCAL_TALK) -> InfraredChoice.OFF
             serial == InfraredChoice.KEYBOARD && !device.runs(Device.SERIAL_KEYBOARD) -> InfraredChoice.OFF
             else -> serial
@@ -378,7 +380,7 @@ data class MachineSettings(
                 else -> infrared
             },
             irSync = if (from == to) irSync else null,
-        )
+        ).let { if (to.nokiaGeos) it.forDevice(to) else it }
 
     companion object {
         const val DEFAULT_CONTRAST = 50
