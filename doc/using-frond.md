@@ -727,6 +727,8 @@ Open the lid during a call to continue in Telephone.
 
 For dial-up data, set **Network** to **Internet via host**. In stock Internet settings, define an access point with a dial-up number such as `2025550100` and leave the login script off. In WWW settings, choose and accept that access point before opening a page. On the Spanish 9000i keyboard, use the key labelled **Slash** in Frond to type a period for an IPv4 address.
 
+On the desktop, assign the machine a profile in **Sync settings** and choose **Receive from phone** for Contacts. In **Sync Manager**, choose **Receive contacts**. On the Nokia, open **System → Contacts import/export**, choose **Cable** and export. You can cancel while Frond waits. Frond keeps existing contacts when the phone sends only part of the address book.
+
 To export Contacts over the virtual cable, launch the standalone runner with `--pccom-contacts NEW.txt`. In **System → Contacts import/export**, choose **Cable** and export to the default `C:\NSERVER\CONTACTS.TXT`. To import Contacts on a separate run, launch with `--pccom-file CONTACTS.TXT` and choose **Import** using the same stock settings.
 
 To print a Note, set Frond’s **Infrared** connection to **Printer**. In the stock Notes print dialog, open **Select printer**, choose the HP LaserJet 5MP and start the print. Use **Save raw file** to save the PostScript job.
@@ -755,6 +757,8 @@ To connect the stock **Terminal** app to a local byte stream, start the standalo
 
 The standalone runner can expose the raw Nokia cable with `--serial pty`, `--serial unix:PATH`, `--serial tcp:PORT` or `--serial host:PATH`. The stock cable and infrared share one port. Select Cable in the stock app and use one raw connection or built-in PCCom operation at a time.
 
+On the desktop, assign the machine a profile in **Sync settings** and choose **Receive from phone** for Contacts. Leave the phone at the Desk with the cable free. In **Sync Manager**, choose **Receive contacts**. Frond starts PC Suite on the phone. The phone book needs at least one entry.
+
 To export Contacts, open a saved machine at the Desk with `frond SESSION --pccom-contacts NEW.txt`. Leave the cable free. Frond starts PC Suite on the phone and saves a new text file once the received card count matches the phone’s count. Use a phone book with at least one entry.
 
 To install an add-on by cable in the standalone runner, pass its package description and payload files with one `--pccom-file` option per file. For example, run `frond PDA_FLASH --pccom-file pickapic.ins --pccom-file pickapic.geo`. On the Communicator, open **System → Install/Remove software**, select **Cable** in Settings and press **Install**. Choose the package and press **Install** again.
@@ -767,7 +771,7 @@ In the Communicator, open **Fax → Write fax**, add a recipient and press **Sen
 
 To try calls and short text messages, set **Phone peer** to **Frond test phone** in the machine's connection settings and start the machine. Call or send a message to `+12025550102` in GEOS. The peer runs inside Frond and answers calls and replies to short messages. Call audio is unavailable.
 
-General file transfer and PC Suite sync are still under development.
+On the 9000 and 9110 families, Sync Manager only receives Contacts. It leaves the phone book unchanged. PC Suite exports have no permanent card IDs. Frond skips identical cards and asks about possible matches. A card with a changed name and number may appear as a new contact.
 
 ### Sharp Zaurus SL-5500
 

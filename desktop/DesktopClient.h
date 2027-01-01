@@ -27,6 +27,9 @@ class DesktopClient : public QObject {
     bool requestBackground(const QString& command, const QString& argument = {});
     bool backgroundOut() const { return backgroundId != 0; }
     bool cancelFiles();
+    void cancelContactsPoll() {
+        if (pending == "geos-pccom-contacts-state") cancelFiles();
+    }
     bool answerMatch(const QString& id, const QString& choice);
     // The answer to a jobQuestion.
     bool answerJob(const QString& answer);

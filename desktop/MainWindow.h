@@ -673,6 +673,7 @@ class MainWindow : public QMainWindow {
     void sendAppActive();
     void askMagicCapPackage();
     bool editSyncSettings(const QString& session, QWidget* parent);
+    void clearNokiaLinkJob();
     void startSync();
     void showSyncStatus(const QString& state);
     // The core's ActiveSync partnership question: shown while the sync waits at it, answered

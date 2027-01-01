@@ -294,7 +294,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     });
     connect(autosaveTimer, &QTimer::timeout, this, [this] {
         if (!client.available() || busy || stopping || autosaving || sessionPath.isEmpty() ||
-            syncRunning || exchangeStage != ExchangeStage::None || cardMove.stage != CardMove::None ||
+            syncRunning || !nokiaLinkJob.isEmpty() || exchangeStage != ExchangeStage::None || cardMove.stage != CardMove::None ||
             !startCards.isEmpty() || internalJob.active || palmBackup.active || deleteApp.active ||
             QApplication::activeModalWidget() || QApplication::activePopupWidget()) return;
         autosaving = true;
@@ -2245,6 +2245,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     });
     connect(&client, &DesktopClient::error, this, [this](const QString& message) {
         zaurusPcLink->machineStopped();
+        clearNokiaLinkJob();
         installQueue.clear(); installTotal = 0; installFailed.clear(); installHint = 0;
         // The end of the emulator log, since the log button goes away when the core stops.
         auto lines = log->toPlainText().split('\n');
@@ -2277,8 +2278,10 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         phonePowered.reset(); phoneSimIn.reset(); phonePowerTarget.reset(); ++phoneOperation;
         gdbRelay.stop();
         zaurusPcLink->machineStopped();
+        clearNokiaLinkJob();
         zaurusRemoteRelease->stop();
         zaurusRemoteKey.clear();
+        if (syncWindow) syncWindow->hide();
         syncMachineId.clear(); syncMachineError.clear(); syncRunning = false; voiceWanted = voiceSent = false;
         askPartnership(false);
         askMatch({});
@@ -2422,10 +2425,14 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
                 exchangeStage == ExchangeStage::None && cardMove.stage == CardMove::None)
                 save();
         });
-        if (command.startsWith("geos-pccom-backup") || command.startsWith("geos-pccom-restore")) {
-            const bool started = command == "geos-pccom-backup" || command == "geos-pccom-restore";
+        const bool contacts = command.startsWith("geos-pccom-contacts");
+        if (contacts || command.startsWith("geos-pccom-backup") || command.startsWith("geos-pccom-restore")) {
+            const bool started = command == "geos-pccom-backup" || command == "geos-pccom-restore" || command == "geos-pccom-contacts";
             if (started) {
-                if (ok && code == "pending") nokiaLinkJob = command;
+                if (ok && code == "pending") {
+                    nokiaLinkJob = command;
+                    if (syncWindow) syncWindow->setPcLinkBusy(true);
+                }
                 busy = false;
                 refresh();
             } else if (ok && code == "pending") {
@@ -2440,6 +2447,10 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
                 nokiaLinkCancelling = false;
                 connect(nokiaLinkProgress, &QProgressDialog::canceled, this, [this] {
                     nokiaLinkCancelling = true;
+                    if (nokiaLinkJob == "geos-pccom-contacts") {
+                        if (client.available()) client.request(nokiaLinkJob + "-cancel");
+                        else client.cancelContactsPoll();
+                    }
                 });
                 if (!nokiaLinkPoll) {
                     nokiaLinkPoll = new QTimer(this);
@@ -2457,10 +2468,9 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
                 nokiaLinkPoll->start(1000);
                 nokiaLinkProgress->show();
             } else {
-                if (nokiaLinkPoll) nokiaLinkPoll->stop();
-                delete nokiaLinkProgress;
-                nokiaLinkProgress = nullptr;
-                nokiaLinkJob.clear();
+                clearNokiaLinkJob();
+                if (syncWindow && !stopping) syncWindow->refresh();
+                refresh();
                 if (!stopping) {
                     if (ok || code == "cancelled") notify(message);
                     else failure(message);
@@ -2814,7 +2824,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         }
         if (command == "psion-files") { psionFilesReply(ok, message); return; }
         // The reply carries the sync's result.
-        if (command == "psion-sync" || command == "phone-sync") {
+        if (command == "psion-sync" || command == "phone-sync" || command == "geos-sync") {
             if (stopping) return;
             if (ok) notify(tr("Sync complete: %1").arg(message), 10000);
             else if (code == "cancelled") notify(tr("Cancelled."));
@@ -3826,7 +3836,7 @@ void MainWindow::refresh() {
     const auto dockReason = newton ? runningRules::newtonGuestReason(currentDevice(), diagnostics, u"sync") : QString();
     const bool syncAvailable = frondDesktopSync::available(protocol) && dockReason.isEmpty();
     syncSettingsButton->setVisible(syncAvailable || newton);
-    syncSettingsButton->setEnabled(enabled && !syncRunning && syncAvailable);
+    syncSettingsButton->setEnabled(enabled && !syncRunning && nokiaLinkJob.isEmpty() && syncAvailable);
     syncSettingsButton->setToolTip(dockReason);
     const auto offerMode = [](QComboBox* combo, const char* data, bool on) {
         const int row = combo->findData(data);
@@ -4269,7 +4279,8 @@ void MainWindow::refresh() {
     state.beamOff = irda->currentData() == "off";
     state.microphone = microphoneArmed ? "on" : microphoneState->text().isEmpty() ? "off" : "off " + microphoneState->text();
     state.network = network->currentData().toString();
-    state.pcLinkUse = deviceTypeIsSpitz5(int(runningDevice)) && zaurusUsbDriveAttached ? tr("USB flash drive inserted")
+    state.pcLinkUse = !nokiaLinkJob.isEmpty() ? tr("PC Link in use")
+                    : deviceTypeIsSpitz5(int(runningDevice)) && zaurusUsbDriveAttached ? tr("USB flash drive inserted")
                     : zaurusUsbCableAttached ? tr("USB cable connected") : QString();
     const bool runningPoodle = deviceTypeIsPoodle5(int(runningDevice));
     state.updateAvailable = !runningPoodle && zaurusUpdateState == "available";
@@ -4291,12 +4302,13 @@ void MainWindow::refresh() {
                       caps.sound && runningPreferences.audio, modes);
     const bool syncButton = frondDesktopSync::startsFromBar(currentDevice());
     const auto syncLabel = newton ? tr("Sync") : !syncButton ? QString() :
+                           protocol == frondDesktopSync::Protocol::geos ? tr("Receive contacts") :
                            protocol == frondDesktopSync::Protocol::hotSync ? tr("HotSync") :
                            protocol == frondDesktopSync::Protocol::activeSync ? tr("ActiveSync") :
                            protocol == frondDesktopSync::Protocol::psion || protocol == frondDesktopSync::Protocol::magicCap ||
                            protocol == frondDesktopSync::Protocol::newton || protocol == frondDesktopSync::Protocol::pcLink ? tr("Sync") : QString();
     runningBar->setSyncButton(syncLabel, protocol == frondDesktopSync::Protocol::activeSync ? "activesync" : "hotsync",
-                              syncAvailable && !syncRunning && enabled && !outOfCradle() &&
+                              syncAvailable && !syncRunning && nokiaLinkJob.isEmpty() && enabled && !outOfCradle() &&
                               (protocol != frondDesktopSync::Protocol::magicCap || magicCapPackage), dockReason);
     if (barFloats()) showOverlayBar(overlayBarShown && (fullScreenOn || runningBar->barShown()));
     else runningBar->setVisible(running && runningBar->barShown());
@@ -5006,6 +5018,7 @@ void MainWindow::barChosen(runningRules::Id id) {
         case Id::FullScreen: toggleFullScreen(); break;
         case Id::SyncManager: showSyncManager(); break;
         case Id::PcLink:
+            if (!nokiaLinkJob.isEmpty()) break;
             if (frondFirmware::isNokiaGeos(runningDevice)) {
                 QMessageBox choices(this);
                 choices.setWindowTitle(tr("PC Link"));
@@ -5013,12 +5026,10 @@ void MainWindow::barChosen(runningRules::Id id) {
                 auto* share = choices.addButton(tr("Share a file over PC Link…"), QMessageBox::ActionRole);
                 auto* disconnect = choices.addButton(tr("Disconnect PC Link file share"), QMessageBox::ActionRole);
                 auto* backup = choices.addButton(tr("Back up over PC Link…"), QMessageBox::ActionRole);
-                backup->setEnabled(nokiaLinkJob.isEmpty());
                 QAbstractButton* restore = nullptr;
                 const auto type = DeviceType5(runningDevice);
                 if (type == deviceTypeNokia9000 || type == deviceTypeNokia9000i) {
                     restore = choices.addButton(tr("Restore over PC Link…"), QMessageBox::ActionRole);
-                    restore->setEnabled(nokiaLinkJob.isEmpty());
                 }
                 choices.addButton(QMessageBox::Cancel);
                 choices.exec();
@@ -6227,6 +6238,7 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     danaView.configure(dana, runningPreferences.danaView, devicePixelRatioF());
     if (dana) arguments << "--dana-view" << frondDana::argument(runningPreferences.danaView, devicePixelRatioF());
     loadSerialSettings(); loadUsbSettings(); loadIrdaSettings(); loadBluetoothSettings();
+    if (syncWindow) syncWindow->hide();
     syncMachineId.clear(); syncMachineError.clear(); syncRunning = false;
     if (!emateDiagnostics && frondDesktopSync::available(frondDesktopSync::protocol(startDevice))) {
         syncMachineId = frondDesktopSync::machineId(target, syncMachineError);
@@ -6818,8 +6830,11 @@ void MainWindow::showSyncManager() {
                               : protocol == frondDesktopSync::Protocol::psion      ? "psion"
                               : protocol == frondDesktopSync::Protocol::newton     ? "newton"
                               : protocol == frondDesktopSync::Protocol::magicCap   ? "magiccap"
+                              : protocol == frondDesktopSync::Protocol::geos       ? "geos"
                               : protocol == frondDesktopSync::Protocol::pcLink     ? "symbian"
-                                                                                   : "");
+                                                                                   : "",
+                              frondFirmware::isRita(runningDevice));
+    syncWindow->setPcLinkBusy(!nokiaLinkJob.isEmpty());
     syncWindow->show();
     syncWindow->refresh();
     syncWindow->raise();
@@ -6872,8 +6887,16 @@ bool MainWindow::syncAssigned() {
            sessionPath == startedSession && library.FindAssignment(key);
 }
 
+void MainWindow::clearNokiaLinkJob() {
+    if (nokiaLinkPoll) nokiaLinkPoll->stop();
+    delete nokiaLinkProgress;
+    nokiaLinkProgress = nullptr;
+    nokiaLinkJob.clear();
+    if (syncWindow) syncWindow->setPcLinkBusy(false);
+}
+
 void MainWindow::startSync() {
-    if (!client.available() || busy || stopping || syncRunning || exchangeStage != ExchangeStage::None ||
+    if (!client.available() || busy || stopping || syncRunning || !nokiaLinkJob.isEmpty() || exchangeStage != ExchangeStage::None ||
         emateDiagnostics || !frondDesktopSync::startsFromBar(runningDevice)) return;
     if (syncMachineId.isEmpty()) return failure(syncMachineError);
     frondSync::SyncLibrary library;
@@ -6899,6 +6922,10 @@ void MainWindow::startSync() {
         send("phone-sync");
         return;
     }
+    if (frondDesktopSync::protocol(runningDevice) == frondDesktopSync::Protocol::geos) {
+        send(frondDesktopSync::geosContactsCommand(runningDevice));
+        return;
+    }
     if (frondDesktopSync::protocol(runningDevice) == frondDesktopSync::Protocol::magicCap) {
         send("magiccap-sync");
         return;
@@ -6921,7 +6948,7 @@ void MainWindow::showSyncStatus(const QString& state) {
     if (wasRunning != syncRunning) refresh();
     const bool active = frondDesktopSync::protocol(runningDevice) == frondDesktopSync::Protocol::activeSync;
     const auto kind = frondDesktopSync::protocol(runningDevice);
-    const bool plain = kind == frondDesktopSync::Protocol::psion || kind == frondDesktopSync::Protocol::pcLink;
+    const bool plain = kind == frondDesktopSync::Protocol::geos || kind == frondDesktopSync::Protocol::psion || kind == frondDesktopSync::Protocol::pcLink;
     const auto label = active ? tr("ActiveSync") : plain ? tr("Sync") : tr("HotSync");
     const bool question = active && syncRunning && state.section(' ', 2, 2) == "partnership-question";
     askPartnership(question);
@@ -7430,8 +7457,8 @@ QString MainWindow::outputFile(const QString& title, const QString& filter, cons
 void MainWindow::save(bool saveAs) {
     if (!client.available() || (stopping && !zaurusRemoteKey.isEmpty())) return;
     if (stopping && danaView.finishChanges()) return;
-    if (stopping && nokiaLinkJob == "geos-pccom-restore") {
-        client.request("geos-pccom-restore-cancel");
+    if (stopping && !nokiaLinkJob.isEmpty()) {
+        client.request(nokiaLinkJob + "-cancel");
         return;
     }
     if (!saveAs) {
@@ -8415,11 +8442,12 @@ bool MainWindow::send(const QString& command, const QString& argument) {
         cardProgress->setMinimumDuration(0);
         connect(cardProgress, &QProgressDialog::canceled, this, [this] { client.cancelFiles(); });
         cardProgress->show();
-    } else if (QStringList{"psion-sync", "phone-sync", "psion-backup", "psion-restore", "psion-put", "psion-get", "phone-backup", "phone-restore"}.contains(command) ||
+    } else if (QStringList{"psion-sync", "phone-sync", "geos-sync", "psion-backup", "psion-restore", "psion-put", "psion-get", "phone-backup", "phone-restore"}.contains(command) ||
                (command == "install" && runningRules::phoneLink(runningDevice))) {
         // The core stops these between slices; no percent is reported, so the bar just runs.
         delete cardProgress;
-        cardProgress = new QProgressDialog(command == "psion-sync" || command == "phone-sync" ? tr("Syncing…") :
+        cardProgress = new QProgressDialog(command == "geos-sync" ? tr("Receiving contacts…") :
+                                           command == "psion-sync" || command == "phone-sync" ? tr("Syncing…") :
                                            command == "phone-backup" ? tr("Backing up…") :
                                            command == "phone-restore" ? tr("Restoring…") :
                                            command == "install" ? tr("Installing…") :
@@ -8427,7 +8455,7 @@ bool MainWindow::send(const QString& command, const QString& argument) {
                                            command == "psion-restore" ? tr("Restoring C:…") : tr("Copying files…"),
                                            tr("Cancel"), 0, 0, this);
         cardProgress->setObjectName("cardProgress");
-        cardProgress->setWindowTitle(command == "phone-sync" ? tr("Sync") : runningRules::phoneLink(runningDevice) ? frondFirmware::deviceName(runningDevice) : tr("Psion"));
+        cardProgress->setWindowTitle(command == "phone-sync" || command == "geos-sync" ? tr("Sync") : runningRules::phoneLink(runningDevice) ? frondFirmware::deviceName(runningDevice) : tr("Psion"));
         cardProgress->setWindowModality(Qt::WindowModal);
         cardProgress->setAutoClose(false); cardProgress->setAutoReset(false);
         cardProgress->setMinimumDuration(500);
