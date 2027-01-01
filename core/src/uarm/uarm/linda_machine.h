@@ -35,7 +35,7 @@ class LindaMachine {
     bool restart();
     bool saveState(std::vector<uint8_t>& out, std::string& error);
     // Mount the saved card first. Loading replaces the CPU, so attach clients afterwards.
-    bool loadState(const std::vector<uint8_t>& in, std::string& error);
+    bool loadState(const std::vector<uint8_t>& in, std::string& error, bool cardSwapped = false);
     // Includes the phone's permanent memory journal, which can change after boot.
     const std::vector<uint8_t>& norImage() const;
     bool storageReady() const;

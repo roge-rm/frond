@@ -76,6 +76,7 @@
 #include "sync/PhoneBackup.h"
 #include "sync/PhoneSync.h"
 #include "HelenSoc.h"
+#include "LindaSoc.h"
 #include "FileUtil.h"
 #include "db_backup.h"
 #include "db_installer.h"
@@ -3393,6 +3394,11 @@ class DesktopControl {
         }
         if (command == "reset" || command == "hard-reset") {
             closeCasio();
+            if (auto* linda = dynamic_cast<LindaSoc*>(ctx.soc)) {
+                if (command == "hard-reset") return {false, "unsupported", "Hard reset is unavailable."};
+                if (!linda->Restart()) return {false, "reset", "Could not restart the phone. Check storage and retry."};
+                return {true, "done", "Done."};
+            }
             if (auto* rita = dynamic_cast<RitaSoc*>(ctx.soc)) {
                 std::string error;
                 if (!rita->Restart(command == "hard-reset", error)) return {false, "reset", error};

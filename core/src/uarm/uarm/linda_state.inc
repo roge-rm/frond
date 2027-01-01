@@ -20,7 +20,7 @@ void serialFifo(A& a, std::deque<uint8_t>& fifo) {
 }  // namespace
 
 template <class A>
-void LindaMachine::Hardware::archive(A& a) {
+void LindaMachine::Hardware::archive(A& a, bool cardSwapped) {
     bool upgraded = is9210i, mobile = mobileDoc;
     a.FixedBool(upgraded).FixedBool(mobile);
     a.Do64(clocks).Do64(nextTimer).DoBool(halted).DoBool(irq).DoBool(fiq);
@@ -70,17 +70,23 @@ void LindaMachine::Hardware::archive(A& a) {
     a.Do64(infrared->txAt).Do32(infrared->divisor).Do32(infrared->control).Do8(infrared->transmit)
         .DoBool(infrared->powered).DoBool(infrared->listening);
 
-    auto& m = mmc;
+    // On a card change, read the old transfer into a disconnected controller.
+    LindaMmc discarded(coreHz, {});
+    auto& m = cardSwapped ? discarded : mmc;
     bool inserted = m.card != nullptr;
-    a.FixedBool(inserted);
+    if (cardSwapped) a.DoBool(inserted);
+    else a.FixedBool(inserted);
     if (inserted) {
         std::string id = sdCardGetId();
         std::vector<uint8_t> controller;
         if constexpr (!A::loading) vsdMachineSave(m.card, controller);
-        a.DoString(id, SD_CARD_ID_MAX_LEN).FixedBool(m.writeProtected).DoVector(controller, 4096);
-        a.Require(m.epoch == sdCardEpoch() && id == sdCardGetId(), "MMC card");
-        if constexpr (A::loading)
-            if (a.ok()) a.Require(vsdMachineLoad(m.card, controller.data(), controller.size()), "MMC controller");
+        bool locked = m.writeProtected;
+        a.DoString(id, SD_CARD_ID_MAX_LEN).DoBool(locked).DoVector(controller, 4096);
+        if (!cardSwapped) {
+            a.Require(m.epoch == sdCardEpoch() && id == sdCardGetId() && locked == m.writeProtected, "MMC card");
+            if constexpr (A::loading)
+                if (a.ok()) a.Require(vsdMachineLoad(m.card, controller.data(), controller.size()), "MMC controller");
+        }
     }
     a.Do64(m.clocks).Do64(m.commandAt).Do64(m.wordAt).Do64(m.powerOffAt).Do32(m.control).Do32(m.status)
         .Do32(m.number).Do32(m.argument).Do32(m.sentNumber).Do32(m.sentArgument).DoBool(m.startupOnly)
@@ -93,6 +99,11 @@ void LindaMachine::Hardware::archive(A& a) {
         .Require(!(m.multi || (m.status & 4)) ||
                      (inserted && m.activeLength && m.activeLength <= m.block.size() && m.cursor < m.activeLength),
                  "MMC transfer");
+    if (cardSwapped) {
+        mmc.clocks = clocks;
+        mmc.powered = m.powered;
+        mmc.setDoorOpen(true);
+    }
 
     if (dataFlash) {
         auto& f = *dataFlash;
@@ -146,7 +157,7 @@ bool LindaMachine::saveState(std::vector<uint8_t>& out, std::string& error) {
     return true;
 }
 
-bool LindaMachine::loadState(const std::vector<uint8_t>& in, std::string& error) {
+bool LindaMachine::loadState(const std::vector<uint8_t>& in, std::string& error, bool cardSwapped) {
     auto& old = *hardware;
     error = "Start the Nokia and disconnect serial and infrared clients before loading.";
     if (!old.processor || old.cable->readPeer || old.infrared->peer.read) return false;
@@ -164,12 +175,12 @@ bool LindaMachine::loadState(const std::vector<uint8_t>& in, std::string& error)
         old.is9210i ? Model::nokia9210i : Model::nokia9210, old.engine,
         old.mobileDoc ? DocBoot::mobile : DocBoot::millennium);
     if (!next->init()) return false;
-    if (old.mmc.card && (old.mmc.epoch != sdCardEpoch() || !next->mmc.mount(old.mmc.writeProtected))) {
+    if (!cardSwapped && old.mmc.card && (old.mmc.epoch != sdCardEpoch() || !next->mmc.mount(old.mmc.writeProtected))) {
         error = "Couldn't reopen the Nokia's MMC.";
         return false;
     }
     auto reader = file.reader(*board);
-    next->archive(reader);
+    next->archive(reader, cardSwapped);
     if (!reader.complete()) {
         error = "Check the Nokia model, saved session and mounted MMC.";
         return false;

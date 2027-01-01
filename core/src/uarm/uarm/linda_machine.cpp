@@ -123,7 +123,7 @@ struct LindaMachine::Hardware {
     ~Hardware();
 
     bool init();
-    template <class A> void archive(A& a);
+    template <class A> void archive(A& a, bool cardSwapped = false);
     template <class T> void Save(T& state) {
         cpuSave(processor, state);
         if (docNand) nandSave(docNand, state);
@@ -339,6 +339,8 @@ bool LindaMachine::Hardware::accessDoc(void* opaque, uint32_t address, uint_fast
                                       bool write, void* data) {
     if (size != 1 && size != 2 && size != 4) return false;
     auto& hw = *static_cast<Hardware*>(opaque);
+    if (write && hw.processor && cpuCyclesInProgress(hw.processor))
+        cpuSetSlowPath(hw.processor, SLOW_PATH_REASON_RESCHEDULE);
     const unsigned offset = address & 0x3fff;
     if (hw.mobileDoc) {
         if (size != 1) return false;
@@ -354,6 +356,7 @@ bool LindaMachine::Hardware::accessDoc(void* opaque, uint32_t address, uint_fast
         if (hw.docMillennium.WriteByte(offset, uint8_t(unpack(data, size)), hw.docNand))
             return true;
     } else if (const auto value = hw.docMillennium.ReadByte(offset, hw.docNand)) {
+        if (!nandIsReady(hw.docNand) && hw.processor) cpuSetSlowPath(hw.processor, SLOW_PATH_REASON_RESCHEDULE);
         pack(data, size, *value);
         return true;
     }
@@ -377,6 +380,17 @@ bool LindaMachine::Hardware::accessRegisters(void* opaque, uint32_t address, uin
                                             bool write, void* data) {
     if ((size != 1 && size != 2 && size != 4) || (address & 3) + size > 4) return false;
     auto& hw = *static_cast<Hardware*>(opaque);
+    // A register can change an interrupt or deadline. Charge the preceding instructions first.
+    const auto progress = hw.processor ? cpuCyclesInProgress(hw.processor) : 0;
+    struct RestoreClock {
+        uint64_t& clock;
+        uint64_t start;
+        ~RestoreClock() { clock = start; }
+    } restore{hw.clocks, hw.clocks};
+    if (progress) {
+        hw.clocks += progress - 1;
+        cpuSetSlowPath(hw.processor, SLOW_PATH_REASON_RESCHEDULE);
+    }
     if (address >= asicBase + 0xa000 && address <= asicBase + 0xa024) {
         hw.mmc.advance(hw.clocks);
         uint32_t value = write ? unpack(data, size) : 0;
@@ -780,8 +794,12 @@ uint32_t LindaMachine::Hardware::run(uint32_t limit, uint32_t stopPc, Trace trac
         }
         halted = false;
         if constexpr (tracing) trace(processor, clocks, context);
-        clocks += cpuCycleAnyKind(processor, 1);
-        ++steps;
+        // A trace or a requested PC needs an instruction boundary on every pass.
+        const bool batch = !tracing && stopPc == UINT32_MAX && !mmc.dmaReady(true) && !mmc.dmaReady(false);
+        const uint32_t budget = batch ? idleClocks(std::min<uint32_t>(limit - steps, 4096)) : 1;
+        const uint32_t ran = cpuCycleAnyKind(processor, budget);
+        clocks += ran;
+        steps += batch && ran ? std::min(ran, limit - steps) : 1;
     }
     return steps;
 }

@@ -65,24 +65,31 @@ class LindaSoc final : public SoC {
         std::cerr << why << '\n';
         return false;
     }
+    void SetCardSwapOnLoad(bool swapped) { cardSwapped = swapped; }
     bool Load(size_t size, void* bytes) override {
         if (!size) return true;
         const auto* data = static_cast<const uint8_t*>(bytes);
         std::string why;
-        if (!machine.loadState({data, data + size}, why)) {
+        if (!machine.loadState({data, data + size}, why, std::exchange(cardSwapped, false))) {
             std::cerr << why << '\n';
             return false;
         }
+        // The saved host can't send releases after a new launch.
+        machine.setKey(keyIdLid, false);
+        machine.setKey(keyIdPower, false);
+        for (unsigned i = 0; i < 68; ++i) machine.setKey(KeyId(keyIdGeofoxKeyboard + i), false);
+        for (unsigned i = 0; i < 20; ++i) machine.setCoverKey(KeyId(keyIdKeyboard + i), false);
+        Forget();
+        return true;
+    }
+    bool Restart() {
+        if (!machine.restart()) return false;
+        SoC::Reset();
         Forget();
         return true;
     }
     void Reset() override {
-        if (!machine.restart()) {
-            std::cerr << "Unable to restart the Nokia communicator while storage is busy\n";
-            return;
-        }
-        SoC::Reset();
-        Forget();
+        if (!Restart()) std::cerr << "Could not restart the Nokia communicator. Check storage and retry.\n";
     }
     HostUartPort* SerialHostPort() override { return &machine.cablePort(); }
     HostInfraredPort* InfraredHostPort() override { return &machine.infraredPort(); }
@@ -211,5 +218,5 @@ class LindaSoc final : public SoC {
     bool redraw = true, shownOpen = true;
     const AudioInputSource* microphone = nullptr;
     bool audioFenced = false;
-    bool cardProtected = false;
+    bool cardProtected = false, cardSwapped = false;
 };

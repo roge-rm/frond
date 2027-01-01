@@ -4847,6 +4847,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         if (deviceType == deviceTypePsionNetPad) {
             static_cast<SocRevo*>(soc)->Machine().setNetPadMmcSwapOnLoad(sdSwapped);
         }
+        if (lindaSoc) lindaSoc->SetCardSwapOnLoad(sdSwapped);
         if (deviceType == deviceTypePsionNetPad || linda) {
             if (embeddedCard && sdInsertOnSwap && !sdSwapped) {
                 soc->SetSdWriteProtect(frondNative::slotCards().sdProtected);
