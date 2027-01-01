@@ -37,15 +37,8 @@ namespace EmBusTiming {
         State state{};
         LoadChunkHelper helper(*chunk);
         DoState(helper, state, version);
-        if (!chunk->IsAtEnd()) return loader.NotifyError();
-        // Version 1 had one LCD transfer a line. Where the model has changed since, the phase
-        // starts afresh.
-        if (version == 1) {
-            state.steal.lcdPeriod = state.steal.lcdLineClocks;
-            if (!Restore(state)) Reset(now);
-            return;
-        }
-        if (!Restore(state)) loader.NotifyError();
+        if (!chunk->IsAtEnd() || !(version == 1 ? RestoreVersion1(state, now) : Restore(state)))
+            loader.NotifyError();
     }
 }
 

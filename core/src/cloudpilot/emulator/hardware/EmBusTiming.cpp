@@ -223,9 +223,11 @@ namespace EmSdram {
         if (!gSdram.continuousPage) return words * miss;
         const uint32_t bank = SdramBank(address);
         const uint32_t row = address >> gSdram.pageShift;
-        const uint32_t first = gOpenRow[bank] == row ? hit : miss;
+        if (gOpenRow[bank] == row) return words * hit;
+        // The VZ precharges every bank on a miss (figures 19-15 and 19-18).
+        if (!gSdram.szCas) PrechargeAll();
         gOpenRow[bank] = row;
-        return first + (words - 1) * hit;
+        return miss + (words - 1) * hit;
     }
 
     const EmSdramTiming& Get() { return gSdram; }
@@ -327,6 +329,23 @@ namespace EmBusTiming {
         return true;
     }
 
+    bool RestoreVersion1(State state, uint64_t now) {
+        state.steal.lcdPeriod = state.steal.lcdLineClocks;
+        if (Restore(state)) return true;
+        // Only the LCD transfers of a VZ screen in SDRAM are modelled differently since.
+        const EmBusSteal model = gSteal;
+        if (gLcdBank == ~0u || gSdram.szCas || state.steal.lcdLineClocks != model.lcdLineClocks ||
+            !state.steal.lcdDmaClocks != !model.lcdDmaClocks)
+            return false;
+        // The rest has to hold for the chunk's own transfers.
+        gSteal.lcdPeriod = state.steal.lcdPeriod;
+        gSteal.lcdDmaClocks = state.steal.lcdDmaClocks;
+        const bool valid = Restore(state);
+        gSteal = model;
+        if (valid) Reset(now);
+        return valid;
+    }
+
     void Reset(uint64_t now) {
         gNextLcd = gNextRefresh = ~uint64_t(0);
         gLcdFraction = gRefreshFraction = 0;
@@ -351,7 +370,13 @@ namespace EmBusTiming {
         if (gNextLcd != ~uint64_t(0) && gNextLcd <= end) {
             extra += Due(gNextLcd, gSteal.lcdPeriod, gSteal.lcdDmaClocks, start, end,
                          busShare, gLcdFraction);
-            if (gLcdBank != ~0u && gSdram.continuousPage) gOpenRow[gLcdBank] = ~0u;
+            if (gLcdBank != ~0u && gSdram.continuousPage) {
+                // The VZ precharges every bank for it (figure 19-24).
+                if (gSdram.szCas)
+                    gOpenRow[gLcdBank] = ~0u;
+                else
+                    EmSdram::PrechargeAll();
+            }
         }
         if (gNextRefresh != ~uint64_t(0) && gNextRefresh <= end) {
             extra += Due(gNextRefresh, gSteal.refreshPeriod, gSteal.refreshClocks, start, end,
