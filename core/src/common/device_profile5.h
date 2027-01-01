@@ -177,7 +177,8 @@ struct DeviceProfile5 {
     // CLKCFG); 0 where the board works it out itself (an ARM device then runs at 100 MHz).
     uint32_t cpuHz{0};
     // XScale Fast charges data cache and write buffer time late, on a model thread (cpuSetLateCharges).
-    bool lateCharges{false};
+    // The largest clock step that may make, in microseconds, well under the guest's timer tick; 0 for off.
+    uint16_t lateStepUs{0};
     // The panel is wired in landscape and the machine starts that way: the view turns when the guest turns its
     // screen (SoC::GuestOrientation), as the Zodiac's does with its own quarter-turned frame. The counter-clockwise
     // quarter turns that show it upright in portrait; 0 for a panel that isn't wired so.
@@ -370,7 +371,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {true, "tx", 320, 480, 0, 100, "Home|Calendar|Contacts|Web",
       "up|down|left|right|centre|app1|app2|app3|app4|menu|power", -1, -1, 54, 466, true, true, false,
       "85b048a692aa317763a7077ea72da6cb", "wallpaper"},
-     0, 0, 312000000, true},
+     0, 0, 312000000, 2500},
     {deviceTypePalmTungstenT5, "palm-tungsten-t5", "Palm Tungsten T5", DeviceGroup5::palmOs5, 200410,
      DeviceCohort5::tungstenT5DiskOnChip, DeviceSupport5::desktop, DeviceDetect5::tungstenT5Updater,
      deviceCompanyPalm5, 0x61545435 /* aTT5 */, DeviceBoard5::pxa270PalmDoc, DeviceArt::tungstenT5,
@@ -1638,7 +1639,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {.available = true, .setup = "x51v", .width = 480, .height = 640, .stripHeight = 202, .appNames = "Calendar|Contacts|Inbox|Home",
       .buttons = "app1|app2|app3|app4|up|down|left|right|centre|power|voice",
       .sdSlot = true, .launcher = "x51v", .holdPresent = true, .holdSupported = true},
-     0, 0, 624000000, true},
+     0, 0, 624000000, 750},
     {deviceTypeSonyEricssonP900, "sonyericsson-p900", "Sony Ericsson P900", DeviceGroup5::sonyEricsson, 200310,
      DeviceCohort5::p900Flash, DeviceSupport5::staged, DeviceDetect5::p900Flash, 0, 0,
      DeviceBoard5::rita, DeviceArt::p900,

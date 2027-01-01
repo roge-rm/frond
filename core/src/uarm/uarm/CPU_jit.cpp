@@ -2592,7 +2592,7 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
                              cp15MMUArm920DataCache(cpu->cp15.cp15mmu)->guard.active;
         cpu->costInJitRun = true;
         // Late charges: runs end early enough to hand their charges over in small steps.
-        const uint32_t room = cpu->lateOn ? std::min(cycles - acc, cpu->lateRunBudget) : cycles - acc;
+        const uint32_t room = cpu->lateOn ? cpuLateRunBudget(cpu, cycles - acc) : cycles - acc;
         cpu->lateCut = room < cycles - acc;
         const uint32_t ran = jitRun(cpu->jit, cpu->regs, cpsr, room, stop);
         acc += ran;

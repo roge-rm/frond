@@ -408,21 +408,25 @@ unsigned cpuJitCostSetBits(const struct ArmCpu *cpu);
 void cpuJitCostRunStart(struct ArmCpu *cpu, uint32_t budget, bool joins);
 // The run is ending for its memory charges (at the next link).
 void cpuJitCostHalted(struct ArmCpu *cpu);
-// Late charges, XScale Fast with the full memory model (the device profile's lateCharges). Generated code and
+// Late charges, XScale Fast with the full memory model (the device profile's lateStepUs). Generated code and
 // the callbacks log their cached accesses in place of charging them; a model thread runs the data cache and
 // write buffer model on the log. The guest thread settles with it at every JIT run exit but budget ends (the
 // charges go into the run's pending charge) and at the end of each SoC Run call (they become lateDebt, which
 // the next batches pay before running anything). At budget ends it takes the charges a stretch of log later, and runs
-// are kept short, so the clock never moves far enough at once to step over two timer ticks. All of it happens at points
-// of the guest's run, so results don't depend on host timing.
-void cpuSetLateCharges(struct ArmCpu *cpu, bool on);
+// are kept short enough that the charges still to come never pass stepUs of guest time, so the clock can't step
+// over two timer ticks. All of it happens at points of the guest's run, so results don't depend on host timing.
+void cpuSetLateCharges(struct ArmCpu *cpu, bool on, uint32_t stepUs = 750);
 bool cpuLateAsked(const struct ArmCpu *cpu);
 // The JIT keeps the log pointer in its own state during a run: cpuLateEnterRun moves it to slot and returns
 // where it was (null when off), cpuLateLeaveRun moves it back. cpuLateRunExit settles for every exit cause but
-// a budget end (0), which only takes the charges up to the mark before (cpuPrvLateMark). ran: the run ran any blocks.
+// a budget end (0), which only takes the charges up to the mark before (cpuPrvLateMark). ran: the clocks it ran.
+// cpuLateRunBudget is the longest the next run can be, up to want.
 uint8_t **cpuLateEnterRun(struct ArmCpu *cpu, uint8_t **slot);
 void cpuLateLeaveRun(struct ArmCpu *cpu, uint8_t **slot, uint8_t **previous);
-void cpuLateRunExit(struct ArmCpu *cpu, unsigned cause, bool ran);
+uint32_t cpuLateRunBudget(struct ArmCpu *cpu, uint32_t want);
+void cpuLateRunExit(struct ArmCpu *cpu, unsigned cause, uint32_t ran);
+// Before a run makes a WMMX load or store, which its clocks don't cover.
+void cpuLateWmmx(struct ArmCpu *cpu);
 // The same outside a run, with late charges on: gives the charges to add. cpuLateSettled: nothing was logged since the
 // last settle that handed them over, so the guest thread can look at the data cache model. cpuLateShift moves the
 // model's bus and write buffer on by clocks that go by in an idle loop skip.
