@@ -92,7 +92,7 @@ public:
             case Action::Case: return {ready, "psion-case", on ? "open" : "closed"};
             case Action::Lid:
                 return {ready, profile->cohort == DeviceCohort5::communicatorFlash ? "geos-lid" :
-                               (deviceTypeIsNokiaS80v25(type) || deviceTypeIsLinda5(type)) ? "fold" : "treo-lid", on ? "open" : "closed"};
+                               deviceTypeIsNokiaCommunicator5(type) ? "fold" : "treo-lid", on ? "open" : "closed"};
             case Action::BatteryDoor: return {ready, "ipaq-battery-door", on ? "open" : "closed"};
             case Action::Slider: return {ready, "--slider", on ? "open" : "closed"};
             case Action::ZaurusDoor: return {ready, "zaurus-battery-door", on ? "locked" : "unlocked"};

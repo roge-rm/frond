@@ -627,6 +627,7 @@ struct ArmCpu {
     bool armv6k;
     bool arm1136ExactOptimisations;
     bool arm1136ExactRam;
+    uint32_t arm1136CallStop;  // With the Thumb bit, 0 for none.
     ArmVfpV2 vfpV2;
 
     template <typename T>
@@ -2188,7 +2189,9 @@ static bool cpuPrvArm1136MemOp(ArmCpu* cpu, void* buf, uint32_t va, bool privile
                 for (uint32_t address : {va, va + 4}) {
                     const auto translation = translate(address);
                     if (!MMU_TRANSLATE_RESULT_OK(translation)) return fail(MMU_TRANSLATE_RESULT_FSR(translation));
-                    if (MMU_TRANSLATE_RESULT_DEVICE(translation)) return fail(1);
+                    // ARM1136 LDRD and STRD use two aligned word accesses with U set.
+                    if (MMU_TRANSLATE_RESULT_DEVICE(translation) && cpu->model != ArmCpuModel::arm1136jfs)
+                        return fail(1);
                 }
                 uint32_t words[2];
                 if constexpr (write) std::memcpy(words, buf, size);

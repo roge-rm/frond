@@ -8,13 +8,16 @@
 
 #include "omap2420_peripherals.h"
 
+struct Omap2420SnapshotCodec;
+
 class NokiaE90CoverInput {
 public:
     static constexpr unsigned lidGpio = 97;
     static constexpr std::array<unsigned, 7> rowGpios{28, 23, 69, 70, 27, 68, 58};
     static constexpr std::array<unsigned, 5> columnGpios{117, 94, 115, 96, 95};
 
-    void setLidOpen(bool open) { lidOpen = open; }
+    void setLidOpen(bool nowOpen) { open = nowOpen; }
+    bool lidOpen() const { return open; }
 
     bool setKey(unsigned row, unsigned column, bool pressed) {
         if (row >= rowGpios.size() || column >= columnGpios.size()) return false;
@@ -23,7 +26,7 @@ public:
     }
 
     void updateGpio(std::array<omap2420::Gpio, 4>& gpio) const {
-        gpio[lidGpio / 32].set(lidGpio % 32, lidOpen);
+        gpio[lidGpio / 32].set(lidGpio % 32, open);
         for (unsigned row = 0; row < rowGpios.size(); ++row) {
             bool high = true;
             for (unsigned column = 0; column < columnGpios.size(); ++column) {
@@ -36,8 +39,9 @@ public:
     }
 
 private:
+    friend struct Omap2420SnapshotCodec;
     std::array<std::array<bool, columnGpios.size()>, rowGpios.size()> held{};
-    bool lidOpen = true;
+    bool open = true;
 };
 
 class NokiaN810Keyboard {

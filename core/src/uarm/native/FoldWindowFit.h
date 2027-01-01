@@ -18,3 +18,8 @@ inline FoldFitSize nokia9210WindowFit(bool open, bool keyboard, bool screenOnly)
     if (open) return screenOnly ? FoldFitSize{640, 200} : FoldFitSize{768, 200 + (keyboard ? 248 : 0)};
     return screenOnly ? FoldFitSize{84, 48} : FoldFitSize{126, 48 + (keyboard ? 158 : 0)};
 }
+
+inline FoldFitSize nokiaE90WindowFit(bool open, bool keyboard, bool screenOnly) {
+    if (open) return screenOnly ? FoldFitSize{800, 352} : FoldFitSize{1062, 352 + (keyboard ? 416 : 0)};
+    return screenOnly ? FoldFitSize{240, 320} : FoldFitSize{332, 320 + (keyboard ? 361 : 0)};
+}

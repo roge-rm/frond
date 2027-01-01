@@ -1604,7 +1604,10 @@ void updateCliePendingRows(QWidget* parent, Device device) {
                                {Part::callAudio, QT_TRANSLATE_NOOP("CliePeripherals", "Call audio")}});
     update("nokiaPendingDisplay", {}, frondFirmware::folds(device) &&
            !frondFirmware::runs(device, Part::backlight) ? QStringList{QObject::tr("Backlight")} : QStringList{});
-    const auto more = frondFirmware::isClieHhe(device)
+    const auto more = int(device) == deviceTypeNokiaE90
+        ? QStringList{QObject::tr("microSD"), QObject::tr("Calls and messages"), QObject::tr("Sync"),
+                      QObject::tr("Wi-Fi"), QObject::tr("Internal GPS receiver")}
+        : frondFirmware::isClieHhe(device)
         ? QStringList{QCoreApplication::translate("CliePeripherals", "USB Data Import")}
         : deviceTypeIsClieNx5(DeviceType5(int(device))) && !frondFirmware::hasCompactFlash(device)
         ? QStringList{QCoreApplication::translate("CliePeripherals", "CompactFlash")} : QStringList{};
@@ -1634,6 +1637,7 @@ QSize deviceWindowSize(Device device, bool keyboard, frondSessions::JogControls 
     const auto& display = frondFirmware::profile(device).frontend;
     if (frondFirmware::folds(device)) {
         const auto fit = frondFirmware::isLinda(device) ? nokia9210WindowFit(!closed, keyboard, screenOnly)
+                       : int(device) == deviceTypeNokiaE90 ? nokiaE90WindowFit(!closed, keyboard, screenOnly)
                        : int(device) == deviceTypeNokia9500 ? nokia9500WindowFit(!closed, keyboard, screenOnly)
                                                            : nokia9300WindowFit(!closed, keyboard, screenOnly);
         // The small cover screen is drawn at twice its pixel size at 1×.
@@ -2032,7 +2036,7 @@ void MachineSettings::setDevice(Device device) {
     webPages->setVisible(hasWebPages);
     webBlockLocal->setVisible(hasWebPages);
     peripherals->setVisible(hasInfrared || hasSerial || hasBluetooth || hasNetwork || hasNokiaPhone || (known && wifiSecurity->count()) || hasWebPages || peripherals->findChild<QPushButton*>("machineSyncSettings") ||
-                            (known && frondFirmware::isClieHhe(device)));
+                            (known && (frondFirmware::isClieHhe(device) || int(device) == deviceTypeNokiaE90)));
     {
         const QSignalBlocker blocked(bluetooth);
         frondLink::showEndpointChoice(bluetooth, "phone", !frondFirmware::isRita(device));

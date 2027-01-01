@@ -13,7 +13,7 @@ object Firmware {
     fun folder(context: Context, device: Device) = File(File(context.filesDir, "firmware"), device.id)
     fun primaryFirmware(context: Context, device: Device) =
         when {
-            device.splitFirmware -> RitaFirmware.active(folder(context, device), device.nokiaS80)?.core ?: File(folder(context, device), "core.bin")
+            device.splitFirmware -> RitaFirmware.active(folder(context, device), device.cohort)?.core ?: File(folder(context, device), "core.bin")
             device.treo650 -> TreoFirmware.pair(context).first
             device.deviceEmulator -> {
                 val directory = folder(context, device)
@@ -28,7 +28,7 @@ object Firmware {
     fun anyFirmwareMarker(context: Context, device: Device) = File(folder(context, device), "any-firmware")
     fun storedAnyFirmware(context: Context, device: Device): Boolean = when {
         device.treo650 -> TreoFirmware.current(context) == TreoFirmware.other
-        device.splitFirmware -> RitaFirmware.active(folder(context, device), device.nokiaS80)?.any == true
+        device.splitFirmware -> RitaFirmware.active(folder(context, device), device.cohort)?.any == true
         else -> anyFirmwareMarker(context, device).isFile
     }
 
@@ -46,7 +46,7 @@ object Firmware {
     // here by size, and the core checks their CRC-32 at start.
     fun ready(context: Context, device: Device): Boolean =
         if (device.treo650) TreoFirmware.ready(context)
-        else if (device.splitFirmware) RitaFirmware.active(folder(context, device), device.nokiaS80)?.complete == true
+        else if (device.splitFirmware) RitaFirmware.active(folder(context, device), device.cohort)?.complete == true
         else if (device.deviceEmulator) DeviceEmulator.installed(folder(context, device)).isNotEmpty()
         else ready(device, primaryFirmware(context, device), nand(context, device), storedAnyFirmware(context, device))
 

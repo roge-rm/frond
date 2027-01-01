@@ -90,7 +90,7 @@ class HostInputTest {
                 "newton-mp2100", "sharp-zaurus-sl-a300", "sharp-zaurus-sl-b500", "psion-series7",
                 "psion-netbook", "psion-netpad", "sonyericsson-p900", "sonyericsson-p800",
                 "nokia-9000", "nokia-9000i", "nokia-9110", "nokia-9110i",
-                "sonyericsson-p910", "nokia-9210", "nokia-9210i", "nokia-9300", "nokia-9300i", "nokia-9500",
+                "sonyericsson-p910", "nokia-9210", "nokia-9210i", "nokia-9300", "nokia-9300i", "nokia-9500", "nokia-e90",
                 "sharp-zaurus-sl-5500", "newton-notepad", "newton-lindy",
             ).forEach { put(it, "") }
             listOf(
@@ -182,6 +182,6 @@ class HostInputTest {
                 assertEquals(d.id, if (expected != null) saved else "", map.encode())
             }
         }
-        assertEquals(12, phones.size)
+        assertEquals(13, phones.size)
     }
 }

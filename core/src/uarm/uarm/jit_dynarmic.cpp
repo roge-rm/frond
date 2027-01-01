@@ -4627,7 +4627,8 @@ struct Env final : public A32::UserCallbacks {
                 Arm1136DirectPsr(*word);
             const bool crc = arm1136 && privileged && !thumb && !model.on && word == arm1136CrcWords[0] &&
                              Arm1136CrcOn() && Arm1136CrcHead(pc, [this](uint32_t va) { return MemoryReadCode(va); });
-            const bool plain = word && (arm1136 ? cpuArm1136JitPlain(*word, thumb, pc)
+            const bool plain = word && (arm1136 ? cpuArm1136JitPlain(*word, thumb, pc) &&
+                                                      !cpuArm1136CallStopAt(cpu, pc, thumb)
                                                 : !thumb && cpuArm926JitBlockWord(*word, cpuArm926JitCacheRuns()));
             if (word && !crc && (mask || plain)) {
                 if (pc == start) blocks++;

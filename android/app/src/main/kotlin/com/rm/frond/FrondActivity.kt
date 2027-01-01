@@ -548,7 +548,7 @@ open class FrondActivity : SDLActivity() {
                     startRefused = RitaFirmware.IN_USE
                     return device.coreFlags.toTypedArray()
                 }
-                val set = RitaFirmware.active(target, device.nokiaS80)?.takeIf { it.complete }
+                val set = RitaFirmware.active(target, device.cohort)?.takeIf { it.complete }
                 if (set == null) {
                     held.close()
                     startRefused = "Import the ${device.label} firmware first."
@@ -617,7 +617,7 @@ open class FrondActivity : SDLActivity() {
         messagingCapable = device.nokiaGeos || device.treo650 && (saved != null || treoPair == null || TreoFirmware.current(this) != TreoFirmware.other) &&
             (if (saved != null) Sessions.treoVariant(saved)
             else TreoFirmware.variant(extras?.getString(EXTRA_NOR)?.let(::File) ?: treoPair!!.first)) == TreoFirmware.gsm ||
-            device.deviceEmulator && mde.radioEnabled(mdeImage?.cellular == true) || device.splitFirmware
+            device.deviceEmulator && mde.radioEnabled(mdeImage?.cellular == true) || device.symbianMessaging
         if (messagingCapable) machineId?.let {
             arguments += listOf("--messaging-folder", MessagingCentre.root(this).path, "--messaging-machine", it)
         }

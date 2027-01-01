@@ -89,6 +89,7 @@ The full manual is [Using Frond](doc/using-frond.md).
 | Sony Ericsson | P800, P900 and P910i |
 | Sharp Zaurus | SL-5500, SL-A300, SL-B500 (SL-5600), SL-6000L, SL-C700, SL-C750, SL-C760, SL-C860, SL-C1000, SL-C3000, SL-C3100 and SL-C3200 |
 | Nokia Series 80 | 9210, 9210i, 9300, 9300i and 9500 |
+| Nokia S60 | E90 Communicator (firmware 300.34.84 or 400.34.93) |
 | Nokia Maemo | 770, N800, N810 and N900 |
 | Nokia Communicator | 9000, 9000i, 9110 and 9110i, running GEOS |
 | Apple Newton | MessagePad, MessagePad 100, 110, 120, 130, 2000 and 2100, eMate 300, Sharp ExpertPad PI-7000, Siemens NotePhone, Motorola Marco |

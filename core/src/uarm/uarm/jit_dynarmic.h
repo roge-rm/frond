@@ -76,6 +76,7 @@ bool cpuArm926JitPlain(uint32_t word);
 bool cpuArm926JitBlockWord(uint32_t word, bool cacheRuns);
 bool cpuArm926JitCacheRuns();
 bool cpuArm1136JitPlain(uint32_t word, bool thumb, uint32_t pc);
+bool cpuArm1136CallStopAt(const ArmCpu* cpu, uint32_t pc, bool thumb);
 uint32_t cpuArm1136JitKernelStep(ArmCpu* cpu, uint32_t* regs, uint32_t& cpsr, uint32_t word);
 bool cpuArm1136JitLine(ArmCpu* cpu, uint32_t va, uint32_t* words);
 bool cpuArm1136JitMemory(ArmCpu* cpu, uint32_t va, unsigned size, void* data, bool write);

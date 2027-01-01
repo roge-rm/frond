@@ -4,6 +4,7 @@
 #include <string>
 
 #include "p900_image.h"
+#include "nokia_e90_image.h"
 #include "nokia_s80_image.h"
 
 extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_P900FirmwareNative_rejection(
@@ -39,11 +40,16 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_P900FirmwareNative_detect
     JNIEnv* env, jclass, jstring path) {
     std::ifstream input(stringArg(env, path), std::ios::binary | std::ios::ate);
     const auto size = input.tellg();
-    if (!input || size <= 0 || size > std::streamoff(nokiaS80Image::maxFlashFileBytes)) return nullptr;
+    if (!input || size <= 0) return nullptr;
     input.seekg(0);
-    if (input.peek() != 0xa2) return nullptr;
+    const auto kind = input.peek();
+    if (kind != 0xa2 && kind != 0xb2) return nullptr;
+    const auto limit = kind == 0xb2 ? nokiaE90Image::maxFlashFileBytes : nokiaS80Image::maxFlashFileBytes;
+    if (size > std::streamoff(limit)) return nullptr;
     std::string bytes(size_t(size), '\0');
     if (!input.read(bytes.data(), size)) return nullptr;
+    if (kind == 0xb2)
+        return nokiaE90Image::LooksLikePart(bytes) ? env->NewStringUTF("nokia-e90") : nullptr;
     switch (nokiaS80Image::DetectCore(bytes)) {
         case nokiaS80Image::Model::nokia9300: return env->NewStringUTF("nokia-9300");
         case nokiaS80Image::Model::nokia9500: return env->NewStringUTF("nokia-9500");
@@ -59,7 +65,8 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_P900FirmwareNative_valida
     const auto model = device == "nokia-9500" ? Model::nokia9500
                      : device == "nokia-9300i" ? Model::nokia9300i
                      : device == "nokia-9300" ? Model::nokia9300 : Model::unknown;
-    const auto limit = model != Model::unknown ? nokiaS80Image::maxFlashFileBytes : p900Image::norBytes;
+    const auto limit = device == "nokia-e90" ? nokiaE90Image::maxFlashFileBytes
+                     : model != Model::unknown ? nokiaS80Image::maxFlashFileBytes : p900Image::norBytes;
     const auto directory = std::filesystem::path(stringArg(env, folder));
     const char* names[]{"core.bin", "language.bin", "c-drive.bin"};
     std::string images[3];
@@ -73,6 +80,29 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_P900FirmwareNative_valida
         input.seekg(0);
         if (!input.read(images[i].data(), size))
             return env->NewStringUTF("Couldn't read the firmware image.");
+    }
+    if (device == "nokia-e90") {
+        try {
+            nokiaE90Image::Firmware firmware;
+            const auto status = nokiaE90Image::Import(images[0], images[1], images[2], firmware);
+            if (status != nokiaE90Image::Status::accepted) return env->NewStringUTF(nokiaE90Image::Error(status));
+        } catch (const std::bad_alloc&) {
+            return env->NewStringUTF("There isn't enough memory to check the Nokia E90 firmware.");
+        }
+        // Put the private copies in launch order before publishing the set.
+        const auto order = nokiaE90Image::Order(images[0], images[1], images[2]);
+        std::error_code ec;
+        for (unsigned i = 0; i < 3; ++i) {
+            if (order[i] == i) continue;
+            std::filesystem::rename(directory / names[order[i]], directory / std::to_string(i), ec);
+            if (ec) return env->NewStringUTF("Couldn't save the firmware set.");
+        }
+        for (unsigned i = 0; i < 3; ++i) {
+            if (order[i] == i) continue;
+            std::filesystem::rename(directory / std::to_string(i), directory / names[i], ec);
+            if (ec) return env->NewStringUTF("Couldn't save the firmware set.");
+        }
+        return nullptr;
     }
     if (model != Model::unknown) {
         nokiaS80Image::Firmware firmware;

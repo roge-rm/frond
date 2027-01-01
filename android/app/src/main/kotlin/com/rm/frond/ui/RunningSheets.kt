@@ -1718,7 +1718,7 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
                         device.ipaq210 && model.usb.mode != BeamMode.Off -> relayText(model.usb)
                         else -> "Off"
                     }
-                    ConnItem(if (device.maemo || device.nokiaS80) "USB cable" else "USB", device.usb, state) { choosing = LinkKind.USB }
+                    ConnItem(if (device.maemo || device.folds) "USB cable" else "USB", device.usb, state) { choosing = LinkKind.USB }
                 }
                 else ConnItem(if (device.jornada720) "USB serial" else if (device.jornada820) "USB" else "USB HotSync", device.usb,
                     if (device.usb) (if (model.usbSync) "Sync Manager" else relayText(model.usb)) else device.reasonFor(Device.USB)) { choosing = LinkKind.USB }
@@ -1822,6 +1822,12 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
         ConnItem("Fast IR dock", false, Device.IMAGE_REASON) { }
     }
     choosing?.let { LinkChoiceDialog(it, model) { choosing = null } }
+    if (device.nokiaE90) {
+        UnavailableRow("Calls and messages")
+        UnavailableRow("Sync")
+        UnavailableRow("Wi-Fi")
+        UnavailableRow("Internal GPS receiver")
+    }
     if (device.nokiaN900) {
         UnavailableRow("Cellular calls and SMS", "Maemo runs without a SIM.")
         UnavailableRow("Internal GPS receiver")

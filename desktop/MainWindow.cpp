@@ -3775,7 +3775,7 @@ void MainWindow::refresh() {
         serialState->setToolTip({});
         serialState->setVisible(has(DeviceHardware5::serial));
     }
-    shown(int(currentDevice()) != deviceTypePalmTungstenW && !frondFirmware::folds(currentDevice()) &&
+    shown(int(currentDevice()) != deviceTypePalmTungstenW && !deviceTypeIsNokiaS80v25(int(currentDevice())) && !frondFirmware::isLinda(currentDevice()) &&
           has(DeviceHardware5::network), {networkLabel, network});
     shown(has(DeviceHardware5::infraredKeyboard), {keyboardLabel, keyboard});
     shown(has(DeviceHardware5::infrared), {irdaLabel, irda, irdaPort});
@@ -6472,7 +6472,7 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
             arguments << "--messaging-folder" << messagingRoot() << "--messaging-machine" << runningMessagingId;
         }
     }
-    if (frondFirmware::splitFirmware(startDevice) && !syncMachineId.isEmpty()) {
+    if (runningRules::symbianMessaging(startDevice) && !syncMachineId.isEmpty()) {
         runningMessagingId = syncMachineId;
         arguments << "--messaging-folder" << messagingRoot() << "--messaging-machine" << runningMessagingId;
     }
@@ -6816,7 +6816,7 @@ void MainWindow::showMessages(const QString& selected, bool showFaxes) {
         const auto device = frondFirmware::deviceFromId(info.device);
         const bool mde = frondFirmware::isMde(device);
         const bool geos = frondFirmware::isNokiaGeos(device);
-        const bool rita = frondFirmware::splitFirmware(device);
+        const bool rita = runningRules::symbianMessaging(device);
         if (info.old || (!mde && !geos && !rita && !frondFirmware::isTreo(device))) continue;
         QString id = frondDesktopSync::readMachineId(info.path);
         if (id.isEmpty()) {

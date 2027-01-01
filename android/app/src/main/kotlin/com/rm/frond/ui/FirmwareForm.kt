@@ -295,7 +295,7 @@ internal fun FirmwareRows(form: FirmwareForm, zaurus: Boolean, stored: Boolean) 
         if (device?.splitFirmware == true) {
             for ((label, pick, launch) in listOf(
                 Triple("Language pack", form.language, { pickLanguage.launch(arrayOf("*/*")) }),
-                Triple(if (device.nokiaS80) "User disk" else "C: drive image", form.drive, { pickDrive.launch(arrayOf("*/*")) }),
+                Triple(if (device.folds) "User disk" else "C: drive image", form.drive, { pickDrive.launch(arrayOf("*/*")) }),
             )) ListItem(
                 headlineContent = { Text(label) },
                 supportingContent = { Text(form.name(pick) ?: if (showStored) "Already imported" else "Not chosen", maxLines = 1, overflow = TextOverflow.Ellipsis) },

@@ -254,6 +254,11 @@ void cpuCortexA8SetDelayFold(ArmCpu* cpu, bool on);
 uint64_t cpuCortexA8FoldedDelayClocks(const ArmCpu* cpu);
 bool cpuArm1136SetJit(ArmCpu* cpu, bool on);
 void cpuArm1136SetExactOptimisations(ArmCpu* cpu, bool on);
+// Ends a batch where ARM code branches to this Thumb address, so the board can answer the call itself. Exact
+// ends one at every such branch already, this makes translated code do it too.
+void cpuArm1136SetCallStop(ArmCpu* cpu, uint32_t pc);
+// An instruction fetched before the MMU was switched is still to run. A save doesn't hold it.
+bool cpuArm1136FetchPending(const ArmCpu* cpu);
 // The board supplies the secure firmware service reached by a privileged SMC.
 using CortexA8SecureCall = bool (*)(void* context, ArmCpu* cpu, uint8_t immediate);
 void cpuSetCortexA8SecureCall(ArmCpu* cpu, CortexA8SecureCall call, void* context);

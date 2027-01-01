@@ -48,8 +48,11 @@ void WifiAccessPoint::handshake(uint64_t at) {
     if (!auth) return;
     if (auth->Deauthenticated()) {
         auto f = header(fcDeauth,stationMac,address(),0);
-        put16(f,15);
-        reset();
+        put16(f,auth->Blocked() ? 14 : 15);
+        // Keep the countermeasure timer running while the station is disconnected.
+        auth->Disconnect();
+        station = idle;
+        queue.clear();
         send(std::move(f),at);
         return;
     }
@@ -58,6 +61,7 @@ void WifiAccessPoint::handshake(uint64_t at) {
     auto f = header(fcData,e.data(),e.data()+6,fromDs);
     f.insert(f.end(),snap,snap+6);
     f.insert(f.end(),e.begin()+12,e.end());
+    if (auth->ProtectEapol() && !auth->SealData(f,false,++txNumber)) return;
     send(std::move(f),at);
 }
 
@@ -151,8 +155,9 @@ void WifiAccessPoint::stationFrame(const uint8_t* f, size_t size, unsigned chann
             put16(r, algorithm);
             put16(r, 2);
             // Open system only: shared key gets "algorithm not supported".
-            put16(r, algorithm == 0 ? 0 : 13);
-            if (algorithm == 0) {
+            const bool blocked = auth && auth->Blocked();
+            put16(r, algorithm ? 13 : blocked ? 1 : 0);
+            if (!algorithm && !blocked) {
                 if (std::memcmp(stationMac,source,6)) auth.reset();
                 if (auth) auth->Disconnect();
                 std::memcpy(stationMac, source, 6);
@@ -212,7 +217,13 @@ void WifiAccessPoint::stationFrame(const uint8_t* f, size_t size, unsigned chann
                 auto& last = rxNumbers[type == fcData ? 16 : f[24] & 15];
                 if (lab.mode == "wep") {
                     if (!frondNet::wifi::Open(plain,lab.wepKey.data(),lab.wepKey.size(),0,last)) return;
-                } else if (!auth || !auth->OpenData(plain,last)) return;
+                } else if (!auth || !auth->OpenData(plain,last)) {
+                    if (auth && auth->Deauthenticated()) {
+                        lastUs = now/1000;
+                        handshake(at);
+                    }
+                    return;
+                }
                 f = plain.data();
                 size = plain.size();
                 if (size < start + 8) return;
@@ -221,6 +232,7 @@ void WifiAccessPoint::stationFrame(const uint8_t* f, size_t size, unsigned chann
             std::vector<uint8_t> e(f + 16, f + 22);
             e.insert(e.end(), source, source + 6);
             e.insert(e.end(), f + start + 6, f + size);
+            if (auth && auth->ProtectEapol() && !(flags & protectedFrame)) return;
             if (auth && auth->Receive(e.data(), e.size())) {
                 handshake(at);
                 return;
@@ -252,10 +264,10 @@ void WifiAccessPoint::ethernetIn(const uint8_t* e, size_t size, uint64_t now) {
 
 void WifiAccessPoint::advance(uint64_t now, bool listening) {
     const bool awake = sync();
-    if (auth && associated() && now/1000 > lastUs) {
+    if (auth && now/1000 > lastUs) {
         auth->Advance(now/1000-lastUs);
         lastUs = now/1000;
-        handshake(now);
+        if (associated()) handshake(now);
     }
     if (listening && now >= nextBeacon) {
         if (nextBeacon) tuned(channelNumber(), now);

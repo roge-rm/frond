@@ -41,6 +41,7 @@
 #include "rx5915_image.h"
 #include "lifedrive_import.h"
 #include "tungsten_t5_import.h"
+#include "nokia_e90_image.h"
 #include "nokia_s80_image.h"
 
 namespace frondFirmware {
@@ -356,7 +357,8 @@ inline bool isZodiac(Device device) {
 inline bool gdbServer(Device device) {
     if (device == Device::automatic) return true;
     const auto board = profile(device).board;
-    return board != DeviceBoard5::imx1Zodiac && board != DeviceBoard5::s3c2442Rx1950 && !isRx5915(device) && !isCollie(device) &&
+    return board != DeviceBoard5::omap2420NokiaE90 && board != DeviceBoard5::imx1Zodiac &&
+           board != DeviceBoard5::s3c2442Rx1950 && !isRx5915(device) && !isCollie(device) &&
            board != DeviceBoard5::s3c2410Z22 && !deviceTypeIsPsionEpoc5(int(device)) && !isHp360lx(device) &&
            !isSibo(device) && !isMde(device) && !isIpaq210(device) && (!isClieSplit(device) || deviceTypeIsClieNx5(int(device))) && !isMaemo(device) &&
            !deviceTypeIsJornada5(int(device));
@@ -382,8 +384,8 @@ inline bool isNokiaGeosMmc(Device device) {
     return int(device) == deviceTypeNokia9110 || int(device) == deviceTypeNokia9110i;
 }
 // A machine that folds shut to a cover screen, which the core's fold command opens and closes.
-inline bool folds(Device device) { return isLinda(device) || deviceTypeIsNokiaS80v25(int(device)); }
-inline bool splitFirmware(Device device) { return isRita(device) || deviceTypeIsNokiaS80v25(int(device)); }
+inline bool folds(Device device) { return device != Device::automatic && deviceTypeIsNokiaCommunicator5(int(device)); }
+inline bool splitFirmware(Device device) { return isRita(device) || deviceTypeIsNokiaS80v25(int(device)) || int(device) == deviceTypeNokiaE90; }
 // The Network modes a device offers, as the core's network-mode names: none when it has no emulated network,
 // Disabled and Virtual Wi-Fi when it is Wi-Fi only (the Palm modes do nothing there), else all of them.
 inline const QStringList wifiModes{"open", "wep", "wpa", "wpa2", "mixed"};
@@ -944,6 +946,12 @@ inline Device detectDevice(const QString& norPath) {
             return Device(deviceTypeNokia9500);
         if (model == nokiaS80Image::Model::nokia9300i && pickerOffers(deviceTypeNokia9300i))
             return Device(deviceTypeNokia9300i);
+    }
+    // Any of the E90's three files does, as they can be picked in any order.
+    if (pickerOffers(deviceTypeNokiaE90) && nor.size() <= qint64(nokiaE90Image::maxFlashFileBytes) &&
+        nor.seek(0) && nor.peek(1) == QByteArray(1, char(0xb2))) {
+        const auto bytes = nor.readAll();
+        if (nokiaE90Image::LooksLikePart(std::string_view(bytes.constData(), bytes.size()))) return Device(deviceTypeNokiaE90);
     }
     if (nokiaN900Nand(nor)) return static_cast<Device>(deviceTypeNokiaN900);
     if (const auto n8x0 = nokiaN8x0Nand(nor); n8x0 != Device::automatic) return n8x0;
