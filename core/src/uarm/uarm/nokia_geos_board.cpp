@@ -1530,7 +1530,12 @@ x86::StepResult Board::step() {
             if (cascade) slave.acknowledge(slaveLine);
         }
     }
-    const auto result = cpu.step();
+    auto result = cpu.step();
+    if (result == x86::StepResult::fault) {
+        // CPU shutdown drives the same warm reset as the keyboard controller.
+        resetPending = true;
+        result = x86::StepResult::executed;
+    }
     timerCycles += cpu.state().cycles - before;
     if (result == x86::StepResult::halted && cpu.state().cycles == before) timerCycles += 64;
     if (timerCycles >= rtcDeadline) advanceRtc();

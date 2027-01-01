@@ -5,6 +5,8 @@
 
 namespace frond::x86 {
 namespace {
+constexpr uint32_t elanSignature = 0x4a0;  // Am486 model A, stepping zero.
+
 constexpr uint32_t mask(unsigned bytes) {
     return bytes == 4 ? 0xffffffffu : (1u << (bytes * 8)) - 1;
 }
@@ -40,11 +42,12 @@ Cpu::Cpu(Bus& bus, Model model, Engine engine)
 }
 
 void Cpu::reset() {
+    shutdown = false;
     s = {};
     s.segments[CS] = {0xf000, 0xffff0000, 0xffff, 0x9b};
     s.ldtr = s.tr = {0, 0, 0, 0};
     s.cr0 = model == Model::i486 ? 0x60000010 : 0x10;
-    s.regs[EDX] = model == Model::i486 ? 0x400 : 0x300;
+    s.regs[EDX] = model == Model::i486 ? elanSignature : 0x300;
     s.dr[6] = 0xffff0ff0;
     s.dr[7] = 0x400;
     opcode = faultVector = 0;
@@ -53,8 +56,9 @@ void Cpu::reset() {
 }
 
 bool Cpu::restore(const State& state) {
-    if ((state.cr0 & 0x80000000) || (state.eflags & VM) ||
+    if (((state.cr0 & 0x80000001) == 0x80000000) || (state.eflags & VM) ||
         !(state.eflags & 2) || state.interruptShadow > afterSs) return false;
+    shutdown = false;
     s = state;
     for (auto& slot : decodedCache) slot.length = 0;
     fastFetching = false;
@@ -62,6 +66,54 @@ bool Cpu::restore(const State& state) {
     fetched = 0;
     instructionAddress = linearIp();
     return true;
+}
+
+// The 386 and Am486 use two levels of 4 KiB pages. Walk on each access so
+// CR3 changes and INVLPG never leave a stale translation in the decoder.
+uint32_t Cpu::translate(uint32_t linear, bool write, bool system) const {
+    const bool user = !system && cpl() == 3;
+    const auto access = uint16_t((write ? 2 : 0) | (user ? 4 : 0));
+    const auto directory = (s.cr3 & ~0xfffu) + (linear >> 22) * 4;
+    const auto pde = bus.read(directory, 4);
+    if (!(pde & 1)) throw Fault{14, access, linear};
+    const auto table = (pde & ~0xfffu) + ((linear >> 12) & 1023) * 4;
+    const auto pte = bus.read(table, 4);
+    if (!(pte & 1)) throw Fault{14, access, linear};
+    const bool protectWrites = user || (model == Model::i486 && (s.cr0 & 0x10000));
+    if ((user && !(pde & pte & 4)) || (write && protectWrites && !(pde & pte & 2)))
+        throw Fault{14, uint16_t(access | 1), linear};
+    if (!(pde & 0x20)) bus.write(directory, 4, pde | 0x20);
+    const auto updated = pte | 0x20 | (write ? 0x40 : 0);
+    if (updated != pte) bus.write(table, 4, updated);
+    return (pte & ~0xfffu) | (linear & 0xfff);
+}
+
+uint32_t Cpu::readPaged(uint32_t address, unsigned bytes, bool system) const {
+    const auto physical = translate(address, false, system);
+    const unsigned first = 4096 - (address & 4095);
+    if (bytes <= first) return bus.read(physical, bytes);
+    const auto next = translate(address + first, false, system);
+    uint32_t value = 0;
+    for (unsigned i = 0; i < bytes; ++i)
+        value |= bus.read(i < first ? physical + i : next + i - first, 1) << (8 * i);
+    return value;
+}
+
+void Cpu::writePaged(uint32_t address, unsigned bytes, uint32_t value, bool system) {
+    const auto physical = translate(address, true, system);
+    const unsigned first = 4096 - (address & 4095);
+    if (bytes <= first) return bus.write(physical, bytes, value);
+    // Check the second page before changing the first one.
+    const auto next = translate(address + first, true, system);
+    for (unsigned i = 0; i < bytes; ++i)
+        bus.write(i < first ? physical + i : next + i - first, 1, uint8_t(value >> (8 * i)));
+}
+
+void Cpu::checkWrite(uint32_t address, unsigned bytes) const {
+    if (!paging()) return;
+    translate(address, true, false);
+    const unsigned first = 4096 - (address & 4095);
+    if (bytes > first) translate(address + first, true, false);
 }
 
 uint32_t Cpu::fetch(unsigned bytes) {
@@ -73,7 +125,7 @@ uint32_t Cpu::fetch(unsigned bytes) {
         return value;
     }
     const uint32_t address = memoryAddress({0, CS, s.eip, false}, bytes, false, true);
-    const uint32_t value = bus.read(address, bytes) & mask(bytes);
+    const uint32_t value = readLinear(address, bytes) & mask(bytes);
     s.eip += bytes;
     for (unsigned i = 0; i < bytes; ++i) instructionBytes[fetched++] = uint8_t(value >> (i * 8));
     return value;
@@ -150,12 +202,12 @@ uint32_t Cpu::memoryAddress(const Operand& operand, unsigned bytes, bool write, 
 
 uint32_t Cpu::get(Operand operand, unsigned bytes) {
     return operand.reg ? getReg(operand.index, bytes)
-                       : bus.read(memoryAddress(operand, bytes, false), bytes) & mask(bytes);
+                       : readLinear(memoryAddress(operand, bytes, false), bytes) & mask(bytes);
 }
 
 void Cpu::put(Operand operand, unsigned bytes, uint32_t value) {
     if (operand.reg) setReg(operand.index, bytes, value);
-    else bus.write(memoryAddress(operand, bytes, true), bytes, value & mask(bytes));
+    else writeLinear(memoryAddress(operand, bytes, true), bytes, value & mask(bytes));
 }
 
 void Cpu::push(unsigned bytes, uint32_t value) {
@@ -181,8 +233,8 @@ Segment Cpu::descriptor(uint16_t selector) const {
     const uint32_t limit = local ? s.ldtr.limit : s.gdtr.limit;
     const unsigned offset = selector & 0xfff8;
     if (offset + 7 > limit) throw Fault{13, error};
-    const uint32_t lower = bus.read(base + offset, 4);
-    const uint32_t upper = bus.read(base + offset + 4, 4);
+    const uint32_t lower = readLinear(base + offset, 4, true);
+    const uint32_t upper = readLinear(base + offset + 4, 4, true);
     uint32_t length = (lower & 0xffff) | (upper & 0xf0000);
     if (upper & 0x800000) length = (length << 12) | 0xfff;
     return {selector, (lower >> 16) | ((upper & 0xff) << 16) | (upper & 0xff000000),
@@ -219,7 +271,7 @@ void Cpu::loadSegment(unsigned index, uint16_t selector) {
     if (!(entry.attr & 0x80)) throw Fault{uint8_t(index == SS ? 12 : 11), error};
     if (!(entry.attr & 1)) {
         const auto base = (selector & 4) ? s.ldtr.base : s.gdtr.base;
-        bus.write(base + (selector & 0xfff8) + 5, 1, (entry.attr | 1) & 0xff);
+        writeLinear(base + (selector & 0xfff8) + 5, 1, (entry.attr | 1) & 0xff, true);
         entry.attr |= 1;
     }
     s.segments[index] = entry;
@@ -243,7 +295,7 @@ void Cpu::vector(uint8_t number, bool software, bool hasError, uint16_t error) {
     if (!protectedMode()) {
         const unsigned offset = unsigned(number) * 4;
         if (offset + 3 > s.idtr.limit) throw Fault{13, 0};
-        const auto handler = bus.read(s.idtr.base + offset, 4);
+        const auto handler = readLinear(s.idtr.base + offset, 4, true);
         push(2, flags);
         push(2, cs);
         push(2, ip);
@@ -253,8 +305,8 @@ void Cpu::vector(uint8_t number, bool software, bool hasError, uint16_t error) {
         const unsigned offset = unsigned(number) * 8;
         const uint16_t idtError = uint16_t(offset + 2);
         if (offset + 7 > s.idtr.limit) throw Fault{13, idtError};
-        const auto lower = bus.read(s.idtr.base + offset, 4);
-        const auto upper = bus.read(s.idtr.base + offset + 4, 4);
+        const auto lower = readLinear(s.idtr.base + offset, 4, true);
+        const auto upper = readLinear(s.idtr.base + offset + 4, 4, true);
         const unsigned type = (upper >> 8) & 31;
         if (type != 6 && type != 7 && type != 14 && type != 15) throw Fault{13, idtError};
         if (software && (((upper >> 13) & 3) < cpl())) throw Fault{13, idtError};
@@ -295,15 +347,14 @@ bool Cpu::deliverExternal(uint8_t number) {
         s.cycles += 20;
         return true;
     } catch (Fault fault) {
-        s = entry;
-        faultVector = fault.vector;
-        return false;
+        raiseFault(entry, fault);
+        return true;
     }
 }
 
 void Cpu::flagsFromStack(uint32_t value, unsigned bytes) {
     uint32_t change = 0x7fd5;
-    if (bytes == 4 && model == Model::i486) change |= AC;
+    if (bytes == 4 && model == Model::i486) change |= AC | (1u << 21);  // Élan has a writable CPUID bit.
     if (cpl() != 0) change &= ~IOPL;
     if (cpl() > ((s.eflags & IOPL) >> 12)) change &= ~IF;
     s.eflags = (s.eflags & ~change) | (value & change) | 2;
@@ -463,10 +514,11 @@ bool Cpu::tryFast(unsigned& firstByte) {
 }
 
 StepResult Cpu::step() {
+    if (shutdown) return StepResult::fault;
     if (s.halted) return StepResult::halted;
     fastFetching = false;
     unsigned firstByte = 256;
-    if (!decodedCache.empty() && tryFast(firstByte)) return StepResult::executed;
+    if (!decodedCache.empty() && !paging() && tryFast(firstByte)) return StepResult::executed;
     const State entry = s;
     instructionAddress = linearIp();
     instructionWide = s.segments[CS].wide();
@@ -504,26 +556,46 @@ StepResult Cpu::step() {
     decoded:
         opcode = op;
         s.interruptShadow = unshadowed;
-        if (!execute(op)) {
-            s = entry;
-            return StepResult::unsupported;
-        }
+        if (!execute(op)) throw Fault{6, 0};
         s.cycles += 2 + fetched;
         if (!repeat || s.eip != start) ++s.instructions;
         return s.halted ? StepResult::halted : StepResult::executed;
     } catch (Fault fault) {
-        const bool nmiBlocked = s.nmiBlocked;
+        return raiseFault(entry, fault);
+    }
+}
+
+StepResult Cpu::raiseFault(const State& entry, Fault fault) {
+    const auto contributory = [](unsigned number) {
+        return number == 0 || (number >= 9 && number <= 13);
+    };
+    const bool nmiBlocked = s.nmiBlocked;
+    auto cr2 = entry.cr2;
+    for (;;) {
         s = entry;
         s.nmiBlocked = nmiBlocked;
+        if (fault.vector == 14) cr2 = fault.address;
+        s.cr2 = cr2;
         faultVector = fault.vector;
         try {
-            vector(fault.vector, false, fault.vector >= 10 && fault.vector <= 14, fault.error);
+            vector(fault.vector, false, fault.vector == 8 || (fault.vector >= 10 && fault.vector <= 14),
+                   fault.error);
             s.cycles += 20;
             return StepResult::executed;
-        } catch (Fault) {
-            s = entry;
-            s.nmiBlocked = nmiBlocked;
-            return StepResult::fault;
+        } catch (Fault next) {
+            if (next.vector == 14) cr2 = next.address;
+            if (fault.vector == 8) {
+                s = entry;
+                s.cr2 = cr2;
+                s.cycles += 20;
+                shutdown = true;
+                return StepResult::fault;
+            }
+            // 80386 PRM table 9-4. A benign exception can give way to another fault.
+            const bool second = contributory(next.vector);
+            const bool doubleFault = (contributory(fault.vector) && second) ||
+                                     (fault.vector == 14 && (second || next.vector == 14));
+            fault = doubleFault ? Fault{8, 0} : next;
         }
     }
 }

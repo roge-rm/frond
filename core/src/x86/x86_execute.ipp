@@ -46,7 +46,7 @@ void Cpu::string(unsigned op) {
     if (op >= 0x6c && op <= 0x6f && cpl() > ((s.eflags & IOPL) >> 12)) throw Fault{13, 0};
     switch (op & ~1u) {
         case 0x6c:
-            memoryAddress(dst, width, true);
+            checkWrite(memoryAddress(dst, width, true), width);
             put(dst, width, bus.in(port, width));
             setReg(EDI, addressBytes, di + change);
             break;
@@ -380,7 +380,7 @@ bool Cpu::execute(unsigned op) {
             s.nmiBlocked = false;
             if (protectedMode() && (s.eflags & NT)) {
                 // No nested hardware tasks. Report the invalid TSS backlink to the guest.
-                const auto link = s.tr.selector && s.tr.limit >= 1 ? bus.read(s.tr.base, 2) : 0;
+                const auto link = s.tr.selector && s.tr.limit >= 1 ? readLinear(s.tr.base, 2, true) : 0;
                 throw Fault{10, uint16_t(link & ~3u)};
             }
             const auto ip = pop(width);
@@ -405,6 +405,8 @@ bool Cpu::execute(unsigned op) {
             setSzp(getReg(EAX, 1), 1);
             break;
         }
+        case 0xd6: setReg(EAX, 1, s.eflags & CF ? 0xff : 0); break;  // SALC
+        case 0xf1: vector(1, false); break;  // ICEBP traps after the opcode.
         case 0xd7: {
             const auto offset = (getReg(EBX, addressBytes) + getReg(EAX, 1)) & mask(addressBytes);
             setReg(EAX, 1, get({0, segmentOverride < 0 ? unsigned(DS) : unsigned(segmentOverride), offset, false}, 1));

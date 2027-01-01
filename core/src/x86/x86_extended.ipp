@@ -41,7 +41,7 @@ bool Cpu::extended(unsigned op) {
                 if (group == 2) s.ldtr = segment;
                 else {
                     segment.attr |= 2;
-                    bus.write(s.gdtr.base + (selector & 0xfff8) + 5, 1, segment.attr & 0xff);
+                    writeLinear(s.gdtr.base + (selector & 0xfff8) + 5, 1, segment.attr & 0xff, true);
                     s.tr = segment;
                 }
             } else if (group == 4 || group == 5) {
@@ -55,7 +55,7 @@ bool Cpu::extended(unsigned op) {
                                   (conforming || (dpl(entry) >= cpl() && dpl(entry) >= (selector & 3))) &&
                                   (group == 4 ? isData(entry) || (isCode(entry) && (entry.attr & 2)) :
                                                 isData(entry) && (entry.attr & 2));
-                    } catch (Fault) {}
+                    } catch (Fault fault) { if (fault.vector == 14) throw; }
                 }
                 setFlag(ZF, visible);
             } else throw Fault{6, 0};
@@ -71,11 +71,12 @@ bool Cpu::extended(unsigned op) {
                 auto& table = group & 1 ? s.idtr : s.gdtr;
                 const auto address = memoryAddress(rm, 6, group < 2);
                 if (group < 2) {
-                    bus.write(address, 2, table.limit);
-                    bus.write(address + 2, 4, width == 2 ? table.base & 0xffffff : table.base);
+                    checkWrite(address, 6);
+                    writeLinear(address, 2, table.limit);
+                    writeLinear(address + 2, 4, width == 2 ? table.base & 0xffffff : table.base);
                 } else {
-                    const auto limit = uint16_t(bus.read(address, 2));
-                    auto base = bus.read(address + 2, 4);
+                    const auto limit = uint16_t(readLinear(address, 2));
+                    auto base = readLinear(address + 2, 4);
                     if (width == 2) base &= 0xffffff;
                     table = {base, limit};
                 }
@@ -106,7 +107,7 @@ bool Cpu::extended(unsigned op) {
                             (conforming || (dpl(segment) >= cpl() && dpl(segment) >= (selector & 3)));
                     if (valid) setReg((modrm >> 3) & 7, width,
                                       op == 2 ? uint32_t(segment.attr & 0xf0ff) << 8 : segment.limit);
-                } catch (Fault) {}
+                } catch (Fault fault) { if (fault.vector == 14) throw; }
             }
             setFlag(ZF, valid);
             break;
@@ -136,14 +137,24 @@ bool Cpu::extended(unsigned op) {
                 const auto value = s.regs[reg];
                 if ((value & 0x80000000) && !(value & 1)) throw Fault{13, 0};
                 if (model == Model::i486 && (value & 0x60000000) == 0x20000000) throw Fault{13, 0};
-                if (value & 0x80000000) return false;
-                const auto valid = model == Model::i486 ? 0x6005003fu : 0x1fu;
+                const auto valid = model == Model::i486 ? 0xe005003fu : 0x8000001fu;
                 control = (value & valid) | 0x10;
             } else control = s.regs[reg];
             break;
         }
         case 0xa0: case 0xa8: push(width, s.segments[op == 0xa0 ? FS : GS].selector); break;
         case 0xa1: case 0xa9: loadSegment(op == 0xa1 ? FS : GS, uint16_t(pop(width))); break;
+        case 0xa2: {
+            // ÉlanSC400 family manual, table 3-5. Unsupported leaves return zero.
+            if (model != Model::i486) throw Fault{6, 0};
+            const auto leaf = s.regs[EAX];
+            s.regs[EAX] = leaf == 0 ? 1 : leaf == 1 ? elanSignature : 0;
+            s.regs[EBX] = leaf == 0 ? 0x68747541 : 0;
+            s.regs[EDX] = leaf == 0 ? 0x69746e65 : 0;
+            s.regs[ECX] = leaf == 0 ? 0x444d4163 : 0;
+            s.cycles += (leaf == 0 ? 41 : leaf == 1 ? 14 : 9) - 4;
+            break;
+        }
         case 0xa3: case 0xab: case 0xb3: case 0xba: case 0xbb: {
             const auto modrm = fetch();
             auto rm = decode(modrm);

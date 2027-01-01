@@ -85,6 +85,7 @@ private:
     struct Fault {
         uint8_t vector;
         uint16_t error;
+        uint32_t address = 0;
     };
     struct Decoded {
         uint32_t address = 0;
@@ -99,6 +100,7 @@ private:
     std::vector<Decoded> decodedCache;
     uint64_t fastInstructions = 0;
     bool fastFetching = false;
+    bool shutdown = false;
     static Decoded decodeFast(CodeView bytes, bool wide);
     bool tryFast(unsigned& firstByte);
     unsigned operandBytes = 2, addressBytes = 2, stackBytes = 2;
@@ -115,6 +117,19 @@ private:
 
     bool protectedMode() const { return s.cr0 & 1; }
     unsigned cpl() const { return protectedMode() ? s.segments[CS].selector & 3 : 0; }
+    bool paging() const { return s.cr0 & 0x80000000; }
+    uint32_t translate(uint32_t linear, bool write, bool system) const;
+    uint32_t readPaged(uint32_t address, unsigned bytes, bool system) const;
+    void writePaged(uint32_t address, unsigned bytes, uint32_t value, bool system);
+    uint32_t readLinear(uint32_t address, unsigned bytes, bool system = false) const {
+        return paging() ? readPaged(address, bytes, system) : bus.read(address, bytes);
+    }
+    void writeLinear(uint32_t address, unsigned bytes, uint32_t value, bool system = false) {
+        if (paging()) writePaged(address, bytes, value, system);
+        else bus.write(address, bytes, value);
+    }
+    void checkWrite(uint32_t address, unsigned bytes) const;
+    StepResult raiseFault(const State& entry, Fault fault);
     uint32_t fetch(unsigned bytes = 1);
     uint32_t getReg(unsigned index, unsigned bytes) const;
     void setReg(unsigned index, unsigned bytes, uint32_t value);
