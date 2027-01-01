@@ -442,6 +442,9 @@ static bool pxaDmaPrvChannelRegWrite(struct PxaDma* dma, uint_fast8_t channel, u
         // fprintf(stderr, "csr %u write 0x%08x->0x%08x (via write of 0x%08x) \n", channel, prevCsr,
         // newVal, val);
 
+        // In descriptor mode a rising RUN fetches DDADR even after the previous chain stopped.
+        if ((newVal & 0xc0000000u) == 0x80000000u && !(prevCsr & 0x80000000u))
+            newVal &= ~uint32_t{0x08};
         pxaDmaPrvSetChannelStatus(dma, ch, newVal);
 
         pxaDmaPrvChannelMaybeStart(dma, &dma->channels[channel], prevCsr);

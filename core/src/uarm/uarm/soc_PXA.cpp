@@ -467,7 +467,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
     if ((h4350 && cpuCostLiteAllowed()) || (x51vLite && std::strcmp(x51vLite, "1") == 0))
         cpuSetCostLite(cpu, true);
     // Late charges in Fast, where the profile turns them on.
-    if (profile && profile->lateCharges) cpuSetLateCharges(cpu, true);
+    if (profile && profile->lateStepUs) cpuSetLateCharges(cpu, true, profile->lateStepUs);
 
     // Fast skips programs' idle loops (spin_skip.h). FROND_SPIN_SKIP=0 runs them in full.
     const char* spin = std::getenv("FROND_SPIN_SKIP");
@@ -655,9 +655,12 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
         // other PXA Palms read the host's clock.
         return uint32_t(static_cast<SocPXA*>(context)->GetTime() / 1_sec);
     }, this);
-    if (latePalm) {
+    // Fast on the X51v can use the same timer and DMA wake-ups as the T5 and LifeDrive.
+    if (latePalm || (x51v && cpuJitOn(cpu))) {
         timerBatch = 3250;
         pxaDmaSetWaitForRequest(dma);
+    }
+    if (latePalm) {
         pcmBatching = true;
         pxaDmaSetBeforeWrite(dma, SyncPcmCB, this);
     }
@@ -907,6 +910,9 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
         sp.nand = x51vBoard->Nand();
     }
     if (I2sTaskFollowsClock()) {
+        i2sBatching = x51vBoard && cpuJitOn(cpu);
+        const auto sync = i2sBatching ? SyncI2sCB : nullptr;
+        if (sync) x51vBoard->SetBeforeCodecWrite(this, sync);
         pxaI2sSetClockChangeHandler(i2s, this, [](void* context, bool clocking) {
             auto& soc = *static_cast<SocPXA*>(context);
             if (clocking && !soc.PowerSleeping()) {
@@ -915,7 +921,7 @@ SocPXA::SocPXA(enum DeviceType5 deviceType, uint32_t ramSize, void *romData, con
                 soc.scheduler->ScheduleTaskFrom(SCHEDULER_TASK_I2S, 20_usec, now);
             } else soc.scheduler->UnscheduleTask(SCHEDULER_TASK_I2S);
             cpuSetSlowPath(soc.cpu, SLOW_PATH_REASON_RESCHEDULE);
-        });
+        }, sync);
     }
     if (treo) {
         if (!treo700) {
@@ -1890,27 +1896,28 @@ uint32_t SocPXA::DispatchTicks(uint32_t clientType, uint32_t batchedTicks) {
                     pxaI2sAdvance(i2s, 20000);
                     deviceAudioAdvance(dev, 20000);
                 }
+                if (i2sBatching) return pxaI2sNextBatch(i2s);
             }
             else pxaI2sPeriodic(i2s);
             return 1;
 
         case SCHEDULER_TASK_PCM:
+            // The X51v codec runs entirely from I2S.
+            if (i2sBatching) return 0;
             ++pcmBatches;
             if (!syscallDispatchInProgress(syscallDispatch))
                 for (uint32_t i = 0; i < batchedTicks; ++i) devicePcmPeriodic(dev);
             return (pcmSuspended && pcmEnabled && !fastAudioRouted) ? 0 : PcmBatch();
 
         case SCHEDULER_TASK_AUX_1:
+            if (pcmBatching || i2sBatching) dispatchTime = scheduler->NextUpdate(SCHEDULER_TASK_AUX_1);
+            CycleBatch0();
+            dispatchTime = 0;
             if (pcmBatching) {
-                dispatchTime = scheduler->NextUpdate(SCHEDULER_TASK_AUX_1);
-                CycleBatch0();
-                dispatchTime = 0;
                 // DMA may have filled the codec's FIFO.
                 const uint32_t batched = scheduler->BatchedTicks(SCHEDULER_TASK_PCM);
                 if (const uint32_t batch = PcmBatch(); batched && batch > batched)
                     scheduler->RescheduleTask(SCHEDULER_TASK_PCM, batch);
-            } else {
-                CycleBatch0();
             }
             return Batch0Ticks();
 
@@ -1951,6 +1958,7 @@ void SocPXA::OnSetFramebufferDirty() {
 bool SocPXA::OnSleep() {
     if (PowerSleeping()) {
         SyncPcmCB(this);
+        if (i2sBatching) SyncI2sCB(this);
         if (x51vBoard) x51vBoard->Graphics().SetBacklight(0);
         if (tosaBoard) tosaBoard->SetUsbSuspended(true);
         if (usbHost) {
@@ -3011,6 +3019,10 @@ void SocPXA::OnLoad(SavestateLoader<ChunkType> &loader) {
         }
     }
     if (!RestoringCheckpoint()) {
+        // A Fast save can have DMA waiting for a request. Exact polls running channels each tick.
+        if (x51vBoard && !cpuJitOn(cpu) && !PowerSleeping() && pxaDmaTaskRequired(dma) &&
+            scheduler->BatchedTicks(SCHEDULER_TASK_AUX_1) != 1)
+            scheduler->RescheduleTask(SCHEDULER_TASK_AUX_1, 1);
         // Full session replacement discards host inputs from the previous guest.
         // Checkpoint rollback instead restores these from its host-side snapshot.
         penEventQueue->Clear();
@@ -3485,6 +3497,22 @@ uint32_t SocPXA::PcmBatch() {
     return devicePcmQuietPeriods(dev);
 }
 
+// Finish elapsed frames before a guest or codec access and leave single ticks at host boundaries.
+void SocPXA::SyncI2s(uint64_t now) {
+    if (scheduler->BatchedTicks(SCHEDULER_TASK_I2S) <= 1) return;
+    const auto due = scheduler->TakeDueTicks(SCHEDULER_TASK_I2S, now);
+    if (due) pxaI2sAdvance(i2s, 20000ull * due);
+}
+
+void SocPXA::SyncI2sCB(void* ctx) {
+    auto* self = static_cast<SocPXA*>(ctx);
+    if (self->scheduler->BatchedTicks(SCHEDULER_TASK_I2S) <= 1) return;
+    if (self->dispatchTime) return self->SyncI2s(self->dispatchTime);
+    const auto cycles = cpuCyclesInProgress(self->cpu);
+    self->SyncI2s(self->GetTime() + self->scheduler->ElapsedNsec(cycles, self->runningCyclesPerSecond));
+    cpuSetSlowPath(self->cpu, SLOW_PATH_REASON_RESCHEDULE);
+}
+
 void SocPXA::SyncPcm(uint64_t now) {
     if (!pcmBatching || scheduler->BatchedTicks(SCHEDULER_TASK_PCM) <= 1) return;
     for (uint32_t due = scheduler->TakeDueTicks(SCHEDULER_TASK_PCM, now); due; --due) devicePcmPeriodic(dev);
@@ -3531,7 +3559,8 @@ bool SocPXA::OscrPeekCB(void* ctx, uint32_t cycles, uint32_t* oscr) {
 // The Fast poll skip's look at a GPIO level register or SASR0 (cpuSetPollPeek).
 bool SocPXA::GpioPeekCB(void* ctx, uint32_t pa, uint32_t* value) {
     auto* self = static_cast<SocPXA*>(ctx);
-    return pxaGpioPeekLevel(self->gpio, pa, value) || pxaI2sPeekStatus(self->i2s, pa, value);
+    return pxaGpioPeekLevel(self->gpio, pa, value) ||
+           (self->scheduler->BatchedTicks(SCHEDULER_TASK_I2S) <= 1 && pxaI2sPeekStatus(self->i2s, pa, value));
 }
 // The Fast skip's look at the SL-C3000 VSYNC wait (cpuSetVsyncWait). ICPR changes only at scheduler
 // events; VSYNC, OSCR and the timer matches go by the time a read happens, each later read no likelier to

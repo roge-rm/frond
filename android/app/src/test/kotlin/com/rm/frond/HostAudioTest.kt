@@ -17,7 +17,7 @@ class HostAudioTest {
             assertEquals(id, d.microphone, d.hostAudio.microphone)
             val supported = d.sound && !d.runs68k && !d.zodiac && d.cohort != "clie-tj" && !d.tungstenSlider &&
                 !d.palmOmap31x && d.os != "magic-cap" && !d.epoc && !d.sibo && !d.nandBoot && !d.hp360lx &&
-                !d.deviceEmulator && !d.rita && !d.nokiaS80
+                !d.deviceEmulator && !d.rita && !d.folds
             assertEquals(id, supported, d.lowLatencyAudio)
             val shown = !d.listsPresentOnly && !d.zodiac && d.cohort != "clie-tj" &&
                 !d.tungstenSlider && !d.palmOmap31x && id != "palm-z22"
@@ -29,7 +29,7 @@ class HostAudioTest {
             val codecJack = (d.clieHhe || d.cohort == "clie-tj" || d.clieNx || d.aximX51v || d.maemo ||
                 id == "apple-emate300" || d.palmOmap31x) && d.runs(Device.HEADPHONES)
             assertEquals(id, boardJack || codecJack, d.headphonesSupported)
-            if (d.rita || d.nokiaS80) {
+            if (d.rita || d.folds) {
                 phones += id
                 assertTrue(id, d.hostAudio.speaker && d.hostAudio.microphone)
                 assertFalse(id, d.headphonesSupported)
@@ -50,7 +50,7 @@ class HostAudioTest {
             }
         }
         assertEquals(setOf("sonyericsson-p800", "sonyericsson-p900", "sonyericsson-p910",
-            "nokia-9300", "nokia-9300i", "nokia-9500"), phones)
+            "nokia-9210", "nokia-9210i", "nokia-9300", "nokia-9300i", "nokia-9500"), phones)
     }
 
     @Test fun lossReplacesAnArmedOrPendingMicrophone() {

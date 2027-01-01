@@ -25,6 +25,7 @@ IR::Block TranslateArm(LocationDescriptor descriptor, TranslateCallbacks* tcb, c
     IR::Block block{descriptor};
     TranslatorVisitor visitor{block, descriptor, options};
 
+    auto* trace = options.loop_trace;
     bool should_continue = true;
     // Frond: options.max_instructions ends the block with a checked link.
     std::size_t instructions = 0;
@@ -52,6 +53,18 @@ IR::Block TranslateArm(LocationDescriptor descriptor, TranslateCallbacks* tcb, c
             if (options.frond_fetch_lines && (instructions == 0 || (arm_pc & 31) == 0)) visitor.ir.FrondFetchLine();
 
             tcb->PreCodeTranslationHook(false, arm_pc, visitor.ir);
+            if (options.frond_plain_head) {
+                if (block.size() != frond_size) *options.frond_plain_head = 0;
+                else if (arm_pc == descriptor.PC()) *options.frond_plain_head = *arm_instruction;
+            }
+            if (trace) {
+                if (block.size() != frond_size || trace->size == 8) {
+                    trace->size = 0;
+                    trace = nullptr;
+                } else {
+                    trace->words[trace->size++] = *arm_instruction;
+                }
+            }
             ticks_for_instruction = tcb->GetTicksForCode(false, arm_pc, *arm_instruction);
 
             visitor.branch_ticks_match = ticks_for_instruction == options.condition_failed_ticks;

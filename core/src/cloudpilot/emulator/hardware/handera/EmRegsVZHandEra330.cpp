@@ -11,6 +11,8 @@
         (at your option) any later version.
 \* ===================================================================== */
 
+#include "HardwareLab.h"
+#include "EmTRGModemSocket.h"
 #include "EmRegsVZHandEra330.h"
 
 #include "EmBankRegs.h"  // EmBankRegs::DisableSubBank
@@ -194,11 +196,15 @@ void EmRegsVZHandEra330::DoSaveLoad(T& helper) {
 
 void EmRegsVZHandEra330::Initialize(void) {
     EmRegsVZ::Initialize();
+    frondCF::Socket::lineChanged = [this](bool low) { UpdateIRQ3(low ? PortD_CF_IRQ : 0); };
+    frondCF::Socket::detectChanged = [this] { PortMgr.pendingIRQ2 = true; };
     EmHAL::AddCycleConsumer(PwmCycle, this);
 }
 
 void EmRegsVZHandEra330::Dispose(void) {
     EmHAL::RemoveCycleConsumer(PwmCycle, this);
+    frondCF::Socket::detectChanged = {};
+    frondCF::Socket::lineChanged = {};
     EmRegsVZ::Dispose();
 }
 
@@ -431,8 +437,13 @@ Bool EmRegsVZHandEra330::GetVibrateOn(void) { return false; }
 int32 EmRegsVZHandEra330::GetInterruptLevel(void) {
     int32 retval;
 
+    auto* modem = frondCF::Socket::active;
     retval = EmRegsVZ::GetInterruptLevel();
 
+    if (cardOnline != frondLab::Current().cardOnline) {
+        cardOnline = frondLab::Current().cardOnline;
+        if (PortMgr.CFInserted || modem) PortMgr.pendingIRQ2 = true;
+    }
     if (PortMgr.pendingIRQ2 && (retval < 2)) retval = 2;
 
     return retval;
@@ -453,7 +464,7 @@ unsigned EmRegsVZHandEra330::MicrophoneRate() {
 }
 
 bool EmRegsVZHandEra330::SupportsImageInSlot(EmHAL::Slot slot, uint32 blocksTotal) {
-    if (slot == EmHAL::Slot::sdcard2) return blocksTotal >= 65536 && blocksTotal <= 1048576;
+    if (slot == EmHAL::Slot::sdcard2) return !frondCF::Socket::active && blocksTotal >= 65536 && blocksTotal <= 1048576;
     return slot == EmHAL::Slot::sdcard && EmSPISlaveSD::IsSizeRepresentable(blocksTotal);
 }
 
@@ -496,7 +507,9 @@ uint16 EmRegsVZHandEra330::GetLEDState(void) {
 // ---------------------------------------------------------------------------
 
 uint8 EmRegsVZHandEra330::GetPortD(uint8 result) {
-    return result | PortD_DOCK_BTN | PortD_CD_IRQ | PortD_CF_IRQ | PortD_POWER_FAIL;
+    result |= PortD_DOCK_BTN | PortD_CD_IRQ | PortD_CF_IRQ | PortD_POWER_FAIL;
+    if (frondCF::Socket::active && frondCF::Socket::active->Interrupt()) result &= ~PortD_CF_IRQ;
+    return result;
 }
 
 // ---------------------------------------------------------------------------

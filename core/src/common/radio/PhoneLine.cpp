@@ -9,8 +9,9 @@ namespace frondRadio {
 bool PhoneLine::SetMessaging(std::shared_ptr<MessagingRouter> router, std::string_view value,
                              MessagingCapabilities enabled) {
     if (!router || !messaging.Bind(std::move(router), value, enabled)) return false;
+    if (routed) RestartSms();
+    else nextMessagePoll = 0;
     pendingReceipt.reset();
-    nextMessagePoll = 0;
     return true;
 }
 
@@ -145,7 +146,7 @@ void PhoneLine::SendVoice(int16_t sample) {
     if (toneHertz[0]) {
         float tone = 0;
         for (unsigned i = 0; i < 2; ++i) {
-            tone += std::sin(float(tonePhase[i]) * float(2 * M_PI / voiceRate));
+            tone += std::sin(float(tonePhase[i]) * float(6.283185307179586 / voiceRate));
             tonePhase[i] = uint16_t((tonePhase[i] + toneHertz[i]) % voiceRate);
         }
         sample = int16_t(tone * 8000);

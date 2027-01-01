@@ -8,6 +8,7 @@ internal object FirmwareStore {
     @JvmStatic external fun ritaActivate(folder: String, name: String, s80: Boolean): Boolean
     @JvmStatic external fun ritaRemove(folder: String): Boolean
 
+    @JvmStatic external fun be300(boot: String, nand: String): Boolean
     @JvmStatic external fun primary(id: String): String
     @JvmStatic external fun required(id: String): Boolean
     @JvmStatic external fun recover(targets: Array<String>): Boolean

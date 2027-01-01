@@ -84,6 +84,7 @@ class MainWindow : public QMainWindow {
     void addDevice();
     bool ensureFirmware(frondFirmware::Device device);
     void importSessionDialog();
+    void machineBackup(bool restore);
     // Settings export and import: the app's and each machine's, in the file SettingsFile.h describes.
     void exportSettings();
     void importSettingsDialog();
@@ -456,12 +457,16 @@ class MainWindow : public QMainWindow {
     QLabel* emptyNote;
     QPushButton* addButton;
     SettingsDialog* settingsDialog;
+    QTimer* autosaveTimer;
+    bool autosaving{false};
     QPushButton *startButton, *stopButton, *forceButton;
     QCheckBox* keyboard;
     frondSessions::Preferences runningPreferences;
     QPlainTextEdit* log;
     QList<QWidget*> runningButtons;
     QAction* importAction;
+    QAction* backupAction;
+    QAction* restoreAction;
     // Installs the bundled FrondBench.prc through the same path as a chosen file.
     void installFrondBench();
     QAction* installBenchAction = nullptr;
@@ -528,6 +533,10 @@ class MainWindow : public QMainWindow {
     QString waveLanState;
     QCheckBox* netPadGsmCard{};
     QString netPadGsmState;
+    QCheckBox* cfModem{};
+    QString cfModemState;
+    bool cfModemStartup{};
+    bool cfModemBlocks(int slot) const;
     QCheckBox *psionPcModem{}, *netBookEthernet{};
     QString psionPcModemState, netBookEthernetState;
     QPushButton* netPadPower{};
@@ -550,6 +559,8 @@ class MainWindow : public QMainWindow {
     QPushButton *cfCreate{}, *zaurusCfAttach{}, *zaurusCfReinsert{}, *zaurusCfEject{}, *zaurusCfFiles{}, *zaurusCfExport{}, *zaurusCfRetry{};
     QCheckBox* zaurusCfProtect{};
     QPushButton *zaurusEthernet{}, *zaurusWifi{}, *zaurusCfNetworkEject{}, *zaurusCfReconnect{};
+    QPushButton *casioLan{}, *casioCamera{}, *casioModem{};
+    QString casioCameraState, casioModemState;
     QString zaurusCfNetwork, zaurusCfNetworkStatus;
     QWidget* zaurusUsbDrivePanel{};
     ZaurusPcLinkDialog* zaurusPcLink{};
@@ -664,6 +675,8 @@ class MainWindow : public QMainWindow {
     void showSyncStatus(const QString& state);
     // The core's ActiveSync partnership question: shown while the sync waits at it, answered
     // through the background slot once it's free.
+    QPointer<QDialog> matchDialog;
+    void askMatch(const QString& question);
     QPointer<QMessageBox> partnershipBox;
     QString partnershipUnsent;
     bool partnershipAnswered{false};  // until the core leaves the question

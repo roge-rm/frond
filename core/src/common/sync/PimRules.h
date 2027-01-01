@@ -51,8 +51,11 @@ struct SyncChange {
     bool held{false};        // waits since an earlier sync. A deletion that does needs a yes
     std::vector<SyncDecision> allowed{};  // defer always is
     Why why{Why::none};                   // why it can't be done, or why less is allowed
+    bool possibleMatch{false};  // no link yet, so neither side wins without an answer
     bool Allows(SyncDecision decision) const;
 };
+bool PossiblePimMatch(const PimRecord& local, const PimRecord& device);
+SyncChange PossibleChange(const PimRecord& local, const PimRecord& device, uint32_t id);
 const char* SyncWhyName(SyncChange::Why why);
 
 std::string SyncRemovalsId(PimKind kind, SyncSide from);
@@ -105,6 +108,7 @@ class SyncJudge {
     // Not set, a conflict goes by the usual merge and what a preview rule wants to ask is deferred. No answer yet
     // is asked again after wait.
     std::function<std::optional<SyncDecision>(const SyncChange&)> decide;
+    std::function<std::optional<SyncDecision>(const SyncChange&)> decideMatch;
     // Not set, a batch is deferred under a rule or askAllRemovals, and so are deletions held before. Others go ahead.
     std::function<std::optional<bool>(const SyncRemovals&)> decideRemovals;
     // After each question: without an answer it keeps the link alive for a moment. False stops the sync.

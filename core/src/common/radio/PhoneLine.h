@@ -84,11 +84,16 @@ public:
             pdu.resize(size);
             if (size) helper.DoBuffer(pdu.data(), size);
         }
-        // A message the guest was given and hasn't answered.
-        bool fromRouter = routed.has_value();
-        uint64_t id = routed.value_or(0);
-        helper.DoBool(offered).DoBool(fromRouter).Do64(id);
-        routed = fromRouter ? std::optional<uint64_t>(id) : std::nullopt;
+        // Keep the old fields for saved machines. Row IDs belong to the live mailbox.
+        bool peerOffer = offered && !routed;
+        bool fromRouter = false;
+        uint64_t id = 0;
+        helper.DoBool(peerOffer).DoBool(fromRouter).Do64(id);
+        if constexpr (Helper::loading) {
+            RestartSms();
+            pendingReceipt.reset();
+            offered = peerOffer && !fromRouter && !inbox.empty();
+        }
         return true;
     }
 

@@ -27,6 +27,7 @@ class DesktopClient : public QObject {
     bool requestBackground(const QString& command, const QString& argument = {});
     bool backgroundOut() const { return backgroundId != 0; }
     bool cancelFiles();
+    bool answerMatch(const QString& id, const QString& choice);
     // The answer to a jobQuestion.
     bool answerJob(const QString& answer);
     bool running() const { return process.state() != QProcess::NotRunning; }
@@ -43,6 +44,7 @@ class DesktopClient : public QObject {
     void shortcut(const QString& name);  // a key pressed over the Palm that the app owns
     void sliderState(bool open);
     void jobProgress(const QString& text);
+    void syncMatch(const QString& question);
     // A running job waits for an answer: the kind, then the text and items in hex, a line each.
     void jobQuestion(const QString& question);
     void newtonCardState(const QString& state);

@@ -14,7 +14,9 @@ using PxaI2sFrame = uint32_t (*)(void *, uint32_t, bool playing, bool msbJustifi
 using PxaI2sBoundary = void (*)(void *);
 void pxaI2sAttach(PxaI2s *, void *, PxaI2sFrame, PxaI2sBoundary);
 using PxaI2sClockChange = void (*)(void *, bool clocking);
-void pxaI2sSetClockChangeHandler(PxaI2s *, void *, PxaI2sClockChange);
+void pxaI2sSetClockChangeHandler(PxaI2s *, void *, PxaI2sClockChange, void (*beforeAccess)(void *) = nullptr);
+// Number of 20 us ticks through the next TX request, or one for other modes.
+uint32_t pxaI2sNextBatch(const PxaI2s *);
 void pxaI2sSetExternalRate(PxaI2s *, uint32_t hz, bool discontinuity = true);
 void pxaI2sSetClockEnabled(PxaI2s *, bool, bool discontinuity = true);
 void pxaI2sOutputBoundary(PxaI2s *);

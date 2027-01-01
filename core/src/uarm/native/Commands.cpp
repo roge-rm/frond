@@ -1,7 +1,9 @@
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
 
+#include "BoardLab.h"
 #include "Commands.h"
 #include "WifiSecurity.h"
+#include "Be300Soc.h"
 #include "GuestExport.h"
 #include "SerialPrinter.h"
 #include "GuestDatabaseOps.h"
@@ -270,6 +272,13 @@ namespace {
         if (result == WifiTestResult::unavailable) cout << "Wi-Fi test unavailable." << endl;
     }
 
+    void CmdHardwareLab(vector<string> args, cli::CommandEnvironment& env, void* context) {
+        auto& ctx = *static_cast<commands::Context*>(context);
+        if (args.size() != 1 || !frondLab::SetBoard(*ctx.soc, ctx.serialUart && !ctx.serialPort, args.front()))
+            return env.PrintUsage();
+        cout << "hardware-lab: " << args.front() << endl;
+    }
+
     void CmdNetworkMode(vector<string> args, cli::CommandEnvironment& env, void* context) {
         auto& soc = *static_cast<commands::Context*>(context)->soc;
         const auto* profile = deviceProfile5(soc.GetDeviceType());
@@ -488,7 +497,25 @@ namespace {
         }
     }
 
+    void CasioCard(const string& command, const vector<string>& args, cli::CommandEnvironment& env, void* context) {
+        if (args.size() > 1) return env.PrintUsage();
+        auto* casio = dynamic_cast<Be300Soc*>(static_cast<commands::Context*>(context)->soc);
+        string result = "unavailable";
+        if (casio) casio->CardCommand(command, args.empty() ? "" : args[0], result);
+        cout << "cf " << command.substr(3) << ": " << result << endl;
+    }
+
+    void CmdCfCamera(vector<string> args, cli::CommandEnvironment& env, void* context) {
+        CasioCard("cf-camera",args,env,context);
+    }
+
+    void CmdCfModem(vector<string> args, cli::CommandEnvironment& env, void* context) {
+        CasioCard("cf-modem",args,env,context);
+    }
+
     void CmdCfNetwork(vector<string> args, cli::CommandEnvironment& env, void* context) {
+        if (dynamic_cast<Be300Soc*>(static_cast<commands::Context*>(context)->soc))
+            return CasioCard("cf-network",args,env,context);
         using Network = SocIpaq210::CfNetwork;
         if (args.size() > 1) return env.PrintUsage();
         auto* soc = static_cast<commands::Context*>(context)->soc;
@@ -1170,6 +1197,8 @@ namespace {
           .description = "Change a simulated Wi-Fi condition.", .cmd = CmdWifiLab},
          {.name = "wifi-fault", .usage = "wifi-fault rekey|command|tx-done|data",
           .description = "Rekey or drop the next T|X command reply, transmit interrupt or data frame.", .cmd = CmdWifiFault},
+         {.name = "hardware-lab", .usage = "hardware-lab NAME=VALUE",
+          .description = "Set a driver test condition for this run.", .cmd = CmdHardwareLab},
          {.name = "network-mode", .usage = "network-mode [disabled|wireless]",
           .description = "Show or set the Virtual Wi-Fi mode.", .cmd = CmdNetworkMode},
          {.name = "save-nand",
@@ -1178,6 +1207,8 @@ namespace {
           .cmd = CmdSaveNand},
          {.name = "battery-state", .description = "Show the machine's battery setting.", .cmd = CmdBatteryState},
          {.name = "battery", .usage = "battery <max|level N|host N> [charging|battery]", .description = "Set the machine's battery and external power.", .cmd = CmdBattery},
+         {.name = "cf-camera", .usage = "cf-camera [in|out]", .description = "Show, insert or eject the CF camera.", .cmd = CmdCfCamera},
+         {.name = "cf-modem", .usage = "cf-modem [in|out]", .description = "Show, insert or eject the CF modem.", .cmd = CmdCfModem},
          {.name = "cf-network",
           .usage = "cf-network [off|ne2000|ethernet|wifi]",
           .description = "Show or set the network card in the iPAQ 210 or CLIE NX73V and NX80V CF slot.",

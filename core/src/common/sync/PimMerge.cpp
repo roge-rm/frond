@@ -1,7 +1,9 @@
 #include "PimMerge.h"
 
 #include "PwiNote.h"
+#include "PimRecovery.h"
 
+#include <algorithm>
 #include <set>
 #include <stdexcept>
 #include <vector>
@@ -23,15 +25,25 @@ class Merge {
 
     void Run() {
         CountRemovals();
-        for (const auto& [id, guest] : guests) {
+        if (action == PimAction::synchronize) Recover();
+        for (const auto& [id, guest] : guests) try {
             const auto link = links.find(id);
+            if (recovered.count(id)) continue;
             if (link == links.end()) Unlinked(id, guest);
             else Linked(id, guest, link->second);
+        } catch (const PimBook::RetryRecord&) {
+            if (links.count(id)) matched.insert(links.at(id).recordId);
         }
-        for (const auto& [id, link] : links)
+        for (const auto& [id, link] : links) try {
             if (!guests.count(id)) Gone(id, link);
-        for (const auto& record : Records())
+        } catch (const PimBook::RetryRecord&) {
+            matched.insert(link.recordId);
+        }
+        for (const auto& record : Records()) try {
             if (!record.archived && !matched.count(record.id)) Local(record);
+        } catch (const PimBook::RetryRecord&) {
+            continue;
+        }
     }
 
    private:
@@ -128,7 +140,7 @@ class Merge {
     // ---- The writes, each after its answer
 
     // base is the profile's record it comes from, if there is one.
-    void Receive(uint32_t id, const PimGuest& guest, PimRecord local, const PimRecord& base, bool archives = false) {
+    void Receive(uint32_t id, const PimGuest& guest, PimRecord local, const PimRecord& base, bool archives = false, const PimRecovery* search = nullptr) {
         book.Still(id, base);
         const int64_t before = local.id ? local.revision : 0;
         book.Take(guest, local);
@@ -136,6 +148,7 @@ class Merge {
         local.deleted = false;
         Step step(*this);
         Check(profile.SavePimRecord(local, error));
+        if (search) Check(search->Remember(profile, local.id, error));
         Check(profile.SavePimLink(scope, {id, local.id, local.revision, guest.hash}, error));
         step.Commit();
         matched.insert(local.id);
@@ -184,6 +197,52 @@ class Merge {
     }
 
     // ---- The cases
+
+    // Compare only the two sets without links. Reserve identical pairs before asking about edits.
+    void Recover() {
+        const auto free = [&](uint32_t id, const PimGuest& g) { return !links.count(id) && !Dead(g.record); };
+        if (std::none_of(guests.begin(), guests.end(), [&](const auto& g) { return free(g.first, g.second); })) return;
+        const auto records = Records();
+        std::set<int64_t> linked;
+        for (const auto& [id, link] : links) linked.insert(link.recordId);
+        PimRecovery search;
+        for (const auto& r : records)
+            if (!linked.count(r.id) && !book.Leaves(r)) search.Add(r);
+        for (const auto& [id, guest] : guests)
+            if (free(id, guest))
+                search.Consider(id, guest.record, [&](const PimRecord& r) {
+                    return r.secret == guest.record.secret && (book.Same(r, guest, false) || Alike(r, guest));
+                });
+        for (const auto& [id, guest] : guests) {
+            if (!free(id, guest)) continue;
+            const auto [decision, local] = search.Find(id, guest.record, &judge);
+            if (!local) continue;
+            recovered.insert(id);
+            if (decision == Decision::defer) continue;
+            if (decision != Decision::both) matched.insert(local->id);
+            try {
+                if (decision == Decision::apply) {
+                    if (judge.Protects(*local)) continue;
+                    book.Still(id, *local);
+                    Relink(id, *local, guest);
+                } else if (decision == Decision::handheld) {
+                    Receive(id, guest, *local, *local, false, &search);
+                } else if (decision == Decision::computer) {
+                    Send(*local, id, &guest.hash, judge.changes.back().id);
+                    Check(search.Remember(profile, local->id, error));
+                } else {
+                    Receive(id, guest, PimRecord{}, PimRecord{}, false, &search);
+                    ++counts.conflicts;
+                    ++receipt.conflicts;
+                }
+            } catch (const PimBook::RetryRecord&) {
+                matched.insert(local->id);
+            }
+        }
+        for (const auto& r : records)
+            if (search.Held(r.id)) matched.insert(r.id);
+        agreed = std::move(search.separate);
+    }
 
     void Unlinked(uint32_t id, const PimGuest& guest) {
         if (action == PimAction::desktopOverwrites) {
@@ -350,6 +409,7 @@ class Merge {
     PimSyncCounts& counts;
     SyncReceipt& receipt;
     std::string& error;
+    std::set<uint32_t> recovered;
     std::set<int64_t> matched;
     std::map<int64_t, std::string> agreed;  // records to send that were asked about already, by change
 };

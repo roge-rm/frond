@@ -7,6 +7,8 @@
 #include "dynarmic/interface/A32/frond_arm1136_icache.h"
 
 #include <algorithm>
+#include <atomic>
+#include <bit>
 #include <cstdlib>
 #include <cstring>
 #include <optional>
@@ -35,6 +37,12 @@
 #include "dynarmic/ir/basic_block.h"
 #include "dynarmic/ir/microinstruction.h"
 #include "dynarmic/ir/opcodes.h"
+
+#if defined(__linux__) && !defined(__ANDROID__)
+#include "dynarmic/backend/frond_learn.h"
+#include "dynarmic/frontend/A32/a32_ir_emitter.h"
+#include "dynarmic/interface/A32/frond_call_log.h"
+#endif
 
 // TODO: Have ARM flags in host flags and not have them use up GPR registers unless necessary.
 // TODO: Actually implement that proper instruction selector you've always wanted to sweetheart.
@@ -138,8 +146,8 @@ A32EmitX64::A32EmitX64(BlockOfCode& code, A32::UserConfig conf, A32::Jit* jit_in
 
 A32EmitX64::~A32EmitX64() = default;
 
-A32EmitX64::BlockDescriptor A32EmitX64::Emit(IR::Block& block) {
-    return Install(EmitUnregistered(block));
+A32EmitX64::BlockDescriptor A32EmitX64::Emit(IR::Block& block, Arithmetic arithmetic) {
+    return Install(EmitUnregistered(block, arithmetic));
 }
 
 A32EmitX64::BlockDescriptor A32EmitX64::Install(const EmittedBlock& emitted) {
@@ -148,8 +156,7 @@ A32EmitX64::BlockDescriptor A32EmitX64::Install(const EmittedBlock& emitted) {
         code.DisableWriting();
     };
 
-    const auto range = boost::icl::discrete_interval<u32>::closed(emitted.first_pc, emitted.last_pc);
-    block_ranges.AddRange(range, emitted.descriptor);
+    block_ranges.AddRange(block_ranges.CodeRange(emitted.first_pc, emitted.last_pc), emitted.descriptor);
 
     DropFrondResume(emitted.descriptor);
     const BlockDescriptor block = RegisterBlock(emitted.descriptor, emitted.entrypoint, emitted.size);
@@ -157,7 +164,7 @@ A32EmitX64::BlockDescriptor A32EmitX64::Install(const EmittedBlock& emitted) {
     return block;
 }
 
-A32EmitX64::EmittedBlock A32EmitX64::EmitUnregistered(IR::Block& block) {
+A32EmitX64::EmittedBlock A32EmitX64::EmitUnregistered(IR::Block& block, Arithmetic arithmetic) {
     Optimization::NamingPass(block);
     if (conf.very_verbose_debugging_output) {
         std::puts(IR::DumpBlock(block).c_str());
@@ -276,6 +283,10 @@ A32EmitX64::EmittedBlock A32EmitX64::EmitUnregistered(IR::Block& block) {
         });
     }
 
+#if defined(__linux__) && !defined(__ANDROID__)
+    if (arithmetic.learn_call) EmitLearnedCall(ctx);
+#endif
+    if (arithmetic.kind != Arithmetic::None) EmitArithmetic(ctx, arithmetic);
     EmitCondPrelude(ctx);
 
     for (auto iter = block.begin(); iter != block.end(); ++iter) {
@@ -334,17 +345,28 @@ A32EmitX64::EmittedBlock A32EmitX64::EmitUnregistered(IR::Block& block) {
     const A32::LocationDescriptor descriptor{block.Location()};
     const A32::LocationDescriptor end_location{block.EndLocation()};
 
-    return EmittedBlock{descriptor, entrypoint, size, descriptor.PC(), end_location.PC() - 1, std::move(ctx.frond_resumes)};
+    // A store to any word used by the shortcut must invalidate its entry too.
+    const u32 last = arithmetic.kind == Arithmetic::None ? end_location.PC() - 1 : descriptor.PC() + arithmetic.Bytes() - 1;
+    return EmittedBlock{descriptor, entrypoint, size, descriptor.PC(), last, std::move(ctx.frond_resumes)};
 }
 
 void A32EmitX64::ClearCache() {
     EmitX64::ClearCache();
     block_ranges.ClearCache();
+    arithmetic_warmups.clear();
+    arithmetic_calls.clear();
+#if defined(__linux__) && !defined(__ANDROID__)
+    learned_sites.clear();
+    learned_count = 0;
+#endif
     ClearFastDispatchTable();
     fastmem_patch_info.clear();
 }
 
 void A32EmitX64::InvalidateCacheRanges(const boost::icl::interval_set<u32>& ranges) {
+#if defined(__linux__) && !defined(__ANDROID__)
+    if (learned_count) InvalidateLearnedCalls(ranges);
+#endif
     InvalidateBasicBlocks(block_ranges.InvalidateRanges(ranges));
 }
 
@@ -379,6 +401,381 @@ void A32EmitX64::EmitInstructionLineGuard(u32 pc) {
     code.L(open);
 }
 
+// Register-only paths. Nothing has been written if the inputs, halt flag or budget require the ordinary block.
+// A direct RAM entry allows both reads and writes. A watched, subpaged or
+// protected store needs the ordinary path, including the first dirty write.
+struct ArithmeticMemory {
+    A32JitState& state;
+    u64 ticks;
+    const decltype(A32::UserConfig::page_table) pages;
+
+    u32 Key(u32 va) const {
+        return va < 0x02000000 ? va | state.frond_fcse_pid : va;
+    }
+
+    u8* Writable(u32 va, u32 bytes) const {
+        if ((va & 3) || (va & 4095) > 4096 - bytes) return nullptr;
+        auto* page = (*pages)[Key(va) >> 12];
+        if (!page || (reinterpret_cast<uintptr_t>(page) & 1)) return nullptr;
+        return page + (va & 4095);
+    }
+
+    void Log(u32 va, u32 through, bool store, u32 run = 0) const {
+        // Same single, aligned publication as EmitFrondMemoryRun. The worker
+        // can already be waiting for the high word to become nonzero.
+        const u32 flags = (run << 24) | (1u << 21) | (store ? 1u << 22 : 0);
+        const u64 record = Key(va) | (u64(flags + static_cast<u32>(ticks) - through) << 32);
+        // The NDK's libc++ has no std::atomic_ref.
+        __atomic_store_n(reinterpret_cast<u64*>(state.frond_late_log), record, __ATOMIC_RELEASE);
+        state.frond_late_log += sizeof(record);
+    }
+};
+
+#if defined(__linux__) && !defined(__ANDROID__)
+struct A32EmitX64::LearnedSite : FrondCall::Site {
+    using FrondCall::Site::Site;
+
+    static u64 Run(A32JitState* state, u64 ticks, LearnedSite* site) {
+        FrondCall::Memory mem{state->Reg, NZCV::FromX64(state->cpsr_nzcv), state->frond_fcse_pid,
+                              state->frond_late_log, &state->halt_reason, ticks, site->conf};
+        const u64 cost = site->Visit(mem);
+        if (cost) state->cpsr_nzcv = NZCV::ToX64(mem.flags);
+        return cost;
+    }
+};
+
+void A32EmitX64::InvalidateLearnedCalls(const boost::icl::interval_set<u32>& ranges) {
+    FrondCall::Invalidate(learned_sites, ranges);
+}
+
+void A32EmitX64::EmitLearnedCall(A32EmitContext& ctx) {
+    const u32 pc = ctx.Location().PC();
+    if (learned_sites.size() >= 4096 || !LearnedSite::Supported(conf) || ctx.frond_checked || ctx.IsSingleStep() ||
+        ctx.Location().TFlag() || ctx.Location().EFlag() || pc < 0x02000000 || pc >= 0x80000000) return;
+    auto& site = learned_sites.emplace_back(std::make_unique<LearnedSite>(
+        conf, learned_count, [this](u32 addr) { return jit_interface->HasCodeIn(addr, 1); }, pc, ctx.Location().FPSCR().Value()));
+    const auto start = code.getCurr<const u8*>();
+    const auto ticks = qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)];
+    Xbyak::Label fallback;
+    code.mov(code.ABI_PARAM3, reinterpret_cast<u64>(site.get()));
+    code.mov(code.ABI_PARAM1, r15);
+    code.mov(code.ABI_PARAM2, ticks);
+    code.CallFunction(&LearnedSite::Run);
+    code.test(rax, rax);
+    code.jz(fallback, code.T_NEAR);
+    code.sub(ticks, rax);
+    EmitX64::EmitTerminal(IR::Term::FastDispatchHint{}, ctx.Location(), false);
+    code.L(fallback);
+    ctx.frond_stub_bytes += size_t(code.getCurr<const u8*>() - start);
+}
+#endif
+
+// A zero return leaves all guest state untouched. The ordinary entry handles
+// errors, short budgets, faults, stack aliases and changes of instruction set.
+static u64 FixedPointCall(A32JitState* state, u64 ticks, decltype(A32::UserConfig::page_table) pages,
+                          A32EmitX64::CallSite* site) {
+    const auto kind = site->kind;
+    using Op = A32EmitX64::Arithmetic;
+    auto& r = state->Reg;
+    if (ticks <= 23 || ticks >= (1u << 21) || !state->frond_late_log || !r[2] || (r[14] & 3)) return 0;
+    const ArithmeticMemory mem{*state, ticks, pages};
+    auto* dst = mem.Writable(r[2], 4);
+    if (!dst) return 0;
+    u32 cost = 23;
+    if (kind == Op::MultiplyCall) {
+        const u32 shift = r[3];
+        if (shift < 2 || shift > 31) return 0;
+        const s64 product = s64(static_cast<s32>(r[0])) * static_cast<s32>(r[1]);
+        const u32 hi = static_cast<u32>(product >> 32);
+        const s64 sign = product >> (31 + shift);
+        if ((sign != 0 && sign != -1) || site->Cold(sign != 0)) return 0;
+        const u32 result = static_cast<u32>(product >> shift);
+        const bool carry = sign || ((hi >> (shift - 2)) & 1);
+        std::memcpy(dst, &result, 4);
+        mem.Log(r[2], 17, true);
+        state->cpsr_nzcv = carry ? 0x4100 : 0x4000;
+        r[12] = result;
+        r[1] = hi;
+        r[3] = 32 - shift;
+    } else {
+        const bool divide = kind == Op::DivideCall;
+        const u32 bytes = divide ? 36 : 28;
+        const u32 sp = r[13] - bytes;
+        auto* stack = mem.Writable(sp, bytes);
+        if (!stack || reinterpret_cast<uintptr_t>(dst) - reinterpret_cast<uintptr_t>(stack) < bytes) return 0;
+        const unsigned signs = (r[0] >> 31) | ((r[1] >> 30) & 2);
+        const bool negative = (r[0] ^ r[1]) >> 31;
+        const u32 x = r[0] >> 31 ? -r[0] : r[0];
+        const u32 y = r[1] >> 31 ? -r[1] : r[1];
+        if (!y || y >> 31) return 0;
+        const u32 width = std::bit_width(y);
+        u32 result;
+        if (divide) {
+            const u32 shift = r[3];
+            if (!shift || shift > 31) return 0;
+            const u64 dividend = u64(x) << shift;
+            const u32 hi = static_cast<u32>(dividend >> 32);
+            const u32 lo = static_cast<u32>(dividend);
+            const u32 bits = std::bit_width(hi);
+            // At most one high-word reduction. The remaining dividend must fit in 32 bits.
+            if (hi * 2 >= y || bits + width > 32) return 0;
+            const auto tail = [](int shifts) { return shifts < 0 ? 6 : 14 + 11 * shifts; };
+            unsigned path;
+            if (!bits) {
+                path = !lo ? 0 : u32(std::bit_width(lo)) < width ? 1 : 2;
+                cost = 86 + tail(int(std::bit_width(lo)) - int(width));
+            } else {
+                const u32 rem = static_cast<u32>((dividend >> bits) % y);
+                const u32 last = (rem << bits) | (lo & ((1u << bits) - 1));
+                path = !rem ? 3 : last < y ? 4 : 5;
+                cost = 124 + 11 * (32 - width) + (last < y ? 3 : tail(int(std::bit_width(rem) + bits) - int(width)));
+            }
+            if (ticks <= cost || site->Cold(path + signs * 8)) return 0;
+            result = static_cast<u32>(dividend / y);
+            if (negative) result = -result;
+            std::memcpy(stack, &r[4], 32);
+            std::memcpy(stack + 32, &r[14], 4);
+            mem.Log(sp, 19, true, bytes);
+            std::memcpy(dst, &result, 4);
+            mem.Log(r[2], cost - 17, true);
+            mem.Log(sp, cost, false, bytes);
+            r[3] = result;
+            r[2] = y;
+            r[1] = bits ? lo << (32 - bits) : lo;
+        } else {
+            cost = 68;
+            if (ticks <= cost || width <= 1) return 0;
+            const u32 exponent = width - 1;
+            const u32 m = y << (32 - exponent);
+            const u32 fraction = site->fraction;
+            if (m >> 31 || site->Cold((m != 0) + (exponent >= fraction) * 2 + signs * 4)) return 0;
+            // Preserve each UMULL truncation in the guest's reciprocal approximation.
+            const auto high = [](u32 a, u32 b) { return static_cast<u32>((u64(a) * b) >> 32); };
+            const u32 square = high(m, m);
+            const u32 d = m - square;
+            u32 sum = d + high(d, square);
+            sum += high(high(square, square), sum);
+            const u32 value = high(sum ? -sum : ~0u, x);
+            const u32 shift = exponent >= fraction ? exponent - fraction : fraction - exponent;
+            result = exponent >= fraction ? value >> shift : value << shift;
+            if (negative) result = -result;
+            std::memcpy(stack, &r[4], bytes);
+            mem.Log(sp, 17, true, bytes);
+            std::memcpy(dst, &result, 4);
+            mem.Log(r[2], 53, true);
+            mem.Log(sp, 63, false, bytes);
+            r[12] = shift;
+            r[1] = y;
+        }
+        state->cpsr_nzcv = negative ? 0x4100 : 0x8001;
+    }
+    r[0] = 0;
+    r[15] = r[14];
+    return cost;
+}
+
+void A32EmitX64::EmitArithmetic(A32EmitContext& ctx, Arithmetic a) {
+    const auto reg = [](u32 index) { return MJitStateReg(static_cast<A32::Reg>(index)); };
+    const auto budget = qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, cycles_remaining)];
+    const auto flags = dword[r15 + offsetof(A32JitState, cpsr_nzcv)];
+    const auto start = code.getCurr<const u8*>();
+    Xbyak::Label slow;
+    code.cmp(dword[r15 + offsetof(A32JitState, halt_reason)], 0);
+    code.jne(slow, code.T_NEAR);
+    // Let the ordinary paths reach the compilation threshold before skipping their inner blocks.
+    // Only the guest thread touches a counter after the block is installed.
+    Xbyak::Label hot;
+    auto& left = arithmetic_warmups.emplace_back(16);
+    code.mov(rax, reinterpret_cast<u64>(&left));
+    code.cmp(byte[rax], 0);
+    code.je(hot);
+    code.dec(byte[rax]);
+    code.jmp(slow, code.T_NEAR);
+    code.L(hot);
+    if (a.kind == Arithmetic::Countdown || a.kind == Arithmetic::Checksum) {
+        // Leave the final iteration, short budgets and misses to the original block.
+        code.mov(ecx, reg(a.count));
+        code.cmp(ecx, 2);
+        code.jl(slow, code.T_NEAR);
+        if (a.kind == Arithmetic::Countdown) {
+            code.mov(edx, 64);
+            code.dec(ecx);
+            code.cmp(ecx, edx);
+            code.cmova(ecx, edx);
+            code.lea(eax, ptr[rcx + rcx * 4]);
+            code.cmp(budget, rax);
+            code.jle(slow, code.T_NEAR);
+            code.sub(reg(a.count), ecx);
+            if (conf.frond_loop_passes) {
+                code.mov(rdx, reinterpret_cast<u64>(conf.frond_loop_passes));
+                code.add(qword[rdx], rcx);
+            }
+            code.sub(budget, rax);
+            code.mov(flags, 1u << NZCV::x64_c_flag_bit);
+        } else {
+            Xbyak::Label loop, done;
+            code.mov(rax, reinterpret_cast<u64>(conf.frond_cost_hint_on));
+            code.cmp(byte[rax], 0);
+            code.je(slow, code.T_NEAR);
+            code.mov(r8, reinterpret_cast<u64>(conf.frond_cost_hint));
+            code.cmp(dword[r8 + 12288], 0);
+            code.jne(slow, code.T_NEAR);
+            code.mov(esi, reg(a.remainder));
+            code.mov(edi, reg(a.divisor));
+            code.test(edi, 3);
+            code.jnz(slow, code.T_NEAR);
+            const auto page = [&](Xbyak::Reg32 address, Xbyak::Reg64 base) {
+                code.mov(eax, address);
+                code.shr(eax, 12);
+                code.mov(base, qword[r14 + rax * 8]);
+                code.and_(base, -2);
+                code.jz(slow, code.T_NEAR);
+                code.shl(eax, 12);
+                code.sub(base, rax);
+            };
+            const auto hit = [&](Xbyak::Reg32 address, Xbyak::Label& miss) {
+                code.mov(eax, address);
+                code.mov(edx, address);
+                code.and_(edx, -32);
+                code.shr(eax, 5);
+                code.and_(eax, 1023);
+                code.cmp(dword[r8 + rax * 4], edx);
+                code.jne(miss, code.T_NEAR);
+            };
+            hit(esi, slow);
+            page(esi, r9);
+            code.mov(eax, edi);
+            code.and_(eax, 4095);
+            code.cmp(eax, 3072);
+            code.ja(slow, code.T_NEAR);
+            page(edi, r10);
+            code.mov(r11d, reg(a.quotient));
+            code.L(loop);
+            code.cmp(budget, 12 + ctx.frond_guard);
+            code.jle(done, code.T_NEAR);
+            code.cmp(dword[r15 + offsetof(A32JitState, halt_reason)], 0);
+            code.jne(done, code.T_NEAR);
+            code.movzx(ebx, byte[r9 + rsi]);
+            code.xor_(bl, r11b);
+            code.lea(ebp, ptr[rdi + rbx * 4]);
+            hit(ebp, done);
+            code.mov(edx, dword[r10 + rbp]);
+            code.mov(reg(a.index), ebx);
+            code.mov(reg(a.value), edx);
+            code.shr(r11d, 8);
+            code.xor_(r11d, edx);
+            code.sub(budget, 12);
+            code.inc(esi);
+            code.dec(ecx);
+            code.cmp(ecx, 1);
+            code.je(done);
+            code.test(esi, 31);
+            code.jnz(loop, code.T_NEAR);
+            code.L(done);
+            code.cmp(ecx, reg(a.count));
+            code.je(slow);
+            if (conf.frond_loop_passes) {
+                code.mov(rax, reinterpret_cast<u64>(conf.frond_loop_passes));
+                code.mov(edx, reg(a.count));
+                code.sub(edx, ecx);
+                code.add(qword[rax], rdx);
+            }
+            code.mov(reg(a.remainder), esi);
+            code.mov(reg(a.quotient), r11d);
+            code.mov(reg(a.count), ecx);
+            code.mov(flags, 1u << NZCV::x64_c_flag_bit);
+        }
+        code.L(slow);
+        ctx.frond_stub_bytes += static_cast<size_t>(code.getCurr<const u8*>() - start);
+        return;
+    }
+    if (a.kind == Arithmetic::MultiplyCall || a.kind == Arithmetic::DivideCall || a.kind == Arithmetic::ReciprocalCall) {
+        code.mov(code.ABI_PARAM1, r15);
+        code.mov(code.ABI_PARAM2, budget);
+        code.mov(code.ABI_PARAM3, r14);
+        auto& site = arithmetic_calls.emplace_back(CallSite{a.kind, a.fraction});
+        code.mov(code.ABI_PARAM4, reinterpret_cast<u64>(&site));
+        code.CallFunction(&FixedPointCall);
+        code.test(rax, rax);
+        code.jz(slow, code.T_NEAR);
+        code.sub(budget, rax);
+        EmitX64::EmitTerminal(IR::Term::PopRSBHint{}, ctx.Location(), false);
+        code.L(slow);
+        ctx.frond_stub_bytes += static_cast<size_t>(code.getCurr<const u8*>() - start);
+        return;
+    }
+    if (a.kind == Arithmetic::Divide) {
+        // Eleven ticks per taken loop and eight on the last pass. CMP count, #0 leaves Z and C set.
+        Xbyak::Label again, done;
+        code.mov(ecx, reg(a.count));
+        code.cmp(ecx, 31);
+        code.ja(slow, code.T_NEAR);
+        code.imul(eax, ecx, 11);
+        code.add(eax, 8);
+        code.cmp(budget, rax);
+        code.jle(slow, code.T_NEAR);
+        code.mov(edi, reg(a.remainder));
+        code.mov(esi, reg(a.divisor));
+        code.mov(edx, reg(a.quotient));
+        code.L(again);
+        code.mov(r9d, edi);
+        code.sub(r9d, esi);
+        code.cmovnc(edi, r9d);
+        code.sbb(edx, -1);
+        code.test(ecx, ecx);
+        code.jz(done);
+        code.shl(edx, 1);
+        code.shr(esi, 1);
+        code.dec(ecx);
+        code.jmp(again);
+        code.L(done);
+        code.mov(reg(a.remainder), edi);
+        code.mov(reg(a.divisor), esi);
+        code.mov(reg(a.quotient), edx);
+        code.mov(reg(a.count), ecx);
+        code.mov(flags, 0x4100);
+        code.sub(budget, rax);
+    } else {
+        code.cmp(budget, 11);
+        code.jle(slow, code.T_NEAR);
+        code.cmp(reg(2), 0);
+        code.je(slow, code.T_NEAR);
+        code.mov(ecx, reg(3));
+        code.sub(ecx, 2);
+        code.cmp(ecx, 29);
+        code.ja(slow, code.T_NEAR);
+        code.movsxd(rax, reg(0));
+        code.movsxd(rdx, reg(1));
+        code.imul(rax, rdx);
+        code.mov(r8, rax);
+        code.shr(r8, 32);
+        code.mov(edx, r8d);
+        // ASRS gives the carry for a zero high part. For -1, CMN sets both Z and C.
+        code.bt(r8d, ecx);
+        code.setc(dil);
+        code.movzx(edi, dil);
+        code.shl(edi, 8);
+        code.or_(edi, 0x4000);
+        code.inc(ecx);
+        code.sar(edx, cl);
+        Xbyak::Label ok;
+        code.test(edx, edx);
+        code.jz(ok);
+        code.cmp(edx, -1);
+        code.jne(slow, code.T_NEAR);
+        code.mov(edi, 0x4100);
+        code.L(ok);
+        code.mov(reg(0), edx);
+        code.mov(reg(1), r8d);
+        code.mov(reg(12), eax);
+        code.mov(flags, edi);
+        code.sub(budget, 11);
+    }
+    EmitX64::EmitTerminal(IR::Term::LinkBlock{ctx.Location().AdvancePC(a.Bytes())}, ctx.Location(), false);
+    code.L(slow);
+    ctx.frond_stub_bytes += static_cast<size_t>(code.getCurr<const u8*>() - start);
+}
+
 void A32EmitX64::EmitCondPrelude(A32EmitContext& ctx) {
     if (ctx.block.GetCondition() == IR::Cond::AL) {
         ASSERT(!ctx.block.HasConditionFailedLocation());
@@ -387,7 +784,21 @@ void A32EmitX64::EmitCondPrelude(A32EmitContext& ctx) {
 
     ASSERT(ctx.block.HasConditionFailedLocation());
 
-    Xbyak::Label pass = EmitCond(ctx.block.GetCondition());
+    // Frond: NZ and NZC update one byte. Read that same byte for simple XScale conditions.
+    Xbyak::Label pass;
+    const auto cond = ctx.block.GetCondition();
+    if (conf.frond_late_log && conf.frond_fcse_mva && cond <= IR::Cond::PL) {
+        const auto bit = cond <= IR::Cond::NE ? NZCV::x64_z_flag_bit
+                       : cond <= IR::Cond::CC ? NZCV::x64_c_flag_bit : NZCV::x64_n_flag_bit;
+        code.test(code.byte[r15 + offsetof(A32JitState, cpsr_nzcv) + 1], 1u << (bit - 8));
+        if (cond == IR::Cond::EQ || cond == IR::Cond::CS || cond == IR::Cond::MI) {
+            code.jnz(pass);
+        } else {
+            code.jz(pass);
+        }
+    } else {
+        pass = EmitCond(cond);
+    }
     // Frond: in a checked block, failed instructions that may not all fit go to the interpreter.
     if (ctx.frond_checked && ctx.block.ConditionFailedCycleCount() > 1) {
         const u64 need = ctx.block.ConditionFailedCycleCount() - 1;
@@ -1526,7 +1937,11 @@ void A32EmitX64::EmitTerminalImpl(IR::Term::Interpret terminal, IR::LocationDesc
 }
 
 void A32EmitX64::EmitTerminalImpl(IR::Term::ReturnToDispatch, IR::LocationDescriptor, bool) {
-    code.ReturnFromRunCode();
+    if (conf.frond_translate) {
+        code.ForceReturnFromRunCode();
+    } else {
+        code.ReturnFromRunCode();
+    }
 }
 
 void A32EmitX64::EmitSetUpperLocationDescriptor(IR::LocationDescriptor new_location, IR::LocationDescriptor old_location) {

@@ -454,6 +454,38 @@ Bytes EncodePhoto(const PimRecord& r) {
 
 }  // namespace
 
+std::vector<std::string> PimMatchKeys(const PimRecord& r) {
+    const auto value = [&](const char* name) {
+        auto i = r.fields.find(name);
+        if (i == r.fields.end()) return std::string();
+        auto s = i->second;
+        const auto begin = s.find_first_not_of(" \t\r\n");
+        if (begin == s.npos) return std::string();
+        s = s.substr(begin, s.find_last_not_of(" \t\r\n") - begin + 1);
+        for (auto& ch : s)
+            if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
+        return s;
+    };
+    std::vector<std::string> keys;
+    if (r.kind == PimKind::contacts) {
+        const auto first = value("firstName"), last = value("lastName");
+        if (!first.empty() || !last.empty()) keys.push_back("name:" + first + "\n" + last);
+        else if (!value("company").empty()) keys.push_back("company:" + value("company"));
+        for (const char* field : {"phone1", "phone2", "phone3", "phone4", "phone5", "phone6", "phone7",
+                                  "email", "email1", "email2", "email3"}) {
+            const auto number = value(field);
+            if (number.size() >= 5) keys.push_back("address:" + number);
+        }
+    } else if (r.kind == PimKind::memos) {
+        const auto text = value("text");
+        if (!text.empty()) keys.push_back("memo:" + text.substr(0, text.find_first_of("\r\n")));
+    } else if (!value("summary").empty()) {
+        if (r.kind == PimKind::calendar) keys.push_back("event:" + value("date") + "\n" + value("summary"));
+        else keys.push_back("task:" + value("summary"));
+    }
+    return keys;
+}
+
 const char* PimKindName(PimKind kind) { return kinds.at(size_t(kind)); }
 const char* PimActionName(PimAction action) { return actions.at(size_t(action)); }
 

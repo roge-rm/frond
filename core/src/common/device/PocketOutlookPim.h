@@ -2,14 +2,14 @@
 #define FROND_POCKET_OUTLOOK_PIM_H
 
 // The organiser sync of a Pocket PC 2003 session (WindowsMobileDevice.cpp), owned or borrowed, over replication
-// (Rra.h). Every record is read first and compared with the links, so nothing depends on what the handheld has marked
-// as changed. Links are shared with Frond's own sync (PocketOutlookSync.cpp).
+// (Rra.h). A preview reads everything. Ordinary syncs can use the change list with a known partnership.
 
 #include <functional>
 #include <memory>
 #include <string>
 #include <vector>
 
+#include "../sync/PocketOutlookSync.h"
 #include "DeviceJobs.h"
 #include "DeviceLink.h"
 
@@ -22,11 +22,24 @@ namespace frondDevice {
 class OutlookReplication {
    public:
     virtual ~OutlookReplication() = default;
+    virtual frondSync::RraClient& Client() = 0;
+    virtual bool Ended() const { return false; }
+};
+
+// ActiveSync owns the profile lock and accepts the two connections on the guest network.
+struct OutlookInHand {
+    frondSync::SyncProfile& profile;
+    std::string key;
+    bool pairedBefore;
+    std::optional<bool> sendMemos;
+    frondSync::PocketOutlookCounts& counts;
+    std::function<std::unique_ptr<OutlookReplication>()> connect;
 };
 
 // What it needs of the session, all on the session's thread.
 struct OutlookPimSession {
-    NetworkLink& network;  // where the handheld connects to port 5678
+    NetworkLink* network;  // listens on port 5678 unless ActiveSync has the connections
+    const OutlookInHand* hand;
     FrondRapi* client;
     std::unique_ptr<OutlookReplication>& replication;
     std::string guid;                  // empty when the handheld has none

@@ -1,6 +1,7 @@
 {
     "app": {
         "allowUnsupportedRoms": true,
+        "autosaveMinutes": 0,
         "debugger": true,
         "debuggerNetwork": false,
         "debuggerPort": 2200,

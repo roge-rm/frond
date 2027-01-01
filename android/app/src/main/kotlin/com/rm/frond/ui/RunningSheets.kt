@@ -559,6 +559,7 @@ private fun StorageRows(model: RunningModel, actions: RunningBarActions) {
     LaunchedEffect(Unit) {
         model.readCard()
         model.readGeofoxModem()
+        model.readCfModem()
         model.readHpCards()
         model.readZaurusSdFamily()
         model.readCfNetworkCard()
@@ -578,6 +579,10 @@ private fun StorageRows(model: RunningModel, actions: RunningBarActions) {
         PsionStorage(model, it)
         if (model.device.netPad || model.device.psionSeries7Family) CardSlotRows(model, 0)
         if (model.device.compactFlash) CardSlotRows(model, 1)
+        return
+    }
+    if (model.device.id == "casio-be300") {
+        CardSlotRows(model, 1)
         return
     }
     for (n in 0 until if (model.twoSlots) 2 else 1) key(n) { CardSlotRows(model, n) }
@@ -1126,12 +1131,50 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
         }
         return
     }
+    val cfModemSlot = n == RunningSheets.cfModemSlot(device)
+    if (cfModemSlot && model.cfModem != "off") {
+        Header("CompactFlash", Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
+        if (model.cfModem == "modem") {
+            SheetAction("Eject CompactFlash modem", R.drawable.ic_card_ejected, enabled = model.busy == null) {
+                model.changeCfModem(false)
+            }
+        } else {
+            SheetAction("Refresh CompactFlash", icon = Icons.Default.Refresh, enabled = model.busy == null) {
+                model.readCfModem()
+            }
+        }
+        return
+    }
     if (cf && device.geofox && model.geofoxModem == "modem") {
         Header(heading, Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
         SheetAction("Eject PC Card modem", R.drawable.ic_card_ejected, enabled = model.busy == null) {
             model.changeGeofoxModem(false)
         }
         return
+    }
+    if (cf && device.id == "casio-be300") {
+        val choices = listOf("ethernet" to "NE2000 Ethernet", "modem" to "modem", "camera" to "camera")
+        val active = choices.firstOrNull { model.casioCommand(it.first, false) != null }
+        if (active != null || model.casioCommand("storage", true) == null &&
+            model.casioCommand("storage", false) == null) {
+            Header(heading, Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
+            if (active != null) {
+                SheetAction("Eject ${active.second}", R.drawable.ic_card_ejected, enabled = model.busy == null) {
+                    model.changeCasioCard(active.first, false)
+                }
+            } else {
+                SheetAction("Refresh CF card", icon = Icons.Default.Refresh, enabled = model.busy == null) {
+                    model.readCard()
+                    model.readCfNetworkCard()
+                }
+            }
+            return
+        }
+        for ((name, label) in choices) if (model.casioCommand(name, true) != null) {
+            SheetAction("Insert $label", R.drawable.ic_card_in, enabled = model.busy == null) {
+                model.changeCasioCard(name, true)
+            }
+        }
     }
     if (cfNetworkSlot) {
         val network = model.cfNetworkCard
@@ -1258,6 +1301,11 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
             SheetAction("Insert ${cfWifiCard(device)}", R.drawable.ic_card_in, enabled = model.busy == null) {
                 model.changeCfNetworkCard("wifi")
             }
+        }
+    }
+    if (cfModemSlot && RunningSheets.canInsertCfModem(state, model.cfModem)) {
+        SheetAction("Insert CompactFlash modem", R.drawable.ic_card_in, enabled = model.busy == null) {
+            model.changeCfModem(true)
         }
     }
     if (cf && device.geofox) {

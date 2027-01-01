@@ -164,6 +164,7 @@ class EmRegsVZHandEra330 : public EmRegsVZ {
     UInt16 PortM;
     EmSPISlave* fSPISlaveCurrent;
     HandEra330PortManager PortMgr;
+    bool cardOnline{true};
     EmRegsCFMemCard* cfController{nullptr};
 
     unique_ptr<EmSPISlaveSD> spiSlaveSD = make_unique<EmSPISlaveSD>();

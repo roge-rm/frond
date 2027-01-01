@@ -11,6 +11,8 @@
         (at your option) any later version.
 \* ===================================================================== */
 
+#include "HardwareLab.h"
+#include "EmTRGModemSocket.h"
 #include "EmTRGCF.h"
 
 #include "EmCommon.h"
@@ -65,7 +67,17 @@ void EmRegsCFMemCard::Initialize(void) {
 // ---------------------------------------------------------------------------
 //		� EmRegsCFMemCard::Reset
 // ---------------------------------------------------------------------------
-void EmRegsCFMemCard::Reset(Bool /*hardwareReset*/) { Ata.Reset(); }
+void EmRegsCFMemCard::Reset(Bool /*hardwareReset*/) {
+    generation = frondLab::Current().cardGeneration;
+    Ata.Reset();
+}
+
+bool EmRegsCFMemCard::BusEnabled() {
+    const auto& lab = frondLab::Current();
+    // A power cycle between accesses cancels any unfinished sector.
+    if (generation != lab.cardGeneration) Reset(false);
+    return fBusMgr->bEnabled && lab.cardOnline && lab.cardPower;
+}
 
 // ---------------------------------------------------------------------------
 //		� EmRegsCFMemCard::Dispose
@@ -82,7 +94,16 @@ void EmRegsCFMemCard::Save(SavestateProbe<ChunkType>& state) { SaveState(state);
 
 template <typename T>
 void EmRegsCFMemCard::SaveState(T& state) {
+    if (auto* modem = frondCF::Socket::active) {
+        auto* chunk = state.GetChunk(ChunkType::cfModem);
+        if (!chunk) return;
+        auto bytes = modem->Snapshot();
+        chunk->Put32(1);
+        chunk->Put32(bytes.size());
+        chunk->PutBuffer(bytes.data(), bytes.size());
+    }
     if (!splitMemoryWindow) return;
+    BusEnabled();
     auto* chunk = state.GetChunk(ChunkType::regsTrgCf);
     chunk->Put32(stateVersion);
     Ata.Save(*chunk);
@@ -128,7 +149,11 @@ uint32 EmRegsCFMemCard::GetByte(emuptr address) {
     uint8 retVal = 0;
     uint32 offset;
 
-    if (!fBusMgr->bEnabled) return (INVALID_READ);
+    if (auto* modem = frondCF::Socket::active) {
+        if (!splitMemoryWindow && !fBusMgr->bEnabled) return 0xff;
+        return modem->Access(address - kMemoryStartCF, 1, fBusMgr->bSwapped);
+    }
+    if (!BusEnabled()) return (INVALID_READ);
 
     if ((fBusMgr->Width == kCFBusWidth8) && (!fBusMgr->bSwapped)) return (INVALID_READ);
 
@@ -154,7 +179,11 @@ uint32 EmRegsCFMemCard::GetWord(emuptr address) {
     int msb, lsb;
     uint32 offset;
 
-    if (!fBusMgr->bEnabled) return (INVALID_READ);
+    if (auto* modem = frondCF::Socket::active) {
+        if (!splitMemoryWindow && !fBusMgr->bEnabled) return 0xffff;
+        return modem->Access(address - kMemoryStartCF, 2, fBusMgr->bSwapped);
+    }
+    if (!BusEnabled()) return (INVALID_READ);
     if ((fBusMgr->Width == kCFBusWidth8) && (!fBusMgr->bSwapped)) return (INVALID_READ);
     offset = DecodeAddress(address) - kMemoryStartCF;
 
@@ -190,7 +219,12 @@ void EmRegsCFMemCard::SetWord(emuptr address, uint32 val) {
     _Word setVal;
     int msb, lsb;
 
-    if (!fBusMgr->bEnabled) return;
+    if (auto* modem = frondCF::Socket::active) {
+        if (!splitMemoryWindow && !fBusMgr->bEnabled) return;
+        modem->Access(address - kMemoryStartCF, 2, fBusMgr->bSwapped, true, val);
+        return;
+    }
+    if (!BusEnabled()) return;
 
     if (fBusMgr->bSwapped) {
         msb = 0;
@@ -219,7 +253,12 @@ void EmRegsCFMemCard::SetWord(emuptr address, uint32 val) {
 void EmRegsCFMemCard::SetByte(emuptr address, uint32 value) {
     uint8 setVal = 0;
 
-    if (!fBusMgr->bEnabled) return;
+    if (auto* modem = frondCF::Socket::active) {
+        if (!splitMemoryWindow && !fBusMgr->bEnabled) return;
+        modem->Access(address - kMemoryStartCF, 1, fBusMgr->bSwapped, true, value);
+        return;
+    }
+    if (!BusEnabled()) return;
 
     setVal = (uint8)value;
     address = DecodeAddress(address);

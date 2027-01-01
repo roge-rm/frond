@@ -1090,20 +1090,12 @@ bool SameVItem(const std::string& before, const std::string& after) {
     VObject a, b;
     std::string error;
     if (!ParseVObject(before, a, error) || !ParseVObject(after, b, error) || a.kind != b.kind) return false;
-    if (a.kind == "VCARD") {
-        // Symbian gives every contact a UID of its own. A copy Frond wrote has none until the phone sends it back.
-        const auto first = a.Text("UID"), second = b.Text("UID");
-        if (!first.empty() && !second.empty()) return first == second;
-        PimRecord x, y;
-        ReadContact(a, x);
-        ReadContact(b, y);
-        const auto name = [](const PimRecord& r) {
-            return Normal(Field(r, "lastName")) + '\n' + Normal(Field(r, "firstName")) + '\n' + Normal(Field(r, "company"));
-        };
-        return name(x) == name(y);
-    }
-    return Normal(a.Text("SUMMARY")) == Normal(b.Text("SUMMARY")) ||
-           (!a.Text("DTSTART").empty() && a.Text("DTSTART") == b.Text("DTSTART"));
+    const auto first = a.Text("UID"), second = b.Text("UID");
+    if (!first.empty() && !second.empty()) return first == second;
+    // With the anchor gone a reused ID and a name alone need a decision.
+    PimRecord x, y;
+    return ReadVItem(before, x) == VItem::mapped && ReadVItem(after, y) == VItem::mapped &&
+           VItemKey(x) == VItemKey(y);
 }
 
 bool WriteVItem(const PimRecord& record, const std::string& before, VItemWrite& out) {

@@ -265,6 +265,18 @@ class Imx1GraphicsMemory {
     }
     // A word write at a bank offset that accessReady would take, for a caller that checked the offset with contains().
     void writeWord(unsigned bank, uint32_t offset, uint32_t value) { transfer(bank, offset, 4, true, value); }
+    // A contiguous run of ring words in a checked bank, with no GPU residency.
+    template <class Word>
+    void writeRing(unsigned bank, uint32_t offset, const Word* words, unsigned count) {
+        const uint32_t end = offset + count * 4;
+        fenceRange(bank, offset, end);
+        auto* out = bytes[bank].data() + offset;
+        for (unsigned i = 0; i < count; ++i) {
+            const uint32_t v = words[i].value;
+            for (unsigned b = 0; b < 4; ++b) out[4 * i + b] = uint8_t(v >> (8 * b));
+        }
+        noteDirty(bank, offset, end, count);
+    }
     // The residency and fence pointers, left out of the saved layout's size.
     static constexpr size_t unsavedBytes = sizeof(Imx1GraphicsResidency*) + sizeof(Imx1GraphicsFence*);
     // The host GPU's copy, or none. Not saved; a load gives a new memory and the GPU marks every page again.

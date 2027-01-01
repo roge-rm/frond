@@ -73,6 +73,8 @@ struct Arm710Cache {
     uint64_t drain[kBuffer];  // when each buffer slot's write is done
     unsigned next;            // the slot the next buffered store takes
     Arm610WriteBuffer arm610;
+    // Host lookup hint only. Check the full tag after replacement, invalidation or a state load.
+    uint8_t arm610Way[256];
 
     void reset() {
         std::memset(tag, 0, sizeof(tag));
@@ -80,6 +82,7 @@ struct Arm710Cache {
         std::memset(drain, 0, sizeof(drain));
         next = 0;
         arm610 = {};
+        std::memset(arm610Way, 0, sizeof(arm610Way));
     }
 
     void invalidate() { std::memset(tag, 0, sizeof(tag)); }
@@ -108,10 +111,17 @@ struct Arm710Cache {
         if (!cacheable) return arm610.emptyWait(now) + k.uncachedLoad;
         const uint32_t line = va >> 4, want = line | kValid;
         const unsigned set = line & 3;
-        for (unsigned way = 0; way < 64; ++way)
-            if (tag[way][set] == want) return 0;
+        auto& hint = arm610Way[line & 255];
+        if (tag[hint][set] == want) return 0;
+        for (unsigned way = 0; way < 64; ++way) {
+            if (tag[way][set] == want) {
+                hint = way;
+                return 0;
+            }
+        }
         random = random * 1664525u + 1013904223u;
-        tag[random >> 26][set] = want;
+        hint = random >> 26;
+        tag[hint][set] = want;
         return arm610.emptyWait(now) + k.fill;
     }
 

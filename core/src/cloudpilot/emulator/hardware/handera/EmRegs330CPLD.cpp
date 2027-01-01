@@ -10,6 +10,8 @@
         the Free Software Foundation; either version 2 of the License, or
         (at your option) any later version.
 \* ===================================================================== */
+#include "HardwareLab.h"
+#include "EmTRGModemSocket.h"
 #include "EmRegs330CPLD.h"
 #include "EmBattery.h"
 
@@ -117,6 +119,7 @@ void EmRegs330CPLD::Reset(Bool /*hardwareReset*/) {
     fPortMgr->BacklightOn = false;
     fPortMgr->IRPortOn = false;
     fPortMgr->MicOn = false;
+    if (auto* modem = frondCF::Socket::active) modem->Pins(false, false);
     fPortMgr->CFBus.bEnabled = false;
     fPortMgr->CFBus.Width = kCFBusWidth16;
     fPortMgr->CFBus.bSwapped = false;
@@ -153,7 +156,7 @@ uint32 EmRegs330CPLD::GetWord(emuptr address) {
             return Cpld0Edo;
 
         case CpldReg02:
-            if (fPortMgr->CFInserted)
+            if ((fPortMgr->CFInserted || frondCF::Socket::active) && frondLab::Current().cardOnline)
                 Reg2 &= ~Cpld2NoCfDetect;
             else
                 Reg2 |= Cpld2NoCfDetect;
@@ -201,6 +204,8 @@ void EmRegs330CPLD::SetWord(emuptr address, uint32 val) {
             fPortMgr->Keys.Row[0] = (Reg2 & Cpld2Kbd0Inactive) ? 0 : 1;
 
             // CF:
+            if (auto* modem = frondCF::Socket::active)
+                modem->Pins(!(Reg2 & Cpld2CfPowerOff), Reg2 & Cpld2Reset);
             fPortMgr->CFBus.bEnabled = (Reg2 & Cpld2CfBufsOn);
             if (Reg2 & Cpld2BusWidth8) {
                 fPortMgr->CFBus.Width = kCFBusWidth8;

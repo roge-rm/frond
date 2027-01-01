@@ -254,12 +254,13 @@ object Sessions {
         null
     }
 
-    private fun write(context: Context, s: Session) {
+    private fun write(context: Context, s: Session, controls: String? = null) {
         val device = s.device ?: throw IOException("old session")
         machine(context, s.id).mkdirs()
         val json = JSONObject()
             .put("name", s.name).put("device", device.id)
             .put("created", s.created).put("used", s.used).put("settings", s.settings.json())
+        if (controls != null) json.put(ControllerMap.MACHINE_KEY, controls)
         SessionMetadata.write(meta(context, s.id), json)
     }
 
@@ -424,47 +425,47 @@ object Sessions {
 
     // Packs the machine's files, its card and slot.json. Its card is moved in first.
     fun export(context: Context, s: Session, to: Uri): String? {
+        val error = pack(context, s) { context.contentResolver.openOutputStream(to, "wt") }
+        return error?.let { refuseOutput(context, to, it) }
+    }
+
+    internal fun pack(context: Context, s: Session, bulk: Boolean = false,
+                      open: () -> java.io.OutputStream?): String? {
         val sessions = folder(context)
-        val open = { context.contentResolver.openOutputStream(to, "wt") }
-        val delete = { refuseOutput(context, to, "Couldn't export the session."); Unit }
+        val delete = {}
         val lock = Cards.tryRunLock(s.folder)
+        if (bulk && lock == null) return "Stop ${s.name} first."
         val disk = s.device?.let { it.lifeDrive || it.separateCompactFlash } == true
         val linked = !disk && s.device?.sibo != true && DanaSession.wrapped(s.file)
         if (!MachineStore.canExport(lock != null, disk, s.device?.sibo == true, linked))
-            return refuseOutput(context, to, "Stop ${s.name} first.")
+            return "Stop ${s.name} first."
         if (s.device?.sibo == true) {
-            lock.use { return exportPackable(s.folder, open, delete) }
+            lock.use { return exportPackable(s.folder, open, delete, bulk = bulk) }
         }
-        if (s.device?.lifeDrive == true) {
-            lock.use {
-                ZaurusImages.lifeDriveError(s.folder)?.let { return refuseOutput(context, to, it) }
-                Cards.reconcile(sessions, s.folder)?.let { return refuseOutput(context, to, it) }
-                return exportPackable(s.folder, open, delete)
+        return lock.use {
+            if (s.device?.lifeDrive == true) ZaurusImages.lifeDriveError(s.folder)?.let { return it }
+            if (s.device?.separateCompactFlash == true) prepareCompactFlashCopy(s)?.let { return it }
+            val library = Cards.libraryFor(sessions)
+            fun archive(drawer: Map<Int, BackupCard>): String? {
+                if (!linked) return exportPackable(s.folder, open, delete, bulk = bulk, drawer = drawer)
+                var staging: File? = null
+                try {
+                    val dir = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "session-export-").toFile()
+                    staging = dir
+                    DanaSession.stage(s.file, dir, packed = false, library = library, drawer = drawer)?.let { return it }
+                    return exportPackable(dir, open, delete, linked = true, bulk = bulk)
+                } catch (_: IOException) {
+                    return "Couldn't export the session."
+                } finally {
+                    staging?.deleteRecursively()
+                }
             }
-        }
-        if (s.device?.separateCompactFlash == true) {
-            lock.use {
-                prepareCompactFlashCopy(s)?.let { return refuseOutput(context, to, it) }
-                Cards.reconcile(sessions, s.folder)?.let { return refuseOutput(context, to, it) }
-                return exportPackable(s.folder, open, delete)
+            if (bulk) return withBackupCards(s.folder, library, requireNotNull(s.device), ::archive)
+            if (!linked) {
+                val error = Cards.reconcile(sessions, if (lock != null) s.folder else null)
+                if (disk && error != null) return error
             }
-        }
-        if (!linked) {
-            lock.use { Cards.reconcile(sessions, if (lock != null) s.folder else null) }
-            return exportPackable(s.folder, open, delete)
-        }
-        lock.use {
-            var staging: File? = null
-            try {
-                val dir = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "session-export-").toFile()
-                staging = dir
-                DanaSession.stage(s.file, dir, packed = false, library = Cards.libraryFor(sessions))?.let { return refuseOutput(context, to, it) }
-                return exportPackable(dir, open, delete, linked = true)
-            } catch (_: IOException) {
-                return refuseOutput(context, to, "Couldn't export the session.")
-            } finally {
-                staging?.deleteRecursively()
-            }
+            archive(emptyMap())
         }
     }
 
@@ -607,7 +608,13 @@ object Sessions {
         MachineSettings.defaults(device).copy(romLanguage = romLanguage(frond, device))
 
     // Copies a picked .frond or a zip of packable files in as a new session. Returns an error message or null.
-    fun import(context: Context, from: Uri): String? {
+    fun import(context: Context, from: Uri): String? =
+        unpack(context, { displayName(context, from)?.substringBeforeLast('.') }) {
+            context.contentResolver.openInputStream(from)
+        }
+
+    internal fun unpack(context: Context, display: () -> String?, settings: JSONObject? = null,
+                        verify: () -> Unit = {}, open: () -> java.io.InputStream?): String? {
         val id = UUID.randomUUID().toString()
         if (!MachineStore.reserve(folder(context).path, id)) return "Couldn't create the machine folder."
         activeImports.add(id)
@@ -615,7 +622,7 @@ object Sessions {
         val staged = File(dest, ".import.part")
         try {
             if (!staged.mkdir()) return "Couldn't create the machine folder."
-            val input = context.contentResolver.openInputStream(from) ?: return "Couldn't read that file."
+            val input = open() ?: return "Couldn't read that file."
             input.use { stream ->
                 val peek = stream.markSupported().let { if (it) stream else java.io.BufferedInputStream(stream) }
                 peek.mark(4)
@@ -623,12 +630,14 @@ object Sessions {
                 val n = peek.read(magic)
                 peek.reset()
                 if (n >= 2 && magic[0] == 0x50.toByte() && magic[1] == 0x4b.toByte()) {
-                    if (!unzipPackable(peek, staged)) return "Couldn't read that file."
+                    if (!unzipPackable(peek, staged, bulk = settings != null)) return "Couldn't read that file."
                 } else {
+                    if (settings != null) return "That is not a machine bundle."
                     val target = File(staged, "session.frond")
                     target.outputStream().use { peek.copyTo(it, 1 shl 20) }
                 }
             }
+            verify()
             var frond = sessionFile(staged) ?: return "That isn't a Frond session."
             val linked = DanaSession.wrapped(frond)
             val header = header(frond) ?: Header(0L, 0L, null)
@@ -641,6 +650,7 @@ object Sessions {
                 converted
             } else staged
             device ?: return "That machine is for a device Frond can't run here yet."
+            if (settings != null) SettingsFile.refuse(settings, device)?.let { return it }
             ZaurusImages.importError(files, device)?.let { return it }
             val ssds = File(files, "cards")
             if (ssds.exists() && (!device.sibo || !siboSlotsValid(ssds) ||
@@ -661,10 +671,13 @@ object Sessions {
             val present = siblings.filter { File(files, it).isFile }.toTypedArray()
             if (!MachineStore.publish(files.path, dest.path, present)) return "Couldn't save the session."
             File(dest, "session.frond.settings.json").takeIf { it.isFile }?.delete()
-            val name = freeName(context, displayName(context, from)?.substringBeforeLast('.')?.takeIf { it.isNotBlank() } ?: device.label)
+            val name = freeName(context, display()?.takeIf { it.isNotBlank() } ?: device.label)
             // The packed card becomes a new card in Cards.
             Cards.adoptImportedCard(folder(context), dest, "$name card", preserveLinkedKey = linked)?.let { return it }
-            write(context, Session(id, name, device, System.currentTimeMillis(), 0L, dest, settings = importedSettings(File(dest, "session.frond"), device)))
+            val defaults = importedSettings(File(dest, "session.frond"), device)
+            val restored = settings?.let { SettingsFile.applyMachine(defaults, it, device) } ?: defaults
+            val controls = settings?.let { SettingsFile.controllerMapOf(it, device) }
+            write(context, Session(id, name, device, System.currentTimeMillis(), 0L, dest, settings = restored), controls)
             return null
         } catch (e: Exception) {
             return "Couldn't save the session."
@@ -1072,18 +1085,56 @@ internal fun moveRecoveryCards(from: File, frond: File, dest: File): Boolean {
     return moves.all { (file, name) -> file.renameTo(File(dest, name)) }
 }
 
+internal data class BackupCard(val card: Cards.Card, val source: File, val sibling: String)
+
+// Hold the drawer lock through the copy. Never take the card out or change the original slot.
+internal fun withBackupCards(dir: File, library: File, device: Device,
+                             archive: (Map<Int, BackupCard>) -> String?): String? {
+    return Cards.LibraryLock(library).use { lock ->
+        if (!lock.ok) return Cards.BUSY
+        val drawer = mutableMapOf<Int, BackupCard>()
+        for (n in 0 until Cards.SLOTS) {
+            if (Cards.internalSlot(dir, n)) continue
+            val slot = Cards.readSlot(dir, n)
+            val error = "Can't back up the linked card in slot ${n + 1}. Check the card and save the machine again."
+            if (!slot.present && File(dir, Cards.slotFile(n)).exists()) return error
+            val id = slot.link ?: continue
+            val entry = Cards.entryDir(library, id)
+            if (entry.canonicalFile.parentFile != library.canonicalFile || entry.name != id) return error
+            val card = Cards.readCard(entry) ?: return error
+            val sibling = Cards.machineFileOf(card.kind, n)
+            val source = File(entry, Cards.fileOfKind(card.kind))
+            if (slot.card != null || Cards.cardFileIn(dir, n) != null) {
+                if (slot.card != id || source.exists() || Cards.cardFileIn(dir, n) != sibling) return error
+                continue
+            }
+            if (!source.isFile || card.machine != null) return "Linked card ${card.name} is missing or in another machine."
+            if (!Cards.deviceTakes(device, card, n) || drawer.values.any { it.card.id == id } ||
+                Cards.hasGenerations(entry, source.name) || Cards.hasJournals(entry, source.name) ||
+                Cards.hasGenerations(dir, sibling) || Cards.hasJournals(dir, sibling)) return error
+            CardFile.notReady(source)?.let { return "${card.name}: $it" }
+            val info = CardFile.info(source, checked = true) ?: return error
+            if (info.nand || info.classic != (card.kind == "ms") || Cards.cardHeader(source)?.second != card.bytes) return error
+            drawer[n] = BackupCard(card, source, sibling)
+        }
+        archive(drawer)
+    }
+}
+
 // Zips `dir` to the stream `open` gives. On any failure `delete` removes the target, which a
 // damaged journal leaves half written. Returns an error message or null.
-internal fun exportPackable(dir: File?, open: () -> java.io.OutputStream?, delete: () -> Unit, linked: Boolean = false): String? = try {
+internal fun exportPackable(dir: File?, open: () -> java.io.OutputStream?, delete: () -> Unit, linked: Boolean = false, bulk: Boolean = false,
+                            drawer: Map<Int, BackupCard> = emptyMap()): String? = try {
     if (dir == null) throw IOException("no folder")
-    (open() ?: throw IOException("no stream")).use { zipPackable(dir, it, linked) }
+    (open() ?: throw IOException("no stream")).use { zipPackable(dir, it, linked, bulk, drawer) }
     null
 } catch (e: Exception) {
     delete()
     "Couldn't export the session."
 }
 
-internal fun zipPackable(dir: File, output: java.io.OutputStream, linked: Boolean = false) {
+internal fun zipPackable(dir: File, output: java.io.OutputStream, linked: Boolean = false, bulk: Boolean = false,
+                         drawer: Map<Int, BackupCard> = emptyMap()) {
     if (!linked && sessionFile(dir)?.let { DanaSession.wrapped(it) } == true)
         throw IOException("Independent-card sessions require a native portable folder export.")
     val settles = listOf(sdSettleOf(dir), sdSettleOf(dir, nand = true), sdSettleOf(dir, second = true),
@@ -1096,8 +1147,21 @@ internal fun zipPackable(dir: File, output: java.io.OutputStream, linked: Boolea
         val entries = (files.map { it.name to it } + settles.mapNotNull { s -> s.full?.let { s.sibling to it } } +
             siboSsdFiles(dir).map { "cards/${it.name}" to it })
             .sortedBy { it.first }
+        if (bulk && entries.count { it.first.endsWith(".frond") } != 1) throw IOException("Missing or ambiguous machine file.")
+        for ((n, copy) in drawer) {
+            if (entries.any { it.first == copy.sibling }) throw IOException("Conflicting linked card image.")
+            zip.putNextEntry(ZipEntry(copy.sibling))
+            copy.source.inputStream().use { it.copyTo(zip, 1 shl 20) }
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry(Cards.slotFile(n)))
+            val slot = JSONObject().put("version", 1).put("swap", true).put("name", copy.card.name)
+            zip.write(slot.toString().toByteArray())
+            zip.closeEntry()
+        }
         for ((name, file) in entries) {
-            zip.putNextEntry(ZipEntry(name))
+            if (drawer.keys.any { Cards.slotFile(it) == name }) continue
+            if (bulk && name.endsWith(".frond.settings.json")) continue
+            zip.putNextEntry(ZipEntry(if (bulk && name.endsWith(".frond")) "session.frond" else name))
             val journal = settles.firstOrNull { it.sibling == name }?.journal
             if (journal != null) writeSettledSd(file, journal, zip)
             else file.inputStream().use { it.copyTo(zip, 1 shl 20) }
@@ -1124,7 +1188,7 @@ private fun frondDevice(file: File): String? = file.inputStream().use {
 
 // `nandMax` caps an unpacked NAND, so a damaged or hostile pack can't fill the disk. Without it the limit is the
 // device's, or the largest when the session comes after its NAND; checkImportedSiblings has the last word.
-internal fun unzipPackable(input: java.io.InputStream, dest: File, nandMax: Long? = null): Boolean = try {
+internal fun unzipPackable(input: java.io.InputStream, dest: File, nandMax: Long? = null, bulk: Boolean = false): Boolean = try {
     dest.mkdirs()
     ZipInputStream(input).use { zip ->
         var ssdBytes = 0L
@@ -1132,6 +1196,10 @@ internal fun unzipPackable(input: java.io.InputStream, dest: File, nandMax: Long
         while (true) {
             val entry = zip.nextEntry ?: break
             val name = File(entry.name).name
+            if (bulk && !entry.name.startsWith("cards/") &&
+                (name != entry.name || entry.isDirectory || File(dest, name).exists() ||
+                 name.endsWith(".frond") && sessionFile(dest) != null))
+                throw IOException("Invalid backup path.")
             if (entry.name.startsWith("cards/")) {
                 if (entry.isDirectory && entry.name == "cards/") continue
                 val leaf = entry.name.removePrefix("cards/")
@@ -1148,7 +1216,10 @@ internal fun unzipPackable(input: java.io.InputStream, dest: File, nandMax: Long
             }
             if (!entry.isDirectory && (name == NAND_FILE || name == "$NAND_FILE.gz")) {
                 // A desktop export carries the NAND packed; the gzip stream checks its CRC and size.
-                if (File(dest, NAND_FILE).exists()) continue
+                if (File(dest, NAND_FILE).exists()) {
+                    if (bulk) throw IOException("Duplicate NAND image.")
+                    continue
+                }
                 val part = File(dest, ".$NAND_FILE.tmp-unzip")
                 val limit = nandMax ?: nandFileMax(sessionFile(dest).let { file ->
                     if (file == null) "hp-ipaq-rx5915"
@@ -1174,6 +1245,11 @@ internal fun unzipPackable(input: java.io.InputStream, dest: File, nandMax: Long
             } else if (name == "sd2.frondsd") {
                 if (target.exists()) throw IOException("Duplicate second storage image.")
                 ZaurusImages.copyImage(zip, target, (32L shl 30) + (1L shl 20), sparse = true)
+            } else if (bulk) {
+                val limit = if (name.endsWith(".json")) 1L shl 20 else 256L shl 30
+                val available = (dest.usableSpace - (16L shl 20)).coerceAtLeast(0)
+                ZaurusImages.copyImage(zip, target, minOf(limit, available), sparse = false,
+                    message = "Not enough space or the file is too large.")
             } else target.outputStream().use { zip.copyTo(it, 1 shl 20) }
         }
     }

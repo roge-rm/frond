@@ -183,7 +183,9 @@ inline PsionJobReply syncPsion(PsionMachine& machine, frondDevice::PsionOptions 
         request.root = chosen.root;
         request.profile = chosen.profile;
         request.deviceKey = chosen.machineKey;
-        auto done = session.Sync(request);
+        frondDevice::JobControl control;
+        control.decideMatch = [](const auto& c) { return frondSync::SyncManager::Get().DecideMatch(c); };
+        auto done = session.Sync(request, control);
         if (done.ok()) return message = done.value.message, done.error;
         // The checkpoint takes back whatever was half done, so only the reason counts.
         if (done.error.code == ErrorCode::uncertain || done.error.code == ErrorCode::incomplete) done.error.code = ErrorCode::failed;

@@ -78,6 +78,25 @@ void writeRecord(JsonObject row, const PimRecord& record) {
     for (const auto& [key, value] : record.extras) extras[key] = hex(value);
 }
 
+// The comparison only needs a description of binary fields. Mark unequal
+// attachments even if they have the same size.
+void duplicateFields(JsonObject out, const PimRecord& r, const PimRecord& other, const char* side) {
+    if (!r.category.empty()) out["category"] = r.category;
+    auto size = [&](size_t bytes, bool differs) {
+        return std::to_string(bytes) + " bytes" + (differs ? side : "");
+    };
+    for (const auto& [key, value] : r.fields) {
+        if (key == "airsyncPicture" || key == "airsyncRtf") {
+            const auto it = other.fields.find(key);
+            out[key] = size(value.size(), it != other.fields.end() && it->second != value);
+        } else out[key] = value;
+    }
+    for (const auto& [key, value] : r.extras) {
+        const auto it = other.extras.find(key);
+        out["extra." + key] = size(value.size(), it != other.extras.end() && it->second != value);
+    }
+}
+
 Bytes readFile(const std::string& path) {
     constexpr std::streamoff maxSize = 256 * 1024 * 1024;
     std::ifstream file(path, std::ios::binary | std::ios::ate);
@@ -124,6 +143,9 @@ bool run(const std::string& root, JsonObjectConst in, JsonObject out, std::strin
     if (op == "delete") return library.DeleteProfile(id, error, anyway);
     if (op == "assign") return id ? library.Assign(device, id, error, str("kind"), anyway) : library.Unassign(device, error, anyway);
 
+    ProfileSyncLock lock;
+    if ((op == "duplicates" || op == "resolve-duplicates" || op == "undo-duplicates") && !lock.Acquire(root, id, error))
+        return false;
     const auto info = library.FindProfile(id);
     if (!info) { error = "This profile is unavailable."; return false; }
     SyncProfile profile;
@@ -140,7 +162,42 @@ bool run(const std::string& root, JsonObjectConst in, JsonObject out, std::strin
         out["path"] = ActiveSyncFilesFolder(library.ProfilePath(*info), true);
         return true;
     }
-    ProfileSyncLock lock;
+    if (op == "duplicates") {
+        std::vector<PimDuplicate> pairs;
+        bool undo = false, more = false;
+        if (!profile.FindDuplicates(pairs, undo, error, &more, in["offset"].as<size_t>())) return false;
+        out["undo"] = undo;
+        out["more"] = more;
+        auto rows = out.createNestedArray("rows");
+        for (const auto& pair : pairs) {
+            auto row = rows.createNestedObject();
+            row["a"] = pair.a.id;
+            row["b"] = pair.b.id;
+            row["revA"] = pair.a.revision;
+            row["revB"] = pair.b.revision;
+            row["exact"] = pair.exact;
+            row["kind"] = PimKindName(pair.a.kind);
+            duplicateFields(row.createNestedObject("left"), pair.a, pair.b, " (A)");
+            if (!pair.exact) duplicateFields(row.createNestedObject("right"), pair.b, pair.a, " (B)");
+        }
+        return true;
+    }
+    if (op == "resolve-duplicates") {
+        std::vector<PimDuplicate> pairs;
+        for (const auto item : in["rows"].as<JsonArrayConst>()) {
+            const auto row = item.as<JsonObjectConst>();
+            PimDuplicate pair{};
+            pair.a.id = row["a"].as<int64_t>();
+            pair.a.revision = row["revA"].as<int64_t>();
+            pair.b.id = row["b"].as<int64_t>();
+            pair.b.revision = row["revB"].as<int64_t>();
+            pair.exact = row["exact"].as<bool>();
+            pairs.push_back(std::move(pair));
+        }
+        if (pairs.empty()) { error = "Choose records to compare."; return false; }
+        return profile.ResolveDuplicates(pairs, in["separate"] | false, error);
+    }
+    if (op == "undo-duplicates") return profile.UndoDuplicates(error);
     if ((op == "restore" || op == "install" || op == "install-member" || op == "unqueue") && !lock.Acquire(root, id, error)) return false;
     if (op == "actions") {
         for (const auto kind : {PimKind::contacts, PimKind::calendar, PimKind::tasks, PimKind::memos})
@@ -354,7 +411,7 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_com_rm_frond_SyncNative_exchange(
         const auto args = input.as<JsonObjectConst>();
         const auto op = args["op"].as<std::string>();
         const bool listing = op == "profiles" || op == "backups" || op == "queue" || op == "records" || op == "log" || op == "installer-files" ||
-                             op == "activesync-settings";
+                             op == "activesync-settings" || op == "duplicates";
         std::string error, response;
         for (size_t capacity = 8192; capacity <= limit; capacity *= 2) {
             DynamicJsonDocument output(capacity);

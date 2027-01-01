@@ -58,6 +58,7 @@ object RunningMenu {
         rows += Row(Id.DISPLAY, "Settings…", group = 1)
         if (device.phoneRadio) rows += Row(Id.PHONE, "Phone…", onOff(s.phonePowered), enabled = !s.busy, group = 1)
         rows += Row(Id.CONNECTIONS, "Connections…", group = 1)
+        if (device.id == "casio-be300") rows += Row(Id.PC_LINK, "Files…", enabled = !s.busy, group = 1)
         if (device.zaurusPcLink) {
             val driveAttached = if (!device.zaurusUsbHost || device.zaurusTosa) false else s.zaurusUsbDriveAttached
             val portUse = when {

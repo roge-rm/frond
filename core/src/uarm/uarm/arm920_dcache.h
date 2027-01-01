@@ -117,7 +117,7 @@ struct Arm920DataCache {
     // supported answers those itself. Null for none.
     const uint32_t* checkWindows;
     bool arm926ResidentRead;
-    bool arm926BoardFast;  // Only during an untimed OMAP1710 count-only run.
+    bool arm926BoardFast;  // ARM926 Fast slices with one clock per instruction.
     bool usesLines() const { return !(lean || coherent); }
     void reset();
     void retag();

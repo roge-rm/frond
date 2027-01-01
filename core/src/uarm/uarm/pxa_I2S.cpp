@@ -35,6 +35,7 @@ struct PxaI2s {
     PxaI2sBoundary boundary{};
     void* clockContext{};
     PxaI2sClockChange clockChange{};
+    void (*beforeAccess)(void *){};
     uint32_t externalHz{};
     uint32_t lastTx{};
     uint64_t phase{};
@@ -142,6 +143,7 @@ static bool pxaI2sPrvMemAccessF(void *userData, uint32_t pa, uint_fast8_t size, 
         return false;
     }
 
+    if (i2s->beforeAccess) i2s->beforeAccess(i2s->clockContext);
     pa = (pa - PXA_I2S_BASE) >> 2;
 
     if (write) val = *(uint32_t *)buf;
@@ -245,7 +247,8 @@ void pxaI2sAttach(PxaI2s *i2s, void *codec, PxaI2sFrame frame, PxaI2sBoundary bo
     pxaI2sPrvBoundary(i2s);
 }
 
-void pxaI2sSetClockChangeHandler(PxaI2s *i2s, void *context, PxaI2sClockChange handler) {
+void pxaI2sSetClockChangeHandler(PxaI2s *i2s, void *context, PxaI2sClockChange handler, void (*beforeAccess)(void *)) {
+    i2s->beforeAccess = beforeAccess;
     i2s->clockContext = context;
     i2s->clockChange = handler;
 }
@@ -262,6 +265,7 @@ void pxaI2sSetExternalRate(PxaI2s *i2s, uint32_t hz, bool discontinuity) {
 
 void pxaI2sSetClockEnabled(PxaI2s *i2s, bool enabled, bool discontinuity) {
     if (i2s->clockEnabled != enabled) {
+        if (discontinuity && i2s->beforeAccess) i2s->beforeAccess(i2s->clockContext);
         const bool wasClocking = i2s->clockChange && pxaI2sClocking(i2s);
         i2s->clockEnabled = enabled;
         if (discontinuity) pxaI2sPrvBoundary(i2s);
@@ -294,6 +298,17 @@ void pxaI2sPeriodic(struct PxaI2s *i2s) {
         else i2s->sasr0 |= 0x40;
     }
     pxaI2sPrvRecalc(i2s);
+}
+
+uint32_t pxaI2sNextBatch(const PxaI2s *i2s) {
+    // Playback only, internal clock, no test mode and at most one frame per tick.
+    if (!pxaI2sEnabled(i2s) || (i2s->sacr1 & 0x18) != 8 || (i2s->sacr0 & 0x34) != 4 || i2s->sadiv < 12)
+        return 1;
+    const unsigned threshold = (i2s->sacr0 >> 8) & 15;
+    if (i2s->txFifoEnts <= threshold + 1) return 1;
+    constexpr uint64_t step = 20000ull * 576000;
+    const uint64_t until = (i2s->txFifoEnts - threshold) * 1000000000ull * i2s->sadiv - i2s->phase;
+    return (until + step - 1) / step;
 }
 
 // The scheduler supplies exact 20 us quanta. Phase retains sub-frame time.

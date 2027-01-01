@@ -965,7 +965,8 @@ bool Pxa270Ohci::ServiceList(uint32_t& current, unsigned& budget, bool& foundTra
                     td[1] = (end & ~0xfffu) + unsigned(result) - (0x1000 - (start & 0xfff));
                 else td[1] += result;
             }
-            const uint32_t carry = toggle ? 0 : 2;
+            // The toggle only moves on when the packet was answered.
+            const uint32_t carry = toggle == (result >= 0) ? 0 : 2;
             unsigned condition = 0;
             if (result == stall) condition = 4;
             else if (result == noResponse) condition = 5;
@@ -973,7 +974,8 @@ bool Pxa270Ohci::ServiceList(uint32_t& current, unsigned& budget, bool& foundTra
             const uint32_t next = td[2] & ptrMask;
             const bool complete = condition || unsigned(result) < count || !td[1];
             if (complete) {
-                const unsigned delay = td[0] >> 21 & 7;
+                // An error is reported at once, whatever delay the TD asks for.
+                const unsigned delay = condition ? 0 : td[0] >> 21 & 7;
                 if (delay < 7) {
                     const uint64_t when = nextFrame + delay * frameNs;
                     if (!doneAt || when < doneAt) doneAt = when;
@@ -1000,18 +1002,17 @@ bool Pxa270Ohci::ServiceList(uint32_t& current, unsigned& budget, bool& foundTra
 
 void Pxa270Ohci::RunFrame() {
     auto& status = registers[interrupt];
-    if (++registers[frameNumber] == 0x10000) {
-        registers[frameNumber] = 0;
-        status |= frameOverflow;
-    }
+    registers[frameNumber] = (registers[frameNumber] + 1) & 0xffff;
+    if (!(registers[frameNumber] & 0x7fff)) status |= frameOverflow;
     status |= startOfFrame;
     if (!registers[hcca] && !externalDma.hccaAtZero) return;
     const auto fail = [&] {
         status |= error;
         registers[control] = (registers[control] & ~operationalMask) | suspended;
     };
-    uint8_t number[2] = {uint8_t(registers[frameNumber]), uint8_t(registers[frameNumber] >> 8)};
-    if (!Dma(registers[hcca] + 0x80, number, 2, true)) return fail();
+    // The halfword after the frame number goes to 0 with it. Drivers set it and wait for that.
+    uint8_t number[4] = {uint8_t(registers[frameNumber]), uint8_t(registers[frameNumber] >> 8), 0, 0};
+    if (!Dma(registers[hcca] + 0x80, number, 4, true)) return fail();
     unsigned budget = 1200;  // Full-speed frames have 12,000 bits including token and handshake overhead.
     if (registers[control] & periodicEnable) {
         uint8_t periodic[4];

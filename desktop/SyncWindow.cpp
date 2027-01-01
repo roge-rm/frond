@@ -614,6 +614,7 @@ SyncWindow::SyncWindow(QWidget* parent) : QDialog(parent) {
     edit = addButton(data, recordButtons, tr("Edit…"), "recordEdit", [this] { editRecord(true); });
     deleteRecord = addButton(data, recordButtons, tr("Delete…"), "recordDelete", [this] { deleteRecords(); });
     recordButtons->addStretch();
+    addButton(data, recordButtons, tr("Find duplicates…"), "findDuplicates", [this] { findDuplicates(); });
     addButton(data, recordButtons, tr("Import…"), "recordImport", [this] { importRecords(); });
     exportFile = addButton(data, recordButtons, tr("Export…"), "recordExport", [this] { exportRecords(); });
     tabs->addTab(data, tr("Data"));
@@ -678,7 +679,7 @@ SyncWindow::SyncWindow(QWidget* parent) : QDialog(parent) {
     tabs->addTab(filesPage, tr("Files"));
     tabs->setTabVisible(tabs->indexOf(filesPage), false);
     connect(browsePhone, &QPushButton::clicked, this, [this] {
-        const auto assignment = library.FindAssignment(phoneMachine);
+        const auto assignment = library.FindAssignment(runningMachineKey);
         const auto selected = library.FindProfile(profileId);
         if (!selected || !assignment || assignment->profileId != profileId) return;
         try {
@@ -725,8 +726,8 @@ void SyncWindow::setDeviceKind(const std::string& newKind) {
     showQueue();
 }
 
-void SyncWindow::setPhoneMachine(const QString& id) {
-    phoneMachine = id.isEmpty() ? std::string() : MachineDeviceKey(id.toStdString());
+void SyncWindow::setRunningMachine(const QString& id) {
+    runningMachineKey = id.isEmpty() ? std::string() : MachineDeviceKey(id.toStdString());
 }
 
 PimKind SyncWindow::kind() const { return PimKind(recordKind->currentIndex()); }
@@ -742,7 +743,7 @@ void SyncWindow::refresh() {
         const QSignalBlocker blocked(profiles);
         profiles->clear();
         for (const auto& p : library.Profiles()) profiles->addItem(text(p.name), QVariant::fromValue<qlonglong>(p.id));
-        const auto assignment = phoneMachine.empty() ? std::nullopt : library.FindAssignment(phoneMachine);
+        const auto assignment = runningMachineKey.empty() ? std::nullopt : library.FindAssignment(runningMachineKey);
         const auto previous = profiles->findData(QVariant::fromValue<qlonglong>(assignment ? assignment->profileId : profileId));
         if (previous >= 0) profiles->setCurrentIndex(previous);
     }
@@ -759,7 +760,7 @@ void SyncWindow::changeProfile() {
         if (!openProfile(library, profile, profileId, problem)) showError(this, problem);
     }
     tabs->setEnabled(profile.IsOpen());
-    const auto assignment = phoneMachine.empty() ? std::nullopt : library.FindAssignment(phoneMachine);
+    const auto assignment = runningMachineKey.empty() ? std::nullopt : library.FindAssignment(runningMachineKey);
     browsePhone->setEnabled(assignment && assignment->profileId == profileId);
     showPalmConduits();
     {
@@ -885,6 +886,179 @@ void SyncWindow::deleteRecords() {
         showError(this, text(error));
     }
     showRecords();
+}
+
+void SyncWindow::findDuplicates() {
+    if (!profile.IsOpen()) return;
+    const auto selectedProfile = profileId;
+    const auto selected = library.FindProfile(selectedProfile);
+    if (!selected) return showError(this, tr("Choose a profile."));
+    QDialog dialog(this);
+    dialog.setObjectName("duplicateRecords");
+    dialog.setWindowTitle(tr("Find duplicates in %1").arg(text(selected->name)));
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* summary = new QLabel(&dialog);
+    layout->addWidget(summary);
+    auto* list = new QComboBox(&dialog);
+    list->setObjectName("duplicatePairs");
+    list->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    layout->addWidget(list);
+    auto* comparison = table(&dialog, {tr("Field"), tr("First record"), tr("Second record")});
+    comparison->setObjectName("duplicateComparison");
+    comparison->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    comparison->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    comparison->setSelectionMode(QAbstractItemView::NoSelection);
+    layout->addWidget(comparison, 1);
+    auto* row = new QHBoxLayout;
+    layout->addLayout(row);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+
+    std::vector<PimDuplicate> pairs;
+    size_t identical = 0;
+    bool canUndo = false, more = false;
+    size_t offset = 0;
+    const auto assigned = [&] {
+        if (runningMachineKey.empty()) return false;
+        const auto a = library.FindAssignment(runningMachineKey);
+        return a && a->profileId == selectedProfile;
+    };
+    if (assigned()) {
+        auto* sync = buttons->addButton(tr("Sync"), QDialogButtonBox::ActionRole);
+        connect(sync, &QPushButton::clicked, &dialog, [&] {
+            if (!assigned()) return dialog.reject();
+            dialog.accept();
+            emit startSyncRequested();
+        });
+    }
+    auto display = [&] {
+        comparison->setRowCount(0);
+        if (list->currentIndex() < 0) return;
+        const auto& pair = pairs.at(list->currentIndex());
+        auto show = [&](const QString& label, const QString& a, const QString& b) {
+            addRow(comparison, {label, a, b}, {});
+            if (a == b && a.isNull() == b.isNull()) return;
+            for (int col = 0; col < 3; ++col) {
+                auto* item = comparison->item(comparison->rowCount() - 1, col);
+                auto font = item->font();
+                font.setBold(true);
+                item->setFont(font);
+                item->setBackground(comparison->palette().alternateBase());
+            }
+        };
+        if (!pair.a.category.empty() || !pair.b.category.empty())
+            show(tr("Category"), text(pair.a.category), text(pair.b.category));
+        auto fields = [&](const auto& left, const auto& right, bool binary) {
+            std::set<std::string> names;
+            for (const auto& v : left) names.insert(v.first);
+            for (const auto& v : right) names.insert(v.first);
+            for (const auto& key : names) {
+                auto render = [&](const auto& side, const auto& other, const QString& version) {
+                    const auto v = side.find(key);
+                    if (v == side.end()) return tr("(missing)");
+                    const auto& data = v->second;
+                    if (binary || key == "airsyncPicture" || key == "airsyncRtf") {
+                        auto label = tr("%1 bytes").arg(data.size());
+                        if (other.count(key) && other.at(key) != data) label += " " + version;
+                        return label;
+                    }
+                    return QString::fromUtf8(reinterpret_cast<const char*>(data.data()), data.size());
+                };
+                show(text(key), render(left, right, tr("(first version)")), render(right, left, tr("(second version)")));
+            }
+        };
+        fields(pair.a.fields, pair.b.fields, false);
+        fields(pair.a.extras, pair.b.extras, true);
+        comparison->resizeRowsToContents();
+        comparison->scrollToTop();
+    };
+    connect(list, &QComboBox::currentIndexChanged, &dialog, display);
+    std::function<bool()> reload;
+    auto resolve = [&](bool all, bool reverse, bool separate, bool undo) {
+        if (profileId != selectedProfile || !profile.IsOpen()) return dialog.reject();
+        std::vector<PimDuplicate> chosen;
+        if (all) {
+            for (const auto& p : pairs) if (p.exact) chosen.push_back(p);
+        } else if (!undo && list->currentIndex() >= 0) {
+            chosen.push_back(pairs.at(list->currentIndex()));
+            if (reverse) std::swap(chosen.back().a, chosen.back().b);
+        }
+        if (!undo && chosen.empty()) return;
+        if (!separate) {
+            const auto message = undo ? tr("Restore the records from the last merge?") :
+                all ? tr("Merge the identical records shown? This removes %1 extra copies.").arg(chosen.size()) :
+                tr("Merge these records? Keep unique fields and use the %1 record where values differ.").arg(reverse ? tr("second") : tr("first"));
+            if (QMessageBox::question(&dialog, dialog.windowTitle(), message + "\n" +
+                    tr("The next sync applies the changes to the handheld."), QMessageBox::Yes | QMessageBox::Cancel,
+                    QMessageBox::Cancel) != QMessageBox::Yes) return;
+        }
+        std::string error;
+        {
+            ProfileSyncLock lock;
+            if (profileId != selectedProfile || !profile.IsOpen()) return dialog.reject();
+            if (!lock.Acquire(library.Root(), selectedProfile, error) ||
+                !(undo ? profile.UndoDuplicates(error) : profile.ResolveDuplicates(chosen, separate, error)))
+                showError(&dialog, text(error));
+        }
+        showRecords();
+        offset = 0;
+        reload();
+    };
+    auto* first = addButton(&dialog, row, tr("Merge using first"), "mergeFirst", [&] { resolve(false, false, false, false); });
+    auto* second = addButton(&dialog, row, tr("Merge using second"), "mergeSecond", [&] { resolve(false, true, false, false); });
+    auto* keep = addButton(&dialog, row, tr("Keep separate"), "keepSeparate", [&] { resolve(false, false, true, false); });
+    row->addStretch();
+    auto* skip = addButton(&dialog, row, tr("Next pair"), "skipPair", [&] {
+        list->setCurrentIndex((list->currentIndex() + 1) % list->count());
+    });
+    auto* page = addButton(&dialog, row, tr("Next page"), "duplicatePage", [&] {
+        offset = more ? offset + pairs.size() : 0;
+        reload();
+    });
+    auto* bulk = buttons->addButton(tr("Merge identical pairs"), QDialogButtonBox::ActionRole);
+    bulk->setObjectName("mergeIdentical");
+    connect(bulk, &QPushButton::clicked, &dialog, [&] { resolve(true, false, false, false); });
+    auto* undo = buttons->addButton(tr("Undo last merge"), QDialogButtonBox::ActionRole);
+    undo->setObjectName("undoMerge");
+    connect(undo, &QPushButton::clicked, &dialog, [&] { resolve(false, false, false, true); });
+    for (auto* button : dialog.findChildren<QPushButton*>()) button->setAutoDefault(false);
+    reload = [&] {
+        std::string error;
+        ProfileSyncLock lock;
+        if (!lock.Acquire(library.Root(), selectedProfile, error) || !profile.FindDuplicates(pairs, canUndo, error, &more, offset)) {
+            showError(this, text(error));
+            dialog.reject();
+            return false;
+        }
+        identical = 0;
+        const QSignalBlocker block(list);
+        list->clear();
+        for (const auto& p : pairs) {
+            identical += p.exact;
+            auto name = recordName(p.a);
+            if (name.isEmpty()) name = tr("Untitled");
+            if (recordName(p.b) != recordName(p.a)) name += " / " + recordName(p.b);
+            list->addItem(tr("%1. %2 · %3 · %4").arg(offset + list->count() + 1).arg(kindName(p.a.kind),
+                name, p.exact ? tr("Identical") : tr("Possible match")));
+        }
+        const auto found = pairs.empty() ? tr("No duplicates found.") :
+            tr("%1 identical pairs, %2 possible matches").arg(identical).arg(pairs.size() - identical);
+        summary->setText(found + (assigned() ? tr("  Sync to include recent handheld edits.") : QString()));
+        for (auto* button : {first, second, keep}) button->setEnabled(!pairs.empty());
+        skip->setEnabled(pairs.size() > 1);
+        page->setVisible(more || offset);
+        page->setText(more ? tr("Next page") : tr("First page"));
+        bulk->setText(tr("Merge identical pairs (%1)").arg(identical));
+        bulk->setEnabled(identical != 0);
+        undo->setEnabled(canUndo);
+        list->setVisible(!pairs.empty());
+        comparison->setVisible(!pairs.empty());
+        display();
+        return true;
+    };
+    dialog.resize(780, 520);
+    if (reload()) dialog.exec();
 }
 
 void SyncWindow::importRecords() {

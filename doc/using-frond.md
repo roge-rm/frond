@@ -101,6 +101,8 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 | [HP iPAQ rx5915](#hp-ipaq-rx5915) | Windows Mobile 5 | 320×240 colour | SD, 2 GB internal | yes | | yes | virtual Wi-Fi, GPS | ActiveSync over USB |
 | [HP iPAQ 210](#hp-ipaq-210) | Windows Mobile 6 | 480×640 colour | SD, SDHC and CompactFlash | yes | | yes | virtual Wi-Fi, CF Ethernet | USB ActiveSync |
 | [Microsoft Device Emulator](#microsoft-device-emulator) | Pocket PC 2003 SE, Windows Mobile 5 to 6.5.3 | colour, by SDK image | shared folder | yes | yes | | Ethernet, GSM on supported images | ActiveSync over DMA or COM1 |
+| **Windows CE, MIPS** | | | | | | | | |
+| Casio Cassiopeia BE-300 | Windows CE 3.0 | 240×320 colour | CompactFlash | yes | | | CF Ethernet or modem | |
 | **Windows CE, ARM** | | | | | | | | |
 | [HP Jornada 720 and 728](#hp-jornada) | Windows CE 3.0 | 640×240 colour | CompactFlash | yes | | | serial or PC Card modem, PC Card Ethernet | USB serial, serial |
 | [HP Jornada 820](#hp-jornada) | Windows CE 2.11 | 640×480 colour | CompactFlash | yes | | | serial or PC Card modem, PC Card Ethernet | serial |
@@ -149,6 +151,8 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 | Sharp Zaurus SL-C3100 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
 | Sharp Zaurus SL-C3200 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
 | [Sharp Zaurus SL-6000L](#sharp-zaurus-sl-6000l) | Sharp Qtopia (Linux) | 480×640 colour | SD and CF, second CF in jacket | yes | SIR | | Virtual Wi-Fi | USB PC Link, serial |
+| [Nokia 9210](#nokia-9210) | Symbian Series 80 | 640×200 inner, 84×48 cover | MMC | yes | yes | | | Serial |
+| [Nokia 9210i](#nokia-9210) | Symbian Series 80 | 640×200 inner, 84×48 cover | MMC | yes | yes | | | Serial |
 | Nokia 9300 | Symbian Series 80 | 640×200 inner, 128×128 cover | MMC | yes | yes | yes | GPRS on Frond’s virtual network | USB PC Link sync |
 | Nokia 9300i | Symbian Series 80 | 640×200 inner, 128×128 cover | MMC | yes | yes | yes | GPRS and Wi-Fi on Frond’s virtual network | USB PC Link sync |
 | Nokia 9500 | Symbian Series 80 | 640×200 inner, 128×128 cover | MMC | yes | yes | yes | GPRS and Wi-Fi on Frond’s virtual network | USB PC Link sync |
@@ -168,6 +172,7 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 - The iPAQ rx5915 runs Windows Mobile 5 from a dump of its ROM. It has a GPS receiver and installs CABs from its SD card. See [HP iPAQ rx5915](#hp-ipaq-rx5915).
 - The iPAQ 210 runs Windows Mobile 6 from HP's stock update. It installs CABs from its SD card and syncs over USB ActiveSync. See [HP iPAQ 210](#hp-ipaq-210).
 - The Microsoft Device Emulator runs Microsoft's SDK images, Pocket PC 2003 SE and Windows Mobile 5 to 6.5.3. A host folder is its Storage Card, it syncs with ActiveSync over DMA or COM1, and the phone images can call and text. See [Microsoft Device Emulator](#microsoft-device-emulator).
+- The Casio BE-300 needs `bootrom.bin` and `All_nand_300.bin` together. On first boot, wait for the starting screen to go dark, then press **Power** once. Hold each crosshair until it moves, then press **OK** to accept the clock settings. Press **Top Menu** to see the apps. Use one CompactFlash card at a time for storage, Ethernet, a modem or the camera. After setting up LAN, eject and reinsert the Ethernet card. Boot and app launches can be slow.
 - The HP 360LX runs Windows CE 2.0 for Handheld PC. It uses CompactFlash for files, beams over infrared and dials over COM1 or its PC Card modem. See [HP 360LX setup](#hp-360lx).
 - The SIBO machines use RAM and flash SSD packs and connect to a PC over serial. They have an Exact interpreter and a Fast engine that reuses decoded ROM blocks. See [Psion SIBO](#psion-sibo).
 - The ARM Psions install `.sis` files, back up and restore C: and sync Agenda over PLP. The Revo and Series 5mx families also sync Contacts. The Series 5 and 5mx families and the Osaris take CompactFlash. The Geofox One takes an ATA PC Card or a PC Card modem. See [Psion Revo](#psion-revo), [Series 5mx family](#psion-series-5mx-family) and [Series 5, Osaris and Geofox One](#psion-series-5-oregon-osaris-and-geofox-one).
@@ -204,9 +209,11 @@ These models run in `frond-68k` with the Exact engine. Both apps offer these mod
 
 For USB HotSync on the CLIÉ S300 and Acer s11, choose Frond's **HotSync** button to prepare the USB link. In Palm OS, set up a USB profile in **Connection** preferences, select it in the **HotSync** app and tap the HotSync icon.
 
-The S360 wired remote, the T6xx infrared remote and the TRGpro’s optional CompactFlash modem are unavailable. The SL10 runs on AAA cells.
+The S360 wired remote and the T6xx infrared remote are unavailable. The SL10 runs on AAA cells.
 
-The HandEra 330 has independent SD and CompactFlash slots. Use **Storage** to pick the slot. HandEra VoicePad records from the microphone. CompactFlash modem and Ethernet cards are unavailable.
+On the TRGpro and HandEra 330, remove CompactFlash storage before inserting the CompactFlash modem. For Modem HotSync, dial 4687962. Loading a save ends the call.
+
+The HandEra 330 has independent SD and CompactFlash slots. Use **Storage** to pick the slot. HandEra VoicePad records from the microphone. CompactFlash Ethernet is unavailable.
 
 The Legend P168 plays MP3 files from `/PALM/AUDIOPLY` on the card. In **Voice Memo**, tap **Internal** to switch to SD before recording. The recordings are WAV files under `/PALM/VOICEMEM`. The internal music store is empty. USB, infrared and headphone switching are unavailable.
 
@@ -240,7 +247,7 @@ Each device you run is a machine on the Devices list (Home on Android). For devi
 
 On Linux each machine is a folder, `~/.local/share/frond/sessions/<name>/`, with the session (`<name>.frond`), its settings (`<name>.frond.settings.json`), a lock file, the card files (`sd.frondsd`, `ms.frondms` or `ms.frondmsp`) and, on a device with NAND, its internal NAND (`nand.frondnand`). A machine that was never saved has a `<name>.frond.new` marker instead of the session. Export writes the same folder with the NAND packed as `nand.frondnand.gz`, so keep the settings with it when you move it. A T|X exports at about 43 MB though its folder is about 160 MB, and an E2 at about 9 MB against 40 MB. Android exports the folder as a zip, and both apps import either. Android keeps the same folders in the app's storage. A machine is locked while it's open, so two windows can't overwrite it. SIBO machines keep their SSD packs, the slot assignments and accessory images under `cards/`. Keep that folder with the session when moving it by hand.
 
-Nokia Communicator sessions keep the imported firmware, the live C: drive and the lid position. **Reset** keeps C:. **Hard reset** restores the factory C: drive. Export the machine with its MMC to carry the card along.
+Nokia Communicator sessions keep the imported firmware, the live C: drive and the lid position. **Reset** keeps C:. On the 9300, 9300i and 9500, **Hard reset** restores the factory C: drive. Export the machine with its MMC to carry the card along.
 
 Sony Ericsson P800, P900 and P910i sessions keep the matched firmware, the live C: drive and the flip position. **Reset** keeps C:. **Hard reset** restores the C: drive from the imported factory image. Export the machine with its Memory Stick, or keep `ms.frondms` or `ms.frondmsp` beside the session when moving it by hand.
 
@@ -339,13 +346,14 @@ Which file each device takes. The sections below cover the ones that need more.
 | Handspring Treo 270 | stock 3.5.2H5.7 ROM | none |
 | Handspring Treo 300 | raw 4 MiB 3.5.2H6.2 ROM from the updater | none |
 | AlphaSmart Dana and Dana Wireless | one ROM file, 6 MiB | none |
-| Dell Axim X51v | [Dell A12 English or A04 Spanish](#dell-axim-x51v), a 40 MiB `.nb0` or a ZIP containing it | built from the disk image |
+| Dell Axim X51v | [Dell A12 English or A04 Spanish](#dell-axim-x51v), an `.nb0` or a ZIP containing it | built from the disk image |
 | HP iPAQ h4350 | [HP ROM 1.10.03 ENG](#hp-ipaq-h4350) | one staged DiskOnChip image made from the updater |
 | HP iPAQ rx1950 | `CEBL.nbf` from HP's WM5 ROM 1.01.00 ENG (264,794 bytes) | OS image: `CEOS.nbf` from the same ROM (67,095,130 bytes), or another OS `.nbf` |
 | HP iPAQ rx5915 | [DSK1 dump](#hp-ipaq-rx5915) of its ROM | built from the dump |
 | HP iPAQ 210 | `HPImage.bin` extracted from HP's stock Windows Mobile 6 update (56,365,056 bytes) | included in `HPImage.bin` |
 | Microsoft Device Emulator | [stock Microsoft SDK image (.bin)](#microsoft-device-emulator) | built in the machine |
 | HP 360LX | 9,471,656-byte Windows CE 2.0 ROM, or 32 MiB flash dump with erased padding | none |
+| Casio Cassiopeia BE-300 | 16 KiB boot ROM | CE 3.0 NAND image (All_nand_300.bin) |
 | HP Jornada 720 and 728 | 32 MiB flash image, raw or MAME ZIP | none |
 | HP Jornada 820 | 15,680,824-byte stock English ROM dump | none |
 | Sony Ericsson P800 | Stock R1C02 core and language pack | matched R1B02 factory C: image |
@@ -369,6 +377,8 @@ Which file each device takes. The sections below cover the ones that need more.
 | Apple MessagePad 130, 2000 and 2100, eMate 300 | 8 MiB stock ROM for the chosen model | none |
 | Sony Magic Link PIC-2000 | 4 MiB ROM, see [Magic Cap](#magic-cap) | none |
 | Motorola Envoy | 4 MiB Envoy 1.0 ROM, see [Magic Cap](#magic-cap) | none |
+| Nokia 9210 | Packed 12 MiB NOR image | |
+| Nokia 9210i | Packed 16 MiB NOR image | |
 | Nokia 9300 | Stock 05.22 core (`.c01`) and matching language pack (`.l18` or similar) | User disk (`.u18` or similar) |
 | Nokia 9300i | Stock 06.27 core (`.c01`) and matching language pack (`.l18` or similar) | User disk (`.u18` or similar) |
 | Nokia 9500 | Stock 06.27 core (`.c01`) and matching language pack (`.l18` or similar) | User disk (`.u18` or similar) |
@@ -560,7 +570,9 @@ For Bluetooth, choose **Phone on** in the Power menu. In Frond, use **This Frond
 
 ### Dell Axim X51v
 
-Choose **Add machine → Dell Axim X51v** and pick the Dell A12 English SD flash image as a `.nb0` or a ZIP, or a full Dell A04 Spanish disk dump made with FrondCeDump. The Windows updater EXE and IMG are for flashing the handheld. Other X51v firmware needs **Allow unsupported ROMs**.
+Choose **Add machine → Dell Axim X51v** and pick the Dell A12 English SD flash image as an `.nb0` or a ZIP, or a full Dell A04 Spanish disk dump made with FrondCeDump. The Windows updater EXE and IMG are for flashing the handheld.
+
+For other X51v images, turn on **Allow unsupported ROMs**. Some SD images omit the unused space at the end of the 40 MiB disk. Frond fills it in when the machine starts and leaves your file alone. The image must contain every partition in full.
 
 The first start opens Windows Mobile setup. Follow screen alignment to Today. **Hard reset** rebuilds the internal DiskOnChip from the installed firmware and clears the machine's internal files and settings. The SD and CompactFlash cards keep their contents.
 
@@ -679,6 +691,16 @@ out/frond --prepare-n900 "$PWD/Nokia N900" graphics-n900/onenand.bin
 With the Debian package, use `/usr/lib/frond/frond-core` in place of `out/frond`. On desktop, use **Import machine** on the prepared machine folder. For Android, make a ZIP containing the prepared machine’s `.frond` file named `session.frond`, `nand.frondnand` and `sd2.frondsd`. Import the ZIP from the machine list. Keep it private, like the original firmware.
 
 The N900 starts in Exact. Use **Show keyboard** to move the slide. A hardware keyboard uses F4 and F5 for volume, F6 for half-press focus, F7 for the full press and F10 for power. Open the lens cover in the machine controls. Choose a Frond camera source or use the test pattern. Maemo apps can receive camera frames through V4L2. The stock Camera app currently fails to save photos. Find applications, backups and files in Maemo’s Application manager, Backup and File Manager. After a long graphics session fills the saved graphics history, a save keeps the storage but not the running state, so the N900 starts again when you open it. Save open work in Maemo first. **Hard reset** starts a fresh graphics session with the same storage. Maemo runs without a SIM. Cellular calls and SMS, internal GPS, TV-out and DSP video are greyed out. The virtual USB cable runs at full speed. Supply a WAV file for FM reception. FM transmission and consumer infrared have no host connection.
+
+### Nokia 9210
+
+To pack a stock update, run `python3 tools/nokia-9210-import.py 9210 CORE PPM 9210.bin` with the core and matching language pack. For a 9210i, use `9210i` and `9210i.bin`. Choose a new output filename.
+
+In **Import firmware**, choose **Nokia 9210** or **Nokia 9210i** and select the packed NOR image for that model. It includes the language pack. On first start, let the phone prepare drive C: and follow the setup prompts. Use the command keys to the right of the display to accept each screen.
+
+Use **Close lid** and **Open lid** to change keyboards. On a PC keyboard, use F1 to F8 for the application keys and F9 for Help. With the English layout, Shift and the full stop key type an apostrophe, and Shift and the plus key type a minus sign.
+
+The stock updates lack the factory data for the cover phone. The cover shows **Contact service**. You can use the organiser with the lid open. Calls, texts and PC Suite sync are unavailable.
 
 ### Nokia 9300
 
@@ -812,13 +834,23 @@ Choose **Virtual Wi-Fi** under **Network**. In the Zaurus Network settings, add 
 
 For **PC Link**, open the Zaurus PC Link settings and choose **USB – TCP/IP (advanced)**. PC Link in Frond gives you access to mounted cards. You can attach the expansion jacket and import its CompactFlash image in the machine's storage controls.
 
+## Back up and restore machines
+
+Save and stop your machines. Choose **Back up machines…** from the File menu on desktop or the ⋮ menu on Android. Pick a new ZIP file. Frond includes saved machines it can open, their portable settings and the cards in their slots. A linked card returned to the drawer is included as an independent copy. Frond skips unsaved machines and saves from incompatible versions.
+
+Keep the ZIP private. It can contain firmware and personal data. Keep separate copies of unused cards, sync profiles and files outside the machines. Use **Export settings…** for app preferences.
+
+Choose **Restore machines…** and open the ZIP on either platform. Frond adds new copies and gives them free names. Existing machines stay as they are. If a machine fails to restore, the ones already restored stay in the list. Android needs temporary space for the ZIP as well as the restored machines.
+
 ## Running a machine
 
 On Linux the window shows the running machine's controls instead of the list, and the title is its name. Double-click a row, press Enter or click **Start** to start it.
 
 - **Save** (Ctrl+S) saves the machine. **Save a copy…** writes a separate snapshot and leaves the machine as it is.
 - **Save and stop** saves and goes back to the list. Closing the window saves too, and the next launch resumes the last machine if **Resume last machine on startup** is on (File → Settings…). On Android, leaving the machine saves it.
-- If saving fails Frond stays open and offers Retry, Cancel or Discard. There is no autosave, so a crash or power loss loses everything since the last save.
+- In Frond's **Settings**, set **Autosave** to every 1, 5, 10 or 30 minutes. It starts off. Each save updates the current machine. Frond skips a turn while busy, for example during sync. On Android the timer runs in the foreground. If an autosave fails, Frond tells you and stops the timer for that session. Save manually before closing.
+- **Share clipboard text with 68k Palms** and **Share clipboard text with the Palm T|X** are separate and off by default. The T|X setting covers Copy, Cut and Paste in standard text fields on the stock ROM. Turn sharing on in Frond's **Settings** before starting a machine. While its window has focus, apps on that Palm can read and replace your computer's or phone's clipboard text. Use this only with apps you trust. Sharing is limited to text that fits the Western Palm character set and 1,000 Palm bytes. Frond keeps this choice on the host when you export settings.
+- In Settings choose **Save FrondClipboard.exe…**, copy it to the iPAQ h4350, Dell Axim X51v or iPAQ 210 and turn on sharing for that model before starting it. Sharing is off by default and lets any guest app access clipboard text while focused. Open the helper for each transfer and choose **Yes** to send text to the host or **No** to bring it into the guest.
 - **Emulator log** shows the core's messages. It has a Copy button.
 - **Force stop…** shows up if the emulator stops answering (Linux only). It stops without saving.
 - **Rotate** turns the view, and the button bar stays under the screen.
@@ -869,6 +901,8 @@ On a real device:
 1. Install FrondBench.prc with HotSync, by beaming it or from a card, like any other app.
 2. Open FrondBench and tap Run. Leave the device alone until it's done. Don't run it from a card on a device that is also syncing or beaming.
 3. The results are on screen and in a new Memo. A HotSync brings the Memo to your computer.
+
+Detailed times each part of the device by itself, for matching Frond to it. It takes 2 to 4 minutes, longer with a slow card, and a tap stops it. The results go to the card, or to numbered Memos without one.
 
 To report, open a Real device benchmark issue on GitHub and paste the Memo text. Without HotSync, type in the device, the OS version, how it was run (stock, overclocked, with hacks like UDMH) and the four numbers from the screen.
 

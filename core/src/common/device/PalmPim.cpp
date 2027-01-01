@@ -515,7 +515,7 @@ class Job {
         if (!p.first) return;
         std::map<std::string, std::vector<const PimRecord*>> alike;
         for (auto r = records.rbegin(); r != records.rend(); ++r) {
-            if (r->deleted || r->archived || linked.count(r->id)) continue;
+            if (r->deleted || r->archived || judge.Protects(*r) || linked.count(r->id)) continue;
             PalmCategories with = p.categories;
             DlpRecord out;
             std::string why;

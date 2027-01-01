@@ -194,6 +194,18 @@ int cpuJitLeanDeviceWrite(ArmCpu *cpu, uint32_t va, unsigned size, uint32_t valu
     return -1;
 }
 
+bool twgfxhle::WriteRing(ArmCpu *cpu, uint32_t pa, const Write *words, unsigned count, uint32_t ranNow) {
+    if (!cpu->leanRun || !cpu->leanJit || cpu->nativeCallDepth || !hook.ring) return false;
+    const uint32_t ran = ranNow > cpu->jitCharged ? ranNow - cpu->jitCharged : 0;
+    const uint32_t left = ran + 1 < cpu->leanBudget ? cpu->leanBudget - ran - 1 : 0;
+    uint32_t cost = 0;
+    if (!hook.ring(cpu->leanContext, pa, words, count, ran, left, &cost)) return false;
+    cpu->leanBudget -= cost;
+    cpu->leanBus += count;
+    cpu->jitAccessPc = 0;
+    return true;
+}
+
 bool cpuJitHleDeviceWrite(ArmCpu *cpu, uint32_t pa, uint32_t value, uint32_t pc, uint32_t ranNow, Arm920HleWrite write) {
     if (!cpu->leanRun || !cpu->leanJit || cpu->nativeCallDepth || !write) return false;
     for (const bool full : {false, true}) {
@@ -1426,6 +1438,47 @@ static bool cpuPrvIdleWordsAt(ArmCpu *cpu, uint32_t va, const uint32_t *words, u
     return true;
 }
 
+// Linux flushes the XScale cache by allocating four lines per pass.
+static constexpr uint32_t kSpitzAllocatePc = 0xc002e218;
+static constexpr uint32_t spitzAllocate[] = {
+    0xee070fb2, 0xe2800020, 0xee070fb2, 0xe2800020, 0xee070fb2, 0xe2800020, 0xee070fb2, 0xe2800020,
+    0xe1300001, 0x1afffff5
+};
+
+static bool cpuPrvSpitzAllocateAt(ArmCpu *cpu, uint32_t pc) {
+    return cpu->delayProfile == CpuDelayProfile::zaurus && cpu->privileged && !cpu->lateOn &&
+           !cpu->nativePc[0] && pc == kSpitzAllocatePc && !cpu->nativeCallDepth && !cpu->modePace &&
+           cpuPrvIdleWordsAt(cpu, pc, spitzAllocate, 10);
+}
+
+static void cpuPrvSpitzAllocate(ArmCpu *cpu, uint32_t &acc, uint32_t limit) {
+    auto *r = cpu->regs;
+    const uint32_t pc = r[REG_NO_PC];
+    if (cpu->T || !cpuPrvSpitzAllocateAt(cpu, pc)) return;
+    const cost::Core core = cost::Core(cpu->costCore);
+    const auto ticks = [&](unsigned i) { return cpu->ic->costOn ? cost::armCost(spitzAllocate[i], core) : 1u; };
+    const uint32_t alloc = ticks(0), add = ticks(1), test = ticks(8), branch = ticks(9);
+    // Leave the last pass and the end of a slice to the usual instruction path.
+    const uint32_t pass = 4 * (alloc + add) + test + branch;
+    if (limit - acc <= pass || r[0] + 128 == r[1]) return;
+    do {
+        for (unsigned i = 0; i < 4; i++) {
+            acc += alloc;
+            cpuCostCacheOp(cpu, 2, 5, r[0]);
+            acc += cpu->jitHint.pending;
+            cpu->jitHint.pending = 0;
+            if (limit <= acc || limit - acc <= (3 - i) * (alloc + add) + add + test + branch) {
+                r[REG_NO_PC] += 8 * i + 4;
+                return;
+            }
+            acc += add;
+            r[0] += 32;
+        }
+        cpu->flags = (cpu->flags & ~(ARM_SR_Z | ARM_SR_N)) | ((r[0] ^ r[1]) & ARM_SR_N);
+        acc += test + branch;
+    } while (limit - acc > pass && r[0] + 128 != r[1]);
+}
+
 // Flags the code lines of [va, va + size) on RAM pages, so a store to them drops m (cpuPrvJitCodeWritten
 // drops the page's matches). ROM needs nothing: it changes only through patches, which invalidate. False
 // for anything else.
@@ -1886,6 +1939,11 @@ static FORCE_INLINE bool cpuPrvPollFirst(const ArmCpu *cpu, uint32_t word, bool 
     return cpu->delayProfile == CpuDelayProfile::tx && word == kPollLoopTxNandReady[0];
 }
 
+static FORCE_INLINE bool cpuPrvPollHead(const ArmCpu *cpu, uint32_t pc) {
+    return pc == cpu->pollHeads[0] || pc == cpu->pollHeads[1] ||
+           (cpu->vsyncWait && (pc == cpu->vsyncHeads[0] || pc == cpu->vsyncHeads[1]));
+}
+
 // The poll loop whose head is at pc, or null. PXA Fast with a level peek hooked (cpuSetPollPeek) only.
 // Kept per head (cpu->pollMatch) and dropped as the delay loop matches are (cpuPrvDelayLoopAt).
 static const PollLoop *cpuPrvPollLoopAt(ArmCpu *cpu, uint32_t pc, bool thumb, ArmCpu::IdleMatch **match = nullptr) {
@@ -1915,8 +1973,7 @@ static const PollLoop *cpuPrvPollLoopAt(ArmCpu *cpu, uint32_t pc, bool thumb, Ar
         for (auto &m : cpu->pollMatch)
             if (m.pc == pc) slot = &m;
         if (slot->pc != pc) {
-            if (cpu->pollMatch[0].pc && (!cpu->pollMatch[1].pc || cpu->pollMatch[0].pc == cpu->pollHeads[0] ||
-                                         cpu->pollMatch[0].pc == cpu->pollHeads[1]))
+            if (cpu->pollMatch[0].pc && (!cpu->pollMatch[1].pc || cpuPrvPollHead(cpu, cpu->pollMatch[0].pc)))
                 slot = &cpu->pollMatch[1];
         }
         *slot = ArmCpu::IdleMatch{};
@@ -1983,7 +2040,7 @@ static uint32_t cpuPrvVsyncWaitSkip(ArmCpu *cpu, const PollLoop &l, ArmCpu::Idle
 static uint32_t cpuPrvPollSkip(ArmCpu *cpu, uint32_t left) {
     uint32_t *r = cpu->regs;
     const uint32_t pc = r[REG_NO_PC];
-    if ((pc != cpu->pollHeads[0] && pc != cpu->pollHeads[1]) || !pc || !left || cpu->T ||
+    if (!cpuPrvPollHead(cpu, pc) || !pc || !left || cpu->T ||
         (cpu->waitingIrqs && !cpu->I) || (cpu->waitingFiqs && !cpu->F) || cpu->nativeCallDepth || cpu->modePace)
         return 0;
     ArmCpu::IdleMatch *match;
@@ -2182,6 +2239,7 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
     // ARMv5TE and v6 doubleword and exclusive forms (LDRD, STRD, LDREX...) are undefined on the SA-1100, and the
     // late log has no 64-bit record (a 64-bit write would read as a fetch line).
     if (cpu->saLate && ((word & 0x0e1000d0) == 0x000000d0 || (word & 0x0f8000f0) == 0x01800090)) return false;
+    if (!thumb && word == spitzAllocate[0] && cpuPrvSpitzAllocateAt(cpu, pc)) return false;
     // A delay loop's head ends a run, for cpuPrvDelaySkip.
     if (cpuPrvDelayFirst(cpu, pc, word, thumb) && cpuPrvDelayLoopAt(cpu, pc, thumb)) {
         if (!cpuPrvDelayHead(cpu, pc)) {
@@ -2191,13 +2249,16 @@ bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
         return false;
     }
     // A poll loop's head ends a run, for cpuPrvPollSkip.
-    if ((cpuPrvPollFirst(cpu, word, thumb) || (cpu->vsyncWait && !thumb && word == kPollLoopSpitzVsyncLow[0])) &&
-        cpuPrvPollLoopAt(cpu, pc, thumb)) {
-        if (pc != cpu->pollHeads[0] && pc != cpu->pollHeads[1]) {
-            cpu->pollHeads[1] = cpu->pollHeads[0];
-            cpu->pollHeads[0] = pc;
+    if (cpuPrvPollFirst(cpu, word, thumb) || (cpu->vsyncWait && !thumb && word == kPollLoopSpitzVsyncLow[0])) {
+        if (const PollLoop *loop = cpuPrvPollLoopAt(cpu, pc, thumb)) {
+            if (loop->kind == PollLoopKind::spitzVsyncLow) cpu->vsyncHeads[0] = pc;
+            else if (loop->kind == PollLoopKind::spitzVsyncHigh) cpu->vsyncHeads[1] = pc;
+            else if (pc != cpu->pollHeads[0] && pc != cpu->pollHeads[1]) {
+                cpu->pollHeads[1] = cpu->pollHeads[0];
+                cpu->pollHeads[0] = pc;
+            }
+            return false;
         }
-        return false;
     }
     // An idle loop's head ends a run, for cpuPrvIdleSkip.
     if (!thumb && (word == kIdleLoopZire72[0] || word == kIdleLoopTx[0] || word == kIdleLoopLifeDrive[0]) && cpuPrvIdleLoopAt(cpu, pc, word)) {
@@ -2439,6 +2500,16 @@ static bool cpuPrvJitInterpretOne(struct ArmCpu *cpu, uint32_t &acc, const Frond
     return true;
 }
 
+// The X51v scheduler saves the thread here. The system LR identifies Sleep(0).
+// Look for frame waits only with a host GL context. Recording unrelated yields affects boot timing.
+// The whole pass has to repeat before spinAtTrap can skip it.
+static bool cpuPrvSpinHead(const ArmCpu *cpu) {
+    const uint32_t pc = cpu->regs[REG_NO_PC];
+    return spinTrapPc(pc) ||
+           (pc == 0x8c20de88 && cpu->delayProfile == CpuDelayProfile::x51v && !cpu->T &&
+            cpu->M == ARM_SR_MODE_SVC && cpu->bank_usr.R14 == 0x8c219e9c && gleshle::interpreterArmed);
+}
+
 // FROND_JIT_STATS: the state the interpreter exit counts (jit_kernel_stats.h) compare before and after a word.
 static JitKernelNote cpuPrvKernelNote(ArmCpu *cpu, bool abort) {
     JitKernelNote n;
@@ -2475,8 +2546,8 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
             SpinNext next;
             while ((next = spinBeforeInstruction(cpu, cpu->costClock + acc, cycles - acc)) == SpinNext::record) {
                 cpuPrvJitInterpretOne<memorySystemKind>(cpu, acc);
-                // Late charges come in at a call's trap, as at the end of a run there.
-                if (cpu->lateOn && cpu->regs[REG_NO_PC] >> 16 == 0xf000) acc += cpuLateSettle(cpu);
+                // Settle charges at the loop head, as at the end of a run there.
+                if (cpu->lateOn && cpuPrvSpinHead(cpu)) acc += cpuLateSettle(cpu);
                 spinAfterInstruction(cpu, cpu->costClock + acc);
                 if (cpu->slowPath || acc >= cycles) break;
             }
@@ -2502,7 +2573,7 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
                     // A skipped loop's head goes back to the JIT, which hands it to the skip.
                     const uint32_t next = cpu->regs[REG_NO_PC];
                     if (next == cpu->idleHeads[0] || next == cpu->idleHeads[1] || cpuPrvDelayHead(cpu, next) ||
-                        next == cpu->pollHeads[0] || next == cpu->pollHeads[1] || cpuJitAtBlit(cpu, next + 8))
+                        cpuPrvPollHead(cpu, next) || cpuJitAtBlit(cpu, next + 8))
                         break;
                     if (acc >= cycles) {
                         cpu->jitResume = true;
@@ -2520,8 +2591,9 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
         const bool guarded = cpuPrvArm920<memorySystemKind>(cpu) &&
                              cp15MMUArm920DataCache(cpu->cp15.cp15mmu)->guard.active;
         cpu->costInJitRun = true;
-        // Late charges: the log's time field holds runs up to cpuLateMaxBudget.
-        const uint32_t room = cpu->lateOn ? std::min(cycles - acc, cpuLateMaxBudget) : cycles - acc;
+        // Late charges: runs end early enough to hand their charges over in small steps.
+        const uint32_t room = cpu->lateOn ? cpuLateRunBudget(cpu, cycles - acc) : cycles - acc;
+        cpu->lateCut = room < cycles - acc;
         const uint32_t ran = jitRun(cpu->jit, cpu->regs, cpsr, room, stop);
         acc += ran;
         cpu->costInJitRun = false;
@@ -2545,6 +2617,11 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
             holding = false;
         }
         if (!holding) cpu->cyclesInProgress = &acc;
+        if (stop == FROND_JIT_INTERPRET && cpu->regs[REG_NO_PC] == kSpitzAllocatePc && !cpu->slowPath &&
+            !holding && acc < cycles) {
+            cpuPrvSpitzAllocate(cpu, acc, cycles);
+            if (cpu->regs[REG_NO_PC] != kSpitzAllocatePc) continue;
+        }
         // An OSCR delay loop's head: the passes before the one that leaves go at once (cpuPrvDelaySkip),
         // then the head goes to the interpreter below as usual.
         if (allowSkips && stop == FROND_JIT_INTERPRET && !cpu->slowPath && acc < cycles &&
@@ -2552,11 +2629,11 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
             acc += cpuPrvDelaySkip(cpu, cycles - acc);
         // A GPIO level poll's head: the same (cpuPrvPollSkip).
         if (allowSkips && stop == FROND_JIT_INTERPRET && !cpu->slowPath && acc < cycles &&
-            (cpu->regs[REG_NO_PC] == cpu->pollHeads[0] || cpu->regs[REG_NO_PC] == cpu->pollHeads[1]))
+            cpuPrvPollHead(cpu, cpu->regs[REG_NO_PC]))
             acc += cpuPrvPollSkip(cpu, cycles - acc);
-        // A Windows CE API call's trap: an idle loop goes to its next interrupt (spin_skip.h).
+        // A Windows CE idle loop goes to its next interrupt (spin_skip.h).
         if (cpu->spin && allowSkips && stop == FROND_JIT_INTERPRET && !cpu->slowPath && acc < cycles &&
-            cpu->regs[REG_NO_PC] >> 16 == 0xf000) {
+            cpuPrvSpinHead(cpu)) {
             const SpinNext next = spinAtTrap(cpu, cpu->costClock + acc, cycles - acc);
             if (next == SpinNext::hold) acc = cycles;
             if (next != SpinNext::run) continue;
@@ -2605,6 +2682,8 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
                 if (toRun) break;
             }
             if (cpu->slowPath) break;
+        } else if (stop == FROND_JIT_TAIL && ran && cpu->lateCut) {
+            // Only the late charges' run budget ends within the next block: the next run has room for it.
         } else if (stop == FROND_JIT_TAIL) {
             // The budget ends within the next block: the interpreter runs to it, as Exact does.
             while (acc < cycles && !cpu->slowPath) cpuPrvJitInterpretOne<memorySystemKind>(cpu, acc);

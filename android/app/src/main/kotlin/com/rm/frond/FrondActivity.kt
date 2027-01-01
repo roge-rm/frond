@@ -224,8 +224,50 @@ open class FrondActivity : SDLActivity() {
     @Volatile private var psionKeyboardLayout: String? = null
     @Volatile private var stopped = false
     val inBackground get() = stopped
-    // One save at a time: the background save and the save on back.
+    // Serialize periodic, background and final saves.
     private val saveLock = Any()
+    private val autosaveHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var autosaveFailed = false
+    private val autosaveTick = Runnable { autosave() }
+
+    private fun scheduleAutosave() {
+        autosaveHandler.removeCallbacks(autosaveTick)
+        if (!foreground || leaving || destroyed || autosaveFailed || !::settings.isInitialized) return
+        val minutes = settings.autosave.minutes
+        if (minutes > 0) autosaveHandler.postDelayed(autosaveTick, minutes * 60_000L)
+    }
+
+    private fun autosave() {
+        val path = sessionPath ?: return
+        val model = menuModel
+        if (!foreground || leaving || destroyed || model == null || !link.connectedOnce ||
+            bar.sheet != null || bar.menuOpen || bar.syncStarting || bar.syncRunning ||
+            SdCard.editing != null || !model.beginAutosave()) {
+            scheduleAutosave()
+            return
+        }
+        Thread({
+            val error = try {
+                synchronized(saveLock) {
+                    if (!foreground || leaving || destroyed) null else {
+                        val reply = link.request("save", path)
+                        if (reply.ok) { savedMachine(); null } else reply.message
+                    }
+                }
+            } catch (e: Exception) {
+                e.message ?: "Couldn't save the machine."
+            }
+            runOnUiThread {
+                model.finishAutosave()
+                if (error != null && !destroyed && !leaving) {
+                    autosaveFailed = true
+                    android.widget.Toast.makeText(this, "Autosave stopped for this session. $error",
+                        android.widget.Toast.LENGTH_LONG).show()
+                }
+                scheduleAutosave()
+            }
+        }, "FrondAutosave").start()
+    }
     // Sound as last sent to the core; Settings can change it while the Palm runs. UI thread only.
     @Volatile private var sound = true
     // Sends sound and display changes to the core in order.
@@ -303,6 +345,10 @@ open class FrondActivity : SDLActivity() {
                 } finally {
                     if (path.startsWith(cacheDir.absolutePath + File.separator)) File(path).delete()
                 }
+            }
+            if (name == "sync-match") {
+                val match = if (state.isEmpty()) null else runCatching { SyncMatch(org.json.JSONObject(state)) }.getOrNull()
+                runOnUiThread { bar.match = match }
             }
             if (name == "sync") runOnUiThread { syncState(state) }
             if (name == "winmo-apps" || name == "winmo-apps-error") runOnUiThread {
@@ -417,7 +463,8 @@ open class FrondActivity : SDLActivity() {
         }
         val serialLink = serialWired || serialModem || serialPpp || serialSync || serialKeyboard || serialListen || serialPrinter
         val bluetoothLink = machineSettings.bluetooth != BluetoothChoice.OFF && launchDevice().bluetooth
-        if (infraredLink || serialLink || bluetoothLink) {
+        val cfModem = RunningSheets.cfModemSlot(launchDevice()) >= 0
+        if (infraredLink || serialLink || bluetoothLink || cfModem) {
             if ((infraredLink && !infraredPhone && !infraredPrinter && !infraredSync && !infraredListen) || serialWired || InfraredChoice.linkId(machineSettings.bluetooth) != null) askLocalNetwork()
             link.whenConnected {
                 Thread({
@@ -430,6 +477,14 @@ open class FrondActivity : SDLActivity() {
                         SerialLink.apply(applicationContext, link, machineSettings.serial, name, launchDevice(),
                         modemSync = session != null && launchDevice().runs68k)
                         ?.let { Log.w(TAG, "serial: connection failed") }
+                    if (cfModem && session != null) {
+                        val state = link.request("cf-modem", timeoutSeconds = 10)
+                        val reply = if (state.ok && state.message == "modem")
+                            link.request("modem-sync", "sync", timeoutSeconds = 30) else state
+                        if (!reply.ok) runOnUiThread {
+                            if (!leaving) android.widget.Toast.makeText(this, reply.message, android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }
                     if (serialKeyboard) runOnUiThread { if (!leaving) readKeyboard() }
                     if (bluetoothLink && (!launchDevice().clieHhe ||
                             link.readBluetoothState()?.message != "unavailable")) BluetoothLink.apply(applicationContext, link, machineSettings.bluetooth, name, launchDevice(), session?.id)
@@ -575,6 +630,7 @@ open class FrondActivity : SDLActivity() {
         if (launchDevice().aximX51v) arguments += machineSettings.hostGpu3dArguments()
         if (launchDevice().webPages) arguments += machineSettings.webPagesArguments(machineFolder())
         arguments += listOf("--window-background", BACKGROUND_HEX)
+        settings.clipboardArgument(device)?.let { arguments += it }
         // The core turns the Zodiac's view with its OS only when the app turns with it too.
         if (launchDevice().zodiac && !followsProgram()) arguments += listOf("--view-turn", "window")
         arguments += machineSettings.audioArguments(launchDevice().lowLatencyAudio, audioPeriod()) { fastAudioQualified() }
@@ -1120,6 +1176,7 @@ open class FrondActivity : SDLActivity() {
 
     override fun onPause() {
         foreground = false
+        autosaveHandler.removeCallbacks(autosaveTick)
         microphoneResume++
         pendingMicrophone = false
         if (launchDevice().hostAudio.microphone && link.connectedOnce) {
@@ -1285,7 +1342,7 @@ open class FrondActivity : SDLActivity() {
                 device.workabout -> PalmKeyboard(this) {
                     SiboKeys.forWorkaboutText(it, machineSettings.workaboutSerialFor(device) == "laser")
                 }
-                device.sibo -> PalmKeyboard(this) { SiboKeys.forText(it, device.asic1Sibo) }
+                device.sibo -> PalmKeyboard(this) { SiboKeys.forText(it, device.asic1Sibo, device.pocketBook2) }
                 device.epoc -> PalmKeyboard(this) {
                     RevoKeys.forText(it, RevoKeys.layout(device, machineSettings.psionModel,
                         psionKeyboardLayout ?: machineSettings.geofoxKeyboard.takeIf { device.geofox }))
@@ -1534,6 +1591,7 @@ open class FrondActivity : SDLActivity() {
     override fun onResume() {
         super.onResume()
         foreground = true
+        scheduleAutosave()
         finishCameraPermission()
         reloadControllerMaps()
         applyImmersive()
@@ -1611,6 +1669,7 @@ open class FrondActivity : SDLActivity() {
                         openSheet = { openSheet(it) }, closeSheet = { openSheet(null) }, filesOpen = { filesOpen(it) },
                         startSync = ::startSync, syncMachines = { Sessions.list(this@FrondActivity) },
                         answerPartnership = ::answerPartnership,
+                        answerMatch = ::answerMatch,
                         browsePhoneFiles = { folder ->
                             menuModel?.openPcLink(false, { sound }, File(folder)) {
                                 if (!leaving) barView?.visibility =
@@ -1755,6 +1814,16 @@ open class FrondActivity : SDLActivity() {
 
     // Answered once per question; the core moving on (or the session ending) closes it.
     private var partnershipAnswered = false
+
+    private fun answerMatch(id: String, choice: String) {
+        if (bar.match?.id != id) return
+        val scope = barOwner?.lifecycleScope ?: return
+        bar.match = null
+        scope.launch {
+            val sent = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { link.answerMatch(id, choice) }
+            if (!sent) menuModel?.note = "Could not send your sync choice."
+        }
+    }
 
     private fun answerPartnership(setUp: Boolean) {
         if (!bar.partnershipQuestion) return

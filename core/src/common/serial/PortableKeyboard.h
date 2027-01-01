@@ -15,6 +15,8 @@
 // The Fn layer is the driver's: Fn is a key like any other. Times are nanoseconds on a clock that
 // never runs backwards. Single-threaded.
 
+#include "../HardwareLab.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -125,6 +127,13 @@ class PortableKeyboard {
             lastKey = now;
             if (down) {
                 queue.push_back(code);
+                // Duplicate make codes share the hardware buffer. The key still has a single release.
+                auto& repeat = frondLab::Current().keyboardRepeat;
+                if (repeat) {
+                    const size_t room = kBufferedKeys - QueuedDowns();
+                    queue.insert(queue.end(), repeat < room ? repeat : room, code);
+                    repeat = 0;
+                }
             } else {
                 queue.push_back(uint8_t(code | kRelease));
                 if (HeldCount() == 0) queue.push_back(uint8_t(code | kRelease));
@@ -157,6 +166,12 @@ class PortableKeyboard {
 
     // HotSync line pulses since the last call.
     int TakePulses() {
+        // A missed pulse still counts towards the keyboard's own retry limit.
+        auto& missed = frondLab::Current().keyboardPulses;
+        while (pendingPulses && missed) {
+            --missed;
+            --pendingPulses;
+        }
         const int n = pendingPulses;
         pendingPulses = 0;
         return n;

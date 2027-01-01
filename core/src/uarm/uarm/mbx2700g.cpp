@@ -133,7 +133,7 @@ bool KnownRegister(unsigned offset) {
     }
 }
 
-uint32_t UnpackRgb565(uint16_t colour) {
+constexpr uint32_t UnpackRgb565(uint16_t colour) {
     auto red = (colour >> 11) & 31;
     auto green = (colour >> 5) & 63;
     auto blue = colour & 31;
@@ -142,6 +142,18 @@ uint32_t UnpackRgb565(uint16_t colour) {
     blue = (blue << 3) | (blue >> 2);
     return opaque | (blue << 16) | (green << 8) | red;
 }
+
+// Each byte supplies different bits of green, including the repeated high bits.
+constexpr auto rgb565 = [] {
+    struct Colours {
+        uint32_t low[256], high[256];
+    } colours{};
+    for (unsigned i = 0; i < 256; ++i) {
+        colours.low[i] = UnpackRgb565(i);
+        colours.high[i] = UnpackRgb565(i << 8);
+    }
+    return colours;
+}();
 
 uint32_t SwizzleRgb888(uint32_t colour) {
     return opaque | ((colour & 0xff) << 16) | (colour & 0xff00) | ((colour >> 16) & 0xff);
@@ -859,15 +871,20 @@ void Mbx2700g::Scanout() {
     const uint32_t output = Reg(outputMask);
     const uint32_t mask = output & 0xffffff;
     const uint32_t maskValue = (output & (1u << 31)) ? mask : 0;
-    const auto bg = SwizzleRgb888(Reg(background));
-    std::fill(frame.begin(), frame.end(), bg);
+    const bool graphics = (address & streamEnabled) && ((surface >> 27) & 15) == 7 && x < panelWidth && y < panelHeight;
+    const auto rows = graphics ? std::min(panelHeight - y, (surface & 0x7ff) + 1) : 0;
+    const auto columns = graphics ? std::min({panelWidth - x, ((surface >> 11) & 0x7ff) + 1, unsigned(pitch / 2)}) : 0;
+    const size_t last = rows ? base + (rows - 1) * pitch + columns * 2 : base;
+    const bool video = Reg(videoAddress) & streamEnabled;
     const bool videoFirst = ((Reg(videoAddress) >> 24) & 3) < ((address >> 24) & 3);
+    // Skip the background only when the graphics plane will write every pixel.
+    if (video || rows != height || columns != width || last > memory.size() ||
+        (base < onDieBytes && (Reg(framePower) & 3) >= 2) ||
+        (last > onDieBytes && (Reg(memoryPower) & 3) != 0))
+        std::fill(frame.begin(), frame.end(), SwizzleRgb888(Reg(background)));
     if (videoFirst) ScanoutVideo(panelWidth, panelHeight);
 
-    if ((address & streamEnabled) && ((surface >> 27) & 15) == 7 && x < panelWidth && y < panelHeight) {
-        const auto rows = std::min(panelHeight - y, (surface & 0x7ff) + 1);
-        const auto columns = std::min({panelWidth - x, ((surface >> 11) & 0x7ff) + 1, unsigned(pitch / 2)});
-        const size_t last = base + (rows - 1) * pitch + columns * 2;
+    if (graphics) {
         gleshle::ResolveLocal(memoryBase + base, memoryBase + last);
         if (gpu) gpu->Read(base, last);
         for (unsigned row = 0; row < rows; ++row) {
@@ -878,7 +895,7 @@ void Mbx2700g::Scanout() {
             auto* dst = frame.data() + (row + y) * width + x;
             for (unsigned col = 0; col < columns; ++col) {
                 const auto* src = memory.data() + source + col * 2;
-                dst[col] = UnpackRgb565(src[0] | (src[1] << 8));
+                dst[col] = rgb565.low[src[0]] | rgb565.high[src[1]];
             }
         }
     }

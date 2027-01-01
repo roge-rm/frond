@@ -309,7 +309,9 @@ struct Session {
             request.trustMarks = fast;
             for (const auto kind : {PimKind::contacts, PimKind::calendar, PimKind::tasks, PimKind::memos})
                 if (kind != database.kind) request.rules[kind].direction = SyncDirection::off;
-            const auto done = handheld.value->Sync(request);
+            frondDevice::JobControl control;
+            control.decideMatch = [](const auto& c) { return frondSync::SyncManager::Get().DecideMatch(c); };
+            const auto done = handheld.value->Sync(request, control);
             for (const auto& receipt : done.value.receipts) Count(receipt);
             if (!done.ok()) throw Failure(database.name + ": " + Why(done.error));
         }

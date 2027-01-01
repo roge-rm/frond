@@ -2188,7 +2188,9 @@ inline QString importFolder(const QString& folder, const QString& from, QString*
     return {};
 }
 
-inline QString importArchive(const QString& folder, const QString& from, QString* newName, const CopyProgress& progress) {
+inline QString importArchive(const QString& folder, const QString& from, QString* newName, const CopyProgress& progress,
+                             const QString& backupName = {}, const QString& backupDevice = {},
+                             const Preferences* backupSettings = nullptr) {
     const auto invalid = QStringLiteral("Couldn't read that Frond machine archive.");
     if (!QDir().mkpath(folder)) return QStringLiteral("Couldn't save the machine.");
     QTemporaryDir staged(QFileInfo(folder).absolutePath() + "/.import-XXXXXX");
@@ -2266,7 +2268,14 @@ inline QString importArchive(const QString& folder, const QString& from, QString
     for (const auto& name : QDir(staged.path()).entryList(QDir::Files)) {
         if (zaurusFileName(name) && !companionName(device, name)) return invalid;
     }
-    return importFolder(folder, staged.path(), newName, progress, QFileInfo(from).completeBaseName());
+    if (backupSettings) {
+        if (id != backupDevice || backupName.isEmpty() || QFileInfo::exists(staged.filePath("session.frond.settings.json")))
+            return invalid;
+        const auto error = writePreferences(staged.filePath("session.frond"), *backupSettings);
+        if (!error.isEmpty()) return error;
+    }
+    return importFolder(folder, staged.path(), newName, progress,
+                        backupSettings ? backupName : QFileInfo(from).completeBaseName());
 }
 
 // Copies a session file or machine folder in as a new session. Returns an error message, or empty and the new name.

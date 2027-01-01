@@ -18,7 +18,7 @@
 #include <QTemporaryDir>
 #include "FirmwareInput.h"
 #include "treo650_import.h"
-#include "../zodiac-rom/ZodiacRom.h"
+#include "../shared/zodiac-rom/ZodiacRom.h"
 #include "treo600_import.h"
 #include "tungsten_import.h"
 
@@ -178,7 +178,7 @@ inline QString mdeImageLabel(const QString& root, const QString& id) {
 using frondImages::RitaSet;
 
 inline RitaSet::Family ritaFamily(Device device) {
-    return folds(device) ? RitaSet::Family::S80 : RitaSet::Family::PSeries;
+    return deviceTypeIsNokiaS80v25(int(device)) ? RitaSet::Family::S80 : RitaSet::Family::PSeries;
 }
 
 inline bool syncRitaFile(QFileDevice& file) {
@@ -225,7 +225,7 @@ inline QString readRitaSet(Device device, const QStringList& files, bool any, Ri
         if (images.last().size() != file.size()) return QStringLiteral("Couldn't read %1.").arg(path);
     }
     const auto bytes = [&](int i) { return std::string_view(images[i].constData(), images[i].size()); };
-    if (folds(device)) {
+    if (deviceTypeIsNokiaS80v25(int(device))) {
         nokiaS80Image::Firmware firmware;
         using Model = nokiaS80Image::Model;
         const auto model = int(device) == deviceTypeNokia9500 ? Model::nokia9500
@@ -317,6 +317,13 @@ inline bool takesZodiacUpdate(Device device) {
     return device == Device::automatic || isZodiac(device);
 }
 
+// The Zodiac update probe treats any ZIP as a possible update.
+inline bool aximX51vArchive(QFile& file) {
+    if (!file.seek(0) || file.peek(4) != "PK\x03\x04") return false;
+    const auto status = aximX51vImage(file);
+    return status == x51vImage::Status::accepted || status == x51vImage::Status::otherFirmware;
+}
+
 // Rebuild firmware archives in scratch before the normal NOR checks.
 inline QString norFile(const QString& path, Device device, QTemporaryDir& scratch, QString* error = nullptr) {
     if (!QFileInfo(path).isFile() || treoArchive(path) != Device::automatic) return path;
@@ -343,7 +350,8 @@ inline QString norFile(const QString& path, Device device, QTemporaryDir& scratc
     if (!takesZodiacUpdate(device) || isTungstenSlider(device)) return path;
     if (device == Device::automatic) {
         QFile archive(path);
-        if (archive.open(QIODevice::ReadOnly) && isClieSplit(clieArchive(archive).device)) return path;
+        if (archive.open(QIODevice::ReadOnly) &&
+            (isClieSplit(clieArchive(archive).device) || aximX51vArchive(archive))) return path;
     }
     QFile possibleBootFlash(path);
     if (device == Device::automatic && possibleBootFlash.open(QIODevice::ReadOnly) && netBookBootFlash(possibleBootFlash))
@@ -376,6 +384,7 @@ inline Device detectPicked(const QString& path) {
         const auto clie = clieArchive(archive).device;
         // One that isn't offered yet stays unknown here, and validateFiles names it.
         if (isClieSplit(clie)) return pickerOffers(int(clie)) ? clie : Device::automatic;
+        if (aximX51vArchive(archive)) return aximX51vDevice;
     }
     const auto splitDevice = Device(frondImages::model(frondImages::identify(path.toStdString())));
     if (splitDevice != Device::automatic && profile(splitDevice).frontend.available) return splitDevice;

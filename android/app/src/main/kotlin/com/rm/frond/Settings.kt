@@ -56,6 +56,16 @@ enum class Orientation(val label: String, val request: Int) {
     }
 }
 
+enum class Autosave(val minutes: Int, val label: String) {
+    OFF(0, "Off"), ONE(1, "Every minute"), FIVE(5, "Every 5 minutes"),
+    TEN(10, "Every 10 minutes"), THIRTY(30, "Every 30 minutes");
+
+    companion object {
+        fun from(value: Any?, fallback: Autosave = OFF): Autosave =
+            entries.firstOrNull { it.minutes.toDouble() == (value as? Number)?.toDouble() } ?: fallback
+    }
+}
+
 data class Settings(
     val size: ScreenSize = ScreenSize.FIT,
     val smoothing: Boolean = false,
@@ -74,10 +84,26 @@ data class Settings(
     val resume: Boolean = false,
     // A ROM the detection doesn't recognize can be added once a device is chosen (Firmware.Unsupported).
     val allowUnsupportedRoms: Boolean = false,
+    val palmClipboard: Boolean = false,
+    val txClipboard: Boolean = false,
+    val h4350Clipboard: Boolean = false,
+    val aximX51vClipboard: Boolean = false,
+    val ipaq210Clipboard: Boolean = false,
+    val autosave: Autosave = Autosave.OFF,
 ) {
+    fun clipboardArgument(device: Device): String? = when {
+        device.h4350 && h4350Clipboard -> "--ce-clipboard"
+        device.aximX51v && aximX51vClipboard -> "--ce-clipboard"
+        device.ipaq210 && ipaq210Clipboard -> "--ce-clipboard"
+        device.runs68k && palmClipboard -> "--clipboard"
+        device.id == "palm-tx" && txClipboard -> "--clipboard"
+        else -> null
+    }
+
     // HomeActivity passes these to FrondActivity, which runs in its own process.
     fun putInto(intent: Intent): Intent = intent
         .putExtra(EXTRA_SIZE, size.name)
+        .putExtra(AUTOSAVE, autosave.minutes)
         .putExtra(EXTRA_SMOOTHING, smoothing)
         .putExtra(EXTRA_ORIENTATION, orientation.name)
         .putExtra(EXTRA_SOUND, sound)
@@ -104,7 +130,13 @@ data class Settings(
         private const val EXTRA_DEBUGGER_NETWORK = "debuggerNetwork"
         private const val LINK_NETWORK = "linkNetwork"
         private const val RESUME = "resume"
+        private const val AUTOSAVE = "autosaveMinutes"
         private const val ALLOW_UNSUPPORTED_ROMS = "allowUnsupportedRoms"
+        private const val PALM_CLIPBOARD = "palmClipboard"
+        private const val TX_CLIPBOARD = "txClipboard"
+        private const val H4350_CLIPBOARD = "h4350Clipboard"
+        private const val AXIM_X51V_CLIPBOARD = "aximX51vClipboard"
+        private const val IPAQ210_CLIPBOARD = "ipaq210Clipboard"
 
         // Reads the file again when the other process wrote it: Home and the emulator run in their own
         // processes and both change Sound.
@@ -123,7 +155,13 @@ data class Settings(
                 debuggerNetwork = p.getBoolean(EXTRA_DEBUGGER_NETWORK, false),
                 linkNetwork = linkNetwork(p, context.filesDir),
                 resume = p.getBoolean(RESUME, false),
+                autosave = Autosave.from(p.getInt(AUTOSAVE, 0)),
                 allowUnsupportedRoms = p.getBoolean(ALLOW_UNSUPPORTED_ROMS, false),
+                palmClipboard = p.getBoolean(PALM_CLIPBOARD, false),
+                txClipboard = p.getBoolean(TX_CLIPBOARD, false),
+                h4350Clipboard = p.getBoolean(H4350_CLIPBOARD, false),
+                aximX51vClipboard = p.getBoolean(AXIM_X51V_CLIPBOARD, false),
+                ipaq210Clipboard = p.getBoolean(IPAQ210_CLIPBOARD, false),
             )
         }
 
@@ -172,7 +210,13 @@ data class Settings(
                 .putBoolean(EXTRA_DEBUGGER_NETWORK, settings.debuggerNetwork)
                 .putBoolean(LINK_NETWORK, settings.linkNetwork)
                 .putBoolean(RESUME, settings.resume)
+                .putInt(AUTOSAVE, settings.autosave.minutes)
                 .putBoolean(ALLOW_UNSUPPORTED_ROMS, settings.allowUnsupportedRoms)
+                .putBoolean(PALM_CLIPBOARD, settings.palmClipboard)
+                .putBoolean(TX_CLIPBOARD, settings.txClipboard)
+                .putBoolean(H4350_CLIPBOARD, settings.h4350Clipboard)
+                .putBoolean(AXIM_X51V_CLIPBOARD, settings.aximX51vClipboard)
+                .putBoolean(IPAQ210_CLIPBOARD, settings.ipaq210Clipboard)
                 .apply()
         }
 
@@ -192,7 +236,13 @@ data class Settings(
                 debuggerNetwork = extras.getBoolean(EXTRA_DEBUGGER_NETWORK, saved.debuggerNetwork),
                 linkNetwork = saved.linkNetwork,
                 resume = saved.resume,
+                autosave = Autosave.from(extras.getInt(AUTOSAVE, saved.autosave.minutes)),
                 allowUnsupportedRoms = saved.allowUnsupportedRoms,
+                palmClipboard = saved.palmClipboard,
+                txClipboard = saved.txClipboard,
+                h4350Clipboard = saved.h4350Clipboard,
+                aximX51vClipboard = saved.aximX51vClipboard,
+                ipaq210Clipboard = saved.ipaq210Clipboard,
             )
         }
 

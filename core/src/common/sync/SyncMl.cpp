@@ -6,6 +6,7 @@
 #include <set>
 #include <stdexcept>
 
+#include "PimRecovery.h"
 #include "SyncMlDoc.h"
 #include "VObject.h"
 
@@ -55,7 +56,7 @@ struct SyncMlServer::Session {
         std::string pcId;
         int64_t record{0}, revision{0};
         std::string send, view;
-        bool answered{false}, accepted{false};
+        bool answered{false}, accepted{false}, recovery{false};
     };
 
     std::string id, lastMessage, lastReply;
@@ -63,7 +64,7 @@ struct SyncMlServer::Session {
     std::map<std::string, Store> stores;
     size_t incoming{0};
     std::vector<Write> writes;
-    size_t sent{0};
+    size_t sent{0}, delivered{0};
     std::map<std::pair<int, int>, size_t> commands;  // our message and command numbers to a write
     std::map<std::pair<int, int>, std::string> alerts;  // and to the database an Alert was for
     bool merged{false}, opened{false}, ended{false};
@@ -89,7 +90,7 @@ struct SyncMlServer::Session {
         std::string error;
         Check(profile.RemovePimLink(s.scope, phoneId, error), error);
     }
-    void SaveIncoming(Store& s, uint32_t phoneId, const PimRecord& guest, const std::string& text, PimRecord local,
+    int64_t SaveIncoming(Store& s, uint32_t phoneId, const PimRecord& guest, const std::string& text, PimRecord local,
                       const PimRecord* before) {
         ApplyVItem(guest, local, before);
         local.deleted = local.archived = false;
@@ -97,11 +98,16 @@ struct SyncMlServer::Session {
         Check(profile.SavePimRecord(local, error), error);
         Link(s, phoneId, local, text);
         ++result.counts[local.kind].downloaded;
+        return local.id;
     }
     void DeleteLocal(const PimRecord& r) {
         std::string error;
         Check(profile.DeletePimRecord(r.id, r.revision, error), error);
         ++result.counts[r.kind].deleted;
+    }
+    void PhoneOnly(PimKind kind) {
+        ++result.phoneOnly;
+        ++result.details[kind].unsupported;
     }
     void DeleteGuest(Store& s, PimKind kind, uint32_t phoneId) {
         Write w;
@@ -116,6 +122,7 @@ struct SyncMlServer::Session {
         VItemWrite item;
         if (!WriteVItem(r, current, item) && !(overwrite && !current.empty() && WriteVItem(r, "", item))) {
             ++result.pcOnly;
+            ++result.details[r.kind].unsupported;
             return;
         }
         PimRecord had, has;
@@ -124,6 +131,7 @@ struct SyncMlServer::Session {
             return Link(s, phoneId, r, current);
         if (maxMessage && EscapeXml(item.send).size() + 4096 > maxMessage) {
             ++result.pcOnly;
+            ++result.details[r.kind].unsupported;
             return;
         }
         Write w;
@@ -138,7 +146,7 @@ struct SyncMlServer::Session {
         writes.push_back(std::move(w));
     }
 
-    void Merge(Store& s) {
+    void Merge(Store& s, SyncJudge* decisions) {
         std::string error;
         std::map<uint32_t, PimLink> links;
         for (auto& link : profile.PimLinks(s.scope, error)) links.emplace(link.guestId, std::move(link));
@@ -196,11 +204,12 @@ struct SyncMlServer::Session {
             const auto state = ReadVItem(text, guest);
             if (state == VItem::unreadable) {
                 matched.insert(local.id);
-                ++result.phoneOnly;
+                PhoneOnly(local.kind);
                 continue;
             }
             if (guest.kind != local.kind) {
-                deletedOnPhone(link, local);
+                if (s.slow && !s.trusted) Unlink(s, id);
+                else deletedOnPhone(link, local);
                 unlinked.push_back(id);
                 continue;
             }
@@ -216,7 +225,7 @@ struct SyncMlServer::Session {
                 if (gone) DeleteGuest(s, local.kind, id);
                 else Push(s, local, id, text, true);
             } else if (state == VItem::deviceOnly) {
-                ++result.phoneOnly;
+                PhoneOnly(local.kind);
                 if (gone && text != link.guestHash) Unlink(s, id);
                 else if (gone) DeleteGuest(s, local.kind, id);
                 else Check(profile.SavePimLink(s.scope, {id, local.id, link.revision, text}, error), error);
@@ -260,12 +269,17 @@ struct SyncMlServer::Session {
                     records.push_back(std::move(r));
                 }
         }
+        std::map<uint32_t, PimRecord> unmatched;
         for (const auto id : unlinked) {
             const auto& text = s.items.at(id).text;
             PimRecord guest;
             const auto state = ReadVItem(text, guest);
             if (state == VItem::unreadable) {
-                ++result.phoneOnly;
+                // Without an item type, charge the first enabled kind of this store.
+                const auto enabled = std::find_if(s.actions.begin(), s.actions.end(),
+                                                  [](const auto& a) { return a.second != PimAction::skip; });
+                if (enabled == s.actions.end()) ++result.phoneOnly;
+                else PhoneOnly(enabled->first);
                 continue;
             }
             const auto act = action(guest.kind);
@@ -280,24 +294,53 @@ struct SyncMlServer::Session {
                 }
             }
             if (act == PimAction::desktopOverwrites) DeleteGuest(s, guest.kind, id);
-            else if (state == VItem::deviceOnly) ++result.phoneOnly;
+            else if (state == VItem::deviceOnly) PhoneOnly(guest.kind);
+            else if (act == PimAction::synchronize) unmatched.emplace(id, std::move(guest));
             else SaveIncoming(s, id, guest, text, PimRecord{}, nullptr);
         }
+        PimRecovery recovery;
+        for (const auto& r : records)
+            if (!matched.count(r.id) && action(r.kind) == PimAction::synchronize) recovery.Add(r);
+        for (const auto& [id, guest] : unmatched) {
+            const auto& text = s.items.at(id).text;
+            const auto [decision, local] = recovery.Find(id, guest, decisions);
+            if (decision == SyncDecision::computer || decision == SyncDecision::handheld)
+                Check(recovery.Remember(profile, local->id, error), error);
+            if (decision == SyncDecision::defer) {
+                // The phone may omit unchanged items on the next incremental sync.
+                s.forceSlow = true;
+            } else if (decision == SyncDecision::handheld) {
+                SaveIncoming(s, id, guest, text, *local, nullptr);
+                matched.insert(local->id);
+            } else if (decision == SyncDecision::computer) {
+                const auto before = writes.size();
+                const auto unsupported = result.pcOnly;
+                Push(s, *local, id, text, false);
+                matched.insert(local->id);
+                // An unsupported or refused replacement has no link to retry against.
+                if (result.pcOnly != unsupported) s.forceSlow = true;
+                if (writes.size() != before) writes.back().recovery = true;
+            } else {
+                const auto added = SaveIncoming(s, id, guest, text, PimRecord{}, nullptr);
+                Check(recovery.Remember(profile, added, error), error);
+                if (decision == SyncDecision::both) ++result.counts[guest.kind].conflicts;
+            }
+        }
         for (const auto& r : records) {
-            if (matched.count(r.id)) continue;
+            if (matched.count(r.id) || recovery.Held(r.id)) continue;
             if (action(r.kind) == PimAction::handheldOverwrites) DeleteLocal(r);
             else Push(s, r, 0, "", false);
         }
     }
 
-    void MergeAll() {
+    void MergeAll(SyncJudge* decisions) {
         // Without a Sync, the phone's missing items would look like deleted ones.
         for (const auto& [name, store] : stores)
             if (!store.synced) throw std::runtime_error("The phone ended the sync without sending its " + name + ".");
         std::string error;
         Check(profile.BeginPimChange(error), error);
         open = true;
-        for (auto& [name, store] : stores) Merge(store);
+        for (auto& [name, store] : stores) Merge(store, decisions);
         std::stable_sort(writes.begin(), writes.end(),
                          [](const Write& a, const Write& b) { return a.command[0] == 'D' && b.command[0] != 'D'; });
         // A Map can name either kind of ID, so a new item's number is never one of the phone's in this session.
@@ -318,8 +361,9 @@ struct SyncMlServer::Session {
             auto& counts = result.counts[w.kind];
             if (!w.accepted || (add && !w.phoneId)) {
                 // A change without an answer, or an item without its ID, is found again by a full sync.
-                if (!w.answered || remove || w.accepted) w.store->forceSlow = true;
+                if (!w.answered || remove || w.accepted || w.recovery) w.store->forceSlow = true;
                 ++result.refused;
+                ++result.details[w.kind].refused;
             } else if (remove) {
                 Unlink(*w.store, w.phoneId);
                 ++counts.deleted;
@@ -363,7 +407,15 @@ bool SyncMlServer::Wanted(SyncProfile& profile, const std::string& deviceKey, co
 
 bool SyncMlServer::Finished(const std::string& store) const { return finished.count(store) != 0; }
 
+void SyncMlServer::ReplySent() {
+    if (!session) return;
+    while (session->delivered < session->sent)
+        ++result.unconfirmed[session->writes[session->delivered++].kind];
+}
+
 std::string SyncMlServer::Handle(const std::string& request) {
+    // A request after a reply also covers transports that only call Handle.
+    ReplySent();
     try {
         SyncMlNode root;
         std::string error;
@@ -527,6 +579,13 @@ std::string SyncMlServer::Handle(const std::string& request) {
                 const auto write = s.commands.find({int(message), int(number)});
                 if (write == s.commands.end()) continue;
                 auto& w = s.writes[write->second];
+                // A pending status still needs a final answer. Keep the first final status.
+                if (w.answered || code < 200 || code == 202) continue;
+                if (!--result.unconfirmed.at(w.kind)) result.unconfirmed.erase(w.kind);
+                if (code < 300) {
+                    result.deviceChanged = true;
+                    result.details[w.kind].confirmed = true;
+                }
                 w.answered = true;
                 w.accepted = (code >= 200 && code < 300) || (w.command[0] == 'D' && (code == 404 || code == 410));
             } else {
@@ -544,7 +603,7 @@ std::string SyncMlServer::Handle(const std::string& request) {
                 askMore();
             } else if (!alerted && !s.ended) {
                 if (s.stores.empty()) throw std::runtime_error("The phone asked to sync something Frond doesn't know.");
-                s.MergeAll();
+                s.MergeAll(decisions);
             }
         } else if (s.sent == s.writes.size()) {
             if (last) {
@@ -589,7 +648,15 @@ std::string SyncMlServer::Handle(const std::string& request) {
                       Element("MsgID", std::to_string(reply)) + Location("Target", phone) + Location("Source", me) +
                       "</SyncHdr><SyncBody>" + statuses + content + (done ? "<Final/>" : "") + "</SyncBody></SyncML>";
         if (ended) {
-            for (const auto& [name, store] : s.stores) finished[name] = true;
+            for (const auto& [name, store] : s.stores) {
+                finished[name] = true;
+                for (const auto& [kind, action] : store.actions)
+                    if (action != PimAction::skip) result.details[kind].finished = true;
+            }
+            for (const auto& [kind, detail] : s.result.details) {
+                result.details[kind].unsupported += detail.unsupported;
+                result.details[kind].refused += detail.refused;
+            }
             for (const auto& [kind, counts] : s.result.counts) {
                 auto& total = result.counts[kind];
                 total.downloaded += counts.downloaded;
@@ -602,7 +669,8 @@ std::string SyncMlServer::Handle(const std::string& request) {
             result.refused += s.result.refused;
             // Kept for a repeat of the last message.
             s.writes.clear();
-            s.sent = 0;
+            s.delivered = s.sent = 0;
+            s.commands.clear();
             s.stores.clear();
             s.merged = false;
             s.ended = true;

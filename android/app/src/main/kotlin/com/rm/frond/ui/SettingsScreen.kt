@@ -1,5 +1,8 @@
 package com.rm.frond.ui
 
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,6 +54,7 @@ import com.rm.frond.PalmButton
 import com.rm.frond.Orientation
 import com.rm.frond.ScreenSize
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -63,6 +68,24 @@ fun SettingsScreen(model: HomeModel) {
 @Composable
 private fun SettingsList(model: HomeModel) {
     val s = model.settings
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val saveHelper = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null) scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                try {
+                    context.assets.open("clipboard/FrondClipboard.exe").use { input ->
+                        context.contentResolver.openOutputStream(uri)?.use { input.copyTo(it) } != null
+                    }
+                } catch (_: java.io.IOException) {
+                    false
+                } catch (_: SecurityException) {
+                    false
+                }
+            }
+            if (!saved) Toast.makeText(context, "Couldn't save FrondClipboard.exe.", Toast.LENGTH_LONG).show()
+        }
+    }
     var mailOpen by remember { mutableStateOf(false) }
     if (mailOpen) PalmNetMailSettings { mailOpen = false }
     Scaffold(
@@ -86,9 +109,18 @@ private fun SettingsList(model: HomeModel) {
             Choice("Touch controls", s.touchControls, TouchControls.entries, { it.label }) { v ->
                 model.update(s.copy(touchControls = v))
             }
-            Header("Startup", Modifier.padding(top = 16.dp))
+            Header("Machines", Modifier.padding(top = 16.dp))
+            Choice("Autosave", s.autosave, com.rm.frond.Autosave.entries, { it.label }) { v ->
+                model.update(s.copy(autosave = v))
+            }
             SwitchRow("Resume last machine on startup", s.resume) { v -> model.update(s.copy(resume = v)) }
             SwitchRow("Allow unsupported ROMs", s.allowUnsupportedRoms) { v -> model.update(s.copy(allowUnsupportedRoms = v)) }
+            SwitchRow("Share clipboard text with 68k Palms", s.palmClipboard) { v -> model.update(s.copy(palmClipboard = v)) }
+            SwitchRow("Share clipboard text with the Palm T|X", s.txClipboard) { v -> model.update(s.copy(txClipboard = v)) }
+            SwitchRow("Allow all iPAQ h4350 apps to share clipboard text while focused", s.h4350Clipboard) { v -> model.update(s.copy(h4350Clipboard = v)) }
+            SwitchRow("Allow all Dell Axim X51v apps to share clipboard text while focused", s.aximX51vClipboard) { v -> model.update(s.copy(aximX51vClipboard = v)) }
+            SwitchRow("Allow all iPAQ 210 apps to share clipboard text while focused", s.ipaq210Clipboard) { v -> model.update(s.copy(ipaq210Clipboard = v)) }
+            TextButton(onClick = { saveHelper.launch("FrondClipboard.exe") }) { Text("Save FrondClipboard.exe…") }
             Header("Controller", Modifier.padding(top = 16.dp))
             val machines = model.controllerMachines
             if (machines.isEmpty()) EmptyNote("Add a machine to set its controls.")

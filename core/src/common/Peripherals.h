@@ -17,6 +17,8 @@ struct Change {
 struct CardSlot {
     std::string_view modem, ethernet, waveLan, gsm;
     bool storageBusy;
+    std::string_view camera = {};
+    bool storageKnown = false;
 };
 
 // The caller keeps the last state reported by the core. Empty means it hasn't replied yet.
@@ -62,12 +64,41 @@ public:
     // Devices with a shared card slot can always eject the active card. Wait for all
     // competing slots to report their state before inserting a different card.
     Change card(std::string_view name, const CardSlot& state, bool insert) const {
+        if (type == deviceTypeCasioBe300) {
+            const std::string_view storage = !state.storageKnown ? "" : state.storageBusy ? "in" : "out";
+            struct Choice { std::string_view name, value; const char* command; };
+            const Choice choices[] = {
+                {"storage", storage, "cf-card"}, {"modem", state.modem, "cf-modem"},
+                {"ethernet", state.ethernet, "cf-network"}, {"camera", state.camera, "cf-camera"}
+            };
+            const char* selected = nullptr;
+            bool unknown = false, occupied = false;
+            for (const auto& choice : choices) {
+                const auto value = choice.value;
+                const bool active = value == "in" || value == "inserted" || value == choice.name ||
+                                    (choice.name == "ethernet" && value == "ne2000");
+                if (choice.name == name) {
+                    if (value == "unsupported") return {Availability::Pending};
+                    if (!insert && !active) return {Availability::UnknownState};
+                    selected = choice.command;
+                }
+                if (active) occupied = true;
+                else if (value != "off" && value != "out" && value != "unsupported") unknown = true;
+            }
+            if (!selected) return {Availability::Absent};
+            if (insert && occupied) return {Availability::Occupied};
+            if (insert && unknown) return {Availability::UnknownState};
+            return {Availability::Ready, selected};
+        }
         const bool pad = type == deviceTypePsionNetPad;
         const bool book = type == deviceTypePsionNetBook;
         const bool series = type == deviceTypePsionSeries7;
         const char* command;
         std::string_view current;
-        if (name == "modem" && (series || book)) {
+        if (name == "modem" && hardware(DeviceHardware5::compactFlashModem) == Availability::Ready) {
+            command = "cf-modem";
+            current = state.modem;
+        } else if (name == "modem" && (series || book)) {
             command = "series7-modem";
             current = state.modem;
         } else if (name == "ethernet" && book) {

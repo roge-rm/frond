@@ -221,6 +221,12 @@ void run_system(void)
     thread_switch();
     process_switch();
     test("sys.sleep1", 1, "call", 1, w_sleep, NULL, NULL);
+    /* A touch of a page on demand that Windows has no memory for would end the program. */
+    if (!enough_memory(PAGES * PAGE)) {
+        skip("sys.page.commit", 1, "not enough free memory");
+        skip("sys.page.fault", 1, "not enough free memory");
+        return;
+    }
     test("sys.page.commit", 1, "page", PAGES, w_commit, NULL, NULL);
     if (auto_commit_works()) test("sys.page.fault", 1, "page", PAGES, w_fault, NULL, NULL);
     else skip("sys.page.fault", 1, "no pages on demand for programs");

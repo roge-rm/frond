@@ -291,6 +291,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
                                  : frondFirmware::isRx5915(selected) ? tr("Firmware image (DSK1 dump)")
                                  : frondFirmware::isNokiaN900(selected) ? tr("Prepared machine")
                                  : frondFirmware::isNokiaN8x0(selected) ? tr("OneNAND image (onenand.bin)")
+                                 : int(selected) == deviceTypeCasioBe300 ? tr("Boot ROM")
                                  : frondFirmware::isCollie(selected) ? tr("NOR image (OSPACK)")
                                  : bootNand ? tr("NAND image")
                                  : psionPro ? tr("Bootloader image (v1.09)")
@@ -299,6 +300,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
                                  : deviceTypeIsNewton5(int(selected)) ? tr("Newton ROM or MAME ZIP")
                                  : frondFirmware::runs68k(selected) || frondFirmware::isPsion(selected) ||
                                    frondFirmware::isHp360lx(selected) ? tr("ROM image")
+                                 : frondFirmware::isLinda(selected) ? tr("Packed NOR image")
                                  : selected == Device::automatic ? tr("Firmware image") : tr("NOR image"));
         const bool rx1950 = frondFirmware::profile(selected).board == DeviceBoard5::s3c2442Rx1950;
         nandLabel->setText(zaurus ? tr("NAND backup") :
@@ -307,9 +309,11 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         norLabel->setToolTip(zaurus ? tr("A dump of the boot PROM on chip select 0 (CS0).")
                              : mde ? tr("The Device Emulator image: the OS, edition and screen it was built for.")
                              : treo || psionPro || clieSplit || palmUpdater || int(selected) == deviceTypePalmCentro || x51v || frondFirmware::isRx5915(selected) || selected == Device::automatic ? QString()
+                             : int(selected) == deviceTypeCasioBe300 ? tr("The 16 KiB boot ROM.")
                              : bootNand ? tr("The NAND flash image the device boots from.")
                              : tr("The device's NOR flash: the ROM it boots from."));
         nandLabel->setToolTip(int(selected) == deviceTypePalmCentro ? QString() : zaurus ? tr("A backup of the NAND flash with its spare bytes.")
+                              : int(selected) == deviceTypeCasioBe300 ? tr("The Windows CE 3.0 NAND image.")
                               : tr("The NAND flash: the device's storage. Some devices keep part of the OS here."));
         if (threeLinkRom) {
             form->setRowVisible(threeLinkRomLabel, sibo::supportsThreeLinkRom(int(selected)));
@@ -1611,8 +1615,9 @@ void fillJogPlacementBox(QComboBox* box, Device device) {
 QSize deviceWindowSize(Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly, bool portrait, bool closed) {
     const auto& display = frondFirmware::profile(device).frontend;
     if (frondFirmware::folds(device)) {
-        const auto fit = int(device) == deviceTypeNokia9500 ? nokia9500WindowFit(!closed, keyboard, screenOnly)
-                                                            : nokia9300WindowFit(!closed, keyboard, screenOnly);
+        const auto fit = frondFirmware::isLinda(device) ? nokia9210WindowFit(!closed, keyboard, screenOnly)
+                       : int(device) == deviceTypeNokia9500 ? nokia9500WindowFit(!closed, keyboard, screenOnly)
+                                                           : nokia9300WindowFit(!closed, keyboard, screenOnly);
         // The small cover screen is drawn at twice its pixel size at 1×.
         return QSize(fit.width, fit.height) * (closed ? 2 : 1);
     }
@@ -2212,12 +2217,51 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
     setWindowTitle(tr("Settings"));
     setObjectName("settingsDialog");
     auto* layout = new QVBoxLayout(this);
+    auto* autosaveRow = new QHBoxLayout;
+    auto* autosaveLabel = new QLabel(tr("Autosave"), this);
+    autosave = new QComboBox(this);
+    autosave->setObjectName("autosaveMinutes");
+    autosave->addItem(tr("Off"), 0);
+    autosave->addItem(tr("Every minute"), 1);
+    for (int minutes : {5, 10, 30}) autosave->addItem(tr("Every %1 minutes").arg(minutes), minutes);
+    autosaveLabel->setBuddy(autosave);
+    autosaveRow->addWidget(autosaveLabel);
+    autosaveRow->addWidget(autosave, 1);
+    layout->addLayout(autosaveRow);
     resume = new QCheckBox(tr("Resume last machine on startup"), this);
     resume->setObjectName("resume");
     layout->addWidget(resume);
     allowUnsupportedRoms = new QCheckBox(tr("Allow unsupported ROMs"), this);
     allowUnsupportedRoms->setObjectName("allowUnsupportedRoms");
     layout->addWidget(allowUnsupportedRoms);
+    palmClipboard = new QCheckBox(tr("Share clipboard text with 68k Palms"), this);
+    palmClipboard->setObjectName("palmClipboard");
+    layout->addWidget(palmClipboard);
+    txClipboard = new QCheckBox(tr("Share clipboard text with the Palm T|X"), this);
+    txClipboard->setObjectName("txClipboard");
+    layout->addWidget(txClipboard);
+    h4350Clipboard = new QCheckBox(tr("Allow all iPAQ h4350 apps to share clipboard text while focused"), this);
+    h4350Clipboard->setObjectName("h4350Clipboard");
+    layout->addWidget(h4350Clipboard);
+    aximX51vClipboard = new QCheckBox(tr("Allow all Dell Axim X51v apps to share clipboard text while focused"), this);
+    aximX51vClipboard->setObjectName("aximX51vClipboard");
+    layout->addWidget(aximX51vClipboard);
+    ipaq210Clipboard = new QCheckBox(tr("Allow all iPAQ 210 apps to share clipboard text while focused"), this);
+    ipaq210Clipboard->setObjectName("ipaq210Clipboard");
+    layout->addWidget(ipaq210Clipboard);
+    auto* saveHelper = new QPushButton(tr("Save FrondClipboard.exe…"), this);
+    saveHelper->setObjectName("saveClipboardHelper");
+    connect(saveHelper, &QPushButton::clicked, this, [this] {
+        const auto path = QFileDialog::getSaveFileName(this, tr("Save FrondClipboard.exe"),
+                                                       QDir::home().filePath("FrondClipboard.exe"), tr("Programs (*.exe)"));
+        if (path.isEmpty()) return;
+        QFile helper(":/clipboard/FrondClipboard.exe");
+        QSaveFile out(path);
+        if (!helper.open(QIODevice::ReadOnly) || !out.open(QIODevice::WriteOnly) ||
+            out.write(helper.readAll()) != helper.size() || !out.commit())
+            QMessageBox::critical(this, tr("Frond"), tr("Couldn't save FrondClipboard.exe."));
+    });
+    layout->addWidget(saveHelper);
     auto* touchRow = new QHBoxLayout;
     auto* touchLabel = new QLabel(tr("Touch controls"), this);
     touchControls = new QComboBox(this);
