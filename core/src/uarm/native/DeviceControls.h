@@ -690,78 +690,6 @@ inline const DeviceControlProfile& tungstenTControls(bool t2) {
     };
     return profiles[t2 ? 1 : 0];
 }
-// Palm Tungsten E under its 320x320 LCD and the 'aslk' silkscreen, 1 unit per pixel, measured from
-// a straight-on scan. The whole body width (1034 scan pixels over a 763-pixel LCD) is drawn across
-// the strip, 0.31 units per scan pixel, so its rounded lower corners show. The darker upper face
-// ends at a crease, then the lighter lower piece holds four rounded-rectangle app keys in dark
-// grooves, Date Book, Address, To Do and Note Pad, either side of a wide rounded chrome five-way
-// that rises over the crease, with a pill select key. Power is on the top edge, so it isn't drawn.
-constexpr int tungstenEStripHeight=100,tungstenECrease=30;
-inline const DeviceControlProfile& tungstenEControls() {
-    static const DeviceButton keys[] = {
-        {keyIdHard1, {30,40,33,28}, "Date Book", DeviceControlIcon::calendar},
-        {keyIdHard2, {69,40,33,28}, "Address", DeviceControlIcon::contacts},
-        {keyIdHard3, {218,40,33,28}, "To Do", DeviceControlIcon::tasks},
-        {keyIdHard4, {257,40,33,28}, "Note Pad", DeviceControlIcon::notes},
-        {keyIdUp, {117,25,86,30}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {117,55,86,30}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {117,25,43,60}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {160,25,43,60}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {138,44,44,22}, "Select", DeviceControlIcon::select},
-    };
-    static const DeviceControlProfile profile{320,tungstenEStripHeight,keys,std::size(keys),{117,25,86,60},24,{138,44,44,22},
-                                              DeviceControlStyle::tungstenE,0.3f,1};
-    return profile;
-}
-// Palm Zire 21 under its 160x160 LCD at 2 units per pixel, measured from a near straight-on photo
-// of the white unit and checked against the original Zire, which has the same body. The whole
-// body width (678 photo pixels over a 450-pixel glass) is drawn across the strip, 0.47 units per
-// photo pixel, so its big rounded lower corners show. One grey capsule holds Date Book at its left
-// end and Address at its right, each hitting its end of the capsule, and Up over Down in its
-// middle; the power key stands left of it. The charge light in the power key isn't drawn.
-constexpr int zire21StripHeight=128;
-constexpr SDL_Rect zire21Pod{80,42,160,56};
-inline const DeviceControlProfile& zire21Controls() {
-    static const DeviceButton keys[] = {
-        {keyIdPower, {38,53,22,31}, "Power", DeviceControlIcon::power, 6},
-        {keyIdHard1, {80,42,54,56}, "Date Book", DeviceControlIcon::calendar, 18, DeviceControlSection::main, zire21Pod},
-        {keyIdHard2, {186,42,54,56}, "Address", DeviceControlIcon::contacts, 18, DeviceControlSection::main, zire21Pod},
-        {keyIdUp, {134,45,52,20}, "Up", DeviceControlIcon::up, 7},
-        {keyIdDown, {134,75,52,20}, "Down", DeviceControlIcon::down, 7},
-    };
-    static const DeviceControlProfile profile{320,zire21StripHeight,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},
-                                              DeviceControlStyle::zire21,0.3f,2};
-    return profile;
-}
-// Palm Zire 71 under its 320x320 LCD and the 'aslk' silkscreen, 1 unit per pixel, measured from a
-// straight-on photo with the slider closed. The whole body width (755 photo pixels over a
-// 605-pixel LCD) is drawn across the strip, 0.42 units per photo pixel. A raised band on the blue
-// face, its upper edge rising and its lower edge dipping round the middle, holds four silver
-// rectangular app keys, Date Book, Address, Photos and Note Pad, and between them the small round
-// five-way knob in a dish. Under the face a thin silver lip, and with the slider pulled up for the
-// camera (DeviceControlView::sliderOpen) the silver base below it with the shutter. Power is on the top edge.
-constexpr int zire71StripHeight=148,zire71SliderHeight=48;
-inline const DeviceControlProfile& zire71Controls() {
-    static const DeviceButton keys[] = {
-        {keyIdHard1, {32,36,40,31}, "Date Book", DeviceControlIcon::calendar},
-        {keyIdHard2, {78,36,40,31}, "Address", DeviceControlIcon::contacts},
-        {keyIdHard3, {202,36,40,31}, "Photos", DeviceControlIcon::photos},
-        {keyIdHard4, {248,36,40,31}, "Note Pad", DeviceControlIcon::notes},
-        {keyIdUp, {133,26,54,27}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {133,53,54,27}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {133,26,27,54}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {160,26,27,54}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {149,42,22,22}, "Select", DeviceControlIcon::select},
-        {keyIdCapture, {142,105,36,26}, "Shutter", DeviceControlIcon::legend, 13, DeviceControlSection::sliderBase},
-    };
-    static const DeviceControlProfile profile=[] {
-        DeviceControlProfile p{320,zire71StripHeight,keys,std::size(keys),{133,26,54,54},27,{149,42,22,22},
-                               DeviceControlStyle::zire71,0.15f,1,11};
-        p.sliderHeight=zire71SliderHeight;
-        return p;
-    }();
-    return profile;
-}
 // The Palm Treo 600, 650, 680, 700p and 755p and the Centro, their keys traced from photos taken out of
 // perspective by their 30 letter keys. The strip is the whole body's width, 320 units. Under the screen a metal
 // face holds the bar keys round an oval five-way; below it the keyboard deck, whose rows bow down in the middle
@@ -1092,31 +1020,6 @@ inline const DeviceControlProfile& tungstenT3Controls() {
     };
     static const DeviceControlProfile profile{320,tungstenT3StripHeight,keys,std::size(keys),{101,46,118,65},32,{134,66,52,25},
                                               DeviceControlStyle::tungstenT3,0.3f,1};
-    return profile;
-}
-// Palm Tungsten T5 under its 320x480 LCD, 1 unit per pixel, measured from a straight-on photo
-// (small) and checked against the T|X, which has the same body. The whole body width (211 photo
-// pixels over a 142-pixel LCD) is drawn across the strip, 1.52 units per photo pixel, so its
-// rounded lower corners show. Home and Calendar on the left, Contacts and Files on the right, as
-// light rounded-square keys in dark pockets, each pair in a shallow tray, either side of a wide
-// rounded chrome five-way with a big rounded select key. Power is on the top edge, so it isn't drawn.
-// ASSUMPTION: Hard1 to Hard4 run Home, Calendar, Contacts, Files left to right, as the T|X's
-// Home, Calendar, Contacts, Web.
-constexpr int tungstenT5StripHeight=112;
-inline const DeviceControlProfile& tungstenT5Controls() {
-    static const DeviceButton keys[] = {
-        {keyIdHard1, {23,50,32,29}, "Home", DeviceControlIcon::home, 8},
-        {keyIdHard2, {64,50,32,29}, "Calendar", DeviceControlIcon::calendar, 8},
-        {keyIdHard3, {224,50,32,29}, "Contacts", DeviceControlIcon::contacts, 8},
-        {keyIdHard4, {265,50,32,29}, "Files", DeviceControlIcon::files, 8},
-        {keyIdUp, {112,32,96,32}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {112,64,96,32}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {112,32,48,64}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {160,32,48,64}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {136,51,48,26}, "Select", DeviceControlIcon::select},
-    };
-    static const DeviceControlProfile profile{320,tungstenT5StripHeight,keys,std::size(keys),{112,32,96,64},20,{136,51,48,26},
-                                              DeviceControlStyle::tungstenT5,0.3f,1,8};
     return profile;
 }
 // Palm LifeDrive under its 320x480 LCD, 1 unit per pixel, measured from a straight-on photo. The
@@ -4320,6 +4223,166 @@ inline const PalmOsLayout* palmOsLayout(DeviceControlStyle s) {
         default: return nullptr;
     }
 }
+// The palmOne handhelds: the Tungsten E, E2 and T5, the TX and the Zires, drawn from traced keys. The Tungstens' and the
+// TX's fronts are one shape, a body's width across the strip: app keys in pairs close beside a wide five-way, which sits
+// in a loop of the seam between the upper face and the lower. The Zire 72 is drawn at its screen's width and the Zire 31
+// a little narrower than its body, so its power key just fits.
+constexpr int zire71StripHeight=148,zire71SliderHeight=48;
+constexpr SDL_Rect zire21Pod{80,42,160,56};
+constexpr KeyTrace zire72Map{0.1573f,0,96.45f,0,0.1573f,1.745f};
+struct PalmOneLayout {
+    std::vector<DeviceButton> buttons;
+    TracedKeys traced;
+    DeviceControlProfile profile{};
+    // The body's parts. The front's lower edge comes first, or the 71's band. Then the Tungstens' upper face with the
+    // loop round the five-way and their keys' faces inside the rims, the 72's step, the 31's panel, the 21's whole pod
+    // and hollow, or the 71's knob.
+    static constexpr int front=0, upper=1, faces=2, step=1, panel=1, pod=1, hollow=2, band=0, knob=1;
+
+    explicit PalmOneLayout(DeviceControlStyle style) {
+        using S=DeviceControlStyle;
+        using I=DeviceControlIcon;
+        constexpr KeyTrace m{1,0,0,0,1,0};
+        constexpr float c=160;
+        auto& t=traced;
+        auto add=[&](KeyId key,const char* label,I icon,const KeyOutline& o) {
+            t.keys.push_back(o);
+            buttons.push_back({key,o.bounds(),label,icon});
+        };
+        auto both=[&](KeyCurve half,float y) {return m.outline(keyBothSides(std::move(half),c),c,y);};
+        auto box=[&](float x,float y,float w,float h,float r) {
+            return m.outline({{x-w,y-h,r},{x+w,y-h,r},{x+w,y+h,r},{x-w,y+h,r}},x,y);
+        };
+        // The front runs on past the strip's ends, as a window turned on its side is wider than it.
+        constexpr float wide=c+440;
+        auto front=[&](KeyCurve edge) {
+            KeyCurve half{{c,-80,0},{wide,-80,0},{wide,edge.back().y,0}};
+            for(size_t i=edge.size();i--;)half.push_back(edge[i]);
+            t.body.push_back(both(half,20));
+        };
+        // The five-way's parts, each from its edge to just inside the select key's.
+        auto pad=[&](float cy,const KeyOutline& nav,const KeyOutline& select) {
+            t.nav=nav;t.select=select;
+            t.padX=c;t.padY=cy;
+            t.padR=std::max(nav.x1-c,nav.y1-cy)+1;
+            t.padInner=select.x1-c;
+            const KeyId parts[5]={keyIdUp,keyIdDown,keyIdLeft,keyIdRight,keyIdSelect};
+            const char* const names[5]={"Up","Down","Left","Right","Select"};
+            const I icons[5]={I::up,I::down,I::left,I::right,I::select};
+            const SDL_Rect n=nav.bounds();
+            const int reach=int(select.y1-cy)-3,w=int(c)-reach-n.x,h=int(cy)-reach-n.y;
+            const SDL_Rect places[5]={{n.x,n.y,n.w,h},{n.x,n.y+n.h-h,n.w,h},{n.x,n.y,w,n.h},{n.x+n.w-w,n.y,w,n.h},select.bounds()};
+            for(int i=0;i<5;++i) {
+                t.pad[i]=int(buttons.size());
+                t.keys.push_back({});
+                buttons.push_back({parts[i],places[i],names[i],icons[i]});
+            }
+        };
+        auto finish=[&](int height,int unit,int navCorner=0,float selectCorner=0) {
+            profile={320,height,buttons.data(),buttons.size(),t.nav.line.empty() ? SDL_Rect{} : t.nav.bounds(),navCorner,
+                     t.select.line.empty() ? SDL_Rect{} : t.select.bounds(),style,0.3f,unit,selectCorner};
+        };
+        switch(style) {
+            case S::zire21: {
+                // One pod: its ends are keys that meet at a split between the Up and Down tabs, which join its edge.
+                front({{c,127.4f},{222,124.5f},{282,114},{324,97,0}});
+                constexpr float x0=80.1f,y0=42.1f,y1=97.9f,tab=25.7f,gap=1.5f,up=64,dn=76,round=9;
+                const auto end=m.outline({{x0,y0,19},{c-tab-gap,y0,0},{c-tab-gap,up+gap,round+gap},{c-0.6f,up+gap,0},
+                                          {c-0.6f,dn-gap,0},{c-tab-gap,dn-gap,round+gap},{c-tab-gap,y1,0},{x0,y1,19}},106,70);
+                add(keyIdPower,"Power",I::power,m.outline({{38,53,8},{60,53,5},{60,84,5},{38,84,8}},49,68.5f));
+                add(keyIdHard1,"Date Book",I::calendar,end);
+                add(keyIdHard2,"Address",I::contacts,keyMirrored(end,c));
+                for(int i:{1,2}) {buttons[i].corner=18;buttons[i].shape=zire21Pod;}
+                add(keyIdUp,"Up",I::up,m.outline({{c-tab,y0,0},{c+tab,y0,0},{c+tab,up,round},{c-tab,up,round}},c,53));
+                add(keyIdDown,"Down",I::down,m.outline({{c-tab,dn,round},{c+tab,dn,round},{c+tab,y1,0},{c-tab,y1,0}},c,87));
+                t.body.push_back(box(c,70,c-x0,(y1-y0)*0.5f,19));
+                t.body.push_back(m.oval(c,70,41,15,2.4f));
+                finish(128,2);
+                return;
+            }
+            case S::zire31: {
+                front({{c,139.5f},{226,136},{284,127},{324,113,0}});
+                add(keyIdPower,"Power",I::power,box(17.5f,65.5f,12.4f,22.2f,7));
+                const auto key=box(75.4f,65.5f,19.6f,25.8f,12);
+                add(keyIdHard1,"Calendar",I::calendar,key);
+                add(keyIdHard2,"Contacts",I::contacts,keyMirrored(key,c));
+                pad(65.5f,box(c,65.5f,47.8f,41,24),m.oval(c,65.5f,18.8f,10.2f,3.4f));
+                t.body.push_back(box(c,65.5f,119.6f,51.4f,27));
+                finish(146,2,24);
+                return;
+            }
+            case S::zire71: {
+                // Two joined pairs inside a band that widens round the knob.
+                constexpr float cy=53;
+                t.body.push_back(both({{c,cy-29},{c+16,cy-27.6f},{c+31,cy-22},{c+43,cy-18.2f},{c+62,cy-17.5f},{wide,cy-17.5f,0},
+                                       {wide,cy+18.8f,0},{c+62,cy+18.8f},{c+43,cy+19.6f},{c+31,cy+23.6f},{c+16,cy+28},{c,cy+29}},cy));
+                t.body.push_back(m.circle(c,cy,10.6f));
+                constexpr float y0=cy-14.2f,y1=cy+16.2f;
+                const auto outer=m.outline({{c-126,y0,11},{c-87,y0,1},{c-87,y1,1},{c-126,y1,11}},c-106.5f,cy+1);
+                const auto inner=m.outline({{c-82,y0,1},{c-42.6f,y0,11},{c-42.6f,y1,11},{c-82,y1,1}},c-62.3f,cy+1);
+                add(keyIdHard1,"Date Book",I::calendar,outer);
+                add(keyIdHard2,"Address",I::contacts,inner);
+                add(keyIdHard3,"Photos",I::photos,keyMirrored(inner,c));
+                add(keyIdHard4,"Note Pad",I::notes,keyMirrored(outer,c));
+                pad(cy,m.oval(c,cy,26.8f,25.4f,3.2f),m.circle(c,cy,10.9f));
+                add(keyIdCapture,"Shutter",I::legend,box(c,118,18,13,12.9f));
+                buttons.back().section=DeviceControlSection::sliderBase;
+                finish(zire71StripHeight,1,20,11);
+                profile.sliderHeight=zire71SliderHeight;
+                return;
+            }
+            case S::zire72: {
+                // Pills in stacked pairs, their inner ends cut in towards the five-way. Traced on the right.
+                const KeyTrace& q=zire72Map;
+                front({{c,113},{230,110},{284,103},{324,87.6f,0}});
+                const auto top=q.outline({{838,118,10},{1356,118,14.5f},{1356,304,14.5f},{922,304,27},{832,208,20}},1100,210);
+                const auto low=q.outline({{920,376,27},{1336,376,11},{1336,462,20},{1228,559,27},{828,559,14},{828,470,20}},1090,468);
+                add(keyIdHard1,"Calendar",I::calendar,keyMirrored(top,c));
+                add(keyIdHard2,"Contacts",I::contacts,keyMirrored(low,c));
+                add(keyIdHard3,"Music",I::music,low);
+                add(keyIdHard4,"Camera",I::media,top);
+                constexpr float cy=57;
+                pad(cy,m.oval(c,cy,55.6f,38.4f,3.5f),box(c,cy,23,16.4f,10));
+                t.body.push_back(m.oval(c,cy,41.5f,28.6f,3.5f));
+                finish(114,1,25,10);
+                return;
+            }
+            default: break;
+        }
+        const bool tx=style==S::tx,t5=style==S::tungstenT5,e2=style==S::e2;
+        const int height=t5 ? 112 : e2 ? 96 : 100;
+        const float cy=height-46.f;
+        front({{c,height-0.4f},{210,cy+44},{260,cy+38},{324,cy+24.8f,0}});
+        t.body.push_back(both({{c,-80,0},{wide,-80,0},{wide,cy-23.6f,0},{c+49,cy-23.6f,7.5f},{c+49,cy+36.5f,26},{c,cy+36.5f}},cy));
+        const float x[4]={c-116.5f,c-76.3f,c+76.3f,c+116.5f};
+        const char* const names[4]={t5 || tx ? "Home" : e2 ? "Calendar" : "Date Book",t5 || tx ? "Calendar" : e2 ? "Contacts" : "Address",
+                                    t5 || tx ? "Contacts" : e2 ? "Tasks" : "To Do",tx ? "Web" : t5 ? "Files" : "Note Pad"};
+        const I icons[4]={t5 || tx ? I::home : I::calendar,t5 || tx ? I::calendar : I::contacts,
+                          t5 || tx ? I::contacts : I::tasks,tx ? I::web : t5 ? I::files : I::notes};
+        const float rim=e2 ? 2.9f : 2;
+        for(int i=0;i<4;++i) {
+            add(KeyId(keyIdHard1+i),names[i],icons[i],box(x[i],cy,17,15,11));
+            t.body.push_back(box(x[i],cy,17-rim,15-rim,11-rim));
+        }
+        pad(cy,box(c,cy,44,30,24),box(c,cy,23,13,8));
+        finish(height,1,24,8);
+    }
+    PalmOneLayout(const PalmOneLayout&)=delete;
+};
+inline const PalmOneLayout* palmOneLayout(DeviceControlStyle s) {
+    using S=DeviceControlStyle;
+    switch(s) {
+        case S::tx: {static const PalmOneLayout layout(s);return &layout;}
+        case S::e2: {static const PalmOneLayout layout(s);return &layout;}
+        case S::tungstenE: {static const PalmOneLayout layout(s);return &layout;}
+        case S::tungstenT5: {static const PalmOneLayout layout(s);return &layout;}
+        case S::zire21: {static const PalmOneLayout layout(s);return &layout;}
+        case S::zire31: {static const PalmOneLayout layout(s);return &layout;}
+        case S::zire71: {static const PalmOneLayout layout(s);return &layout;}
+        case S::zire72: {static const PalmOneLayout layout(s);return &layout;}
+        default: return nullptr;
+    }
+}
 // The fronts of the folded Nokia 9300, 9500 and E90, traced from straight-on photos: two strip units per cover screen
 // pixel, one on the E90. The bodies run on above the strip, beside the screen. The 9300's map is from its middle.
 constexpr KeyTrace nokia9300CoverMap{0.629f,0,194,0,0.629f,-622.2f},nokia9500CoverMap{1.28f,0,-322.1f,0,1.28f,-680.5f};
@@ -4711,63 +4774,13 @@ inline const TracedKeys* tracedKeys(DeviceControlStyle s) {
     if(clieTracedStyle(s))return &clieTracedLayout(s).traced;
     if(const auto* palm=palmLayout(s))return &palm->traced;
     if(const auto* other=palmOsLayout(s))return &other->traced;
+    if(const auto* one=palmOneLayout(s))return &one->traced;
     if(const auto* cover=nokiaCoverLayout(s))return &cover->traced;
     if(const auto* pocket=pocketPcLayout(s))return &pocket->traced;
     return nullptr;
 }
 
 inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
-    // App keys hit their whole pocket; the five-way entries place the direction parts. The TX's
-    // key row is 1.21 times the LCD's width, so the bar is drawn at 260 units per LCD width: a thin
-    // join under the screen, the step to the key band at 12, the five-way reaching just above it,
-    // and a curved chin.
-    static const DeviceButton tx[] = {
-        {keyIdHard1, {2,26,38,35}, "Home", DeviceControlIcon::home},
-        {keyIdHard2, {50,26,38,35}, "Calendar", DeviceControlIcon::calendar},
-        {keyIdHard3, {232,26,38,35}, "Contacts", DeviceControlIcon::contacts},
-        {keyIdHard4, {280,26,38,35}, "Web", DeviceControlIcon::web},
-        {keyIdUp, {150,10,20,14}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {150,64,20,14}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {109,34,18,20}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {193,34,18,20}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {132,29,56,29}, "Select", DeviceControlIcon::select},
-    };
-    static const DeviceControlProfile txProfile{320,100,tx,std::size(tx),{106,7,108,73},24,{132,29,56,29},
-                                                DeviceControlStyle::tx,0.3f,1,10};
-    // E2: app keys hard1-4 open Calendar, Contacts, Tasks and Note Pad, in pairs on one line either
-    // side of a rounded five-way, with a rounded select key. The key row is 1.21 times the LCD's
-    // width, so the bar is drawn at 261 units per LCD width, with the step to the key band at 14,
-    // a gap of body between the silkscreen and the five-way, and a curved chin.
-    static const DeviceButton e2[] = {
-        {keyIdHard1, {4,25,40,36}, "Calendar", DeviceControlIcon::calendar},
-        {keyIdHard2, {50,25,40,36}, "Contacts", DeviceControlIcon::contacts},
-        {keyIdHard3, {230,25,40,36}, "Tasks", DeviceControlIcon::tasks},
-        {keyIdHard4, {276,25,40,36}, "Note Pad", DeviceControlIcon::notes},
-        {keyIdUp, {150,10,20,14}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {150,63,20,14}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {105,33,18,20}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {197,33,18,20}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {132,26,56,34}, "Select", DeviceControlIcon::select},
-    };
-    static const DeviceControlProfile e2Profile{320,96,e2,std::size(e2),{102,9,116,68},24,{132,26,56,34},
-                                                DeviceControlStyle::e2,0.27f,1,12};
-    // Zire 72: pill-shaped app keys in stacked pairs, Calendar over Contacts on the left and
-    // Camera over Music on the right, round a rounded-square five-way with a rounded-rectangle
-    // select key. The ROM opens RealOne on hard3 and Camera on hard4. Measured at 320 units per
-    // LCD width, in one body colour from the silkscreen down to a gently curved lower edge.
-    static const DeviceButton zire72[] = {
-        {keyIdHard1, {8,20,84,31}, "Calendar", DeviceControlIcon::calendar},
-        {keyIdHard2, {8,61,84,31}, "Contacts", DeviceControlIcon::contacts},
-        {keyIdHard3, {228,61,84,31}, "Music", DeviceControlIcon::music},
-        {keyIdHard4, {228,20,84,31}, "Camera", DeviceControlIcon::media},
-        {keyIdUp, {150,23,20,14}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {150,80,20,12}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {107,48,18,20}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {195,48,18,20}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {136,42,48,33}, "Select", DeviceControlIcon::select},
-    };
-    static const DeviceControlProfile zire72Profile{320,114,zire72,std::size(zire72),{103,19,114,78},25,{136,42,48,33},
-                                                    DeviceControlStyle::zire72,0.5f,1,10};
     // CLIE PEG-TG50: round Home and Graffiti keys at the ends of the app row, five slim keys in
     // a raised bar between them (Date Book, Address, the scroll rocker split across its middle,
     // To Do, Memo Pad), then the QWERTY keyboard. The Jog Dial and Back sit beside
@@ -5042,22 +5055,6 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     };
     static const DeviceControlProfile hp360lxProfile{640,266,hp360lx,std::size(hp360lx),{0,0,0,0},0,{0,0,0,0},
                                                      DeviceControlStyle::hp360lx,0.22f,1,0,266};
-    // Zire 31 on a 160-wide screen, 2 units per pixel: a raised panel on the blue body with
-    // Calendar and Contacts as rounded keys either side of a black rounded-square five-way with
-    // a pill select key, and the power key with its green light left of the panel. The power key
-    // sits outside the LCD's width, so the bar is drawn at 266 units per LCD width.
-    static const DeviceButton zire31[] = {
-        {keyIdPower, {2,44,28,44}, "Power", DeviceControlIcon::power},
-        {keyIdHard1, {54,40,42,52}, "Calendar", DeviceControlIcon::calendar},
-        {keyIdHard2, {224,40,42,52}, "Contacts", DeviceControlIcon::contacts},
-        {keyIdUp, {150,28,20,14}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {150,90,20,14}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {116,56,18,20}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {186,56,18,20}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {141,55,38,21}, "Select", DeviceControlIcon::select},
-    };
-    static const DeviceControlProfile zire31Profile{320,146,zire31,std::size(zire31),{112,24,96,83},24,{141,55,38,21},
-                                                    DeviceControlStyle::zire31,0.3f,2};
     // Palm Z22: white Calendar and Contacts keys are the ends of one long capsule with the oval
     // five-way ring over its middle; the power key and its green light sit at the left edge.
     // Measured at 293 units per LCD width.
@@ -5377,9 +5374,9 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         return p;
     }();
     switch(art) {
-        case DeviceArt::tx: return txProfile;
-        case DeviceArt::e2: return e2Profile;
-        case DeviceArt::zire72: return zire72Profile;
+        case DeviceArt::tx: return palmOneLayout(DeviceControlStyle::tx)->profile;
+        case DeviceArt::e2: return palmOneLayout(DeviceControlStyle::e2)->profile;
+        case DeviceArt::zire72: return palmOneLayout(DeviceControlStyle::zire72)->profile;
         case DeviceArt::m515: return palmLayout(DeviceControlStyle::m515)->profile;
         case DeviceArt::iiix: return palmLayout(DeviceControlStyle::iiix)->profile;
         case DeviceArt::m125: return palmLayout(DeviceControlStyle::m125)->profile;
@@ -5400,7 +5397,7 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::t415: return t415Profile;
         case DeviceArt::treo650: return treoControls(art);
         case DeviceArt::treo650Sprint: return treoControls(art);
-        case DeviceArt::zire31: return zire31Profile;
+        case DeviceArt::zire31: return palmOneLayout(DeviceControlStyle::zire31)->profile;
         case DeviceArt::palmZ22: return palmZ22Profile;
         case DeviceArt::pilotProfessional: return palmLayout(DeviceControlStyle::pilot)->profile;
         case DeviceArt::pilotPersonal: return palmLayout(DeviceControlStyle::pilotPersonal)->profile;
@@ -5519,16 +5516,16 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::nokiaN800: return maemoControls(MaemoModel::n800);
         case DeviceArt::nokiaN810: return maemoControls(MaemoModel::n810);
         case DeviceArt::nokiaN900: return maemoControls(MaemoModel::n900);
-        case DeviceArt::tungstenE: return tungstenEControls();
-        case DeviceArt::zire21: return zire21Controls();
-        case DeviceArt::zire71: return zire71Controls();
+        case DeviceArt::tungstenE: return palmOneLayout(DeviceControlStyle::tungstenE)->profile;
+        case DeviceArt::zire21: return palmOneLayout(DeviceControlStyle::zire21)->profile;
+        case DeviceArt::zire71: return palmOneLayout(DeviceControlStyle::zire71)->profile;
         case DeviceArt::treo600: return treoControls(art);
         case DeviceArt::tungstenC: return tungstenCControls();
         case DeviceArt::tungstenT3: return tungstenT3Controls();
         // The NX60 is the NX70V's body without the camera, which isn't drawn.
         case DeviceArt::nx60: return nx70vProfile;
         case DeviceArt::nx73v: case DeviceArt::nx80v: case DeviceArt::nz90: return nxControls(art);
-        case DeviceArt::tungstenT5: return tungstenT5Controls();
+        case DeviceArt::tungstenT5: return palmOneLayout(DeviceControlStyle::tungstenT5)->profile;
         case DeviceArt::lifeDrive: return lifeDriveControls();
         case DeviceArt::treo680: return treoControls(art);
         case DeviceArt::treo700p: return treoControls(art);
