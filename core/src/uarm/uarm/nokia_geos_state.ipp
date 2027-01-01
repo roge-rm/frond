@@ -7,6 +7,8 @@ constexpr uint32_t BoardStateWithClockAlert = 11;
 constexpr uint32_t BoardStateWithE3g = 12;
 constexpr uint32_t BoardStateWithCoverHistory = 13;
 constexpr uint32_t BoardStateWithCoverMemory = 14;
+constexpr uint32_t BoardStateWithSim = 15;
+constexpr uint32_t BoardStateWithRetries = 16;
 constexpr uint32_t BoardStateWithData = 8;
 constexpr uint32_t BoardStateWithVoice = 7;
 constexpr uint32_t BoardStateBeforeVoice = 6;
@@ -45,6 +47,8 @@ template <class Archive> void Board::stateFields(Archive& a, uint32_t version) {
     externalUart.SaveLoad(a, true);
     a.DoBool(externalIrq);
     phone.stateFields(a);
+    if (version >= BoardStateWithSim) sim.stateFields(a, version == BoardStateWithSim);
+    else if constexpr (Archive::loading) sim = {};
     a.DoBuffer(csc.data(), csc.size());
     a.DoBool(lidOpened).DoBool(lidNmi).Do16(coverKeys).Do8(coverLength)
         .Require(coverKeys < (1u << 13) && coverLength <= coverDigits.size(), "9110 cover keypad");
@@ -130,6 +134,11 @@ template <class Archive> void Board::stateFields(Archive& a, uint32_t version) {
     } else if constexpr (Archive::loading) {
         for (auto& entries : coverHistory) entries.clear();
     }
+    if (version >= BoardStateWithSim) {
+        a.DoString(offeredText, 180).Require(smsOffered || offeredText.empty(), "GEOS cover SMS offer");
+    } else if constexpr (Archive::loading) {
+        offeredText.clear();
+    }
     if (version >= BoardStateWithCoverMemory) {
         a.DoBool(silent);
         for (auto* list : {&coverBook, &coverMessages}) {
@@ -165,12 +174,15 @@ template <class Archive> void Board::stateFields(Archive& a, uint32_t version) {
 }
 
 std::vector<uint8_t> Board::saveState() {
+    // Live mailbox IDs cannot follow a saved machine to another mailbox.
+    if ((smsOffered && voiceLine.RoutedSmsOffered()) || voiceLine.ReceiptPending()) return {};
     std::vector<uint8_t> bytes;
     const auto section = isE3g() ? E3gBoardSection : BoardSection;
     // Saves without call history still open in earlier 9110 builds.
     const bool history = std::any_of(coverHistory.begin(), coverHistory.end(),
                                      [](const auto& entries) { return !entries.empty(); });
-    const auto version = silent || !coverBook.empty() || !coverMessages.empty() ? BoardStateWithCoverMemory :
+    const auto version = sim.changed() || !offeredText.empty() ? BoardStateWithRetries :
+                         silent || !coverBook.empty() || !coverMessages.empty() ? BoardStateWithCoverMemory :
                          isE3g() || history ? BoardStateWithCoverHistory : BoardStateWithClockAlert;
     StateContainerWriter archive(bytes, version, stateLayoutMix(14695981039346656037ull, section), 0);
     auto payload = archive.begin(section, version);
@@ -183,7 +195,7 @@ std::vector<uint8_t> Board::saveState() {
 bool Board::loadState(const std::vector<uint8_t>& bytes) {
     StateContainerReader archive;
     const auto sectionId = isE3g() ? E3gBoardSection : BoardSection;
-    const auto version = BoardStateWithCoverMemory;
+    const auto version = BoardStateWithRetries;
     const auto layout = isE3g() ? stateLayoutMix(14695981039346656037ull, sectionId) : BoardLayout;
     const size_t coverHistoryBytes = coverHistory.size() * (1 + coverHistoryLength * (4 + coverNumberLength));
     const size_t otherStateLimit = 16384 + coverHistoryBytes + coverHistoryLength * (180 + 12 + 8);
@@ -235,9 +247,11 @@ void Board::powerCycle() {
     reset.coverBook = coverBook;
     reset.coverMessages = coverMessages;
     reset.silent = silent;
+    reset.sim = sim;
+    reset.sim.powerCycle();
     std::vector<uint8_t> bytes;
     StateWriter writer(bytes);
-    const auto version = BoardStateWithCoverMemory;
+    const auto version = BoardStateWithRetries;
     reset.stateFields(writer, version);
     StateReader reader(bytes.data(), bytes.size());
     stateFields(reader, version);

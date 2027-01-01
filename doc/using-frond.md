@@ -717,6 +717,10 @@ Use the lid button to switch between the GEOS keyboard and cover keypad. In the 
 
 On the cover, use the left soft key to open the phone menu, the arrows to move and the right soft key to go back. Choose **Dialled**, **Received** or **Missed**, then press **Call** to dial the displayed number. **ABC** shows help. The cover keeps its recent calls with the machine. To try a call locally, choose **Frond test phone** under **Phone peer** in the machine settings and dial `12025550102` from the cover.
 
+Enter a number on the cover, open **Menu → Phone book** and choose **Save**. To delete a saved number, select it, press **Clear** and confirm. **Messages** shows recent incoming texts. Use the arrows to change messages and **More** to read the next part. **Ring** switches the ringtone on or off. The phone book and messages stay with the machine.
+
+The virtual SIM starts with PIN `1234`. Frond saves the PIN with the machine, so use a test PIN. The SIM number list comes from the cover phone book.
+
 To send a local fax, open **Fax → Write fax**, add a recipient and press **Send**. Sent and received pages appear under **Messaging Centre → Faxes**. To receive a local test fax in the standalone runner, launch it with `--nokia-fax-input PAGE.g3` and answer the fax on the Communicator. Supply the raw Group 3 data for one page. The calls stay inside Frond.
 
 Open the lid during a call to continue in Telephone.
@@ -736,6 +740,10 @@ Choose the matching model in **Add machine** and select its stock 4 MiB PDA flas
 On a new machine with a blank user disk, hold **Shift+Tab+F** during boot, confirm the stock format prompt and follow setup after the reboot. The format erases the user disk. Only use the chord on a new machine or when you intend to clear its files.
 
 Use the lid button to switch between the GEOS keyboard and the cover keypad. On the standalone runner, press **F11**. A saved machine reopens with its lid in the same position. You can switch between **Fast** and **Exact** in the machine settings.
+
+Enter a number on the cover, open **Menu → Phone book** and choose **Save**. To delete a saved number, select it, press **Clear** and confirm. **Messages** shows recent incoming texts. Use the arrows to change messages and **More** to read the next part. **Ring** switches the ringtone on or off. The phone book and messages stay with the machine.
+
+The virtual SIM starts with PIN `1234`. Frond saves the PIN with the machine, so use a test PIN. The SIM holds up to 20 contacts separately from the cover phone book.
 
 To use a memory card, choose a raw **MMC image** when adding the machine. On the standalone runner, pass it with `--sd` when starting a new machine. Frond copies the image, attaches it as drive A: and keeps the card with that machine. To change cards later, stop the machine and choose **Change MMC…** or **Remove MMC…** from its menu. Frond saves the outgoing card as a raw image before changing the machine. The next start is a cold boot.
 

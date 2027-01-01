@@ -44,6 +44,12 @@ public:
     }
     uint32_t mmcReadBlocks() const { return mmc.readBlocks(); }
     uint32_t mmcWrittenBlocks() const { return mmc.writtenBlocks(); }
+    bool phoneBusy() const {
+        return smsOffered || smsSubmitReply || voiceLine.ReceiptPending() || guestVoiceSlot ||
+               voiceLine.State() != frondRadio::PhoneLine::Call::Idle;
+    }
+    void pausePhoneLink(bool paused) { phoneLinkPaused = paused; }
+    bool suspended() const { return isE3g() ? (e3gPorts[0xcae] & 0x80) && cpu.state().halted : scSuspended(); }
     uint64_t cycles() const { return timerCycles; }
     uint64_t Time() override { return timerCycles * 1000 / (cpuClock() / 1000000); }
     bool SetHooks(const SerialHostHooks* hooks) override;
@@ -220,6 +226,7 @@ private:
     void pollCircuitData();
     void resetCircuitData();
     RbusPeer phone;
+    Sim sim;
     BatteryPower hostBattery;
     bool batteryEnabled = false, batteryReady = false, batteryPending = false;
     bool batteryReported = false;
@@ -229,6 +236,7 @@ private:
     frondRadio::PhoneLine voiceLine;
     uint8_t smsSubmitReply = 0;
     uint8_t smsReady = 0;
+    bool phoneLinkPaused = false;
     bool smsOffered = false;
     uint64_t smsRetryAt = 0;
     void pollSms();
@@ -276,7 +284,7 @@ private:
     uint16_t coverKeys = 0;
     uint8_t coverLength = 0;
     std::array<uint8_t, 12> coverDigits{};
-    enum class CoverPage : uint8_t { dial, menu, number, calls, help, book, messages, sim, ring };
+    enum class CoverPage : uint8_t { dial, menu, number, calls, help, book, messages, sim, ring, erase };
     static constexpr size_t coverOptions = 8;
     std::vector<std::string> coverBook, coverMessages;
     std::string offeredText;
@@ -313,6 +321,8 @@ private:
     uint64_t clockAlertAt = UINT64_MAX;
     void resetSpeakerOutput();
     uint64_t ticks() const;
+    bool scSuspended() const { return !isE3g() && (csc[0x41] & 7) == 5; }
+    void resumeSc();
     void keyboardEvent(uint8_t cause);
     uint32_t decodeAddress(uint32_t address) const;
     uint8_t readByte(uint32_t address) const;

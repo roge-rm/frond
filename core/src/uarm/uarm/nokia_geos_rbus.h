@@ -1,5 +1,7 @@
 #pragma once
 
+#include "nokia_geos_sim.h"
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -236,20 +238,11 @@ public:
         return sendEci(8001, fields.data(), fields.size());
     }
 
-    void answerEmptyVirtualSimQuery() {
-        if (wire != Wire::E3g || lastEciFieldCount()) return;
-        if (eciId == 13001) {
-            // Card present and ready. The remaining SIM information strings are empty.
-            constexpr std::array<uint8_t, 8> info{1, 1};
-            sendEci(13002, info.data(), info.size());
-        } else if (eciId == 12060) {
-            constexpr std::array<uint8_t, 2> pinStatus{1, 0};
-            sendEci(12062, pinStatus.data(), pinStatus.size());
-        } else if (eciId == 6017) {
-            // Successful phonebook query with no slots or records on the virtual card.
-            constexpr std::array<uint8_t, 5> memory{1};
-            sendEci(6018, memory.data(), memory.size());
-        }
+    void answerVirtualSimQuery(Sim& sim, const std::vector<std::string>& book = {}) {
+        sim.answer(wire == Wire::Fbus, eciId, lastEciFields(), lastEciFieldCount(),
+                   [&](unsigned id, const std::vector<uint8_t>& fields) {
+                       return sendEci(id, fields.data(), fields.size());
+                   }, book);
     }
 
     bool lastEciStartsClockAlert() const {

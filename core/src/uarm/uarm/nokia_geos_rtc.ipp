@@ -30,6 +30,7 @@ void Board::setRtcIrq() {
     if (cmos[0x0c] & cmos[0x0b] & 0x70) {
         cmos[0x0c] |= RtcIrq;
         if (!old) slave.pending |= 1;
+        if ((cmos[0x0c] & cmos[0x0b] & RtcAlarm) && (csc[0x52] & 2)) resumeSc();
         if (isE3g() && (cmos[0x0c] & cmos[0x0b] & RtcAlarm) &&
             !(slave.mask & 1) && !(master.mask & 4)) e3gPorts[0xcae] &= ~0x80;
     }

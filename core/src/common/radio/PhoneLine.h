@@ -42,6 +42,8 @@ public:
     std::optional<std::vector<uint8_t>> PendingSms(uint64_t now);
     void AcceptSms();
     void RejectSms();
+    bool RoutedSmsOffered() const { return offered && routed.has_value(); }
+    bool ReceiptPending() const { return pendingReceipt.has_value(); }
     void ClearMessages() {
         inbox.clear();
         pendingReceipt.reset();

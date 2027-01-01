@@ -326,7 +326,7 @@ void Board::receivePhoneByte(uint8_t byte) {
         resetCircuitData();
     }
     if (phone.eciReceived() != eci) {
-        if (voiceLine.Connected()) phone.answerEmptyVirtualSimQuery();
+        if (voiceLine.Connected()) phone.answerVirtualSimQuery(sim, coverBook);
         const auto count = phone.lastEciFieldCount();
         if (phone.lastEciStartsClockAlert()) {
             flushSpeaker();
@@ -353,14 +353,15 @@ void Board::receivePhoneByte(uint8_t byte) {
                 }
             }
             else smsRetryAt = timerCycles + 5 * cpuClock();
+            offeredText.clear();
             smsOffered = false;
         } else if (phone.lastEci() == 8101 && voiceLine.Connected() && !smsSubmitReply) {
             const auto message = sms::submit(phone.lastEciFields(), phone.lastEciFieldCount(), e3g);
             using Result = frondRadio::MessagingRouter::Result;
-            smsSubmitReply = !message.empty() && voiceLine.SendSms(message) == Result::Accepted ? 1 : 2;
+            smsSubmitReply = !phoneLinkPaused && !message.empty() && voiceLine.SendSms(message) == Result::Accepted ? 1 : 2;
         }
     }
-    if (!voiceLine.Linked()) return;
+    if (phoneLinkPaused || !voiceLine.Linked()) return;
     if (phone.eciReceived() != eci && phone.lastEci() == 2012 && phone.lastEciFieldCount() == 1 &&
         guestVoiceSlot && phone.lastEciFields()[0] == guestVoiceSlot && voiceLine.Answer()) {
         rememberCoverCall(CoverCallKind::received, voiceLine.PeerNumber());
@@ -403,7 +404,7 @@ void Board::pollBattery() {
 
 void Board::pollVoice() {
     voiceDeadline = timerCycles + cpuClock() / 100;
-    if (!phonePowered || timerCycles < phoneDeadline) return;
+    if (phoneLinkPaused || !phonePowered || timerCycles < phoneDeadline) return;
     using Call = frondRadio::PhoneLine::Call;
     // Send a pending release before accepting a new call for the same slot.
     if (voiceLine.State() != Call::Idle || !guestVoiceSlot) {
@@ -643,7 +644,7 @@ void Board::flushSpeaker() {
         return;
     }
     const auto& timer = timers[2];
-    const bool enabled = (ppi & 3) == 3 && timer.loaded;
+    const bool enabled = (ppi & 3) == 3 && timer.loaded && !scSuspended();
     const uint64_t alertStart = clockAlertAt == UINT64_MAX ? UINT64_MAX : speakerFramesBefore(clockAlertAt, cpuClock());
     while (speakerFrame < end) {
         const uint64_t pitTick = speakerFrame * pitClock() / SpeakerRate;
@@ -856,6 +857,12 @@ void Board::write(uint32_t address, unsigned bytes, uint32_t value) {
     }
 }
 
+void Board::resumeSc() {
+    if (!scSuspended()) return;
+    flushSpeaker();
+    csc[0x41] = 5 << 3;
+}
+
 void Board::keyboardEvent(uint8_t cause) {
     if (isE3g()) {
         if (cause == 0x10) {
@@ -864,6 +871,7 @@ void Board::keyboardEvent(uint8_t cause) {
         }
         return;
     }
+    if (cause == 0x10 && (csc[0x52] & 0x40)) resumeSc();
     if (!(csc[0x91] & cause)) return;
     csc[0x95] |= cause;
     if ((csc[0x98] & 8) && (csc[0x9d] & 4)) keyboardNmi = true;
@@ -892,6 +900,8 @@ void Board::setLidOpen(bool open) {
         e3gPowerEvent(0);
         return;
     }
+    const unsigned trigger = (csc[0x50] >> 2) & 3;
+    if ((csc[0x50] & 2) && open == (trigger == 0 || trigger == 3)) resumeSc();
     const uint8_t edge = open ? 8 : 4;
     if (csc[0x90] & edge) {
         csc[0x94] |= edge;
@@ -926,9 +936,9 @@ void Board::setCoverKey(char key, bool pressed) {
     if (coverKeys & bit) return;
     coverKeys |= bit;
     if (coverPage != CoverPage::dial) {
+        if (isE3g() && sim.isLocked() && coverPage == CoverPage::book) { closeCoverMenu(); return; }
         if (index == 12 && coverPage == CoverPage::book && !coverLength && !coverBook.empty()) {
-            coverBook.erase(coverBook.begin() + coverCallIndex);
-            coverCallIndex = 0;
+            coverPage = CoverPage::erase;
         } else if (index == 12) closeCoverMenu();
         return;
     }
@@ -980,6 +990,7 @@ void Board::setCoverButton(CoverButton button, bool pressed) {
         if (coverPage == CoverPage::help) coverPage = coverHelpFrom;
         else if (coverPage == CoverPage::dial) coverPage = CoverPage::number;
         else if (coverPage == CoverPage::menu) closeCoverMenu();
+        else if (coverPage == CoverPage::erase) coverPage = CoverPage::book;
         else coverPage = CoverPage::menu;
         return;
     }
@@ -992,6 +1003,12 @@ void Board::setCoverButton(CoverButton button, bool pressed) {
             coverPage = pages[coverSelection];
             coverOffset = 0;
             coverCallIndex = 0;
+        } else if (isE3g() && sim.isLocked() && coverPage == CoverPage::book) {
+            return;
+        } else if (coverPage == CoverPage::erase) {
+            coverBook.erase(coverBook.begin() + coverCallIndex);
+            coverCallIndex = 0;
+            coverPage = CoverPage::book;
         } else if (coverPage == CoverPage::ring) {
             flushSpeaker();
             silent = !silent;
@@ -1038,7 +1055,7 @@ void Board::coverCall(bool end) {
         closeCoverMenu();
         return;
     }
-    if (!phonePowered || !voiceLine.Linked()) return;
+    if (phoneLinkPaused || !phonePowered || !voiceLine.Linked()) return;
     if (end) {
         if (voiceLine.State() == Call::Idle) {
             coverDigits.fill(0);
@@ -1055,6 +1072,7 @@ void Board::coverCall(bool end) {
         constexpr std::string_view digits = "0123456789*#";
         std::string number;
         if (coverPage == CoverPage::calls || coverPage == CoverPage::book) {
+            if (isE3g() && sim.isLocked() && coverPage == CoverPage::book) return;
             if (coverCallIndex >= coverCallList().size()) return;
             number = coverCallList()[coverCallIndex];
         } else {
@@ -1122,6 +1140,11 @@ std::array<uint8_t, Board::coverWidth * Board::coverHeight> Board::coverFrame() 
                 if (voiceLine.Number().empty()) text(1, 15, "NO LINE");
                 else number(voiceLine.Number());
                 break;
+            case CoverPage::erase:
+                text(1, 2, "DELETE");
+                number(coverBook[coverCallIndex]);
+                text(1, 31, "YES");
+                break;
             case CoverPage::ring:
                 text(1, 2, "RING");
                 text(1, 15, silent ? "SILENT" : "ON");
@@ -1129,7 +1152,8 @@ std::array<uint8_t, Board::coverWidth * Board::coverHeight> Board::coverFrame() 
                 break;
             case CoverPage::sim:
                 text(1, 2, "SIM");
-                if (!voiceLine.Connected()) text(1, 15, "NO LINE");
+                if (sim.isLocked()) text(1, 15, "PIN LOCK");
+                else if (!voiceLine.Connected()) text(1, 15, "NO LINE");
                 else {
                     text(1, 14, frondRadio::VirtualSim::operatorName);
                     text(1, 21, frondRadio::VirtualSim::operatorCode);
@@ -1145,6 +1169,10 @@ std::array<uint8_t, Board::coverWidth * Board::coverHeight> Board::coverFrame() 
                 }
                 break;
             case CoverPage::book:
+                if (isE3g() && sim.isLocked()) {
+                    text(1, 15, "PIN LOCK");
+                    break;
+                }
                 if (coverLength) {
                     text(1, 2, "PHONE BOOK");
                     std::string value;
@@ -1253,6 +1281,12 @@ uint8_t Board::readCsc() const {
 }
 
 void Board::writeCsc(uint8_t value) {
+    if (cscIndex == 0x41) return;
+    if (cscIndex == 0x40) {
+        // The force register retains the request after the current mode changes.
+        flushSpeaker();
+        csc[0x41] = ((csc[0x41] & 7) << 3) | (value & 7);
+    }
     if (cscIndex == 0x21 || cscIndex == 0x31 || cscIndex == 0x32 || cscIndex == 0x33 || cscIndex == 0xc0 ||
         (cscIndex >= 0x2c && cscIndex <= 0x2f) || cscIndex == 0x36 || cscIndex == 0x37)
         invalidateReadPages();
@@ -1440,6 +1474,7 @@ x86::StepResult Board::step() {
     if (uartIrq && !phoneIrq) {
         master.pending |= 8;
         if (isE3g()) e3gPowerEvent(5);
+        else if (csc[0x54] & 8) resumeSc();
     }
     phoneIrq = uartIrq;
     if (infraredHooks.read || cableHooks.read) {
@@ -1449,7 +1484,21 @@ x86::StepResult Board::step() {
     }
     const bool externalLine = (externalUart.ModemControl() & 8) && externalUart.Irq();
     if (externalLine && !externalIrq) master.pending |= 0x10;
+    if (externalLine && !externalIrq && (csc[0x52] & 0x10)) resumeSc();
     externalIrq = externalLine;
+    if (scSuspended() && !resetPending) {
+        // RTC and phone time continue while the CPU and PIT clocks are stopped.
+        const auto previous = ticks();
+        timerCycles += 64;
+        const auto elapsed = ticks() - previous;
+        for (auto& timer : timers) timer.started += elapsed;
+        if (keyboardDeadline) keyboardDeadline += elapsed;
+        if (terminationDeadline) terminationDeadline += elapsed;
+        lastPitTick = previous + elapsed;
+        if (timerCycles >= rtcDeadline) advanceRtc();
+        if ((speakerQueue || callAudio) && timerCycles >= speakerFlushDeadline) flushSpeaker();
+        return x86::StepResult::halted;
+    }
     const auto slaveLine = slave.next();
     if (slaveLine >= 0) master.pending |= 4;
     const auto irq = master.next();
@@ -1486,6 +1535,7 @@ x86::StepResult Board::step() {
     }
     if (resetPending) {
         resetPending = false;
+        resumeSc();
         if (clockAlertAt != UINT64_MAX) {
             flushSpeaker();
             clockAlertAt = UINT64_MAX;
