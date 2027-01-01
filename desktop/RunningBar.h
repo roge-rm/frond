@@ -31,10 +31,12 @@ class RunningBar : public QToolBar {
     void pressed(RunningBar::Button button);
     // The Record button went down (true) or was let go (false).
     void recordHeld(bool down);
+    void wifiSecurityChosen(const QString& mode);
     void networkChosen(const QString& mode);
  private:
     void update();
     QMenu* machineMenu;
+    QMenu* wifiMenu{nullptr};
     QMenu* networkMenu{nullptr};
     QLabel *nameLabel, *subtitleLabel, *statusLabel;
     QTimer* statusTimer;

@@ -601,6 +601,7 @@ open class FrondActivity : SDLActivity() {
         if (device.coreDefaultsFast && machineSettings.engine == Engine.EXACT) arguments += listOf("--engine", "exact")
         val slider = MachineControl.request(device, MachineControl.Action.Slider, machineSettings.showKeyboard)
         if (slider != null) arguments += listOf(slider.name, slider.argument)
+        arguments += machineSettings.wifiSecurity.arguments(device)
         arguments += machineSettings.arguments(
             soundSupported = device.sound, tg50Controls = device.hostInput.keyboard && !device.hasSlider, jogControls = device.jogControls,
             gamepadSupported = device.hostInput.gamepad, m68k = device.runs68k, colourLcd = device.colourLcd,
@@ -1750,7 +1751,7 @@ open class FrondActivity : SDLActivity() {
             RunningMenu.Id.HIDE_BAR -> setBarShown(false)
             RunningMenu.Id.SAVE_COPY -> saveCopy(model)
             RunningMenu.Id.LOG -> model.showLog()
-            RunningMenu.Id.RESET, RunningMenu.Id.UPDATE_MODE, RunningMenu.Id.HARD_RESET, RunningMenu.Id.NETWORK -> Unit
+            RunningMenu.Id.RESET, RunningMenu.Id.UPDATE_MODE, RunningMenu.Id.HARD_RESET, RunningMenu.Id.NETWORK, RunningMenu.Id.WIFI_SECURITY -> Unit
         }
     }
 

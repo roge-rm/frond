@@ -161,11 +161,13 @@ target_link_libraries(frondcore PUBLIC slirp
 # phone and the Wi-Fi router, as libcommon-net.a on the desktop. The phone's IrDA stack
 # (common/ir) is in frondcommon.
 add_library(frondnet STATIC "${COMMON}/net/SlirpIp.cpp" "${COMMON}/net/WifiRouter.cpp" "${COMMON}/net/DesktopLink.cpp"
+    "${COMMON}/net/WifiAuthenticator.cpp" "${COMMON}/net/WifiFrames.cpp" "${FROND_REPO}/vendor/dynarmic/src/dynarmic/common/crypto/aes.cpp"
     "${COMMON}/net/LegacySyncLink.cpp" "${COMMON}/net/SerialSyncLink.cpp"
     "${COMMON}/web/K163.cpp" "${COMMON}/web/SpinCrypto.cpp" "${COMMON}/web/SpinPki.cpp"
     "${COMMON}/web/SpinSession.cpp" "${COMMON}/web/SpinTls.cpp" "${COMMON}/web/WebService.cpp"
     "${COMMON}/web/HtmlToWmlc.cpp" "${COMMON}/web/WebText.cpp" "${COMMON}/web/ImageToPbmp.cpp"
     "${COMMON}/web/StbImage.cpp")
+target_include_directories(frondnet PRIVATE "${FROND_REPO}/vendor/dynarmic/src" "${FROND_REPO}/vendor/dynarmic/externals/mcl/include")
 target_compile_options(frondnet PRIVATE -O2 -g -Wno-unused-parameter)
 target_link_libraries(frondnet PUBLIC frondcommon slirp
     "${network}/lib/libglib-2.0.a" "${network}/lib/libpcre2-8.a" "${network}/lib/libiconv.a" "${network}/lib/libintl.a" m)

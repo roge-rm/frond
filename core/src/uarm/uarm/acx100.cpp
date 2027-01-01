@@ -1,3 +1,4 @@
+#include "net/WifiLab.h"
 #include "acx100.h"
 
 #include <algorithm>
@@ -318,6 +319,7 @@ unsigned Acx100::listening() const {
 void Acx100::command(uint64_t now) {
     const uint32_t m = commandMailbox;
     const uint16_t cmd = mem16(m);
+    frondNet::WifiLab::Current().Trace("ACX100 command",cmd);
     ++commands;
     uint16_t status = 1;
     switch (cmd) {
@@ -394,6 +396,7 @@ void Acx100::command(uint64_t now) {
     }
     setMem16(m + 2, status);
     // WlanPdd probes the command interface with command 0 and polls for firmware ready.
+    frondNet::WifiLab::Current().Trace("ACX100 IRQ", irqCommand);
     irqStatus |= board == Board::nokia9500 && cmd == 0 ? irqStarted : irqCommand;
 }
 
@@ -469,7 +472,7 @@ void Acx100::transmit(uint64_t now) {
         }
         frame.resize(done);
         ++txFrames;
-        if (trace) {
+        if (trace && frondNet::WifiLab::Current().mode == "open") {
             std::string bytes;
             for (size_t i = 0; i < std::min<size_t>(frame.size(), 40); ++i) {
                 char hex[4];
@@ -547,7 +550,7 @@ bool Acx100::airReceive(const uint8_t* frame, size_t size, unsigned onChannel, u
     // WlanPdd only accepts frames that the MAC receive filter matched.
     if (board == Board::nokia9500) bytes[3] = 0x02;
     bytes[5] = 110;
-    bytes[6] = 60;
+    bytes[6] = 100 + frondNet::WifiLab::Current().signal;
     bytes[7] = 40;
     put32(bytes, 8, uint32_t(now / 1000));
     bytes.insert(bytes.end(), frame, frame + size);

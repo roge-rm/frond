@@ -28,6 +28,7 @@ class ClieTjWifi : public Imx1CardPort {
         }
         if (!router || (wasLinked && !card.linkUp())) {
             router = std::make_unique<frondNet::WifiRouter>();
+            router->Wireless();
             if (!router->Valid()) {
                 stop();
                 return;

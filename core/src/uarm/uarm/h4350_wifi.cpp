@@ -61,6 +61,7 @@ bool PcmciaAcxWifi::Attach(ArmMem* mem, PxaGpio* pins, SoC& machine, Reschedule 
         if (soc->networkSimulation.Frozen()) return;
         if (hostDropPending) DropHost();
         if (!router) router = std::make_unique<frondNet::WifiRouter>();
+        router->Wireless();
         router->Input(data, size, soc->GetTime());
         pollAt = soc->GetTime();
     };
@@ -139,7 +140,7 @@ void PcmciaAcxWifi::Service(uint64_t now) {
         for (unsigned i = 0; i < 64 && router->Receive(frame); ++i)
             ap.ethernetIn(frame.data(), frame.size(), now);
     }
-    if (apEnabled) ap.advance(now, chip.listening() == WifiAccessPoint::apChannel);
+    if (apEnabled) ap.advance(now, chip.listening() == WifiAccessPoint::channelNumber());
     UpdatePins();
 }
 
@@ -147,7 +148,7 @@ uint64_t PcmciaAcxWifi::NextEvent() const {
     if (!Live()) return UINT64_MAX;
     if (!apEnabled) return chip.nextEvent();
     const uint64_t poll = soc->networkSimulation.Frozen() || hostDropPending ? UINT64_MAX : pollAt;
-    return std::min({poll, chip.nextEvent(), ap.nextEvent(chip.listening() == WifiAccessPoint::apChannel)});
+    return std::min({poll, chip.nextEvent(), ap.nextEvent(chip.listening() == WifiAccessPoint::channelNumber())});
 }
 
 bool PcmciaAcxWifi::Access(void* context, uint32_t address, uint_fast8_t size, bool write, void* data) {

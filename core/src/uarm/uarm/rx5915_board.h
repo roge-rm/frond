@@ -129,6 +129,14 @@ class Rx5915Board final : private S3c2410BoardBus {
     // Wi-Fi: whether Frond's network is on the air, and the network's frames. The guest's go to the machine's
     // wifiEthernetOut.
     void setWifiNetwork(bool on);
+    void dropWifiLink() {
+        wifi.dropLink();
+        wifiLine();
+    }
+    void attachWifiSecurity(libertas::Security& ap) {
+        security = &ap;
+        wifi.attachSecurity(ap);
+    }
     void wifiEthernetIn(const uint8_t* frame, size_t size);
     const LibertasGspi& wifiChip() const { return wifi; }
 
@@ -197,6 +205,7 @@ class Rx5915Board final : private S3c2410BoardBus {
     SirfGps gps;
     S3cSpi spi;
     LibertasGspi wifi;
+    libertas::Security* security{};
     bool wifiLineWas{true};
     Bcm2045Usb bluetooth;
     // When the Bluetooth chip got its power, UINT64_MAX once it has started.

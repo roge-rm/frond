@@ -19,6 +19,7 @@ namespace omap3430 {
 class Wl1251 {
 public:
     Wl1251() {
+        ap.linkLost = [this] { loseLink(); };
         ap.toStation = [this](const uint8_t* bytes, size_t length, unsigned ch, uint64_t now) {
             return !linkLossPending && receive(bytes, length, ch, now);
         };
@@ -30,20 +31,12 @@ public:
     bool setNetwork(bool enabled) {
         if (enabled && !router) {
             auto candidate = std::make_unique<frondNet::WifiRouter>();
+            candidate->Wireless();
             if (!candidate->Valid()) return false;
             router = std::move(candidate);
             pollAt = nowNs;
         } else if (!enabled && router) {
-            if (ap.associated()) {
-                // The stock driver filters beacons. Notify it before dropping the AP state.
-                event(1 << 7);
-                std::copy_n(ap.stationAddress(), 6, linkLoss.begin() + 4);
-                std::copy_n(WifiAccessPoint::bssid, 6, linkLoss.begin() + 10);
-                std::copy_n(WifiAccessPoint::bssid, 6, linkLoss.begin() + 16);
-                linkLoss[24] = 3;  // The station is leaving the virtual BSS.
-                linkLossPending = true;
-                notifyLinkLoss();
-            }
+            if (ap.associated()) loseLink();
             router.reset();
             pollAt = never;
             ap.reset();
@@ -228,6 +221,7 @@ private:
     void command() {
         auto* box = memory.data() + commandBox;
         const unsigned op = load16(box), element = load16(box + 4);
+        frondNet::WifiLab::Current().Trace("WL1251 command",op);
         unsigned status = 1;
         switch (op) {
             case 1: interrogate(box, element); break;
@@ -248,8 +242,8 @@ private:
                 scanning = true;
                 const unsigned channels = std::min(unsigned(box[14]), 16u);
                 for (unsigned i = 0; i < channels; ++i)
-                    if (box[52 + 20 * i + 16] == WifiAccessPoint::apChannel && router)
-                        ap.tuned(WifiAccessPoint::apChannel, nowNs);
+                    if (box[52 + 20 * i + 16] == WifiAccessPoint::channelNumber() && router)
+                        ap.tuned(WifiAccessPoint::channelNumber(), nowNs);
                 break;
             }
             case 9:
@@ -269,6 +263,7 @@ private:
             default: status = 2; break;
         }
         store16(box + 2, status);
+        frondNet::WifiLab::Current().Trace("WL1251 IRQ", 1 << 9);
         interrupt |= 1 << 9;
     }
 
@@ -311,6 +306,17 @@ private:
         notifyLinkLoss();
     }
 
+    void loseLink() {
+        // The stock driver filters beacons. Notify it before dropping the AP state.
+        event(1 << 7);
+        std::copy_n(ap.stationAddress(), 6, linkLoss.begin() + 4);
+        std::copy_n(ap.associatedAddress(), 6, linkLoss.begin() + 10);
+        std::copy_n(ap.associatedAddress(), 6, linkLoss.begin() + 16);
+        linkLoss[24] = 3;  // The station is leaving the virtual BSS.
+        linkLossPending = true;
+        notifyLinkLoss();
+    }
+
     void notifyLinkLoss() {
         if (linkLossPending && receive(linkLoss.data(), linkLoss.size(), channel, nowNs))
             linkLossPending = false;
@@ -327,7 +333,7 @@ private:
         store16(packet + 6, 1 | (((rxCounter + 1) & 3) << 11));
         packet[9] = 0x0a;
         packet[11] = ch;
-        packet[13] = uint8_t(-46);
+        packet[13] = uint8_t(frondNet::WifiLab::Current().signal - 6);
         packet[14] = 72;
         packet[15] = 46;
         std::copy_n(bytes, length, packet + rxHeader);

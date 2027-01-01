@@ -276,13 +276,13 @@ bool HheBcmCf::advance(uint64_t elapsedNs) {
     if (!powered) return false;
     const bool previousIrq = irq();
     now += elapsedNs;
-    if (networkAvailable) ap.advance(now, receiving() && channel == WifiAccessPoint::apChannel);
+    if (networkAvailable) ap.advance(now, receiving() && channel == WifiAccessPoint::channelNumber());
     return irq() != previousIrq;
 }
 
 uint64_t HheBcmCf::idleAdvanceLimitNs() const {
     if (!powered || !networkAvailable) return UINT64_MAX;
-    const auto at = ap.nextEvent(receiving() && channel == WifiAccessPoint::apChannel);
+    const auto at = ap.nextEvent(receiving() && channel == WifiAccessPoint::channelNumber());
     return at == UINT64_MAX ? at : (at > now ? at - now : 1);
 }
 
@@ -315,7 +315,7 @@ bool HheBcmCf::queueRx(const uint8_t* frame, size_t size, unsigned rxChannel) {
         packet[at + 1] = value >> 8;
     };
     put16(0, uint16_t(size + 10)); // PLCP, frame and FCS.
-    packet[6] = 48;              // RSSI on the virtual link.
+    packet[6] = std::max(0, 88 + frondNet::WifiLab::Current().signal);              // RSSI on the virtual link.
     put16(14, uint16_t(now / 1000));
     put16(16, uint16_t((channel << 3) | 1));
     packet[rxHeaderBytes] = 0x0a; // 1 Mbps CCK PLCP.
@@ -374,6 +374,7 @@ void HheBcmCf::transmitPacket(const Frame& packet) {
     if (packet.size() < txHeaderBytes + 10) return;
     if (txStatus.size() < queueLimit) {
         txStatus.push_back(uint16_t(packet[txCookieOffset] | (packet[txCookieOffset + 1] << 8)));
+        frondNet::WifiLab::Current().Trace("Broadcom IRQ", irqTxStatus);
         cores[d11][irqStatus / 4] |= irqTxStatus;
     }
     if (receiving()) ap.stationFrame(packet.data() + txHeaderBytes, packet.size() - txHeaderBytes, channel, now);

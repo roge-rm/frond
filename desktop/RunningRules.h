@@ -177,6 +177,9 @@ struct State {
     std::optional<bool> gamepad;
     bool gamepadBusy{false};
     QString microphone{"off"};  // on, off, or "off <reason>"
+    QString wifiSecurity;
+    QStringList wifiSecurityModes;
+    bool separateWifiSecurity{false};
     QString network;            // the current mode, empty before it is known
     // What holds the USB port, when it isn't free for PC Link: "USB flash drive inserted" or "USB cable connected".
     QString pcLinkUse;
