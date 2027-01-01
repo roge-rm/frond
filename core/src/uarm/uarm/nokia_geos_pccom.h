@@ -70,6 +70,8 @@ public:
     unsigned expectedContacts() const { return contactCount; }
     bool backupComplete() const { return backupCompleted; }
     bool backupReplyDrained() const { return backupCompleted && output.empty(); }
+    bool contactsDrained() const { return !contactsPath.empty() && !uploadFailed && output.empty(); }
+    bool contactsFailed() const { return contactExport && uploadFailed; }
     const std::string& exportedContactsPath() const { return contactsPath; }
     bool restoreCanSave() const { return archiveEntries.empty() || (restoreCompleted && !restoreFailed); }
     bool restoreReplyDrained() const { return restoreCompleted && !restoreFailed && restoreAckOff && output.empty(); }

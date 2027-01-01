@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -259,6 +260,7 @@ public:
         jam = keyInvalid;
         hostShiftKeys = 0;
         CancelManagedBackup();
+        CancelContactExport();
         DetachPcComShare();
         board.powerCycle();
         ReattachPcCom();
@@ -274,6 +276,39 @@ public:
         const bool open = pccom ? pccom->pcSuiteOpen() : pccomQuery->pcSuiteOpen();
         return open ? "suite-open" : "attached";
     }
+    enum class ContactResult { complete, busy, cancelled, failed };
+
+    ContactResult ReceiveContacts(std::string& data, const std::function<bool()>& stop) {
+        using Query = frond::nokiaGeos::PcComQuery;
+        if (isNokiaE3g(type)) return ContactResult::failed;
+        Query query({}, true, Query::Session::contacts);
+        if (pccom || pccomQuery || !query.attach(board)) return ContactResult::busy;
+        struct Cable {
+            frond::nokiaGeos::Board& board;
+            ~Cable() { board.setCableHooks(nullptr); }
+        } cable{board};
+        // Service the UART after each instruction, checking the desktop every 5 ms of guest time.
+        const auto limit = GetTime() + 120000000000ull;
+        while (GetTime() < limit) {
+            if (stop()) return ContactResult::cancelled;
+            const auto until = GetTime() + 5000000;
+            while (GetTime() < until) {
+                const auto step = board.step();
+                if (step == frond::x86::StepResult::unsupported || step == frond::x86::StepResult::fault)
+                    return ContactResult::failed;
+                const auto result = query.poll(board);
+                if (result == Query::Result::failed) return ContactResult::failed;
+                if (result == Query::Result::complete) {
+                    if (stop()) return ContactResult::cancelled;
+                    const auto& bytes = query.contents();
+                    data.assign(bytes.begin(), bytes.end());
+                    return ContactResult::complete;
+                }
+            }
+        }
+        return ContactResult::failed;
+    }
+
     bool OpenPcComQuery(std::string pattern, std::filesystem::path destination, bool contacts = false) {
         if (pccom || pccomQuery) return false;
         using Query = frond::nokiaGeos::PcComQuery;
@@ -359,6 +394,31 @@ public:
         if (!AttachPcCom(std::make_unique<PcComHost>(PcComHost::Mode::contacts))) return false;
         pccomContacts = std::move(destination);
         return true;
+    }
+    bool BeginContactExport(std::string generation) {
+        if (!isNokiaE3g(type) || generation.empty() || !AttachPcComContacts({})) return false;
+        exportGeneration = std::move(generation);
+        return true;
+    }
+    void CancelContactExport() {
+        if (exportGeneration.empty()) return;
+        board.setCableHooks(nullptr);
+        pccom.reset();
+        exportGeneration.clear();
+    }
+    enum class ExportState { pending, complete, failed };
+    ExportState TakeContactExport(std::string& data, std::string& generation) {
+        if (exportGeneration.empty()) return ExportState::failed;
+        if (pccom->contactsFailed()) {
+            CancelContactExport();
+            return ExportState::failed;
+        }
+        if (!pccom->contactsDrained() || !board.cableReceiveEmpty()) return ExportState::pending;
+        const auto& bytes = pccom->sharedFiles().at(pccom->exportedContactsPath());
+        data.assign(bytes.begin(), bytes.end());
+        generation = exportGeneration;
+        CancelContactExport();
+        return ExportState::complete;
     }
     enum class RestoreState { none, pending, complete, failed, cancelled, rollbackFailed };
 
@@ -574,6 +634,7 @@ private:
     bool ReloadBoardState(const std::vector<uint8_t>& bytes) {
         if (!board.loadState(bytes)) return false;
         CancelManagedBackup();
+        CancelContactExport();
         DetachPcComShare();
         ReattachPcCom();
         SoC::Reset();
@@ -701,6 +762,7 @@ private:
     std::filesystem::path faxFolder;
     bool circuitNetwork = false;
     frond::nokiaGeos::Board board;
+    std::string exportGeneration;
     bool pccomManagedShare = false;
     BackupState backupState = BackupState::none;
     RestoreState restoreState = RestoreState::none;

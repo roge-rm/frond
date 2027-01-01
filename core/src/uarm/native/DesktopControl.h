@@ -2,7 +2,7 @@
 #ifndef FROND_DESKTOP_CONTROL_H
 #define FROND_DESKTOP_CONTROL_H
 
-#include "NokiaGeosSoc.h"
+#include "NokiaGeosSync.h"
 #include "Be300Soc.h"
 #include "CasioFiles.h"
 #include <algorithm>
@@ -252,7 +252,7 @@ class DesktopControl {
                 break;
             case DesktopChannel::Poll::request: {
                 const auto& command = request.command;
-                const bool work = command.rfind("applications-", 0) == 0 || command.rfind("magiccap-", 0) == 0 || command == "guest-ready" || command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "db-list" || command == "reset" || command == "hard-reset" || command == "zaurus-update-mode" || command == "launch-app" || (command == "sync-start" && request.argument == "network") || command == "delete-db" || command == "input-replay" || command == "zaurus-install" || (command.rfind("psion-", 0) == 0 && command != "psion-keyboard-state") ||
+                const bool work = command == "geos-sync" || command == "geos-pccom-contacts-state" || command.rfind("applications-", 0) == 0 || command.rfind("magiccap-", 0) == 0 || command == "guest-ready" || command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "db-list" || command == "reset" || command == "hard-reset" || command == "zaurus-update-mode" || command == "launch-app" || (command == "sync-start" && request.argument == "network") || command == "delete-db" || command == "input-replay" || command == "zaurus-install" || (command.rfind("psion-", 0) == 0 && command != "psion-keyboard-state") ||
                                   command.rfind("pc-files-", 0) == 0 || (command.rfind("phone-", 0) == 0 && command != "phone-power" && command != "phone-sim" && command != "phone-signal" && command != "phone-state") ||
                                   command == "tosa-jacket" ||
                                   (command.rfind("jacket-cf-", 0) == 0 && command != "jacket-cf-state") ||
@@ -2294,6 +2294,55 @@ class DesktopControl {
             }
         }
         if (command == "device-state") return {true, "device", deviceProfile5(ctx.soc->GetDeviceType())->name};
+        if (command == "geos-sync" || command == "geos-pccom-contacts" ||
+            command == "geos-pccom-contacts-state" || command == "geos-pccom-contacts-cancel") {
+            auto* machine = dynamic_cast<NokiaGeosSoc*>(ctx.soc);
+            if (!machine || isNokiaE3g(machine->GetDeviceType()) != (command != "geos-sync"))
+                return {false, "unsupported", "This Nokia cannot start this PC Suite export."};
+            std::string exported, generation;
+            if (command == "geos-pccom-contacts") {
+                auto& manager = frondSync::SyncManager::Get();
+                const auto key = manager.Options().machineKey;
+                frondSync::SyncLibrary library;
+                std::string error;
+                if (key.empty() || !library.Open(manager.Root(), error))
+                    return {false, "profile", "Choose a machine in Sync settings first."};
+                const auto device = frondSync::MachineDeviceKey(key);
+                const auto assignment = library.FindAssignment(device);
+                if (!assignment) return {false, "profile", "Choose a profile in Sync Manager."};
+                const auto chosen = library.FindProfile(assignment->profileId);
+                frondSync::SyncProfile profile;
+                if (!chosen || !profile.Open(library.ProfilePath(*chosen), error) ||
+                    profile.GetPimAction(device, frondSync::PimKind::contacts) != frondSync::PimAction::synchronize)
+                    return {false, "profile", "Enable Contacts in Sync settings first."};
+                if (!machine->BeginContactExport(assignment->generation))
+                    return {false, "busy", "The Nokia cable is already in use."};
+                return {true, "pending", "Export Contacts by cable on the Nokia."};
+            }
+            if (command == "geos-pccom-contacts-cancel") {
+                machine->CancelContactExport();
+                return {false, "cancelled", "Contacts receive cancelled."};
+            }
+            if (command == "geos-pccom-contacts-state") {
+                using State = NokiaGeosSoc::ExportState;
+                const auto state = machine->TakeContactExport(exported, generation);
+                if (state == State::pending) return {true, "pending", {}};
+                if (state == State::failed) return {false, "incomplete", "Contacts export interrupted."};
+            }
+            auto next = std::chrono::steady_clock::time_point{};
+            const auto result = frondNative::syncGeos(*machine, [&] {
+                const auto now = std::chrono::steady_clock::now();
+                if (now >= next) {
+                    next = now + std::chrono::seconds(1);
+                    event("file-progress", "");
+                    syncChanged(ctx);
+                    if (!channel.Flush()) return true;
+                }
+                return channel.CheckCancel(job) != DesktopChannel::Cancel::none || channel.QuitPending();
+            }, std::move(exported), std::move(generation));
+            return {result.ok(), result.ok() ? "sync" : frondDevice::ErrorCodeName(result.error.code),
+                    result.ok() ? result.value.message : result.error.message};
+        }
         if (command == "geos-pccom-state") {
             const auto* machine = dynamic_cast<NokiaGeosSoc*>(ctx.soc);
             if (!machine) return {false, "unsupported", "This device has no Nokia PC Link."};
