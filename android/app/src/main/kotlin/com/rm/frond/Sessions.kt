@@ -30,7 +30,7 @@ data class Session(
     val file: File get() = sessionPathIn(folder)
     val saved: Boolean get() = file.isFile
     val savedAt: Long get() = file.lastModified()
-    val size: Long get() = packableSize(folder)
+    val size: Long get() = packableSize(folder, device)
 }
 
 object Sessions {
@@ -345,7 +345,7 @@ object Sessions {
             val lock = Cards.tryRunLock(s.folder) ?: return "Stop ${s.name} first."
             lock.use {
                 if (device.separateCompactFlash) prepareCompactFlashCopy(s)?.let { return it }
-                val error = duplicateMachine(folder(context), s.folder, dest, cancelled, choice)
+                val error = duplicateMachine(folder(context), s.folder, dest, cancelled, choice, device)
                 if (error != null) return error
                 return try {
                     write(context, Session(id, name, device, System.currentTimeMillis(), System.currentTimeMillis(), dest, settings = s.settings))
@@ -431,6 +431,13 @@ object Sessions {
         val open = { context.contentResolver.openOutputStream(to, "wt") }
         val delete = { refuseOutput(context, to, "Couldn't export the session."); Unit }
         val lock = Cards.tryRunLock(s.folder)
+        if (s.device?.nokiaGeos == true) {
+            if (lock == null) return refuseOutput(context, to, "Stop ${s.name} first.")
+            lock.use {
+                Cards.reconcile(sessions, s.folder)?.let { return refuseOutput(context, to, it) }
+                return exportPackable(s.folder, open, delete, device = s.device)
+            }
+        }
         if (s.device?.sibo == true) {
             if (lock == null) return refuseOutput(context, to, "Stop ${s.name} first.")
             lock.use { return exportPackable(s.folder, open, delete) }
@@ -653,7 +660,7 @@ object Sessions {
                     device.sibo -> siboSlotsValid(ssds) &&
                         (device.threeLinkRom || !File(ssds, SiboAccessories.LINK_FILE).exists()) &&
                         (device.threeFax || !File(ssds, SiboAccessories.FAX_FILE).exists())
-                    device.nokiaGeos -> ssds.listFiles()?.all { SiboAccessories.faxPageFile(it.name) } == true
+                    device.nokiaGeos -> geosPagesValid(files, device.id)
                     else -> false
                 }
                 if (!valid || !ssds.renameTo(File(dest, "cards")))
@@ -662,13 +669,14 @@ object Sessions {
             if (device.separateCompactFlash && File(files, ZaurusImages.CF_SLOT).exists() && ZaurusCfSlot.read(files) == null)
                 return "The removable CF card state is invalid. Choose another file."
             if (!linked && header.version >= 7L) {
-                checkImportedSiblings(staged, frond, Cards.readSlot(staged).swap || Cards.readSlot(staged, 1).swap,
+                checkImportedSiblings(staged, frond, !device.nokiaGeosMmc && (Cards.readSlot(staged).swap || Cards.readSlot(staged, 1).swap),
                     cfSwap = device.separateCompactFlash && ZaurusCfSlot.read(staged) != null)?.let { return it }
             }
             if (frond != File(dest, "session.frond") && !frond.renameTo(File(dest, "session.frond")))
                 return "Couldn't save the session."
             for (sibling in listOf("sd.frondsd", "sd2.frondsd", "ms.frondms", "ms.frondmsp", NAND_FILE, "slot.json", "slot2.json") +
                     ZaurusImages.companions) {
+                if (device.nokiaGeosMmc && sibling == "slot.json") continue
                 val source = File(files, sibling)
                 if (source.isFile && !source.renameTo(File(dest, sibling))) return "Couldn't save the session."
             }
@@ -970,10 +978,22 @@ private fun siboSlotsValid(cards: File): Boolean {
     return true
 }
 
-private fun siboSsdFiles(dir: File): List<File> {
+internal fun geosPagesValid(dir: File, device: String): Boolean {
+    val cards = File(dir, "cards")
+    return !java.nio.file.Files.isSymbolicLink(cards.toPath()) &&
+        cards.listFiles()?.all { MachineStore.geosFile(dir.path, device, "cards/${it.name}", false) } == true
+}
+
+private fun portableCards(dir: File, device: Device?): List<File> {
     val cards = File(dir, "cards")
     if (!cards.exists()) return emptyList()
     if (!cards.isDirectory || java.nio.file.Files.isSymbolicLink(cards.toPath())) throw IOException("Invalid SSD directory.")
+    if (device?.nokiaGeos == true) {
+        return cards.listFiles()?.filter { MachineStore.geosLimit(device.id, "cards/${it.name}", false) > 0 }?.onEach {
+            if (!MachineStore.geosFile(dir.path, device.id, "cards/${it.name}", false))
+                throw IOException("Invalid fax page.")
+        } ?: throw IOException("Couldn't read fax pages.")
+    }
     return cards.listFiles()?.filter { siboSsdName(it.name) }?.onEach {
         if (!it.isFile || java.nio.file.Files.isSymbolicLink(it.toPath()) || it.length() > siboSsdLimit(it.name) ||
             it.name == "eeprom" && it.length() != 128L ||
@@ -983,10 +1003,10 @@ private fun siboSsdFiles(dir: File): List<File> {
     } ?: throw IOException("Couldn't read SSD directory.")
 }
 
-internal fun packableSize(dir: File): Long =
+internal fun packableSize(dir: File, device: Device? = null): Long =
     (dir.listFiles()?.filter { it.isFile && packableName(it.name) }
         ?.sumOf { if (it.name == NAND_FILE) allocatedSize(it) else it.length() } ?: 0L) +
-        (runCatching { siboSsdFiles(dir).sumOf { it.length() } }.getOrNull() ?: 0L)
+        (runCatching { portableCards(dir, device).sumOf { it.length() } }.getOrNull() ?: 0L)
 
 // The machine folder's session file, as frondMachine::sessionFile in the core finds it:
 // <folder name>.frond, then session.frond, then the only other .frond. Save temps and card
@@ -1070,25 +1090,25 @@ internal fun moveRecoveryCards(from: File, frond: File, dest: File): Boolean {
 
 // Zips `dir` to the stream `open` gives. On any failure `delete` removes the target, which a
 // damaged journal leaves half written. Returns an error message or null.
-internal fun exportPackable(dir: File?, open: () -> java.io.OutputStream?, delete: () -> Unit, linked: Boolean = false): String? = try {
+internal fun exportPackable(dir: File?, open: () -> java.io.OutputStream?, delete: () -> Unit, linked: Boolean = false, device: Device? = null): String? = try {
     if (dir == null) throw IOException("no folder")
-    (open() ?: throw IOException("no stream")).use { zipPackable(dir, it, linked) }
+    (open() ?: throw IOException("no stream")).use { zipPackable(dir, it, linked, device) }
     null
 } catch (e: Exception) {
     delete()
     "Couldn't export the session."
 }
 
-internal fun zipPackable(dir: File, output: java.io.OutputStream, linked: Boolean = false) {
+internal fun zipPackable(dir: File, output: java.io.OutputStream, linked: Boolean = false, device: Device? = null) {
     if (!linked && sessionFile(dir)?.let { DanaSession.wrapped(it) } == true)
         throw IOException("Independent-card sessions require a native portable folder export.")
     val settles = listOf(sdSettleOf(dir), sdSettleOf(dir, nand = true), sdSettleOf(dir, second = true), sdSettleOf(dir, cf = true))
     ZipOutputStream(output).use { zip ->
-        val internalSlots = (0 until Cards.SLOTS).filter { Cards.internalSlot(dir, it) }.map { Cards.slotFile(it) }
+        val internalSlots = (0 until Cards.SLOTS).filter { Cards.internalSlot(dir, it) || (it == 0 && device?.nokiaGeosMmc == true) }.map { Cards.slotFile(it) }
         val files = dir.listFiles()?.filter { it.isFile && packableName(it.name) && it.name !in internalSlots }.orEmpty()
             .filterNot { f -> settles.any { it.full != null && f.name == it.sibling } }
         val entries = (files.map { it.name to it } + settles.mapNotNull { s -> s.full?.let { s.sibling to it } } +
-            siboSsdFiles(dir).map { "cards/${it.name}" to it })
+            portableCards(dir, device).map { "cards/${it.name}" to it })
             .sortedBy { it.first }
         for ((name, file) in entries) {
             zip.putNextEntry(ZipEntry(name))
@@ -1136,7 +1156,9 @@ internal fun unzipPackable(input: java.io.InputStream, dest: File, nandMax: Long
                 if (target.exists()) throw IOException("Duplicate SSD file.")
                 val remaining = (2L shl 30) - ssdBytes
                 if (++ssdFiles > 4096 || remaining <= 0) throw IOException("Too many SSD files.")
-                ZaurusImages.copyImage(zip, target, minOf(remaining, siboSsdLimit(leaf)), sparse = false)
+                val limit = if (SiboAccessories.faxPageFile(leaf)) MachineStore.faxLimit(entry.name) else siboSsdLimit(leaf)
+                if (limit == 0L) throw IOException("Invalid fax page.")
+                ZaurusImages.copyImage(zip, target, minOf(remaining, limit), sparse = false)
                 ssdBytes += target.length()
                 continue
             }
@@ -1264,18 +1286,26 @@ private class HoledOutput(target: File, private val check: () -> Unit) : java.io
 // Copies a machine folder's session, settings, cards and NAND file into `dest`, which must not exist,
 // settling an unfinished card or NAND save on the way. The session file is named session.frond. Returns an error
 // message, or null; `dest` is removed on any failure or cancel (COPY_CANCELLED). `free` is the room left on the disk.
-internal fun copyMachine(from: File, dest: File, free: Long, copyCard: Boolean = true, cancelled: () -> Boolean = { false }): String? {
+internal fun copyMachine(from: File, dest: File, free: Long, copyCard: Boolean = true, device: Device? = null, cancelled: () -> Boolean = { false }): String? {
     if (dest.exists()) return "Couldn't duplicate the session."
+    val copyFirst = copyCard || device?.nokiaGeosMmc == true
     val copySecond = copyCard || Cards.internalSlot(from, 1)
-    val settles = listOfNotNull(if (copyCard) sdSettleOf(from) else null, sdSettleOf(from, nand = true),
+    val settles = listOfNotNull(if (copyFirst) sdSettleOf(from) else null, sdSettleOf(from, nand = true),
         if (copySecond) sdSettleOf(from, second = true) else null, sdSettleOf(from, cf = true))
     val frond = sessionFile(from)
     // Setup images are needed until the first save.
-    val setupFiles = if (frond == null) PsionProImages.Source.entries.map { it.file } + NokiaGeosMmc.IMAGE else emptyList()
+    val setupFiles = if (frond == null) PsionProImages.Source.entries.map { it.file }.toMutableList() else mutableListOf()
+    if (frond == null && device?.nokiaGeosMmc == true) {
+        val image = File(from, NokiaGeosMmc.IMAGE)
+        if (java.nio.file.Files.exists(image.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            if (!MachineStore.geosFile(from.path, device.id, image.name, true)) return "Invalid MMC image."
+            setupFiles.add(image.name)
+        }
+    }
     // slot.json and slot2.json are written by the duplicate; card files only when the card is copied.
     val files = from.listFiles()?.filter { it.isFile && (it.name in setupFiles || packableName(it.name)) &&
         it.name != "slot.json" && it.name != "slot2.json" &&
-        (copyCard || it.name !in Cards.cardFiles) && (copySecond || it.name != "sd2.frondsd") }.orEmpty()
+        (copyFirst || it.name !in Cards.cardFiles) && (copySecond || it.name != "sd2.frondsd") }.orEmpty()
     val entries = (files.map { file ->
         val source = settles.firstOrNull { it.full != null && file.name == it.sibling }?.full ?: file
         val name = when {
@@ -1285,7 +1315,9 @@ internal fun copyMachine(from: File, dest: File, free: Long, copyCard: Boolean =
         }
         name to source
     } + settles.mapNotNull { s -> s.full?.takeIf { files.none { f -> f.name == s.sibling } }?.let { s.sibling to it } })
-    val ssds = try { siboSsdFiles(from) } catch (_: IOException) { return "Couldn't read SSD files." }
+    val ssds = try { portableCards(from, device) } catch (_: IOException) {
+        return if (device?.nokiaGeos == true) "Couldn't read fax pages." else "Couldn't read SSD files."
+    }
     // The rx5915's 2 GB flash is mostly holes, and the copy keeps them.
     val sparseNand = frond != null && frondDevice(frond) == "hp-ipaq-rx5915"
     val nandJournal = settles.firstOrNull { it.sibling == NAND_FILE }?.journal
@@ -1370,7 +1402,7 @@ enum class CardChoice { LINK, COPY, NONE }
 // as the desktop's duplicate does: Link writes the link in both and leaves the copy's slot empty,
 // Copy makes the copy's card a new library card with its own serial, None leaves it out. A copy
 // that had a card loads with swap. Source machine held. `dest` is removed on failure.
-internal fun duplicateMachine(sessions: File, from: File, dest: File, cancelled: () -> Boolean, wanted: CardChoice): String? {
+internal fun duplicateMachine(sessions: File, from: File, dest: File, cancelled: () -> Boolean, wanted: CardChoice, device: Device? = null): String? {
     val frond = sessionFile(from)
     if (frond?.let { DanaSession.independent(it) } == true) {
         if (wanted == CardChoice.LINK) return "Open the machine once to move its cards into Cards."
@@ -1411,7 +1443,7 @@ internal fun duplicateMachine(sessions: File, from: File, dest: File, cancelled:
     // frond-68k's saved changes beside a card go into its file first, so the copy has them.
     if (choice == CardChoice.COPY)
         for (n in 0 until Cards.SLOTS) if (copies[n].holds) Cards.settleGenerations(library, from, n)?.let { return it }
-    copyMachine(from, dest, Cards.freeSpace(sessions), copyCard = choice == CardChoice.COPY, cancelled = cancelled)?.let { return it }
+    copyMachine(from, dest, Cards.freeSpace(sessions), copyCard = choice == CardChoice.COPY, device = device, cancelled = cancelled)?.let { return it }
     val made = mutableListOf<File>()
     val relinked = mutableListOf<Int>()  // slots of `from` whose link was rewritten
     fun undo() {

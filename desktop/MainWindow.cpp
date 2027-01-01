@@ -1,3 +1,4 @@
+#include "ConnectionRoute.h"
 #include "HostBattery.h"
 #include "GpsdPosition.h"
 #include <QFutureWatcher>
@@ -21,7 +22,6 @@
 #include "ZaurusPcLinkDialog.h"
 #include "RunningRules.h"
 #include "RunningPanels.h"
-#include "PrintWprt.h"
 #include <QCursor>
 #include <QCoreApplication>
 #include <QFileSystemWatcher>
@@ -499,18 +499,18 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         printerPanel->setModuleReadout(frondPrint::moduleReadout("off", on));
         savePeripherals();
     });
-    usbPrint = PrintSource{"printer", printerPanel};
+    usbPrint = PrintSource{frondPrint::command(frondPrint::Source::Usb), printerPanel};
     // The infrared printer has only the received-job choices; its mode is the Infrared beaming picker.
-    irPrint = PrintSource{"irprinter", new PrinterPanel(root, true)};
+    irPrint = PrintSource{frondPrint::command(frondPrint::Source::Infrared), new PrinterPanel(root, true)};
     connectionsLayout->addWidget(irPrint.panel);
-    pcPrint = PrintSource{"wprt-printer", new PrinterPanel(root, true)};
+    pcPrint = PrintSource{frondPrint::command(frondPrint::Source::ViaPc), new PrinterPanel(root, true)};
     pcPrint.panel->setObjectName("pcPrinterPanel");
     for (auto* widget : pcPrint.panel->findChildren<QWidget*>())
         if (widget->objectName().startsWith("irPrinter")) widget->setObjectName("pc" + widget->objectName().mid(2));
     pcPrint.panel->setRawOnlyNote(tr("This Printer via PC job can be saved as raw data"));
     pcPrint.panel->hide();
     connectionsLayout->addWidget(pcPrint.panel);
-    serialPrint = PrintSource{"serialprinter", new PrinterPanel(root, true)};
+    serialPrint = PrintSource{frondPrint::command(frondPrint::Source::Serial), new PrinterPanel(root, true)};
     serialPrint.panel->setObjectName("serialPrinterPanel");
     for (auto* widget : serialPrint.panel->findChildren<QWidget*>())
         if (widget->objectName().startsWith("irPrinter")) widget->setObjectName("serial" + widget->objectName().mid(2));
@@ -1693,14 +1693,13 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     ritaFlipButton = button(tr("Flip"), "ritaFlip");
     displayGrid->addWidget(ritaFlipButton, 18, 0, 1, 3);
     connect(ritaFlipButton, &QPushButton::clicked, this, [this] {
-        send("rita-flip", ritaFlip == "open" ? "closed" : "open");
+        sendControl(frondControl::Action::Flip, ritaFlip != "open");
     });
     swivelButton = button(tr("Swivel screen"), "redwoodSwivel");
     displayGrid->addWidget(swivelButton, 17, 0, 1, 3);
     connect(swivelButton, &QPushButton::clicked, this, [this] { send("swivel", "toggle"); });
     connect(treoLidButton, &QPushButton::clicked, this, [this] {
-        send(frondFirmware::isNokiaGeos(runningDevice) ? "geos-lid" : "treo-lid",
-             treoLid == "open" ? "closed" : "open");
+        sendControl(frondControl::Action::Lid, treoLid != "open");
     });
     connect(psionCaseButton, &QPushButton::clicked, this, [this] {
         send("psion-case", psionCase == "open" ? "closed" : "open");
@@ -1809,7 +1808,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(pair, &QPushButton::clicked, this, &MainWindow::showConnections);
     connect(hotSyncButton, &QPushButton::clicked, this, [this] { send("hotsync"); });
     connect(reset, &QPushButton::clicked, this, [this] {
-        if (confirmVerb(this, tr("Reset"), tr("Reset the %1 now?").arg(deviceLabel()), tr("Reset"))) send("reset");
+        if (confirmVerb(this, tr("Reset"), tr("Reset the %1 now?").arg(deviceLabel()), tr("Reset"))) sendControl(frondControl::Action::Reset);
     });
     connect(soundToggle, &QCheckBox::clicked, this, [this](bool enabled) {
         if (!frondFirmware::capabilities(runningDevice).sound) return;
@@ -1845,7 +1844,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         auto* saveFirst = box.addButton(tr("Save first"), QMessageBox::AcceptRole);
         box.setDefaultButton(box.addButton(QMessageBox::Cancel));
         box.exec();
-        if (box.clickedButton() == erase) send("hard-reset");
+        if (box.clickedButton() == erase) sendControl(frondControl::Action::HardReset);
         else if (box.clickedButton() == saveFirst) {
             // Erases once the working copy saves; a failed save leaves the Palm as it is.
             save();
@@ -3084,7 +3083,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         }
         if (command == "save" && hardResetAfterSave && !stopping) {
             hardResetAfterSave = false;
-            if (savedWorkingCopy) { send("hard-reset"); return; }
+            if (savedWorkingCopy) { sendControl(frondControl::Action::HardReset); return; }
         }
         if (stopping && command != "quit") {
             if (savedWorkingCopy) send("quit");
@@ -5847,6 +5846,12 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     firstStartPending = frondFirmware::linkedCards(startDevice);
     const auto machine = frondSessions::machineDirOf(target);
     runningMessagingId.clear();
+    if (frondFirmware::isNokiaGeos(startDevice)) {
+        QString problem;
+        runningMessagingId = frondDesktopSync::machineId(target, problem);
+        if (!runningMessagingId.isEmpty())
+            arguments << "--messaging-folder" << messagingRoot() << "--messaging-machine" << runningMessagingId;
+    }
     if (frondFirmware::isMde(startDevice)) {
         const auto port = [](const QString& text) {
             const auto value = text.trimmed();
@@ -5957,10 +5962,11 @@ bool MainWindow::bluetoothViaHub() const {
 // The core's endpoint: the socket path, or the hub's socket for this window.
 QString MainWindow::bluetoothArgument() const {
     const auto choice = bluetoothChoice();
-    if (choice.startsWith("socket:")) return choice.size() > 7 ? choice.mid(7) : QStringLiteral("off");
-    if (!bluetoothViaHub()) return QStringLiteral("off");
-    const auto path = frondLink::coreSocketPath("bt", QString::number(QCoreApplication::applicationPid()));
-    return path.isEmpty() ? QStringLiteral("off") : path;
+    return frondLink::connectionArgument(int(runningDevice), DeviceHardware5::bluetooth, choice, [&] {
+        if (!bluetoothViaHub()) return QString();
+        const auto tag = QString::number(QCoreApplication::applicationPid());
+        return frondLink::coreSocketPath("bt", tag);
+    });
 }
 void MainWindow::loadBluetoothSettings() {
     const auto value = frondFirmware::isRita(runningDevice) && runningPreferences.bluetooth == "phone"
@@ -6068,11 +6074,10 @@ QString MainWindow::irdaChoice() const {
 // A connection runs the core's IR on a Unix socket the hub joins to the link; one per window.
 QString MainWindow::irdaArgument() const {
     const auto choice = irdaChoice();
-    if (choice.startsWith("unix:") && !QDir::isAbsolutePath(choice.mid(5))) return QStringLiteral("off");
-    if (!choice.startsWith("link:")) return choice;
-    if (!frondLink::knownLink(choice)) return QStringLiteral("off");
-    const auto path = frondLink::coreSocketPath("ir", QString::number(QCoreApplication::applicationPid()));
-    return path.isEmpty() ? QStringLiteral("off") : "unix:" + path;
+    return frondLink::connectionArgument(int(runningDevice), DeviceHardware5::infrared, choice, [&] {
+        if (!frondLink::knownLink(choice)) return QString();
+        return frondLink::coreSocketPath("ir", QString::number(QCoreApplication::applicationPid()));
+    });
 }
 // Leaving printer mode throws away output that is still held or arriving.
 bool MainWindow::leavePrinterOk() {
@@ -6191,7 +6196,8 @@ void MainWindow::showMessages(const QString& selected, bool showFaxes) {
     for (const auto& info : frondSessions::list(sessionFolder())) {
         const auto device = frondFirmware::deviceFromId(info.device);
         const bool mde = frondFirmware::isMde(device);
-        if (info.old || (!mde && !frondFirmware::isTreo(device))) continue;
+        const bool geos = frondFirmware::isNokiaGeos(device);
+        if (info.old || (!mde && !geos && !frondFirmware::isTreo(device))) continue;
         QString id = frondDesktopSync::readMachineId(info.path);
         if (id.isEmpty()) {
             QLockFile lock(info.path + ".lock");
@@ -6201,10 +6207,11 @@ void MainWindow::showMessages(const QString& selected, bool showFaxes) {
             id = frondDesktopSync::machineId(info.path, problem);
         }
         if (id.isEmpty()) continue;
-        const auto variant = info.saved ? frondAudio::sessionTreoVariant(info.path) :
+        const auto variant = geos ? treo650Firmware::Variant::Unknown :
+            info.saved ? frondAudio::sessionTreoVariant(info.path) :
             frondFirmware::storedAnyFirmware(firmwareRoot(), device) ? treo650Firmware::Variant::Unknown :
             frondFirmware::treoVariant(frondFirmware::storedPrimaryFirmware(firmwareRoot(), device));
-        bool gsm = variant == treo650Firmware::Variant::Gsm120 || id == runningMessagingId;
+        bool gsm = geos || variant == treo650Firmware::Variant::Gsm120 || id == runningMessagingId;
         if (mde) {
             frondSessions::Preferences preferences;
             frondSessions::readPreferences(info.path, &preferences);
@@ -6212,10 +6219,10 @@ void MainWindow::showMessages(const QString& selected, bool showFaxes) {
             if (!image && info.saved) image = frondAudio::sessionMdeImage(info.path);
             gsm = id == runningMessagingId || (image && deviceEmulator::HasCellular(*image) &&
                   !preferences.mdeCellular.trimmed().isEmpty() && preferences.mdeCellular.trimmed() != "off");
-        } else if (variant == treo650Firmware::Variant::Unknown && id != runningMessagingId) {
+        } else if (!geos && variant == treo650Firmware::Variant::Unknown && id != runningMessagingId) {
             continue;
         }
-        const frondRadio::MessagingCapabilities caps{gsm, gsm && !mde};
+        const frondRadio::MessagingCapabilities caps{gsm, gsm && !mde && !geos};
         const auto number = store->Register(id.toStdString(), caps);
         if (!number.empty() && (caps.sms || caps.mms || !store->Messages(number).empty()))
             recipients.push_back({id, info.name, QString::fromStdString(number), caps});
@@ -6439,10 +6446,10 @@ QString MainWindow::serialChoice() const {
 // A connection runs the core's serial port on a Unix socket the hub opens once the channel joins.
 QString MainWindow::serialArgument() const {
     const auto choice = serialChoice();
-    if (!choice.startsWith("link:")) return choice;
-    if (!frondLink::knownLink(choice)) return QStringLiteral("off");
-    const auto path = frondLink::coreSocketPath("serial", QString::number(QCoreApplication::applicationPid()));
-    return path.isEmpty() ? QStringLiteral("off") : "unix:" + path;
+    return frondLink::connectionArgument(int(runningDevice), DeviceHardware5::serial, choice, [&] {
+        if (!frondLink::knownLink(choice)) return QString();
+        return frondLink::coreSocketPath("serial", QString::number(QCoreApplication::applicationPid()));
+    });
 }
 void MainWindow::attachSerial() {
     const auto choice = serialChoice();
@@ -6534,7 +6541,8 @@ void MainWindow::loadSerialSettings() {
 }
 QString MainWindow::usbArgument() const {
     const auto mode = usb->currentData().toString();
-    return mode == "tcp" ? "tcp:" + QString::number(usbPort->value()) : mode;
+    const auto choice = mode == "tcp" ? "tcp:" + QString::number(usbPort->value()) : mode;
+    return frondLink::connectionArgument(int(runningDevice), DeviceHardware5::usb, choice, [] { return QString(); });
 }
 // The core's usb-state reply: "off", "off <error>", "<pty|tcp> <endpoint> <connected|waiting> <bus phase>"
 // or, for a network link, "on <bus phase>[ rndis up| rndis starting]".
@@ -6566,7 +6574,7 @@ void MainWindow::loadUsbSettings() {
     const auto value = frondFirmware::isZaurus(runningDevice) ? QStringLiteral("off") : runningPreferences.usb;
     usb->setCurrentIndex(std::max(0, usb->findData(value.startsWith("tcp:") ? QString("tcp") : value)));
     usbPort->setValue(value.startsWith("tcp:") ? value.mid(4).toInt() : 5024);
-    for (auto* source : {&usbPrint, &irPrint, &pcPrint, &serialPrint}) { source->held.clear(); source->status = {}; source->stage = PrinterStage::None; source->dir.reset(); }
+    for (auto* source : {&usbPrint, &irPrint, &pcPrint, &serialPrint}) { source->ledger = {}; source->held.clear(); source->status = {}; source->stage = PrinterStage::None; source->dir.reset(); }
     irPrint.panel->hideReceived();
     pcPrint.panel->hideReceived();
     pcPrint.panel->hide();
@@ -6591,11 +6599,16 @@ void MainWindow::printerPoll() {
     QList<Poll> wanted;
     if (caps.builtInWifi && moduleStartSent) wanted << Poll::Module;
     if (port == "wifi" && caps.usbWifi) wanted << Poll::UsbWifi;
-    if (port == "printer" && caps.usbPrinter) wanted << Poll::UsbPrinter;
-    if (runningPreferences.infrared == "printer" &&
-        deviceProfileInfraredPrinter5(frondFirmware::profile(runningDevice))) wanted << Poll::IrPrinter;
-    if (frondFirmware::psionLink(runningDevice)) wanted << Poll::PcPrinter;
-    if (frondFirmware::serialPrinter(runningDevice)) wanted << Poll::SerialPrinter;
+    const frondPrint::Printers printers{caps.usbPrinter,
+        deviceProfileInfraredPrinter5(frondFirmware::profile(runningDevice)),
+        frondFirmware::psionLink(runningDevice), frondFirmware::serialPrinter(runningDevice)};
+    const auto poll = [&](frondPrint::Source source) {
+        return printers.poll(source, port == "printer", runningPreferences.infrared == "printer");
+    };
+    if (poll(frondPrint::Source::Usb)) wanted << Poll::UsbPrinter;
+    if (poll(frondPrint::Source::Infrared)) wanted << Poll::IrPrinter;
+    if (poll(frondPrint::Source::ViaPc)) wanted << Poll::PcPrinter;
+    if (poll(frondPrint::Source::Serial)) wanted << Poll::SerialPrinter;
     if ((int(runningDevice) == deviceTypePsionNetBook || int(runningDevice) == deviceTypePsionNetPad) &&
         waveLanState != "off") wanted << Poll::WaveLan;
     if (frondFirmware::isNetPad(runningDevice)) {
@@ -6608,10 +6621,10 @@ void MainWindow::printerPoll() {
     switch (wanted[pollTurn++ % unsigned(wanted.size())]) {
         case Poll::Module: client.request("wifi-module-state"); break;
         case Poll::UsbWifi: client.request("usb-port-state"); break;
-        case Poll::UsbPrinter: usbPrint.stage = PrinterStage::None; client.request("printer", "status"); break;
-        case Poll::IrPrinter: irPrint.stage = PrinterStage::None; client.request("irprinter", "status"); break;
-        case Poll::SerialPrinter: serialPrint.stage = PrinterStage::None; client.request("serialprinter", "status"); break;
-        case Poll::PcPrinter: pcPrint.stage = PrinterStage::None; client.request("wprt-printer", "status"); break;
+        case Poll::UsbPrinter: usbPrint.stage = PrinterStage::None; client.request(usbPrint.command, "status"); break;
+        case Poll::IrPrinter: irPrint.stage = PrinterStage::None; client.request(irPrint.command, "status"); break;
+        case Poll::SerialPrinter: serialPrint.stage = PrinterStage::None; client.request(serialPrint.command, "status"); break;
+        case Poll::PcPrinter: pcPrint.stage = PrinterStage::None; client.request(pcPrint.command, "status"); break;
         case Poll::WaveLan: client.request("wavelan-card-state"); break;
         case Poll::NetPadGsm: client.request("netpad-gsm-card-state"); break;
         case Poll::NetPadDisplay: client.request("netpad-display"); break;
@@ -6635,8 +6648,10 @@ void MainWindow::usbPortReply(bool switched, const QString& message) {
 }
 frond::PrintText MainWindow::printerText(const PrintSource& src) const {
     const auto* bytes = reinterpret_cast<const uint8_t*>(src.held.constData());
-    return &src == &pcPrint ? frond::renderWprtText(bytes, size_t(src.held.size()))
-                            : frond::renderPrintText(bytes, size_t(src.held.size()));
+    const auto source = &src == &pcPrint ? frondPrint::Source::ViaPc :
+                        &src == &irPrint ? frondPrint::Source::Infrared :
+                        &src == &serialPrint ? frondPrint::Source::Serial : frondPrint::Source::Usb;
+    return frondPrint::preview(source, bytes, size_t(src.held.size()));
 }
 void MainWindow::printerShow(PrintSource& src) {
     const qint64 total = src.held.size() + (src.status.valid ? src.status.bytes : 0);
@@ -6666,7 +6681,8 @@ void MainWindow::printerShow(PrintSource& src) {
 }
 // The held job also lives in src.dir/held.raw, which Save raw publishes from; it goes with the
 // held bytes, and with src.dir when the machine stops or the app exits.
-void MainWindow::printerClearHeld(PrintSource& src) {
+void MainWindow::printerClearHeld(PrintSource& src, frondPrint::Outcome outcome) {
+    src.ledger.finish(src.ledger.version, outcome);
     src.held.clear();
     if (src.dir) QFile::remove(src.dir->filePath("held.raw"));
     printerShow(src);
@@ -6698,7 +6714,10 @@ bool MainWindow::printerResult(PrintSource& src, bool ok, const QString& message
             if (kept) held.close();
             else { held.close(); QFile::remove(held.fileName()); }
         }
-        if (kept) src.held += bytes;
+        if (kept) {
+            src.held += bytes;
+            src.ledger.received(src.held.size());
+        }
         else if (read) failure(tr("The print couldn't be kept in the temporary folder."));
         else {
             const auto text = status.error.isEmpty() ? message : status.error;
@@ -6721,26 +6740,29 @@ bool MainWindow::printerResult(PrintSource& src, bool ok, const QString& message
     return stage == PrinterStage::Chain;
 }
 void MainWindow::printerSavePdf(PrintSource& src) {
+    const auto snapshot = src.ledger.version;
     const auto path = outputFile(tr("Save as PDF"), tr("PDF files (*.pdf)"), "Print.pdf");
-    if (path.isEmpty()) return;
+    if (path.isEmpty() || !src.ledger.canFinish(snapshot)) return;
     QPrinter printer(QPrinter::HighResolution);
     frondPrint::pdfOutput(&printer, path);
     if (frondPrint::drawPages(&printer, printerText(src)) == 0) { failure(tr("Couldn't write %1.").arg(path)); return; }
-    printerClearHeld(src);
+    if (src.ledger.canFinish(snapshot)) printerClearHeld(src, frondPrint::Outcome::Pdf);
     notify(tr("Saved %1.").arg(path));
 }
 void MainWindow::printerPrint(PrintSource& src) {
+    const auto snapshot = src.ledger.version;
     QPrinter printer(QPrinter::HighResolution);
     QPrintDialog dialog(&printer, this);
-    if (dialog.exec() != QDialog::Accepted) return;
+    if (dialog.exec() != QDialog::Accepted || !src.ledger.canFinish(snapshot)) return;
     if (frondPrint::drawPages(&printer, printerText(src)) == 0) { failure(tr("Couldn't print.")); return; }
-    printerClearHeld(src);
+    if (src.ledger.canFinish(snapshot)) printerClearHeld(src, frondPrint::Outcome::Printed);
     notify(tr("Sent to the printer."));
 }
 void MainWindow::printerSaveRaw(PrintSource& src) {
+    const auto snapshot = src.ledger.version;
     // The dialog has already asked about replacing an existing file.
     const auto path = QFileDialog::getSaveFileName(this, tr("Save raw file"), QDir::homePath() + "/Print.raw");
-    if (path.isEmpty()) return;
+    if (path.isEmpty() || !src.ledger.canFinish(snapshot)) return;
     // QSaveFile writes a temporary file in the target folder and renames it over the target on
     // commit, so a failed or interrupted save leaves no partial file.
     QFile source(src.dir ? src.dir->filePath("held.raw") : QString());
@@ -6755,7 +6777,7 @@ void MainWindow::printerSaveRaw(PrintSource& src) {
         failure(tr("Couldn't write %1.").arg(path));
         return;
     }
-    printerClearHeld(src);
+    if (src.ledger.canFinish(snapshot)) printerClearHeld(src, frondPrint::Outcome::Raw);
     notify(tr("Saved %1.").arg(path));
 }
 QString MainWindow::outputFile(const QString& title, const QString& filter, const QString& defaultName) {
@@ -7553,6 +7575,14 @@ void MainWindow::askMagicCapPackage() {
     if (!magicCap || magicCapPackageAsked || !client.running() || stopping || !client.available()) return;
     // Not through send(), so the line that says the machine runs stays.
     if (client.request("magiccap-package")) { magicCapPackageAsked = busy = true; refresh(); }
+}
+bool MainWindow::sendControl(frondControl::Action action, bool on, const QString& value) {
+    const auto request = frondControl::MachineControl(int(runningDevice)).request(action, on, value.toStdString());
+    if (!request) {
+        failure(tr("This control is unavailable on this machine."));
+        return false;
+    }
+    return send(QString::fromLatin1(request.command), QString::fromStdString(request.argument));
 }
 bool MainWindow::send(const QString& command, const QString& argument) {
     if (!client.request(command, argument)) return false;

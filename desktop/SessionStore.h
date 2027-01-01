@@ -40,6 +40,7 @@
 #endif
 #include <unistd.h>
 #include "FirmwareInput.h"
+#include "session/MachineStore.h"
 #include "sibo_accessories.h"
 #include <QCryptographicHash>
 #include "storage/Packed.h"
@@ -757,6 +758,11 @@ inline bool siboSlotsValid(const QString& path) {
     return true;
 }
 
+inline bool geosPage(const QString& folder, frondFirmware::Device device, const QString& name) {
+    return frondMachine::geosFile(std::filesystem::u8path(folder.toStdString()),
+                                  frondFirmware::deviceId(device).toStdString(), "cards/" + name.toStdString(), false);
+}
+
 inline bool accessoryJobs(const QString& from, const QString& to, QList<QPair<QString, QString>>& jobs,
                           qint64& bytes, frondFirmware::Device device) {
     const bool sibo = frondFirmware::isSibo(device);
@@ -767,8 +773,13 @@ inline bool accessoryJobs(const QString& from, const QString& to, QList<QPair<QS
     if (!folder.isDir() || (sibo && !siboSlotsValid(folder.absoluteFilePath())) ||
         !QDir().mkpath(to + "/cards")) return false;
     for (const auto& entry : QDir(folder.absoluteFilePath()).entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot)) {
-        if (sibo ? !siboSsdName(entry.fileName()) : !sibo::faxPageFile(entry.fileName().toStdString())) continue;
-        if (entry.isSymLink() || !entry.isFile() || entry.size() > siboSsdLimit(entry.fileName())) return false;
+        if (sibo) {
+            if (!siboSsdName(entry.fileName())) continue;
+            if (entry.isSymLink() || !entry.isFile() || entry.size() > siboSsdLimit(entry.fileName())) return false;
+        } else {
+            if (!frondRadio::MessagingFax::PageName(entry.fileName().toStdString())) continue;
+            if (!geosPage(from, device, entry.fileName())) return false;
+        }
         jobs.append({entry.absoluteFilePath(), to + "/cards/" + entry.fileName()});
         bytes += entry.size();
     }
@@ -794,9 +805,7 @@ inline bool cardFolderMatchesDevice(const QString& path, frondFirmware::Device d
     if (frondFirmware::isSibo(device)) return true;
     if (!frondFirmware::isNokiaGeos(device)) return false;
     for (const auto& page : QDir(path).entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot))
-        if (!page.isFile() || page.isSymLink() || page.size() > sibo::faxPageBytes ||
-            !sibo::faxPageFile(page.fileName().toStdString()))
-            return false;
+        if (!geosPage(folder.absolutePath(), device, page.fileName())) return false;
     return true;
 }
 
@@ -1923,8 +1932,9 @@ inline QString duplicate(const QString& folder, const Info& info, QString* newNa
         if (QFileInfo::exists(prefs)) jobs.append({prefs, preferencesPath(frond)});
         if (frondFirmware::isNokiaGeosMmc(device)) {
             const QFileInfo card(fromDir + '/' + nokiaGeosStartMmc);
-            if (card.exists()) {
-                if (!card.isFile() || card.isSymLink()) return fail(failed);
+            if (card.exists() || card.isSymLink()) {
+                if (!frondMachine::geosFile(std::filesystem::u8path(fromDir.toStdString()), info.device.toStdString(),
+                                            nokiaGeosStartMmc, true)) return fail(failed);
                 jobs.append({card.absoluteFilePath(), dest + '/' + nokiaGeosStartMmc});
                 total += card.size();
             }
@@ -2145,7 +2155,7 @@ inline QString importFolder(const QString& folder, const QString& from, QString*
     const bool zaurus = frondFirmware::isZaurus(device), hasCf = frondFirmware::hasCompactFlash(header.device);
     QLockFile sourceLock(frond + ".lock");
     sourceLock.setStaleLockTime(0);
-    const bool privateMedia = hasCf || frondFirmware::isSibo(device);
+    const bool privateMedia = hasCf || frondFirmware::isSibo(device) || frondFirmware::isNokiaGeos(device);
     if (privateMedia && !tryLockSession(sourceLock, frond) && (sourceLock.error() != QLockFile::PermissionError || coreRunning(frond)))
         return QStringLiteral("That machine is open in another Frond.");
     if (zaurus)
@@ -2217,19 +2227,22 @@ inline QString importArchive(const QString& folder, const QString& from, QString
         if (!mz_zip_reader_file_stat(&zip, i, &entry)) return invalid;
         if (mz_zip_reader_is_file_a_directory(&zip, i)) continue;
         const auto name = QString::fromUtf8(entry.m_filename);
-        const bool siboCard = name.startsWith("cards/") && siboSsdName(name.mid(6));
-        if (siboCard) {
+        const auto archived = readHeader(staged.filePath("session.frond")).device;
+        const auto geosLimit = frondMachine::geosLimit(archived.toStdString(), name.toStdString(), false);
+        const bool siboCard = name.startsWith("cards/") && frondFirmware::isSibo(frondFirmware::deviceFromId(archived)) &&
+                              siboSsdName(name.mid(6));
+        if (siboCard || geosLimit) {
             if (++ssdFiles > 4096 || entry.m_uncomp_size > (2ull << 30) - ssdBytes ||
                 !QDir().mkpath(staged.filePath("cards"))) return invalid;
             ssdBytes += entry.m_uncomp_size;
         }
         if (name != "session.frond" && name != "sd.frondsd" && name != "sd2.frondsd" &&
             name != "ms.frondms" && name != "ms.frondmsp" && name != "nand.frondnand" &&
-            name != "slot.json" && name != "slot2.json" && name != "session.frond.settings.json" && !zaurusFileName(name) && !siboCard) return invalid;
+            name != "slot.json" && name != "slot2.json" && name != "session.frond.settings.json" && !zaurusFileName(name) && !siboCard && !geosLimit) return invalid;
         if (name == "session.frond" && ++sessions > 1) return invalid;
-        const auto archived = readHeader(staged.filePath("session.frond")).device;
         const bool n900Emmc = name == "sd2.frondsd" && archived == "nokia-n900";
-        const quint64 limit = siboCard ? siboSsdLimit(name.mid(6))
+        const quint64 limit = geosLimit ? geosLimit
+                            : siboCard ? siboSsdLimit(name.mid(6))
                             : n900Emmc ? nokiaN900EmmcBytes5 + (1ull << 20)
                             : name == "nand.frondnand" ? maxNandFileBytes(frondFirmware::deviceFromId(archived))
                             : name == zaurusCf ? (1ull << 37)
@@ -2589,7 +2602,9 @@ inline QString exportFile(const Info& info, const QString& to, const std::functi
     QLockFile sourceLock(info.path + ".lock");
     sourceLock.setStaleLockTime(0);
     const bool hasCf = frondFirmware::hasCompactFlash(info.device);
-    if (!tryLockSession(sourceLock, info.path) && (hasCf || frondFirmware::isSibo(frondFirmware::deviceFromId(info.device))))
+    const auto sourceDevice = frondFirmware::deviceFromId(info.device);
+    if (!tryLockSession(sourceLock, info.path) &&
+        (hasCf || frondFirmware::isSibo(sourceDevice) || frondFirmware::isNokiaGeos(sourceDevice)))
         return frondFirmware::isZaurus(frondFirmware::deviceFromId(info.device))
             ? QStringLiteral("Stop the Zaurus before exporting it.")
             : QStringLiteral("Stop the machine before exporting it.");

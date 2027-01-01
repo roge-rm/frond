@@ -335,7 +335,8 @@ data class Device internal constructor(
     val fastAudio: Boolean get() = fastAudioNorMd5 != null || firmwareVariants.any { it.fastAudioNorMd5 != null }
     // ARM devices use the preview on qualified firmware, otherwise the queue limits only. The core refuses
     // both on the machines left out here.
-    val lowLatencyAudio: Boolean get() = sound && !runs68k && !zodiac && cohort != "clie-tj" && !tungstenSlider &&
+    internal val hostAudio by lazy { HostAudio.Profile(id) }
+    val lowLatencyAudio: Boolean get() = if (nokiaGeos) hostAudio.lowLatency else sound && !runs68k && !zodiac && cohort != "clie-tj" && !tungstenSlider &&
         os != "magic-cap" && !epoc && !sibo && !nandBoot && !hp360lx && !deviceEmulator && !rita
     val rita: Boolean get() = cohort == "p800-flash" || cohort == "p900-flash" || cohort == "p910-flash"
 

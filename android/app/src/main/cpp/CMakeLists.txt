@@ -360,8 +360,8 @@ endif()
 # ZodiacRomJni.cpp and firmware/ZodiacRom.cpp make the Zodiac ROM from Tapwave's update (zlib from the NDK).
 # ZaurusCfJni.cpp builds the Zaurus internal CF from a Sharp HDD1 archive.
 set(ZODIAC_ROM "${FROND_REPO}/zodiac-rom")
-add_library(frondcard SHARED CardToolJni.cpp HandspringRomJni.cpp ClieHheFirmwareJni.cpp H4350FirmwareJni.cpp X51vFirmwareJni.cpp NewtonFirmwareJni.cpp MagicCapFirmwareJni.cpp CommunicatorFirmwareJni.cpp JornadaFirmwareJni.cpp P900FirmwareJni.cpp Rx5915FirmwareJni.cpp CardStorageJni.cpp ZaurusCfJni.cpp ZodiacRomJni.cpp TungstenRomJni.cpp TreoMessagingJni.cpp DeviceEmulatorJni.cpp "${ZODIAC_ROM}/ZodiacRom.cpp")
-target_include_directories(frondcard PRIVATE "${COMMON}/sync/vendor/arduinojson" "${UARM}/native" "${UARM}/uarm" "${ZODIAC_ROM}")
+add_library(frondcard SHARED PrintWprtJni.cpp CardToolJni.cpp HandspringRomJni.cpp ClieHheFirmwareJni.cpp H4350FirmwareJni.cpp X51vFirmwareJni.cpp NewtonFirmwareJni.cpp MagicCapFirmwareJni.cpp CommunicatorFirmwareJni.cpp JornadaFirmwareJni.cpp P900FirmwareJni.cpp Rx5915FirmwareJni.cpp CardStorageJni.cpp ZaurusCfJni.cpp ZodiacRomJni.cpp TungstenRomJni.cpp TreoMessagingJni.cpp DeviceEmulatorJni.cpp "${ZODIAC_ROM}/ZodiacRom.cpp")
+target_include_directories(frondcard PRIVATE "${FROND_REPO}/print" "${COMMON}/sync/vendor/arduinojson" "${UARM}/native" "${UARM}/uarm" "${ZODIAC_ROM}")
 target_compile_options(frondcard PRIVATE -O2 -g -Wno-unused-parameter)
 target_link_libraries(frondcard PRIVATE frondcore log z)
 
@@ -394,7 +394,7 @@ endif()
 
 # The desktop front end (what out/frond runs) with the readline CLI swapped for a
 # stub. Its main() is renamed so android_main.cpp can set up the process first.
-add_library(main SHARED android_main.cpp NokiaGeosMmcJni.cpp CliNone.cpp ZodiacMidiJni.cpp PrintWprtJni.cpp ShareDocumentsJni.cpp ${front_end})
+add_library(main SHARED android_main.cpp NokiaGeosMmcJni.cpp CliNone.cpp ZodiacMidiJni.cpp ShareDocumentsJni.cpp ${front_end})
 target_include_directories(main PRIVATE "${UARM}/native" "${network}/include" "${FROND_REPO}/print")
 set_source_files_properties("${UARM}/native/main.cpp" PROPERTIES
     COMPILE_DEFINITIONS "SDL_MAIN_HANDLED;main=frond_core_main")

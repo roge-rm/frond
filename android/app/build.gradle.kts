@@ -353,6 +353,10 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
     group = "build"
     description = "Builds the storage library's JNI for the host, for unit tests"
     dependsOn(prepareCore)
+    val printJni = File(projectDir, "src/main/cpp/PrintWprtJni.cpp")
+    val printing = File(repoRoot, "print")
+    inputs.file(printJni)
+    inputs.dir(printing)
     val jni = File(projectDir, "src/main/cpp/CardStorageJni.cpp")
     val zaurusJni = File(projectDir, "src/main/cpp/ZaurusCfJni.cpp")
     val tungstenRomJni = File(projectDir, "src/main/cpp/TungstenRomJni.cpp")
@@ -377,6 +381,10 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
     val jornadaSources = jornadaImages.map { File(common, "$it.cpp") }
     val jdk = File(System.getProperty("java.home"))
     inputs.file(jni)
+    inputs.file(File(common, "session/MachineStore.h"))
+    inputs.file(File(common, "radio/MessagingFax.h"))
+    inputs.file(File(common, "NokiaGeosMmcImage.h"))
+    inputs.file(File(common, "LegacyCardGeometry.h"))
     inputs.file(zaurusJni)
     inputs.file(treoMessagingJni)
     inputs.file(tungstenRomJni)
@@ -408,6 +416,10 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
     inputs.file(File(uarm, "spitz_nand.h"))
     inputs.file(File(common, "device_type5.h"))
     inputs.file(File(common, "device_profile5.h"))
+    inputs.file(File(common, "Peripherals.h"))
+    inputs.file(File(common, "Connections.h"))
+    inputs.file(File(common, "MachineControl.h"))
+    inputs.file(File(common, "HostAudio.h"))
     inputs.dir(File(common, "storage"))
     inputs.file(File(common, "zip/miniz.c"))
     outputs.file(File(hostStorage, "libfrondcard.so"))
@@ -418,7 +430,7 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
         "cc -std=gnu99 -O1 -fPIC -I\"$common\" -c \"$common/sync/SqliteBuild.c\" -o \"$hostStorage/sqlite.o\" && " +
         "c++ -std=c++17 -O1 -g -fPIC -shared -Wall -Wextra -Wno-unused-parameter " +
         "-I\"$jdk/include\" -I\"$jdk/include/linux\" -I\"$common\" -I\"$uarm\" " +
-        "\"$jni\" \"$zaurusJni\" \"$h4350Jni\" \"$zaurusNand\" $zaurusSources " +
+        "-I\"$printing\" \"$printJni\" \"$jni\" \"$zaurusJni\" \"$h4350Jni\" \"$zaurusNand\" $zaurusSources " +
         "-I\"$common/sync/vendor/arduinojson\" \"$treoMessagingJni\" \"$tungstenRomJni\" " +
         "\"$clieJni\" \"$x51vJni\" \"$common/x51v_image.cpp\" \"$jornadaJni\" " +
         "\"$magiccapJni\" \"$common/magiccap_image.cpp\" \"$p900Jni\" \"$common/p900_image.cpp\" " +

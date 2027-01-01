@@ -405,8 +405,8 @@ open class FrondActivity : SDLActivity() {
                     Thread({
                         val device = launchDevice()
                         val name = Sessions.forPath(applicationContext, sessionPath)?.name ?: device.label
-                        SerialLink.apply(applicationContext, link, InfraredChoice.LOCAL_TALK, name, device.label)
-                            ?.let { Log.w(TAG, "serial: $it") }
+                        SerialLink.apply(applicationContext, link, InfraredChoice.LOCAL_TALK, name, device)
+                            ?.let { Log.w(TAG, "serial: connection failed") }
                     }, "FrondLocalTalk").apply { isDaemon = true }.start()
                 }
             }
@@ -420,16 +420,16 @@ open class FrondActivity : SDLActivity() {
                     val session = Sessions.forPath(applicationContext, sessionPath)
                     val name = session?.name ?: launchDevice().label
                     if (infraredSync && launchDevice().runs68k && !checkIrSync()) Log.w(TAG, "infrared: IR HotSync needs Palm OS 3.3 or later")
-                    else if (infraredLink) IrLink.apply(applicationContext, link, machineSettings.infrared, name, launchDevice().label)
-                        ?.let { Log.w(TAG, "infrared: $it") }
+                    else if (infraredLink) IrLink.apply(applicationContext, link, machineSettings.infrared, name, launchDevice())
+                        ?.let { Log.w(TAG, "infrared: connection failed") }
                     if (serialLink && (!launchDevice().threeFax || !SiboAccessories.faxFitted(sessionPath?.let { File(it).parentFile })))
-                        SerialLink.apply(applicationContext, link, machineSettings.serial, name, launchDevice().label,
+                        SerialLink.apply(applicationContext, link, machineSettings.serial, name, launchDevice(),
                         modemSync = session != null && launchDevice().runs68k)
-                        ?.let { Log.w(TAG, "serial: $it") }
+                        ?.let { Log.w(TAG, "serial: connection failed") }
                     if (serialKeyboard) runOnUiThread { if (!leaving) readKeyboard() }
                     if (bluetoothLink && (!launchDevice().clieHhe ||
-                            link.readBluetoothState()?.message != "unavailable")) BluetoothLink.apply(applicationContext, link, machineSettings.bluetooth, name, launchDevice().label, session?.id)
-                        ?.let { Log.w(TAG, "bluetooth: $it") }
+                            link.readBluetoothState()?.message != "unavailable")) BluetoothLink.apply(applicationContext, link, machineSettings.bluetooth, name, launchDevice(), session?.id)
+                        ?.let { Log.w(TAG, "bluetooth: connection failed") }
                 }, "FrondLinks").apply { isDaemon = true }.start()
             }
         }
@@ -553,7 +553,7 @@ open class FrondActivity : SDLActivity() {
             arguments += listOf("--sync-folder", SyncNative.root(this).path, "--sync-machine", it.id)
         }
         // A new machine on the "Other" Treo firmware has no messaging, even with a stock IPL.
-        messagingCapable = device.treo650 && (saved != null || treoPair == null || TreoFirmware.current(this) != TreoFirmware.other) &&
+        messagingCapable = device.nokiaGeos || device.treo650 && (saved != null || treoPair == null || TreoFirmware.current(this) != TreoFirmware.other) &&
             (if (saved != null) Sessions.treoVariant(saved)
             else TreoFirmware.variant(extras?.getString(EXTRA_NOR)?.let(::File) ?: treoPair!!.first)) == TreoFirmware.gsm ||
             device.deviceEmulator && mde.radioEnabled(mdeImage?.cellular == true)

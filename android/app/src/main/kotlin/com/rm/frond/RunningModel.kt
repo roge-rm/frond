@@ -1,5 +1,7 @@
 package com.rm.frond
 
+import com.rm.frond.MachineControl.Action
+
 import android.net.Uri
 import android.util.Log
 import androidx.compose.runtime.getValue
@@ -1392,23 +1394,26 @@ class RunningModel(
     else null
 
     // The infrared printer's jobs, on every device with infrared; polled while the infrared choice is Printer.
-    val irPrinter: PrintJobs? = if (device.infraredPrinter && link != null)
-        PrintJobs(activity, device, link, "irprinter", "print-ir", "infrared printer", printNotices, { FrondActivity.running?.inBackground == true },
+    private val irPrinterCommand = Printing.command(device, Printing.Source.Infrared)
+    val irPrinter: PrintJobs? = if (irPrinterCommand != null && link != null)
+        PrintJobs(activity, device, link, irPrinterCommand, "print-ir", "infrared printer", printNotices, { FrondActivity.running?.inBackground == true },
             { if (printer?.plugged == true || settings.serial == InfraredChoice.PLP_PRINTER || settings.serial == InfraredChoice.PRINTER) "infrared printer" else null }) { alert = "Infrared printer" to it }
             .also { it.startPolling { settings.infrared == InfraredChoice.PRINTER } }
     else null
 
     // Completed jobs can still be waiting after the serial mode changes.
-    val plpPrinter: PrintJobs? = if (device.epoc && device.serialPort && link != null)
-        PrintJobs(activity, device, link, "wprt-printer", "print-wprt", "PC printer", printNotices,
+    private val plpPrinterCommand = Printing.command(device, Printing.Source.ViaPc)
+    val plpPrinter: PrintJobs? = if (plpPrinterCommand != null && link != null)
+        PrintJobs(activity, device, link, plpPrinterCommand, "print-wprt", "PC printer", printNotices,
             { FrondActivity.running?.inBackground == true },
             { if (settings.infrared == InfraredChoice.PRINTER) "PC printer" else null }) { alert = "PC printer" to it }
             .also { it.startPolling { true } }
     else null
 
     // Jobs from the serial port's Printer choice.
-    val serialPrinterJobs: PrintJobs? = if (device.serialPrinter && link != null)
-        PrintJobs(activity, device, link, "serialprinter", "print-serial", "serial printer", printNotices,
+    private val serialPrinterJobsCommand = Printing.command(device, Printing.Source.Serial)
+    val serialPrinterJobs: PrintJobs? = if (serialPrinterJobsCommand != null && link != null)
+        PrintJobs(activity, device, link, serialPrinterJobsCommand, "print-serial", "serial printer", printNotices,
             { FrondActivity.running?.inBackground == true },
             { if (settings.infrared == InfraredChoice.PRINTER) "serial printer" else null }) { alert = "Serial printer" to it }
             .also { it.startPolling { true } }
@@ -1658,7 +1663,7 @@ class RunningModel(
         sessionId?.let { id -> Sessions.updateSettings(activity.applicationContext, id) { it.copy(infrared = choice) } }
         activity.runOnUiThread { settings = settings.copy(infrared = choice) }
         if (InfraredChoice.linkId(choice) != null) FrondActivity.running?.askLocalNetwork()
-        val error = IrLink.apply(activity.applicationContext, l, choice, name, device.label)
+        val error = IrLink.apply(activity.applicationContext, l, choice, name, device)
         // The core throws its printer output away when the mode changes, but only if it did change.
         if (leftPrinter && error == null) irPrinter?.dropAll()
         error
@@ -1728,7 +1733,7 @@ class RunningModel(
             val printerChange = before in setOf(InfraredChoice.PLP_PRINTER, InfraredChoice.PRINTER) || choice in setOf(InfraredChoice.PLP_PRINTER, InfraredChoice.PRINTER)
             val localTalkChange = before == InfraredChoice.LOCAL_TALK || choice == InfraredChoice.LOCAL_TALK
             if (!printerChange && !localTalkChange) remember()
-            val error = SerialLink.apply(activity.applicationContext, l, choice, name, device.label,
+            val error = SerialLink.apply(activity.applicationContext, l, choice, name, device,
                 attachedSync = attachedSync, modemSync = sessionId != null && device.runs68k)
             if ((printerChange || localTalkChange) && error == null) remember()
             if (device.serialKeyboard) activity.runOnUiThread { FrondActivity.running?.readKeyboard() }
@@ -1737,7 +1742,9 @@ class RunningModel(
     }
 
     fun changeUsbSync() = device("Changing USB HotSync", "Couldn't change USB HotSync", false) { l ->
-        val reply = l.request("usb-mode", "sync", timeoutSeconds = 30)
+        val choice = "sync"
+        val command = ConnectionRoute.mode(device, Device.USB, choice) ?: return@device "USB is unavailable."
+        val reply = l.request(command, choice, timeoutSeconds = 30)
         if (reply.ok) UsbLink.stop()
         if (reply.ok) null else reply.message
     }
@@ -1745,6 +1752,7 @@ class RunningModel(
     fun changeUsb(mode: BeamMode) {
         val label = if (device.ipaq210) "USB serial" else "USB HotSync"
         device("Changing $label", "Couldn't change $label", false) { l ->
+            if (ConnectionRoute.mode(device, Device.USB, mode.encode()) == null) return@device "USB is unavailable."
             UsbLink.set(activity.applicationContext, l, mode)
         }
     }
@@ -1773,14 +1781,18 @@ class RunningModel(
     fun changeZaurusUsbCable(mode: ZaurusUsbMode) {
         if (!device.zaurus || mode == zaurusUsbCable) return
         device("Changing USB cable", "Couldn't change the USB cable", false) { l ->
-            val reply = l.request("usb-mode", mode.arg, timeoutSeconds = 30)
+            val choice = mode.arg
+            val command = ConnectionRoute.mode(device, Device.USB, choice) ?: return@device "USB is unavailable."
+            val reply = l.request(command, choice, timeoutSeconds = 30)
             if (reply.ok) activity.runOnUiThread { acceptUsbCable(reply.message) }
             if (reply.ok) null else reply.message
         }
     }
 
     fun changeUsbCable(on: Boolean) = device("Changing USB", "Couldn't change USB", false) { l ->
-        val reply = l.request("usb-mode", if (on) "on" else "off", timeoutSeconds = 30)
+        val choice = if (on) "on" else "off"
+        val command = ConnectionRoute.mode(device, Device.USB, choice) ?: return@device "USB is unavailable."
+        val reply = l.request(command, choice, timeoutSeconds = 30)
         if (reply.ok) {
             if (device.ipaq210) UsbLink.stop()
             activity.runOnUiThread { usbCable = reply.message.startsWith("on") }
@@ -1865,12 +1877,15 @@ class RunningModel(
         sessionId?.let { id -> Sessions.updateSettings(activity.applicationContext, id) { it.copy(bluetooth = choice) } }
         activity.runOnUiThread { settings = settings.copy(bluetooth = choice) }
         if (InfraredChoice.linkId(choice) != null) FrondActivity.running?.askLocalNetwork()
-        BluetoothLink.apply(activity.applicationContext, l, choice, name, device.label, sessionId)
+        BluetoothLink.apply(activity.applicationContext, l, choice, name, device, sessionId)
             .also { activity.runOnUiThread { readRadio() } }
     }
 
     // Both go back to the Palm, where the reset or rotation shows.
-    fun reset() = device("Resetting", "Couldn't reset", true) { send(it, "reset") }
+    fun reset() = device("Resetting", "Couldn't reset", true) { link ->
+        val reply = link.control(Action.Reset, timeout = 30)
+        if (reply.ok) null else reply.message
+    }
 
     data class SiboSsdState(val open: Boolean, val a: String, val b: String, val cards: List<String>, val factorySpell: Boolean)
     var siboSsd by mutableStateOf<SiboSsdState?>(null)
@@ -2224,8 +2239,14 @@ class RunningModel(
         }
     }
 
+    private fun ControlLink.control(action: Action, on: Boolean = false, value: String = "", timeout: Long = 5): ControlLink.Reply {
+        val cmd = MachineControl.request(device, action, on, value)
+            ?: return ControlLink.Reply(false, "unsupported", "This control is unavailable.")
+        return request(cmd.name, cmd.argument, timeoutSeconds = timeout)
+    }
+
     fun changeRitaFlip(open: Boolean) = device("Moving flip", "Couldn't move the flip", false) { l ->
-        val reply = l.request("rita-flip", if (open) "open" else "closed", timeoutSeconds = 5)
+        val reply = l.control(Action.Flip, open)
         if (reply.ok) activity.runOnUiThread { ritaFlipChanged(reply.message) }
         if (reply.ok) null else reply.message
     }
@@ -2249,7 +2270,7 @@ class RunningModel(
     }
 
     fun changeTreoLid(open: Boolean) = device("Moving lid", "Couldn't move the lid", false) { l ->
-        val reply = l.request(lidCommand(), if (open) "open" else "closed", timeoutSeconds = 5)
+        val reply = l.control(Action.Lid, open)
         if (reply.ok) activity.runOnUiThread { treoLid = reply.message }
         if (reply.ok) null else reply.message
     }
@@ -2369,7 +2390,8 @@ class RunningModel(
     // Saves the running session first when requested.
     fun hardReset(saveFirst: Boolean) = device(if (saveFirst) "Saving" else "Resetting", "Couldn't hard reset", true) { l ->
         runHardReset(FrondActivity.running?.session, saveFirst, onSaved = { FrondActivity.running?.savedMachine() }) { command, argument ->
-            l.request(command, argument, timeoutSeconds = if (command == "save") 120 else 30)
+            if (command == "hard-reset") l.control(Action.HardReset, timeout = 30)
+            else l.request(command, argument, timeoutSeconds = 120)
         }.also { error ->
             if (error == null && (device.rx1950 || device.rx5915 || device.ipaq210 || device.aximX51v)) activity.runOnUiThread {
                 installedPrograms = emptyList()

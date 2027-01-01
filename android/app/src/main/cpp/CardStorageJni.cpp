@@ -16,10 +16,14 @@
 #include <vector>
 
 #include "device_profile5.h"
+#include "Connections.h"
+#include "MachineControl.h"
+#include "HostAudio.h"
 #include "spitz_nand.h"
 #include "storage/CardFile.h"
 #include "storage/FatImage.h"
 #include "storage/Io.h"
+#include "session/MachineStore.h"
 
 namespace {
 
@@ -545,4 +549,117 @@ extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_ZaurusImages_nativeNandMo
         const char* name = deviceName5(spitzNandDevice(info.model));
         return name ? env->NewStringUTF(name) : nullptr;
     });
+}
+
+#define MACHINE(method) Java_com_rm_frond_MachineStore_##method
+
+extern "C" JNIEXPORT jlong JNICALL MACHINE(faxLimit)(JNIEnv* env, jclass, jstring relative) {
+    return guarded(env, jlong(0), [&] { return jlong(frondMachine::faxLimit(utf8(env, relative))); });
+}
+
+extern "C" JNIEXPORT jlong JNICALL MACHINE(geosLimit)(JNIEnv* env, jclass, jstring device, jstring relative,
+                                                      jboolean unsavedDuplicate) {
+    return guarded(env, jlong(0), [&] {
+        return jlong(frondMachine::geosLimit(utf8(env, device), utf8(env, relative), unsavedDuplicate));
+    });
+}
+
+extern "C" JNIEXPORT jboolean JNICALL MACHINE(geosFile)(JNIEnv* env, jclass, jstring folder, jstring device,
+                                                        jstring relative, jboolean unsavedDuplicate) {
+    return guarded(env, jboolean(false), [&] {
+        return jboolean(frondMachine::geosFile(std::filesystem::u8path(utf8(env, folder)), utf8(env, device),
+                                               utf8(env, relative), unsavedDuplicate));
+    });
+}
+
+#undef MACHINE
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_MachineControl_nativeRequest(
+    JNIEnv* env, jobject, jstring device, jint action, jboolean on, jstring value) {
+    using namespace frondControl;
+    if (action < 0 || action > int(Action::Screenshot)) return nullptr;
+    const auto id = utf8(env, device);
+    if (id.find('\0') != id.npos) return nullptr;
+    const auto control = MachineControl(deviceTypeNamed5(id.c_str()));
+    const auto request = control.request(Action(action), on, utf8(env, value));
+    if (request.result == Result::Invalid) return env->NewStringUTF("");
+    if (!request) return nullptr;
+    // The argument may itself contain replay lines. Split only after the command.
+    return java(env, std::string(request.destructive ? "!" : "+") + request.command + "\n" + request.argument);
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_MachineControl_battery(
+    JNIEnv* env, jobject, jstring mode, jint level, jboolean charging, jint host, jboolean plugged, jboolean canCharge) {
+    return java(env, frondControl::MachineControl::battery(utf8(env, mode), level, charging, host, plugged, canCharge));
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_com_rm_frond_MachineControl_batteryFlags(
+    JNIEnv* env, jobject, jstring reply) {
+    const auto state = frondControl::MachineControl::batteryState(utf8(env, reply));
+    return (state.supported ? 1 : 0) | (state.charging ? 2 : 0);
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_MachineControl_screenshotName(
+    JNIEnv* env, jobject, jstring machine, jstring stamp) {
+    const auto name = frondControl::MachineControl::screenshotName(utf8(env, machine), utf8(env, stamp));
+    return name.empty() ? nullptr : java(env, name);
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_ConnectionRoute_command(
+    JNIEnv* env, jclass, jstring device, jstring port, jstring scheme, jboolean occupied) {
+    using namespace frondConnection;
+    const Connections connections(deviceTypeNamed5(utf8(env, device).c_str()));
+    const auto name = utf8(env, port);
+    for (auto part : deviceHardwareAll5) {
+        if (name != deviceHardwareName5(part)) continue;
+        const auto route = connections.route(part, utf8(env, scheme), occupied);
+        if (route.result == Result::Ready) return env->NewStringUTF(route.command);
+        break;
+    }
+    return nullptr;
+}
+
+// One link engine attachment per port in the emulator process.
+static frondConnection::PortOwner* hubPort(JNIEnv* env, jstring key) {
+    static frondConnection::PortOwner serial, infrared, bluetooth;
+    const auto port = utf8(env, key);
+    if (port == "ir") return &infrared;
+    if (port == "serial") return &serial;
+    if (port == "bt") return &bluetooth;
+    return nullptr;
+}
+
+extern "C" JNIEXPORT jlong JNICALL Java_com_rm_frond_ConnectionRoute_claim(JNIEnv* env, jclass, jstring key) {
+    auto* owner = hubPort(env, key);
+    return owner ? owner->claim(0).generation : 0;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_ConnectionRoute_current(
+    JNIEnv* env, jclass, jstring key, jlong generation) {
+    auto* owner = hubPort(env, key);
+    return owner && owner->check(generation) == frondConnection::Result::Ready;
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_rm_frond_ConnectionRoute_release(
+    JNIEnv* env, jclass, jstring key, jlong generation) {
+    if (auto* owner = hubPort(env, key)) owner->release(generation);
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_com_rm_frond_HostAudio_flags(JNIEnv* env, jobject, jstring device) {
+    const frondAudio::HostAudio audio(deviceTypeNamed5(utf8(env, device).c_str()));
+    return (audio.speaker ? 1 : 0) | (audio.microphone ? 2 : 0) | (audio.headphones ? 4 : 0) |
+           (audio.refused ? 8 : 0) | (audio.lowLatency(false) ? 16 : 0);
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_HostAudio_jack(JNIEnv* env, jobject, jstring device) {
+    const frondAudio::HostAudio audio(deviceTypeNamed5(utf8(env, device).c_str()));
+    return java(env, audio.jack(true));
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_HostAudio_option(JNIEnv* env, jobject, jboolean qualified) {
+    return java(env, frondAudio::HostAudio::option(qualified));
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_com_rm_frond_HostAudio_speakerphone(JNIEnv*, jobject) {
+    return frondAudio::HostAudio::speakerphone;
 }
