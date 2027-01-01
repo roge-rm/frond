@@ -412,15 +412,17 @@ void cpuJitCostHalted(struct ArmCpu *cpu);
 // the callbacks log their cached accesses in place of charging them; a model thread runs the data cache and
 // write buffer model on the log. The guest thread settles with it at every JIT run exit but budget ends (the
 // charges go into the run's pending charge) and at the end of each SoC Run call (they become lateDebt, which
-// the next batches pay before running anything), so results don't depend on host timing.
+// the next batches pay before running anything). At budget ends it takes the charges a stretch of log later, and runs
+// are kept short, so the clock never moves far enough at once to step over two timer ticks. All of it happens at points
+// of the guest's run, so results don't depend on host timing.
 void cpuSetLateCharges(struct ArmCpu *cpu, bool on);
 bool cpuLateAsked(const struct ArmCpu *cpu);
 // The JIT keeps the log pointer in its own state during a run: cpuLateEnterRun moves it to slot and returns
 // where it was (null when off), cpuLateLeaveRun moves it back. cpuLateRunExit settles for every exit cause but
-// a budget end (0).
+// a budget end (0), which only takes the charges up to the mark before (cpuPrvLateMark). ran: the run ran any blocks.
 uint8_t **cpuLateEnterRun(struct ArmCpu *cpu, uint8_t **slot);
 void cpuLateLeaveRun(struct ArmCpu *cpu, uint8_t **slot, uint8_t **previous);
-void cpuLateRunExit(struct ArmCpu *cpu, unsigned cause);
+void cpuLateRunExit(struct ArmCpu *cpu, unsigned cause, bool ran);
 // The same outside a run, with late charges on: gives the charges to add. cpuLateSettled: nothing was logged since the
 // last settle that handed them over, so the guest thread can look at the data cache model. cpuLateShift moves the
 // model's bus and write buffer on by clocks that go by in an idle loop skip.

@@ -32,7 +32,9 @@
 // past the line, and zeroes what it has read. To settle, the guest thread writes an end or sync record, gives the
 // model thread the position (settleEnd, settleSeq) and waits for doneSeq; past the rewind threshold it starts again at the
 // base then, and returns the pages past kTrimAt it touched. Settles happen at fixed points of the guest's run (JIT run exits other than budget ends, the end of
-// each SoC Run call, snapshots and model changes), so results don't depend on the model thread's timing.
+// each SoC Run call, snapshots and model changes), so results don't depend on the model thread's timing. Nor do the
+// marks between them: a mark has the model thread note its charges so far, and the guest thread takes those at the
+// next mark and writes a take record with them, from which on the model counts them as part of the guest's clock.
 // Memory order: the guest thread changes the model's state only right after a settle (cpuPrvLateQuiet). Records
 // written in C++ are release stores; before a JIT run's plain stores, a release fence publishes such a change
 // (publish), and the model thread takes an acquire fence once it sees a record outside a settle.
@@ -207,6 +209,7 @@ struct LateCost {
     static constexpr unsigned kAhead = 4;                 // lines the writer is ahead before the model reads
     static constexpr uint32_t kPaceAccess = 1u << 6;  // kAccess with the cost included in the PACE op
     enum : uint32_t { kAccess = 1, kRun = 2, kEnd = 3, kSync = 4, kFetch = 5, kOp = 6, kMap = 7 };
+    enum : uint32_t { kMark = 6, kTake = 7 };  // XScale only (cpuPrvLateMark)
     ArmCpu *cpu = nullptr;
     // Guest thread.
     uint8_t *base = nullptr, *cursor = nullptr;
@@ -216,8 +219,15 @@ struct LateCost {
     uint8_t *settleEnd = nullptr;  // written before settleSeq, with settleRewind and stop
     bool settleRewind = false, stop = false;
     bool publish = false;  // the guest thread changed the model's state since the last JIT run started
+    const uint8_t *markFrom = nullptr;  // the log since the last mark or end record starts here,
+    size_t markBefore = 0;              // plus this much before the log last went back to its base
+    bool marked = false;                // a mark's charges aren't taken yet
+    uint32_t markSeq = 0;
     alignas(64) std::atomic<uint64_t> doneSeq{0};
     uint64_t handed = 0;  // the charges up to the last end record, written before doneSeq
+    uint64_t markCharges = 0;  // the charges not handed over at the last mark, written before markDone
+    std::atomic<uint32_t> markDone{0};
+    std::atomic<bool> nudge{false};  // wakes the model thread without a settle
     alignas(64) std::atomic<uint32_t> sleeping{0};
     // The model thread sleeps on these when idle. Kept with the log, which a process can leave behind at exit
     // with the thread asleep.
@@ -1045,6 +1055,20 @@ static const uint8_t *cpuPrvLateProcessXscale(LateCost *L, const uint8_t *p, con
                 L->charges += charges;
                 charges = 0;
                 break;
+            case LateCost::kMark:
+                p += 8;
+                L->markCharges = charges;
+                L->markDone.store(va, std::memory_order_release);
+                break;
+            case LateCost::kTake: {
+                // The guest's clock has these from here on.
+                const uint64_t taken = cpuPrvLateLoad(p + 8);
+                cpuPrvLateClear(p + 8);
+                p += 16;
+                L->charges += taken;
+                charges -= taken;
+                break;
+            }
             default:
                 p += 8;
                 break;
@@ -1196,7 +1220,10 @@ static void cpuPrvLateThread(LateCost *L) {
         // Nothing for a while (a pause, an idle guest): sleep until the guest thread settles.
         std::unique_lock<std::mutex> lock(L->sleepMutex);
         L->sleeping.store(1, std::memory_order_seq_cst);
-        L->sleepWake.wait(lock, [&] { return L->settleSeq.load(std::memory_order_seq_cst) != done; });
+        L->sleepWake.wait(lock, [&] {
+            return L->settleSeq.load(std::memory_order_seq_cst) != done || L->nudge.load(std::memory_order_relaxed);
+        });
+        L->nudge.store(false, std::memory_order_relaxed);
         L->sleeping.store(0, std::memory_order_seq_cst);
         spins = 0;
     }
@@ -1268,6 +1295,7 @@ static void cpuPrvLateStart(struct ArmCpu *cpu) {
     L->cpu = cpu;
     uint8_t *const m = cpuPrvLateMap();
     L->base = L->cursor = m;
+    L->markFrom = m;
     L->where = &L->cursor;
     L->page = static_cast<uint8_t *>(calloc(size_t(1) << 20, 1));
     if (!L->page) ERR("cannot alloc late charge pages");
@@ -1320,8 +1348,48 @@ static void cpuPrvLateSync(struct ArmCpu *cpu, uint32_t kind) {
             uint8_t *const end = reinterpret_cast<uint8_t *>((reinterpret_cast<uintptr_t>(c) + 4095) & ~uintptr_t(4095));
             cpuPrvLateTrim(L->base + LateCost::kTrimAt, end);
         }
-        c = L->base;
     }
+    if (kind == LateCost::kEnd) {
+        // Everything is handed over, a mark's charges with it.
+        L->marked = false;
+        L->markBefore = 0;
+        L->markFrom = c;
+    } else {
+        // A snapshot's sync doesn't move the next mark.
+        L->markFrom += 8;
+    }
+    if (rewind) {
+        L->markBefore += size_t(c - L->markFrom);
+        L->markFrom = c = L->base;
+    }
+}
+
+// At a budget end on XScale, once the log since the last mark has lateMarkBytes: takes the charges up to the last mark
+// and marks again. The model thread has usually passed the last mark by then, so this rarely waits. Which charges
+// are taken where depends only on the log, not on how far the model thread is.
+static void cpuPrvLateMark(struct ArmCpu *cpu) {
+    LateCost *L = cpu->late;
+    uint8_t *&c = *L->where;
+    if (size_t(c - L->markFrom) + L->markBefore < cpu->lateMarkBytes) return;
+    if (L->marked) {
+        while (L->markDone.load(std::memory_order_acquire) != L->markSeq) {
+            if (unlikely(L->sleeping.load(std::memory_order_relaxed))) {
+                { std::lock_guard<std::mutex> lock(L->sleepMutex); L->nudge.store(true, std::memory_order_relaxed); }
+                L->sleepWake.notify_all();
+            }
+            cpuPrvLateRelax();
+        }
+        const uint64_t taken = L->markCharges;
+        cpu->jitHint.pending += uint32_t(taken);
+        std::memcpy(c + 8, &taken, 8);
+        cpuPrvLateRecord(c, 0, LateCost::kTake << 24);
+        c += 16;
+    }
+    cpuPrvLateRecord(c, ++L->markSeq, LateCost::kMark << 24);
+    c += 8;
+    L->marked = true;
+    L->markBefore = 0;
+    L->markFrom = c;
 }
 
 // A StrongARM log left local between spans (runStrongArmLate) goes back to the model thread before a sync.
@@ -1395,12 +1463,16 @@ void cpuLateLeaveRun(struct ArmCpu *cpu, uint8_t **slot, uint8_t **previous) {
     L->where = previous;
 }
 
-void cpuLateRunExit(struct ArmCpu *cpu, unsigned cause) {
-    const bool settle = cause != 0;
-    // Interpret exits and the kernel entries behind the others are where device.exe's mixer reads the clock
-    // closely enough that a lagging one moves the guest; budget ends are most exits and don't.
-    if (!settle || !cpu->lateOn || cpu->saLate || !cpu->cyclesInProgress || !cpu->costInJitRun) return;
+void cpuLateRunExit(struct ArmCpu *cpu, unsigned cause, bool ran) {
+    if (!cpu->lateOn || cpu->saLate || !cpu->cyclesInProgress || !cpu->costInJitRun) return;
     LateCost *L = cpu->late;
+    // Interpret exits and the kernel entries behind the others are where device.exe's mixer reads the clock
+    // closely enough that a lagging one moves the guest; budget ends are most exits and don't. Those, and runs the
+    // late charges' own budget cut short before a block (1), only keep the charges still to come small.
+    if (cause == 0 || (cause == 1 && ran && cpu->lateCut)) {
+        cpuPrvLateMark(cpu);
+        return;
+    }
     if (unlikely(cpuExitStatsOn)) cpuPrvLateWaits().reason = cause < 12 ? cause : 13;
     cpuPrvLateSync(cpu, LateCost::kEnd);
     cpu->jitHint.pending += uint32_t(L->handed);
@@ -2036,6 +2108,8 @@ bool cpuJitCostCore(const struct ArmCpu *cpu, uint8_t *core) {
     return cpu->ic->costOn;
 }
 
+static constexpr uint32_t kLateStepUs = 750;
+
 void cpuSetCostClocks(struct ArmCpu *cpu, uint32_t coreKHz, uint32_t busKHz, uint32_t memoryKHz) {
     const cost::Clocks c = {coreKHz, busKHz, memoryKHz};
     const cost::Core core = cost::Core(cpu->costCore);
@@ -2047,6 +2121,13 @@ void cpuSetCostClocks(struct ArmCpu *cpu, uint32_t coreKHz, uint32_t busKHz, uin
     cpu->cacheCosts[1] = cost::cacheCosts(core, cost::sram, c);
     cpu->cacheCosts[2] = cost::cacheCosts(core, cost::flash, c);
     cpu->liteFlashLoad = cpu->cacheCosts[2].uncachedLoad + cost::liteFlashLoadWait(c);
+    // Late charges move the clock in steps, which have to stay under the 1 ms tick of Windows CE: a timer match the
+    // clock steps over with the one before it is a tick the guest never counts. Half of kLateStepUs goes to the log
+    // between two marks, all line fills, and half to a run's own, with a fill at most every three clocks.
+    const uint64_t half = uint64_t(coreKHz) * kLateStepUs / 2000;
+    const uint32_t fill = std::max({cpu->cacheCosts[0].fill, cpu->cacheCosts[1].fill, cpu->cacheCosts[2].fill, 1u});
+    cpu->lateMarkBytes = uint32_t(half / (2 * fill) * 8);
+    cpu->lateRunBudget = uint32_t(std::clamp<uint64_t>(half / fill * 3, 1024, cpuLateMaxBudget));
     // The store thunk's pages hold the drains.
     if (cpu->costJitHint) cpuPrvHintPagesClear(cpu);
 }
@@ -2292,6 +2373,9 @@ void cpuCostLoad(struct ArmCpu *cpu, T &loader) {
     if (cpu->lateOn) {
         cpuPrvLateQuiet(cpu);
         cpu->late->sliceCharges = 0;
+        cpu->late->marked = false;
+        cpu->late->markBefore = 0;
+        cpu->late->markFrom = *cpu->late->where;
         std::memset(cpu->late->page, 0, size_t(1) << 20);
     }
     if (!cpu->costMemory || !loader.HasChunk(ChunkType::costDataCache)) return;

@@ -2591,8 +2591,9 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
         const bool guarded = cpuPrvArm920<memorySystemKind>(cpu) &&
                              cp15MMUArm920DataCache(cpu->cp15.cp15mmu)->guard.active;
         cpu->costInJitRun = true;
-        // Late charges: the log's time field holds runs up to cpuLateMaxBudget.
-        const uint32_t room = cpu->lateOn ? std::min(cycles - acc, cpuLateMaxBudget) : cycles - acc;
+        // Late charges: runs end early enough to hand their charges over in small steps.
+        const uint32_t room = cpu->lateOn ? std::min(cycles - acc, cpu->lateRunBudget) : cycles - acc;
+        cpu->lateCut = room < cycles - acc;
         const uint32_t ran = jitRun(cpu->jit, cpu->regs, cpsr, room, stop);
         acc += ran;
         cpu->costInJitRun = false;
@@ -2681,6 +2682,8 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
                 if (toRun) break;
             }
             if (cpu->slowPath) break;
+        } else if (stop == FROND_JIT_TAIL && ran && cpu->lateCut) {
+            // Only the late charges' run budget ends within the next block: the next run has room for it.
         } else if (stop == FROND_JIT_TAIL) {
             // The budget ends within the next block: the interpreter runs to it, as Exact does.
             while (acc < cycles && !cpu->slowPath) cpuPrvJitInterpretOne<memorySystemKind>(cpu, acc);

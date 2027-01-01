@@ -7911,7 +7911,7 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
             cpuExitStatsNote(cause, regs[15], word, clocks, cycles);
         }
         // Late charges: every exit but a budget end settles (cpuLateRunExit).
-        if (latePrevious) cpuLateRunExit(j->cpu, cause);
+        if (latePrevious) cpuLateRunExit(j->cpu, cause, clocks != 0);
     }
     return clocks;
 }
