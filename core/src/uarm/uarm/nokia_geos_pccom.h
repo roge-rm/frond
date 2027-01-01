@@ -71,8 +71,8 @@ public:
     bool backupComplete() const { return backupCompleted; }
     bool backupReplyDrained() const { return backupCompleted && output.empty(); }
     const std::string& exportedContactsPath() const { return contactsPath; }
-    bool restoreCanSave() const { return archiveEntries.empty() || restoreCompleted; }
-    bool restoreReplyDrained() const { return restoreCompleted && restoreAckOff && output.empty(); }
+    bool restoreCanSave() const { return archiveEntries.empty() || (restoreCompleted && !restoreFailed); }
+    bool restoreReplyDrained() const { return restoreCompleted && !restoreFailed && restoreAckOff && output.empty(); }
     bool restoreTransferFailed() const { return restoreFailed; }
     void readOnly() { writable = false; backupStarted = false; }
     void setRobustDownloads(bool enabled) { robustDownloads = enabled; }
