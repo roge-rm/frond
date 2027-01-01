@@ -23,6 +23,10 @@ class Security {
                                      Auth::Mac{2, 70, 114, 111, 110, 100});
     }
 
+    // The Windows Mobile 8686 driver installs both keys without ENABLE_RSN.
+    // Check this association each time, including after a restore or rekey.
+    bool PortOpen(bool sd8686) const { return rsn || (sd8686 && auth->KeysReady()); }
+
    public:
     bool Set(std::string_view name) {
         Mode mode;
@@ -88,7 +92,7 @@ class Security {
         auto packet = auth->TakeFrame();
         return !packet.empty() && Lab().Drop() ? Bytes{} : packet;
     }
-    bool Send(const uint8_t* frame, size_t length) {
+    bool Send(const uint8_t* frame, size_t length, bool sd8686 = false) {
         if (!Available() || Lab().Drop()) return false;
         if (wep) return wepMatched;
         if (!auth) return true;
@@ -99,10 +103,10 @@ class Security {
             auth->Receive(ethernet.data(), ethernet.size());
             return false;
         }
-        return !auth->Receive(frame, length) && rsn && auth->Allow(false);
+        return !auth->Receive(frame, length) && PortOpen(sd8686) && auth->Allow(false);
     }
-    bool Receive(const uint8_t* frame) {
-        return Available() && !Lab().Drop() && (wep ? wepMatched : !auth || (rsn && auth->Allow(frame[0] & 1)));
+    bool Receive(const uint8_t* frame, bool sd8686 = false) {
+        return Available() && !Lab().Drop() && (wep ? wepMatched : !auth || (PortOpen(sd8686) && auth->Allow(frame[0] & 1)));
     }
     Bytes Save() const {
         // Only the simulated WEP key match is needed to resume the radio.
