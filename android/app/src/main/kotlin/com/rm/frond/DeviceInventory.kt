@@ -6534,7 +6534,7 @@ internal val deviceInventory = listOf(
         os = "palm-os",
         vibrate = false,
         hardwarePresent = setOf("infrared-keyboard", "serial", "infrared", "serial-keyboard", "compact-flash", "compact-flash-modem"),
-        hardwareSupported = setOf("serial", "infrared", "compact-flash"),
+        hardwareSupported = setOf("serial", "infrared", "compact-flash", "compact-flash-modem"),
         storageSlots = listOf(
             StorageSlot(0, 1, "pc-card", listOf(
                 CardFamily("ata", 33554432L, 536870912L, "ata-aligned-512", listOf(), listOf()),
@@ -6606,7 +6606,7 @@ internal val deviceInventory = listOf(
         os = "palm-os",
         vibrate = false,
         hardwarePresent = setOf("network", "infrared-keyboard", "serial", "infrared", "microphone", "serial-keyboard", "compact-flash", "compact-flash-modem"),
-        hardwareSupported = setOf("serial", "infrared", "microphone", "compact-flash"),
+        hardwareSupported = setOf("serial", "infrared", "microphone", "compact-flash", "compact-flash-modem"),
         storageSlots = listOf(
             StorageSlot(0, 1, "sd", listOf(
                 CardFamily("sdsc", 33554432L, 2147483648L, "legacy-csd-fixed-512", listOf(), listOf(33554432L)),

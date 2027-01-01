@@ -220,7 +220,7 @@ class RunningSheetsTest {
         val legend = shown("legend-p168")
         assertTrue(handEra.compactFlash && handEra.microphone)
         assertTrue(legend.runs("speaker") && legend.microphone)
-        checkPending(handEra, Device.COMPACT_FLASH_MODEM)
+        assertTrue(handEra.runs(Device.COMPACT_FLASH_MODEM))
         checkPending(handEra, "network")
         for (part in listOf(Device.USB, Device.INFRARED, Device.HEADPHONES)) checkPending(legend, part)
     }
@@ -252,6 +252,32 @@ class RunningSheetsTest {
         }
     }
 
+    @Test fun savedModemDefersCardUntilEject() {
+        for ((id, slot) in mapOf("trgpro" to 0, "handera-330" to 1)) {
+            val device = checkNotNull(Device.byId(id))
+            val done = BooleanArray(2)
+            fun attach(off: Boolean) = RunningSheets.takeStartPutIn(device, slot, SdCard.State.NONE, done) { off }
+            if (slot == 1) assertTrue(RunningSheets.takeStartPutIn(device, 0, SdCard.State.NONE, done) { error("SD") })
+            assertFalse(attach(false))
+            assertFalse(attach(false))
+            assertTrue(attach(true))
+            assertFalse(attach(true))
+        }
+    }
+
+    @Test fun cfModemSharesOnlyTheCompactFlashSlot() {
+        val slots = mapOf("trgpro" to 0, "handera-330" to 1)
+        for (device in Device.entries + stagedDeviceInventory) {
+            assertEquals(device.id, slots[device.id] ?: -1, RunningSheets.cfModemSlot(device))
+            assertNull(device.id, device.reasonFor(Device.COMPACT_FLASH_MODEM))
+        }
+        for (state in SdCard.State.values()) {
+            assertEquals(state == SdCard.State.NONE, RunningSheets.canInsertCfModem(state, "off"))
+            assertFalse(RunningSheets.canInsertCfModem(state, null))
+            assertFalse(RunningSheets.canInsertCfModem(state, "modem"))
+        }
+    }
+
     @Test fun deferredUpstreamPeripheralsAreGreyed() {
         val pending = mapOf(
             Device.WIRED_REMOTE to setOf(
@@ -262,7 +288,6 @@ class RunningSheetsTest {
                 "sony-clie-t600c", "sony-clie-t615c", "sony-clie-t625c",
                 "sony-clie-nr70", "sony-clie-nr70v", "sony-clie-t650c", "sony-clie-t675c"
             ),
-            Device.COMPACT_FLASH_MODEM to setOf("trgpro", "handera-330"),
         )
         for ((part, models) in pending) {
             for (device in Device.entries + stagedDeviceInventory) {
