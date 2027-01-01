@@ -1,7 +1,5 @@
 package com.rm.frond
 
-import com.rm.frond.MachineControl.Action
-
 import android.net.Uri
 import com.rm.frond.MachineControl.Action
 import android.util.Log
@@ -2417,12 +2415,6 @@ class RunningModel(
         }
     }
 
-    private fun ControlLink.control(action: Action, on: Boolean = false, value: String = "", timeout: Long = 5): ControlLink.Reply {
-        val cmd = MachineControl.request(device, action, on, value)
-            ?: return ControlLink.Reply(false, "unsupported", "This control is unavailable.")
-        return request(cmd.name, cmd.argument, timeoutSeconds = timeout)
-    }
-
     fun changeRitaFlip(open: Boolean) = device("Moving flip", "Couldn't move the flip", false) { l ->
         val reply = l.control(Action.Flip, open)
         if (reply.ok) activity.runOnUiThread { ritaFlipChanged(reply.message) }
@@ -2795,11 +2787,14 @@ class RunningModel(
                 val reply = withContext(Dispatchers.IO) {
                     val folder = java.nio.file.Files.createTempDirectory(activity.cacheDir.toPath(), "nokia-backup-").toFile()
                     val file = File(folder, "Nokia.zip")
-                    var started = false
                     var terminal = false
                     try {
                         var state = channel.request("geos-pccom-backup", file.path, timeoutSeconds = 10)
-                        started = state.ok
+                        // A timed-out request may still attach the cable after the caller gives up.
+                        if (!state.ok && state.code !in setOf("timeout", "closed")) {
+                            terminal = true
+                            return@withContext state
+                        }
                         while (state.ok && state.code == "pending") {
                             kotlinx.coroutines.delay(1000)
                             val command = if (cancelled.get()) "geos-pccom-backup-cancel" else "geos-pccom-backup-state"
@@ -2819,7 +2814,7 @@ class RunningModel(
                         }
                         state
                     } finally {
-                        if (started && !terminal) withContext(kotlinx.coroutines.NonCancellable) {
+                        if (!terminal) withContext(kotlinx.coroutines.NonCancellable) {
                             channel.request("geos-pccom-backup-cancel", timeoutSeconds = 10)
                         }
                         folder.deleteRecursively()

@@ -36,7 +36,12 @@ class NokiaGeosPortableTest {
             zipPackable(dir, bytes, device = device)
             val imported = temp.newFolder("$id-import")
             assertTrue(unzipPackable(bytes.toByteArray().inputStream(), imported))
-            for (folder in listOf(saved, imported)) {
+            val backup = ByteArrayOutputStream()
+            zipPackable(dir, backup, bulk = true, device = device)
+            val restored = temp.newFolder("$id-restored")
+            assertTrue(unzipPackable(backup.toByteArray().inputStream(), restored, bulk = true))
+            for (folder in listOf(saved, imported, restored)) {
+                assertFalse(File(folder, "cards/eeprom").exists())
                 assertTrue(geosPagesValid(folder, id))
                 assertArrayEquals(tiff, File(folder, page).readBytes())
                 assertFalse(File(folder, NokiaGeosMmc.IMAGE).exists())

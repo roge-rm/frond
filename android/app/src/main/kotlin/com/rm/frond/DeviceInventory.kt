@@ -67,7 +67,7 @@ internal val deviceInventory = listOf(
         os = "geos",
         vibrate = false,
         hardwarePresent = setOf("network", "serial", "infrared", "microphone", "display", "buttons", "built-in-keyboard", "internal-media", "speaker", "battery", "lid", "call-audio", "modem", "rtc"),
-        hardwareSupported = setOf("network", "serial", "infrared", "display", "buttons", "built-in-keyboard", "speaker", "battery", "lid"),
+        hardwareSupported = setOf("network", "serial", "infrared", "display", "buttons", "built-in-keyboard", "speaker", "battery", "lid", "call-audio", "modem", "rtc"),
     ),
     Device(
         id = "nokia-9000i",
@@ -134,7 +134,7 @@ internal val deviceInventory = listOf(
         os = "geos",
         vibrate = false,
         hardwarePresent = setOf("network", "serial", "infrared", "microphone", "display", "buttons", "built-in-keyboard", "internal-media", "speaker", "battery", "lid", "call-audio", "modem", "rtc"),
-        hardwareSupported = setOf("network", "serial", "infrared", "display", "buttons", "built-in-keyboard", "speaker", "battery", "lid"),
+        hardwareSupported = setOf("network", "serial", "infrared", "display", "buttons", "built-in-keyboard", "speaker", "battery", "lid", "call-audio", "modem", "rtc"),
     ),
     Device(
         id = "nokia-9110",
@@ -201,7 +201,7 @@ internal val deviceInventory = listOf(
         os = "geos",
         vibrate = false,
         hardwarePresent = setOf("network", "serial", "infrared", "microphone", "display", "buttons", "built-in-keyboard", "internal-media", "speaker", "battery", "lid", "call-audio", "modem", "rtc"),
-        hardwareSupported = setOf("network", "serial", "infrared", "display", "buttons", "built-in-keyboard", "speaker", "battery", "lid"),
+        hardwareSupported = setOf("network", "serial", "infrared", "microphone", "display", "buttons", "built-in-keyboard", "speaker", "battery", "lid", "call-audio", "modem", "rtc"),
     ),
     Device(
         id = "nokia-9110i",
@@ -268,7 +268,7 @@ internal val deviceInventory = listOf(
         os = "geos",
         vibrate = false,
         hardwarePresent = setOf("network", "serial", "infrared", "microphone", "display", "buttons", "built-in-keyboard", "internal-media", "speaker", "battery", "lid", "call-audio", "modem", "rtc"),
-        hardwareSupported = setOf("network", "serial", "infrared", "display", "buttons", "built-in-keyboard", "speaker", "battery", "lid"),
+        hardwareSupported = setOf("network", "serial", "infrared", "microphone", "display", "buttons", "built-in-keyboard", "speaker", "battery", "lid", "call-audio", "modem", "rtc"),
     ),
     Device(
         id = "sony-magic-link-pic2000",

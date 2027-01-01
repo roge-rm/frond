@@ -366,6 +366,7 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
     val newtonJni = File(projectDir, "src/main/cpp/NewtonFirmwareJni.cpp")
     val jornadaJni = File(projectDir, "src/main/cpp/JornadaFirmwareJni.cpp")
     val magiccapJni = File(projectDir, "src/main/cpp/MagicCapFirmwareJni.cpp")
+    val communicatorJni = File(projectDir, "src/main/cpp/CommunicatorFirmwareJni.cpp")
     val p900Jni = File(projectDir, "src/main/cpp/P900FirmwareJni.cpp")
     val clieJni = File(projectDir, "src/main/cpp/ClieHheFirmwareJni.cpp")
     val rx5915Jni = File(projectDir, "src/main/cpp/Rx5915FirmwareJni.cpp")
@@ -392,6 +393,7 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
     inputs.files(newtonJni, File(common, "newton_image.h"), File(common, "newton_image.cpp"))
     inputs.files(jornadaJni, jornadaSources, jornadaImages.map { File(common, "$it.h") })
     inputs.files(magiccapJni, File(common, "magiccap_image.h"), File(common, "magiccap_image.cpp"))
+    inputs.files(communicatorJni, File(common, "communicator_image.h"))
     inputs.files(p900Jni, File(common, "p900_image.h"), File(common, "p900_image.cpp"))
     inputs.files(File(common, "nokia_s80_image.h"), File(common, "nokia_s80_image.cpp"))
     inputs.file(clieJni)
@@ -439,7 +441,7 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
         "-I\"$printing\" \"$printJni\" \"$jni\" \"$zaurusJni\" \"$h4350Jni\" \"$zaurusNand\" $zaurusSources " +
         "-I\"$common/sync/vendor/arduinojson\" \"$treoMessagingJni\" \"$tungstenRomJni\" " +
         "\"$clieJni\" \"$x51vJni\" \"$common/x51v_image.cpp\" \"$jornadaJni\" " +
-        "\"$magiccapJni\" \"$common/magiccap_image.cpp\" \"$p900Jni\" \"$common/p900_image.cpp\" " +
+        "\"$magiccapJni\" \"$common/magiccap_image.cpp\" \"$communicatorJni\" \"$p900Jni\" \"$common/p900_image.cpp\" " +
         "\"$common/nokia_s80_image.cpp\" \"$newtonJni\" \"$common/newton_image.cpp\" \"$rx5915Jni\" \"$uarm/rx5915_image.cpp\" " +
         (messagingSources + clieSources + jornadaSources).joinToString(" ") { "\"$it\"" } + " " +
         "\"$hostStorage/miniz.o\" \"$hostStorage/zip.o\" \"$hostStorage/sqlite.o\" -lz -ldl -pthread " +

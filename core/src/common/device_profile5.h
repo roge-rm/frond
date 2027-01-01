@@ -2741,7 +2741,9 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
         return p.frontend.available
             ? uint64_t(DeviceHardware5::display) | uint64_t(DeviceHardware5::buttons) |
               uint64_t(DeviceHardware5::builtInKeyboard) | uint64_t(DeviceHardware5::lid) |
-              uint64_t(DeviceHardware5::battery) |
+              uint64_t(DeviceHardware5::battery) | uint64_t(DeviceHardware5::rtc) |
+              uint64_t(DeviceHardware5::modem) | uint64_t(DeviceHardware5::callAudio) |
+              (p.capabilities.microphone ? uint64_t(DeviceHardware5::microphone) : 0) |
               (p.capabilities.serial ? uint64_t(DeviceHardware5::serial) : 0) |
               (p.capabilities.infrared ? uint64_t(DeviceHardware5::infrared) : 0) |
               (p.capabilities.network ? uint64_t(DeviceHardware5::network) : 0) |
@@ -2876,6 +2878,7 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
 // those with a full keyboard of their own: the Zaurus, the Psions, Osaris and Geofox, the HP 360LX, the Dana,
 // the Treo 90 to 300 and the CLIÉ UX40 and UX50.
 inline bool deviceProfileFullKeyboard5(int32_t deviceType) {
+    if (deviceType >= deviceTypeNokia9000 && deviceType <= deviceTypeNokia9110i) return true;
     return deviceTypeIsNokiaS80v25(deviceType) || deviceType == deviceTypeZaurusCollie || deviceTypeIsZaurusNand5(deviceType) || deviceTypeIsPsionEpoc5(deviceType) ||
            deviceTypeIsSibo5(deviceType) ||
            deviceType == deviceTypeHp360lx || deviceTypeIsDana5(deviceType) || deviceType == deviceTypeTreo90 ||

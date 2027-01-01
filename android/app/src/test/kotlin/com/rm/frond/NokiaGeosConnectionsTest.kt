@@ -21,6 +21,19 @@ class NokiaGeosConnectionsTest {
         }
     }
 
+    @Test fun communicatorLaunchProfile() {
+        val phones = Device.entries.filter { it.nokiaGeos }
+        assertEquals(setOf("nokia-9000", "nokia-9000i", "nokia-9110", "nokia-9110i"), phones.map { it.id }.toSet())
+        for (device in phones) {
+            assertTrue(device.coreDefaultsFast)
+            assertEquals("geos-lid", device.lidCommand)
+            assertEquals(listOf(NetworkMode.DISABLED, NetworkMode.INTERNET), device.networkModes)
+            assertEquals(device.nokiaGeosMmc, device.microphone)
+        }
+        assertTrue(CommunicatorFirmwareNative.mmcImageFits(16384L))
+        assertFalse(CommunicatorFirmwareNative.mmcImageFits(1L))
+    }
+
     @Test fun routeByDeviceId() {
         for (id in listOf("nokia-9000", "nokia-9000i", "nokia-9110", "nokia-9110i")) {
             val device = requireNotNull(Device.byId(id))

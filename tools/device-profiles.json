@@ -181,7 +181,10 @@
         "built-in-keyboard",
         "speaker",
         "battery",
-        "lid"
+        "lid",
+        "call-audio",
+        "modem",
+        "rtc"
       ],
       "colour_lcd": false,
       "os": "geos",
@@ -289,7 +292,10 @@
         "built-in-keyboard",
         "speaker",
         "battery",
-        "lid"
+        "lid",
+        "call-audio",
+        "modem",
+        "rtc"
       ],
       "colour_lcd": false,
       "os": "geos",
@@ -392,12 +398,16 @@
         "network",
         "serial",
         "infrared",
+        "microphone",
         "display",
         "buttons",
         "built-in-keyboard",
         "speaker",
         "battery",
-        "lid"
+        "lid",
+        "call-audio",
+        "modem",
+        "rtc"
       ],
       "colour_lcd": false,
       "os": "geos",
@@ -500,12 +510,16 @@
         "network",
         "serial",
         "infrared",
+        "microphone",
         "display",
         "buttons",
         "built-in-keyboard",
         "speaker",
         "battery",
-        "lid"
+        "lid",
+        "call-audio",
+        "modem",
+        "rtc"
       ],
       "colour_lcd": false,
       "os": "geos",
