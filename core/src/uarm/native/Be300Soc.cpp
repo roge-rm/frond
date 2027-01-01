@@ -206,9 +206,9 @@ void Be300Soc::ForwardClock(uint64_t seconds) {
     uint64_t ticks = seconds * 32768;
     if (PowerSleeping() && u.alarmTicks() && u.alarmTicks() <= ticks) {
         ticks -= u.alarmTicks();
-        if (u.wakeAlarm(Cpu())) ++wakes;
+        if (Board().wakeAlarm(Cpu())) ++wakes;
     }
-    u.forwardTicks(ticks);
+    Board().forwardTicks(ticks);
 }
 bool Be300Soc::PowerSleeping() const { return machine->cpu.cp0.power == MipsCpu::Hibernate; }
 void Be300Soc::OnWakeup() { if (Board().wakePower(Cpu())) ++wakes; }
@@ -249,14 +249,14 @@ uint64_t Be300Soc::Run(uint64_t limit, uint64_t) {
             const auto available = std::min<uint64_t>(limit - done, hz);
             auto wait = available * 32768 + rtcFraction;
             if (!ticks || ticks > wait / hz) {
-                b.units.forwardTicks(wait / hz);
+                b.forwardTicks(wait / hz);
                 rtcFraction = wait % hz;
                 done += available;
                 continue;
             }
             done += (ticks * hz - rtcFraction + 32767) / 32768;
             rtcFraction = 0;
-            if (b.units.wakeAlarm(c)) ++wakes;
+            if (b.wakeAlarm(c)) ++wakes;
         } else if (c.cp0.power != MipsCpu::Running) {
             auto pc = c.pc;
             auto before = c.cost.cycles;

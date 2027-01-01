@@ -14,7 +14,9 @@ struct DispatchBlock {
         int32_t imm;
     };
     uint64_t checked;
-    unsigned before;
+    static constexpr unsigned unset = 0x3ffff;
+    unsigned before : 18;  // The hazards the prefixes start from
+    unsigned stalls : 11, stallKey : 3;  // Most clocks for the block, with board costs
     uint8_t length, span;
 #if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
     bool firstBranch : 1, quickHandlers : 1, extended : 1, traceHandlers : 1, traceReady : 1;
@@ -91,7 +93,7 @@ struct DispatchBlock {
         backEdges = 0;
         loop.reset();
 #endif
-        before = ~0u;
+        before = unset;
         memoryMask = 0;
         taken = nullptr;
         unsigned limit = std::min(capacity, (1024 - (pc & 1023)) / 4);
@@ -141,9 +143,9 @@ struct DispatchBlock {
 
     // The low bits record outgoing dependencies, the high bits cumulative
     // issue clocks. Preserve every prefix for a short grant or memory fault.
-    template<bool quick = false>
+    template<bool quick = false, bool costed = false>
     [[gnu::noinline]] void timing(unsigned key, unsigned pc) {
-        const bool prepared = before != ~0u;
+        const bool prepared = before != unset && !((before ^ key) & (1u << 17));
         before = key;
         TraceCost::Issue issue(key, pc);
         for (unsigned i = 0; i < length; ++i) {
@@ -154,7 +156,14 @@ struct DispatchBlock {
             unsigned inputs = h.inputs;
 #endif
             Lite a{words[i], inputs, ops[i].dest, h.bytes, bool(h.alu), false, bool(h.store)};
+            if constexpr (costed) {
+                if (a.bytes && !a.store && a.dest && a.dest == issue.load) a.inputs |= 1u << a.dest;
+            }
+            const auto load = issue.load;
             auto state = issue.advance(a, pc + i * 4);
+            if constexpr (costed) {
+                if (a.store && be300ForwardStore(a.op, load)) --issue.clocks;
+            }
             auto next = state | issue.clocks << 17;
             if constexpr (quick) {
                 // Once the dependencies match, only the cumulative clocks can differ.
@@ -166,6 +175,46 @@ struct DispatchBlock {
             }
             prefix[i] = next;
         }
+    }
+};
+
+// Most clocks a fetch line, a memory operation and a branch can add to the issue clocks.
+struct DispatchStalls {
+    static constexpr unsigned branch = 4;
+    unsigned fetch, memory, shift, key;
+    explicit DispatchStalls(const MipsCpu& c) {
+        const unsigned config = c.cp0.reg[16];
+        shift = config & 32 ? 5 : 4;
+        key = 1 | (config & 32) >> 4 | (config >> 31) << 2;
+        auto x = c.bus.costs;
+        fetch = x ? x->fetchLine + (config >> 31 ? 14 : 0) : 0;
+        memory = x ? std::max({x->dataLine + 8 + x->writeback + x->pageLimit(), x->ramRead, x->ramWrite, x->portRead, x->portWrite}) : 0;
+    }
+    void whole(DispatchBlock& block, unsigned pc) const {
+        unsigned sum = 6 * block.length;
+        for (unsigned i = 0; i < block.length; ++i) sum += before(block, pc, i) + after(block, i);
+        block.stalls = sum;
+        block.stallKey = key;
+    }
+    unsigned before(const DispatchBlock&, unsigned pc, unsigned i) const {
+        const unsigned at = pc + 4 * i;
+        return !i || !(at & ((1u << shift) - 1)) ? fetch : 0;
+    }
+    unsigned after(const DispatchBlock& block, unsigned i) const {
+        const unsigned m = block.words[i] >> 26;
+        return block.memoryMask >> i & 1 ? memory : m < 8 || (m >= 20 && m <= 23) ? branch : 0;
+    }
+    // Instructions sure to start with no more than spare clocks used. The first always can.
+    // A warm block has all its fetch lines in the cache.
+    [[gnu::noinline]] unsigned clip(DispatchBlock& block, unsigned pc, unsigned n, unsigned spare, bool warm) const {
+        unsigned sum = 0;
+        if (warm && (block.prefix[n - 1] >> 17) + __builtin_popcount(block.memoryMask) * memory + n * branch <= spare)
+            return n;
+        for (unsigned i = 0; i + 1 < n; ++i) {
+            sum += (warm ? 0 : before(block, pc, i)) + after(block, i);
+            if ((block.prefix[i] >> 17) + sum > spare) return i + 1;
+        }
+        return n;
     }
 };
 
@@ -258,6 +307,7 @@ struct DispatchMemory {
                                bool store, bool sign, bool mapped) {
         if (store) {
             if (!runner.quietWrite || !runner.quietWrite(c.bus, addr, bytes, data)) return false;
+            if (auto x = c.bus.costs) c.cost.cycles += x->write(addr, bytes);
             c.linked = false;
             ++runner.dispatchWrites;
         } else {
@@ -266,9 +316,7 @@ struct DispatchMemory {
             if (!read || !read(c.bus, addr, bytes, value)) return false;
             data = bytes == 1 ? (sign ? int8_t(value) : uint8_t(value)) :
                    bytes == 2 ? (sign ? int16_t(value) : uint16_t(value)) : int32_t(value);
-#if FROND_BE300_READS
-            if (c.fillCost) c.cost.cycles += c.bus.readStall(addr, bytes);
-#endif
+            if (auto x = c.bus.costs) c.cost.cycles += x->read(addr, bytes);
             ++runner.dispatchReads;
         }
         c.faultAddress = int32_t(va);
@@ -386,9 +434,8 @@ struct DispatchMemory {
                    sign && bytes == 2 ? int16_t(value) : int32_t(value);
         }
 
-#if FROND_BE300_READS
-        if (!store && bypass && c.fillCost) c.cost.cycles += c.bus.readStall(addr, size);
-#endif
+        if (bypass && c.bus.costs)
+            c.cost.cycles += store ? c.bus.costs->write(addr, size) : c.bus.costs->read(addr, size);
         // Fast word hits use the per-set tags, so other widths must check
         // the same tags even when the last transfer here used this line.
         if constexpr (quick) {
@@ -433,7 +480,9 @@ static void scalarFetch(MipsCpu& c, unsigned pc, unsigned pa) {
     unsigned f = op & 63;
     if (!(op >> 26)) {
         if (!((f >= 16 && f <= 19) || (f >= 24 && f <= 31))) return false;
-        if (c.cost.mdReady > c.cost.cycles + 6 && (!end || c.cost.mdReady > end || !quickDispatch(c)))
+        // With board costs the caller has checked that this instruction can start.
+        if (!(end && c.bus.costs) && c.cost.mdReady > c.cost.cycles + 6 &&
+            (!end || c.cost.mdReady > end || !quickDispatch(c)))
             return false;
     } else {
         // Count needs the elapsed board clocks. Compare writes rearm the timer.
@@ -467,16 +516,13 @@ DispatchSlot* dispatchTable(unsigned physical) {
     return dispatchPages.get() + index * 256;
 }
 
-template<bool tracing = false, bool playback = false, bool quick = false>
+// With board costs, each block that starts within budget PClocks runs up to the last
+// instruction sure to start within them. Room then only bounds the loop shortcuts.
+template<bool tracing = false, bool playback = false, bool quick = false, bool costed = false>
 [[gnu::noinline]] unsigned dispatchPage(MipsCpu& c, MipsBus::FlatRam ram, unsigned& pa,
-                                       unsigned room, uint32_t& last, bool& fallback, unsigned& start
-#if FROND_BE300_SDRAM
-                                       , unsigned left = 0, unsigned budget = 0
-#endif
-                                       ) {
-#if FROND_BE300_SDRAM
-    auto initial = c.cost.cycles;
-#endif
+                                       unsigned room, uint32_t& last, bool& fallback, unsigned& start,
+                                       unsigned budget = 0) {
+    const auto finish = c.cost.cycles + budget;
     // Index by the primary opcode or SPECIAL function + 64. The fused
     // operations occupy unused entries starting at 48.
     static void* const labels[] = {
@@ -520,15 +566,28 @@ template<bool tracing = false, bool playback = false, bool quick = false>
     mem.begin();
 #endif
     r[0] = 0;
+    const unsigned left = room;
+    const DispatchStalls stalls(c);
+    // Count one worst case for each instruction of a loop shortcut.
+    auto reserve = [&]() __attribute__((always_inline)) {
+        if constexpr (costed) {
+            const auto now = t.cycles + clocks;
+            room = now > finish ? count :
+                count + std::min(left - count, unsigned(finish - now) / (6 + stalls.fetch + stalls.memory));
+        }
+    };
+    // Spent clocks are checked before the next block.
+    auto spent = [&]() __attribute__((always_inline)) { return count == (costed ? left : room); };
 
     // Replay and ordinary dispatch share page changes and loop shortcuts.
     auto advance = [&](unsigned next, DispatchSlot* linked) __attribute__((always_inline)) {
         if ((next ^ start) >= 1024) {
-#if defined(FROND_MIPS_DISPATCH_LOOP) && !FROND_BE300_SDRAM
+#ifdef FROND_MIPS_DISPATCH_LOOP
             if constexpr (quick && !tagless) {
                 if (r[6] == 2 && next == unsigned(r[31]) && (last & 31) == 28) {
+                    reserve();
                     repeatPort(mem, start, room, count, clocks, state, pairPc, last);
-                    if (count == room) return false;
+                    if (spent()) return false;
                 }
             }
 #endif
@@ -546,13 +605,6 @@ template<bool tracing = false, bool playback = false, bool quick = false>
             block = dispatchGet(page + ((pa & 1023) >> 2));
             return true;
         }
-#if FROND_BE300_SDRAM
-        // Loop shortcuts may combine accesses to the same cache set.
-        if (c.fillCost) {
-            block = dispatchGet(linked ? linked : page + ((next & 1023) >> 2));
-            return true;
-        }
-#endif
 #ifdef FROND_MIPS_DISPATCH_LOOP
 #if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
         // A longer grant can take the shift shortcut even if recording could
@@ -562,11 +614,13 @@ template<bool tracing = false, bool playback = false, bool quick = false>
                 dynRecorder->finish(*this);
         }
 #endif
-        if (int32_t(last - next) >= 72 && dispatchLoop(c, ram, pa, mem, room, count, clocks, last, state, pairPc)) {
+        if (int32_t(last - next) >= 72 && (reserve(), true) && dispatchLoop(c, ram, pa, mem, room, count, clocks, last, state, pairPc)) {
 #if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
             if constexpr (tracing) dynRecorder->finish(*this);
 #endif
-            if (count == room || (c.pc ^ start) >= 1024) return false;
+            if constexpr (costed) t.word = {(state & 31) && c.bus.costs->pageChange
+                ? MipsCost::mappedPage(c.faultAddress) : 0, 0};
+            if (spent() || (c.pc ^ start) >= 1024) return false;
             next = c.pc;
             linked = nullptr;
             mem.recent = ~0u;
@@ -574,18 +628,19 @@ template<bool tracing = false, bool playback = false, bool quick = false>
 #endif
         if (last - next == 20 || last - next == 44) {
             unsigned line;
+            reserve();
             if (copyLoop(c, ram, pa, code, room, count, clocks, last, state, pairPc, line)) {
 #if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
                 if constexpr (tracing) dynRecorder->finish(*this);
 #endif
-                if (count == room || (c.pc ^ start) >= 1024) return false;
+                if (spent() || (c.pc ^ start) >= 1024) return false;
                 next = c.pc;
                 linked = nullptr;
                 mem.recent = ~0u;
             }
         }
 #ifdef FROND_DYNARMIC
-        if (linked && linked->block == block && fast && dynarmicEnabled &&
+        if (linked && linked->block == block && fast && dynarmicEnabled && !c.bus.costs &&
             dynarmicLoop(*block, mem, room, count, clocks, state)) {
 #ifdef FROND_MIPS_DYNARMIC_TRACE
             if constexpr (tracing) dynRecorder->finish(*this);
@@ -651,9 +706,12 @@ template<bool tracing = false, bool playback = false, bool quick = false>
                 for (unsigned j = 0; j < block->length; ++j)
                     block->ops[j].handler = labels[block->ops[j].kind];
             }
+            if constexpr (costed) {
+                if (changed || block->stallKey != stalls.key) stalls.whole(*block, pc);
+            }
             block->checked = dispatchEpoch;
         }
-        unsigned n = std::min<unsigned>(room - count, block->length);
+        unsigned n = std::min<unsigned>((costed ? left : room) - count, block->length);
         if (!n) {
             // Only split branches and CACHE can make more progress in runPage.
             fallback = block->firstBranch || block->words[0] >> 26 == 47;
@@ -664,14 +722,48 @@ template<bool tracing = false, bool playback = false, bool quick = false>
             // A previous short grant retired the branch but left its slot.
             if (block->firstBranch) break;
             n = 1;
+            if (block->words[0]) state &= ~65536u;
             next = c.target;
+        }
+        // The prior ALU destination only matters if the first op can pair.
+        unsigned key = pc == pairPc && (state & 65536) ? state : state & 0x7ff;
+        if constexpr (costed) key |= 1u << 17;
+        if constexpr (costed) {
+            const auto now = t.cycles + clocks;
+            if (now + block->stalls > finish) [[unlikely]] {
+                if (now > finish) break;
+                if (block->before != key) block->timing<quick, costed>(key, pc);
+                if (n > 1) {
+                    bool warm = false;
+                    if constexpr (quick && !tagless) {
+                        auto& fetch = t.recent.instruction[(pc >> 10) & 7];
+                        warm = fetch.physical == physical && !(block->fetchMask & ~fetch.mask);
+                    }
+                    n = stalls.clip(*block, pc, n, finish - now, warm);
+                    next = pc + 4 * n;
+                }
+            }
         }
         DispatchSlot* linked = nullptr;
         bool slot = false;
+        unsigned pairedBranches = 0;
+        bool pairSlot = false;
         unsigned delay = 0;  // Index of the most recent delay slot, or zero before any branch.
         auto end = block->ops + n;
         auto op = block->ops;
         uint64_t discard;  // Loads into $zero still access memory.
+        auto loadWord = [&]() __attribute__((always_inline)) {
+            const unsigned va = r[op->rs] + op->imm;
+            if (!mem.word<tracing, quick, false>(va, op->dest ? r[op->dest] : discard)) return false;
+            if constexpr (costed) {
+                const unsigned i = op - block->ops;
+                unsigned previous = state & 31;
+                if (i) previous = block->words[i-1] >> 26 == 35 ? block->ops[i-1].dest : 0;
+                t.wordLoad(va, op->rs, op->dest, previous, r[op->dest],
+                           c.bus.costs->pageChange, c.bus.costs->pageReplace);
+            }
+            return true;
+        };
 #define MIPS_DISPATCH_NEXT() do { if (++op == end) goto stop; goto *op->handler; } while (0)
         goto *op->handler;
         skip: MIPS_DISPATCH_NEXT();
@@ -720,7 +812,7 @@ template<bool tracing = false, bool playback = false, bool quick = false>
                 r[op->dest], op->kind == 42)) goto stop;
             MIPS_DISPATCH_NEXT();
         opLw:
-            if (!mem.word<tracing, quick, false>(r[op->rs] + op->imm, op->dest ? r[op->dest] : discard)) goto stop;
+            if (!loadWord()) goto stop;
             MIPS_DISPATCH_NEXT();
         opLbu:
             if (!mem.transfer<tracing, quick, 1, false>(r[op->rs] + op->imm, op->dest ? r[op->dest] : discard)) goto stop;
@@ -749,12 +841,12 @@ template<bool tracing = false, bool playback = false, bool quick = false>
         twoWord: {
             bool store = op->kind == DispatchBlock::TwoStore;
             if (!(store ? mem.word<tracing, quick, true>(r[op->rs] + op->imm, r[op->dest]) :
-                          mem.word<tracing, quick, false>(r[op->rs] + op->imm, r[op->dest]))) goto stop;
+                          loadWord())) goto stop;
             if (op + 1 != end) {
                 auto b = *++op;
                 unsigned va = r[b.rs] + b.imm;
                 if (!(store ? mem.word<tracing, quick, true>(va, r[b.dest]) :
-                              mem.word<tracing, quick, false>(va, b.dest ? r[b.dest] : discard))) goto stop;
+                              loadWord())) goto stop;
                 ++dispatchFused;
             }
             MIPS_DISPATCH_NEXT();
@@ -783,8 +875,16 @@ template<bool tracing = false, bool playback = false, bool quick = false>
 #if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
             if constexpr (tracing) branchTaken = taken;
 #endif
-            if constexpr (quick) clocks += taken * (vr4130Timing.taken - 1);
-            else c.predict(taken, target);
+            if constexpr (quick) {
+                if (taken) {
+                    clocks += vr4130Timing.taken - 1;
+                    if constexpr (costed) clocks += c.bus.costs->redirect(here, target);
+                }
+            } else c.predict(taken, target);
+            if constexpr (costed) {
+                pairSlot = !taken && be300BranchPair(here, block->words[i]);
+                pairedBranches += pairSlot && op + 1 != end && !block->words[i+1];
+            }
             delay = i + 1;
             c.target = taken ? target : here + 8;
             slot = op + 1 == end;
@@ -826,8 +926,16 @@ template<bool tracing = false, bool playback = false, bool quick = false>
 #if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
             if constexpr (tracing) branchTaken = taken;
 #endif
-            if constexpr (quick) clocks += taken * (vr4130Timing.taken - 1);
-            else c.predict(taken, target);
+            if constexpr (quick) {
+                if (taken) {
+                    clocks += vr4130Timing.taken - 1;
+                    if constexpr (costed) clocks += c.bus.costs->redirect(here, target);
+                }
+            } else c.predict(taken, target);
+            if constexpr (costed) {
+                pairSlot = !taken && be300BranchPair(here, block->words[i]);
+                pairedBranches += pairSlot && op + 1 != end && !block->words[i+1];
+            }
             if (!taken && likely) {
                 next = here + 8;
                 end = op + 1;
@@ -862,12 +970,15 @@ template<bool tracing = false, bool playback = false, bool quick = false>
             slot = delay == i;
         }
 
-        // The prior ALU destination only matters if the first op can pair.
-        unsigned key = pc == pairPc && (state & 65536) ? state : state & 0x7ff;
-        if (block->before != key) block->timing<quick>(key, pc);
+        if (block->before != key) block->timing<quick, costed>(key, pc);
         auto prefix = block->prefix[n - 1];
         state = prefix & 0x1ffff;
-        clocks += prefix >> 17;
+        if constexpr (costed) if (block->words[n-1] >> 26 != 35) t.word = {};
+        if constexpr (costed) {
+            // A split grant leaves the slot for another block or a single step.
+            if (slot && pairSlot) state |= 65536;
+        }
+        clocks += (prefix >> 17) - pairedBranches;
         pairPc = pc + n * 4;
         last = pairPc - 4;
         c.delay = slot;
@@ -898,21 +1009,8 @@ template<bool tracing = false, bool playback = false, bool quick = false>
         c.uncached = bypass;
         count += n;
         dispatchGroups += n > 1;
-#if FROND_BE300_SDRAM
         if (incomplete || slot || (next & 3)) break;
-        // Recover unused refill clocks as the next block nears the end of the grant.
-        if constexpr (quick) {
-            if (room < left && room - count < 20) {
-                unsigned used = unsigned(t.cycles - initial) + clocks;
-                if (used >= budget) break;
-                unsigned slots = (v[16] >> 31) ? (budget - used) / 50 : (budget - used) / 36;
-                room = count + std::min(left - count, slots);
-            }
-        }
-        if (count == room) break;
-#else
-        if (incomplete || slot || count == room || (next & 3)) break;
-#endif
+        if (spent()) break;
         if (!advance(next, linked)) break;
     }
 #if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)

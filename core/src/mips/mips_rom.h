@@ -6,17 +6,19 @@
     if (!ram.base || !ram.zeroWait || !c.kernel() || c.extended() || (v[18] & 3)) return 0;
     // A page with a stop can still grant a short sequential span.
     const bool sequential = !batchPage(c.pc & ~1023u);
+    // Issue, load stalls and a compact branch take up to eight clocks before any
+    // board stall. Leave multiply interlocks to stepSystem.
+    const unsigned most = opClocks(c) + 2;
     if (sequential) {
         left = std::min(left, 16u);
-        if (!canBatch(c.pc, left * 8)) return 0;
+        if (!canBatch(c.pc, left * most)) return 0;
     }
     unsigned budget = clockBudget();
     unsigned n = 0;
     uint32_t entry = c.pc;
     auto start = c.cost.cycles;
     const bool uncached = (entry & 0x20000000u) || (v[16] & 7) == 2;
-    // Eight clocks cover issue, load stalls and a compact branch. Leave multiply interlocks to stepSystem.
-    while (n < left && (c.pc ^ entry) < 1024 && c.cost.cycles - start + 8 <= budget) {
+    while (n < left && (c.pc ^ entry) < 1024 && c.cost.cycles - start + most <= budget) {
         uint32_t pc = c.pc, va = pc & ~1u, pa = va & 0x1fffffffu;
         const bool compact = pc & 1;
         if (compact ? !(v[16] & (1u << 20)) : (pc & 3)) break;
