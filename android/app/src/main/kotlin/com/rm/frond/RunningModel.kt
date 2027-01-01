@@ -2815,9 +2815,13 @@ class RunningModel(
         private set
 
     fun nokiaPcBackup(uri: Uri) {
-        // This URI is the new document returned by the backup picker.
+        val resolver = activity.contentResolver
         fun discardDocument() {
-            runCatching { android.provider.DocumentsContract.deleteDocument(activity.contentResolver, uri) }
+            runCatching {
+                NokiaBackupDocument.discardEmpty(resolver.openFileDescriptor(uri, "r")?.use { it.statSize }) {
+                    android.provider.DocumentsContract.deleteDocument(resolver, uri)
+                }
+            }
         }
 
         val channel = link
@@ -2857,9 +2861,11 @@ class RunningModel(
                                 !cancellingFiles
                             }
                             if (!export) return@withContext ControlLink.Reply(false, "cancelled", "Nokia backup cancelled.")
-                            val output = activity.contentResolver.openOutputStream(uri, "wt")
-                                ?: error("Could not write the backup file.")
-                            output.use { to -> file.inputStream().use { from -> from.copyTo(to) } }
+                            // Check and write through the same descriptor, opened without truncation.
+                            val fd = resolver.openFileDescriptor(uri, "rw") ?: error("Could not open the backup file.")
+                            android.os.ParcelFileDescriptor.AutoCloseOutputStream(fd).use { output ->
+                                NokiaBackupDocument.write(fd.statSize, output) { file.inputStream().use { it.copyTo(output) } }
+                            }
                             exported = true
                         }
                         state

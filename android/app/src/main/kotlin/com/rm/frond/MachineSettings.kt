@@ -270,6 +270,8 @@ data class MachineSettings(
 
     // A device without an engine choice runs Exact, whatever was saved. A port or microphone the device doesn't have
     // starts off, so an older session that had one on loads without it.
+    fun forEditor(device: Device): MachineSettings = if (device.nokiaGeos) forDevice(device) else this
+
     fun forDevice(device: Device): MachineSettings = copy(
         engine = if (device.engineChoice) engine else Engine.EXACT,
         speed = if (device.jornada) CpuSpeed.ORIGINAL else speed,
@@ -383,7 +385,7 @@ data class MachineSettings(
                 else -> infrared
             },
             irSync = if (from == to) irSync else null,
-        ).let { if (to.nokiaGeos) it.forDevice(to) else it }
+        ).forEditor(to)
 
     companion object {
         const val DEFAULT_CONTRAST = 50

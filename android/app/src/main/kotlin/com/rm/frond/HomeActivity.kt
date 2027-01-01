@@ -481,7 +481,7 @@ class HomeModel(private val activity: HomeActivity) {
         if (copying || emulatorRunning()) return
         val current = Sessions.read(activity, session.id) ?: return
         if (current.old || current.device == null) return
-        machineDraft = MachineDraft(current.device, current.settings, current.id)
+        machineDraft = MachineDraft(current.device, current.settings.forEditor(current.device), current.id)
     }
 
     fun saveMachine() {
@@ -500,7 +500,7 @@ class HomeModel(private val activity: HomeActivity) {
                     pruneGrants()
                     return
                 }
-                Sessions.updateSettings(activity, id) { draft.settings }
+                Sessions.updateSettings(activity, id) { draft.settings.forEditor(draft.device) }
                 machineDraft = null
                 reload()
                 pruneSoundFonts()
@@ -557,7 +557,7 @@ class HomeModel(private val activity: HomeActivity) {
             val json = org.json.JSONObject(it)
             val id = json.optString("sessionId").takeIf(String::isNotEmpty)
             val device = Device.byId(json.optString("device"))?.takeIf { id != null || it in Device.shown } ?: return@let
-            machineDraft = MachineDraft(device, MachineSettings.from(json.optJSONObject("settings"), MachineSettings.defaults(device)),
+            machineDraft = MachineDraft(device, MachineSettings.from(json.optJSONObject("settings"), MachineSettings.defaults(device)).forEditor(device),
                 id, zaurus = ZaurusImages.Picks.from(json, device.id), psionBoot = PsionProImages.Pick.from(json),
                 nokiaGeosMmcUri = json.optString("nokiaGeosMmcUri").takeIf(String::isNotEmpty),
                 siboAccessories = SiboAccessories.Picks.from(json).forDevice(device))

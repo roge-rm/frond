@@ -39,7 +39,7 @@ class NokiaGeosConnectionsTest {
         for (device in Device.entries.filter { it.nokiaGeos }) {
             for (choice in listOf("sync", "modem", "ppp", "keyboard", "phone", "plp-printer", "localtalk", "host:/tty")) {
                 val saved = MachineSettings(serial = choice, infrared = choice)
-                for (settings in listOf(MachineSettings.from(saved.json()).forDevice(device), saved.forDevice(palm, device))) {
+                for (settings in listOf(MachineSettings.from(saved.json()).forDevice(device), saved.forEditor(device), saved.forDevice(palm, device))) {
                     assertEquals(choice, "off", settings.serial)
                     assertEquals(choice, "off", settings.infrared)
                 }
