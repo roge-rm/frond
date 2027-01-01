@@ -692,6 +692,8 @@ The N900 starts in Exact. Use **Show keyboard** to move the slide. A hardware ke
 
 ### Nokia 9210
 
+To pack a stock update, run `python3 tools/nokia-9210-import.py 9210 CORE PPM 9210.bin` with the core and matching language pack. For a 9210i, use `9210i` and `9210i.bin`. Choose a new output filename.
+
 In **Import firmware**, choose **Nokia 9210** or **Nokia 9210i** and select the packed NOR image for that model. It includes the language pack. On first start, let the phone prepare drive C: and follow the setup prompts. Use the command keys to the right of the display to accept each screen.
 
 Use **Close lid** and **Open lid** to change keyboards. On a PC keyboard, use F1 to F8 for the application keys and F9 for Help. With the English layout, Shift and the full stop key type an apostrophe, and Shift and the plus key type a minus sign.
