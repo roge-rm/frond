@@ -220,7 +220,8 @@ struct LateCost {
     uint8_t *settleEnd = nullptr;  // written before settleSeq, with settleRewind and stop
     bool settleRewind = false, stop = false;
     bool publish = false;  // the guest thread changed the model's state since the last JIT run started
-    const uint8_t *runFrom = nullptr;   // the running JIT run's records start here
+    const uint8_t *runFrom = nullptr;   // the running JIT run's records start here,
+    size_t runBefore = 0;               // plus this much before the log last went back to its base
     const uint8_t *markFrom = nullptr;  // the log since the last mark or end record starts here,
     size_t markBefore = 0;              // plus this much before the log last went back to its base
     bool marked = false;                // a mark's charges aren't taken yet
@@ -576,6 +577,7 @@ void cpuJitCostRunStart(struct ArmCpu *cpu, uint32_t budget, bool joins) {
         cpuPrvLateRecord(c, budget, word);
         c += 16;
         L->runFrom = c;
+        L->runBefore = 0;
     }
 }
 
@@ -1367,7 +1369,8 @@ static void cpuPrvLateSync(struct ArmCpu *cpu, uint32_t kind) {
     }
     if (rewind) {
         L->markBefore += size_t(c - L->markFrom);
-        L->markFrom = c = L->base;
+        L->runBefore += size_t(c - L->runFrom);
+        L->markFrom = L->runFrom = c = L->base;
     }
 }
 
@@ -1387,7 +1390,10 @@ static void cpuPrvLateTakeAll(struct ArmCpu *cpu) {
 // The next run's most clocks, up to want. cpuPrvLateMark and cpuPrvLateCount leave it a quarter of lateMost or more.
 uint32_t cpuLateRunBudget(struct ArmCpu *cpu, uint32_t want) {
     LateCost *L = cpu->late;
-    const uint64_t most = cpu->lateMost, left = std::min(most - L->before - L->open, most / 4 * 3 - L->open);
+    const uint64_t most = cpu->lateMost;
+    // More can be outstanding than lateMost after it drops (cpuSetCostClocks).
+    const uint64_t left = std::min(most - std::min(most, L->before + L->open),
+                                   most / 4 * 3 - std::min(most / 4 * 3, L->open));
     const uint32_t clock = cpuPrvLateClock(cpu);
     want = std::min(want, cpuLateMaxBudget);
     if (uint64_t(want) * clock > left) want = uint32_t(std::max<uint64_t>(left / clock, 1));
@@ -1405,7 +1411,8 @@ static void cpuPrvLateMark(struct ArmCpu *cpu, uint32_t ran) {
     uint64_t run = uint64_t(ran) * cpuPrvLateClock(cpu);
 #ifdef FROND_DYNARMIC
     // Without FCSE a record is one access.
-    if (!jitXscaleFcse(cpu->jit)) run = std::min(run, uint64_t(c - L->runFrom) / 8 * cpu->lateAccess);
+    const size_t logged = size_t(c - L->runFrom) + L->runBefore;
+    if (!jitXscaleFcse(cpu->jit)) run = std::min(run, uint64_t(logged) / 8 * cpu->lateAccess);
 #endif
     L->open += run;
     const uint64_t most = cpu->lateMost;
