@@ -332,6 +332,8 @@ constexpr KeyId z50Key(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
 constexpr int z50KeyCount=79;
 constexpr KeyId casioA11Key(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
 constexpr int casioA11KeyCount=66;
+// The A-51 has no Off key and five more of a Japanese keyboard's, numbered on from the A-11's.
+constexpr int casioA51KeyCount=70;
 constexpr KeyId mobilePro450Key(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
 constexpr int mobilePro450KeyCount=61;
 constexpr KeyId veloKey(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
@@ -1245,94 +1247,6 @@ inline const DeviceControlProfile& aximX51vControls() {
     static const DeviceControlProfile profile{480,aximX51vStripHeight,keys,std::size(keys),{181,49,118,102},46,{213,86,54,28},
                                               DeviceControlStyle::aximX51v,0.5f,1,0};
     return profile;
-}
-// Compaq iPAQ H3600 and H3700 under a 240-wide screen, 2 units per pixel, measured from a
-// straight-on H3630 photo (its height corrected for the photo's lean) and the H3700 manual's
-// drawing, which shows the same body. Four round silver keys in dark wells (Calendar, Contacts,
-// Inbox, iPAQ Task), the outer ones lower, either side of the big joypad: a light disc with eight
-// dark slots in a four-lobed chrome surround. The chin runs to elliptical lower corners at row 352.
-// Record and power aren't on the front strip.
-constexpr int ipaqH3600ChinBottom=352,ipaqH3700ChinBottom=272;
-inline const DeviceControlProfile& ipaqH3600Controls(DeviceControlStyle style) {
-    static const DeviceButton keys[] = {
-        {keyIdHard1, {24,57,56,56}, "Calendar", DeviceControlIcon::calendarGrid, 28},
-        {keyIdHard2, {92,34,56,56}, "Contacts", DeviceControlIcon::contacts, 28},
-        {keyIdHard3, {332,34,56,56}, "Inbox", DeviceControlIcon::inbox, 28},
-        {keyIdHard4, {400,57,56,56}, "iPAQ Task", DeviceControlIcon::taskSwitch, 28},
-        {keyIdUp, {128,48,224,112}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {128,160,224,112}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {128,48,112,224}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {240,48,112,224}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {212,140,56,40}, "Action", DeviceControlIcon::select},
-    };
-    static const DeviceControlProfile h3600{480,356,keys,std::size(keys),{128,48,224,224},96,{212,140,56,40},
-                                            DeviceControlStyle::ipaqH3600,0.5f,2,0};
-    // The H3700 from a straight-on photo of a real one: the same silver body and joypad with its
-    // surround wider than tall, small dark keys in chrome rings close to it (the inner pair higher)
-    // and a shorter chin.
-    static const DeviceButton h3700Keys[] = {
-        {keyIdHard1, {22,48,58,58}, "Calendar", DeviceControlIcon::calendarGrid, 29},
-        {keyIdHard2, {87,26,58,58}, "Contacts", DeviceControlIcon::contacts, 29},
-        {keyIdHard3, {335,26,58,58}, "Inbox", DeviceControlIcon::inbox, 29},
-        {keyIdHard4, {400,48,58,58}, "iPAQ Task", DeviceControlIcon::taskSwitch, 29},
-        {keyIdUp, {128,52,224,92}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {128,144,224,92}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {128,52,112,184}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {240,52,112,184}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {212,124,56,40}, "Action", DeviceControlIcon::select},
-    };
-    static const DeviceControlProfile h3700{480,ipaqH3700ChinBottom+4,h3700Keys,std::size(h3700Keys),{128,52,224,184},92,
-                                            {212,124,56,40},DeviceControlStyle::ipaqH3700,0.5f,2,0};
-    return style==DeviceControlStyle::ipaqH3700 ? h3700 : h3600;
-}
-// Compaq iPAQ H3800 under a 240-wide screen, 2 units per pixel, from a straight-on photo of a
-// real unit (height corrected for the lean) and Pen Computing's front shots. Four small round
-// chrome keys with dark icons, the inner pair higher, either side of a wide oval joypad: a silver
-// pad in a chrome rim with a faint cross. The silver face ends in a shallow curve at row 292 with
-// the dark underside below it; the dark side grips are outside the strip.
-constexpr int ipaqH3800FaceBottom=292;
-inline const DeviceControlProfile& ipaqH3800Controls() {
-    static const DeviceButton keys[] = {
-        {keyIdHard1, {12,122,44,44}, "Calendar", DeviceControlIcon::calendarGrid, 22},
-        {keyIdHard2, {66,70,44,44}, "Contacts", DeviceControlIcon::contacts, 22},
-        {keyIdHard3, {370,70,44,44}, "Inbox", DeviceControlIcon::inbox, 22},
-        {keyIdHard4, {424,122,44,44}, "iPAQ Task", DeviceControlIcon::taskSwitch, 22},
-        {keyIdUp, {106,76,268,68}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {106,144,268,68}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {106,76,134,136}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {240,76,134,136}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {212,128,56,32}, "Action", DeviceControlIcon::select},
-    };
-    static const DeviceControlProfile profile{480,304,keys,std::size(keys),{106,76,268,136},68,{212,128,56,32},
-                                              DeviceControlStyle::ipaqH3800,0.5f,2,0};
-    return profile;
-}
-// HP Jornada 545 and 548 under a 240-wide screen, 2 units per pixel, from a straight-on photo of
-// a 548 and the 540 series manual's drawing. Four dark oval hot keys in a shallow arc, the outer
-// ones higher, and the round power key under them. The face's lower corners round off past the
-// strip's sides at row 330. The action rocker and record key are on the left side, not drawn.
-inline const DeviceControlProfile& jornada540Controls(DeviceControlStyle style) {
-    static const DeviceButton keys[] = {
-        {keyIdHard1, {17,52,70,54}, "Home", DeviceControlIcon::home, 27},
-        {keyIdHard2, {141,70,70,54}, "Contacts", DeviceControlIcon::contacts, 27},
-        {keyIdHard3, {269,70,70,54}, "Calendar", DeviceControlIcon::calendarGrid, 27},
-        {keyIdHard4, {393,52,70,54}, "Tasks", DeviceControlIcon::tasks, 27},
-        {keyIdPower, {216,232,48,48}, "On/off", DeviceControlIcon::power, 24},
-    };
-    // The 545 from a photo of a real one: four round keys in a row, the inner pair a little lower,
-    // and the oval power key well below them.
-    static const DeviceButton keys545[] = {
-        {keyIdHard1, {28,39,64,64}, "Home", DeviceControlIcon::home, 32},
-        {keyIdHard2, {148,55,64,64}, "Contacts", DeviceControlIcon::contacts, 32},
-        {keyIdHard3, {268,55,64,64}, "Calendar", DeviceControlIcon::calendarGrid, 32},
-        {keyIdHard4, {388,39,64,64}, "Tasks", DeviceControlIcon::tasks, 32},
-        {keyIdPower, {192,236,96,42}, "On/off", DeviceControlIcon::power, 21},
-    };
-    static const DeviceControlProfile j545{480,340,keys545,std::size(keys545),{0,0,0,0},0,{0,0,0,0},
-                                           DeviceControlStyle::jornada545,0.5f,2,0};
-    static const DeviceControlProfile j548{480,340,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},
-                                           DeviceControlStyle::jornada548,0.5f,2,0};
-    return style==DeviceControlStyle::jornada548 ? j548 : j545;
 }
 // HP Jornada 720 and 728 under the 640x240 screen, 1 unit per pixel: the lid's edge and the
 // hinge, then the keyboard from a straight-on photo of a 720, its rows evened out of the photo's
@@ -2255,35 +2169,6 @@ inline const DeviceControlProfile& mobilePro880Controls() {
                                               DeviceControlStyle::mobilePro880,0.16f,1,0,322};
     return profile;
 }
-// Casio E-55, EM-500 and E-700 (one body) under a 240x320 screen, 2 units per pixel, from straight-on
-// photos of all three, the body's width scaled to the strip's: a round four-way control at the
-// lower left with Select in its middle, and the three program keys at the right, one high and two
-// lower ones joined by a plate. The E-55 also has a tiny round key in the lower left corner
-// (keyIdPower, a guess). The speaker slots and grille aren't drawn. Program key order (Menu,
-// Contacts, Calendar) is a guess; Action, Record and the side keys aren't drawn.
-constexpr int casioPalmChinBottom=194;
-inline const DeviceControlProfile& casioPalmControls(DeviceControlStyle style) {
-#define CASIO_PALM_KEYS \
-        {keyIdHard1, {329,45,54,54}, "Menu", DeviceControlIcon::menu, 27}, \
-        {keyIdHard2, {301,116,54,54}, "Contacts", DeviceControlIcon::contacts, 27}, \
-        {keyIdHard3, {392,84,54,54}, "Calendar", DeviceControlIcon::calendarGrid, 27}, \
-        {keyIdUp, {40,38,136,68}, "Up", DeviceControlIcon::up}, \
-        {keyIdDown, {40,106,136,68}, "Down", DeviceControlIcon::down}, \
-        {keyIdLeft, {40,38,68,136}, "Left", DeviceControlIcon::left}, \
-        {keyIdRight, {108,38,68,136}, "Right", DeviceControlIcon::right}, \
-        {keyIdSelect, {78,76,60,60}, "Select", DeviceControlIcon::select}
-    static const DeviceButton body[] = {CASIO_PALM_KEYS};
-    static const DeviceButton e55[] = {CASIO_PALM_KEYS,
-        {keyIdPower, {12,160,22,22}, "Power", DeviceControlIcon::legend, 11}};
-#undef CASIO_PALM_KEYS
-    auto profile=[](const DeviceButton* keys, size_t count, DeviceControlStyle s) {
-        return DeviceControlProfile{480,200,keys,count,{40,38,136,136},68,{78,76,60,60},s,0.5f,2,30};
-    };
-    static const DeviceControlProfile em500=profile(body,std::size(body),DeviceControlStyle::casioEm500);
-    static const DeviceControlProfile e700=profile(body,std::size(body),DeviceControlStyle::casioE700);
-    static const DeviceControlProfile e55p=profile(e55,std::size(e55),DeviceControlStyle::casioE55);
-    return style==DeviceControlStyle::casioE55 ? e55p : style==DeviceControlStyle::casioE700 ? e700 : em500;
-}
 // Casio Cassiopeia BE-300 under its 240x320 screen, 2 units per pixel, measured from straight-on
 // photos. First the strip of the touch panel's glass with seven printed icons, at the screen's own
 // scale: their cells are where the touch driver has them, panel rows 327 to 376. Then the front of
@@ -2836,19 +2721,6 @@ inline const NgageLayout& ngageLayout(DeviceControlStyle style) {
     return style==DeviceControlStyle::ngageQd ? qd : ngage;
 }
 inline const DeviceControlProfile& ngageControls(DeviceControlStyle style) {return ngageLayout(style).profile;}
-// Philips Nino 300 under its 240x320 screen, 2 units per pixel, from a straight-on photo: the top
-// of the chin down to just under its one small oval key at the right, under the screen's right
-// edge, then rounded lower corners. The rest of the chin (the speaker arch) and the program keys
-// on the left side aren't drawn. The key is keyIdHard1 until a board maps it.
-constexpr int ninoChinBottom=152;
-inline const DeviceControlProfile& philipsNinoControls() {
-    static const DeviceButton keys[] = {
-        {keyIdHard1, {392,60,70,50}, "Record", DeviceControlIcon::legend, 25},
-    };
-    static const DeviceControlProfile profile{480,160,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},
-                                              DeviceControlStyle::philipsNino,0.5f,2,0};
-    return profile;
-}
 // IBM WorkPad z50 under the 640x480 screen, 1 unit per pixel: the lid's edge and hinge, the
 // keyboard from straight-on photos with its rows' perspective taken out (keys square in pitch),
 // then the palm rest with the TrackPoint's two buttons. A row of short keys (Esc, A1-A12, NumLk,
@@ -3092,13 +2964,12 @@ inline const DeviceControlProfile& mobilePro450Controls() {
                                               DeviceControlStyle::mobilePro450,0.16f,1,0,200};
     return profile;
 }
-// Casio Cassiopeia A-11 (and the A-51, the same body) under the 480x240 screen, 1 unit per
-// pixel: the lid's edge and hinge, the On and Off push switch at the deck's top left and the
+// Casio Cassiopeia A-11 under the 480x240 screen, 1 unit per pixel: the lid's edge and hinge, the On and Off push switch at the deck's top left and the
 // backlight key at its top right, then five rows of oval keys. The layout follows the user's
 // manual's small figure (oval keys, five rows, the switch and backlight key); the legends are the
 // usual H/PC set. The whole strip is the keyboard. Ids are casioA11Key placeholders, On is
 // keyIdPower.
-inline const DeviceControlProfile& casioA11Controls(DeviceControlStyle style=DeviceControlStyle::casioA11) {
+inline const DeviceControlProfile& casioA11Controls() {
     constexpr auto kb=DeviceControlSection::keyboard;
     static const DeviceButton keys[] = {
         {casioA11Key(0), {10,48,29,24}, "Esc", DeviceControlIcon::legend, 0, kb},
@@ -3171,20 +3042,7 @@ inline const DeviceControlProfile& casioA11Controls(DeviceControlStyle style=Dev
     static_assert(std::size(keys)==size_t(casioA11KeyCount));
     static const DeviceControlProfile a11{480,210,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},
                                           DeviceControlStyle::casioA11,0.5f,1,0,210};
-    static const DeviceControlProfile a51=[] {
-        // The A-51 has a round power key at the deck's top right with two small keys left of it.
-        static DeviceButton moved[std::size(keys)];
-        std::copy(std::begin(keys),std::end(keys),moved);
-        moved[63].bounds={444,18,24,24};
-        moved[63].corner=12;
-        moved[64].bounds={366,24,30,14};
-        moved[65].bounds={404,24,30,14};
-        auto p=a11;
-        p.buttons=moved;
-        p.style=DeviceControlStyle::casioA51;
-        return p;
-    }();
-    return style==DeviceControlStyle::casioA51 ? a51 : a11;
+    return a11;
 }
 // Nokia Maemo tablets (770, N800, N810, N900) beside and under their 800x480 LCD, 1 unit per
 // pixel, measured from straight-on photos. The front keys sit in a column left of the LCD (side
@@ -4611,6 +4469,238 @@ inline const NokiaCoverLayout* nokiaCoverLayout(DeviceControlStyle s) {
         default: return nullptr;
     }
 }
+// Pocket PCs under a 240-wide screen, two strip units per pixel, drawn from traced keys: the Compaq iPAQ H3600, H3700
+// and H3800, the HP Jornada 545 and 548, the Casio EM-500, E-700 and E-55 and the Philips Nino. The Casio A-51's
+// keyboard is one unit per pixel.
+struct PocketPcLayout {
+    std::vector<DeviceButton> buttons;
+    TracedKeys traced;
+    DeviceControlProfile profile{};
+    // The body's parts: the front, the dish round each of the four app keys, then the iPAQs' hollow round the joypad
+    // and its bevel and face. The Casios have a metal piece under each key, one joining the lower two, the groove round
+    // each, the ring round the controller and the dark plate over a silver front. The A-51 has its keyboard's well.
+    static constexpr int front=0, dishes=1, hollow=5, bevel=6, face=7;
+    static constexpr int metal=1, groove=3, ring=5, plate=6, well=1;
+
+    explicit PocketPcLayout(DeviceControlStyle style) {
+        using S=DeviceControlStyle;
+        using I=DeviceControlIcon;
+        constexpr KeyTrace m{1,0,0,0,1,0};
+        constexpr float c=240;
+        auto& t=traced;
+        auto both=[&](const KeyCurve& half,float y) {return m.outline(keyBothSides(half,c),c,y);};
+        // The front down to its lower edge, given from the middle out.
+        auto front=[&](const KeyCurve& edge) {
+            KeyCurve half{{c,-80,0},{edge.back().x,-80,0}};
+            for(size_t i=edge.size();i--;)half.push_back(edge[i]);
+            t.body.push_back(both(half,20));
+        };
+        auto finish=[&](int height) {
+            profile={480,height,buttons.data(),buttons.size(),{},0,{},style,0.5f,2,0};
+        };
+        if(style==S::jornada545 || style==S::jornada548) {
+            front({{c,300,0},{560,300,0}});
+            // Ovals leaning out at the top.
+            auto key=[&](float x,float y,float out) {
+                return KeyTrace{0.927f,0.375f,x,-0.375f,0.927f,y}.oval(0,0,30+out,46+out,2);
+            };
+            const auto outer=key(49,81,0),inner=key(177,105,0);
+            add(keyIdHard1,"Home",I::home,outer);
+            add(keyIdHard2,"Contacts",I::contacts,inner);
+            add(keyIdHard3,"Calendar",I::calendarGrid,keyMirrored(inner,c));
+            add(keyIdHard4,"Tasks",I::tasks,keyMirrored(outer,c));
+            const auto wide=key(50,82,6),near=key(178,106,6);
+            for(const auto& o:{wide,near,keyMirrored(near,c),keyMirrored(wide,c)})t.body.push_back(o);
+            finish(178);
+            return;
+        }
+        if(style==S::philipsNino) {
+            front({{c,300,0},{560,300,0}});
+            add(keyIdHard1,"Record",I::legend,m.oval(427,33,32.5f,18.5f,2));
+            finish(66);
+            return;
+        }
+        if(style==S::casioA51) {
+            casioA51();
+            return;
+        }
+        if(style==S::casioEm500 || style==S::casioE700 || style==S::casioE55) {
+            casioFront(style);
+            return;
+        }
+        // The app keys either side, outer and inner, in dishes set a little higher and further out.
+        auto apps=[&](float outX,float outY,float inX,float inY,float r,float dish,float dx,float dy) {
+            const char* const names[4]={"Calendar","Contacts",style==S::ipaqH3600 ? "Q" : "Inbox","iPAQ Task"};
+            const I icons[4]={I::calendarGrid,I::contacts,style==S::ipaqH3600 ? I::legend : I::inbox,I::taskSwitch};
+            const float x[4]={c-outX,c-inX,c+inX,c+outX},y[4]={outY,inY,inY,outY};
+            for(int i=0;i<4;++i)add(KeyId(keyIdHard1+i),names[i],icons[i],m.circle(x[i],y[i],r));
+            for(int i=0;i<4;++i)t.body.push_back(m.circle(x[i]+(i<2 ? -dx : dx),y[i]-dy,dish));
+        };
+        if(style==S::ipaqH3800) {
+            front({{c,257},{310,252},{380,236},{430,215},{480,176},{520,140,0}});
+            apps(203,127.5f,150.5f,89.5f,22,30,3,10);
+            constexpr float y=128;
+            t.body.push_back(both({{c,58},{286,60},{316,74},{332,y},{316,182},{286,197},{c,200}},y));
+            t.body.push_back(m.oval(c,y,126.5f,56,2));
+            t.body.push_back(m.oval(c,y,103,48,2));
+            t.nav=m.oval(c,y,131,60.5f,2);
+            joypad(c,y,131,20,"Action");
+            finish(261);
+            return;
+        }
+        front({{c,282},{300,274},{360,257},{420,231},{480,197},{520,160,0}});
+        apps(186.5f,79,118,61,22,33,1,5);
+        // The joypad's chrome collar has four waisted lobes.
+        constexpr float y=144;
+        auto collar=[&](float wide,float tall) {
+            KeyCurve half;
+            for(const auto& p:KeyCurve{{0,50},{31,51.7f},{46,58},{58,70},{71,85},{86,95},{100,107},{108,123},{111,143},{108,163},{100,180},
+                                       {86,193},{71,202},{60,213},{50,227},{35,236},{0,239}})
+                half.push_back({c+p.x*wide,y+(p.y-144.5f)*tall});
+            return both(half,y);
+        };
+        t.body.push_back(collar(1.14f,1.1f));
+        t.body.push_back(m.oval(c,y,92,73,2));
+        t.body.push_back(m.oval(c,y,84,69,2));
+        t.nav=collar(1,1);
+        joypad(c,y,112,18,"Action");
+        finish(286);
+    }
+    PocketPcLayout(const PocketPcLayout&)=delete;
+
+ private:
+    void add(KeyId key, const char* label, DeviceControlIcon icon, const KeyOutline& o) {
+        traced.keys.push_back(o);
+        buttons.push_back({key,o.bounds(),label,icon});
+    }
+    void joypad(float x, float y, float reach, float inner, const char* middle) {
+        auto& t=traced;
+        using I=DeviceControlIcon;
+        const KeyId parts[5]={keyIdUp,keyIdDown,keyIdLeft,keyIdRight,keyIdSelect};
+        const char* const names[5]={"Up","Down","Left","Right",middle};
+        const I icons[5]={I::up,I::down,I::left,I::right,I::select};
+        const int cx=int(x),cy=int(y),far=int(reach*0.62f);
+        const SDL_Rect places[5]={{cx-10,cy-48,20,10},{cx-10,cy+38,20,10},{cx-far-10,cy-10,20,20},{cx+far-10,cy-10,20,20},{cx-12,cy-12,24,24}};
+        for(int i=0;i<5;++i) {
+            t.pad[i]=int(buttons.size());
+            t.keys.push_back({});
+            buttons.push_back({parts[i],places[i],names[i],icons[i]});
+        }
+        t.padX=x;t.padY=y;t.padR=reach;t.padInner=inner;
+    }
+    // Two rounds of radius r in one piece, neck either side of its middle line at the waist.
+    static KeyOutline joined(const KeyTrace& q, float ax, float ay, float bx, float by, float r, float neck) {
+        const float dx=bx-ax,dy=by-ay,far=std::hypot(dx,dy),u=dx/far,v=dy/far;
+        KeyCurve half;
+        for(float a:{180.f,155.f,130.f,105.f,80.f,58.f})half.push_back({r*std::cos(a*0.017453293f),r*std::sin(a*0.017453293f)});
+        half.push_back({far*0.5f,neck});
+        for(size_t i=6;i--;)half.push_back({far-half[i].x,half[i].y});
+        for(size_t i=half.size()-1;--i;)half.push_back({half[i].x,-half[i].y});
+        for(auto& p:half)p={ax+p.x*u-p.y*v,ay+p.x*v+p.y*u};
+        return q.outline(half,ax,ay);
+    }
+    // The Casios' bodies are wider than the screen, so the strip is the body's width: 0.74 of a strip unit per half pixel.
+    void casioFront(DeviceControlStyle style) {
+        using S=DeviceControlStyle;
+        using I=DeviceControlIcon;
+        const bool e55=style==S::casioE55,em500=style==S::casioEm500;
+        constexpr float k=0.74f;
+        const float top=e55 ? 58 : 60;
+        const KeyTrace q{k,0,84*k,0,k,-top*k};
+        auto& t=traced;
+        struct Round {float x,y,r;};
+        const Round menu=em500 ? Round{426,116,33} : Round{410,117,32},left=em500 ? Round{399,208,38} : e55 ? Round{356.5f,212,32} : Round{389,208,37},
+                    right=em500 ? Round{502,167,38} : e55 ? Round{467.5f,167,31} : Round{485,172,37},pad=em500 ? Round{34,175,81} : e55 ? Round{59,163,74} : Round{33,165,76};
+        auto disc=[&](const Round& o,float more=0) {return q.circle(o.x,o.y,(o.r+more)*k);};
+        // The E-55's menu key comes to a soft point at its foot.
+        add(keyIdHard1,"Menu",I::menu,e55 ? q.outline({{368,98},{391,89},{414,98},{424,118},{416,138},{395,152},{375,145},{362,122}},392,119) : disc(menu));
+        add(keyIdHard2,"Calendar",I::calendarGrid,disc(left));
+        add(keyIdHard3,"Contacts",I::contacts,disc(right));
+        const float edge=em500 ? 0 : -8;
+        t.body.push_back(e55 ? q.outline({{-130,-80,0},{620,-80,0},{620,500,0},{-130,500,0}},200,100)
+                             : q.outline({{-130,-80,0},{620,-80,0},{620,240+edge,0},{560,266+edge},{530,279+edge},{440,289+edge},{250,296+edge},{20,295+edge},{-36,290+edge},
+                                          {-66,272+edge},{-84,244+edge},{-90,205+edge,0},{-130,205,0}},200,100));
+        if(e55) {
+            t.body.push_back(disc({396,116,42}));
+            t.body.push_back(joined(q,362,209,477,164,42,16));
+            t.body.push_back(disc({396,116,45}));
+            t.body.push_back(joined(q,362,209,477,164,45,19));
+            t.body.push_back(disc({66,158,89}));
+        } else {
+            t.body.push_back(disc(menu,1));
+            t.body.push_back(joined(q,left.x,left.y,right.x,right.y,left.r+2,16));
+            t.body.push_back(disc(menu,10));
+            t.body.push_back(joined(q,left.x,left.y,right.x,right.y,left.r+11,25));
+            t.body.push_back(disc(pad,5));
+            t.body.push_back(em500 ? q.outline({{-130,-200,0},{-98,-60},{-72,40},{-62,92},{-46,140},{34,175,0},{45,255},{58,269},{86,280},{200,286},{350,282},{480,269},{580,252,0},{580,-200,0}},200,100)
+                                   : q.outline({{-130,-200,0},{-90,-60},{-64,40},{-55,92},{-40,135},{33,165,0},{48,252},{60,262},{86,270},{200,277},{350,273},{489,262},{580,247,0},{580,-200,0}},200,100));
+        }
+        t.nav=disc(pad);
+        joypad(t.nav.cx,t.nav.cy,pad.r*k,(e55 ? 40 : em500 ? 40 : 38)*k,"Select");
+        profile={480,e55 ? 158 : em500 ? 176 : 170,buttons.data(),buttons.size(),{},0,{},style,0.5f,2,0};
+    }
+    // The A-51's Japanese keyboard, square caps on a 30.7 unit pitch. Ids follow the A-11's for the keys both have.
+    void casioA51() {
+        using I=DeviceControlIcon;
+        constexpr KeyTrace m{1,0,0,0,1,0};
+        constexpr float pitch=30.72f,gap=3.4f;
+        auto cap=[&](float x0,float y0,float x1,float y1) {
+            return m.outline({{x0,y0,3},{x1,y0,3},{x1,y1,3},{x0,y1,3}},(x0+x1)*0.5f,(y0+y1)*0.5f);
+        };
+        struct Key {int id; const char* label; float x0, x1;};
+        std::array<KeyOutline,casioA11KeyCount+5> at;
+        std::array<const char*,casioA11KeyCount+5> names{};
+        auto row=[&](int r,std::initializer_list<Key> keys) {
+            const float y=38.5f+r*pitch;
+            for(const auto& k:keys) {at[k.id]=cap(k.x0,y,k.x1-gap,y+pitch-gap);names[k.id]=k.label;}
+        };
+        // A run of single keys from x.
+        auto run=[&](int r,float x,std::initializer_list<std::pair<int,const char*>> keys) {
+            for(const auto& [id,label]:keys) {row(r,{{id,label,x,x+pitch}});x+=pitch;}
+        };
+        constexpr float left=11.5f,end=472;
+        run(0,left,{{0,"Esc"},{1,"1"},{2,"2"},{3,"3"},{4,"4"},{5,"5"},{6,"6"},{7,"7"},{8,"8"},{9,"9"},{10,"0"},{11,"Minus"},{12,"Caret"},{27,"Yen"},{13,"Backspace"}});
+        run(1,left,{{14,"Tab"},{15,"Q"},{16,"W"},{17,"E"},{18,"R"},{19,"T"},{20,"Y"},{21,"U"},{22,"I"},{23,"O"},{24,"P"},{59,"At"},{25,"Left bracket"}});
+        constexpr float a=left+1.5f*pitch,z=left+2*pitch;
+        row(2,{{28,"Caps",left,a}});
+        run(2,a,{{29,"A"},{30,"S"},{31,"D"},{32,"F"},{33,"G"},{34,"H"},{35,"J"},{36,"K"},{37,"L"},{38,"Semicolon"},{39,"Colon"},{26,"Right bracket"}});
+        row(3,{{41,"Shift",left,z}});
+        run(3,z,{{42,"Z"},{43,"X"},{44,"C"},{45,"V"},{46,"B"},{47,"N"},{48,"M"},{49,"Comma"},{50,"Full stop"},{51,"Slash"},{66,"Backslash"},{52,"Up"},{53,"Right shift"}});
+        constexpr float alt=a+pitch,none=alt+1.5f*pitch,space=none+pitch,change=left+9*pitch;
+        row(4,{{54,"Ctrl",left,a},{56,"Windows",a,alt},{57,"Alt",alt,none},{67,"No conversion",none,space},{58,"Space",space,change}});
+        run(4,change,{{68,"Conversion"},{69,"Kana"},{70,"Half or full width"},{60,"Left"},{61,"Down"},{62,"Right"}});
+        // Enter reaches down a row past the last key of the next.
+        constexpr float e0=left+13*pitch,e1=a+12*pitch,y=38.5f+pitch;
+        at[40]=m.outline({{e0,y,3},{end-gap,y,3},{end-gap,y+2*pitch-gap,3},{e1,y+2*pitch-gap,3},{e1,y+pitch-gap,2},{e0,y+pitch-gap,3}},(e1+end-gap)*0.5f,y+pitch-3);
+        names[40]="Enter";
+        // Func, Light and the power key above.
+        auto small=[&](float x) {return m.outline({{x,16.5f,1},{x+24,16.5f,1},{x+24,26,6},{x+12,30.5f},{x,26,6}},x+12,23);};
+        at[55]=small(337);names[55]="Func";
+        at[65]=small(367.5f);names[65]="Light";
+        at[63]=m.circle(447,18,12);names[63]="Power";
+        for(int i=0;i<int(at.size());++i)if(names[i])add(i==63 ? keyIdPower : casioA11Key(i),names[i],I::legend,at[i]);
+        for(auto& b:buttons)b.section=DeviceControlSection::keyboard;
+        traced.body.push_back(m.outline({{-20,-20,0},{500,-20,0},{500,300,0},{-20,300,0}},240,100));
+        traced.body.push_back(m.outline({{7.5f,34.5f,4},{472.5f,34.5f,4},{472.5f,192.7f,4},{7.5f,192.7f,4}},240,110));
+        profile={480,200,buttons.data(),buttons.size(),{},0,{},DeviceControlStyle::casioA51,0.5f,1,0,200};
+    }
+};
+inline const PocketPcLayout* pocketPcLayout(DeviceControlStyle s) {
+    using S=DeviceControlStyle;
+    switch(s) {
+        case S::ipaqH3600: {static const PocketPcLayout layout(s);return &layout;}
+        case S::ipaqH3700: {static const PocketPcLayout layout(s);return &layout;}
+        case S::ipaqH3800: {static const PocketPcLayout layout(s);return &layout;}
+        case S::jornada545: {static const PocketPcLayout layout(s);return &layout;}
+        case S::jornada548: {static const PocketPcLayout layout(s);return &layout;}
+        case S::casioEm500: {static const PocketPcLayout layout(s);return &layout;}
+        case S::casioE700: {static const PocketPcLayout layout(s);return &layout;}
+        case S::casioE55: {static const PocketPcLayout layout(s);return &layout;}
+        case S::philipsNino: {static const PocketPcLayout layout(s);return &layout;}
+        case S::casioA51: {static const PocketPcLayout layout(s);return &layout;}
+        default: return nullptr;
+    }
+}
 // The traced keys a style's art is drawn and hit from, null for one without them.
 inline const TracedKeys* tracedKeys(DeviceControlStyle s) {
     using S=DeviceControlStyle;
@@ -4622,6 +4712,7 @@ inline const TracedKeys* tracedKeys(DeviceControlStyle s) {
     if(const auto* palm=palmLayout(s))return &palm->traced;
     if(const auto* other=palmOsLayout(s))return &other->traced;
     if(const auto* cover=nokiaCoverLayout(s))return &cover->traced;
+    if(const auto* pocket=pocketPcLayout(s))return &pocket->traced;
     return nullptr;
 }
 
@@ -5349,12 +5440,12 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::tungstenT2: return tungstenTControls(true);
         case DeviceArt::hpIpaqRx5915: return rx5915Controls();
         case DeviceArt::aximX51v: return aximX51vControls();
-        case DeviceArt::ipaqH3600: return ipaqH3600Controls(DeviceControlStyle::ipaqH3600);
-        case DeviceArt::ipaqH3700: return ipaqH3600Controls(DeviceControlStyle::ipaqH3700);
-        case DeviceArt::ipaqH3800: return ipaqH3800Controls();
+        case DeviceArt::ipaqH3600: return pocketPcLayout(DeviceControlStyle::ipaqH3600)->profile;
+        case DeviceArt::ipaqH3700: return pocketPcLayout(DeviceControlStyle::ipaqH3700)->profile;
+        case DeviceArt::ipaqH3800: return pocketPcLayout(DeviceControlStyle::ipaqH3800)->profile;
         case DeviceArt::a300: return zaurusFrontLayout(DeviceControlStyle::a300)->profile;
-        case DeviceArt::jornada545: return jornada540Controls(DeviceControlStyle::jornada545);
-        case DeviceArt::jornada548: return jornada540Controls(DeviceControlStyle::jornada548);
+        case DeviceArt::jornada545: return pocketPcLayout(DeviceControlStyle::jornada545)->profile;
+        case DeviceArt::jornada548: return pocketPcLayout(DeviceControlStyle::jornada548)->profile;
         case DeviceArt::collie: return zaurusFrontLayout(DeviceControlStyle::collie)->profile;
         case DeviceArt::zaurusB500: return zaurusFrontLayout(DeviceControlStyle::zaurusB500)->profile;
         case DeviceArt::jornada720: return jornada720Controls(DeviceControlStyle::jornada720);
@@ -5366,11 +5457,11 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::mobilePro700: return mobilePro900Controls(DeviceControlStyle::mobilePro700);
         case DeviceArt::mobilePro750c: return mobilePro900Controls(DeviceControlStyle::mobilePro750);
         case DeviceArt::mobilePro880: return mobilePro880Controls();
-        case DeviceArt::casioE55: return casioPalmControls(DeviceControlStyle::casioE55);
-        case DeviceArt::casioEm500: return casioPalmControls(DeviceControlStyle::casioEm500);
-        case DeviceArt::casioE700: return casioPalmControls(DeviceControlStyle::casioE700);
+        case DeviceArt::casioE55: return pocketPcLayout(DeviceControlStyle::casioE55)->profile;
+        case DeviceArt::casioEm500: return pocketPcLayout(DeviceControlStyle::casioEm500)->profile;
+        case DeviceArt::casioE700: return pocketPcLayout(DeviceControlStyle::casioE700)->profile;
         case DeviceArt::casioBe300: return casioBe300Controls();
-        case DeviceArt::philipsNino: return philipsNinoControls();
+        case DeviceArt::philipsNino: return pocketPcLayout(DeviceControlStyle::philipsNino)->profile;
         case DeviceArt::newtonOmp: return newtonSilkControls(DeviceControlStyle::newtonOmp);
         case DeviceArt::sharpPi7000: return newtonSilkControls(DeviceControlStyle::newtonPi7000);
         case DeviceArt::siemensNotePhone: return newtonSilkControls(DeviceControlStyle::newtonNotePhone);
@@ -5421,7 +5512,7 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::nokiaE90Closed: return nokiaCoverLayout(DeviceControlStyle::nokiaE90Closed)->profile;
         case DeviceArt::workPadZ50: return workPadZ50Controls();
         case DeviceArt::casioA11: return casioA11Controls();
-        case DeviceArt::casioA51: return casioA11Controls(DeviceControlStyle::casioA51);
+        case DeviceArt::casioA51: return pocketPcLayout(DeviceControlStyle::casioA51)->profile;
         case DeviceArt::mobilePro450: return mobilePro450Controls();
         case DeviceArt::velo1: return velo1Controls();
         case DeviceArt::nokia770: return maemoControls(MaemoModel::n770);
