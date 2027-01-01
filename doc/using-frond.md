@@ -154,6 +154,7 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 | Nokia 9300 | Symbian Series 80 | 640×200 inner, 128×128 cover | MMC | yes | yes | yes | GPRS on Frond’s virtual network | USB PC Link sync |
 | Nokia 9300i | Symbian Series 80 | 640×200 inner, 128×128 cover | MMC | yes | yes | yes | GPRS and Wi-Fi on Frond’s virtual network | USB PC Link sync |
 | Nokia 9500 | Symbian Series 80 | 640×200 inner, 128×128 cover | MMC | yes | yes | yes | GPRS and Wi-Fi on Frond’s virtual network | USB PC Link sync |
+| Nokia E90 | Symbian S60 3.1 | 800×352 inner, 240×320 cover | | | | | | |
 | Nokia 770 | Maemo 2.2 | 800×480 colour | RS-MMC | yes | | yes | Wi-Fi | |
 | Nokia N800 | Maemo 4.1 | 800×480 colour | two SD slots | yes | | yes | Wi-Fi, FM | USB |
 | Nokia N810 | Maemo 4.1 | 800×480 colour | miniSD, 2 GB internal | yes | | yes | Wi-Fi, serial GPS | USB |
@@ -376,6 +377,7 @@ Which file each device takes. The sections below cover the ones that need more.
 | Nokia 9300 | Stock 05.22 core (`.c01`) and matching language pack (`.l18` or similar) | User disk (`.u18` or similar) |
 | Nokia 9300i | Stock 06.27 core (`.c01`) and matching language pack (`.l18` or similar) | User disk (`.u18` or similar) |
 | Nokia 9500 | Stock 06.27 core (`.c01`) and matching language pack (`.l18` or similar) | User disk (`.u18` or similar) |
+| Nokia E90 | Stock 300.34.84 core (`.c00`), language pack (`.v16` or similar) and user disk (`.01U`), in any order | none |
 | Nokia 770 | | `nand.bin` from the [Maemo 2.2 firmware import](#nokia-770) |
 | Nokia N800 | | `onenand.bin` from the [Diablo firmware import](#nokia-n800-and-n810) |
 | Nokia N810 | | `onenand.bin` from the [Diablo firmware import](#nokia-n800-and-n810) |
@@ -695,6 +697,14 @@ Use **Close lid** and **Open lid** to switch between the cover keypad and the in
 Assign a Sync Manager profile to the machine, attach the **USB cable** and choose **Sync** to exchange contacts, appointments and tasks. The phone can send and receive contacts over infrared and files over Bluetooth.
 
 On the 9300i and 9500, use the phone’s wireless LAN settings to find and join **Frond**. In the 9300i browser, choose **Easy WLAN** and then **Frond**. On the 9500, close the lid and open **Camera** from the phone’s menu to take a photo. Frond’s **Camera** setting picks the picture source. Preview and JPEG photos work, and video recording remains unavailable because it needs the phone’s separate DSP path.
+
+### Nokia E90
+
+In **Import firmware**, choose **Nokia E90** and pick the core, language pack and user disk of firmware 300.34.84, in any order. On first start, pick a country and city, then set the date and time.
+
+**Close lid** and **Open lid** switch between the cover screen with its keypad and the inner screen with its keyboard. On a hardware keyboard F1 to F8 are the application keys, Page Up and Page Down the soft keys beside the screen, Insert the middle of the directional pad, Home and End the call keys and F10 power. Closed, F1 and F2 are the soft keys.
+
+The E90 has no live save. Its storage, settings and clock are kept, and it starts again when you open the machine.
 
 ### Nokia 770
 
@@ -1760,6 +1770,18 @@ Frond answers the call locally and saves each transmitted page as a TIFF. Open *
 | 9500 camera | Take still photos in Camera on the cover screen |
 | Audio | Speaker and microphone. Headset and earpiece routing are unavailable |
 | USB PC Link | Contacts, appointments and tasks in Sync Manager |
+| Apps, phone storage and backup | The phone’s own installer and File manager. Frond’s application, file and backup controls are unavailable |
+
+### Nokia E90
+
+| Feature | Availability |
+|---|---|
+| Inner and cover screens | Keyboard, cover keypad and lid switching. Backlight levels are unavailable |
+| Battery and charging | Maximum, set level or host battery |
+| Phone | The virtual SIM registers on Frond’s network. Calls and messages are unavailable |
+| Sound, microphone and headset | Unavailable |
+| Cameras, GPS, infrared, Bluetooth, USB and Wi-Fi | Unavailable |
+| microSD | Unavailable |
 | Apps, phone storage and backup | The phone’s own installer and File manager. Frond’s application, file and backup controls are unavailable |
 
 ### Psion Revo
