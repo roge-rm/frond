@@ -424,7 +424,15 @@ bool Cpu::tryFast(unsigned& firstByte) {
         decoded.length > code.size ||
         !std::equal(decoded.bytes.begin(), decoded.bytes.begin() + decoded.length, code.data)) {
         const auto candidate = decodeFast(code, wide);
-        if (!candidate.length) return false;
+        if (!candidate.length) {
+            // Keep the fault-capable interpreter, but fetch operands from this instruction's mapping.
+            if (code.size >= instructionBytes.size() && uint64_t(s.eip) + instructionBytes.size() - 1 <= cs.limit &&
+                uint64_t(address) + instructionBytes.size() - 1 <= UINT32_MAX) {
+                std::copy_n(code.data, instructionBytes.size(), instructionBytes.begin());
+                fastFetching = true;
+            }
+            return false;
+        }
         decoded = candidate;
         decoded.address = address;
     }
@@ -456,6 +464,7 @@ bool Cpu::tryFast(unsigned& firstByte) {
 
 StepResult Cpu::step() {
     if (s.halted) return StepResult::halted;
+    fastFetching = false;
     unsigned firstByte = 256;
     if (!decodedCache.empty() && tryFast(firstByte)) return StepResult::executed;
     const State entry = s;
