@@ -25,13 +25,14 @@ class SymbianPimSession final : public Session {
     }
 
     void Checkpoint() const {
-        if (Cancelled()) throw std::runtime_error("Sync cancelled.");
+        if (!writing && Cancelled()) throw std::runtime_error("Sync cancelled.");
     }
 
    private:
     frondSync::ObexClient& link;
     frondSync::SyncProfile& profile;
     const std::string key, scope;
+    bool writing{false};  // owner thread only, through the last phone acknowledgement
 
     void DoWake() override {}  // The USB pump never sleeps.
     Error DoIdle(int) override { return {}; }
@@ -67,18 +68,27 @@ class SymbianPimSession final : public Session {
         }
         SyncMlResult result;
         Error failure;
+        struct Reset {
+            bool& flag;
+            ~Reset() { flag = false; }
+        } reset{writing};
         try {
-            result = SyncNokiaPhone(link, profile, key, scope, [&](const std::string& store, int, int) {
-                if (control.progress) control.progress({Progress::Stage::reading, store});
+            result = SyncNokiaPhone(link, profile, key, scope, [&](const std::string& store, int, int total) {
+                if (control.progress) control.progress({total ? Progress::Stage::writing : Progress::Stage::reading, store});
                 Checkpoint();
+                if (total) writing = true;
             }, {}, &result);
             if (!link.Reusable()) SetUnusable();
         } catch (const std::exception& e) {
             SetUnusable();
-            report.rollback = JobReport::Rollback::notPossible;
-            failure = {Cancelled() ? ErrorCode::cancelled : ErrorCode::uncertain, {}, 0, false, e.what()};
+            ErrorCode code = ErrorCode::disconnected;
+            if (!result.unconfirmed.empty()) code = ErrorCode::uncertain;
+            else if (result.deviceChanged) code = ErrorCode::incomplete;
+            else if (!writing && Cancelled()) code = ErrorCode::cancelled;
+            failure = {code, {}, 0, !result.deviceChanged && result.unconfirmed.empty(), e.what()};
         }
-        report.changed = result.deviceChanged;
+        report.changed = result.deviceChanged || !result.unconfirmed.empty();
+        if (!failure.ok() && report.changed) report.rollback = JobReport::Rollback::notPossible;
         for (auto& receipt : report.receipts) {
             if (receipt.state == SyncReceipt::State::notStarted) continue;
             const auto& counts = result.counts[receipt.kind];
@@ -88,8 +98,12 @@ class SymbianPimSession final : public Session {
             receipt.conflicts = counts.conflicts;
             const auto pending = result.unconfirmed.find(receipt.kind);
             if (pending != result.unconfirmed.end()) receipt.unconfirmed = pending->second;
-            if (!failure.ok() || receipt.unconfirmed || result.refused || result.phoneOnly || result.pcOnly)
+            const auto& detail = result.details[receipt.kind];
+            receipt.unsupported = detail.unsupported;
+            if (receipt.unconfirmed || detail.refused || detail.unsupported)
                 receipt.state = SyncReceipt::State::partly;
+            else if (!failure.ok() && !detail.finished)
+                receipt.state = detail.confirmed ? SyncReceipt::State::partly : SyncReceipt::State::notStarted;
         }
         if (!failure.ok()) return {failure, std::move(report)};
         report.message = std::to_string(result.phoneOnly) + " phone items skipped, " +
