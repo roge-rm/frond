@@ -649,6 +649,8 @@ class MipsRunner {
                         pa += 4;
                         continue;
                     }
+#endif
+#if defined(FROND_MIPS_DISPATCH) && (defined(__GNUC__) || defined(__clang__)) && !defined(FROND_MIPS_DYNARMIC_TRACE)
                     if (const unsigned k = dataRefill(c, ram, pa, left - count, budget, start, last)) {
                         count += k;
                         if (k == 1 || count == left || (c.pc & 3) || !batchPage(c.pc & ~1023u) ||
@@ -668,7 +670,7 @@ class MipsRunner {
                 }
             } else if (!batchPage(c.pc & ~1023u)) break;
             else if (!mappedCode(c, c.pc, pa)) {
-#if defined(FROND_MIPS_DISPATCH) && (defined(__GNUC__) || defined(__clang__))
+#if defined(FROND_MIPS_DISPATCH) && (defined(__GNUC__) || defined(__clang__)) && !defined(FROND_MIPS_DYNARMIC_TRACE)
                 if (!refills(c, c.pc)) break;
                 last = c.pc;
                 batchFault = c.stepSystem();
@@ -683,7 +685,7 @@ class MipsRunner {
         return count;
     }
 
-#if defined(FROND_MIPS_DISPATCH) && (defined(__GNUC__) || defined(__clang__))
+#if defined(FROND_MIPS_DISPATCH) && (defined(__GNUC__) || defined(__clang__)) && !defined(FROND_MIPS_DYNARMIC_TRACE)
     // True when an access in a grant goes to the stock TLB refill handler. No IRQ can be due
     // until the board moves, so the handler and its return can stay in the batch.
     bool refills(MipsCpu& c, unsigned va) {
