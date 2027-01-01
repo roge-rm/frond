@@ -163,8 +163,9 @@ public:
         std::uint32_t first_pc = 0, last_pc = 0;  // guest code the block covers, set with Done
         Result result{};
         // A block that starts with an Interpret term ends where it starts (last_pc is
-        // first_pc - 1) and covers no guest code, so invalidations leave it, as block_ranges does.
-        bool HasCode() const { return first_pc <= last_pc; }
+        // first_pc - 1, the top of the address space at 0) and covers no guest code, so invalidations leave it,
+        // as block_ranges does.
+        bool HasCode() const { return first_pc <= last_pc && last_pc + 1 != first_pc; }
         bool ahead = false;              // compiled ahead, not asked for
         bool wanted = false;             // ahead, and asked for before it was done
         bool valid = true;               // none of its code invalidated since the snapshot

@@ -93,7 +93,7 @@ protected:
     CodePtr CompileOffThread(IR::LocationDescriptor descriptor);
     void CompileJob(CompileThread::Job& job);
     void QueueAhead(const CompileThread::Job& job, unsigned depth);
-    void InstallJob(const CompileThread::Job& job);
+    void InstallJob(CompileThread::Job& job);
     std::function<bool(IR::LocationDescriptor)> CompiledFn();
     std::function<std::unique_ptr<A32::CodeSnapshot>(IR::LocationDescriptor)> SnapshotFn();
     void ClearCacheHeld();
