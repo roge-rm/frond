@@ -1267,6 +1267,7 @@ To try GSM voice on one computer, start two native cores with `FROND_TREO_GSM_LI
 | `FROND_TWGFX_CHECK_OUT` | With `FROND_TWGFX_HLE=check`, write the summary and a sample line per call to this file instead of stderr. |
 | `FROND_ZODIAC_GPU_READ_RGBA` | Read GPU pages back as RGBA integers, the GLES path every driver has. |
 | `FROND_GLES_HLE` | Dell Axim X51v: `1` runs Dell's OpenGL ES calls on the host GPU, `trace` counts the calls by export and passes them on to the guest driver, `0` turns it off. Overrides the machine's Host GPU 3D setting. Fast only, on by default; when set, a summary prints at exit. |
+| `FROND_GLES_HLE_ANY_CORE` | Set to `1` to let the system pick the core for the GLES HLE's drawing thread. On ARM64 it otherwise stays off the slowest cores when there are three or more faster ones. |
 | `FROND_GLES_HLE_DEBUG` | Set to `1` to print every GLES HLE call with its arguments. |
 | `FROND_PACE_FAULT_DIAGNOSTICS` | Log guest permission faults seen from PACE. |
 | `FROND_TG50_ORIGINAL_PACE_DIAGNOSTIC` | TG50 PACE entry diagnostics. |
@@ -1323,7 +1324,8 @@ While it is on the machine runs one instruction at a time on the interpreter, Fa
 | `PKG_ROOT` | Where the arm64 and AppImage Docker builds work. Default `build`. |
 | `UARM_BIN`, `CLOUDPILOT_BIN` | Where the ARM and 68k runners are linked before they're copied to `out/`. Set by `make`, with a separate place for package builds. |
 | `PALM_SDK` | Palm OS SDK for `make frondbench`. |
-| `CEGCC` | The cegcc compiler for `make frondbench-ce`. Default `/opt/mingw32ce`. |
+| `CEGCC` | The cegcc compiler for `make frondbench-ce`, and its headers for the MIPS and SH-3 builds. Default `/opt/mingw32ce`. |
+| `FRONDBENCH_LINUX_GCC` | The ARM compiler for `make frondbench-linux`. Default `arm-linux-gnueabi-gcc`. |
 | `SLIRP_RESOLV_CONF` | `resolv.conf` the Android build gives libslirp. |
 
 ## Tools
@@ -1344,9 +1346,10 @@ In `tools/` unless the name has a folder. Most take `--help`.
 | `packaging/library_list.py` | Writes `libraries.tsv`, the version and origin of every library in a package. The packaging scripts run it. |
 | `packaging/library-sources.py PACKAGE...` | Makes `out/Frond-VERSION-library-sources.tar`, the source of the libraries in those packages whose licences ask for it. `packaging/library-sources.tsv` says which do. Needs python3-yaml, zstd, 7z, unsquashfs and dpkg-deb. |
 | `installer_shims.py` | Finds the installer helpers for the packages, and stops if any are missing. |
-| `frondbench/` | FrondBench, a Palm benchmark app (`make frondbench`). |
-| `frondbench-ce/` | FrondBench for Windows CE on ARM (`make frondbench-ce`). The results format is in `bench.h`. |
-| `frondbench-ce/compare.py FIRST SECOND` | Lists two FrondBench results files test by test, the biggest differences first. |
+| `frondbench/` | FrondBench, a Palm benchmark app (`make frondbench`). Its detailed run writes the format in `frondbench-ce/bench.h`. |
+| `frondbench-ce/` | FrondBench for Windows CE on ARM, MIPS and SH-3 (`make frondbench-ce frondbench-ce-mips frondbench-ce-sh3`). The results format is in `bench.h`. |
+| `frondbench-linux/` | FrondBench for the ARM Zaurus models (`make frondbench-linux`), a static program with its own system calls and an `.ipk` of it. Its results are in the same format. |
+| `frondbench-ce/compare.py FIRST SECOND` | Lists two FrondBench results files test by test, the biggest differences first. Also takes a folder of Palm Memos as text, or MemoDB.pdb. |
 | `prepare-e3-wifi.py INSTALLER OUTPUT` | Makes the numbered Tungsten E3 Wi-Fi driver PRCs from Palm's Wi-Fi Installer 1.2 (its SHA-256 is checked) into a new private folder, see `using-frond.md`. |
 | `build-wince-autorun.py OUTPUT` | Rebuilds the Windows CE ARMv4T autorun helper with LLVM 19 (`clang-19`): a `.exe` writes the image itself, any other name writes the C++ header `WinCeAutorunData.h`. |
 | `build-bluetooth-provider.py`, `build-bluetooth-opp-peer.py` | Build the BlueZ H4 provider (`btvirt`, also installed by `make deb` as `/usr/lib/frond/btvirt`) and the virtual peer (OPP and SPP test peer, and the Bluetooth phone, installed as `/usr/lib/frond/bluetooth-phone`). |
@@ -1468,8 +1471,11 @@ command. Reconnect after a failed sync to restore RAPI access.
 | `clean` | Remove build output. |
 | `device-profiles` | Build the device profile dump. |
 | `generate-device-data`, `check-device-data` | Write, or check, the generated profile data. |
-| `frondbench` | Build FrondBench with m68k-palmos-gcc. |
+| `frondbench` | Build FrondBench with m68k-palmos-gcc and arm-palmos-gcc. |
 | `frondbench-ce` | Build FrondBench for Windows CE with arm-mingw32ce-gcc. |
+| `frondbench-linux` | Build FrondBench for the Zaurus and its `.ipk` with arm-linux-gnueabi-gcc. |
+| `frondbench-ce-mips` | Build it for the BE-300 with mipsel-linux-gnu-gcc. |
+| `frondbench-ce-sh3` | Build it for the HP 360LX with sh4-linux-gnu-gcc. |
 | `bluetooth-opp-peer` | Build the virtual peer for OPP tests, the Bluetooth phone, HotSync and GPS replay. |
 
 ## Palm Portable Keyboard

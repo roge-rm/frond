@@ -24,6 +24,9 @@
 
 struct ArmCpu;
 struct ArmMem;
+struct PacePatch;
+struct PatchDispatch;
+struct SystemState;
 struct ArmRam;
 struct VSD;
 
@@ -486,6 +489,9 @@ class S3c2442Machine {
     bool pcStopsArmed{}, leaveStop{};
     ArmCpu* cpuCore = nullptr;
     ArmMem* mem = nullptr;
+    PatchDispatch* patches = nullptr;
+    std::unique_ptr<PacePatch> pacePatch;
+    SystemState* systemState = nullptr;
     ArmRam* ram[4] = {};
     uint8_t* ramBuffer = nullptr;
     MemoryBuffer ramMemory{};

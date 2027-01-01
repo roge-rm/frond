@@ -7,6 +7,7 @@
 
 #include <array>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -125,6 +126,14 @@ protected:
 
     void EnablePatchRetirement();
 
+    // Frond: memory fallbacks that save only the general registers, by the full one with the same arguments.
+    std::map<void (*)(), void (*)()> frond_gpr_fallbacks;
+    // The one for a block that has kept nothing in an XMM register. Only for deferred code, with the whole block allocated.
+    void (*FrondFallback(const RegAlloc& reg_alloc, void (*full)()) const)() {
+        const auto it = reg_alloc.HeldXmm() ? frond_gpr_fallbacks.end() : frond_gpr_fallbacks.find(full);
+        return it == frond_gpr_fallbacks.end() ? full : it->second;
+    }
+
     // Patching
     struct PatchInformation {
         std::vector<CodePtr> jg;
@@ -143,7 +152,7 @@ protected:
     BlockOfCode& code;
     ExceptionHandler exception_handler;
     tsl::robin_map<IR::LocationDescriptor, BlockDescriptor, IR::BlockKeyHash> block_descriptors;
-    tsl::robin_map<IR::LocationDescriptor, PatchInformation> patch_information;
+    tsl::robin_map<IR::LocationDescriptor, PatchInformation, IR::BlockKeyHash> patch_information{0, IR::BlockKeyHash{true}};
     // Frond: a checked block's resume entries, by the block's location. They sit in block_descriptors with size 0
     // where their location has no block of its own, and leave with the block.
     tsl::robin_map<IR::LocationDescriptor, std::vector<std::pair<IR::LocationDescriptor, CodePtr>>> frond_resumes;

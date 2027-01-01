@@ -33,10 +33,15 @@ class NokiaObex {
     NokiaObex(const NokiaObex&) = delete;
     NokiaObex& operator=(const NokiaObex&) = delete;
 
+    static constexpr bool Supports(uint16_t vendor, uint16_t product, Service service) {
+        return vendor == 0x0421 && (product == 0x0415 ||
+               (service == Service::sync && (product == 0x0453 || product == 0x0405)));
+    }
+
     void Connect() {
         Wait([&] { return host.GetPhase() == UsbBusHost::Phase::running; });
-        if (host.Vendor() != 0x0421 || host.Product() != 0x0415)
-            throw std::runtime_error("The USB device is not a Nokia 9300.");
+        if (!Supports(host.Vendor(), host.Product(), iface == 7 ? Service::sync : Service::files))
+            throw std::runtime_error("This USB device does not support the selected Nokia service.");
         Alternate(1);
         Packet request{0x80, 0, 0, 0x10, 0, 4, 0};
         constexpr std::string_view syncTarget = "SYNCML-SYNC";
@@ -121,10 +126,10 @@ class NokiaObex {
         for (unsigned tries = 0; tries < 16000; ++tries) {
             if (ready()) return;
             if (host.GetPhase() == UsbBusHost::Phase::failed)
-                throw std::runtime_error("The 9300 USB link stopped.");
+                throw std::runtime_error("The Nokia USB link stopped.");
             step(quick);
         }
-        throw std::runtime_error("The 9300 stopped answering over USB.");
+        throw std::runtime_error("The Nokia stopped answering over USB.");
     }
 
     void Alternate(uint8_t value) {

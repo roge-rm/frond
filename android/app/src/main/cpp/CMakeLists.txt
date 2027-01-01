@@ -118,6 +118,8 @@ list(FILTER front_end INCLUDE REGEX "/native/")
 list(FILTER uarm_cxx EXCLUDE REGEX "/native/")
 # The Zodiac's MIDI out goes through MidiManager here (ZodiacMidiJni.cpp), not RtMidi.
 list(FILTER front_end EXCLUDE REGEX "/native/ZodiacRtMidi\\.cpp$")
+# The Nokia 9300's boot probe needs its decoders too, so they go in frondcore.
+list(FILTER front_end EXCLUDE REGEX "/native/HelenDecoders\\.cpp$")
 
 # src/common (sessions, zip, card images) has no SoC code, so both cores link it.
 add_library(frondcommon STATIC ${common_c} ${common_cxx})
@@ -127,7 +129,7 @@ target_compile_options(frondcommon PRIVATE -O2 -g -Wno-unused-parameter)
 
 set(maemo_board "${UARM}/uarm/soc_OMAP1710.cpp" "${UARM}/uarm/soc_OMAP2420.cpp")
 add_library(frondcore STATIC ${uarm_c} ${uarm_cxx} ${maemo_board} "${UARM}/uarm/omap2420_display.cpp"
-    "${UARM}/uarm/soc_OMAP3430.cpp" "${UARM}/maemo-gpu/host.cpp")
+    "${UARM}/uarm/soc_OMAP3430.cpp" "${UARM}/maemo-gpu/host.cpp" "${UARM}/native/HelenDecoders.cpp")
 target_sources(frondcore PRIVATE $<TARGET_OBJECTS:opencoreamr>)
 target_link_libraries(frondcore PRIVATE EGL GLESv2)
 target_include_directories(frondcore PUBLIC

@@ -3121,8 +3121,10 @@ class Runner {
         } else if (command == "bus-timing") {
             // LCD DMA and DRAM refresh as the guest programmed them, in system clocks.
             const EmBusSteal& steal = EmBusTiming::Get();
-            cout << "bus timing: lcd line " << steal.lcdLineClocks << " dma " << steal.lcdDmaClocks
-                 << ", refresh period " << steal.refreshPeriod << " hold " << steal.refreshClocks << endl;
+            cout << "bus timing: lcd line " << steal.lcdLineClocks << " dma "
+                 << (steal.lcdPeriod ? uint64(steal.lcdDmaClocks) * steal.lcdLineClocks / steal.lcdPeriod : 0)
+                 << ", refresh period " << steal.refreshPeriod << " hold " << steal.refreshClocks
+                 << ", lcd transfer every " << steal.lcdPeriod << endl;
             // The LCD frame rate those give: the line times LYMAX + 1 lines.
             const uint16 lines = profile->board == DeviceBoard5::sz328 ? EmMemGet16(0xfffe0804) & 0x1ff :
                                                                         EmMemGet16(0xfffffa0a) + 1;

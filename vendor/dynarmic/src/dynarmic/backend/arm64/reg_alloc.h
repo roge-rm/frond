@@ -300,6 +300,9 @@ public:
     // Frond: no location holds a value with uses still to come.
     bool NoMoreUses() const;
 
+    // Frond: whether an FP register has held a value in this block so far.
+    bool UsedFprs() const { return static_cast<u32>(used_locs[0] >> 32) != 0; }
+
     void EmitVerboseDebuggingOutput();
 
 private:

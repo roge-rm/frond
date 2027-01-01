@@ -55,7 +55,7 @@ std::string Utf8(const uint8_t* data, size_t size) {
     throw std::runtime_error(std::string("The handheld sent something unexpected during Pocket Outlook sync (") + what + ").");
 }
 [[noreturn]] void Gone() { throw std::runtime_error("The handheld closed the Pocket Outlook connection."); }
-[[noreturn]] void Silent() { throw std::runtime_error("The handheld stopped answering during Pocket Outlook sync."); }
+[[noreturn]] void Silent() { throw RraSilent("The handheld stopped answering during Pocket Outlook sync."); }
 }  // namespace
 
 bool DecodeRraRecord(const Bytes& data, RraRecord& out, std::string& error) {

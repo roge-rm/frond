@@ -885,6 +885,8 @@ On a real device:
 2. Open FrondBench and tap Run. Leave the device alone until it's done. Don't run it from a card on a device that is also syncing or beaming.
 3. The results are on screen and in a new Memo. A HotSync brings the Memo to your computer.
 
+Detailed times each part of the device by itself, for matching Frond to it. It takes 2 to 4 minutes, longer with a slow card, and a tap stops it. The results go to the card, or to numbered Memos without one.
+
 To report, open a Real device benchmark issue on GitHub and paste the Memo text. Without HotSync, type in the device, the OS version, how it was run (stock, overclocked, with hacks like UDMH) and the four numbers from the screen.
 
 ## Settings

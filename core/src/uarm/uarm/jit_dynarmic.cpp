@@ -43,6 +43,7 @@
 #include "MMU.h"
 #include "pxa270_WMMX.h"
 #include "pxa3xx_WMMX.h"
+#include "spin_skip.h"
 #include "wince_hle.h"
 #include "wince_lzx_hle.h"
 #include "gles_hle.h"
@@ -4863,8 +4864,9 @@ struct Env final : public A32::UserCallbacks {
         }
         auto &s = static_cast<Snapshot &>(snapshot);
         // An unmapped entry emits only an interpreter exit, with no instruction read for the page watch.
-        // Retry after the guest maps it so later calls can run as translated code.
-        if (retryUnmappedEntry && !s.fetched.front()) return false;
+        // Retry after the guest maps it so later calls can run as translated code. API traps are never mapped and
+        // need the exit for the idle loop skip.
+        if (retryUnmappedEntry && !s.fetched.front() && !spinTrapPc(s.base)) return false;
         // Queued under another TTB tag: its pages would be noted under this one, so its tag's mapping
         // checks wouldn't cover it (FrondInstallLater keeps it for that tag).
         if (ttbTags && (s.codeKey != codeKey || !OwnsTag(s))) return false;
@@ -6007,7 +6009,7 @@ struct Env final : public A32::UserCallbacks {
             if (stats.on) ++stats.arm926Resumed;
             return;
         }
-        if (arm920 && (pc >> 16) == 0xf000u && !psrInterpret && TrapAbort(pc)) return;
+        if (arm920 && spinTrapPc(pc) && !psrInterpret && TrapAbort(pc)) return;
         if (arm920 && wincehle::anyHeadAt(pc) && !psrInterpret && Hle(pc))
             return;
         if (arm920 && !psrInterpret && fcse && wincelzx::loopAt(pc) && LzxHle(pc)) return;
@@ -6501,6 +6503,7 @@ struct Env final : public A32::UserCallbacks {
         Env &e = *x.env;
         stats.wmmx++;
         stats.wmmxXfer++;
+        if (e.lateCharged) cpuLateWmmx(e.cpu);
         Pxa270wmmxFault f;
         if (!pxa270wmmxTransfer(cpuJitWmmx(e.cpu), e.cpu, x.cp1, x.N, x.store, x.wR, ea, &f)) {
             stats.wmmxFaults++;
@@ -7909,9 +7912,13 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
             cpuExitStatsNote(cause, regs[15], word, clocks, cycles);
         }
         // Late charges: every exit but a budget end settles (cpuLateRunExit).
-        if (latePrevious) cpuLateRunExit(j->cpu, cause);
+        if (latePrevious) cpuLateRunExit(j->cpu, cause, clocks);
     }
     return clocks;
+}
+
+void jitEndRun(FrondJit *j) {
+    if (j->running && j->running->inRun) j->running->jit->HaltExecution(kStepped);
 }
 
 unsigned jitQueuedBranches(const FrondJit *j) { return j->queuedBranches; }

@@ -2505,7 +2505,7 @@ static bool cpuPrvJitInterpretOne(struct ArmCpu *cpu, uint32_t &acc, const Frond
 // The whole pass has to repeat before spinAtTrap can skip it.
 static bool cpuPrvSpinHead(const ArmCpu *cpu) {
     const uint32_t pc = cpu->regs[REG_NO_PC];
-    return (pc >> 16) == 0xf000 ||
+    return spinTrapPc(pc) ||
            (pc == 0x8c20de88 && cpu->delayProfile == CpuDelayProfile::x51v && !cpu->T &&
             cpu->M == ARM_SR_MODE_SVC && cpu->bank_usr.R14 == 0x8c219e9c && gleshle::interpreterArmed);
 }
@@ -2591,8 +2591,9 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
         const bool guarded = cpuPrvArm920<memorySystemKind>(cpu) &&
                              cp15MMUArm920DataCache(cpu->cp15.cp15mmu)->guard.active;
         cpu->costInJitRun = true;
-        // Late charges: the log's time field holds runs up to cpuLateMaxBudget.
-        const uint32_t room = cpu->lateOn ? std::min(cycles - acc, cpuLateMaxBudget) : cycles - acc;
+        // Late charges: runs end early enough to hand their charges over in small steps.
+        const uint32_t room = cpu->lateOn ? cpuLateRunBudget(cpu, cycles - acc) : cycles - acc;
+        cpu->lateCut = room < cycles - acc;
         const uint32_t ran = jitRun(cpu->jit, cpu->regs, cpsr, room, stop);
         acc += ran;
         cpu->costInJitRun = false;
@@ -2681,6 +2682,8 @@ uint32_t cpuPrvCycleJit(struct ArmCpu *cpu, uint32_t cycles) {
                 if (toRun) break;
             }
             if (cpu->slowPath) break;
+        } else if (stop == FROND_JIT_TAIL && ran && cpu->lateCut) {
+            // Only the late charges' run budget ends within the next block: the next run has room for it.
         } else if (stop == FROND_JIT_TAIL) {
             // The budget ends within the next block: the interpreter runs to it, as Exact does.
             while (acc < cycles && !cpu->slowPath) cpuPrvJitInterpretOne<memorySystemKind>(cpu, acc);
