@@ -8,6 +8,8 @@
 
 #include "omap1710_dsp.h"
 
+struct Omap2420SnapshotCodec;
+
 // Stands in for the E90's DSP base image (default.dof55l), no C55x code runs. It answers the ARM side of
 // DSP Bridge through the shared memory and the mailbox.
 class NokiaE90DspBridge {
@@ -77,6 +79,7 @@ public:
     }
 
 private:
+    friend struct Omap2420SnapshotCodec;
     // DSP byte addresses. _SHM_BEG is where this firmware's image puts it.
     static constexpr uint32_t shm = 0x100010, hostFree = shm, started = shm + 2, toHostFull = shm + 4,
                               toDspFull = shm + 0xa, toHostData = shm + 0x298, toDspData = shm + 0x1003c,

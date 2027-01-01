@@ -5,6 +5,8 @@
 
 #include "omap2420_display.h"
 
+struct Omap2420SnapshotCodec;
+
 // The E90's 240x320 cover panel, on the second RFBI chip select. The frames themselves go straight to the
 // display model, this only answers the commands the driver reads back.
 class NokiaE90CoverPanel {
@@ -19,6 +21,7 @@ class NokiaE90CoverPanel {
     bool visible() const { return awake && on; }
 
    private:
+    friend struct Omap2420SnapshotCodec;
     uint16_t exchange(Omap2420Display::RfbiCycle cycle, uint8_t value) {
         using Cycle = Omap2420Display::RfbiCycle;
         if (cycle == Cycle::command) {

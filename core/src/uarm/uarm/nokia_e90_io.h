@@ -137,6 +137,7 @@ class NokiaE90Io {
     }
 
    private:
+    friend struct Omap2420SnapshotCodec;
     void tracePacket(const char* direction, const std::vector<uint8_t>& packet) const {
         if (!trace || packet.size() < NokiaIsi::header) return;
         std::fprintf(stderr, "E90 ISI %s resource=%02x id=%02x length=%02x%02x bytes=%zu\n",

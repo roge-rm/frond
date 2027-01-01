@@ -704,8 +704,6 @@ In **Import firmware**, choose **Nokia E90** and pick the core, language pack an
 
 **Close lid** and **Open lid** switch between the cover screen with its keypad and the inner screen with its keyboard. On a hardware keyboard F1 to F8 are the application keys, Page Up and Page Down the soft keys beside the screen, Insert the middle of the directional pad, Home and End the call keys and F10 power. Closed, F1 and F2 are the soft keys.
 
-The E90 has no live save. Its storage, settings and clock are kept, and it starts again when you open the machine.
-
 ### Nokia 770
 
 Run `python3 tools/nokia-770-import.py FIRMWARE MACHINE-FOLDER` on the stock Nokia 770 Maemo 2.2 combined update. In **Add machine → Nokia 770**, choose the `nand.bin` in the folder the importer creates.

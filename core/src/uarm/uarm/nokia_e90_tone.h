@@ -6,6 +6,8 @@
 #include <utility>
 #include <vector>
 
+struct Omap2420SnapshotCodec;
+
 // The phone side's tone player, resource 0x77. It answers the audio server and says when a tone has ended, it
 // makes no sound yet.
 class NokiaE90Tone {
@@ -45,6 +47,7 @@ public:
     }
 
 private:
+    friend struct Omap2420SnapshotCodec;
     static constexpr uint8_t endedIndication = 9;
 
     static Packet answer(const Packet& packet, uint8_t id) {

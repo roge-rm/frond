@@ -722,7 +722,7 @@ void NokiaIsi::nameService(const Request& request) {
         }
         case 5: {
             if (request.dataSize() < 10) break;
-            const bool added = names.count(name) || names.size() < 64;
+            const bool added = names.count(name) || names.size() < maxNames;
             if (added) names[name] = {request.data(6), request.data(7), request.data(8), 0};
             reply(request, 6, {uint8_t(!added), 0});
             if (added && name == uartDataport && request.data(7) && !hasCircuitPipe()) {

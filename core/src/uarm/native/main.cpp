@@ -4891,6 +4891,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 }
             }
         }
+        if (e90Machine) e90Machine->SetSdSwapOnLoad(sdSwapped);
         // A replacement MMC cannot resume the saved controller's view of the old card.
         if (n900 && sd2Swapped) {
             cerr << "Nokia N900 internal eMMC is part of the machine" << endl;

@@ -8,6 +8,8 @@
 
 #include "omap2420_peripherals.h"
 
+struct Omap2420SnapshotCodec;
+
 class NokiaE90CoverInput {
 public:
     static constexpr unsigned lidGpio = 97;
@@ -37,6 +39,7 @@ public:
     }
 
 private:
+    friend struct Omap2420SnapshotCodec;
     std::array<std::array<bool, columnGpios.size()>, rowGpios.size()> held{};
     bool open = true;
 };

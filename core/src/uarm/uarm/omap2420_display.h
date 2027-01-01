@@ -42,7 +42,7 @@ class Omap2420Display {
     bool panelVisible() const;
 
     // Makes the first DISPC_SYSSTATUS read after a soft reset report it still busy. The Symbian
-    // display driver waits for that. Not held in save states, which the Symbian load lacks.
+    // display driver waits for that.
     void modelDispcResetBusy() { dispcResetModelled = true; }
 
     // The board owns the device on chip select 1.

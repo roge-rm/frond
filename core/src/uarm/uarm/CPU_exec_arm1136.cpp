@@ -488,6 +488,8 @@ void cpuArm1136SetCallStop(ArmCpu* cpu, uint32_t pc) {
     cpuDropTranslatedCode(cpu);
 }
 
+bool cpuArm1136FetchPending(const ArmCpu* cpu) { return cpu->ic->arm920ContinuationCount != 0; }
+
 // Resolve a span within an already live RAM page without walking the MMU
 // or touching a device. Preserve the lookup order of the ordinary load path.
 static const uint8_t* arm1136CrcRam(ArmCpu* cpu, uint32_t va, unsigned bytes, uint8_t& slot) {

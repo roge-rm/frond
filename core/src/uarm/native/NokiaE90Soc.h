@@ -19,7 +19,8 @@
 #include "soc_OMAP2420.h"
 
 // The Nokia E90: its two screens, their keys and the phone side's memory. Its disk is the OneNAND, which
-// the session keeps as a file. A session opens with a cold start.
+// the session keeps as a file. A session opens where it was saved, or with a cold start if the board couldn't be
+// saved as it ran.
 class NokiaE90Soc final : public SoC {
    public:
     // The session's firmware: three lengths in four bytes each, then the core and its two boot records.
@@ -107,45 +108,83 @@ class NokiaE90Soc final : public SoC {
     Buffer GetRomData() override { return {firmware.size(), firmware.data()}; }
     Buffer GetMemoryData() override { return {0, nullptr}; }
 
-    // The board can't be saved as it runs. What the session keeps besides the disk is the lid and the phone side's
-    // memory, and the E90 starts again with them.
+    // Version 1 of the record is the lid, the clock and the phone side's memory, for a cold start. Version 2 goes
+    // on with what is kept outside the board, and the board itself follows.
     bool Save() override {
         savestate->Reset();
         phoneMemory.clear();
         StateWriter writer(phoneMemory);
         Phone().archive(writer);
+        live = board.canSaveLive();
         return savestate->Save(*this);
     }
     template <class S> void Save(S& state) {
-        auto* record = state.GetChunk(ChunkType::nokiaE90Machine, 1);
+        auto* record = state.GetChunk(ChunkType::nokiaE90Machine, live ? 2 : 1);
         if (!record) return state.NotifyError();
         const auto clock = Phone().clockAt(board.cycles());
         SaveChunkHelper helper(*record);
         helper.DoBool(board.e90LidOpen()).DoBool(clock.has_value()).Do32(clock.value_or(0))
             .Do32(uint32_t(phoneMemory.size())).DoBuffer(phoneMemory.data(), phoneMemory.size());
+        if (!live) return;
+        helper.Do64(past).Do64(pastInstructions).Do64(remainder).Do64(rateBefore).Do64(hostRateBefore)
+            .Do32(jamKey).Do64(jamEnd).Do64(keyRelease).DoBool(cardInserted)
+            .DoString(cardInserted ? cardId : "", SD_CARD_ID_MAX_LEN).Do32(uint32_t(held.size()));
+        for (const auto key : held) helper.Do32(key);
+        helper.Do32(uint32_t(keyEventQueue->GetSize()));
+        for (size_t i = 0; i < keyEventQueue->GetSize(); ++i)
+            helper.Do32(keyEventQueue->At(i).key).DoBool(keyEventQueue->At(i).keyDown);
+        board.saveLive(state);
     }
+    // Nothing of this machine changes until the whole save has been read and checked.
     bool Load(size_t bytes, void* data) override {
         if (!bytes) return true;
         if (!data || bytes > savedMax) return false;
+        SavedMachine saved{*this};
         SavestateLoader<ChunkType> loader;
-        return loader.Load(data, bytes, *this);
+        if (!loader.Load(data, bytes, saved)) return false;
+        if (!saved.target) {
+            StateReader reader(saved.memory.data(), saved.memory.size());
+            Phone().archive(reader);
+            if (saved.clockSet) Phone().setClock(saved.clock, board.cycles());
+            board.setE90LidOpen(saved.open);
+            return true;
+        }
+        if (!board.commitLive(*saved.target)) return false;
+        cpu = board.cpu();
+        nand = board.flashStorage();
+        SetFastEngine(fast);
+        past = saved.past;
+        pastInstructions = saved.pastInstructions;
+        remainder = saved.remainder;
+        rateBefore = saved.rate;
+        hostRateBefore = saved.hostRate;
+        jamKey = KeyId(saved.jamKey);
+        jamEnd = saved.jamEnd;
+        keyRelease = saved.keyRelease;
+        cardInserted = preserveSdOnRemount = saved.card;
+        std::memset(cardId, 0, sizeof cardId);
+        std::memcpy(cardId, saved.cardIdentity.data(), saved.cardIdentity.size());
+        held = std::move(saved.held);
+        keyEventQueue->Clear();
+        for (const auto& event : saved.events) keyEventQueue->Push(event);
+        // The host's keys are up when a machine opens, so what is held or about to be is let go.
+        std::vector<KeyId> down;
+        for (const auto key : held)
+            if (!jamEnd || key != jamKey) down.push_back(key);
+        for (const auto& event : saved.events) {
+            down.erase(std::remove(down.begin(), down.end(), event.key), down.end());
+            if (event.keyDown && Known(event.key)) down.push_back(event.key);
+        }
+        for (const auto key : down) keyEventQueue->Push(KeyEvent::KeyUp(key));
+        runInstructions = pastInstructions + board.instructions();
+        shown = board.displayFrames() - 1;
+        pending = false;
+        framebufferDirty = true;
+        Phone().setBattery(battery, board.cycles());
+        return true;
     }
-    void Load(SavestateLoader<ChunkType>& loader) {
-        uint32_t version = 0, clock = 0, size = 0;
-        bool open = true, clockSet = false;
-        auto* record = loader.GetChunkOrFail(ChunkType::nokiaE90Machine, 1, "Nokia E90 session", version);
-        if (!record || version != 1) return loader.NotifyError();
-        LoadChunkHelper helper(*record);
-        helper.DoBool(open).DoBool(clockSet).Do32(clock).Do32(size);
-        if (record->HasError() || size > savedMax) return loader.NotifyError();
-        phoneMemory.resize(size);
-        helper.DoBuffer(phoneMemory.data(), size);
-        StateReader reader(phoneMemory.data(), phoneMemory.size());
-        Phone().archive(reader);
-        if (record->HasError() || !record->IsAtEnd() || !reader.ok()) return loader.NotifyError();
-        if (clockSet) Phone().setClock(clock, board.cycles());
-        board.setE90LidOpen(open);
-    }
+    // The saved machine had another card, so it starts again with what it kept.
+    void SetSdSwapOnLoad(bool swapped) { coldStart = swapped; }
 
     bool KeyboardAttached() const override { return false; }
     bool GuestServicesSupported() const override { return false; }
@@ -211,7 +250,10 @@ class NokiaE90Soc final : public SoC {
         std::memset(cardId, 0, sizeof cardId);
         if (cardInserted) std::strncpy(cardId, sdCardGetId(), sizeof(cardId) - 1);
     }
-    void OnSdRemount() override { OnSdInsert(); }
+    void OnSdRemount() override {
+        if (preserveSdOnRemount) preserveSdOnRemount = false;
+        else OnSdInsert();
+    }
     void OnSdEject() override {
         cardInserted = false;
         std::memset(cardId, 0, sizeof cardId);
@@ -219,10 +261,11 @@ class NokiaE90Soc final : public SoC {
     }
 
    private:
-    static constexpr size_t headerBytes = 12, savedMax = 32u << 20;
+    static constexpr size_t headerBytes = 12, savedMax = 140u << 20, phoneMemoryMax = 32u << 20;
     static constexpr unsigned width = 800, height = 352, coverWidth = 240, coverHeight = 320;
     // The cover keypad is scanned, and its driver waits for a key to settle.
     static constexpr uint64_t keyHold = 60'000'000;
+    static constexpr size_t heldMax = 256;
 
     static size_t Length(const uint8_t* packed, unsigned part) {
         size_t size = 0;
@@ -240,6 +283,70 @@ class NokiaE90Soc final : public SoC {
         return {true, {certificates, apps}, {apps, packed.end()}};
     }
 
+    static bool Known(uint32_t key) {
+        return key == keyIdPower || NokiaE90Keys::number(KeyId(key)) != NokiaE90Keys::none;
+    }
+
+    struct SavedMachine {
+        const NokiaE90Soc& device;
+        bool open = true, clockSet = false, card = false;
+        uint32_t clock = 0, jamKey = 0;
+        std::vector<uint8_t> memory{};
+        uint64_t past = 0, pastInstructions = 0, remainder = 0, rate = 0, hostRate = 0, jamEnd = 0, keyRelease = 0;
+        std::string cardIdentity{};
+        std::vector<KeyId> held{};
+        std::vector<KeyEvent> events{};
+        std::unique_ptr<Omap2420> target{};  // Null for a cold start.
+
+        void Load(SavestateLoader<ChunkType>& loader) {
+            uint32_t version = 0, size = 0;
+            auto* record = loader.GetChunkOrFail(ChunkType::nokiaE90Machine, 2, "Nokia E90 session", version);
+            if (!record || !version) return loader.NotifyError();
+            LoadChunkHelper helper(*record);
+            helper.DoBool(open).DoBool(clockSet).Do32(clock).Do32(size);
+            if (record->HasError() || size > phoneMemoryMax) return loader.NotifyError();
+            memory.resize(size);
+            helper.DoBuffer(memory.data(), size);
+            StateReader reader(memory.data(), memory.size());
+            NokiaIsi check(Omap2420::cpuHz);
+            check.archive(reader);
+            if (record->HasError() || !reader.complete()) return loader.NotifyError();
+            if (version == 1 || device.coldStart) {
+                if (version == 1 && !record->IsAtEnd()) loader.NotifyError();
+                return;
+            }
+            uint32_t keys = 0, queued = 0;
+            helper.Do64(past).Do64(pastInstructions).Do64(remainder).Do64(rate).Do64(hostRate).Do32(jamKey)
+                .Do64(jamEnd).Do64(keyRelease).DoBool(card).DoString(cardIdentity, SD_CARD_ID_MAX_LEN).Do32(keys);
+            bool known = !jamEnd || Known(jamKey);
+            if (record->HasError() || keys > heldMax) return loader.NotifyError();
+            for (uint32_t i = 0; i < keys; ++i) {
+                uint32_t key = 0;
+                helper.Do32(key);
+                known &= Known(key);
+                held.push_back(KeyId(key));
+            }
+            helper.Do32(queued);
+            if (record->HasError() || queued > device.keyEventQueue->Capacity()) return loader.NotifyError();
+            for (uint32_t i = 0; i < queued; ++i) {
+                uint32_t key = 0;
+                bool down = false;
+                helper.Do32(key).DoBool(down);
+                events.push_back(down ? KeyEvent::KeyDown(KeyId(key)) : KeyEvent::KeyUp(KeyId(key)));
+            }
+            const bool cardIn = sdCardInitialized() && cardIdentity == sdCardGetId();
+            if (!record->IsAtEnd() || !known || past > UINT64_MAX / 8 ||
+                (rate ? remainder >= rate || !hostRate : remainder || hostRate) ||
+                (card ? !cardIn : !cardIdentity.empty())) return loader.NotifyError();
+            target = std::make_unique<Omap2420>(Records(device.firmware), Core(device.firmware),
+                                                static_cast<uint8_t*>(nullptr), Omap2420::Engine::exact);
+            if (card && !target->setStorageSlot(0, true, device.cardProtected)) return loader.NotifyError();
+            target->loadLive(loader);
+            const uint64_t now = uint64_t(__uint128_t(past + target->cycles()) * 1000000000 / Omap2420::cpuHz);
+            if (jamEnd > now + UINT32_MAX * uint64_t(1'000'000) || keyRelease > now + keyHold) loader.NotifyError();
+        }
+    };
+
     NokiaIsi& Phone() const { return *board.e90Phone(); }
     void Restart(bool powerCycle) {
         SoC::Reset();
@@ -248,12 +355,15 @@ class NokiaE90Soc final : public SoC {
         board.rebootSymbian(Records(firmware), Core(firmware), powerCycle);
         cpu = board.cpu();
         jamEnd = keyRelease = 0;
+        held.clear();
         pending = false;
         framebufferDirty = true;
         Phone().setBattery(battery, board.cycles());
     }
 
     void Key(KeyId key, bool down) {
+        held.erase(std::remove(held.begin(), held.end(), key), held.end());
+        if (down && Known(key)) held.push_back(key);
         if (key == keyIdPower) return Phone().powerKey(down, board.cycles());
         const auto number = NokiaE90Keys::number(key);
         if (number == NokiaE90Keys::none) return;
@@ -269,6 +379,10 @@ class NokiaE90Soc final : public SoC {
         for (unsigned row = 0; row < 7; ++row)
             for (unsigned column = 0; column < NokiaE90Keys::matrixColumns; ++column)
                 board.setE90CoverKey(row, column, false);
+        held.erase(std::remove_if(held.begin(), held.end(), [](KeyId key) {
+            const auto number = NokiaE90Keys::number(key);
+            return number >= NokiaE90Keys::matrix && number != NokiaE90Keys::none;
+        }), held.end());
     }
     void PumpInput() {
         const auto now = GetTime();
@@ -295,6 +409,7 @@ class NokiaE90Soc final : public SoC {
     }
 
     std::vector<uint8_t> firmware, phoneMemory;
+    std::vector<KeyId> held;  // Keys the guest has seen go down and not up.
     Omap2420 board;
     std::array<uint32_t, width * height> pixels{};
     KeyId jamKey = keyInvalid;
@@ -304,4 +419,5 @@ class NokiaE90Soc final : public SoC {
     uint64_t remainder = 0, rateBefore = 0, hostRateBefore = 0;
     unsigned shown = 0;
     bool fast = false, pending = false, shownOpen = true, shownOn = false, cardProtected = false;
+    bool live = false, coldStart = false, preserveSdOnRemount = false;
 };

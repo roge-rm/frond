@@ -575,7 +575,7 @@ The BE-300 supports list, get, put, put-replace and file deletion. Folder creati
 
 Pass the stock `.c01` file with `--device nokia-9300` for 05.22, or `--device nokia-9300i` or `--device nokia-9500` with the model’s own 06.27 set. Supply the matching flash files with `--nokia-language FILE` and `--nokia-user FILE`. Saved machines include the firmware.
 
-Pass the E90’s `.c00` file with `--device nokia-e90`, and its language pack and user disk with the same two options. It opens from its storage and has no live save.
+Pass the E90’s `.c00` file with `--device nokia-e90`, and its language pack and user disk with the same two options.
 
 Send `fold` with `open` or `closed` to change views. With no argument it reports the current view. The `fold` event reports a change. Use `pc-link-mode` and `pc-link-state` for the USB cable. `nokia-pc-files` returns the PC Suite root drive listing as XML. `phone-sync` uses the assigned Sync Manager profile and exchanges PIM data over USB OBEX.
 

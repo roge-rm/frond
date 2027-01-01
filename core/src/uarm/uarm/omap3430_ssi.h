@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+struct Omap2420SnapshotCodec;
 struct Omap3430SnapshotCodec;
 
 namespace omap3430 {
@@ -139,6 +140,7 @@ public:
     }
 
 private:
+    friend struct ::Omap2420SnapshotCodec;
     friend struct ::Omap3430SnapshotCodec;
     static constexpr unsigned dataChannel = 3, maxPacketWords = 1000;
     // Bound queued controls and packets with the same budget. READY and SW_BREAK

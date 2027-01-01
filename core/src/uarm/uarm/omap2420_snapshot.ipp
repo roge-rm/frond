@@ -12,6 +12,7 @@
 struct Omap2420SnapshotCodec {
     static constexpr uint32_t version = 4;
     static constexpr uint32_t memoryVersion = 1;
+    static constexpr uint32_t e90Version = 1;
     static constexpr uint32_t maxBoardBytes = 4u << 20;
 
     template <class A, class T>
@@ -56,6 +57,8 @@ struct Omap2420SnapshotCodec {
 #endif
             return active;
         };
+        if (b.e90 && (b.e90->wifi.radio.router || b.e90->bluetooth.backend.Connected() ||
+                      !b.e90->bluetooth.path.empty() || cpuArm1136FetchPending(b.core.get()))) return false;
         return b.flash && nandControllerCanRestore(b.flash->nand) &&
             !b.wifi.router && !b.bluetooth.backend.Connected() && b.bluetooth.path.empty() &&
             !b.serial.read && !b.usb.cable && !b.usb.notify && !b.usb.host.packet && !b.gps.enabled() && !b.fmSource.readStereo &&
@@ -119,7 +122,7 @@ struct Omap2420SnapshotCodec {
         fields(ar, d.dss, d.dispc, d.rfbi, d.blizzard, d.transferDeadline, d.completedFrames, d.transferPending,
                d.transferActive, d.blizzardIndex, d.rfbiReadData, d.directPixel, d.panelSelected, d.panelAwake,
                d.panelOn, d.panelDiagnostic, d.panelCommand, d.panelReadIndex, d.panelFormat);
-        const unsigned pixels = Omap2420Display::width * d.panelHeight();
+        constexpr unsigned pixels = Omap2420Display::width * Omap2420Display::height;
         ar.DoVector(d.screen, pixels).DoVector(d.transferPixels, pixels);
         ar.Require(d.screen.size() == pixels && d.directPixel <= pixels, "LCD bounds");
         if constexpr (A::loading) d.transferMem = d.transferActive || d.transferPending ? memory : nullptr;
@@ -138,16 +141,19 @@ struct Omap2420SnapshotCodec {
     }
 
     template <class A>
+    static void bus(A& ar, Omap2420I2c& i) {
+        fields(ar, i.menelaus.registers, i.menelaus.index, i.menelaus.expectingIndex, i.selectedRadio,
+               i.selectedCamera, i.selectedKeyboard, i.selectedCodec, i.selectedTemperature, i.selectedLight,
+               i.regs, i.control, i.ie, i.latched, i.count, i.slaveAddress, i.active, i.busy, i.resetDone,
+               i.stopAfterTransfer);
+        ar.Require((!i.selectedRadio || i.radio) && (!i.selectedCamera || i.camera) &&
+                   (!i.selectedKeyboard || i.keyboard) && (!i.selectedCodec || i.codec) &&
+                   (!i.selectedTemperature || i.temperature) && (!i.selectedLight || i.light), "I2C target");
+    }
+
+    template <class A>
     static void power(A& ar, Omap2420::Impl& b) {
-        for (auto& i : b.i2c) {
-            fields(ar, i.menelaus.registers, i.menelaus.index, i.menelaus.expectingIndex, i.selectedRadio,
-                   i.selectedCamera, i.selectedKeyboard, i.selectedCodec, i.selectedTemperature, i.selectedLight,
-                   i.regs, i.control, i.ie, i.latched, i.count, i.slaveAddress, i.active, i.busy, i.resetDone,
-                   i.stopAfterTransfer);
-            ar.Require((!i.selectedRadio || i.radio) && (!i.selectedCamera || i.camera) &&
-                       (!i.selectedKeyboard || i.keyboard) && (!i.selectedCodec || i.codec) &&
-                       (!i.selectedTemperature || i.temperature) && (!i.selectedLight || i.light), "I2C target");
-        }
+        for (auto& i : b.i2c) bus(ar, i);
         auto& t = b.temperature;
         fields(ar, t.temperature, t.limits, t.config, t.index, t.selecting, t.highByte, t.alert);
         ar.Require(t.index < 4, "TMP105 register");
@@ -212,7 +218,11 @@ struct Omap2420SnapshotCodec {
                     ar.Require(vsdMachineLoad(socket.card.get(), protocol.data(), protocol.size()), "MMC card protocol");
             }
         }
-        auto& m = b.mmc;
+        cardHost(ar, b, b.mmc);
+    }
+
+    template <class A>
+    static void cardHost(A& ar, Omap2420::Impl& b, Omap1710Mmc& m) {
         int index = -1;
         if (m.slotCard) index = m.slotCard == b.storage[0].card.get() ? 0 : 1;
         fields(ar, index, m.externalSlot, m.powered, m.writing, m.remainingBlocks, m.blockLength, m.cursor,
@@ -226,26 +236,37 @@ struct Omap2420SnapshotCodec {
     }
 
     template <class A>
+    static void interrupts(A& ar, omap2420::Interrupts& ic) {
+        fields(ar, ic.pending, ic.software, ic.mask, ic.routing, ic.active, ic.sysconfig, ic.protection, ic.freeze);
+        for (auto line : ic.active) ar.Require(line >= -1 && line < 96, "IRQ selection");
+    }
+
+    template <class A>
+    static void pins(A& ar, omap2420::Gpio& g) {
+        fields(ar, g.input, g.output, g.oe, g.status1, g.status2, g.enable1, g.enable2, g.low, g.high, g.rising,
+               g.falling, g.sysconfig, g.control, g.wake, g.debounce, g.debounceTime);
+    }
+
+    template <class A>
+    static void serialPort(A& ar, omap2420::McSpi& spi) {
+        fields(ar, spi.sysconfig, spi.irqStatus, spi.irqEnable, spi.wakeup, spi.test, spi.mode);
+        for (auto& c : spi.channels) fields(ar, c.configuration, c.control, c.tx, c.rx, c.rxValid, c.rxStream);
+    }
+
+    template <class A>
     static void board(A& ar, Omap2420::Impl& b) {
         fields(ar, b.cycle, b.idle, b.irq, b.fiq, b.prcm, b.systemControl, b.sdrc, b.sti, b.gpmc, b.dma,
                b.mmcDmaAt, b.pendingMmcDma, b.touchReset, b.wifiSelected, b.wifiNow);
         ar.Require(b.cycle <= UINT64_MAX - Omap2420::cpuHz && b.idle <= b.cycle, "Guest clocks");
-        auto& ic = b.intc;
-        fields(ar, ic.pending, ic.software, ic.mask, ic.routing, ic.active, ic.sysconfig, ic.protection, ic.freeze);
-        for (auto line : ic.active) ar.Require(line >= -1 && line < 96, "IRQ selection");
+        interrupts(ar, b.intc);
         for (auto& t : b.timers) fields(ar, t.config, t.status, t.enable, t.wake, t.control, t.counter, t.load,
                                        t.match, t.interface, t.anchor);
-        for (auto& g : b.gpio) fields(ar, g.input, g.output, g.oe, g.status1, g.status2, g.enable1, g.enable2,
-                                     g.low, g.high, g.rising, g.falling, g.sysconfig, g.control, g.wake,
-                                     g.debounce, g.debounceTime);
+        for (auto& g : b.gpio) pins(ar, g);
         for (auto& port : b.uart) {
             port.state(ar, 5);
             ar.Require(port.valid(), "UART FIFO");
         }
-        for (auto& spi : b.spi) {
-            fields(ar, spi.sysconfig, spi.irqStatus, spi.irqEnable, spi.wakeup, spi.test, spi.mode);
-            for (auto& c : spi.channels) fields(ar, c.configuration, c.control, c.tx, c.rx, c.rxValid, c.rxStream);
-        }
+        for (auto& spi : b.spi) serialPort(ar, spi);
         audio(ar, b);
         power(ar, b);
         display(ar, b.display, b.mem.get());
@@ -255,6 +276,84 @@ struct Omap2420SnapshotCodec {
         radios(ar, b.bluetooth, b.wifi);
         media(ar, b);
         ar.Require(safe(b), "External link or active decoder");
+    }
+
+    // The link to the phone side. The packets are whole words.
+    template <class A>
+    static void modem(A& ar, omap3430::Ssi& s) {
+        ar.DoEnum(s.link, 6);
+        fields(ar, s.nextWake, s.powered, s.resetRequested, s.remoteWake, s.receiveReady, s.requestWords,
+               s.e90Announced, s.e90HeaderRead, s.e90TxReady, s.sysConfig, s.gddStatus, s.gddEnable, s.gddConfig,
+               s.portEnable, s.wake, s.portRegs);
+        constexpr unsigned packetBytes = s.maxPacketWords * 4;
+        ar.DoVector(s.request, packetBytes);
+        ar.Require((s.link == s.Link::waiting || s.link == s.Link::active) && s.requestWords <= s.maxPacketWords &&
+                   s.request.size() % 4 == 0 && s.request.size() + s.requestWords * 4 <= packetBytes, "modem request");
+        sequence(ar, s.pending, s.maxQueuedPackets, [&](auto& packet) {
+            ar.DoVector(packet, packetBytes);
+            ar.Require(!packet.empty() && packet.size() % 4 == 0, "modem packet");
+        });
+        // An answer can go past the limit that new control words wait at.
+        sequence(ar, s.controlRx, s.maxQueuedPackets * 2, [&](auto& word) { ar.Do32(word); });
+        sequence(ar, s.dataRx, s.maxPacketWords, [&](auto& word) { ar.Do32(word); });
+        for (auto& ch : s.dma)
+            fields(ar, ch.params, ch.control, ch.irqEnable, ch.status, ch.count, ch.link,
+                   ch.sourceCount, ch.destCount, ch.source, ch.dest);
+    }
+
+    template <class A>
+    static void dspBridge(A& ar, NokiaE90DspBridge& d) {
+        constexpr uint32_t limit = 4096;
+        fields(ar, d.held, d.running, d.sync, d.nextEnv, d.config, d.irqEnable, d.due, d.playChannel,
+               d.playBuffers, d.playNode);
+        ar.Require(!(d.held && d.running) && d.playChannel >= d.answerChannel && d.playChannel <= 9, "DSP channel");
+        sequence(ar, d.mail, limit, [&](auto& word) { ar.Do32(word); });
+        sequence(ar, d.answers, limit, [&](auto& answer) { value(ar, answer); });
+        sequence(ar, d.replies, limit, [&](auto& reply) { value(ar, reply); });
+        sequence(ar, d.playing, limit, [&](auto& buffer) { fields(ar, buffer.end, buffer.last); });
+    }
+
+    // What only the E90's board has. Its two panels, keyboard, phone side and radios are apart from the N8x0's.
+    template <class A>
+    static void e90(A& ar, Omap2420::Impl& b) {
+        auto& io = *b.e90;
+        fields(ar, b.vrfb, b.mbxTranslation, io.cycle, io.claimed, io.cover.held, io.cover.open, io.keyLineAt,
+               io.keysWaiting, io.cardSwitchHigh);
+        ar.Require(io.cycle <= b.cycle && io.keyLineAt <= io.cycle + Omap2420::cpuHz / 500 &&
+                   io.keysWaiting <= io.keyboard.bytes.size() &&
+                   io.cardSwitchHigh == bool(io.card), "E90 inputs");
+        interrupts(ar, io.intc);
+        for (auto& bank : io.gpio) pins(ar, bank);
+        io.keyboard.state(ar);
+        ar.Require(io.keyboard.valid(), "E90 keyboard");
+        bus(ar, io.i2c);
+        fields(ar, io.i2c.selectedE90Keyboard);
+
+        auto& d = io.display;
+        display(ar, d, b.mem.get());
+        const auto coverPixels = d.cover.size();
+        ar.DoVector(d.cover, coverPixels);
+        ar.Require(d.cover.size() == coverPixels, "cover panel size");
+        fields(ar, d.dispcResetBusy, d.panelGamma, d.panelAccess);
+        auto& cover = io.coverPanel;
+        fields(ar, cover.command, cover.format, cover.gamma, cover.access, cover.index, cover.awake, cover.on,
+               cover.tearing);
+
+        auto& w = io.wifi;
+        serialPort(ar, w.spi);
+        fields(ar, w.powerReady, w.nowNs, w.settled, w.selected, w.manualSelect, w.selectLow);
+        radios(ar, io.bluetooth, w.radio);
+        io.uart.state(ar, 5);
+        ar.Require(io.uart.valid(), "E90 UART FIFO");
+
+        modem(ar, io.ssi);
+        io.phone.archiveE90(ar, b.cycle);
+        auto& tone = io.tone;
+        fields(ar, tone.end);
+        ar.DoVector(tone.ended, 12);
+        ar.Require(tone.ended.size() == (tone.end == UINT64_MAX ? 0 : 12), "phone tone");
+        cardHost(ar, b, io.mmc);
+        dspBridge(ar, b.e90Dsp);
     }
 
     template <class A>
@@ -269,6 +368,7 @@ struct Omap2420SnapshotCodec {
         value(check, live.fm.available);
         value(check, live.flash->bootLoadPending);
         value(check, live.flash->pendingErase);
+        if (live.e90) e90(check, live);
         return check.ok();
     }
 
@@ -291,6 +391,21 @@ struct Omap2420SnapshotCodec {
         cpuSave(b.core.get(), state);
         systemStateSave(b.state.get(), state);
         nandSave(b.flash->nand, state);
+        if (!b.e90) return;
+        bytes.clear();
+        e90(writer, b);
+        auto* e90Chunk = state.GetChunk(ChunkType::omap2420E90, e90Version);
+        if (bytes.size() > maxBoardBytes || !e90Chunk) { state.NotifyError(); return; }
+        SaveChunkHelper(*e90Chunk).Do32(bytes.size()).DoBuffer(bytes.data(), bytes.size());
+    }
+
+    // A chunk that is a size and that many bytes.
+    static bool contents(Chunk& chunk, std::vector<uint8_t>& bytes) {
+        const auto size = chunk.Get32();
+        if (chunk.HasError() || size > maxBoardBytes) return false;
+        bytes.resize(size);
+        chunk.GetBuffer(bytes.data(), bytes.size());
+        return !chunk.HasError() && chunk.IsAtEnd();
     }
 
     static void load(Omap2420::Impl& b, SavestateLoader<ChunkType>& loader) {
@@ -301,10 +416,8 @@ struct Omap2420SnapshotCodec {
             loader.NotifyError();
             return;
         }
-        const auto size = boardChunk->Get32();
-        if (size > maxBoardBytes) { loader.NotifyError(); return; }
-        std::vector<uint8_t> bytes(size);
-        boardChunk->GetBuffer(bytes.data(), bytes.size());
+        std::vector<uint8_t> bytes;
+        if (!contents(*boardChunk, bytes)) { loader.NotifyError(); return; }
         StateReader reader(bytes.data(), bytes.size());
         board(reader, b);
         if (boardVersion >= 2) value(reader, b.fm.available);
@@ -315,6 +428,17 @@ struct Omap2420SnapshotCodec {
         for (auto queued : b.flash->pendingErase)
             if (queued > OmapOneNand::blocks) { loader.NotifyError(); return; }
         if (!reader.complete() || !boardChunk->IsAtEnd()) { loader.NotifyError(); return; }
+        if (b.e90) {
+            uint32_t found = 0;
+            auto* e90Chunk = loader.GetChunkOrFail(ChunkType::omap2420E90, e90Version, "Nokia E90 board", found);
+            if (!e90Chunk || found != e90Version || !contents(*e90Chunk, bytes)) { loader.NotifyError(); return; }
+            StateReader e90Reader(bytes.data(), bytes.size());
+            e90(e90Reader, b);
+            if (!e90Reader.complete()) { loader.NotifyError(); return; }
+        } else if (loader.HasChunk(ChunkType::omap2420E90)) {
+            loader.NotifyError();
+            return;
+        }
         LoadChunkHelper memoryState(*memoryChunk);
         memory(memoryState, b);
         if (!memoryChunk->IsAtEnd()) { loader.NotifyError(); return; }
@@ -337,7 +461,7 @@ struct Omap2420SnapshotCodec {
 };
 
 bool Omap2420::canSaveLive() const {
-    return !impl->e90 && Omap2420SnapshotCodec::safe(*impl) && Omap2420SnapshotCodec::restorable(*impl);
+    return Omap2420SnapshotCodec::safe(*impl) && Omap2420SnapshotCodec::restorable(*impl);
 }
 void Omap2420::saveLive(Savestate<ChunkType>& state) { Omap2420SnapshotCodec::save(*impl, state); }
 void Omap2420::saveLive(SavestateProbe<ChunkType>& state) { Omap2420SnapshotCodec::save(*impl, state); }

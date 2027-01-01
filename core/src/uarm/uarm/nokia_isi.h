@@ -134,6 +134,49 @@ class NokiaIsi {
         player.archive(a);
     }
 
+    // All of the above and the rest of the phone side, for the E90. An open data call ends on load.
+    template <class A> void archiveE90(A& a, uint64_t now) {
+        archive(a);
+        archiveTone(a);
+        archiveRadio(a, now);
+        a.DoEnum(battery.mode, 3).Do32(battery.percent).DoBool(battery.charging).DoBool(powered).Do8(attachMode)
+            .Do64(nextRadioPoll);
+        a.Require(battery.percent <= 100 && attachMode <= 1 && nextRadioPoll <= now + clockHz, "phone state");
+        for (unsigned first = 0; first < 256; first += 64) {
+            uint64_t bits = 0;
+            for (const uint8_t object : energyObjects)
+                if (object / 64 == first / 64) bits |= uint64_t(1) << (object % 64);
+            a.Do64(bits);
+            if constexpr (A::loading)
+                for (unsigned bit = 0; bit < 64; ++bit) {
+                    if (bits >> bit & 1) energyObjects.insert(uint8_t(first + bit));
+                    else energyObjects.erase(uint8_t(first + bit));
+                }
+        }
+        uint32_t count = uint32_t(names.size());
+        a.Do32(count).Require(count <= maxNames, "phone names");
+        if (!a.ok()) return;
+        decltype(names) kept;
+        auto entry = names.begin();
+        for (uint32_t i = 0; i < count && a.ok(); ++i) {
+            uint32_t name = 0;
+            std::array<uint8_t, 4> target{};
+            if (!A::loading) {
+                name = entry->first;
+                target = (entry++)->second;
+            }
+            a.Do32(name).DoBuffer(target.data(), target.size());
+            kept[name] = target;
+        }
+        if (A::loading) names = std::move(kept);
+        bool packet = hasPacketPipe(), circuit = hasCircuitPipe();
+        a.DoBool(packet).DoBool(circuit).Do64(nextPacket).Do64(circuitDropAt);
+        a.Require(nextPacket <= now + clockHz && circuitDropAt <= now + clockHz, "phone data pipe");
+        if (packet) archivePacket(a);
+        if (circuit) archiveCircuit(a);
+        a.Require(!circuitDropAt || disconnectCircuit, "phone data pipe");
+    }
+
    private:
     struct Request;
     void reply(const Request& request, uint8_t id, std::vector<uint8_t> data);
@@ -192,6 +235,7 @@ class NokiaIsi {
         bool enabled = false;
     };
     std::optional<DataPipe> dataPipe;
+    static constexpr size_t maxNames = 64;
     std::map<uint32_t, std::array<uint8_t, 4>> names;
     bool packetDataEnabled = false;
     bool contextCreated = false, contextBound = false, contextConfigured = false;
