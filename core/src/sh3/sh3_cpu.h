@@ -54,8 +54,9 @@ class Cpu {
     void setInterrupt(uint16_t event, uint16_t event2, unsigned priority, bool ignoreBlock = false);
     void clearInterrupt();
     // The guest channel's reserved instruction. Without a handler, or when it returns false, it is illegal.
+    // The handler sees every PREF too, which a program uses to ask if there is a channel.
     static constexpr uint16_t hostCallWord = 0xfacf;
-    void setHostCall(void* context, bool (*call)(void*, Registers&)) { hostCallContext = context; hostCall = call; }
+    void setHostCall(void* context, bool (*call)(void*, uint16_t instruction, Registers&)) { hostCallContext = context; hostCall = call; }
     // Copies guest memory for the host, RAM and ROM only. missing is the first byte that couldn't be read.
     Mmu::Peek peek(uint32_t address, uint8_t* out, uint32_t size, uint32_t& missing);
     // After a step of one instruction, for the profiler.
@@ -162,7 +163,7 @@ class Cpu {
     uint16_t lastEventCode{};
     uint16_t lastWord{};  // The last instruction that ran in a step by itself
     void* hostCallContext{};
-    bool (*hostCall)(void*, Registers&){};
+    bool (*hostCall)(void*, uint16_t, Registers&){};
     bool powerDown{};
     unsigned retired{};
     unsigned fastCycles{};

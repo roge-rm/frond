@@ -17,6 +17,7 @@ class MachineDebugger final : public Sh3::DebugTarget {
 
     uint64_t cycles() const override { return machine.ticks(); }
     uint64_t instructions() const override { return machine.retiredInstructions(); }
+    void waiting(bool on) override { machine.hostPaused(on); }
 
    protected:
     bool readPhysical(uint32_t address, uint8_t& value) const override;

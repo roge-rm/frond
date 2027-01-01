@@ -1231,7 +1231,7 @@ void Cpu::execute(uint16_t instruction, const Pipeline* issued) {
     const unsigned n = (instruction >> 8) & 0xf;
     const unsigned m = (instruction >> 4) & 0xf;
     if (illegalInstruction(op, m)) {
-        if (hostCall && instruction == hostCallWord && !delay.active && hostCall(hostCallContext, state)) {
+        if (hostCall && instruction == hostCallWord && !delay.active && hostCall(hostCallContext, instruction, state)) {
             if (modelPipeline) pipeline.issue({});
             return;
         }
@@ -1504,7 +1504,10 @@ void Cpu::executeDecoded(Op op, uint16_t instruction, uint32_t literal) {
         case Op::setT: setT(true); break;
         case Op::loadTlb: memory.loadTlb(); break;
         case Op::nop: break;
-        case Op::prefetch: memory.prefetch(bus, rn, privileged()); break;
+        case Op::prefetch:
+            memory.prefetch(bus, rn, privileged());
+            if (hostCall) hostCall(hostCallContext, instruction, state);
+            break;
         case Op::sleep: enterSleep(); break;
 
         case Op::bt: case Op::bf:

@@ -45,6 +45,8 @@ class Machine {
     // same results and timing. The guest channel's instruction is illegal until it is turned on.
     frondTools::Profiler& profiler();
     void enableGuestChannel();
+    // A debugger holds the guest from on to off. A profile leaves that host time out.
+    void hostPaused(bool on);
     void softReset();
     void hardReset();
 
@@ -170,6 +172,7 @@ class Machine {
     Sh7707::Soc::Step plainStep(uint64_t budgetTicks, bool batchClocks);
     Sh7707::Soc::Step observedStep(uint64_t budgetTicks, bool batchClocks);
     void resetTools();
+    void updateObserving();
     bool read(uint32_t address, unsigned size, uint32_t& value);
     bool write(uint32_t address, unsigned size, uint32_t value);
     void initialiseInputs();

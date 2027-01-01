@@ -63,6 +63,8 @@ class Target {
     // At most 32 classes. classify gives a bit for each one the step's event is in.
     virtual const std::vector<FaultClass>& faults() const = 0;
     virtual uint32_t classify(const Instruction& instruction) = 0;
+    // The host starts or ends waiting for GDB with the guest stopped.
+    virtual void waiting(bool) {}
 };
 
 // The last instructions, oldest overwritten first.

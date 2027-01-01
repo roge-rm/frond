@@ -24,6 +24,8 @@ enum class ChannelStatus : uint32_t {
 constexpr uint32_t channelVersion = 1;
 constexpr uint32_t channelMagic = 0x444e5246;  // "FRND", so a stray use of the instruction stays an exception
 constexpr uint32_t channelMaxText = 1024;
+// A program asks for the channel with a harmless instruction of its CPU and the magic number (PREF and r0 on SH-3), and
+// gets channelVersion in its place.
 
 // How a CPU reads guest memory and names its address space. A read never raises a guest exception:
 // notPresent is a page the guest must touch first, and address is then the byte that was missing.

@@ -161,7 +161,10 @@ void Debugger::boundary(bool idle) {
 }
 
 void Debugger::serve() {
+    if (!attached() || state != State::stopped) return;
+    target.waiting(true);
     while (attached() && state == State::stopped) receive(true);
+    target.waiting(false);
 }
 
 void Debugger::halted(const std::string& why) {

@@ -1,13 +1,17 @@
 /*
  * The Frond guest channel, for programs that run inside Frond. It needs no library and no headers.
  *
- * Start Frond with --guest-channel. Without it, and on a real machine, the instruction is an illegal one, so only
- * call these in a test build.
+ * Start Frond with --guest-channel. Without it, and on a real machine, every call here returns FROND_NO_CHANNEL and
+ * does nothing else, so a program can keep them in.
  *
  * One instruction does every call. On SH-3 it is the word 0xfacf, with
  *   r0 = FROND_MAGIC, r3 = call number, r4 to r7 = arguments
  * and it returns r0 = status, r1 and r2 = the low and high words of the value. Nothing else changes. It costs one
  * cycle and its fetch, whatever the call does. It can't go in a delay slot.
+ *
+ * With no channel that word is an illegal instruction, and Windows CE ends the program. So each call asks first, with
+ * PREF @r15 and FROND_MAGIC in r0. A real SH-3 only prefetches the top of the stack, which changes no register and
+ * can't fault. With a channel r0 comes back as the channel's version. Code that uses the word by itself has to ask too.
  *
  * Copyright (c) 2027 Frond contributors
  *
@@ -55,7 +59,8 @@ enum frond_status {
     FROND_NOT_PRESENT = 4, /* value is an address with no translation loaded: read it and call again */
     FROND_BUSY = 5,
     FROND_LIMIT = 6,
-    FROND_NOT_RUNNING = 7
+    FROND_NOT_RUNNING = 7,
+    FROND_NO_CHANNEL = 8 /* from this header: a real machine, or Frond without --guest-channel */
 };
 
 enum frond_profile_mode {
@@ -72,24 +77,34 @@ typedef struct {
 #ifndef FROND_CONSTANTS_ONLY
 
 #if defined(__GNUC__) && defined(__sh__)
+/* The channel's version, or 0 when there is none. Safe on any SH-3. */
+static __inline__ unsigned int frond_version(void) {
+    register unsigned int r0 __asm__("r0") = FROND_MAGIC;
+    __asm__ __volatile__("pref @r15" : "+r"(r0));
+    return r0 == FROND_MAGIC ? 0 : r0;
+}
+
 static __inline__ frond_result frond_call(unsigned int call, unsigned int a, unsigned int b, unsigned int c,
                                           unsigned int d) {
-    frond_result result;
-    register unsigned int r0 __asm__("r0") = FROND_MAGIC;
-    register unsigned int r1 __asm__("r1");
-    register unsigned int r2 __asm__("r2");
-    register unsigned int r3 __asm__("r3") = call;
-    register unsigned int r4 __asm__("r4") = a;
-    register unsigned int r5 __asm__("r5") = b;
-    register unsigned int r6 __asm__("r6") = c;
-    register unsigned int r7 __asm__("r7") = d;
-    __asm__ __volatile__(".word 0xfacf"
-                         : "+r"(r0), "=r"(r1), "=r"(r2)
-                         : "r"(r3), "r"(r4), "r"(r5), "r"(r6), "r"(r7)
-                         : "memory");
-    result.status = r0;
-    result.low = r1;
-    result.high = r2;
+    frond_result result = {FROND_NO_CHANNEL, 0, 0};
+    if (!frond_version()) return result;
+    {
+        register unsigned int r0 __asm__("r0") = FROND_MAGIC;
+        register unsigned int r1 __asm__("r1");
+        register unsigned int r2 __asm__("r2");
+        register unsigned int r3 __asm__("r3") = call;
+        register unsigned int r4 __asm__("r4") = a;
+        register unsigned int r5 __asm__("r5") = b;
+        register unsigned int r6 __asm__("r6") = c;
+        register unsigned int r7 __asm__("r7") = d;
+        __asm__ __volatile__(".word 0xfacf"
+                             : "+r"(r0), "=r"(r1), "=r"(r2)
+                             : "r"(r3), "r"(r4), "r"(r5), "r"(r6), "r"(r7)
+                             : "memory");
+        result.status = r0;
+        result.low = r1;
+        result.high = r2;
+    }
     return result;
 }
 #else

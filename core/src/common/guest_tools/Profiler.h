@@ -19,33 +19,67 @@ namespace frondTools {
 // The output's format number, in both files.
 constexpr unsigned profileSchema = 1;
 constexpr uint32_t anySpace = UINT32_MAX;
-constexpr unsigned maxProfileColumns = 20;
+constexpr unsigned maxProfileColumns = 32;
 
+enum class ColumnKind {
+    count,
+    cost,  // Time charged to the instruction, in the target's units. The costs of a step add up to its units.
+    work,  // What the hardware did, which may overlap other work and adds up to nothing
+};
 struct ProfileColumn {
     const char* name;
-    bool cost;  // Time, in the target's units. The costs of a step add up to its units.
+    ColumnKind kind;
+};
+// A running total of the machine or the host, reported once a window. Host ones never count as guest waiting.
+struct ProfileCounter {
+    const char* name;
+    bool host;
 };
 
-// Only what the CPU model really has goes in: a column it can't give is left out.
+// Only what the CPU model really has goes in: what it can't give is left out, here and in the output.
 struct ProfileTarget {
-    std::string machine, cpu, engine;
+    std::string machine, cpu, engine;  // engine: the one asked for
+    std::string timing;                // What the cycles come from
     uint64_t clockHz{};
     unsigned unitsPerCycle{1};  // The clock counts in these, so parts of a cycle stay whole numbers
     std::vector<ProfileColumn> columns;
     std::vector<const char*> waits;  // Time the CPU runs nothing, e.g. "sleep"
+    std::vector<ProfileCounter> counters;
+    const char* instructionUnit = "retired";  // What instructions() and the samples count
+    const char* compiledName = "jit";         // What ran the compiled() instructions
+    bool estimatedTotals{};                   // The machine's own totals are estimates
+    bool thumb{};                             // Code is ARM or Thumb
     // Windows CE process slots: bits of the address above slotShift, up to slotCount. 0 for none.
     unsigned slotShift{}, slotCount{};
     void* context{};
     uint64_t (*units)(void*){};
-    uint64_t (*instructions)(void*){};
-    bool (*physical)(void*, uint32_t pc, uint32_t& address){};
-    void (*changed)(void*){};  // A window or trigger was set up: the machine must report its next step
+    uint64_t (*nanoseconds)(void*){};  // Guest time, which a clock change doesn't bend
+    std::optional<uint64_t> (*instructions)(void*){};
+    void (*changed)(void*){};  // A window or trigger was set up or ended: the machine must report its next step or needn't
+    // The rest may be left out.
+    uint64_t (*compiled)(void*){};              // Instructions run by compiled code, of instructions()
+    uint64_t (*deferred)(void*){};              // Units run up but not on the clock yet
+    void (*readCounters)(void*, uint64_t*){};   // In the order of counters
+    // An address space's fields, such as asid, or a table base and a process. Each space number keeps one meaning.
+    std::vector<std::pair<std::string, std::string>> (*describeSpace)(void*, uint32_t space){};
 };
 
-struct ProfileSample {
-    uint32_t pc{}, space{};
+enum class Isa : uint8_t { none, arm, thumb };
+
+// Where an instruction is, as it was when it was fetched. The machine fills in what it saw then, and the profiler
+// never translates an address later.
+struct ProfilePlace {
+    uint32_t pc{};     // Virtual, without the Thumb bit
+    uint32_t space{};  // The machine's number for an address space
     bool privileged{};
-    uint64_t units{}, instructions{};
+    Isa isa{};
+    std::optional<uint32_t> modified;  // The address after a process ID register, if the CPU has one
+    std::optional<uint32_t> physical;
+};
+
+struct ProfileSample : ProfilePlace {
+    uint64_t units{};
+    std::optional<uint64_t> instructions{0};
     std::array<uint64_t, maxProfileColumns> values{};
 };
 
@@ -55,6 +89,7 @@ struct ProfileTrigger {
     enum class Kind { none, marker, pc } kind{};
     uint32_t value{};  // The marker's id or the PC
     uint32_t space = anySpace;
+    Isa isa{};  // none for either
     uint64_t hit = 1;  // Counted from when it was set up
     uint64_t seen{};
 };
@@ -76,6 +111,10 @@ class Profiler {
     static constexpr uint64_t minInterval = 64;
 
     enum class Status { ok, argument, busy, limit, stopped };
+    struct Moment {
+        uint64_t units{}, ns{};
+        std::optional<uint64_t> instructions;
+    };
 
     explicit Profiler(ProfileTarget target) : target(std::move(target)) {}
 
@@ -108,14 +147,18 @@ class Profiler {
     bool everyInstruction() const;
     void prepare();
     uint64_t unitsToSample() const;
-    // executed: the instruction at pc ran to its end.
-    void beginStep(uint32_t pc, uint32_t space, bool executed, uint64_t units, uint64_t instructions);
+    // executed: the instruction at place ran to its end. A PC trigger's window starts or ends before it, so the
+    // machine keeps the moment from before the step.
+    void beginStep(const ProfilePlace& place, bool executed, const Moment& before);
     void add(const ProfileSample& part);
     void addInterrupt(const ProfileSample& part);
     void addWait(unsigned wait, uint64_t units);
     void addUnattributed(const ProfileSample& part);
+    // Time that reaches the clock now for work done earlier at an unknown place. Not the settling instruction's.
+    void addSettled(uint64_t units);
+    void clock(uint64_t hz) { if (window && hz && hz != window->clockHz) window->clockChanged = true; }
     bool sampleDue() const;
-    void sample(uint32_t pc, uint32_t space, bool privileged, int wait);
+    void sample(const ProfilePlace& place, int wait);
     void endStep();
 
     // The last finished window.
@@ -126,7 +169,10 @@ class Profiler {
     std::string state() const;
     std::string events(uint64_t from) const;
     uint64_t cycles() const { return now() / target.unitsPerCycle; }
-    uint64_t milliseconds() const;
+    uint64_t milliseconds() const { return target.nanoseconds(target.context) / 1000000; }
+    Moment moment() const { return {now(), target.nanoseconds(target.context), target.instructions(target.context)}; }
+    // Host time from on to off isn't counted in an open window.
+    void hostPaused(bool on);
 
     // The socket commands and start option, the same for every machine.
     struct Reply {
@@ -137,11 +183,10 @@ class Profiler {
 
    private:
     struct Row {
-        uint32_t pc{}, space{};
+        ProfilePlace place;
         int32_t range{-1};
-        bool privileged{}, hasPhysical{};
-        uint32_t physical{};
-        uint64_t samples{}, units{}, instructions{};
+        uint64_t samples{}, units{};
+        std::optional<uint64_t> instructions{0};  // None once a part came without them
         std::array<uint64_t, maxProfileColumns> values{};
         void add(const ProfileSample& part);
         void add(const Row& other);
@@ -158,22 +203,28 @@ class Profiler {
         std::optional<uint64_t> retired;
     };
     struct Event {
-        uint64_t sequence{}, units{}, instructions{};
+        uint64_t sequence{};
+        Moment at;
         bool text{};
         uint32_t id{}, value{};
         std::string message;
     };
     struct Hit {
-        uint64_t units{};
-        uint32_t pc{}, space{}, weight{};
+        uint64_t units{}, ns{};
+        ProfilePlace place;
+        uint32_t weight{};
         int32_t range{-1};
         int16_t wait{-1};
-        bool privileged{};
     };
     struct Window {
         unsigned id{};
         ProfileOptions options;
-        uint64_t start{}, end{}, startInstructions{}, endInstructions{};
+        Moment start, end;
+        uint64_t clockHz{};
+        bool clockChanged{};
+        uint64_t compiledStart{}, compiled{}, deferredIn{}, deferredOut{}, settled{};
+        std::vector<uint64_t> counters;
+        std::map<uint32_t, std::vector<std::pair<std::string, std::string>>> spaces;  // As the window saw them
         uint64_t wallStart{}, wallNs{}, firstEvent{}, lostEvents{}, lostSamples{}, lostRanges{}, samples{};
         std::optional<uint64_t> cpuStart, cpuNs;
         std::thread::id thread;
@@ -185,7 +236,7 @@ class Profiler {
         std::vector<Event> events;
         std::vector<Hit> hits;
         uint64_t nextSample{};
-        uint64_t runningUnits{}, runningInstructions{};  // Sampled mode, from the steps
+        Row running;  // Sampled mode, from the steps
     };
     using Live = std::map<std::pair<uint32_t, uint32_t>, Range>;  // By space and start
 
@@ -207,25 +258,28 @@ class Profiler {
     std::deque<Event> eventList;
     size_t eventText{};
     uint64_t nextEvent{}, lostEvents{};
+    uint64_t pausedWall{};
+    std::optional<uint64_t> pausedCpu;
 
     uint64_t now() const { return target.units(target.context); }
-    uint64_t retired() const { return target.instructions(target.context); }
     void notify() { if (target.changed) target.changed(target.context); }
-    void begin(uint64_t units, uint64_t instructions);
-    void finish(uint64_t units, uint64_t instructions);
+    void begin(const Moment& at);
+    void finish(const Moment& at);
     void rearm();
-    bool hit(ProfileTrigger& trigger, ProfileTrigger::Kind kind, uint32_t value, uint32_t space);
+    bool hit(ProfileTrigger& trigger, ProfileTrigger::Kind kind, uint32_t value, const ProfilePlace* place);
     int32_t resolve(uint32_t pc, uint32_t space);
     void look(Live& ranges, uint32_t space, uint32_t pc, Range*& match);
-    Row* row(uint32_t pc, uint32_t space, bool privileged, int32_t range);
+    Row* row(const ProfilePlace& place, int32_t range);
     void retire(Live::iterator range);
     void pushEvent(Event event);
-    bool balanced(const Window& window) const;
+    std::optional<bool> balanced(const Window& window) const;  // None when there is nothing to compare
     Row total(const Window& window) const;
     std::string cyclesText(uint64_t units) const;
-    uint64_t nanoseconds(uint64_t units) const;
+    std::optional<uint64_t> windowInstructions(const Window& window) const;
+    const char* ran(const Window& window) const;
+    std::string columnName(const ProfileColumn& column) const;
+    std::string columnValue(const ProfileColumn& column, uint64_t value) const;
     std::string costs(const Row& row) const;
-    std::string windowFields(const Window& window) const;
     void appendWindowLine(const std::string& path) const;
 };
 

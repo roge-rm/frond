@@ -8,6 +8,7 @@
 #include <limits>
 #include <numeric>
 #include <sstream>
+#include <tuple>
 
 #ifdef __linux__
 #include <link.h>
@@ -123,8 +124,8 @@ bool number(const std::string& text, uint64_t& value, uint64_t limit = UINT64_MA
     return true;
 }
 
-// marker:ID[#HIT] or pc:HEX[@SPACE][#HIT]
-bool parseTrigger(std::string text, ProfileTrigger& trigger) {
+// marker:ID[#HIT] or pc:HEX[@SPACE][/ISA][#HIT]
+bool parseTrigger(std::string text, ProfileTrigger& trigger, bool thumb) {
     uint64_t value;
     if (const auto at = text.find('#'); at != text.npos) {
         if (!number(text.substr(at + 1), value) || !value) return false;
@@ -137,6 +138,12 @@ bool parseTrigger(std::string text, ProfileTrigger& trigger) {
     } else if (text.rfind("pc:", 0) == 0) {
         trigger.kind = ProfileTrigger::Kind::pc;
         text.erase(0, 3);
+        if (const auto at = text.find('/'); at != text.npos) {
+            const auto isa = text.substr(at + 1);
+            if (!thumb || (isa != "arm" && isa != "thumb")) return false;
+            trigger.isa = isa == "arm" ? Isa::arm : Isa::thumb;
+            text.resize(at);
+        }
         if (const auto at = text.find('@'); at != text.npos) {
             if (!number(text.substr(at + 1), value, UINT32_MAX - 1)) return false;
             trigger.space = uint32_t(value);
@@ -152,33 +159,39 @@ const char* modeName(ProfileMode mode) {
     return mode == ProfileMode::every ? "every" : mode == ProfileMode::ranges ? "ranges" : "sampled";
 }
 
-uint32_t rowHash(uint32_t pc, uint32_t space, int32_t range, bool privileged) {
-    uint64_t hash = (uint64_t(space) << 32 | pc) * 0x9e3779b97f4a7c15ull;
-    hash ^= (uint64_t(uint32_t(range)) << 1 | privileged) * 0xc2b2ae3d27d4eb4full;
+const char* isaName(Isa isa) { return isa == Isa::arm ? "arm" : isa == Isa::thumb ? "thumb" : ""; }
+
+uint32_t rowHash(const ProfilePlace& place, int32_t range) {
+    uint64_t hash = (uint64_t(place.space) << 32 | place.pc) * 0x9e3779b97f4a7c15ull;
+    hash ^= (uint64_t(uint32_t(range)) << 3 | uint64_t(place.isa) << 1 | place.privileged) * 0xc2b2ae3d27d4eb4full;
+    hash += (uint64_t(place.physical.has_value()) << 32 | place.physical.value_or(0)) * 0x165667b19e3779f9ull;
     return uint32_t(hash >> 32 ^ hash >> 15);
+}
+
+bool same(const ProfilePlace& a, const ProfilePlace& b) {
+    return a.pc == b.pc && a.space == b.space && a.privileged == b.privileged && a.isa == b.isa &&
+           a.physical == b.physical && a.modified == b.modified;
+}
+
+void addOptional(std::optional<uint64_t>& sum, const std::optional<uint64_t>& part) {
+    if (sum && part) *sum += *part;
+    else sum.reset();
 }
 
 }  // namespace
 
 void Profiler::Row::add(const ProfileSample& part) {
     units += part.units;
-    instructions += part.instructions;
+    addOptional(instructions, part.instructions);
     for (unsigned i = 0; i < values.size(); ++i) values[i] += part.values[i];
 }
 
 void Profiler::Row::add(const Row& other) {
     samples += other.samples;
     units += other.units;
-    instructions += other.instructions;
+    addOptional(instructions, other.instructions);
     for (unsigned i = 0; i < values.size(); ++i) values[i] += other.values[i];
 }
-
-uint64_t Profiler::nanoseconds(uint64_t units) const {
-    const uint64_t second = target.clockHz * target.unitsPerCycle;
-    return units / second * 1000000000 + units % second * 1000000000 / second;
-}
-
-uint64_t Profiler::milliseconds() const { return nanoseconds(now()) / 1000000; }
 
 // Windows
 
@@ -211,7 +224,7 @@ Profiler::Status Profiler::stop(bool guest) {
     }
     prepare();
     disarm();
-    finish(now(), retired());
+    finish(moment());
     notify();
     return Status::ok;
 }
@@ -258,24 +271,30 @@ bool Profiler::everyInstruction() const {
 void Profiler::prepare() {
     if (beginPending && !window) {
         beginPending = false;
-        begin(now(), retired());
+        begin(moment());
     }
 }
 
-void Profiler::begin(uint64_t units, uint64_t instructions) {
+void Profiler::begin(const Moment& at) {
     armed = false;
     window.emplace();
     auto& next = *window;
     next.id = ++windows;
     next.options = options;
     next.options.stop.seen = 0;
-    next.start = units;
-    next.startInstructions = instructions;
+    next.start = at;
+    next.clockHz = target.clockHz;
+    if (!at.instructions)
+        for (auto* row : {&next.outside, &next.interrupt, &next.unattributed, &next.running}) row->instructions.reset();
+    if (target.compiled) next.compiledStart = target.compiled(target.context);
+    if (target.deferred) next.deferredIn = target.deferred(target.context);
+    next.counters.assign(target.counters.size(), 0);
+    if (target.readCounters) target.readCounters(target.context, next.counters.data());
     next.firstEvent = pendingEvent;
     next.index.assign(4096, 0);
     next.waits.assign(target.waits.size(), 0);
     next.waitSamples.assign(target.waits.size(), 0);
-    next.nextSample = units + options.interval * target.unitsPerCycle;
+    next.nextSample = at.units + options.interval * target.unitsPerCycle;
     found.valid = false;
     for (auto& [key, range] : jit) range.record = -1;
     for (auto& [key, range] : named) {
@@ -287,13 +306,17 @@ void Profiler::begin(uint64_t units, uint64_t instructions) {
     next.wallStart = wallNow();
 }
 
-void Profiler::finish(uint64_t units, uint64_t instructions) {
+void Profiler::finish(const Moment& at) {
     auto& done = *window;
     done.wallNs = wallNow() - done.wallStart;
     // A thread clock only compares with itself.
     if (const auto cpu = cpuNow(); cpu && done.cpuStart && done.thread == std::this_thread::get_id()) done.cpuNs = *cpu - *done.cpuStart;
-    done.end = units;
-    done.endInstructions = instructions;
+    done.end = at;
+    if (target.compiled) done.compiled = target.compiled(target.context) - done.compiledStart;
+    if (target.deferred) done.deferredOut = target.deferred(target.context);
+    std::vector<uint64_t> counters(target.counters.size());
+    if (target.readCounters) target.readCounters(target.context, counters.data());
+    for (size_t i = 0; i < counters.size(); ++i) done.counters[i] = counters[i] - done.counters[i];
     for (const auto& event : eventList)
         if (event.sequence >= done.firstEvent) done.events.push_back(event);
     const uint64_t oldest = eventList.empty() ? nextEvent : eventList.front().sequence;
@@ -315,6 +338,17 @@ void Profiler::finish(uint64_t units, uint64_t instructions) {
         return;
     }
     appendWindowLine(output + "-windows.csv");
+}
+
+void Profiler::hostPaused(bool on) {
+    if (on) {
+        pausedWall = wallNow();
+        pausedCpu = cpuNow();
+        return;
+    }
+    if (!window) return;
+    window->wallStart += wallNow() - pausedWall;
+    if (const auto cpu = cpuNow(); cpu && pausedCpu && window->cpuStart) *window->cpuStart += *cpu - *pausedCpu;
 }
 
 // Ranges
@@ -455,33 +489,31 @@ int32_t Profiler::resolve(uint32_t pc, uint32_t space) {
     return found.range->record;
 }
 
-Profiler::Row* Profiler::row(uint32_t pc, uint32_t space, bool privileged, int32_t range) {
+Profiler::Row* Profiler::row(const ProfilePlace& place, int32_t range) {
     auto& rows = window->rows;
     auto& index = window->index;
-    const auto slot = [&](uint32_t rowPc, uint32_t rowSpace, bool rowPrivileged, int32_t rowRange) {
-        size_t at = rowHash(rowPc, rowSpace, rowRange, rowPrivileged) & (index.size() - 1);
+    const auto slot = [&](const ProfilePlace& wanted, int32_t wantedRange) {
+        size_t at = rowHash(wanted, wantedRange) & (index.size() - 1);
         while (index[at]) {
             const auto& row = rows[index[at] - 1];
-            if (row.pc == rowPc && row.space == rowSpace && row.range == rowRange && row.privileged == rowPrivileged) break;
+            if (row.range == wantedRange && same(row.place, wanted)) break;
             at = (at + 1) & (index.size() - 1);
         }
         return at;
     };
-    size_t at = slot(pc, space, privileged, range);
+    size_t at = slot(place, range);
     if (index[at]) return &rows[index[at] - 1];
     if (rows.size() >= maxRows) return nullptr;
     if (2 * (rows.size() + 1) > index.size()) {
         index.assign(index.size() * 2, 0);
-        for (size_t i = 0; i < rows.size(); ++i)
-            index[slot(rows[i].pc, rows[i].space, rows[i].privileged, rows[i].range)] = uint32_t(i + 1);
-        at = slot(pc, space, privileged, range);
+        for (size_t i = 0; i < rows.size(); ++i) index[slot(rows[i].place, rows[i].range)] = uint32_t(i + 1);
+        at = slot(place, range);
     }
+    if (target.describeSpace && !window->spaces.count(place.space))
+        window->spaces.emplace(place.space, target.describeSpace(target.context, place.space));
     Row next;
-    next.pc = pc;
-    next.space = space;
-    next.privileged = privileged;
+    next.place = place;
     next.range = range;
-    next.hasPhysical = target.physical && target.physical(target.context, pc, next.physical);
     rows.push_back(next);
     index[at] = uint32_t(rows.size());
     return &rows.back();
@@ -491,8 +523,7 @@ Profiler::Row* Profiler::row(uint32_t pc, uint32_t space, bool privileged, int32
 
 void Profiler::pushEvent(Event event) {
     event.sequence = nextEvent++;
-    event.units = now();
-    event.instructions = retired();
+    event.at = moment();
     eventText += event.message.size();
     eventList.push_back(std::move(event));
     while (eventList.size() > maxEvents || eventText > maxEventText) {
@@ -510,14 +541,14 @@ void Profiler::marker(uint32_t id, uint32_t value) {
     pushEvent(std::move(event));
     using Kind = ProfileTrigger::Kind;
     if (window && !finishPending) {
-        if (!hit(window->options.stop, Kind::marker, id, anySpace)) return;
+        if (!hit(window->options.stop, Kind::marker, id, nullptr)) return;
         finishPending = true;
         // One marker can end a window and start the next.
         if (options.start.kind != Kind::marker || options.start.value != id || options.start.hit != 1 || repeatsLeft < 2) return;
         --repeatsLeft;
         beginPending = true;
         pendingEvent = sequence;
-    } else if (armed && hit(options.start, Kind::marker, id, anySpace)) {
+    } else if (armed && hit(options.start, Kind::marker, id, nullptr)) {
         armed = false;
         beginPending = true;
         pendingEvent = sequence;
@@ -535,34 +566,36 @@ void Profiler::log(std::string text) {
 
 // Steps
 
-bool Profiler::hit(ProfileTrigger& trigger, ProfileTrigger::Kind kind, uint32_t value, uint32_t space) {
-    return trigger.kind == kind && trigger.value == value && (trigger.space == anySpace || trigger.space == space) &&
-           ++trigger.seen == trigger.hit;
+bool Profiler::hit(ProfileTrigger& trigger, ProfileTrigger::Kind kind, uint32_t value, const ProfilePlace* place) {
+    if (trigger.kind != kind || trigger.value != value) return false;
+    if (place && ((trigger.space != anySpace && trigger.space != place->space) ||
+                  (trigger.isa != Isa::none && trigger.isa != place->isa)))
+        return false;
+    return ++trigger.seen == trigger.hit;
 }
 
 uint64_t Profiler::unitsToSample() const {
     if (!window) return UINT64_MAX;
     uint64_t end = UINT64_MAX;
     if (window->options.mode == ProfileMode::sampled) end = window->nextSample;
-    if (window->options.length) end = std::min(end, window->start + window->options.length * target.unitsPerCycle);
+    if (window->options.length) end = std::min(end, window->start.units + window->options.length * target.unitsPerCycle);
     const auto at = now();
     return end == UINT64_MAX ? end : end > at ? end - at : 1;
 }
 
-void Profiler::beginStep(uint32_t pc, uint32_t space, bool executed, uint64_t units, uint64_t instructions) {
+void Profiler::beginStep(const ProfilePlace& place, bool executed, const Moment& before) {
     if (!executed) return;
-    if (window && hit(window->options.stop, ProfileTrigger::Kind::pc, pc, space)) finish(units, instructions);
-    if (!window && armed && hit(options.start, ProfileTrigger::Kind::pc, pc, space)) {
+    if (window && hit(window->options.stop, ProfileTrigger::Kind::pc, place.pc, &place)) finish(before);
+    if (!window && armed && hit(options.start, ProfileTrigger::Kind::pc, place.pc, &place)) {
         pendingEvent = nextEvent;
-        begin(units, instructions);
+        begin(before);
     }
 }
 
 void Profiler::add(const ProfileSample& part) {
     if (!window) return;
     if (window->options.mode == ProfileMode::sampled) {
-        window->runningUnits += part.units;
-        window->runningInstructions += part.instructions;
+        window->running.add(part);
         return;
     }
     const auto range = resolve(part.pc, part.space);
@@ -570,7 +603,7 @@ void Profiler::add(const ProfileSample& part) {
         window->outside.add(part);
         return;
     }
-    if (auto* at = row(part.pc, part.space, part.privileged, range)) at->add(part);
+    if (auto* at = row(part, range)) at->add(part);
     else window->unattributed.add(part);
 }
 
@@ -586,6 +619,14 @@ void Profiler::addUnattributed(const ProfileSample& part) {
     else window->unattributed.add(part);
 }
 
+void Profiler::addSettled(uint64_t units) {
+    if (!window) return;
+    ProfileSample part;
+    part.units = units;
+    window->settled += units;
+    addUnattributed(part);
+}
+
 void Profiler::addWait(unsigned wait, uint64_t units) {
     if (window) window->waits[wait] += units;
 }
@@ -594,7 +635,7 @@ bool Profiler::sampleDue() const {
     return window && window->options.mode == ProfileMode::sampled && now() >= window->nextSample;
 }
 
-void Profiler::sample(uint32_t pc, uint32_t space, bool privileged, int wait) {
+void Profiler::sample(const ProfilePlace& place, int wait) {
     const uint64_t step = window->options.interval * target.unitsPerCycle, at = now();
     // A step longer than the interval counts for every sample point it passed.
     const uint64_t weight = (at - window->nextSample) / step + 1;
@@ -602,16 +643,15 @@ void Profiler::sample(uint32_t pc, uint32_t space, bool privileged, int wait) {
     window->samples += weight;
     Hit next;
     next.units = at;
+    next.ns = target.nanoseconds(target.context);
     next.weight = uint32_t(std::min<uint64_t>(weight, UINT32_MAX));
     if (wait >= 0) {
         next.wait = int16_t(wait);
         window->waitSamples[size_t(wait)] += weight;
     } else {
-        next.pc = pc;
-        next.space = space;
-        next.privileged = privileged;
-        next.range = resolve(pc, space);
-        if (auto* found = row(pc, space, privileged, next.range)) found->samples += weight;
+        next.place = place;
+        next.range = resolve(place.pc, place.space);
+        if (auto* found = row(place, next.range)) found->samples += weight;
         else window->unattributed.samples += weight;
     }
     if (window->hits.size() < maxSamples) window->hits.push_back(next);
@@ -621,7 +661,7 @@ void Profiler::sample(uint32_t pc, uint32_t space, bool privileged, int wait) {
 void Profiler::endStep() {
     if (!window) return;
     const auto& limit = window->options.length;
-    if (finishPending || (limit && now() - window->start >= limit * target.unitsPerCycle)) finish(now(), retired());
+    if (finishPending || (limit && now() - window->start.units >= limit * target.unitsPerCycle)) finish(moment());
 }
 
 // Output
@@ -639,33 +679,58 @@ std::string Profiler::cyclesText(uint64_t units) const {
 }
 
 Profiler::Row Profiler::total(const Window& done) const {
+    if (done.options.mode == ProfileMode::sampled) return done.running;
     Row sum;
     for (const auto& row : done.rows) sum.add(row);
     for (const auto* row : {&done.outside, &done.interrupt, &done.unattributed}) sum.add(*row);
     return sum;
 }
 
-bool Profiler::balanced(const Window& done) const {
+std::optional<uint64_t> Profiler::windowInstructions(const Window& done) const {
+    if (!done.start.instructions || !done.end.instructions) return {};
+    return *done.end.instructions - *done.start.instructions;
+}
+
+std::optional<bool> Profiler::balanced(const Window& done) const {
+    // Estimates on either side agree or don't by chance.
+    if (target.estimatedTotals) return {};
     const auto waits = std::accumulate(done.waits.begin(), done.waits.end(), uint64_t{});
-    if (done.options.mode == ProfileMode::sampled)
-        return done.runningUnits + waits == done.end - done.start &&
-               done.runningInstructions == done.endInstructions - done.startInstructions;
-    // An unattributed step has no split.
     const auto sum = total(done);
+    if (sum.units + waits != done.end.units - done.start.units) return false;
+    if (const auto instructions = windowInstructions(done); instructions && sum.instructions && instructions != sum.instructions)
+        return false;
+    if (done.options.mode == ProfileMode::sampled) return true;
+    // An unattributed step has no split.
     uint64_t parts = done.unattributed.units;
-    for (unsigned i = 0; i < target.columns.size(); ++i)
-        if (target.columns[i].cost) parts += sum.values[i] - done.unattributed.values[i];
-    return parts == sum.units && sum.units + waits == done.end - done.start &&
-           sum.instructions == done.endInstructions - done.startInstructions;
+    bool split = false;
+    for (unsigned i = 0; i < target.columns.size(); ++i) {
+        if (target.columns[i].kind != ColumnKind::cost) continue;
+        split = true;
+        parts += sum.values[i] - done.unattributed.values[i];
+    }
+    return !split || parts == sum.units;
+}
+
+// What the window really ran with, whatever engine was asked for. Empty when the machine doesn't count it.
+const char* Profiler::ran(const Window& done) const {
+    const auto instructions = windowInstructions(done);
+    if (!target.compiled || !instructions) return "";
+    return !done.compiled ? "interpreter" : done.compiled >= *instructions ? target.compiledName : "mixed";
+}
+
+std::string Profiler::columnName(const ProfileColumn& column) const {
+    return std::string(column.name) + (column.kind == ColumnKind::cost ? "_cycles" : "");
+}
+
+std::string Profiler::columnValue(const ProfileColumn& column, uint64_t value) const {
+    return column.kind == ColumnKind::cost ? cyclesText(value) : std::to_string(value);
 }
 
 std::string Profiler::costs(const Row& row) const {
-    std::string text = "\"cycles\":" + cyclesText(row.units) + ",\"instructions\":" + std::to_string(row.instructions);
-    for (unsigned i = 0; i < target.columns.size(); ++i) {
-        const auto& column = target.columns[i];
-        text += std::string(",\"") + column.name + (column.cost ? "_cycles\":" : "\":") +
-                (column.cost ? cyclesText(row.values[i]) : std::to_string(row.values[i]));
-    }
+    std::string text = "\"cycles\":" + cyclesText(row.units);
+    if (row.instructions) text += ",\"instructions\":" + std::to_string(*row.instructions);
+    for (unsigned i = 0; i < target.columns.size(); ++i)
+        text += ",\"" + columnName(target.columns[i]) + "\":" + columnValue(target.columns[i], row.values[i]);
     return text;
 }
 
@@ -673,22 +738,63 @@ void Profiler::writeJson(std::ostream& out) const {
     if (!last) return;
     const auto& done = *last;
     const bool sampled = done.options.mode == ProfileMode::sampled;
+    const auto flag = [](bool on) { return on ? "true" : "false"; };
+    const auto instructionField = [](const char* name, const std::optional<uint64_t>& value) {
+        return value ? std::string(",\"") + name + "\":" + std::to_string(*value) : std::string();
+    };
+    const auto moment = [&](const Moment& at) {
+        return "\"cycle\":" + cyclesText(at.units) + ",\"ns\":" + std::to_string(at.ns) +
+               instructionField("instruction", at.instructions);
+    };
+    const auto placeFields = [&](const ProfilePlace& place) {
+        auto text = "\"pc\":\"" + hex(place.pc) + '"';
+        if (place.modified) text += ",\"modified_pc\":\"" + hex(*place.modified) + '"';
+        if (place.physical) text += ",\"physical\":\"" + hex(*place.physical) + '"';
+        if (place.isa != Isa::none) text += std::string(",\"isa\":\"") + isaName(place.isa) + '"';
+        return text + ",\"space\":" + std::to_string(place.space) + ",\"privileged\":" + flag(place.privileged);
+    };
     const auto build = buildId();
     out << "{\"format\":\"frond-profile\",\"schema\":" << profileSchema << ",\n\"window\":" << done.id
         << ",\"label\":" << quoted(done.options.label) << ",\"machine\":" << quoted(target.machine) << ",\"cpu\":"
-        << quoted(target.cpu) << ",\"engine\":" << quoted(target.engine);
+        << quoted(target.cpu) << ",\"engine_requested\":" << quoted(target.engine);
+    if (const std::string engine = ran(done); !engine.empty())
+        out << ",\"engine_ran\":" << quoted(engine) << ",\"compiled_instructions\":" << done.compiled;
+    if (!target.timing.empty()) out << ",\"timing\":" << quoted(target.timing);
     if (!build.empty()) out << ",\"build\":\"" << build << '"';
-    out << ",\"clock_hz\":" << target.clockHz << ",\"mode\":\"" << modeName(done.options.mode) << "\",\"estimate\":"
-        << (sampled ? "true" : "false");
+    out << ",\"clock_hz\":" << done.clockHz << ",\"clock_changed\":" << flag(done.clockChanged) << ",\"mode\":\""
+        << modeName(done.options.mode) << "\",\"rows_estimate\":" << flag(sampled) << ",\"totals_estimate\":"
+        << flag(target.estimatedTotals) << ",\"instruction_unit\":" << quoted(target.instructionUnit);
     if (sampled)
         out << ",\"interval_cycles\":" << done.options.interval << ",\"samples\":" << done.samples;
-    out << ",\n\"start\":{\"cycle\":" << cyclesText(done.start) << ",\"ns\":" << nanoseconds(done.start)
-        << ",\"instruction\":" << done.startInstructions << "},\"end\":{\"cycle\":" << cyclesText(done.end) << ",\"ns\":"
-        << nanoseconds(done.end) << ",\"instruction\":" << done.endInstructions << "},\n\"cycles\":"
-        << cyclesText(done.end - done.start) << ",\"ns\":" << nanoseconds(done.end) - nanoseconds(done.start)
-        << ",\"instructions\":" << done.endInstructions - done.startInstructions << ",\"wall_ns\":" << done.wallNs;
+    out << ",\n\"start\":{" << moment(done.start) << "},\"end\":{" << moment(done.end) << "},\n\"cycles\":"
+        << cyclesText(done.end.units - done.start.units) << ",\"ns\":" << done.end.ns - done.start.ns
+        << instructionField("instructions", windowInstructions(done)) << ",\"wall_ns\":" << done.wallNs;
     if (done.cpuNs) out << ",\"guest_thread_cpu_ns\":" << *done.cpuNs;
-    out << ",\"balanced\":" << (balanced(done) ? "true" : "false");
+    if (const auto agrees = balanced(done)) out << ",\"balanced\":" << flag(*agrees);
+    if (target.deferred)
+        out << ",\n\"deferred\":{\"in_cycles\":" << cyclesText(done.deferredIn) << ",\"out_cycles\":"
+            << cyclesText(done.deferredOut) << ",\"unattributed_cycles\":" << cyclesText(done.settled) << '}';
+    for (const auto kind : {ColumnKind::count, ColumnKind::cost, ColumnKind::work}) {
+        out << (kind == ColumnKind::count ? ",\n\"columns\":{\"counts\":[" : kind == ColumnKind::cost ? "],\"charged\":[" : "],\"work\":[");
+        const char* comma = "";
+        for (const auto& column : target.columns) {
+            if (column.kind != kind) continue;
+            out << comma << '"' << columnName(column) << '"';
+            comma = ",";
+        }
+    }
+    out << "]}";
+    for (const bool host : {false, true}) {
+        if (target.counters.empty()) break;
+        out << (host ? ",\"host_counters\":{" : ",\n\"counters\":{");
+        const char* comma = "";
+        for (size_t i = 0; i < target.counters.size(); ++i) {
+            if (target.counters[i].host != host) continue;
+            out << comma << '"' << target.counters[i].name << "\":" << done.counters[i];
+            comma = ",";
+        }
+        out << '}';
+    }
     out << ",\n\"waiting\":{";
     for (size_t i = 0; i < done.waits.size(); ++i) {
         out << (i ? "," : "") << '"' << target.waits[i] << "_cycles\":" << cyclesText(done.waits[i]);
@@ -696,8 +802,9 @@ void Profiler::writeJson(std::ostream& out) const {
     }
     out << '}';
     if (sampled) {
-        out << ",\n\"running\":{\"cycles\":" << cyclesText(done.runningUnits) << ",\"instructions\":"
-            << done.runningInstructions << "},\"unattributed_samples\":" << done.unattributed.samples;
+        out << ",\n\"running\":{\"cycles\":" << cyclesText(done.running.units)
+            << instructionField("instructions", done.running.instructions) << "},\"unattributed_samples\":"
+            << done.unattributed.samples;
     } else {
         out << ",\n\"running\":{" << costs(total(done)) << "},\n\"interrupt_entry\":{" << costs(done.interrupt)
             << "},\n\"unattributed\":{" << costs(done.unattributed) << '}';
@@ -707,7 +814,7 @@ void Profiler::writeJson(std::ostream& out) const {
     std::map<uint32_t, Row> spaces;
     std::vector<Row> ranges(done.ranges.size());
     for (const auto& row : done.rows) {
-        spaces[row.space].add(row);
+        spaces[row.place.space].add(row);
         if (row.range >= 0) ranges[size_t(row.range)].add(row);
     }
     const auto measured = [&](const Row& row) {
@@ -716,7 +823,10 @@ void Profiler::writeJson(std::ostream& out) const {
     out << ",\n\"spaces\":[";
     bool first = true;
     for (const auto& [space, row] : spaces) {
-        out << (first ? "\n" : ",\n") << "{\"space\":" << space << ',' << measured(row) << '}';
+        out << (first ? "\n" : ",\n") << "{\"space\":" << space;
+        if (const auto found = done.spaces.find(space); found != done.spaces.end())
+            for (const auto& [name, value] : found->second) out << ',' << quoted(name) << ':' << quoted(value);
+        out << ',' << measured(row) << '}';
         first = false;
     }
     out << "],\n\"ranges\":[";
@@ -736,22 +846,24 @@ void Profiler::writeJson(std::ostream& out) const {
     std::vector<const Row*> top;
     for (const auto& row : done.rows) top.push_back(&row);
     const auto shown = std::min<size_t>(top.size(), 100);
+    const auto order = [](const Row* row) {
+        const auto& place = row->place;
+        return std::tuple(place.space, place.pc, place.isa, place.privileged, place.physical, row->range);
+    };
     std::partial_sort(top.begin(), top.begin() + std::ptrdiff_t(shown), top.end(), [&](const Row* a, const Row* b) {
         const auto left = sampled ? a->samples : a->units, right = sampled ? b->samples : b->units;
-        return left != right ? left > right : std::pair(a->space, a->pc) < std::pair(b->space, b->pc);
+        return left != right ? left > right : order(a) < order(b);
     });
     for (size_t i = 0; i < shown; ++i) {
         const auto& row = *top[i];
-        out << (i ? ",\n" : "\n") << "{\"pc\":\"" << hex(row.pc) << "\",\"space\":" << row.space << ",\"privileged\":"
-            << (row.privileged ? "true" : "false");
+        out << (i ? ",\n" : "\n") << '{' << placeFields(row.place);
         if (row.range >= 0) out << ",\"range\":" << row.range;
         out << ',' << measured(row) << '}';
     }
     out << "],\n\"events\":[";
     first = true;
     for (const auto& event : done.events) {
-        out << (first ? "\n" : ",\n") << "{\"sequence\":" << event.sequence << ",\"cycle\":" << cyclesText(event.units)
-            << ",\"ns\":" << nanoseconds(event.units) << ",\"instruction\":" << event.instructions;
+        out << (first ? "\n" : ",\n") << "{\"sequence\":" << event.sequence << ',' << moment(event.at);
         if (event.text) out << ",\"kind\":\"log\",\"text\":" << quoted(event.message);
         else out << ",\"kind\":\"marker\",\"id\":" << event.id << ",\"value\":" << event.value;
         out << '}';
@@ -765,119 +877,138 @@ void Profiler::writeCsv(std::ostream& out) const {
     if (!last) return;
     const auto& done = *last;
     const bool sampled = done.options.mode == ProfileMode::sampled;
-    out << "schema,kind,window,label,name,cycle,ns,instruction,pc,physical,space,slot,privileged,range,tag,generation,"
-           "id,value,samples,cycles,instructions";
-    for (const auto& column : target.columns) out << ',' << column.name << (column.cost ? "_cycles" : "");
+    enum Field : unsigned {
+        name, cycle, ns, instruction, pc, modified, physical, isa, space, slot, privileged, range, tag, generation,
+        id, value, samples, cycles, instructions, fieldCount
+    };
+    out << "schema,kind,window,label,name,cycle,ns,instruction,pc,modified_pc,physical,isa,space,address_slot,privileged,"
+           "range,tag,generation,id,value,samples,cycles,instructions";
+    for (const auto& column : target.columns) out << ',' << columnName(column);
     out << '\n';
     const auto label = csvText(done.options.label);
-    const auto lead = [&](const char* kind, const std::string& name) {
-        out << profileSchema << ',' << kind << ',' << done.id << ',' << label << ',' << (name.empty() ? "" : csvText(name));
-    };
-    const auto blank = [&](unsigned count) { while (count--) out << ','; };
-    const auto values = [&](const Row& row) {
-        out << ',' << cyclesText(row.units) << ',' << row.instructions;
-        for (unsigned i = 0; i < target.columns.size(); ++i)
-            out << ',' << (target.columns[i].cost ? cyclesText(row.values[i]) : std::to_string(row.values[i]));
-        out << '\n';
-    };
-    const auto noValues = [&] {
-        blank(2 + unsigned(target.columns.size()));
-        out << '\n';
-    };
-    const auto place = [&](uint32_t pc, bool hasPhysical, uint32_t physical, uint32_t space, bool privileged, int32_t range) {
-        out << ',' << hex(pc) << ',' << (hasPhysical ? hex(physical) : "") << ',' << space << ',';
-        if (target.slotShift && (pc >> target.slotShift) <= target.slotCount) out << (pc >> target.slotShift);
-        out << ',' << privileged << ',';
-        if (range < 0) {
-            out << ",,";
-        } else {
-            const auto& at = done.ranges[size_t(range)].range;
-            out << range << ',';
-            if (at.jit) out << at.tag << ',' << at.generation;
-            else out << ',';
+    std::array<std::string, fieldCount> fields;  // Of the next line, all blank after it
+    const auto line = [&](const char* kind, const Row* values = nullptr) {
+        out << profileSchema << ',' << kind << ',' << done.id << ',' << label;
+        for (auto& field : fields) {
+            out << ',' << field;
+            field.clear();
         }
-        out << ",,";
+        for (unsigned i = 0; i < target.columns.size(); ++i) {
+            out << ',';
+            if (values) out << columnValue(target.columns[i], values->values[i]);
+        }
+        out << '\n';
     };
-    const auto rangeName = [&](int32_t range) { return range < 0 ? std::string() : done.ranges[size_t(range)].range.name; };
-    const auto whole = [&](const char* kind, const std::string& name, const Row& row) {
-        lead(kind, name);
-        blank(13);
-        out << ',';
+    const auto named = [&](const std::string& text) { fields[name] = text.empty() ? "" : csvText(text); };
+    const auto optional = [](const std::optional<uint64_t>& number) { return number ? std::to_string(*number) : std::string(); };
+    const auto at = [&](const Moment& moment) {
+        fields[cycle] = cyclesText(moment.units);
+        fields[ns] = std::to_string(moment.ns);
+        fields[instruction] = optional(moment.instructions);
+    };
+    const auto place = [&](const ProfilePlace& where, int32_t in) {
+        fields[pc] = hex(where.pc);
+        if (where.modified) fields[modified] = hex(*where.modified);
+        if (where.physical) fields[physical] = hex(*where.physical);
+        fields[isa] = isaName(where.isa);
+        fields[space] = std::to_string(where.space);
+        if (target.slotShift && (where.pc >> target.slotShift) <= target.slotCount)
+            fields[slot] = std::to_string(where.pc >> target.slotShift);
+        fields[privileged] = where.privileged ? "1" : "0";
+        if (in < 0) return;
+        const auto& found = done.ranges[size_t(in)].range;
+        named(found.name);
+        fields[range] = std::to_string(in);
+        if (found.jit) {
+            fields[tag] = std::to_string(found.tag);
+            fields[generation] = std::to_string(found.generation);
+        }
+    };
+    const auto whole = [&](const char* kind, const Row& row) {
         if (sampled) {
-            out << row.samples;
-            noValues();
+            fields[samples] = std::to_string(row.samples);
+            line(kind);
         } else {
-            values(row);
+            fields[cycles] = cyclesText(row.units);
+            fields[instructions] = optional(row.instructions);
+            line(kind, &row);
         }
     };
 
     // The window's own totals come from the machine's counters.
-    lead("window", modeName(done.options.mode));
-    out << ',' << cyclesText(done.start) << ',' << nanoseconds(done.start) << ',' << done.startInstructions;
-    blank(10);
-    out << ',';
-    if (sampled) out << done.samples;
-    out << ',' << cyclesText(done.end - done.start) << ',' << done.endInstructions - done.startInstructions;
-    blank(unsigned(target.columns.size()));
-    out << '\n';
+    named(modeName(done.options.mode));
+    at(done.start);
+    if (sampled) fields[samples] = std::to_string(done.samples);
+    fields[cycles] = cyclesText(done.end.units - done.start.units);
+    fields[instructions] = optional(windowInstructions(done));
+    line("window");
     for (size_t i = 0; i < done.waits.size(); ++i) {
-        lead("waiting", target.waits[i]);
-        blank(13);
-        out << ',';
-        if (sampled) out << done.waitSamples[i];
-        out << ',' << cyclesText(done.waits[i]) << ",0";
-        blank(unsigned(target.columns.size()));
-        out << '\n';
+        named(target.waits[i]);
+        if (sampled) fields[samples] = std::to_string(done.waitSamples[i]);
+        fields[cycles] = cyclesText(done.waits[i]);
+        line("waiting");
     }
-    if (!sampled) whole("interrupt", "", done.interrupt);
-    if (done.options.mode == ProfileMode::ranges) whole("outside", "", done.outside);
-    whole("unattributed", "", done.unattributed);
-    for (const auto& row : done.rows) {
-        lead("pc", rangeName(row.range));
-        blank(3);
-        place(row.pc, row.hasPhysical, row.physical, row.space, row.privileged, row.range);
-        out << ',';
-        if (sampled) {
-            out << row.samples;
-            noValues();
-        } else {
-            values(row);
+    for (size_t i = 0; i < target.counters.size(); ++i) {
+        named(target.counters[i].name);
+        fields[value] = std::to_string(done.counters[i]);
+        line(target.counters[i].host ? "host_counter" : "counter");
+    }
+    if (target.deferred) {
+        for (const auto& [text, units] : {std::pair("in", done.deferredIn), {"out", done.deferredOut}, {"unattributed", done.settled}}) {
+            named(text);
+            fields[cycles] = cyclesText(units);
+            line("deferred");
         }
     }
+    for (const auto& [number, description] : done.spaces) {
+        for (const auto& [text, content] : description) {
+            named(text + '=' + content);
+            fields[space] = std::to_string(number);
+            line("space");
+        }
+    }
+    if (!sampled) whole("interrupt", done.interrupt);
+    if (done.options.mode == ProfileMode::ranges) whole("outside", done.outside);
+    whole("unattributed", done.unattributed);
+    for (const auto& row : done.rows) {
+        place(row.place, row.range);
+        whole("pc", row);
+    }
     for (const auto& event : done.events) {
-        lead(event.text ? "log" : "marker", event.message);
-        out << ',' << cyclesText(event.units) << ',' << nanoseconds(event.units) << ',' << event.instructions;
-        blank(8);
-        if (event.text) blank(2);
-        else out << ',' << event.id << ',' << event.value;
-        out << ',';
-        noValues();
+        named(event.message);
+        at(event.at);
+        if (!event.text) {
+            fields[id] = std::to_string(event.id);
+            fields[value] = std::to_string(event.value);
+        }
+        line(event.text ? "log" : "marker");
     }
     for (const auto& sample : done.hits) {
-        lead("sample", sample.wait >= 0 ? target.waits[size_t(sample.wait)] : rangeName(sample.range));
-        out << ',' << cyclesText(sample.units) << ',' << nanoseconds(sample.units) << ',';
-        if (sample.wait >= 0) blank(10);
-        else place(sample.pc, false, 0, sample.space, sample.privileged, sample.range);
-        out << ',' << sample.weight;
-        noValues();
+        if (sample.wait >= 0) named(target.waits[size_t(sample.wait)]);
+        else place(sample.place, sample.range);
+        fields[cycle] = cyclesText(sample.units);
+        fields[ns] = std::to_string(sample.ns);
+        fields[samples] = std::to_string(sample.weight);
+        line("sample");
     }
-}
-
-std::string Profiler::windowFields(const Window& done) const {
-    return cyclesText(done.start) + ',' + cyclesText(done.end) + ',' + std::to_string(nanoseconds(done.start)) + ',' +
-           std::to_string(nanoseconds(done.end)) + ',' + cyclesText(done.end - done.start) + ',' +
-           std::to_string(done.endInstructions - done.startInstructions) + ',' + std::to_string(done.wallNs) + ',' +
-           (done.cpuNs ? std::to_string(*done.cpuNs) : "") + ',' + (balanced(done) ? "1" : "0");
 }
 
 void Profiler::appendWindowLine(const std::string& path) const {
     std::ofstream file(path, last->id == 1 ? std::ios::trunc : std::ios::app);
-    if (last->id == 1)
-        file << "schema,window,label,machine,engine,clock_hz,build,mode,start_cycle,end_cycle,start_ns,end_ns,cycles,"
-                "instructions,wall_ns,guest_thread_cpu_ns,balanced\n";
-    file << profileSchema << ',' << last->id << ',' << csvText(last->options.label) << ',' << csvText(target.machine) << ','
-         << target.engine << ',' << target.clockHz << ',' << buildId() << ',' << modeName(last->options.mode) << ','
-         << windowFields(*last) << '\n';
+    const auto& done = *last;
+    const auto optional = [](const std::optional<uint64_t>& number) { return number ? std::to_string(*number) : std::string(); };
+    if (done.id == 1)
+        file << "schema,window,label,machine,engine_requested,engine_ran,clock_hz,clock_changed,build,mode,rows_estimate,"
+                "totals_estimate,start_cycle,end_cycle,start_ns,end_ns,cycles,instructions,instruction_unit,wall_ns,"
+                "guest_thread_cpu_ns,balanced\n";
+    const auto agrees = balanced(done);
+    file << profileSchema << ',' << done.id << ',' << csvText(done.options.label) << ',' << csvText(target.machine) << ','
+         << target.engine << ',' << ran(done) << ',' << done.clockHz << ',' << done.clockChanged << ',' << buildId() << ','
+         << modeName(done.options.mode) << ',' << (done.options.mode == ProfileMode::sampled) << ','
+         << target.estimatedTotals << ',' << cyclesText(done.start.units) << ',' << cyclesText(done.end.units) << ','
+         << done.start.ns << ',' << done.end.ns << ',' << cyclesText(done.end.units - done.start.units) << ','
+         << optional(windowInstructions(done)) << ',' << target.instructionUnit << ',' << done.wallNs << ','
+         << optional(done.cpuNs) << ',' << (agrees ? *agrees ? "1" : "0" : "") << '\n';
 }
 
 bool Profiler::save(const std::string& prefix, std::string& error) const {
@@ -905,9 +1036,12 @@ std::string Profiler::state() const {
          << " cycle=" << cyclesText(now()) << " live_ranges=" << jit.size() << " named_ranges=" << named.size()
          << " next_event=" << nextEvent;
     if (window) text << " mode=" << modeName(window->options.mode) << " window=" << window->id << " window_cycles="
-                     << cyclesText(now() - window->start) << " rows=" << window->rows.size() << " samples=" << window->samples;
-    if (last) text << " last=" << last->id << " last_cycles=" << cyclesText(last->end - last->start) << " last_instructions="
-                   << last->endInstructions - last->startInstructions << " balanced=" << balanced(*last);
+                     << cyclesText(now() - window->start.units) << " rows=" << window->rows.size() << " samples=" << window->samples;
+    if (last) {
+        text << " last=" << last->id << " last_cycles=" << cyclesText(last->end.units - last->start.units);
+        if (const auto instructions = windowInstructions(*last)) text << " last_instructions=" << *instructions;
+        if (const auto agrees = balanced(*last)) text << " balanced=" << *agrees;
+    }
     if (!outputError.empty()) text << " error=" << quoted(outputError);
     return text.str();
 }
@@ -918,7 +1052,7 @@ std::string Profiler::events(uint64_t from) const {
     uint64_t next = from;
     for (const auto& event : eventList) {
         if (event.sequence < from) continue;
-        auto line = std::to_string(event.sequence) + ' ' + cyclesText(event.units) + ' ' +
+        auto line = std::to_string(event.sequence) + ' ' + cyclesText(event.at.units) + ' ' +
                     (event.text ? "log " + escaped(event.message)
                                 : "marker " + std::to_string(event.id) + ' ' + std::to_string(event.value)) + '\n';
         if (!lines.empty() && lines.size() + line.size() > limit) break;
@@ -957,8 +1091,8 @@ Profiler::Reply Profiler::command(const std::string& name, const std::string& ar
             else if (key == "interval" && number(text, value)) next.interval = value;
             else if (key == "length" && number(text, value)) next.length = value;
             else if (key == "repeat" && number(text, value)) next.repeat = value;
-            else if (key == "start" && parseTrigger(text, next.start)) continue;
-            else if (key == "stop" && parseTrigger(text, next.stop)) continue;
+            else if (key == "start" && parseTrigger(text, next.start, target.thumb)) continue;
+            else if (key == "stop" && parseTrigger(text, next.stop, target.thumb)) continue;
             else return {false, "argument", "Unknown profile setting " + word + '.'};
         }
         return reply(start(std::move(next)));
