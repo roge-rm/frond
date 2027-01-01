@@ -6474,13 +6474,13 @@ struct RevoGeometry {
     SDL_Rect hidden;
 };
 // The Revo's: the icon names are printed under the panel. The keyboard half is 0.45 of the body's
-// width, with near-square keys 43 units apart in rows.
-constexpr RevoGeometry revoGeometryRevo{551,246,248,527,208,12,12,45,5,480,160,{13,63,9,31},{12,12,527,224}};
+// width, with near-square keys 45 units apart in rows.
+constexpr RevoGeometry revoGeometryRevo{551,246,248,527,208,12,12,45,5,480,160,{16,56,9,30},{12,12,527,224}};
 // The 5mx's: the panel is 695x280 (MAME's psion5mx), names printed on the icon bar; the recorder
 // buttons sit in the top bezel, so the side bezels are equal.
-constexpr RevoGeometry revoGeometryFiveMx{723,324,292,695,280,14,28,45,5,640,240,{27,80,10,26},{14,28,695,280}};
+constexpr RevoGeometry revoGeometryFiveMx{723,324,292,695,280,14,28,45,5,640,240,{20,67,9,32},{14,28,695,280}};
 // The Series 5's: the 5mx's, with the bar's names printed on the bezel under the panel.
-constexpr RevoGeometry revoGeometrySeries5{723,324,292,695,280,14,28,45,5,640,240,{27,80,10,26},{14,28,695,294}};
+constexpr RevoGeometry revoGeometrySeries5{723,324,292,695,280,14,28,45,5,640,240,{20,67,9,32},{14,28,695,294}};
 // The Osaris's: a 440x200 panel, the 320x200 LCD between five printed zones on each side, the
 // Revo's keyboard and a slim hinge barrel under the panel. No charge light.
 constexpr RevoGeometry revoGeometryOsaris{551,252,248,440,200,55,32,60,0,320,200,{0,0,0,0},{55,32,440,200}};

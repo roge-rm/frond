@@ -3919,25 +3919,6 @@ struct ClamKeyboardLook {
 };
 using CM=ClamMark;
 using CI=ClamInk;
-const ClamLegend jornada720Legends[73]={
-    {"esc",""},
-    {"","",CM::icon,CI::plain,DeviceControlIcon::web},{"","",CM::icon,CI::plain,DeviceControlIcon::inbox},
-    {"","",CM::icon,CI::plain,DeviceControlIcon::memo},{"","",CM::icon,CI::plain,DeviceControlIcon::contacts},
-    {"","",CM::icon,CI::plain,DeviceControlIcon::tasks},{"","",CM::icon,CI::plain,DeviceControlIcon::calendarGrid},
-    {"","",CM::icon,CI::plain,DeviceControlIcon::photos},{"","",CM::icon,CI::plain,DeviceControlIcon::files},
-    {"","",CM::icon,CI::plain,DeviceControlIcon::favorites},{"","",CM::sheet},
-    {"","",CM::icon,CI::plain,DeviceControlIcon::notes},{"on/off",""},
-    {"1","!"},{"2","@"},{"3","#"},{"4","$"},{"5","%"},{"6","^"},{"7","&"},{"8","*"},{"9","("},{"0",")"},
-    {"-","_"},{"=","+"},{"","",CM::backspace},
-    {"","",CM::record},
-    {"Q",""},{"W",""},{"E",""},{"R",""},{"T",""},{"Y",""},{"U",""},{"I",""},{"O",""},{"P",""},{"\\","|"},
-    {"enter","",CM::enter},
-    {"tab",""},{"A",""},{"S",""},{"D",""},{"F",""},{"G",""},{"H",""},{"J",""},{"K",""},{"L",""},{";",":"},{"'","\""},
-    {"shift","caps",CM::shift},{"Z",""},{"X",""},{"C",""},{"V",""},{"B",""},{"N",""},{"M",""},{",","<"},{".",">"},
-    {"pg up","",CM::up,CI::fn},{"shift","",CM::shift},
-    {"ctrl","num"},{"","",CM::window},{"alt","",CM::none,CI::alt},{"fn","",CM::none,CI::lock},{"",""},{"/","?"},
-    {"del",""},{"home","",CM::left,CI::fn},{"pg dn","",CM::down,CI::fn},{"end","",CM::right,CI::fn},
-};
 const ClamLegend mobilePro900Legends[78]={
     {"Esc",""},{"`","~"},
     {"","",CM::icon,CI::plain,DeviceControlIcon::inbox},{"","",CM::icon,CI::plain,DeviceControlIcon::web},
@@ -4326,103 +4307,17 @@ void paintClamBase(Canvas& canvas, const DeviceControlProfile& profile, int widt
                  [&](float x,float y,Rgb) {return look.well*(1-0.35f*clamp01(1-(y-well.y)/5.f))+grain(x,y);});
 }
 
-// HP Jornada 720: navy all over, dark grey keys with white print. The 728 has a lilac silver lid
-// and hinge over a charcoal deck with mid grey keys. Fn legends in blue, the lock and Fn words in
-// yellow.
-const ClamKeyboardLook jornada720Look{Rgb{36,42,66},Rgb{32,38,60},Rgb{20,24,38},
-    SilverKeyLook{Rgb{12,14,20},Rgb{92,94,102},Rgb{62,64,70},Rgb{8,8,10},Rgb{60,66,90},Rgb{236,238,242},Rgb{190,192,198},
-                  0.9f,0.72f,0.08f},
-    Rgb{96,186,232},Rgb{226,200,80},Rgb{96,200,230}};
-const ClamKeyboardLook jornada728Look{Rgb{168,166,182},Rgb{76,79,86},Rgb{40,42,47},
-    SilverKeyLook{Rgb{24,25,28},Rgb{152,156,162},Rgb{118,122,128},Rgb{8,8,10},Rgb{136,140,146},Rgb{242,243,246},Rgb{200,202,206},
-                  0.9f,0.72f,0.08f},
-    Rgb{150,210,250},Rgb{246,222,110},Rgb{150,214,246}};
-const ClamKeyboardLook jornada820Look{Rgb{62,64,75},Rgb{59,61,69},Rgb{34,35,39},
-    SilverKeyLook{Rgb{25,25,28},Rgb{190,181,163},Rgb{153,145,130},Rgb{17,16,18},Rgb{151,143,130},
-                  Rgb{36,33,29},Rgb{47,43,38},0.90f,0.73f,0.06f},
-    Rgb{154,217,229},Rgb{244,211,129},Rgb{154,217,229}};
-const SilverKeyLook jornada820ModifierLook{Rgb{20,21,26},Rgb{124,118,109},Rgb{91,86,80},Rgb{12,12,14},Rgb{104,98,89},
-    Rgb{248,241,227},Rgb{219,209,193},0.89f,0.71f,0.07f};
-const ClamLegend jornada820Legends[] = {
-    {"Esc",""},
-    {"","",CM::icon,CI::plain,DeviceControlIcon::inbox},{"","",CM::icon,CI::plain,DeviceControlIcon::web},
-    {"","",CM::icon,CI::plain,DeviceControlIcon::calendar},{"","",CM::icon,CI::plain,DeviceControlIcon::contacts},
-    {"","",CM::icon,CI::plain,DeviceControlIcon::tasks},{"","",CM::icon,CI::plain,DeviceControlIcon::notes},
-    {"","",CM::sheet},{"","",CM::slides},
-    {"","",CM::icon,CI::plain,DeviceControlIcon::phone},{"","",CM::icon,CI::plain,DeviceControlIcon::screen},
-    {"","",CM::icon,CI::plain,DeviceControlIcon::media},{"On/off",""},
-    {"1","!"},{"2","@"},{"3","#"},{"4","$"},{"5","%"},{"6","^"},{"7","&"},{"8","*"},{"9","("},{"0",")"},
-    {"-","_"},{"=","+"},{"","",CM::backspace},
-    {"Q",""},{"W",""},{"E",""},{"R",""},{"T",""},{"Y",""},{"U",""},{"I",""},{"O",""},{"P",""},
-    {"[","{"},{"]","}"},{"\\","|"},
-    {"Tab",""},{"A",""},{"S",""},{"D",""},{"F",""},{"G",""},{"H",""},{"J",""},{"K",""},{"L",""},
-    {";",":"},{"'","\""},{"Enter","",CM::enter},
-    {"Shift","Caps",CM::shift},{"Z",""},{"X",""},{"C",""},{"V",""},{"B",""},{"N",""},{"M",""},
-    {",","<"},{".",">"},{"/","?"},{"Shift","",CM::shift},
-    {"Ctrl","Num"},{"","",CM::window},{"Alt","",CM::none,CI::alt},{"\x60","~"},{"",""},
-    {"Fn","",CM::none,CI::fn},{"Del",""},
-    {"PgUp","",CM::up,CI::fn},{"Home","",CM::left,CI::fn},{"PgDn","",CM::down,CI::fn},{"End","",CM::right,CI::fn},
-};
-static_assert(std::size(jornada820Legends) == jornada820KeyCount);
-
-bool jornada820Modifier(size_t key) {
-    return key < 13 || key == 25 || key == 39 || key == 51 || key == 52 || (key >= 63 && key != 68);
-}
+// The cases of the HP Jornadas: the 720 navy all over, the 728 with a lilac silver lid and hinge over a charcoal deck,
+// the 820 slate blue.
+const ClamKeyboardLook jornada720Look{Rgb{36,42,66},Rgb{32,38,60},Rgb{20,24,38},{},{},{},{}};
+const ClamKeyboardLook jornada728Look{Rgb{168,166,182},Rgb{76,79,86},Rgb{34,36,40},{},{},{},{}};
+const ClamKeyboardLook jornada820Look{Rgb{70,80,97},Rgb{66,76,92},Rgb{26,31,40},{},{},{},{}};
 // MobilePro 900, from a photo of a real one: slate navy-grey body, dark charcoal keys with white
 // print, Fn, Alt and the arrows' words in teal.
 const ClamKeyboardLook mobilePro900Look{Rgb{66,70,92},Rgb{60,64,86},Rgb{30,32,44},
     SilverKeyLook{Rgb{12,12,16},Rgb{84,86,94},Rgb{62,64,72},Rgb{8,8,10},Rgb{80,84,100},Rgb{234,236,240},Rgb{188,190,196},
                   0.9f,0.72f,0.08f},
     Rgb{80,192,196},Rgb{80,192,196},Rgb{80,192,196}};
-
-void paintJornada720Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
-                             const DeviceControlView& view, const ClamKeyboardLook& look) {
-    if(!view.keyboard)return;
-    paintClamBase(canvas,profile,width,look,5,26,30,252,0,look.body);
-    paintClamKeys(canvas,profile,(width-profile.width)/2,pressed,jornada720Legends,std::size(jornada720Legends),look);
-}
-
-void paintJornada820Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
-                             const DeviceControlView& view) {
-    if (!view.keyboard) return;
-    const auto& look = jornada820Look;
-    const int ox = (width - profile.width) / 2;
-    paintClamBase(canvas,profile,width,look,5,29,33,290,272,look.body*1.18f);
-    const SDL_Rect arrows{ox+486,273,143,43};
-    canvas.paint(arrows.x-1,arrows.y,arrows.x+arrows.w+1,arrows.y+arrows.h+1,
-        [&](float x,float y) { return canvas.edge(deviceRoundedDistance(arrows,5,x,y)); },
-        [&](float,float,Rgb) { return look.well; });
-    paintClamKeys(canvas,profile,ox,pressed,jornada820Legends,std::size(jornada820Legends),look,
-                  &jornada820ModifierLook,jornada820Modifier);
-
-    SDL_Rect pad = jornada820Touchpad;
-    pad.x += ox;
-    const SDL_Rect rim{pad.x-6,pad.y-5,pad.w+12,pad.h+10};
-    canvas.paint(rim.x,rim.y,rim.x+rim.w,rim.y+rim.h,
-        [&](float x,float y) { return canvas.edge(deviceRoundedDistance(rim,6,x,y)); },
-        [&](float,float y,Rgb) { return mix(Rgb{24,24,27},Rgb{89,87,83},clamp01((y-rim.y)/rim.h)); });
-    canvas.paint(pad.x,pad.y,pad.x+pad.w,pad.y+pad.h,
-        [&](float x,float y) { return canvas.edge(deviceRoundedDistance(pad,3,x,y)); },
-        [&](float x,float y,Rgb) { return Rgb{64,62,59}+Rgb{3,3,3}*speckle(x,y); });
-    for (size_t i = jornada820KeyCount; i < profile.count; ++i) {
-        const auto& button = profile.buttons[i];
-        SDL_Rect r = button.bounds;
-        r.x += ox;
-        const bool held = (pressed & deviceKeyBit(button.key)) != 0;
-        paintSilverKey(canvas,r,button.corner,held,button.icon,1,jornada820ModifierLook,false);
-    }
-
-    // Short grille slots follow the arcs on the right palm rest.
-    for (int row = -4; row <= 4; ++row) {
-        const float y = 369 + row * 6;
-        for (int slot = 0; slot < 5; ++slot) {
-            const float x = ox + 529 + slot * 15 - row * row * 1.4f;
-            canvas.paint(x-5,y-2,x+5,y+2,
-                [=,&canvas](float px,float py) { return canvas.edge(segment(px,py,x-3,y,x+3,y)-0.9f); },
-                [](float,float,Rgb) { return Rgb{18,19,23}; });
-        }
-    }
-}
 
 // MobilePro 790, from a colour photo: blue-grey charcoal body and hinge, light blue-grey keys
 // with dark print, Fn legends in blue and Alt in green.
@@ -6190,6 +6085,8 @@ class KeyInk {
         add({p,p},r*size,r*size,false);
         return *this;
     }
+    // How wide a letter is, a digit being 20 high.
+    static float wide(char c) {return width(c,false);}
     // Text centred on x: capitals and digits centred on y by their height, small letters by their bodies.
     KeyInk& text(const char* t, float x, float y, const Lettering& l) {
         const float k=l.height/20/size,kx=k*l.wide;
@@ -9376,21 +9273,554 @@ void paintZaurusSide(Canvas& canvas, const ZaurusKeysHeld& held, bool dark) {
     }
 }
 
+// Print on moulded keycaps: letters and the signs the letter shapes don't have, centred on a point.
+struct KeyPrint {
+    float height, weight;                      // a capital's height and its strokes' half width, strip units
+    float slant=0, wide=1;
+};
+unsigned nextSign(const char*& t) {
+    const auto* u=reinterpret_cast<const unsigned char*>(t);
+    if(u[0]<0x80) {++t;return u[0];}
+    if(u[0]<0xe0) {t+=2;return (u[0]&31u)<<6|(u[1]&63u);}
+    t+=3;
+    return (u[0]&15u)<<12|(u[1]&63u)<<6|(u[2]&63u);
+}
+int signCount(const char* t) {
+    int n=0;
+    while(*t) {nextSign(t);++n;}
+    return n;
+}
+// Adds a sign with its left edge at x to the ink, if there is one, and returns how wide it is. Measured on a grid
+// with a capital 20 high round y 0; w is the strokes' half width on it and k stretches it sideways.
+float inkSign(KeyInk* ink, unsigned c, float x, float k, float w, const KeyPrint& p) {
+    auto at=[&](float gx,float gy,float r=-1) {return KeyKnot{x+gx*k,gy-10,r};};
+    auto letter=[&](char base,float dx=0) {
+        const char t[2]={base,0};
+        if(ink)ink->text(t,x+(dx+KeyInk::wide(base)*0.5f)*k,base>='a' && base<='z' ? 3 : 0,{p.height,p.weight,p.wide,7});
+        return KeyInk::wide(base);
+    };
+    if(c=='"') {
+        // Set wider than the letters' own, to stay two strokes when small.
+        if(ink)ink->stroke({at(0.6f,0),at(0.6f,6)},w*0.85f).stroke({at(6.4f,0),at(6.4f,6)},w*0.85f);
+        return 7;
+    }
+    // A letter with its accent over the middle.
+    enum Accent {grave,acute,dots,ring,tilde,cedilla};
+    auto accented=[&](char base,Accent a) {
+        const float wide=base=='i' ? 5 : KeyInk::wide(base),m=wide*0.5f,up=base=='E' ? -6.4f : 0;
+        if(base!='i')letter(base);
+        else if(ink)ink->stroke({at(m,6),at(m,20)},w);
+        if(ink)switch(a) {
+            case grave: ink->stroke({at(m-2.6f,up-0.4f),at(m+1,up+3)},w);break;
+            case acute: ink->stroke({at(m+2.6f,up-0.4f),at(m-1,up+3)},w);break;
+            case dots: for(float d:{-3.f,3.f}){const auto q=at(m+d,1.6f);ink->dot(q.x,q.y,w*1.15f);}break;
+            case ring: {const auto q=at(m,0.4f);ink->arc(q.x,q.y,2.2f,0,360,w*0.8f);break;}
+            case tilde: ink->curve({at(m-4,2.8f),at(m-2,0.8f),at(m,1.7f),at(m+2,2.6f),at(m+4,0.6f)},w*0.9f);break;
+            case cedilla: ink->curve({at(m,20),at(m+1.8f,22.6f),at(m+0.6f,25),at(m-2,25)},w*0.9f);break;
+        }
+        return wide;
+    };
+    auto span=[&](float wide,auto draw) {
+        if(ink)draw();
+        return wide;
+    };
+    switch(c) {
+        case ' ': return 6;
+        case '|': return span(1,[&] {ink->stroke({at(0.5f,-1),at(0.5f,22)},w);});
+        case '^': return span(10,[&] {ink->stroke({at(0,7),at(5,0,0),at(10,7)},w);});
+        case '`': return span(4,[&] {ink->stroke({at(0,0),at(4,5)},w);});
+        case '~': return span(13,[&] {ink->curve({at(0,11.8f),at(3,8.6f),at(6.5f,10),at(10,11.4f),at(13,8.2f)},w);});
+        case '\\': return span(8,[&] {ink->stroke({at(0,0),at(8,20)},w);});
+        case '_': return span(15,[&] {ink->stroke({at(0,10),at(15,10)},w);});
+        case '[': case ']': return span(5,[&] {
+            const float a=c=='[' ? 5 : 0,b=5-a;
+            ink->stroke({at(a,-1),at(b,-1,0),at(b,21,0),at(a,21)},w);
+        });
+        case '{': case '}': return span(7,[&] {
+            const float a=c=='{' ? 7 : 0,m=3.5f,b=7-a;
+            ink->curve({at(a,-1),at(m,0.4f),at(m,7),at(b,10)},w).curve({at(a,21),at(m,19.6f),at(m,13),at(b,10)},w);
+        });
+        case 0xa3: return span(11,[&] {
+            ink->curve({at(10,3.6f),at(8.4f,0.7f),at(5.6f,0.2f),at(3.5f,3.2f),at(4,9),at(3.6f,15),at(0.6f,19.6f)},w)
+                .stroke({at(0.6f,19.6f),at(10.6f,19.6f)},w).stroke({at(0.8f,9.6f),at(8,9.6f)},w);
+        });
+        case 0x20ac: return span(12,[&] {
+            ink->curve({at(11.6f,3),at(8.6f,0.3f),at(5.2f,1),at(3,5),at(2.6f,10),at(3,15),at(5.2f,19),at(8.6f,19.7f),at(11.6f,17)},w)
+                .stroke({at(0,7.8f),at(9,7.8f)},w).stroke({at(0,12.2f),at(8.4f,12.2f)},w);
+        });
+        case 0xd7: return span(10,[&] {ink->stroke({at(0,5),at(10,15)},w).stroke({at(10,5),at(0,15)},w);});
+        case 0xf7: return span(13,[&] {
+            const auto a=at(6.5f,4.4f),b=at(6.5f,15.6f);
+            ink->stroke({at(0,10),at(13,10)},w).dot(a.x,a.y,w*1.4f).dot(b.x,b.y,w*1.4f);
+        });
+        case 0xb1: return span(12,[&] {ink->stroke({at(0,8),at(12,8)},w).stroke({at(6,2),at(6,14)},w).stroke({at(0,19),at(12,19)},w);});
+        case 0xb0: return span(6,[&] {const auto q=at(3,3);ink->arc(q.x,q.y,3,0,360,w);});
+        case 0xa8: return span(7,[&] {for(float d:{0.5f,6.5f}) {const auto q=at(d,2);ink->dot(q.x,q.y,w*1.2f);}});
+        case 0xb4: return span(4,[&] {ink->stroke({at(4,0),at(0,5)},w);});
+        case 0xa1: return span(1,[&] {const auto q=at(0.5f,6.6f);ink->dot(q.x,q.y,w*1.2f).stroke({at(0.5f,11),at(0.5f,25)},w);});
+        case 0xbf: return span(10,[&] {
+            const auto q=at(5,6.6f);
+            ink->dot(q.x,q.y,w*1.2f).curve({at(5,11),at(4.6f,14),at(1.4f,17),at(0.4f,21),at(2.6f,24.4f),at(6.6f,24.8f),at(9.6f,22)},w);
+        });
+        case 0xb5: return span(10,[&] {letter('u');ink->stroke({at(0,16),at(0,26)},w);});
+        case 0xdf: return span(10,[&] {
+            ink->curve({at(0,20),at(0,5),at(2.2f,0.8f),at(5.6f,0.4f),at(8.2f,3),at(7.4f,6.8f),at(5.4f,8.8f),at(8.8f,11.6f),at(9.8f,15.6f),at(7.4f,19.4f),at(3.6f,19.6f)},w);
+        });
+        case 0xa7: return span(9,[&] {
+            ink->curve({at(8.4f,2.8f),at(6.6f,0.4f),at(3.2f,0.4f),at(1.2f,2.8f),at(2.6f,5.8f),at(7.4f,9.4f),at(8.8f,12.8f),at(6.8f,15)},w)
+                .curve({at(2.4f,5.6f),at(0.4f,8),at(1.6f,11),at(6.6f,14.6f),at(8,17.4f),at(6.4f,20.4f),at(2.8f,20.6f),at(0.8f,18.4f)},w);
+        });
+        case 0xf0: return span(10,[&] {
+            letter('o');
+            ink->curve({at(10,13),at(8.8f,7),at(6,2.6f),at(2.6f,0)},w).stroke({at(2,4.6f),at(8.2f,0.8f)},w);
+        });
+        case 0x2191: return span(9,[&] {ink->stroke({at(4.5f,20),at(4.5f,0)},w).stroke({at(0,6),at(4.5f,0,0),at(9,6)},w);});
+        case 0x2193: return span(9,[&] {ink->stroke({at(4.5f,0),at(4.5f,20)},w).stroke({at(0,14),at(4.5f,20,0),at(9,14)},w);});
+        case 0xe4: return accented('a',dots);
+        case 0xf6: return accented('o',dots);
+        case 0xfc: return accented('u',dots);
+        case 0xe0: return accented('a',grave);
+        case 0xe5: return accented('a',ring);
+        case 0xe7: return accented('c',cedilla);
+        case 0xe8: return accented('e',grave);
+        case 0xe9: return accented('e',acute);
+        case 0xec: return accented('i',grave);
+        case 0xf1: return accented('n',tilde);
+        case 0xf2: return accented('o',grave);
+        case 0xf9: return accented('u',grave);
+        case 0xc8: return accented('E',grave);
+        default: return c<0x80 ? letter(char(c)) : 0;
+    }
+}
+constexpr float keyPrintGap=5;
+float keyPrintWidth(const char* text, const KeyPrint& p) {
+    float all=-keyPrintGap;
+    while(*text)all+=inkSign(nullptr,nextSign(text),0,p.wide,0,p)+keyPrintGap;
+    return all*p.wide*p.height/20;
+}
+// Centred on x and y by its capitals' height, a lone punctuation mark by what shows of it.
+void paintKeyPrint(Canvas& canvas, const char* text, float x, float y, const KeyPrint& p, Rgb colour, bool held=false) {
+    if(!*text)return;
+    const float size=p.height/20,half=keyPrintWidth(text,p)*0.5f;
+    if(x+half+4<canvas.clipLeft || x-half-4>canvas.clipRight || y+p.height<canvas.clipTop || y-p.height>canvas.clipBottom)return;
+    const char c=text[1] ? 0 : *text;
+    const float lift=c=='\'' || c=='"' ? 7 : c==',' ? -11 : c=='.' ? -9.5f : c==';' ? -4.5f : c==':' ? -2 : c=='`' ? 7 : 0;
+    float w=p.weight/size;
+    auto print=p;
+    if(c && std::strchr("',.;:\"",c)) {w*=1.3f;print.weight*=1.3f;}
+    KeyInk ink(canvas,x,y+lift*size,size,0,p.slant);
+    float pen=-half/size;
+    while(*text)pen+=(inkSign(&ink,nextSign(text),pen,p.wide,w,print)+keyPrintGap)*p.wide;
+    ink.paint(colour,held);
+}
+// The same with its left or right end at x.
+void paintKeyPrintFrom(Canvas& canvas, const char* text, float x, float y, const KeyPrint& p, Rgb colour, bool held=false) {
+    paintKeyPrint(canvas,text,x+keyPrintWidth(text,p)*0.5f,y,p,colour,held);
+}
+void paintKeyPrintTo(Canvas& canvas, const char* text, float x, float y, const KeyPrint& p, Rgb colour, bool held=false) {
+    paintKeyPrint(canvas,text,x-keyPrintWidth(text,p)*0.5f,y,p,colour,held);
+}
+
+// A moulded keycap seen from above: a face with a slope down each side to the foot, the foot of one key a hair from
+// the next. The light is from above left, so the slopes go darker from the left and top round to the foot.
+struct MouldLook {
+    Rgb cap;
+    float left, top, right, bottom;            // how wide each slope is
+    float bow=0;                               // how far the face's lower edge bows down
+    float corner=2, faceCorner=3, soft=0.8f;   // the foot's corners, the face's, and how soft its edge is
+    float gap=0.7f, rim=1.2f;                  // from the key's bounds to its foot, and the dark line round that
+    float shadeLeft=0.9f, shadeTop=1.12f, shadeRight=0.72f, shadeBottom=0.6f, dish=0.05f;
+    Rgb hole{10,10,12};
+};
+float roundedBox(float x0, float y0, float x1, float y1, float r, float x, float y) {
+    r=std::min({r,(x1-x0)*0.5f,(y1-y0)*0.5f});
+    const float dx=std::fabs(x-(x0+x1)*0.5f)-(x1-x0)*0.5f+r,dy=std::fabs(y-(y0+y1)*0.5f)-(y1-y0)*0.5f+r;
+    return std::hypot(std::max(dx,0.f),std::max(dy,0.f))+std::min(std::max(dx,dy),0.f)-r;
+}
+// lower is the lower half of a two-row Enter, w 0 for none: a second cap running up into the first.
+void paintMould(Canvas& canvas, const SDL_Rect& b, const SDL_Rect& lower, const MouldLook& m, bool held) {
+    struct Cap {float x0,y0,x1,y1;} caps[2]={{b.x+m.gap,b.y+m.gap,b.x+b.w-m.gap,b.y+b.h-m.gap},{}};
+    const int n=lower.w>0 ? 2 : 1;
+    if(n==2)caps[1]={lower.x+m.gap,b.y+m.gap,lower.x+lower.w-m.gap,lower.y+lower.h-m.gap};
+    const float x0=std::min(caps[0].x0,caps[n-1].x0),x1=std::max(caps[0].x1,caps[n-1].x1),y0=caps[0].y0,y1=std::max(caps[0].y1,caps[n-1].y1);
+    if(x1+3<canvas.clipLeft || x0-3>canvas.clipRight || y1+3<canvas.clipTop || y0-3>canvas.clipBottom)return;
+    auto foot=[&](float x,float y) {
+        const float d=roundedBox(caps[0].x0,caps[0].y0,caps[0].x1,caps[0].y1,m.corner,x,y);
+        return n==1 ? d : std::min(d,roundedBox(caps[1].x0,caps[1].y0,caps[1].x1,caps[1].y1,m.corner,x,y));
+    };
+    auto face=[&](const Cap& c,float x,float y) {
+        const float fx0=c.x0+m.left,fx1=c.x1-m.right,fy0=c.y0+m.top,fy1=c.y1-m.bottom;
+        const float u=std::min(1.f,std::fabs(x-(fx0+fx1)*0.5f)/((fx1-fx0)*0.5f));
+        return roundedBox(fx0,fy0,fx1,fy1+m.bow*(1-u*u),m.faceCorner,x,y);
+    };
+    if(m.rim>0)canvas.paint(x0-m.rim-1,y0-m.rim-1,x1+m.rim+1,y1+m.rim+1,[&](float x,float y) {return canvas.edge(foot(x,y)-m.rim);},
+                            [&](float,float,Rgb) {return m.hole;});
+    const float soft=std::max(m.soft,0.5f/canvas.s);
+    canvas.paint(x0-1,y0-1,x1+1,y1+1,[&](float x,float y) {return canvas.edge(foot(x,y));},[&](float x,float y,Rgb) {
+        float d=face(caps[0],x,y);
+        const Cap* c=&caps[0];
+        if(n==2) {
+            const float e=face(caps[1],x,y);
+            if(e<d) {d=e;c=&caps[1];}
+        }
+        const float on=clamp01(0.5f-d/(2*soft));
+        const float mid=(c->x0+m.left+c->x1-m.right)*0.5f,u=(x-mid)/((c->x1-c->x0)*0.5f),t=clamp01((y-y0)/(y1-y0));
+        Rgb top=m.cap*(1.05f-0.08f*t-m.dish*u*u);
+        if(on<1) {
+            // Which slope this is: the one it's furthest down, blended a little along the mitre.
+            const float a[4]={(c->x0+m.left-x)/std::max(0.1f,m.left),(c->y0+m.top-y)/std::max(0.1f,m.top),
+                              (x-c->x1+m.right)/std::max(0.1f,m.right),(y-c->y1+m.bottom)/std::max(0.1f,m.bottom)};
+            const float s[4]={m.shadeLeft,m.shadeTop,m.shadeRight,m.shadeBottom};
+            const float far=std::max({a[0],a[1],a[2],a[3]});
+            float all=0,shade=0;
+            for(int i=0;i<4;++i) {
+                const float k=clamp01(1-(far-a[i])*7);
+                all+=k;shade+=k*s[i];
+            }
+            top=mix(m.cap*(shade/all*(1.04f-0.1f*clamp01(far))),top,on);
+        }
+        top=top+Rgb{1.6f,1.6f,1.6f}*speckle(x,y);
+        return held ? top*0.78f : top;
+    });
+}
+
+// Paints a picture at rest, kept for each of the last two canvases (a lid and its keyboard), then the held keys'
+// patches over it, so a press only paints those. picture tells pictures of the same size apart.
+template <class Paint>
+void paintRested(Canvas& canvas, int picture, const std::vector<SDL_Rect>& held, Paint paint) {
+    struct Rest {
+        int picture;
+        float s;
+        int w, h;
+        std::vector<Rgb> pixels;
+    };
+    thread_local std::vector<Rest> rests;
+    // What the canvas starts as, under the patches' soft edges. It's one colour all over.
+    const Rgb blank=canvas.pixels.empty() ? Rgb{0,0,0} : canvas.pixels[0];
+    size_t at=0;
+    while(at<rests.size() && !(rests[at].picture==picture && rests[at].s==canvas.s && rests[at].w==canvas.w && rests[at].h==canvas.h))++at;
+    if(at==rests.size()) {
+        paint(false);
+        if(rests.size()==2) {rests.erase(rests.begin());--at;}
+        rests.push_back({picture,canvas.s,canvas.w,canvas.h,canvas.pixels});
+    } else canvas.pixels=rests[at].pixels;
+    for(const auto& r:held) {
+        canvas.clipLeft=r.x-2;canvas.clipRight=r.x+r.w+2;canvas.clipTop=r.y-2;canvas.clipBottom=r.y+r.h+2;
+        canvas.paint(canvas.clipLeft,canvas.clipTop,canvas.clipRight,canvas.clipBottom,[](float,float) {return 1.f;},
+                     [&](float,float,Rgb) {return blank;});
+        paint(true);
+    }
+    canvas.clipLeft=canvas.clipTop=-1e9f;
+    canvas.clipRight=canvas.clipBottom=1e9f;
+}
+
+// The HP Jornada 720, 728 and 820's legends. corner is the yellow Fn sign at the upper right, pad the number pad's
+// small sign at the lower right.
+enum class JornadaMark { none, hot, back, enter, shift, capsShift, numCtrl, window, up, down, left, right, record };
+struct JornadaLegend {
+    const char* face;
+    const char* upper="";
+    const char* corner="";
+    const char* pad="";
+    JornadaMark mark=JornadaMark::none;
+    ClamInk ink=ClamInk::plain;
+    int icon=0;
+};
+using JM=JornadaMark;
+const JornadaLegend jornada720Print[]={
+    {"esc"},{"","","","",JM::hot,CI::plain,0},{"","","","",JM::hot,CI::plain,1},{"","","","",JM::hot,CI::plain,2},{"","","","",JM::hot,CI::plain,3},
+    {"","","","",JM::hot,CI::plain,4},{"","","","",JM::hot,CI::plain,5},{"","","","",JM::hot,CI::plain,6},{"","","","",JM::hot,CI::plain,7},
+    {"","","","",JM::hot,CI::plain,8},{"","","","",JM::hot,CI::plain,9},{"","","","",JM::hot,CI::plain,10},{"on/off"},
+    {"1","!","~"},{"2","@","`"},{"3","#","\xc2\xa3"},{"4","$","\xe2\x82\xac"},{"5","%"},{"6","^"},{"7","&","","7"},{"8","*","","8"},
+    {"9","(","","9"},{"0",")","","/"},{"-","_"},{"=","+"},{"","","","",JM::back},
+    {"","","","",JM::record},{"Q"},{"W"},{"E"},{"R"},{"T"},{"Y","","","4"},{"U","","","5"},{"I","","","6"},{"O","","","\xc3\x97"},
+    {"P","","{"},{"\\","|","}"},{"enter","","","",JM::enter},
+    {"tab"},{"A"},{"S"},{"D"},{"F"},{"G"},{"H","","","1"},{"J","","","2"},{"K","","","3"},{"L","","","-"},{";",":","["},{"'","\"","]"},
+    {"shift","","","",JM::capsShift},{"Z"},{"X"},{"C"},{"V"},{"B"},{"N","","","0"},{"M","","",","},{",","<","","."},{".",">","","+"},
+    {"pg up","","","",JM::up,CI::fn},{"shift","","","",JM::shift},
+    {"ctrl","","","",JM::numCtrl},{"","","","",JM::window},{"alt","","","",JM::none,CI::alt},{"fn","","","",JM::none,CI::lock},{""},{"/","?"},
+    {"del"},{"home","","","",JM::left,CI::fn},{"pg dn","","","",JM::down,CI::fn},{"end","","","",JM::right,CI::fn},
+};
+static_assert(std::size(jornada720Print)==size_t(jornada720KeyCount));
+const JornadaLegend jornada820Print[]={
+    {"Esc"},{"","","","",JM::hot,CI::plain,0},{"","","","",JM::hot,CI::plain,1},{"","","","",JM::hot,CI::plain,2},{"","","","",JM::hot,CI::plain,3},
+    {"","","","",JM::hot,CI::plain,4},{"","","","",JM::hot,CI::plain,5},{"","","","",JM::hot,CI::plain,6},{"","","","",JM::hot,CI::plain,7},
+    {"","","","",JM::hot,CI::plain,8},{"","","","",JM::hot,CI::plain,9},{"","","","",JM::hot,CI::plain,10},{"On/Off"},
+    {"1","!"},{"2","@"},{"3","#","\xc2\xa3"},{"4","$","\xe2\x82\xac"},{"5","%"},{"6","^"},{"7","&"},{"8","*"},{"9","("},{"0",")"},
+    {"-","_"},{"=","+"},{"","","","",JM::back},
+    {"Q"},{"W"},{"E"},{"R"},{"T"},{"Y"},{"U"},{"I"},{"O"},{"P"},{"[","{"},{"]","}"},{"\\","|"},
+    {"Tab"},{"A"},{"S"},{"D"},{"F"},{"G"},{"H"},{"J"},{"K"},{"L"},{";",":"},{"'","\""},{"Enter","","","",JM::enter},
+    {"Shift","","","",JM::capsShift},{"Z"},{"X"},{"C"},{"V"},{"B"},{"N"},{"M"},{",","<"},{".",">"},{"/","?"},{"Shift","","","",JM::shift},
+    {"Ctrl","","","",JM::numCtrl},{"","","","",JM::window},{"Alt","","","",JM::none,CI::alt},{"`","~"},{""},
+    {"Fn","","","",JM::none,CI::lock},{"Del"},
+    {"PgUp","","","",JM::up,CI::fn},{"Home","","","",JM::left,CI::fn},{"PgDn","","","",JM::down,CI::fn},{"End","","","",JM::right,CI::fn},
+};
+static_assert(std::size(jornada820Print)==size_t(jornada820KeyCount));
+
+// The 720's hot keys: web, mail, voice recorder, contacts, tasks, calendar, home menu, papers, then a key, an X and a
+// W in boxes. About 17 by 13 units.
+void inkJornada720Icon(Canvas& canvas, int icon, float x, float y, Rgb colour, bool held) {
+    KeyInk m(canvas,x,y);
+    const float w=0.55f;
+    switch(icon) {
+        case 0:
+            m.arc(0,0,6,0,360,0.7f).stroke({{-6,0},{6,0}},w);
+            m.curve({{0,-6},{-2.9f,-3},{-2.9f,3},{0,6}},w).curve({{0,-6},{2.9f,-3},{2.9f,3},{0,6}},w);
+            break;
+        case 1: m.stroke({{-8.4f,-5.8f},{8.4f,-5.8f},{8.4f,5.8f},{-8.4f,5.8f}},0.8f,-1,true).stroke({{-8,-5.4f},{0,1.2f},{8,-5.4f}},w)
+                 .stroke({{-8,5.4f},{-2.2f,-0.4f}},w).stroke({{8,5.4f},{2.2f,-0.4f}},w);break;
+        case 2: m.stroke({{-8.4f,-5.8f},{8.4f,-5.8f},{8.4f,5.8f},{-8.4f,5.8f}},0.8f,-1,true).dot(-4.4f,-0.6f,0.9f).dot(4.4f,-0.6f,0.9f)
+                 .stroke({{-1.4f,-0.6f},{1.4f,-0.6f}},0.9f).stroke({{-5,5},{-4,3},{4,3},{5,5}},w);break;
+        case 3:
+            m.stroke({{-8,-6.2f},{8,-6.2f},{8,6.2f},{-8,6.2f}},0.8f,-1,true).stroke({{-0.6f,-6},{-0.6f,6}},w).fill({{-6.2f,-4.2f},{-2.6f,-4.2f},{-2.6f,-0.4f},{-6.2f,-0.4f}});
+            for(float v:{-3.6f,-1.2f,1.2f,3.6f})m.stroke({{1.6f,v},{6,v}},0.5f);
+            break;
+        case 4: m.stroke({{-5.4f,-5.4f},{5.4f,-5.4f},{5.4f,6.4f},{-5.4f,6.4f}},0.8f,-1,true).fill({{-2.8f,-6.9f},{2.8f,-6.9f},{2.8f,-4.2f},{-2.8f,-4.2f}})
+                 .stroke({{-2.6f,1},{-0.8f,3.2f},{2.8f,-1.8f}},0.9f);break;
+        case 5:
+            m.stroke({{-7.6f,-6},{7.6f,-6},{7.6f,6.2f},{-7.6f,6.2f}},0.7f,-1,true).fill({{-7.6f,-6},{7.6f,-6},{7.6f,-3.4f},{-7.6f,-3.4f}});
+            for(float u:{-3.8f,0.f,3.8f})m.stroke({{u,-3},{u,6}},0.45f);
+            for(float v:{-0.2f,3.f})m.stroke({{-7.4f,v},{7.4f,v}},0.45f);
+            break;
+        case 6:
+            m.arc(-5.4f,-3.2f,3.2f,0,360,0.65f).stroke({{-5.4f,-4.8f},{-5.4f,-3.2f},{-4,-3.2f}},0.45f);
+            m.stroke({{-2,-5.4f},{5.2f,-6.4f},{6.6f,4.2f},{-4,6.2f},{-4.6f,1.4f}},0.65f).stroke({{-0.2f,-2.4f},{3.6f,-2.9f}},0.5f)
+             .stroke({{0.2f,0.2f},{4,-0.3f}},0.5f).stroke({{0.6f,2.8f},{3.4f,2.4f}},0.5f).stroke({{5.4f,1.2f},{8.4f,-5.4f}},0.9f);
+            break;
+        case 7:
+            m.stroke({{-8,-1.6f},{-1,-6.4f},{4.4f,-3},{-2.6f,2}},0.65f,-1,true).stroke({{-8,0.8f},{-2.6f,4.4f},{4.4f,-0.6f}},0.55f)
+             .stroke({{-8,3},{-2.6f,6.6f},{4.4f,1.6f}},0.55f).stroke({{-4.4f,-1.8f},{-0.6f,-4.2f}},0.45f).stroke({{-2.4f,-0.6f},{1.4f,-3}},0.45f)
+             .stroke({{0.2f,0.4f},{9,-4.4f}},1);
+            break;
+        case 8:
+            m.stroke({{-6.4f,-6.4f},{6.4f,-6.4f},{6.4f,6.4f},{-6.4f,6.4f}},0.75f,-1,true).arc(1.8f,-2,2.3f,0,360,1)
+             .stroke({{0.2f,-0.2f},{-4,4.2f}},0.95f).stroke({{-2.4f,2.6f},{-1,3.8f}},0.6f);
+            break;
+        default:
+            m.stroke({{-6.4f,-6.4f},{6.4f,-6.4f},{6.4f,6.4f},{-6.4f,6.4f}},0.75f,-1,true).text(icon==9 ? "X" : "W",0,0,{icon==9 ? 7.6f : 7.2f,1.05f,icon==9 ? 1.1f : 0.95f});
+    }
+    m.paint(colour,held);
+}
+// The 820's: tilted little pictures for writing, web, calendar, contacts, tasks and three papers, then the home menu,
+// the voice recorder and a telephone.
+void inkJornada820Icon(Canvas& canvas, int icon, float x, float y, Rgb colour, Rgb cap, bool held) {
+    KeyInk m(canvas,x,y,1,icon<8 ? -0.42f : 0),cut(canvas,x,y,1,icon<8 ? -0.42f : 0);
+    const float w=0.5f;
+    auto sheet=[&](float x0,float y0,float x1,float y1) {m.fill({{x0,y0},{x1,y0},{x1,y1},{x0,y1}});};
+    switch(icon) {
+        case 0: sheet(-4,-6,4,5);cut.stroke({{-2,-3},{2,-3}},w).stroke({{-2,-0.6f},{2,-0.6f}},w);m.stroke({{-1.4f,3.4f},{7,6.4f}},1);break;
+        case 1: {
+            KeyInk globe(canvas,x,y);
+            globe.arc(0,0,5.6f,0,360,0.95f).stroke({{-5.4f,0},{5.4f,0}},0.7f).curve({{0,-5.6f},{-2.7f,-2.8f},{-2.7f,2.8f},{0,5.6f}},0.65f).curve({{0,-5.6f},{2.7f,-2.8f},{2.7f,2.8f},{0,5.6f}},0.65f);
+            globe.paint(colour,held);
+            return;
+        }
+        case 2: sheet(-5,-6.4f,5,-4);sheet(-4.4f,-2.4f,4.4f,6);for(float v:{0.2f,3.f})cut.stroke({{-3.4f,v},{3.4f,v}},w);for(float u:{-1.6f,1.6f})cut.stroke({{u,-2},{u,5.6f}},w);break;
+        case 3: sheet(-3.6f,-5.4f,5,5.4f);m.fill({{-7.4f,1},{-3,-3},{-3,5}});for(float v:{-2.8f,0.f,2.8f})cut.stroke({{-1.2f,v},{3.2f,v}},w);break;
+        case 4: sheet(-4.6f,-4.6f,4.6f,6.4f);sheet(-2.4f,-6.6f,2.4f,-5);cut.stroke({{-2.2f,1},{-0.4f,3.2f},{2.6f,-1.6f}},0.75f);break;
+        case 5: case 6:
+            m.stroke({{-5,-6},{5,-6},{5,6},{-5,6}},1.2f,-1,true);
+            for(float v:{-2.6f,0.f,2.6f})m.stroke({{-2.6f,v},{icon==5 ? 2.6f : 1,v}},w);
+            if(icon==6)m.stroke({{-7.6f,-2.6f},{0.6f,3.4f}},0.9f);
+            break;
+        case 7: m.stroke({{-7,-4.6f},{1,-4.6f},{1,3.4f},{-7,3.4f}},1.1f,-1,true).stroke({{3,-3},{7,-3},{7,6},{-2,6}},0.9f);break;
+        case 8:
+            m.arc(-5,-4,2.6f,0,360,1).fill({{-2.2f,-4.6f},{4.4f,-5.6f},{5.6f,4.6f},{-3.6f,6}}).stroke({{5.4f,1},{8.6f,-5.6f}},0.95f);
+            cut.stroke({{0,-2},{2.8f,-2.4f}},w).stroke({{-0.2f,0.6f},{3.2f,0.2f}},w).stroke({{-0.4f,3.2f},{3.4f,2.8f}},w);
+            break;
+        case 9: sheet(-7.6f,-5,7.6f,5);cut.dot(-3.8f,-1,1.2f).dot(3.8f,-1,1.2f).stroke({{-1.2f,-1},{1.2f,-1}},0.8f).stroke({{-4,3.2f},{4,3.2f}},w);break;
+        default:
+            m.curve({{-8,-2},{-6.6f,-5},{0,-6},{6.6f,-5},{8,-2}},1.4f).fill({{-5.2f,-3.2f},{5.2f,-3.2f},{8,6},{-8,6}});
+            cut.arc(0,1.4f,2.4f,0,360,0.7f);
+    }
+    m.paint(colour,held);
+    cut.paint(held ? cap*0.78f : cap);
+}
+
+// One machine's caps and where its print goes.
+struct JornadaPrintLook {
+    MouldLook cap, command, space;
+    Rgb ink, yellow, teal;
+    bool big;                                  // the 820: larger keys, slanted print at the upper left
+};
+void paintJornadaKeys(Canvas& canvas, const DeviceControlProfile& profile, int ox, DeviceKeyMask pressed, const JornadaLegend* print, size_t count,
+                      const JornadaPrintLook& look, bool (*command)(size_t)) {
+    const bool big=look.big;
+    const float slant=big ? 0.2f : 0;
+    const float word=big ? 8.2f : 9,heavy=big ? 0.9f : 1;
+    for(size_t i=0;i<count;++i) {
+        const auto& l=print[i];
+        SDL_Rect b=profile.buttons[i].bounds;
+        b.x+=ox;
+        if(b.x+b.w+3<canvas.clipLeft || b.x-3>canvas.clipRight || b.y+b.h+3<canvas.clipTop || b.y-3>canvas.clipBottom)continue;
+        const bool held=(pressed&deviceKeyBit(profile.buttons[i].key))!=0;
+        const float x=b.x,y=b.y,r=b.x+b.w,low=b.y+b.h;
+        if(l.mark==JM::record) {
+            // A flat plate with the button in it.
+            paintMould(canvas,b,{0,0,0,0},MouldLook{look.cap.cap*0.72f,0,0,0,0},false);
+            KeyInk(canvas,x+b.w*0.5f,y+12).dot(0,0,4.6f).paint(Rgb{22,20,22});
+            KeyInk(canvas,x+b.w*0.5f,y+12).dot(0,0,3.2f).paint(Rgb{138,40,38},held);
+            continue;
+        }
+        const bool space=!*l.face && l.mark==JM::none;
+        MouldLook m=space ? look.space : command && command(i) ? look.command : look.cap;
+        if(b.h<33) {m.bottom*=0.8f;if(!big)m.bottom=5;}
+        paintMould(canvas,b,{0,0,0,0},m,held);
+        const Rgb ink=l.ink==CI::fn || l.ink==CI::alt ? look.teal : l.ink==CI::lock ? look.yellow : look.ink;
+        // The middle of the cap's face.
+        const float cx=(x+m.left+r-m.right)*0.5f,cy=(y+m.top+low-m.bottom)*0.5f;
+        auto words=[&](const char* t,float tx,float ty,float h,Rgb c) {paintKeyPrintFrom(canvas,t,tx,ty,{h,h*0.105f*heavy,slant,0.92f},c,held);};
+        const float left=x+(big ? 6 : 5);
+        switch(l.mark) {
+            case JM::hot:
+                if(big)inkJornada820Icon(canvas,l.icon,cx,cy-0.4f,look.ink,m.cap,held);
+                else inkJornada720Icon(canvas,l.icon,cx,cy,look.ink,held);
+                continue;
+            case JM::back: {
+                const float s=big ? 0.62f : 1,ax=big ? x+17 : cx-1,ay=big ? y+22 : y+13;
+                KeyInk(canvas,ax,ay,s).fill({{-13,0},{-3,-6.4f},{-3,-2.6f},{12,-2.6f},{12,2.6f},{-3,2.6f},{-3,6.4f}}).paint(look.ink,held);
+                continue;
+            }
+            case JM::enter: {
+                const float ty=big ? y+12 : y+17.5f,ax=big ? x+47 : x+20,ay=big ? y+13.6f : y+33;
+                words(l.face,big ? left : x+4,ty,big ? word : 8.4f,ink);
+                const float s=big ? 0.66f : 1;
+                KeyInk(canvas,ax,ay,s).stroke({{7,-5.6f},{7,0},{-1,0}},1.15f).fill({{-8.4f,0},{-0.6f,-4.6f},{-0.6f,4.6f}}).paint(ink,held);
+                continue;
+            }
+            case JM::shift: case JM::capsShift: {
+                const float ty=big ? y+13 : y+(l.mark==JM::capsShift || !big ? 20 : 18);
+                words(l.face,left,ty,word,ink);
+                const float ax=left+keyPrintWidth(l.face,{word,1,0,0.92f})+(big ? 9 : 8);
+                if(!big || l.mark==JM::shift)
+                    KeyInk(canvas,ax,ty-0.4f,big ? 0.8f : 1).stroke({{0,-5.2f},{5.2f,0},{2.3f,0},{2.3f,4.4f},{-2.3f,4.4f},{-2.3f,0},{-5.2f,0}},0.75f,-1,true).paint(ink,held);
+                break;
+            }
+            case JM::numCtrl: words(l.face,left,big ? y+13 : y+20,word,ink);break;
+            case JM::window: {
+                // Four leaning panes.
+                KeyInk p(canvas,big ? x+15 : cx,big ? y+15 : y+14,big ? 0.95f : 1,0,0.14f);
+                for(float u:{-5.6f,0.5f})for(float v:{-5.4f,0.5f})p.fill({{u,v+0.3f},{u+5,v-0.5f},{u+5,v+4.5f},{u,v+5.3f}});
+                p.paint(ink,held);
+                continue;
+            }
+            case JM::up: case JM::down: case JM::left: case JM::right: {
+                const float a=l.mark==JM::up ? -1.5708f : l.mark==JM::down ? 1.5708f : l.mark==JM::left ? 3.14159f : 0;
+                KeyInk(canvas,big ? x+13 : cx-4,big ? y+9 : y+8,1,a).fill({{5,0},{-4,-3.8f},{-4,3.8f}}).paint(look.ink,held);
+                if(big)paintKeyPrintTo(canvas,l.face,r-m.right-1.5f,low-m.bottom-5.4f,{6.6f,0.7f,slant,0.92f},ink,held);
+                else paintKeyPrint(canvas,l.face,cx,y+20.5f,{8,0.9f,0,0.9f},ink,held);
+                continue;
+            }
+            default: {
+                const bool sign=signCount(l.face)==1;
+                if(!*l.face)break;
+                if(!sign) {
+                    if(b.h<33)paintKeyPrint(canvas,l.face,cx,cy+(big ? -1 : 0.4f),{big ? 7.6f : 7.8f,0.82f,slant,0.92f},ink,held);
+                    else words(l.face,left,big ? y+12 : y+19,word,ink);
+                } else if(*l.upper) {
+                    const float tx=x+(big ? 11.4f : 11.6f);
+                    paintKeyPrint(canvas,l.upper,tx,y+(big ? 10 : 8),{big ? 7.6f : 7.2f,big ? 0.82f : 0.78f,slant},ink,held);
+                    paintKeyPrint(canvas,l.face,tx-(big ? 0.8f : 0),y+(big ? 23.6f : 20),{big ? 8.4f : 8.6f,big ? 1 : 1.15f,slant},ink,held);
+                } else if(big)paintKeyPrint(canvas,l.face,x+12.4f,y+12,{9.6f,1.1f,slant,1.1f},ink,held);
+                else paintKeyPrint(canvas,l.face,x+b.w*0.38f,y+17.6f,{11.6f,1.15f,0,1.05f},ink,held);
+            }
+        }
+        if(l.mark==JM::capsShift || l.mark==JM::numCtrl) {
+            // Caps lock and number lock on Fn.
+            const bool caps=l.mark==JM::capsShift;
+            if(big) {
+                paintKeyPrintTo(canvas,caps ? "Caps" : "Num",r-m.right-2,low-m.bottom-12.4f,{6.4f,0.68f,slant,0.92f},look.yellow,held);
+                paintKeyPrintTo(canvas,"Lock",r-m.right-2,low-m.bottom-4.6f,{6.4f,0.68f,slant,0.92f},look.yellow,held);
+            } else {
+                paintKeyPrintTo(canvas,caps ? "caps" : "num",r-m.right-9.4f,y+8,{7.8f,0.82f,0,0.92f},look.yellow,held);
+                KeyInk(canvas,r-m.right-4.4f,y+8).stroke({{-2.9f,-0.6f},{2.9f,-0.6f},{2.9f,4},{-2.9f,4}},0.65f,-1,true).arc(0,-1.4f,2,180,360,0.6f).dot(0,1.7f,0.7f).paint(look.yellow,held);
+            }
+        }
+        if(*l.corner)paintKeyPrint(canvas,l.corner,x+b.w*(big ? 0.7f : 0.64f),y+(big ? 10 : 8),{7.4f,0.74f,slant},look.yellow,held);
+        if(*l.pad)paintKeyPrint(canvas,l.pad,x+b.w*0.7f,low-3.8f,{5.2f,0.55f,0.16f},look.ink,held);
+    }
+}
+
+void paintJornada720Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
+                             const DeviceControlView& view, const ClamKeyboardLook& look) {
+    if(!view.keyboard)return;
+    const bool light=profile.style==DeviceControlStyle::jornada728;
+    const int ox=(width-profile.width)/2;
+    paintClamBase(canvas,profile,width,look,5,26,30,252,0,look.body);
+    MouldLook cap{light ? Rgb{126,131,139} : Rgb{76,77,82},3.4f,0.8f,6.4f,7.4f,0.6f,2,3.4f,0.7f,-1.6f,1};
+    cap.shadeRight=0.78f;
+    const JornadaPrintLook print{cap,cap,cap,Rgb{240,241,244},light ? Rgb{250,226,112} : Rgb{226,204,96},light ? Rgb{150,222,246} : Rgb{104,204,232},false};
+    // The first three hot keys' Alt marks on the deck above them: a swirl, a screen and a speaker.
+    KeyInk marks(canvas,ox,29.6f,0.8f);
+    auto at=[&](size_t i) {const auto& b=profile.buttons[i].bounds;return (b.x+b.w*0.5f-2)/0.8f;};
+    const float a=at(1),c=at(2),e=at(3);
+    marks.curve({{a+5,-4},{a+1,-4},{a-4,-0.6f},{a-4.6f,2.8f},{a-1,3.4f},{a+2.8f,0.6f},{a+4,-3.4f}},0.55f).curve({{a-2.6f,2},{a,-0.6f},{a+3,-2.6f}},0.5f);
+    marks.stroke({{c-4.4f,-4},{c+4.4f,-4},{c+4.4f,2},{c-4.4f,2}},0.55f,-1,true).stroke({{c-3,3.8f},{c+3,3.8f}},0.6f);
+    marks.stroke({{e-4,-1.6f},{e-1.4f,-1.6f},{e+3,-4.2f},{e+3,4.2f},{e-1.4f,1.6f},{e-4,1.6f}},0.55f,-1,true);
+    marks.paint(print.teal);
+    paintJornadaKeys(canvas,profile,ox,pressed,jornada720Print,std::size(jornada720Print),print,nullptr);
+}
+
+bool jornada820Command(size_t key) {
+    return key==0 || key==12 || key==25 || key==39 || key==51 || key==52 || (key>=63 && key!=67 && key!=68);
+}
+// From a photo of one from above: a slate blue case, taupe keys and blue-grey command keys with slanted white print,
+// a pale space bar, and the touchpad in a sloping surround over two grey buttons.
+void paintJornada820Controls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed,
+                             const DeviceControlView& view) {
+    if(!view.keyboard)return;
+    const auto& look=jornada820Look;
+    const int ox=(width-profile.width)/2;
+    paintClamBase(canvas,profile,width,look,5,29,32,288,272,look.body*1.18f);
+    const SDL_Rect arrows{ox+487,270,145,44};
+    canvas.paint(arrows.x-1,arrows.y,arrows.x+arrows.w+1,arrows.y+arrows.h+1,[&](float x,float y) {return canvas.edge(deviceRoundedDistance(arrows,6,x,y));},
+                 [&](float,float,Rgb) {return look.well;});
+    MouldLook cap{Rgb{118,111,99},2.6f,1.2f,4.6f,5,0,3,4,1.5f,-0.4f,1.2f};
+    cap.shadeLeft=1.06f;cap.shadeTop=1.14f;cap.shadeRight=0.86f;cap.shadeBottom=0.62f;
+    MouldLook command=cap,space=cap;
+    command.cap=Rgb{97,103,118};space.cap=Rgb{150,146,137};
+    const JornadaPrintLook print{cap,command,space,Rgb{242,240,232},Rgb{232,200,84},Rgb{112,196,226},true};
+    // Blank plates level with the case fill the corners left of Q and beside the up arrow.
+    for(const SDL_Rect& r:{SDL_Rect{ox+17,115,22,36},SDL_Rect{ox+491,247,40,27},SDL_Rect{ox+581,247,40,27}})
+        canvas.paint(r.x-1,r.y-1,r.x+r.w+1,r.y+r.h+1,[&](float x,float y) {return canvas.edge(deviceRoundedDistance(r,3,x,y));},
+                     [&](float x,float y,Rgb) {return look.deck*0.82f+Rgb{2,2,2}*speckle(x,y);});
+    paintJornadaKeys(canvas,profile,ox,pressed,jornada820Print,std::size(jornada820Print),print,jornada820Command);
+
+    SDL_Rect pad=jornada820Touchpad;
+    pad.x+=ox;
+    // The surround slopes down to the pad.
+    const SDL_Rect rim{pad.x-13,pad.y-5,pad.w+26,pad.h+10};
+    canvas.paint(rim.x,rim.y,rim.x+rim.w,rim.y+rim.h,[&](float x,float y) {return canvas.edge(deviceRoundedDistance(rim,4,x,y));},[&](float x,float y,Rgb) {
+        const float a=(pad.x-x)/13,c=(x-pad.x-pad.w)/13,t=(pad.y-y)/5,f=(y-pad.y-pad.h)/5,far=std::max({a,c,t,f});
+        return look.deck*(far==a ? 1.28f : far==c ? 0.66f : far==t ? 0.72f : 1.42f);
+    });
+    canvas.paint(pad.x,pad.y,pad.x+pad.w,pad.y+pad.h,[&](float x,float y) {return canvas.edge(deviceRoundedDistance(pad,2,x,y));},
+                 [&](float x,float y,Rgb) {return Rgb{78,77,68}+Rgb{3,3,3}*speckle(x,y);});
+    for(size_t i=jornada820KeyCount;i<profile.count;++i) {
+        const auto& button=profile.buttons[i];
+        SDL_Rect r=button.bounds;
+        r.x+=ox;
+        MouldLook m{Rgb{128,126,136},1,1.2f,1.4f,2.4f,0,3,3,1,0.4f,1.4f};
+        m.shadeTop=1.2f;
+        paintMould(canvas,r,{0,0,0,0},m,(pressed&deviceKeyBit(button.key))!=0);
+    }
+}
+
 // Psion Revo family: a dark graphite body, pale blue-grey keys with dark grey legends (shifted
 // above, Fn below), and a pale glass touch panel with grey line icons and a yellow System box.
 // The Mako's body is a lighter charcoal; the 618c prints its icon names in Chinese. The 5mx
 // family: a silver lid over a dark keyboard with near-square black keys and white legends; the
 // MC218 a dark gunmetal lid with slate blue-grey keys. The Series 5: a dark grey lid and keyboard
 // with charcoal keys. The
-// Osaris: slate navy all over with navy keys. The Geofox One: a dark navy lid over a grey deck with
-// light grey keys and dark legends. No logos or names: the badge is a plain plate.
-const Rgb revoInk{58,62,68},revoGlow{226,146,44};
+// Osaris: slate navy all over with navy keys. The Geofox One: near black, with grey letter keys and
+// darker command keys. No logos or names: the badge is a plain plate.
+const Rgb revoGlow{226,146,44};
 
 struct RevoBodyLook { Rgb top, bottom; };
 RevoBodyLook revoBodyLook(RevoVariant variant) {
     switch(revoFamily(variant)) {
         case RevoFamily::series5: return {{70,72,76},{44,45,49}};
-        case RevoFamily::osaris: return {{62,70,94},{38,44,64}};
+        case RevoFamily::osaris: return {{56,62,86},{40,46,66}};
         case RevoFamily::geofox: return {{50,51,55},{28,29,32}};
         default: break;
     }
@@ -9406,8 +9836,8 @@ RevoBodyLook revoKeyboardLook(RevoVariant variant) {
         case RevoFamily::geofox: return {{46,47,51},{28,29,32}};
         default: break;
     }
-    if(variant==RevoVariant::mc218)return {{42,44,50},{24,25,30}};
-    if(revoFiveMx(variant))return {{54,58,74},{30,32,42}};
+    if(variant==RevoVariant::mc218)return {{44,47,56},{26,28,35}};
+    if(revoFiveMx(variant))return {{44,46,51},{28,29,33}};
     return revoBodyLook(variant);
 }
 // Key caps: scale is the legend and bevel size against the Revo's keys; minor colours the shifted
@@ -9418,25 +9848,8 @@ struct RevoKeyLook {
     Rgb fn{0,0,0};
     bool ownFn=false;
 };
-RevoKeyLook revoKeyLook(RevoVariant variant) {
-    switch(revoFamily(variant)) {
-        // The 5mx's near-black caps and legend sizes, the Fn legends orange.
-        case RevoFamily::series7:
-            return {1.35f,{70,72,80},{18,19,23},{46,48,55},{32,33,38},{236,236,238},{170,174,180},{236,146,52},true};
-        case RevoFamily::series5: return {1.35f,{100,102,108},{40,41,46},{86,88,94},{70,72,77},{238,238,240},{188,190,196}};
-        case RevoFamily::osaris: return {1,{84,92,118},{28,32,46},{58,66,90},{44,50,70},{240,242,246},{186,192,210}};
-        case RevoFamily::geofox: return {1.2f,{132,134,138},{62,63,67},{156,158,162},{138,140,144},{16,16,18},{24,24,28}};
-        default: break;
-    }
-    if(variant==RevoVariant::mc218)
-        return {1.35f,{92,100,114},{36,40,48},{78,86,99},{63,70,82},{240,240,242},{196,202,212}};
-    if(revoFiveMx(variant))
-        return {1.35f,{70,72,80},{18,19,23},{46,48,55},{32,33,38},{236,236,238},{170,174,180}};
-    // The Mako's caps are a neutral pale grey, the Revo's a pale slate blue.
-    if(variant==RevoVariant::mako)
-        return {1,{188,190,194},{126,128,132},{200,202,205},{182,184,188},revoInk,revoInk};
-    return {1,{160,172,188},{100,110,126},{178,190,204},{160,172,187},{46,52,62},{46,52,62}};
-}
+// The Series 7 and netBook's near-black caps, the Fn legends orange.
+const RevoKeyLook series7KeyLook{1.35f,{70,72,80},{18,19,23},{46,48,55},{32,33,38},{236,236,238},{170,174,180},{236,146,52},true};
 
 // The stroke font's cell, with the symbols it lacks drawn the same way.
 Tg50Glyph parseRevoGlyph(const char* p) {
@@ -9730,50 +10143,225 @@ void paintRevoBody(Canvas& canvas, const RevoBodyLook& look, float W, float H, f
     });
 }
 
+// Splits "a\nb" into its lines.
+std::pair<std::string,std::string> revoLines(const char* text) {
+    const char* nl=std::strchr(text,'\n');
+    return nl ? std::pair{std::string(text,nl),std::string(nl+1)} : std::pair{std::string(text),std::string()};
+}
+
+// Where a Psion keyboard's print goes, down from the top of a key, and how tall it is: a letter, the signs on a digit
+// (shifted, its own, Fn), the two on a punctuation key, an Fn sign or word at the foot, and words.
+struct PsionPrintRows {
+    float letter, letterHeight;
+    float upper, upperHeight, digit, digitHeight, digitFn;
+    float pointUpper, point;
+    float fn, fnHeight, fnWordHeight;
+    float word, wordHeight, arrow;
+    float esc, on, off, del, delArrow, triangle, bar;
+    float enterFoot;                           // the return arrow, up from Enter's foot
+    float scale;                               // the marks' size
+    bool solid;                                // the Osaris's filled arrows
+};
+struct PsionLook {
+    MouldLook cap;
+    Rgb ink;
+    PsionPrintRows rows;
+    float bold=1, slant=0;
+};
+constexpr PsionPrintRows revoRows{14,10.8f,5.8f,5.8f,16.6f,7.6f,28,11.5f,24,35.8f,6.4f,6,13.6f,7.6f,14.4f,8.6f,18.8f,27,11,21.6f,28.8f,37.4f,21,0.86f,false};
+constexpr PsionPrintRows fiveMxRows{20.6f,12.4f,8.8f,7.2f,22.8f,9.2f,39.4f,13.6f,29.6f,47.6f,7.2f,6.4f,19.4f,9.2f,23.6f,13.8f,26.6f,39.4f,14,27,35.6f,48.8f,34,1,false};
+constexpr PsionPrintRows osarisRows{20.4f,12.4f,6.4f,5.8f,20.2f,11.4f,35.2f,13.8f,26,37.8f,5.6f,4.9f,18,8.4f,16.6f,14.4f,27,35.4f,10.4f,21,29.4f,39.6f,22,1,true};
+
+PsionLook psionLook(RevoVariant variant) {
+    // The 5mx's pedestals: a hair apart, a narrow face high on each with its lower edge bowed down.
+    auto pedestal=[](Rgb cap) {
+        MouldLook m{cap,9,0.8f,10.5f,13,3.2f,1.6f,2.6f,0.9f,0.6f,1.1f};
+        m.shadeLeft=0.84f;m.shadeTop=1.1f;m.shadeRight=0.68f;m.shadeBottom=0.6f;m.dish=0.1f;
+        return m;
+    };
+    switch(revoFamily(variant)) {
+        case RevoFamily::series5: return {pedestal(Rgb{90,92,95}),Rgb{236,236,232},fiveMxRows,0.94f};
+        case RevoFamily::osaris: {
+            MouldLook m{Rgb{58,64,90},2.6f,1.2f,7,6.6f,0.8f,1.6f,2.6f,0.8f,0.5f,1.1f};
+            m.shadeLeft=1.16f;m.shadeTop=1.2f;m.shadeRight=0.66f;m.shadeBottom=0.62f;
+            return {m,Rgb{242,243,247},osarisRows,1.2f};
+        }
+        default: break;
+    }
+    if(variant==RevoVariant::mc218)return {pedestal(Rgb{74,77,83}),Rgb{236,236,238},fiveMxRows,0.94f,0.18f};
+    if(revoFiveMx(variant))return {pedestal(Rgb{56,57,59}),Rgb{236,236,232},fiveMxRows,0.94f};
+    // The Revo's thin dished caps: soft narrow slopes at the right and the foot.
+    MouldLook m{variant==RevoVariant::mako ? Rgb{205,207,210} : Rgb{180,189,200},1.8f,1.2f,4.4f,4,0,2.6f,4,1.7f,1.1f,1};
+    m.shadeLeft=1.05f;m.shadeTop=1.08f;m.shadeRight=0.8f;m.shadeBottom=0.74f;m.dish=0.04f;
+    m.hole=Rgb{38,42,48};
+    return {m,Rgb{58,60,64},revoRows};
+}
+
+// An arrow along dx, dy: a narrow outlined triangle, or the Osaris's solid one with its shaft.
+void inkPsionArrow(KeyInk& m, float dx, float dy, float s, bool solid, float w) {
+    auto at=[&](float along,float across) {return KeyKnot{(dx*along-dy*across)*s,(dy*along+dx*across)*s};};
+    if(solid)m.stroke({at(-7.4f,0),at(1,0)},0.9f*s).fill({at(7.6f,0),at(0.4f,3),at(0.4f,-3)});
+    else m.stroke({at(6.2f,0),at(-5.4f,3.6f),at(-5.4f,-3.6f)},w,-1,true);
+}
+
+void paintPsionKey(Canvas& canvas, const RevoKeyArt& key, bool held, const PsionLook& look) {
+    using M=RevoMark;
+    const auto& r=look.rows;
+    const SDL_Rect& b=key.bounds;
+    paintMould(canvas,b,key.lower,look.cap,held);
+    const auto& cap=look.cap;
+    const float left=b.x+cap.left,right=b.x+b.w-cap.right,cx=(left+right)*0.5f,y=b.y,s=r.scale;
+    const float room=b.w-6.f;
+    auto size=[&](float h,bool small=false) {return KeyPrint{h,h*(small ? 0.088f : 0.078f)*look.bold,look.slant,small ? 1.04f : 1.14f};};
+    auto print=[&](const char* t,float tx,float ty,float h,bool small=false) {
+        auto p=size(h,small);
+        const float w=keyPrintWidth(t,p);
+        if(w>room)p.wide*=room/w;
+        paintKeyPrint(canvas,t,tx,ty,p,look.ink,held);
+    };
+    const float w=0.62f*(look.bold>1.1f ? 1.15f : 1)*(s<1 ? 0.95f : 1);
+    KeyInk m(canvas,cx,y);
+    auto foot=[&](float fy) {
+        if(!*key.fn)return;
+        const float fx=b.x+b.w*0.5f;
+        if(std::strncmp(key.fn,"contrast",8)==0) {
+            // A disc half filled, with a minus or a plus.
+            const float d=2.8f*s*(r.solid ? 0.85f : 1);
+            KeyInk c(canvas,fx,fy);
+            c.arc(-4.4f*s,0,d,0,360,0.5f).fill({{-4.4f*s,-d},{-4.4f*s-d*0.72f,-d*0.72f},{-4.4f*s-d,0},{-4.4f*s-d*0.72f,d*0.72f},{-4.4f*s,d}});
+            c.stroke({{2.2f*s,0},{7.4f*s,0}},0.7f);
+            if(key.fn[8]=='+')c.stroke({{4.8f*s,-2.6f*s},{4.8f*s,2.6f*s}},0.7f);
+            c.paint(look.ink,held);
+        } else print(key.fn,fx,fy,signCount(key.fn)==1 ? r.fnHeight : r.fnWordHeight,true);
+    };
+    switch(key.mark) {
+        case M::up: case M::down: case M::left: case M::right: {
+            KeyInk a(canvas,cx,y+r.arrow);
+            inkPsionArrow(a,key.mark==M::left ? -1.f : key.mark==M::right ? 1.f : 0.f,key.mark==M::up ? -1.f : key.mark==M::down ? 1.f : 0.f,s,r.solid,w*0.9f);
+            a.paint(look.ink,held);
+            foot(y+r.fn);
+            return;
+        }
+        case M::shift:
+            KeyInk(canvas,cx,y+r.arrow).stroke({{0,-6},{6,0.4f},{3,0.4f},{3,5.6f},{-3,5.6f},{-3,0.4f},{-6,0.4f}},w,-1,true).paint(look.ink,held);
+            foot(y+r.fn);
+            return;
+        case M::tab: {
+            // An arrow back to a bar over an arrow on to one.
+            const float ty=r.solid ? 15.4f : r.letter-4.4f*s,gap=r.solid ? 9 : 9*s,half=6.4f*s;
+            if(r.solid) {
+                print("TAB",b.x+b.w*0.5f-1,y+6.8f,5.4f,true);
+                for(const float d:{-1.f,1.f}) {
+                    const float v=ty+(d<0 ? 0 : gap);
+                    m.stroke({{d*7.6f,v-3},{d*7.6f,v+3}},0.6f).stroke({{d*1,v},{-d*7,v}},0.8f).fill({{d*7,v},{d*0.6f,v-2.8f},{d*0.6f,v+2.8f}});
+                }
+            } else for(const float d:{-1.f,1.f}) {
+                const float v=ty+(d<0 ? 0 : gap);
+                m.stroke({{d*half,v-3.2f*s},{d*half,v+3.2f*s}},w).stroke({{d*half,v},{-d*half,v-3.2f*s},{-d*half,v+3.2f*s}},w*0.9f,-1,true);
+            }
+            m.paint(look.ink,held);
+            foot(y+r.fn);
+            return;
+        }
+        case M::enter: {
+            print(key.legend,cx,y+r.word+(r.solid ? 0 : 2),r.wordHeight);
+            // A tall return arrow down the lower part.
+            const auto& l=key.lower;
+            const float ax=l.x+l.w-cap.right-4.4f*s,ay=l.y+l.h-r.enterFoot,top=y+b.h-(r.solid ? 11 : 9);
+            KeyInk a(canvas,0,0);
+            a.stroke({{ax,top},{ax,ay,0},{ax-7*s,ay}},w).fill({{ax-14*s,ay},{ax-6*s,ay-2.5f*s},{ax-6*s,ay+2.5f*s}});
+            a.paint(look.ink,held);
+            return;
+        }
+        case M::del: {
+            print(key.legend,cx,y+r.del,r.wordHeight);
+            m.stroke({{9*s,r.delArrow},{-3*s,r.delArrow}},w).fill({{-10*s,r.delArrow},{-2*s,r.delArrow-2.4f*s},{-2*s,r.delArrow+2.4f*s}});
+            m.paint(look.ink,held);
+            return;
+        }
+        case M::fn:
+            print(key.legend,cx,y+r.word,r.wordHeight);
+            if(r.solid) {
+                const float v=r.triangle;
+                m.stroke({{-2.4f,v-4},{2.4f,v-4},{2.4f,v},{5,v},{0,v+4.6f},{-5,v},{-2.4f,v}},0.6f,-1,true);
+                print("Function",b.x+b.w*0.5f,y+r.bar,5.4f,true);
+            } else {
+                // A triangle pointing down at a wide flat key.
+                m.stroke({{-7*s,r.triangle-2.6f*s},{7*s,r.triangle-2.6f*s},{0,r.triangle+3*s}},w*0.9f,-1,true);
+                const float mx=b.x+b.w*0.5f-cx,half=s<1 ? 14 : 20.5f,v=r.bar,t=s<1 ? 2.8f : 4.4f;
+                m.stroke({{mx-half+4*s,v-t},{mx+half-4*s,v-t},{mx+half,v+t},{mx-half,v+t}},w*0.9f,-1,true);
+            }
+            m.paint(look.ink,held);
+            return;
+        default: break;
+    }
+    const auto [on,off]=revoLines(key.fn);
+    if(!off.empty()) {
+        print(key.legend,cx,y+r.esc,r.wordHeight);
+        print(on.c_str(),cx,y+r.on,r.fnWordHeight*0.9f,true);
+        print(off.c_str(),cx,y+r.off,r.fnWordHeight*0.9f,true);
+        return;
+    }
+    const bool digit=*key.legend>='0' && *key.legend<='9';
+    if(*key.upper) {
+        print(key.upper,cx,y+(digit ? r.upper : r.pointUpper),digit ? r.upperHeight : r.digitHeight*(r.solid ? 0.86f : 0.94f));
+        print(key.legend,cx,y+(digit ? r.digit : r.point),r.digitHeight);
+        foot(y+(digit ? r.digitFn : r.fn));
+        return;
+    }
+    if(signCount(key.legend)==1)print(key.legend,cx,y+r.letter,r.letterHeight);
+    else if(*key.legend)print(key.legend,cx,y+r.word,r.wordHeight);
+    foot(y+r.fn);
+}
+
 void paintRevoKeyboard(Canvas& canvas, RevoVariant variant, const RevoArt& art, const RevoKeysHeld& held, uint8_t light) {
     const auto& g=revoGeometry(variant);
     const float W=g.bodyWidth,H=g.keyboardHeight;
+    const PsionLook look=psionLook(variant);
+    const bool revo=revoFamily(variant)==RevoFamily::revo;
     paintRevoBody(canvas,revoKeyboardLook(variant),W,H,2,14);
-    // The lid's hinge shadow along the top, and a dark well round the keys.
+    // The lid's hinge shadow along the top.
     canvas.paint(0,0,W,6,[&](float,float y) {return clamp01(1-y/5.f)*0.75f;},[](float,float,Rgb) {return Rgb{8,8,10};});
-    const SDL_Rect well{8,7,int(W)-16,int(H)-15};
-    canvas.paint(0,0,W,H,[&](float x,float y) {return canvas.edge(deviceRoundedDistance(well,6,x,y));},
-                 [&](float,float y,Rgb) {return mix(Rgb{20,21,25},Rgb{30,31,36},clamp01(y/H));});
-    canvas.paint(0,0,W,H,[&](float x,float y) {
-        return canvas.edge(std::fabs(deviceRoundedDistance(well,6,x,y)-0.8f)-0.5f)*clamp01((y-H*0.3f)/H)*0.6f;
-    },[](float,float,Rgb) {return Rgb{110,114,124};});
-    // Red for Revo charging or 5mx recording, green for 5mx external power.
-    const RevoKeyLook look=revoKeyLook(variant);
-    auto keys=[&] {
-        for(size_t i=0;i<art.count;++i)
-            if(art.keys[i].part==RevoPart::keyboard) {
-                RevoKeyArt key=art.keys[i];
-                // The Revo's rows are as far apart as the caps are high: the painted cap is
-                // shorter, the hit rect stays the art's.
-                if(revoFamily(variant)==RevoFamily::revo && key.bounds.h>=40) {++key.bounds.y;key.bounds.h-=3;}
-                paintRevoKey(canvas,key,held.Held(i),look);
-            }
-    };
-    if(g.chargeLight.w<=0) {keys();return;}
-    const bool green = light == AttentionState::green;
-    const auto& l=g.chargeLight;
-    const float lx=l.x+l.w*0.5f,ly=l.y+l.h*0.5f;
-    canvas.paint(l.x-1,l.y-1,l.x+l.w+1,l.y+l.h+1,[&](float x,float y) {return canvas.edge(deviceRoundedDistance(l,2.5f,x,y));},
-                 [](float,float,Rgb) {return Rgb{60,62,68};});
-    const SDL_Rect lens{l.x+2,l.y+2,l.w-4,l.h-4};
-    canvas.paint(lens.x-1,lens.y-1,lens.x+lens.w+1,lens.y+lens.h+1,[&](float x,float y) {
-        return canvas.edge(deviceRoundedDistance(lens,1.5f,x,y));
-    },[&](float x,float y,Rgb) {
-        if(!light)return mix(Rgb{34,20,22},Rgb{14,10,12},clamp01((y-lens.y)/lens.h));
-        const float hot=clamp01(1-std::hypot((x-lx)*1.6f,(y-ly)*0.6f)/6.f);
-        if(green)return mix(Rgb{26,155,55},Rgb{175,255,180},hot*hot);
-        return mix(Rgb{200,24,20},Rgb{255,170,150},hot*hot);
-    });
-    if(light)
-        canvas.paint(l.x-8,l.y-8,l.x+l.w+8,l.y+l.h+8,[&](float x,float y) {
-            return clamp01(1-(deviceRoundedDistance(l,2.5f,x,y))/7.f)*0.35f*(deviceRoundedDistance(l,2.5f,x,y)>0);
-        },[&](float,float,Rgb) {return green ? Rgb{40,200,65} : Rgb{230,40,30};});
-    keys();
+    if(revo) {
+        // A frame in the keys' colour all round them.
+        const SDL_Rect frame{4,7,int(W)-8,int(H)-16};
+        canvas.paint(frame.x-2,frame.y-2,frame.x+frame.w+2,frame.y+frame.h+2,[&](float x,float y) {
+            return canvas.edge(deviceRoundedDistance(frame,8,x,y)-0.8f);
+        },[](float,float,Rgb) {return Rgb{16,17,20};});
+        canvas.paint(frame.x,frame.y,frame.x+frame.w,frame.y+frame.h,[&](float x,float y) {return canvas.edge(deviceRoundedDistance(frame,8,x,y));},
+                     [&](float x,float y,Rgb) {return look.cap.cap*(0.9f+0.06f*clamp01(1-y/H))+Rgb{2,2,2}*speckle(x,y);});
+    }
+    // Red for Revo charging or 5mx recording, green for 5mx external power, in a small plate by Q.
+    if(g.chargeLight.w>0) {
+        const auto& l=g.chargeLight;
+        const SDL_Rect plate{l.x-4,l.y-6,l.w+7,l.h+12};
+        MouldLook m=look.cap;
+        m.left=m.right=m.top=m.bottom=1;m.bow=0;m.shadeRight=m.shadeBottom=0.8f;
+        if(!revo)m.cap=m.cap*0.8f;
+        paintMould(canvas,plate,{0,0,0,0},m,false);
+        const bool green=light==AttentionState::green;
+        const float lx=l.x+l.w*0.5f,ly=l.y+l.h*0.5f;
+        canvas.paint(l.x-1,l.y-1,l.x+l.w+1,l.y+l.h+1,[&](float x,float y) {return canvas.edge(deviceRoundedDistance(l,1.6f,x,y));},
+                     [&](float x,float y,Rgb) {
+            if(!light)return mix(Rgb{34,20,22},Rgb{14,10,12},clamp01((y-l.y)/l.h));
+            const float hot=clamp01(1-std::hypot((x-lx)*1.6f,(y-ly)*0.6f)/6.f);
+            if(green)return mix(Rgb{26,155,55},Rgb{175,255,180},hot*hot);
+            return mix(Rgb{200,24,20},Rgb{255,170,150},hot*hot);
+        });
+        if(light)
+            canvas.paint(l.x-8,l.y-8,l.x+l.w+8,l.y+l.h+8,[&](float x,float y) {
+                const float d=deviceRoundedDistance(l,1.6f,x,y);
+                return d>0 ? clamp01(1-d/7.f)*0.35f : 0;
+            },[&](float,float,Rgb) {return green ? Rgb{40,200,65} : Rgb{230,40,30};});
+    }
+    for(size_t i=0;i<art.count;++i) {
+        const auto& k=art.keys[i];
+        if(k.part!=RevoPart::keyboard)continue;
+        const auto& b=k.bounds;
+        const int foot=k.lower.w>0 ? k.lower.y+k.lower.h : b.y+b.h;
+        if(b.x+b.w+6<canvas.clipLeft || b.x-3>canvas.clipRight || foot+3<canvas.clipTop || b.y-3>canvas.clipBottom)continue;
+        paintPsionKey(canvas,k,held.Held(i),look);
+    }
 }
 
 // Line icons of the icon bar, about 24 units across, centred.
@@ -9960,6 +10548,9 @@ float revoIcon(RevoMark mark, float x, float y) {
     }
 }
 
+// The names printed under the icons.
+constexpr KeyPrint lidPrint{6.6f,0.66f};
+
 void paintRevoLid(Canvas& canvas, RevoVariant variant, const RevoArt& art, const RevoKeysHeld& held, bool keyboardBelow) {
     const float W=revoBodyWidth,H=revoLidHeight;
     const RevoBodyLook look=revoBodyLook(variant);
@@ -10000,10 +10591,10 @@ void paintRevoLid(Canvas& canvas, RevoVariant variant, const RevoArt& art, const
             const float ty=chinese ? py+ph+3 : py+ph+4.5f;
             const bool extras=k.mark==RevoMark::extras;
             const char* name=revoIconName(variant,k);
-            const float tw=chinese ? cjkTextWidth(CjkScript::traditionalChinese,name)*10 : revoTextWidth(name,0.95f);
+            const float tw=chinese ? cjkTextWidth(CjkScript::traditionalChinese,name)*10 : keyPrintWidth(name,lidPrint);
             const float tx=extras ? cx-4 : cx;
             if(chinese)paintCjkText(canvas,CjkScript::traditionalChinese,name,tx,ty,10,down ? Rgb{150,80,10} : Rgb{40,44,52});
-            else paintRevoText(canvas,name,tx,ty,0.95f,down ? Rgb{150,80,10} : Rgb{40,44,52});
+            else paintKeyPrint(canvas,name,tx,ty+3,lidPrint,down ? Rgb{150,80,10} : Rgb{40,44,52});
             // The triangle after Extras sits at the middle of the name.
             const float dy=chinese ? 2.f : 0.f;
             if(extras)
@@ -10027,7 +10618,7 @@ void paintRevoLid(Canvas& canvas, RevoVariant variant, const RevoArt& art, const
         return canvas.edge(deviceRoundedDistance(badge,1.5f,x,y));
     },[](float,float y,Rgb) {return mix(Rgb{236,238,240},Rgb{186,190,196},clamp01((y-2)/7));});
     if(variant==RevoVariant::revoPlus || variant==RevoVariant::mako)
-        paintRevoText(canvas,"16MB",36,3.5f,0.75f,Rgb{170,174,182});
+        paintKeyPrint(canvas,"16MB",36,5.8f,{5,0.5f},Rgb{180,184,192});
     // The hinge along the bottom when the keyboard is below.
     if(keyboardBelow)
         canvas.paint(0,H-5,W,H,[&](float,float y) {return clamp01((y-(H-5))/4.f)*0.6f;},[](float,float,Rgb) {return Rgb{10,10,12};});
@@ -10075,7 +10666,7 @@ void paintFiveMxLid(Canvas& canvas, RevoVariant variant, const RevoArt& art, con
     // Icons: System (Desktop on the MC218) has a coloured box, orange on the 5mx and a muted
     // blue-grey on the MC218; a held icon goes dark with an amber glyph. The strip's icons sit in
     // the middle of their areas, the bar's with their names printed right of and below them.
-    const Rgb dark{56,60,62},text{36,38,44},held_text{150,80,10};
+    const Rgb dark{56,60,62},text{36,38,44};
     for(size_t i=0;i<art.count;++i) {
         const auto& k=art.keys[i];
         if(k.part!=RevoPart::silkscreen)continue;
@@ -10097,9 +10688,8 @@ void paintFiveMxLid(Canvas& canvas, RevoVariant variant, const RevoArt& art, con
             // White names on the bezel under the panel, Extras and its triangle in orange.
             const bool extras=k.mark==RevoMark::extras;
             const Rgb ink=down ? revoGlow : extras ? Rgb{240,130,40} : Rgb{232,232,234};
-            const float size=std::min(0.95f,(x1-x0-(extras ? 14 : 4))/std::max(1.f,revoTextWidth(k.legend,1)));
-            const float tw=revoTextWidth(k.legend,size),tx=extras ? cx-5 : cx,ty=py+ph+4;
-            paintRevoText(canvas,k.legend,tx,ty,size,ink);
+            const float tw=keyPrintWidth(k.legend,lidPrint),tx=extras ? cx-5 : cx,ty=py+ph+4;
+            paintKeyPrint(canvas,k.legend,tx,ty+3,lidPrint,ink);
             if(extras)
                 canvas.paint(tx+tw*0.5f+1,ty-1,tx+tw*0.5f+10,ty+7,[&](float x,float y) {
                     const float ax=tx+tw*0.5f+5.5f,ay=ty+3;
@@ -10108,15 +10698,18 @@ void paintFiveMxLid(Canvas& canvas, RevoVariant variant, const RevoArt& art, con
             continue;
         }
         const bool extras=k.mark==RevoMark::extras && !mc218;
-        const float size=std::min(0.95f,(x1-x0-34)/std::max(1.f,revoTextWidth(k.legend,1)));
-        const float tw=revoTextWidth(k.legend,size),tx=std::min(x1-3-tw*0.5f-(extras ? 9 : 0),x0+32+tw*0.5f),ty=y0+22;
-        paintRevoText(canvas,k.legend,tx,ty,size,down ? held_text : text);
+        // The MC218's names slant.
+        auto print=lidPrint;
+        if(mc218)print.slant=0.2f;
+        print.wide*=std::min(1.f,(x1-x0-34)/keyPrintWidth(k.legend,print));
+        const float tw=keyPrintWidth(k.legend,print),tx=std::min(x1-3-tw*0.5f-(extras ? 9 : 0),x0+32+tw*0.5f),ty=y0+22;
+        paintKeyPrint(canvas,k.legend,tx,ty+3,print,down ? revoGlow : text);
         if(extras)
             // A small red triangle after Extras.
             canvas.paint(tx+tw*0.5f+1,ty-1,tx+tw*0.5f+10,ty+7,[&](float x,float y) {
                 const float ax=tx+tw*0.5f+5.5f,ay=ty+3;
                 return canvas.edge(polygon<3>(x-ax,y-ay,{{{0,-3},{3.4f,2.8f},{-3.4f,2.8f}}}));
-            },[&](float,float,Rgb) {return down ? held_text : Rgb{214,52,36};});
+            },[&](float,float,Rgb) {return down ? revoGlow : Rgb{214,52,36};});
     }
     // Thin printed lines between the LCD and the strip and bar.
     canvas.paint(px,py,px+pw,py+ph,[&](float x,float y) {
@@ -10138,7 +10731,7 @@ void paintFiveMxLid(Canvas& canvas, RevoVariant variant, const RevoArt& art, con
         canvas.paint(size.x-1,size.y-1,size.x+size.w+1,size.y+size.h+1,[&](float x,float y) {
             return canvas.edge(std::fabs(box(x,y,size.x,size.y,size.x+size.w,size.y+size.h))-0.5f);
         },[](float,float,Rgb) {return Rgb{44,46,52};});
-        paintRevoText(canvas,revoFiveMxPro(variant) ? "24MB" : "16MB",size.x+size.w*0.5f,size.y+3,0.9f,Rgb{30,32,38});
+        paintKeyPrint(canvas,revoFiveMxPro(variant) ? "24MB" : "16MB",size.x+size.w*0.5f,size.y+6,{6,0.7f,0,0.9f},Rgb{30,32,38});
     }
     // Recorder buttons: round buttons in shallow wells, marked record, play and stop.
     for(size_t i=0;i<art.count;++i) {
@@ -10171,12 +10764,6 @@ void paintFiveMxLid(Canvas& canvas, RevoVariant variant, const RevoArt& art, con
     // The hinge along the bottom when the keyboard is below.
     if(keyboardBelow)
         canvas.paint(0,H-5,W,H,[&](float,float y) {return clamp01((y-(H-5))/4.f)*0.6f;},[](float,float,Rgb) {return Rgb{10,10,12};});
-}
-
-// Splits "a\nb" into its lines.
-std::pair<std::string,std::string> revoLines(const char* text) {
-    const char* nl=std::strchr(text,'\n');
-    return nl ? std::pair{std::string(text,nl),std::string(nl+1)} : std::pair{std::string(text),std::string()};
 }
 
 // The Osaris's lid: slate navy round a 440x200 touch panel whose zones left and right of the LCD
@@ -10221,11 +10808,12 @@ void paintOsarisLid(Canvas& canvas, RevoVariant variant, const RevoArt& art, con
         if(!*k.legend)continue;
         const auto [a,b]=revoLines(k.legend);
         const float room=zone.w-4.f;
-        const float size=std::min(0.56f,room/std::max(1.f,std::max(revoTextWidth(a.c_str(),1),revoTextWidth(b.c_str(),1))));
+        KeyPrint print{4.4f,0.46f};
+        print.wide=std::min(1.f,room/std::max(keyPrintWidth(a.c_str(),print),keyPrintWidth(b.c_str(),print)));
         const Rgb text=down ? revoGlow : ink;
         // Left-aligned, low in the zone; two lines stack upwards.
         auto line=[&](const std::string& t,float ty) {
-            paintRevoText(canvas,t.c_str(),zone.x+3+revoTextWidth(t.c_str(),size)*0.5f,ty,size,text);
+            paintKeyPrintFrom(canvas,t.c_str(),zone.x+3,ty+1.7f,print,text);
         };
         const float last=zone.y+zone.h-7.5f;
         if(b.empty())line(a,last);
@@ -10270,10 +10858,10 @@ void paintGeofoxLid(Canvas& canvas, RevoVariant variant, bool keyboardBelow) {
 }
 
 // The Geofox One's keyboard half: black plastic with the hinge pods along the top and a dark grey
-// touchpad in a recessed frame between them. Mid grey keys with black legends, the shifted ones
-// small at the upper left; Esc, Fn, Ctrl, Tab, Shift, Enter and Del dark with white legends, Fn's
+// touchpad in a recessed frame between them. Grey keys with white legends, the shifted ones
+// small at the upper left; Esc, Fn, Ctrl, Tab, Shift, Enter and Del darker, Fn's legend
 // in orange; the arrows grey with white arrows. Small words printed above keys in orange (the
-// key's Fn legend). Blank grey oval app keys with their icons printed beside them, red for IrDA and
+// key's Fn legend). Blank grey drop-shaped app keys with their icons printed beside them, red for IrDA and
 // Backlight; a green power key; dark Extras to System keys; the keypad's operators, AC and C dark.
 void paintGeofoxKeyboard(Canvas& canvas, RevoVariant variant, const RevoArt& art, const RevoKeysHeld& held) {
     const auto& g=revoGeometryGeofox;
@@ -10300,12 +10888,17 @@ void paintGeofoxKeyboard(Canvas& canvas, RevoVariant variant, const RevoArt& art
     canvas.paint(pad.x-1,pad.y-1,pad.x+pad.w+1,pad.y+pad.h+1,[&](float x,float y) {
         return canvas.edge(deviceRoundedDistance(pad,4,x,y));
     },[&](float x,float y,Rgb) {
-        return mix(Rgb{92,94,98},Rgb{80,82,86},clamp01((y-pad.y)/pad.h))+Rgb{2,2,2}*speckle(x,y);
+        return mix(Rgb{112,119,124},Rgb{104,111,117},clamp01((y-pad.y)/pad.h))+Rgb{2,2,2}*speckle(x,y);
     });
-    const RevoKeyLook grey=revoKeyLook(variant);
-    const RevoKeyLook dark{grey.scale,{70,71,76},{14,14,16},{50,51,55},{38,39,43},{236,236,238},{210,210,214}};
-    RevoKeyLook arrows=grey;arrows.ink=arrows.minor=Rgb{244,244,246};
-    auto small=[](RevoKeyLook look) {look.scale=0.82f;return look;};
+    // Flat caps with round corners and a clear gap between them: grey letters, darker command keys.
+    auto flat=[](Rgb cap) {
+        MouldLook m{cap,1.2f,1.2f,1.6f,2.2f,0,6,5,1.2f,2.6f,1.2f};
+        m.shadeLeft=m.shadeTop=1.2f;m.shadeRight=0.74f;m.shadeBottom=0.62f;
+        return m;
+    };
+    const MouldLook grey=flat(Rgb{106,108,111}),dark=flat(Rgb{58,59,63}),space=flat(Rgb{124,126,129});
+    const Rgb white{240,240,242};
+    using M=RevoMark;
     const Rgb printed{214,216,220},label{226,150,60};
     for(size_t i=0;i<art.count;++i) {
         const auto& k=art.keys[i];
@@ -10333,7 +10926,7 @@ void paintGeofoxKeyboard(Canvas& canvas, RevoVariant variant, const RevoArt& art
         };
         // The word printed above a key, centred.
         auto above=[&](float size) {
-            if(*k.fn)paintRevoText(canvas,k.fn,cx,b.y-6.5f*size-1.2f,size,label);
+            if(*k.fn)paintKeyPrint(canvas,k.fn,cx,b.y-3.4f*size-(size>0.53f ? 0.4f : 1.2f),{6*size+2,0.5f},label);
         };
         if(name=="power") {
             const SDL_Rect r{b.x+3,b.y+3,b.w-6,b.h-6};
@@ -10345,7 +10938,21 @@ void paintGeofoxKeyboard(Canvas& canvas, RevoVariant variant, const RevoArt& art
         } else if(name=="irda" || name=="backlight" || name.substr(0,4)=="app-") {
             // A blank teardrop key, its icon printed right of it.
             const SDL_Rect r{b.x+2,b.y+2,b.w-4,b.h-4};
-            pill(r,r.h*0.5f,Rgb{150,152,156},Rgb{116,118,122});
+            auto drop=[&](float x,float y) {
+                float d=1e9f;
+                for(int n=0;n<=10;++n) {
+                    const float t=n*0.1f;
+                    d=std::min(d,std::hypot(x-(r.x+8.5f+15*t),y-(r.y+10.5f-8*t))-(8-5.6f*t));
+                }
+                return d;
+            };
+            canvas.paint(r.x-2,r.y-2,r.x+r.w+2,r.y+r.h+3,[&](float x,float y) {return clamp01(1-drop(x,y-1.2f)/2.2f)*0.6f;},
+                         [](float,float,Rgb) {return Rgb{4,4,6};});
+            canvas.paint(r.x-1,r.y-1,r.x+r.w+1,r.y+r.h+2,[&](float x,float y) {return canvas.edge(drop(x,y-(down ? 0.6f : 0)));},
+                         [&](float x,float y,Rgb) {
+                const Rgb c=mix(Rgb{146,148,152},Rgb{112,114,118},clamp01((y-r.y)/r.h))+Rgb{2,2,2}*speckle(x,y);
+                return down ? c*0.75f : c;
+            });
             const bool red=name=="irda" || name=="backlight";
             icon(b.x+b.w+16,cy,0.62f,red ? Rgb{200,44,40} : printed);
         } else if(name=="extras" || name=="menu" || name=="zoom" || name=="connect" || name=="system") {
@@ -10354,33 +10961,45 @@ void paintGeofoxKeyboard(Canvas& canvas, RevoVariant variant, const RevoArt& art
                 return canvas.edge(std::fabs(deviceRoundedDistance(r,r.h*0.5f,x,y))-0.6f);
             },[](float,float,Rgb) {return Rgb{120,122,126};});
             pill(r,r.h*0.5f,Rgb{60,61,66},Rgb{36,37,40});
-            const float size=std::min(0.62f,(r.w-6)/std::max(1.f,revoTextWidth(k.legend,1)));
-            paintRevoText(canvas,k.legend,cx,cy-3.5f*size+(down ? 0.6f : 0),size,down ? revoGlow : Rgb{236,236,238});
+            paintKeyPrint(canvas,k.legend,cx,cy,{6.4f,0.66f,0,0.9f},white,down);
             above(0.5f);
         } else if(name.substr(0,4)=="pad-") {
             const bool op=name=="pad-divide" || name=="pad-times" || name=="pad-minus" || name=="pad-plus" ||
                           name=="pad-ac" || name=="pad-c";
-            RevoKeyArt plain=k;plain.fn="";
-            paintRevoKey(canvas,plain,down,small(op ? dark : grey));
+            MouldLook m=op ? dark : grey;
+            m.gap=2.4f;m.corner=5;
+            // Short enough to leave the next key's word clear.
+            paintMould(canvas,{b.x,b.y-1,b.w,b.h-3},{0,0,0,0},m,down);
+            const float ty=cy-2.5f;
+            if(name=="pad-minus")KeyInk(canvas,cx,ty).stroke({{-4.4f,0},{4.4f,0}},0.9f).paint(white,down);
+            else paintKeyPrint(canvas,k.legend,cx,ty,op ? KeyPrint{9.4f,0.85f} : KeyPrint{11,0.92f,0.2f},white,down);
             above(0.56f);
         } else {
             const bool modifier=name=="esc" || name=="fn" || name=="ctrl" || name=="tab" || name=="lshift" ||
                                 name=="rshift" || name=="enter" || name=="del";
-            const bool arrow=name=="up" || name=="down" || name=="left" || name=="right";
-            RevoKeyLook look=modifier ? dark : arrow ? arrows : grey;
-            if(name=="fn")look.ink=Rgb{240,140,40};
-            // Shifted legends go small at the upper left; the key draws its main legend alone.
-            RevoKeyArt plain=k;plain.fn="";plain.upper="";
-            paintRevoKey(canvas,plain,down,look);
-            if(*k.upper) {
-                const float s=look.scale,size=0.62f*s;
-                const float tx=b.x+2*s+5*s+revoTextWidth(k.upper,size)*0.5f;
-                paintRevoText(canvas,k.upper,tx,b.y+2*s+3*s+(down ? s : 0),size,down ? revoGlow : look.minor);
+            paintMould(canvas,b,{0,0,0,0},modifier ? dark : name=="space" ? space : grey,down);
+            KeyInk m(canvas,cx,cy);
+            switch(k.mark) {
+                case M::up: m.stroke({{0,8},{0,-2}},1).fill({{0,-8.6f},{4,-1},{-4,-1}});break;
+                case M::down: m.stroke({{0,-8},{0,2}},1).fill({{0,8.6f},{4,1},{-4,1}});break;
+                case M::left: m.stroke({{9,0},{-3,0}},1).fill({{-9.6f,0},{-2,-4},{-2,4}});break;
+                case M::right: m.stroke({{-9,0},{3,0}},1).fill({{9.6f,0},{2,-4},{2,4}});break;
+                case M::del: m.stroke({{14,0},{-6,0}},1).fill({{-15,0},{-6,-4},{-6,4}});break;
+                case M::enter: m.stroke({{14,-6},{14,2,0},{-6,2}},1).fill({{-15,2},{-6,-2},{-6,6}});break;
+                default: {
+                    const bool letter=signCount(k.legend)==1 && !*k.upper;
+                    if(letter)paintKeyPrint(canvas,k.legend,cx,cy,{13.6f,1.05f,0,1.14f},white,down);
+                    else if(*k.upper) {
+                        // The shifted sign is small at the upper left, its own right of the middle.
+                        paintKeyPrint(canvas,k.upper,cx-(b.w<44 ? 8.f : 13.f),b.y+12.4f,{7.6f,0.7f},white,down);
+                        paintKeyPrint(canvas,k.legend,cx+5,cy+1,{13,1},white,down);
+                    } else paintKeyPrint(canvas,k.legend,cx,cy,{11.4f,0.9f},name=="fn" ? Rgb{240,150,50} : white,down);
+                }
             }
+            m.paint(white,down);
             // Contrast spans the comma and full stop keys.
-            if(name=="comma") {
-                paintRevoText(canvas,k.fn,b.x+b.w,b.y-4.5f,0.5f,label);
-            } else above(0.5f);
+            if(name=="comma")paintKeyPrint(canvas,k.fn,b.x+b.w,b.y-2.9f,{5,0.5f},label);
+            else above(0.5f);
         }
     }
 }
@@ -15002,15 +15621,24 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
                         float((width*u-profile.width)/2));
             break;
         }
-        case DeviceControlStyle::jornada720:
-            paintJornada720Controls(canvas,profile,width*u,pressed,view,jornada720Look);
+        case DeviceControlStyle::jornada720: {
+            static const TracedKeys t=boundsTrace(profile);
+            if(view.keyboard)paintTraced(canvas,profile,t,pressed,[&](DeviceKeyMask held) {paintJornada720Controls(canvas,profile,width*u,held,view,jornada720Look);},0,
+                                         float((width*u-profile.width)/2));
             break;
-        case DeviceControlStyle::jornada728:
-            paintJornada720Controls(canvas,profile,width*u,pressed,view,jornada728Look);
+        }
+        case DeviceControlStyle::jornada728: {
+            static const TracedKeys t=boundsTrace(profile);
+            if(view.keyboard)paintTraced(canvas,profile,t,pressed,[&](DeviceKeyMask held) {paintJornada720Controls(canvas,profile,width*u,held,view,jornada728Look);},0,
+                                         float((width*u-profile.width)/2));
             break;
-        case DeviceControlStyle::jornada820:
-            paintJornada820Controls(canvas,profile,width*u,pressed,view);
+        }
+        case DeviceControlStyle::jornada820: {
+            static const TracedKeys t=boundsTrace(profile);
+            if(view.keyboard)paintTraced(canvas,profile,t,pressed,[&](DeviceKeyMask held) {paintJornada820Controls(canvas,profile,width*u,held,view);},0,
+                                         float((width*u-profile.width)/2));
             break;
+        }
         case DeviceControlStyle::mobilePro900:
         case DeviceControlStyle::mobilePro750:
         case DeviceControlStyle::mobilePro700:
@@ -15522,8 +16150,7 @@ void drawDanaKeyCaps(SDL_Renderer* renderer,const SDL_Rect& dest,int width,int h
 }
 
 // The Series 5mx family's art. The keys are the Revo's, by name and matrix place, on a wider
-// keyboard of near-square keys (57 units apart, rows 54 apart, each row set in from the one above
-// as on photos of the 5mx), plus the three recorder buttons (MAME's psion5mx dictaphone keys: Record
+// keyboard of near-square keys that all but touch, traced from photos of the 5mx, plus the three recorder buttons (MAME's psion5mx dictaphone keys: Record
 // row 6 column 0, Play row 6 column 1, Stop row 5 column 7). The real buttons are on the case's
 // edge; here they sit in a row at the right of the lid's top bezel, clear of the panel. Icon names are the 5mx's programs; the MC218
 // prints its own at the same places.
@@ -15533,50 +16160,52 @@ static const RevoArt& fiveMxArt(RevoLegends legends) {
     using M=RevoMark;
     const auto K=RevoPart::keyboard,S=RevoPart::silkscreen,L=RevoPart::lid;
     const SDL_Rect none{0,0,0,0};
-    constexpr int u=57,r1=12,r2=66,r3=120,r4=174,r5=228,h=52;
-    auto n=[&](int i) {return 18+u*i;};
-    auto q=[&](int i) {return 47+u*i;};
-    auto a=[&](int i) {return 90+u*i;};
-    auto z=[&](int i) {return 104+u*i;};
-    const int right=n(12),bar=245,barH=280-bar;
+    // Each row's top edge and the left edges of its keys; the cells meet, with a hair between the caps.
+    constexpr int r1=15,r2=60,r3=114,r4=169,r5=223,foot=280;
+    auto n=[](int i) {return int(std::lround(15.5f+56.85f*i));};
+    auto q=[](int i) {return int(std::lround(34.5f+60.6f*i));};
+    auto a=[](int i) {return int(std::lround(53+60.8f*i));};
+    auto z=[](int i) {return int(std::lround(82+61.1f*i));};
+    auto cell=[](auto at,int i,int y0,int y1) {return SDL_Rect{at(i),y0,at(i+1)-at(i),y1-y0};};
+    const int bar=245,barH=280-bar;
     auto b=[&](int i) {return 79+77*i;};
     static const RevoKeyArt uk[] = {
-        {"esc",K,{n(0),r1,u,h},none,"Esc","","On\nOff",M::none,6,2},
-        {"1",K,{n(1),r1,u,h},none,"1","!","_",M::none,5,0},{"2",K,{n(2),r1,u,h},none,"2","\"","#",M::none,4,0},
-        {"3",K,{n(3),r1,u,h},none,"3","\xc2\xa3","\\",M::none,3,0},{"4",K,{n(4),r1,u,h},none,"4","$","@",M::none,2,0},
-        {"5",K,{n(5),r1,u,h},none,"5","%","<",M::none,1,0},{"6",K,{n(6),r1,u,h},none,"6","^",">",M::none,0,0},
-        {"7",K,{n(7),r1,u,h},none,"7","&","[",M::none,5,1},{"8",K,{n(8),r1,u,h},none,"8","*","]",M::none,4,1},
-        {"9",K,{n(9),r1,u,h},none,"9","(","{",M::none,3,1},{"0",K,{n(10),r1,u,h},none,"0",")","}",M::none,2,1},
-        {"del",K,{n(11),r1,u,h},none,"Del","","",M::del,1,1},
+        {"esc",K,cell(n,0,r1,r2),none,"Esc","","On\nOff",M::none,6,2},
+        {"1",K,cell(n,1,r1,r2),none,"1","!","_",M::none,5,0},{"2",K,cell(n,2,r1,r2),none,"2","\"","#",M::none,4,0},
+        {"3",K,cell(n,3,r1,r2),none,"3","\xc2\xa3","\\",M::none,3,0},{"4",K,cell(n,4,r1,r2),none,"4","$","@",M::none,2,0},
+        {"5",K,cell(n,5,r1,r2),none,"5","%","<",M::none,1,0},{"6",K,cell(n,6,r1,r2),none,"6","^",">",M::none,0,0},
+        {"7",K,cell(n,7,r1,r2),none,"7","&","[",M::none,5,1},{"8",K,cell(n,8,r1,r2),none,"8","*","]",M::none,4,1},
+        {"9",K,cell(n,9,r1,r2),none,"9","(","{",M::none,3,1},{"0",K,cell(n,10,r1,r2),none,"0",")","}",M::none,2,1},
+        {"del",K,cell(n,11,r1,r2),none,"Del","","",M::del,1,1},
 
-        {"q",K,{q(0),r2,u,h},none,"Q","","",M::none,5,2},{"w",K,{q(1),r2,u,h},none,"W","","",M::none,4,2},
-        {"e",K,{q(2),r2,u,h},none,"E","","\xe2\x82\xac",M::none,3,2},{"r",K,{q(3),r2,u,h},none,"R","","",M::none,2,2},
-        {"t",K,{q(4),r2,u,h},none,"T","","",M::none,1,2},{"y",K,{q(5),r2,u,h},none,"Y","","\xc3\x97",M::none,0,2},
-        {"u",K,{q(6),r2,u,h},none,"U","","\xc3\xb7",M::none,5,3},{"i",K,{q(7),r2,u,h},none,"I","","+",M::none,4,3},
-        {"o",K,{q(8),r2,u,h},none,"O","","-",M::none,3,3},{"p",K,{q(9),r2,u,h},none,"P","","=",M::none,2,3},
-        {"enter",K,{q(10),r2,right-q(10),h},{a(10),r2+h,right-a(10),r3-r2},"Enter","","",M::enter,0,3},
+        {"q",K,cell(q,0,r2,r3),none,"Q","","",M::none,5,2},{"w",K,cell(q,1,r2,r3),none,"W","","",M::none,4,2},
+        {"e",K,cell(q,2,r2,r3),none,"E","","\xe2\x82\xac",M::none,3,2},{"r",K,cell(q,3,r2,r3),none,"R","","",M::none,2,2},
+        {"t",K,cell(q,4,r2,r3),none,"T","","",M::none,1,2},{"y",K,cell(q,5,r2,r3),none,"Y","","\xc3\x97",M::none,0,2},
+        {"u",K,cell(q,6,r2,r3),none,"U","","\xc3\xb7",M::none,5,3},{"i",K,cell(q,7,r2,r3),none,"I","","+",M::none,4,3},
+        {"o",K,cell(q,8,r2,r3),none,"O","","-",M::none,3,3},{"p",K,cell(q,9,r2,r3),none,"P","","=",M::none,2,3},
+        {"enter",K,{q(10),r2,699-q(10),r3-r2},{a(10),r3,701-a(10),r4-r3},"Enter","","",M::enter,0,3},
 
-        {"tab",K,{n(0),r3,a(0)-n(0),h},none,"Tab","","Caps",M::none,5,4},
-        {"a",K,{a(0),r3,u,h},none,"A","","",M::none,4,4},{"s",K,{a(1),r3,u,h},none,"S","","",M::none,3,4},
-        {"d",K,{a(2),r3,u,h},none,"D","","",M::none,2,4},{"f",K,{a(3),r3,u,h},none,"F","","",M::none,1,4},
-        {"g",K,{a(4),r3,u,h},none,"G","","",M::none,0,4},{"h",K,{a(5),r3,u,h},none,"H","","",M::none,5,5},
-        {"j",K,{a(6),r3,u,h},none,"J","","",M::none,4,5},{"k",K,{a(7),r3,u,h},none,"K","","",M::none,3,5},
-        {"l",K,{a(8),r3,u,h},none,"L","",";",M::none,1,3},{"quote",K,{a(9),r3,u,h},none,"'","~",":",M::none,0,1},
+        {"tab",K,{13,r3,a(0)-13,r4-r3},none,"Tab","","Caps",M::none,5,4},
+        {"a",K,cell(a,0,r3,r4),none,"A","","",M::none,4,4},{"s",K,cell(a,1,r3,r4),none,"S","","",M::none,3,4},
+        {"d",K,cell(a,2,r3,r4),none,"D","","",M::none,2,4},{"f",K,cell(a,3,r3,r4),none,"F","","",M::none,1,4},
+        {"g",K,cell(a,4,r3,r4),none,"G","","",M::none,0,4},{"h",K,cell(a,5,r3,r4),none,"H","","",M::none,5,5},
+        {"j",K,cell(a,6,r3,r4),none,"J","","",M::none,4,5},{"k",K,cell(a,7,r3,r4),none,"K","","",M::none,3,5},
+        {"l",K,cell(a,8,r3,r4),none,"L","",";",M::none,1,3},{"quote",K,cell(a,9,r3,r4),none,"'","~",":",M::none,0,1},
 
-        {"lshift",K,{n(0),r4,z(0)-n(0),h},none,"Shift","","",M::none,6,7},
-        {"z",K,{z(0),r4,u,h},none,"Z","","",M::none,5,6},{"x",K,{z(1),r4,u,h},none,"X","","",M::none,4,6},
-        {"c",K,{z(2),r4,u,h},none,"C","","",M::none,3,6},{"v",K,{z(3),r4,u,h},none,"V","","",M::none,2,6},
-        {"b",K,{z(4),r4,u,h},none,"B","","",M::none,1,6},{"n",K,{z(5),r4,u,h},none,"N","","",M::none,0,6},
-        {"m",K,{z(6),r4,u,h},none,"M","","contrast-",M::none,2,5},
-        {"dot",K,{z(7),r4,u,h},none,".","?","contrast+",M::none,1,5},
-        {"up",K,{z(8),r4,u,h},none,"","","PgUp",M::up,3,7},
-        {"rshift",K,{z(9),r4,right-z(9),h},none,"Shift","","",M::none,6,6},
+        {"lshift",K,{22,r4,z(0)-22,r5-r4},none,"Shift","","",M::none,6,7},
+        {"z",K,cell(z,0,r4,r5),none,"Z","","",M::none,5,6},{"x",K,cell(z,1,r4,r5),none,"X","","",M::none,4,6},
+        {"c",K,cell(z,2,r4,r5),none,"C","","",M::none,3,6},{"v",K,cell(z,3,r4,r5),none,"V","","",M::none,2,6},
+        {"b",K,cell(z,4,r4,r5),none,"B","","",M::none,1,6},{"n",K,cell(z,5,r4,r5),none,"N","","",M::none,0,6},
+        {"m",K,cell(z,6,r4,r5),none,"M","","contrast-",M::none,2,5},
+        {"dot",K,cell(z,7,r4,r5),none,".","?","contrast+",M::none,1,5},
+        {"up",K,cell(z,8,r4,r5),none,"","","PgUp",M::up,3,7},
+        {"rshift",K,{z(9),r4,693-z(9),r5-r4},none,"Shift","","",M::none,6,6},
 
-        {"ctrl",K,{n(0),r5,67,h},none,"Ctrl","","",M::none,6,4},{"fn",K,{85,r5,67,h},none,"Fn","","",M::fn,6,5},
-        {"menu",K,{152,r5,67,h},none,"Menu","","Dial",M::none,6,3},
-        {"space",K,{219,r5,255,h},none,"","","Backlight",M::none,4,7},
-        {"comma",K,{474,r5,u,h},none,",","/","Help",M::none,2,7},{"left",K,{531,r5,u,h},none,"","","Home",M::left,1,7},
-        {"down",K,{588,r5,u,h},none,"","","PgDn",M::down,0,5},{"right",K,{645,r5,u,h},none,"","","End",M::right,0,7},
+        {"ctrl",K,{22,r5,61,foot-r5},none,"Ctrl","","",M::none,6,4},{"fn",K,{83,r5,61,foot-r5},none,"Fn","","",M::fn,6,5},
+        {"menu",K,{144,r5,61,foot-r5},none,"Menu","","Dial",M::none,6,3},
+        {"space",K,{205,r5,242,foot-r5},none,"","","Backlight",M::none,4,7},
+        {"comma",K,{447,r5,62,foot-r5},none,",","/","Help",M::none,2,7},{"left",K,{509,r5,62,foot-r5},none,"","","Home",M::left,1,7},
+        {"down",K,{571,r5,62,foot-r5},none,"","","PgDn",M::down,0,5},{"right",K,{633,r5,62,foot-r5},none,"","","End",M::right,0,7},
 
         {"record",L,{618,4,28,18},none,"","","",M::record,6,0},
         {"play",L,{650,4,28,18},none,"","","",M::play,6,1},
@@ -15717,7 +16346,7 @@ static const RevoArt& fiveMxArt(RevoLegends legends) {
 // touchpad between them, the power key, IrDA and Backlight keys and eight app keys (blank ovals,
 // each with its icon printed right of it) at the upper left, a row of Extras, Menu, Zoom, Connect
 // and System keys under the touchpad, the calculator keypad at the upper right and the keyboard
-// (14 keys a row, 52 units apart) below. Row and column are MAME's geofox matrix (COL0 to COL7,
+// (narrow punctuation keys at the right) below. Row and column are MAME's geofox matrix (COL0 to COL7,
 // bits 0 to 11); the power key isn't in it. Legends from the ROM's UK and US keyboard tables. Fn
 // holds the small word printed above a key. Which app each printed icon means is read from the
 // icons (MAME names the keys, not their places).
@@ -15725,11 +16354,8 @@ static const RevoArt& geofoxArt(RevoLegends legends) {
     using M=RevoMark;
     const auto K=RevoPart::keyboard;
     const SDL_Rect none{0,0,0,0};
-    // Rows 44 apart with flat caps, right under the Extras to System row, as a front photo of a real unit.
-    constexpr int u=52,h=40,r1=214,r2=258,r3=302,r4=346,r5=390,x0=26;
-    auto k1=[&](int i) {return x0+u/2+u*i;};
-    auto k2=[&](int i) {return x0+u*i;};
-    auto k3=[&](int i) {return x0+u*3/2+u*i;};
+    // Rows 44 apart right under the Extras to System row, key widths traced from a front photo of a US unit.
+    constexpr int h=40,r1=214,r2=258,r3=302,r4=346,r5=390;
     // Keypad: four columns 46 apart from 566, five rows 33 apart from 44.
     auto px=[&](int i) {return 566+46*i;};
     auto py=[&](int i) {return 44+33*i;};
@@ -15740,48 +16366,48 @@ static const RevoArt& geofoxArt(RevoLegends legends) {
         return SDL_Rect{t.x+t.w/2-(56*4+52)/2+56*i,178,52,20};
     };
     static const RevoKeyArt uk[] = {
-        {"1",K,{k1(0),r1,u,h},none,"1","!","",M::none,0,4},{"2",K,{k1(1),r1,u,h},none,"2","\"","",M::none,1,4},
-        {"3",K,{k1(2),r1,u,h},none,"3","\xc2\xa3","",M::none,2,4},{"4",K,{k1(3),r1,u,h},none,"4","$","",M::none,3,4},
-        {"5",K,{k1(4),r1,u,h},none,"5","%","",M::none,4,4},{"6",K,{k1(5),r1,u,h},none,"6","^","",M::none,5,4},
-        {"7",K,{k1(6),r1,u,h},none,"7","&","",M::none,6,4},{"8",K,{k1(7),r1,u,h},none,"8","*","",M::none,7,4},
-        {"9",K,{k1(8),r1,u,h},none,"9","(","",M::none,8,4},{"0",K,{k1(9),r1,u,h},none,"0",")","",M::none,9,4},
-        {"minus",K,{k1(10),r1,u,h},none,"-","_","",M::none,10,3},{"equals",K,{k1(11),r1,u,h},none,"=","+","",M::none,11,3},
-        {"del",K,{k1(12),r1,x0+14*u-k1(12),h},none,"","","Del",M::del,11,7},
+        {"1",K,{24,r1,56,h},none,"1","!","",M::none,0,4},{"2",K,{80,r1,57,h},none,"2","\"","",M::none,1,4},
+        {"3",K,{137,r1,57,h},none,"3","\xc2\xa3","",M::none,2,4},{"4",K,{194,r1,58,h},none,"4","$","",M::none,3,4},
+        {"5",K,{252,r1,57,h},none,"5","%","",M::none,4,4},{"6",K,{309,r1,57,h},none,"6","^","",M::none,5,4},
+        {"7",K,{366,r1,58,h},none,"7","&","",M::none,6,4},{"8",K,{424,r1,57,h},none,"8","*","",M::none,7,4},
+        {"9",K,{481,r1,58,h},none,"9","(","",M::none,8,4},{"0",K,{539,r1,58,h},none,"0",")","",M::none,9,4},
+        {"minus",K,{597,r1,40,h},none,"-","_","",M::none,10,3},{"equals",K,{637,r1,38,h},none,"=","+","",M::none,11,3},
+        {"del",K,{675,r1,78,h},none,"","","Del",M::del,11,7},
 
-        {"hash",K,{k2(0),r2,u,h},none,"#","~","",M::none,0,3},
-        {"q",K,{k2(1),r2,u,h},none,"Q","","",M::none,1,3},{"w",K,{k2(2),r2,u,h},none,"W","","",M::none,2,3},
-        {"e",K,{k2(3),r2,u,h},none,"E","","",M::none,3,3},{"r",K,{k2(4),r2,u,h},none,"R","","",M::none,4,3},
-        {"t",K,{k2(5),r2,u,h},none,"T","","",M::none,5,3},{"y",K,{k2(6),r2,u,h},none,"Y","","",M::none,6,3},
-        {"u",K,{k2(7),r2,u,h},none,"U","","",M::none,7,3},{"i",K,{k2(8),r2,u,h},none,"I","","",M::none,8,3},
-        {"o",K,{k2(9),r2,u,h},none,"O","","",M::none,9,3},{"p",K,{k2(10),r2,u,h},none,"P","","",M::none,10,2},
-        {"lbracket",K,{k2(11),r2,u,h},none,"[","{","",M::none,11,2},{"rbracket",K,{k2(12),r2,u,h},none,"]","}","",M::none,11,6},
-        {"backslash",K,{k2(13),r2,u,h},none,"\\","|","",M::none,7,5},
+        {"hash",K,{23,r2,38,h},none,"#","~","",M::none,0,3},
+        {"q",K,{61,r2,57,h},none,"Q","","",M::none,1,3},{"w",K,{118,r2,58,h},none,"W","","",M::none,2,3},
+        {"e",K,{176,r2,57,h},none,"E","","",M::none,3,3},{"r",K,{233,r2,57,h},none,"R","","",M::none,4,3},
+        {"t",K,{290,r2,58,h},none,"T","","",M::none,5,3},{"y",K,{348,r2,57,h},none,"Y","","",M::none,6,3},
+        {"u",K,{405,r2,58,h},none,"U","","",M::none,7,3},{"i",K,{463,r2,58,h},none,"I","","",M::none,8,3},
+        {"o",K,{521,r2,58,h},none,"O","","",M::none,9,3},{"p",K,{579,r2,58,h},none,"P","","",M::none,10,2},
+        {"lbracket",K,{637,r2,39,h},none,"[","{","",M::none,11,2},{"rbracket",K,{676,r2,39,h},none,"]","}","",M::none,11,6},
+        {"backslash",K,{715,r2,38,h},none,"\\","|","",M::none,7,5},
 
-        {"tab",K,{x0,r3,k3(0)-x0,h},none,"Tab","","Caps",M::none,0,2},
-        {"a",K,{k3(0),r3,u,h},none,"A","","",M::none,1,2},{"s",K,{k3(1),r3,u,h},none,"S","","",M::none,2,2},
-        {"d",K,{k3(2),r3,u,h},none,"D","","",M::none,3,2},{"f",K,{k3(3),r3,u,h},none,"F","","",M::none,4,2},
-        {"g",K,{k3(4),r3,u,h},none,"G","","",M::none,5,2},{"h",K,{k3(5),r3,u,h},none,"H","","",M::none,6,2},
-        {"j",K,{k3(6),r3,u,h},none,"J","","",M::none,7,2},{"k",K,{k3(7),r3,u,h},none,"K","","",M::none,8,2},
-        {"l",K,{k3(8),r3,u,h},none,"L","","",M::none,9,2},
-        {"semicolon",K,{k3(9),r3,u,h},none,";",":","",M::none,10,1},{"quote",K,{k3(10),r3,u,h},none,"'","@","",M::none,11,1},
-        {"enter",K,{k3(11),r3,x0+14*u-k3(11),h},none,"","","",M::enter,11,5},
+        {"tab",K,{22,r3,56,h},none,"Tab","","Caps",M::none,0,2},
+        {"a",K,{78,r3,58,h},none,"A","","",M::none,1,2},{"s",K,{136,r3,57,h},none,"S","","",M::none,2,2},
+        {"d",K,{193,r3,58,h},none,"D","","",M::none,3,2},{"f",K,{251,r3,58,h},none,"F","","",M::none,4,2},
+        {"g",K,{309,r3,58,h},none,"G","","",M::none,5,2},{"h",K,{367,r3,57,h},none,"H","","",M::none,6,2},
+        {"j",K,{424,r3,58,h},none,"J","","",M::none,7,2},{"k",K,{482,r3,58,h},none,"K","","",M::none,8,2},
+        {"l",K,{540,r3,57,h},none,"L","","",M::none,9,2},
+        {"semicolon",K,{597,r3,40,h},none,";",":","",M::none,10,1},{"quote",K,{637,r3,39,h},none,"'","@","",M::none,11,1},
+        {"enter",K,{676,r3,78,h},none,"","","",M::enter,11,5},
 
-        {"lshift",K,{x0,r4,k3(0)-x0,h},none,"Shift","","",M::none,0,1},
-        {"z",K,{k3(0),r4,u,h},none,"Z","","",M::none,1,1},{"x",K,{k3(1),r4,u,h},none,"X","","",M::none,2,1},
-        {"c",K,{k3(2),r4,u,h},none,"C","","",M::none,3,1},{"v",K,{k3(3),r4,u,h},none,"V","","",M::none,4,1},
-        {"b",K,{k3(4),r4,u,h},none,"B","","",M::none,5,1},{"n",K,{k3(5),r4,u,h},none,"N","","",M::none,6,1},
-        {"m",K,{k3(6),r4,u,h},none,"M","","",M::none,7,1},
-        {"comma",K,{k3(7),r4,u,h},none,",","<","Contrast",M::none,8,1},
-        {"dot",K,{k3(8),r4,u,h},none,".",">","",M::none,9,1},
-        {"slash",K,{k3(9),r4,u,h},none,"/","?","Ins",M::none,10,0},
-        {"up",K,{k3(10),r4,u,h},none,"","","PgUp",M::up,11,0},
-        {"rshift",K,{k3(11),r4,x0+14*u-k3(11),h},none,"Shift","","",M::none,11,4},
+        {"lshift",K,{21,r4,85,h},none,"Shift","","",M::none,0,1},
+        {"z",K,{106,r4,58,h},none,"Z","","",M::none,1,1},{"x",K,{164,r4,58,h},none,"X","","",M::none,2,1},
+        {"c",K,{222,r4,57,h},none,"C","","",M::none,3,1},{"v",K,{279,r4,58,h},none,"V","","",M::none,4,1},
+        {"b",K,{337,r4,58,h},none,"B","","",M::none,5,1},{"n",K,{395,r4,58,h},none,"N","","",M::none,6,1},
+        {"m",K,{453,r4,58,h},none,"M","","",M::none,7,1},
+        {"comma",K,{511,r4,39,h},none,",","<","Contrast",M::none,8,1},
+        {"dot",K,{550,r4,40,h},none,".",">","",M::none,9,1},
+        {"slash",K,{590,r4,39,h},none,"/","?","Ins",M::none,10,0},
+        {"up",K,{629,r4,58,h},none,"","","PgUp",M::up,11,0},
+        {"rshift",K,{687,r4,72,h},none,"Shift","","",M::none,11,4},
 
-        {"esc",K,{k2(0),r5,u,h},none,"Esc","","",M::none,0,0},{"fn",K,{k2(1),r5,u,h},none,"Fn","","",M::none,1,0},
-        {"ctrl",K,{k2(2),r5,u,h},none,"Ctrl","","",M::none,2,0},
-        {"space",K,{k2(3),r5,k3(10)-k2(3)-u,h},none,"","","",M::none,4,0},
-        {"left",K,{k3(9),r5,u,h},none,"","","Home",M::left,7,0},{"down",K,{k3(10),r5,u,h},none,"","","PgDn",M::down,8,0},
-        {"right",K,{k3(11),r5,x0+14*u-k3(11),h},none,"","","End",M::right,9,0},
+        {"esc",K,{21,r5,56,h},none,"Esc","","",M::none,0,0},{"fn",K,{77,r5,58,h},none,"Fn","","",M::none,1,0},
+        {"ctrl",K,{135,r5,58,h},none,"Ctrl","","",M::none,2,0},
+        {"space",K,{193,r5,378,h},none,"","","",M::none,4,0},
+        {"left",K,{571,r5,58,h},none,"","","Home",M::left,7,0},{"down",K,{629,r5,58,h},none,"","","PgDn",M::down,8,0},
+        {"right",K,{687,r5,57,h},none,"","","End",M::right,9,0},
 
         {"pad-7",K,{px(0),py(0),46,33},none,"7","","",M::none,7,7},{"pad-8",K,{px(1),py(0),46,33},none,"8","","",M::none,8,7},
         {"pad-9",K,{px(2),py(0),46,33},none,"9","","",M::none,9,7},
@@ -15833,8 +16459,7 @@ bool revoGeofoxKey(const RevoKeyArt& key) {
     return false;
 }
 
-// The Oregon Osaris: the Revo's keyboard rows and caps (a photo of an open UK unit shows the same
-// layout at the same pitch) on the Osaris's 7x7 matrix (column, row as the ROM's EKeyb table and
+// The Oregon Osaris: the Revo's keys at the places a photo of an open UK unit shows, on the Osaris's 7x7 matrix (column, row as the ROM's EKeyb table and
 // MAME's osaris inputs give it), with Shift, Shift, Ctrl and Fn on the modifier column, placed here
 // as column 7 rows 0 to 3. Legends from the ROM's English and French keyboard tables. Zones in
 // digitiser units: five 60x40 printed zones left of the LCD and five right of it.
@@ -15877,6 +16502,22 @@ static const RevoArt& osarisArt(RevoLegends legends, const RevoKeyArt (&revo)[co
         {"dot",";",".","contrast+"},{"up","","","PgHt"},
         {"menu","Menu","",""},{"space","","","Espace"},{"comma",":","/","Aide"},{"left","","","D\xc3\xa9""but"},
         {"down","","","PgBs"},{"right","","","Fin"}};
+    // Each row's top edge, its keys in order and their left edges, with the last one's right edge.
+    struct Row {int y; std::vector<const char*> names; std::vector<int> x;};
+    static const std::vector<Row> rows=[] {
+        auto run=[](std::vector<int> x,float from,float step,int n,std::vector<int> end) {
+            for(int i=0;i<n;++i)x.push_back(int(std::lround(from+step*i)));
+            x.insert(x.end(),end.begin(),end.end());
+            return x;
+        };
+        return std::vector<Row>{
+            {14,{"esc","1","2","3","4","5","6","7","8","9","0","del"},run({12},54,44,11,{538})},
+            {55,{"q","w","e","r","t","y","u","i","o","p","enter"},run({13},58.5f,47.75f,9,{488,538})},
+            {99,{"tab","a","s","d","f","g","h","j","k","l","quote"},run({6,35},81,47.9f,9,{512})},
+            {142,{"lshift","z","x","c","v","b","n","m","dot","up","rshift"},run({13},58.5f,47.8f,10,{538})},
+            {186,{"ctrl","fn","menu","space","comma","left","down","right"},{13,59,105,152,344,392,440,489,538}},
+            {231,{},{}}};
+    }();
     using Keys=std::array<RevoKeyArt,53+10>;
     auto make=[&](bool fr) {
         Keys keys{};
@@ -15892,6 +16533,11 @@ static const RevoArt& osarisArt(RevoLegends legends, const RevoKeyArt (&revo)[co
             };
             apply(english);
             if(fr)apply(french);
+            for(size_t r=0;r+1<rows.size();++r)
+                for(size_t c=0;c<rows[r].names.size();++c)
+                    if(std::string_view(k.name)==rows[r].names[c])
+                        k.bounds={rows[r].x[c],rows[r].y,rows[r].x[c+1]-rows[r].x[c],rows[r+1].y-rows[r].y};
+            if(std::string_view(k.name)=="enter")k.lower={512,99,26,43};
             if(n==53)std::abort();
             keys[n++]=k;
         }
@@ -16115,7 +16761,7 @@ void paintSeries7Keyboard(Canvas& canvas, RevoVariant variant, const RevoArt& ar
     canvas.paint(0,0,W,H,[&](float x,float y) {
         return canvas.edge(std::fabs(deviceRoundedDistance(well,6,x,y)-0.8f)-0.5f)*clamp01((y-well.y-well.h*0.3f)/well.h)*0.7f;
     },[&](float,float,Rgb) {return deck*1.45f;});
-    const RevoKeyLook look=revoKeyLook(variant);
+    const RevoKeyLook& look=series7KeyLook;
     for(size_t i=0;i<art.count;++i) {
         const auto& k=art.keys[i];
         if(k.part!=RevoPart::keyboard)continue;
@@ -16238,7 +16884,7 @@ void paintNetPad(Canvas& canvas, const RevoKeysHeld& held, bool portrait) {
         }
         if(k.mark==RevoMark::none && k.row==6)continue;
         if(k.mark==RevoMark::up || k.mark==RevoMark::down || k.mark==RevoMark::left || k.mark==RevoMark::right)continue;
-        // A function key: an oval pocket with a ridged pill key in it.
+        // A function key: an oval pocket with a ridged oval key in it.
         const float cx=b.x+b.w*0.5f,cy=b.y+b.h*0.5f,a=b.w*0.5f,e=b.h*0.5f;
         auto pocket=[&](float x,float y) {
             // An ellipse, its distance scaled near enough for an edge.
@@ -16247,21 +16893,22 @@ void paintNetPad(Canvas& canvas, const RevoKeysHeld& held, bool portrait) {
         };
         canvas.paint(b.x-2,b.y-2,b.x+b.w+2,b.y+b.h+2,[&](float x,float y) {return canvas.edge(pocket(x,y));},
                      [&](float,float y,Rgb) {return mix(Rgb{30,38,56},Rgb{58,76,108},clamp01((y-b.y)/b.h));});
-        const SDL_Rect pill{int(cx-30),int(cy-10),60,20};
-        canvas.paint(pill.x-2,pill.y-2,pill.x+pill.w+2,pill.y+pill.h+3,[&](float x,float y) {
-            return canvas.edge(deviceRoundedDistance(pill,10,x,y-1.2f))*0.4f;
+        const SDL_Rect cap{int(cx)-21,int(cy)-13,42,26};
+        auto oval=[&](float x,float y) {return (std::hypot((x-cx)/21,(y-cy)/13)-1)*13;};
+        canvas.paint(cap.x-2,cap.y-2,cap.x+cap.w+2,cap.y+cap.h+3,[&](float x,float y) {
+            return canvas.edge(oval(x,y-1.2f))*0.4f;
         },[](float,float,Rgb) {return Rgb{8,10,16};});
-        canvas.paint(pill.x-1,pill.y-1,pill.x+pill.w+1,pill.y+pill.h+1,[&](float x,float y) {
-            return canvas.edge(deviceRoundedDistance(pill,10,x,y-(down ? 0.6f : 0)));
+        canvas.paint(cap.x-1,cap.y-1,cap.x+cap.w+1,cap.y+cap.h+1,[&](float x,float y) {
+            return canvas.edge(oval(x,y-(down ? 0.6f : 0)));
         },[&](float x,float y,Rgb) {
-            Rgb c=mix(Rgb{70,76,90},Rgb{32,36,46},clamp01((y-pill.y)/pill.h));
-            // Three short ridges across the middle.
-            if(std::fabs(y-cy)<6 && std::fabs(x-cx)<9 && std::fabs(std::fmod(x-cx+15,6.f)-3)<0.8f)c=c*0.6f;
+            Rgb c=mix(Rgb{70,76,90},Rgb{32,36,46},clamp01((y-cap.y)/cap.h));
+            // One ridge on the left key, two on the right.
+            if(std::fabs(y-cy)<6 && std::fabs(std::fabs(x-cx)-(cx<W*0.5f ? 0.f : 2.6f))<1)c=c*0.55f;
             return down ? c*0.7f : c;
         });
         if(down)
-            canvas.paint(pill.x-2,pill.y-2,pill.x+pill.w+2,pill.y+pill.h+2,[&](float x,float y) {
-                return canvas.edge(std::fabs(deviceRoundedDistance(pill,10,x,y)+1.2f)-0.6f);
+            canvas.paint(cap.x-2,cap.y-2,cap.x+cap.w+2,cap.y+cap.h+2,[&](float x,float y) {
+                return canvas.edge(std::fabs(oval(x,y)+1.2f)-0.6f);
             },[](float,float,Rgb) {return revoGlow;});
     }
     // The navigation disc: a pocket in the grip, a dark rim, a dished face with a raised arrow on
@@ -16325,47 +16972,49 @@ const RevoArt& revoArt(RevoLegends legends) {
     using M=RevoMark;
     const auto K=RevoPart::keyboard,S=RevoPart::silkscreen;
     const SDL_Rect none{0,0,0,0};
-    constexpr int u=44,r1=14,r2=57,r3=100,r4=143,r5=186,h=43,w=46;
-    auto n=[&](int i) {return 11+u*i;};
-    auto q=[&](int i) {return 26+w*i;};
-    auto a=[&](int i) {return 43+w*i;};
-    auto z=[&](int i) {return 77+u*i;};
+    // Each row's top edge and the left edges of its keys; the cells meet, with a hair between the caps.
+    constexpr int r1=13,r2=48,r3=93,r4=138,r5=183,foot=229;
+    auto n=[](int i) {return int(std::lround(16.5f+43.5f*i));};
+    auto q=[](int i) {return int(std::lround(31.5f+46.35f*i));};
+    auto a=[](int i) {return int(std::lround(41.5f+47.1f*i));};
+    auto z=[](int i) {return int(std::lround(63+47.5f*i));};
+    auto cell=[](auto at,int i,int y0,int y1) {return SDL_Rect{at(i),y0,at(i+1)-at(i),y1-y0};};
     static const RevoKeyArt uk[] = {
-        {"esc",K,{n(0),r1,u,h},none,"Esc","","On\nOff",M::none,6,2},
-        {"1",K,{n(1),r1,u,h},none,"1","!","_",M::none,5,0},{"2",K,{n(2),r1,u,h},none,"2","\"","#",M::none,4,0},
-        {"3",K,{n(3),r1,u,h},none,"3","\xc2\xa3","\\",M::none,3,0},{"4",K,{n(4),r1,u,h},none,"4","$","~",M::none,2,0},
-        {"5",K,{n(5),r1,u,h},none,"5","%","<",M::none,1,0},{"6",K,{n(6),r1,u,h},none,"6","^",">",M::none,0,0},
-        {"7",K,{n(7),r1,u,h},none,"7","&","[",M::none,5,1},{"8",K,{n(8),r1,u,h},none,"8","*","]",M::none,4,1},
-        {"9",K,{n(9),r1,u,h},none,"9","(","{",M::none,3,1},{"0",K,{n(10),r1,u,h},none,"0",")","}",M::none,2,1},
-        {"del",K,{n(11),r1,u,h},none,"Del","","",M::del,1,1},
+        {"esc",K,cell(n,0,r1,r2),none,"Esc","","On\nOff",M::none,6,2},
+        {"1",K,cell(n,1,r1,r2),none,"1","!","_",M::none,5,0},{"2",K,cell(n,2,r1,r2),none,"2","\"","#",M::none,4,0},
+        {"3",K,cell(n,3,r1,r2),none,"3","\xc2\xa3","\\",M::none,3,0},{"4",K,cell(n,4,r1,r2),none,"4","$","~",M::none,2,0},
+        {"5",K,cell(n,5,r1,r2),none,"5","%","<",M::none,1,0},{"6",K,cell(n,6,r1,r2),none,"6","^",">",M::none,0,0},
+        {"7",K,cell(n,7,r1,r2),none,"7","&","[",M::none,5,1},{"8",K,cell(n,8,r1,r2),none,"8","*","]",M::none,4,1},
+        {"9",K,cell(n,9,r1,r2),none,"9","(","{",M::none,3,1},{"0",K,cell(n,10,r1,r2),none,"0",")","}",M::none,2,1},
+        {"del",K,cell(n,11,r1,r2),none,"Del","","",M::del,1,1},
 
-        {"q",K,{q(0),r2,w,h},none,"Q","","",M::none,5,2},{"w",K,{q(1),r2,w,h},none,"W","","",M::none,4,2},
-        {"e",K,{q(2),r2,w,h},none,"E","","\xe2\x82\xac",M::none,3,2},{"r",K,{q(3),r2,w,h},none,"R","","",M::none,2,2},
-        {"t",K,{q(4),r2,w,h},none,"T","","",M::none,1,2},{"y",K,{q(5),r2,w,h},none,"Y","","\xc3\x97",M::none,0,2},
-        {"u",K,{q(6),r2,w,h},none,"U","","\xc3\xb7",M::none,5,3},{"i",K,{q(7),r2,w,h},none,"I","","+",M::none,4,3},
-        {"o",K,{q(8),r2,w,h},none,"O","","-",M::none,3,3},{"p",K,{q(9),r2,w,h},none,"P","","=",M::none,2,3},
-        {"enter",K,{q(10),r2,n(12)-q(10),h},{a(10),r3,n(12)-a(10),h},"Enter","","",M::enter,0,3},
+        {"q",K,cell(q,0,r2,r3),none,"Q","","",M::none,5,2},{"w",K,cell(q,1,r2,r3),none,"W","","",M::none,4,2},
+        {"e",K,cell(q,2,r2,r3),none,"E","","\xe2\x82\xac",M::none,3,2},{"r",K,cell(q,3,r2,r3),none,"R","","",M::none,2,2},
+        {"t",K,cell(q,4,r2,r3),none,"T","","",M::none,1,2},{"y",K,cell(q,5,r2,r3),none,"Y","","\xc3\x97",M::none,0,2},
+        {"u",K,cell(q,6,r2,r3),none,"U","","\xc3\xb7",M::none,5,3},{"i",K,cell(q,7,r2,r3),none,"I","","+",M::none,4,3},
+        {"o",K,cell(q,8,r2,r3),none,"O","","-",M::none,3,3},{"p",K,cell(q,9,r2,r3),none,"P","","=",M::none,2,3},
+        {"enter",K,{q(10),r2,539-q(10),r3-r2},{a(10),r3,541-a(10),r4-r3},"Enter","","",M::enter,0,3},
 
-        {"tab",K,{n(0),r3,a(0)-n(0),h},none,"Tab","","Caps",M::none,5,4},
-        {"a",K,{a(0),r3,w,h},none,"A","","",M::none,4,4},{"s",K,{a(1),r3,w,h},none,"S","","",M::none,3,4},
-        {"d",K,{a(2),r3,w,h},none,"D","","",M::none,2,4},{"f",K,{a(3),r3,w,h},none,"F","","",M::none,1,4},
-        {"g",K,{a(4),r3,w,h},none,"G","","",M::none,0,4},{"h",K,{a(5),r3,w,h},none,"H","","",M::none,5,5},
-        {"j",K,{a(6),r3,w,h},none,"J","","",M::none,4,5},{"k",K,{a(7),r3,w,h},none,"K","","",M::none,3,5},
-        {"l",K,{a(8),r3,w,h},none,"L","",";",M::none,1,3},{"quote",K,{a(9),r3,w,h},none,"'","@",":",M::none,0,1},
+        {"tab",K,{10,r3,a(0)-10,r4-r3},none,"Tab","","Caps",M::none,5,4},
+        {"a",K,cell(a,0,r3,r4),none,"A","","",M::none,4,4},{"s",K,cell(a,1,r3,r4),none,"S","","",M::none,3,4},
+        {"d",K,cell(a,2,r3,r4),none,"D","","",M::none,2,4},{"f",K,cell(a,3,r3,r4),none,"F","","",M::none,1,4},
+        {"g",K,cell(a,4,r3,r4),none,"G","","",M::none,0,4},{"h",K,cell(a,5,r3,r4),none,"H","","",M::none,5,5},
+        {"j",K,cell(a,6,r3,r4),none,"J","","",M::none,4,5},{"k",K,cell(a,7,r3,r4),none,"K","","",M::none,3,5},
+        {"l",K,cell(a,8,r3,r4),none,"L","",";",M::none,1,3},{"quote",K,cell(a,9,r3,r4),none,"'","@",":",M::none,0,1},
 
-        {"lshift",K,{n(0),r4,z(0)-n(0),h},none,"Shift","","",M::none,6,7},
-        {"z",K,{z(0),r4,u,h},none,"Z","","",M::none,5,6},{"x",K,{z(1),r4,u,h},none,"X","","",M::none,4,6},
-        {"c",K,{z(2),r4,u,h},none,"C","","",M::none,3,6},{"v",K,{z(3),r4,u,h},none,"V","","",M::none,2,6},
-        {"b",K,{z(4),r4,u,h},none,"B","","",M::none,1,6},{"n",K,{z(5),r4,u,h},none,"N","","",M::none,0,6},
-        {"m",K,{z(6),r4,u,h},none,"M","","contrast-",M::none,2,5},
-        {"dot",K,{z(7),r4,u,h},none,".","?","contrast+",M::none,1,5},
-        {"up",K,{z(8),r4,u,h},none,"","","PgUp",M::up,3,7},
-        {"rshift",K,{z(9),r4,n(12)-z(9),h},none,"Shift","","",M::none,6,6},
+        {"lshift",K,{15,r4,z(0)-15,r5-r4},none,"Shift","","",M::none,6,7},
+        {"z",K,cell(z,0,r4,r5),none,"Z","","",M::none,5,6},{"x",K,cell(z,1,r4,r5),none,"X","","",M::none,4,6},
+        {"c",K,cell(z,2,r4,r5),none,"C","","",M::none,3,6},{"v",K,cell(z,3,r4,r5),none,"V","","",M::none,2,6},
+        {"b",K,cell(z,4,r4,r5),none,"B","","",M::none,1,6},{"n",K,cell(z,5,r4,r5),none,"N","","",M::none,0,6},
+        {"m",K,cell(z,6,r4,r5),none,"M","","contrast-",M::none,2,5},
+        {"dot",K,cell(z,7,r4,r5),none,".","?","contrast+",M::none,1,5},
+        {"up",K,cell(z,8,r4,r5),none,"","","PgUp",M::up,3,7},
+        {"rshift",K,{z(9),r4,537-z(9),r5-r4},none,"Shift","","",M::none,6,6},
 
-        {"ctrl",K,{n(0),r5,48,h},none,"Ctrl","","",M::none,6,4},{"fn",K,{59,r5,48,h},none,"Fn","","",M::fn,6,5},
-        {"menu",K,{107,r5,48,h},none,"Menu","","Dial",M::none,6,3},{"space",K,{155,r5,208,h},none,"","","",M::none,4,7},
-        {"comma",K,{363,r5,u,h},none,",","/","Help",M::none,2,7},{"left",K,{407,r5,u,h},none,"","","Home",M::left,1,7},
-        {"down",K,{451,r5,u,h},none,"","","PgDn",M::down,0,5},{"right",K,{495,r5,u,h},none,"","","End",M::right,0,7},
+        {"ctrl",K,{11,r5,49,foot-r5},none,"Ctrl","","",M::none,6,4},{"fn",K,{60,r5,48,foot-r5},none,"Fn","","",M::fn,6,5},
+        {"menu",K,{108,r5,47,foot-r5},none,"Menu","","Dial",M::none,6,3},{"space",K,{155,r5,193,foot-r5},none,"","","",M::none,4,7},
+        {"comma",K,{348,r5,47,foot-r5},none,",","/","Help",M::none,2,7},{"left",K,{395,r5,48,foot-r5},none,"","","Home",M::left,1,7},
+        {"down",K,{443,r5,48,foot-r5},none,"","","PgDn",M::down,0,5},{"right",K,{491,r5,47,foot-r5},none,"","","End",M::right,0,7},
 
         {"icon-menu",S,{0,0,41,39},none,"Menu","","",M::menu,-1,-1},
         {"icon-clipboard",S,{0,39,41,36},none,"Clipboard","","",M::clipboard,-1,-1},
@@ -16443,22 +17092,47 @@ void drawRevoControls(SDL_Renderer* renderer, const RevoLayout& layout, RevoVari
     };
     const float units=float(revoGeometry(variant).bodyWidth);
     const RevoFamily family=revoFamily(variant);
+    const auto& g=revoGeometry(variant);
+    const bool below=layout.keyboard.w>0;
+    // What the held keys of one half cover, an icon with its name under it.
+    auto heldOn=[&](bool keyboard) {
+        std::vector<SDL_Rect> out;
+        for(size_t i=0;i<art.count;++i) {
+            const auto& k=art.keys[i];
+            if((k.part==RevoPart::keyboard)!=keyboard || !held.Held(i))continue;
+            SDL_Rect r=k.bounds;
+            if(k.part==RevoPart::silkscreen)r={r.x+g.panelX-1,r.y+g.panelY-1,r.w+2,r.h+18};
+            out.push_back(r);
+            if(k.lower.w>0)out.push_back(k.lower);
+        }
+        return out;
+    };
+    const RevoKeysHeld rest{};
     draw(layout.lid,units,[&](Canvas& c) {
+        if(family!=RevoFamily::series7 && family!=RevoFamily::netPad && family!=RevoFamily::netPadPortrait) {
+            paintRested(c,int(variant)*8+(below ? 1 : 0),heldOn(false),[&](bool press) {
+                const auto& now=press ? held : rest;
+                if(family==RevoFamily::fiveMx || family==RevoFamily::series5)paintFiveMxLid(c,variant,art,now,below);
+                else if(family==RevoFamily::osaris)paintOsarisLid(c,variant,art,now,below);
+                else if(family==RevoFamily::geofox)paintGeofoxLid(c,variant,below);
+                else paintRevoLid(c,variant,art,now,below);
+            });
+            return;
+        }
         switch(family) {
-            case RevoFamily::fiveMx: case RevoFamily::series5: paintFiveMxLid(c,variant,art,held,layout.keyboard.w>0);break;
-            case RevoFamily::osaris: paintOsarisLid(c,variant,art,held,layout.keyboard.w>0);break;
-            case RevoFamily::geofox: paintGeofoxLid(c,variant,layout.keyboard.w>0);break;
             case RevoFamily::series7: paintSeries7Panel(c,art,held);break;
             case RevoFamily::netPad: case RevoFamily::netPadPortrait:
                 paintNetPad(c,held,family==RevoFamily::netPadPortrait);
                 break;
-            default: paintRevoLid(c,variant,art,held,layout.keyboard.w>0);
+            default: break;
         }
     });
     draw(layout.keyboard,units,[&](Canvas& c) {
-        if(family==RevoFamily::geofox)paintGeofoxKeyboard(c,variant,art,held);
-        else if(family==RevoFamily::series7)paintSeries7Keyboard(c,variant,art,held,light);
-        else paintRevoKeyboard(c,variant,art,held,light);
+        if(family==RevoFamily::series7)paintSeries7Keyboard(c,variant,art,held,light);
+        else paintRested(c,int(variant)*8+2+light,heldOn(true),[&](bool press) {
+            if(family==RevoFamily::geofox)paintGeofoxKeyboard(c,variant,art,press ? held : rest);
+            else paintRevoKeyboard(c,variant,art,press ? held : rest,light);
+        });
     });
 }
 
