@@ -198,10 +198,13 @@ struct DispatchStalls {
         return block.memoryMask >> i & 1 ? memory : m < 8 || (m >= 20 && m <= 23) ? branch : 0;
     }
     // Instructions sure to start with no more than spare clocks used. The first always can.
-    [[gnu::noinline]] unsigned clip(DispatchBlock& block, unsigned pc, unsigned n, unsigned spare) const {
+    // A warm block has all its fetch lines in the cache.
+    [[gnu::noinline]] unsigned clip(DispatchBlock& block, unsigned pc, unsigned n, unsigned spare, bool warm) const {
         unsigned sum = 0;
+        if (warm && (block.prefix[n - 1] >> 17) + __builtin_popcount(block.memoryMask) * memory + n * branch <= spare)
+            return n;
         for (unsigned i = 0; i + 1 < n; ++i) {
-            sum += before(block, pc, i) + after(block, i);
+            sum += (warm ? 0 : before(block, pc, i)) + after(block, i);
             if ((block.prefix[i] >> 17) + sum > spare) return i + 1;
         }
         return n;
@@ -719,7 +722,12 @@ template<bool tracing = false, bool playback = false, bool quick = false, bool c
                 if (now > finish) break;
                 if (block->before != key) block->timing<quick>(key, pc);
                 if (n > 1) {
-                    n = stalls.clip(*block, pc, n, finish - now);
+                    bool warm = false;
+                    if constexpr (quick && !tagless) {
+                        auto& fetch = t.recent.instruction[(pc >> 10) & 7];
+                        warm = fetch.physical == physical && !(block->fetchMask & ~fetch.mask);
+                    }
+                    n = stalls.clip(*block, pc, n, finish - now, warm);
                     next = pc + 4 * n;
                 }
             }
