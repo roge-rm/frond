@@ -59,9 +59,7 @@ class NokiaE90Soc final : public SoC {
     }
     // In seconds from 2000.
     void SetClock(uint32_t seconds) { Phone().setClock(seconds, board.cycles()); }
-    void ForwardClock(uint64_t seconds) override {
-        if (const auto now = Phone().clockAt(board.cycles())) Phone().setClock(uint32_t(*now + seconds), board.cycles());
-    }
+    void ForwardClock(uint64_t seconds) override { Phone().forwardClock(seconds, board.cycles()); }
 
     DeviceType5 GetDeviceType() override { return deviceTypeNokiaE90; }
     DisplayMode GetDisplayMode() override { return DisplayMode::mode_800x352; }

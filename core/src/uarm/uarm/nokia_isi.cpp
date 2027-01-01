@@ -44,6 +44,9 @@ constexpr uint8_t checkObject = 0x1f, checkRequest = 1, checkReply = 2, checksum
 constexpr uint8_t stateNormal = 1, stateOff = 0x0a, stateStarted = 3, stateReached = 4;
 // The objects that ask to hear of a change of phone state, always the same two.
 constexpr uint8_t networkListener = 0x52, phoneStateListeners[] = {0x4a, networkListener};
+// The news of a changed time, and the object the E90's Custom.ldd subscribes to it with: its channel 0x40 as NokiaE90Io
+// numbers them.
+constexpr uint8_t clockChanged = 5, clockDriver = 0xc0;
 // Where the phone is registered, in the first block of a network answer.
 constexpr uint8_t networkOk = 0, homeNetwork = 0, notAllowed = 6, chosenByPhone = 2;
 constexpr uint8_t registrationBlock = 0, signalBlock = 4, cellBlock = 9, operatorBlock = 0x0a;
@@ -836,23 +839,40 @@ void NokiaIsi::packet(const Request& request) {
     }
 }
 
+std::vector<uint8_t> NokiaIsi::timeData(uint64_t now) const {
+    std::vector<uint8_t> data(20);
+    data[0] = 1;
+    if (clockSet) {
+        const auto date = nokiaDate(*clockSet + now / clockHz);
+        std::copy(date.begin(), date.end(), data.begin() + 6);
+        data[series60 ? 2 : 16] = 1;
+    }
+    return data;
+}
+
 void NokiaIsi::clock(const Request& request) {
     if (request.id() == 0x0a) {
-        std::vector<uint8_t> data(20);
-        data[0] = 1;
-        if (clockSet) {
-            const auto now = nokiaDate(*clockSet + request.now / clockHz);
-            std::copy(now.begin(), now.end(), data.begin() + 6);
-            data[series60 ? 2 : 16] = 1;
-        }
-        reply(request, 0x0b, std::move(data));
+        reply(request, 0x0b, timeData(request.now));
     } else if (request.id() == 1) {
         std::array<uint8_t, 7> wanted;
         for (size_t i = 0; i < wanted.size(); ++i) wanted[i] = request.data(6 + i);
         const auto time = nokiaSeconds(wanted);
         if (time) setClock(*time, request.now);
         reply(request, 2, {uint8_t(time ? 1 : 2), 0});
+        // S60 waits for the news of its own change, and skips the next one after it.
+        if (time && series60) reply(request, clockChanged, timeData(request.now));
     }
+}
+
+void NokiaIsi::forwardClock(uint64_t seconds, uint64_t now) {
+    if (!clockSet) return;
+    *clockSet += uint32_t(seconds);
+    if (!send || !series60) return;
+    const auto time = timeData(now);
+    std::vector<uint8_t> message{0, 0, 0, phoneClock, uint8_t(header - toObject + time.size()), 0, clockDriver, 0, 0,
+                                 clockChanged};
+    message.insert(message.end(), time.begin(), time.end());
+    send(sendContext, std::move(message), now);
 }
 
 // Requests name a record by group and number. Lengths are high byte first.

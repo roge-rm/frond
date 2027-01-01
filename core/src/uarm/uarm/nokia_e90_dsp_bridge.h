@@ -21,7 +21,8 @@ public:
         if (asserted == held) return;
         held = asserted;
         running = false;
-        due = UINT64_MAX;
+        due = restAt = UINT64_MAX;
+        asleep = timerOff = false;
         mail.clear();
         answers.clear();
         replies.clear();
@@ -39,7 +40,13 @@ public:
     bool access(unsigned offset, bool write, uint32_t& value, uint64_t now) {
         if (offset >= 0x120 || (offset & 3)) return false;
         if (offset == 0x40 && write) {
-            if (running && due == UINT64_MAX) due = now + clock / 50000;
+            if (!running) return true;
+            if (due == UINT64_MAX) due = now + clock / 50000;
+            asleep = value == standby;
+            if (!asleep && timerOff) {
+                mail.push_back(timerClock | clockOn);
+                timerOff = false;
+            }
             return true;
         }
         if (!write) value = 0;
@@ -65,17 +72,25 @@ public:
     }
 
     bool irq() const { return irqEnable & status(); }
-    uint64_t deadline() const { return playing.empty() ? due : std::min(due, playing.front().end); }
+    // False in standby, which CM_IDLEST_DSP shows.
+    bool awake() const { return running && !asleep; }
+    uint64_t deadline() const {
+        return std::min({due, restAt, playing.empty() ? UINT64_MAX : playing.front().end});
+    }
 
     void tick(uint64_t now) {
         if (now < deadline()) return;
-        if (now >= due) due = UINT64_MAX;
+        if (now >= due) {
+            due = UINT64_MAX;
+            restAt = now + clock / 50;
+        }
         bool notify = finishPlaying(now);
         notify |= takeCommand(now);
         notify |= takeMessages();
         notify |= sendReplies();
         notify |= sendAnswer();
-        if (notify && mail.empty()) mail.push_back(0x800);
+        if (notify && std::find(mail.begin(), mail.end(), sharedMemory) == mail.end()) mail.push_back(sharedMemory);
+        if (now >= restAt) rest();
     }
 
 private:
@@ -89,6 +104,10 @@ private:
                               exitedMessage = 0x40000000;
     static constexpr unsigned playRate = 2 * 48000;  // Stereo samples a second.
     static constexpr unsigned playHeader = 2, lastBuffer = 0x1000;
+
+    // Mailbox words. The ARM side wakes the DSP with any other word than standby, and turns the DSP's timer clock off
+    // and on when asked to.
+    static constexpr uint32_t sharedMemory = 0x800, standby = 0x2000, timerClock = 0x2010, clockOn = 0x80;
 
     uint32_t status() const { return 2 | (mail.empty() ? 0 : 4); }
 
@@ -178,6 +197,14 @@ private:
         return true;
     }
 
+    // With nothing left to do the image gives up its timer clock and sleeps, which lets the ARM side stop the DSP.
+    void rest() {
+        restAt = UINT64_MAX;
+        if (asleep || playNode || !answers.empty() || !replies.empty()) return;
+        mail.push_back(timerClock);
+        asleep = timerOff = true;
+    }
+
     bool sendReplies() {
         if (replies.empty() || !load(toHost)) return false;
         unsigned count = 0;
@@ -207,7 +234,8 @@ private:
     uint16_t sync = 0;
     uint32_t nextEnv = 0x1000;
     uint32_t config = 0, irqEnable = 0;
-    uint64_t due = UINT64_MAX;
+    uint64_t due = UINT64_MAX, restAt = UINT64_MAX;
+    bool asleep = false, timerOff = false;
     std::deque<uint32_t> mail;
     std::deque<std::array<uint32_t, 2>> answers;
     std::deque<std::array<uint32_t, 4>> replies;

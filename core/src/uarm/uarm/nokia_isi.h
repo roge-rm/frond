@@ -39,6 +39,8 @@ class NokiaIsi {
     std::optional<uint32_t> clockAt(uint64_t now) const {
         return clockSet ? std::optional<uint32_t>(*clockSet + now / clockHz) : std::nullopt;
     }
+    // Moves a set clock on. A running S60 hears of it and takes the new time.
+    void forwardClock(uint64_t seconds, uint64_t now);
 
     // With the VirtualSim or with no SIM. Set it before the computer starts.
     void setSim(bool inserted) { sim = inserted; }
@@ -199,6 +201,7 @@ class NokiaIsi {
     void pollData(uint64_t now, bool canSendData);
     void callStatus(uint8_t status, uint64_t now, std::string_view caller = {});
     uint64_t radioTime(uint64_t now) const;
+    std::vector<uint8_t> timeData(uint64_t now) const;
     void clock(const Request& request);
     void memory(const Request& request);
     void security(const Request& request);

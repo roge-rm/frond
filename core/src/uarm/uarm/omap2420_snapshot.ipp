@@ -12,7 +12,7 @@
 struct Omap2420SnapshotCodec {
     static constexpr uint32_t version = 4;
     static constexpr uint32_t memoryVersion = 1;
-    static constexpr uint32_t e90Version = 1;
+    static constexpr uint32_t e90Version = 2;  // 2 adds the DSP's sleep.
     static constexpr uint32_t maxBoardBytes = 4u << 20;
 
     template <class A, class T>
@@ -302,11 +302,14 @@ struct Omap2420SnapshotCodec {
     }
 
     template <class A>
-    static void dspBridge(A& ar, NokiaE90DspBridge& d) {
+    static void dspBridge(A& ar, NokiaE90DspBridge& d, uint32_t version, uint64_t now) {
         constexpr uint32_t limit = 4096;
         fields(ar, d.held, d.running, d.sync, d.nextEnv, d.config, d.irqEnable, d.due, d.playChannel,
                d.playBuffers, d.playNode);
         ar.Require(!(d.held && d.running) && d.playChannel >= d.answerChannel && d.playChannel <= 9, "DSP channel");
+        if (version >= 2) fields(ar, d.restAt, d.asleep, d.timerOff);
+        else d.restAt = d.running ? now : UINT64_MAX;
+        ar.Require(d.running || (d.restAt == UINT64_MAX && !d.asleep && !d.timerOff), "DSP sleep");
         sequence(ar, d.mail, limit, [&](auto& word) { ar.Do32(word); });
         sequence(ar, d.answers, limit, [&](auto& answer) { value(ar, answer); });
         sequence(ar, d.replies, limit, [&](auto& reply) { value(ar, reply); });
@@ -315,7 +318,7 @@ struct Omap2420SnapshotCodec {
 
     // What only the E90's board has. Its two panels, keyboard, phone side and radios are apart from the N8x0's.
     template <class A>
-    static void e90(A& ar, Omap2420::Impl& b) {
+    static void e90(A& ar, Omap2420::Impl& b, uint32_t version = e90Version) {
         auto& io = *b.e90;
         fields(ar, b.vrfb, b.mbxTranslation, io.cycle, io.claimed, io.cover.held, io.cover.open, io.keyLineAt,
                io.keysWaiting, io.cardSwitchHigh);
@@ -353,7 +356,8 @@ struct Omap2420SnapshotCodec {
         ar.DoVector(tone.ended, 12);
         ar.Require(tone.ended.size() == (tone.end == UINT64_MAX ? 0 : 12), "phone tone");
         cardHost(ar, b, io.mmc);
-        dspBridge(ar, b.e90Dsp);
+        if (version >= 2) value(ar, b.ivaIdle);
+        dspBridge(ar, b.e90Dsp, version, b.cycle);
     }
 
     template <class A>
@@ -431,9 +435,9 @@ struct Omap2420SnapshotCodec {
         if (b.e90) {
             uint32_t found = 0;
             auto* e90Chunk = loader.GetChunkOrFail(ChunkType::omap2420E90, e90Version, "Nokia E90 board", found);
-            if (!e90Chunk || found != e90Version || !contents(*e90Chunk, bytes)) { loader.NotifyError(); return; }
+            if (!e90Chunk || !found || found > e90Version || !contents(*e90Chunk, bytes)) { loader.NotifyError(); return; }
             StateReader e90Reader(bytes.data(), bytes.size());
-            e90(e90Reader, b);
+            e90(e90Reader, b, found);
             if (!e90Reader.complete()) { loader.NotifyError(); return; }
         } else if (loader.HasChunk(ChunkType::omap2420E90)) {
             loader.NotifyError();

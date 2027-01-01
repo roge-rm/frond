@@ -46,7 +46,8 @@ constexpr uint32_t kernelDelayPc = 0xc010a940;  // Diablo __delay on RX-34 and R
 constexpr uint32_t tagsAddress = 0x80000100, sramAddress = 0x40200000, sramSize = 0xa0000;
 constexpr uint32_t controlBase = 0x48000000, counterBase = 0x48004000, prcmBase = 0x48008000;
 constexpr uint32_t gpioBase = 0x48018000, dmaBase = 0x48056000, intcBase = 0x480fe000;
-constexpr uint32_t dspRamBase = 0x58000000, dspIpiBase = 0x59000000, dspMmuBase = 0x5a000000;
+constexpr uint32_t dspRamBase = 0x58000000, dspIpiBase = 0x59000000, dspMmuBase = 0x5a000000,
+                   ivaMailboxBase = 0x5c060000, ivaMmuBase = 0x5d000000;
 constexpr uint32_t stiBase = 0x48068000, stiChannels = 0x54000000;
 constexpr uint32_t sdrcBase = 0x68009000, gpmcBase = 0x6800a000;
 constexpr uint32_t mmcBase = 0x4809c000, mmcData = mmcBase + 0x20;
@@ -179,6 +180,7 @@ struct Omap2420::Impl {
     NokiaN810Aic33 aic33;
     bool aicReset = false;
     std::array<uint32_t, 0x54 / 4> dspIpi{};
+    std::array<uint32_t, 3> ivaIdle{};
     struct Slot {
         std::shared_ptr<CardBacking> backing;
         std::unique_ptr<VSD, decltype(&std::free)> card{nullptr, std::free};
@@ -314,6 +316,8 @@ struct Omap2420::Impl {
             !memRegionAdd(mem.get(), controlBase, 0x100000, accessBus, this) ||
             !memRegionAdd(mem.get(), stiChannels, 0x10000, accessStiChannel, this) ||
             (symbianCore && !memRegionAdd(mem.get(), 0x50000000, 0x10000, accessBus, this)) ||
+            (symbianCore && !memRegionAdd(mem.get(), ivaMailboxBase, 0x11000, accessBus, this)) ||
+            (symbianCore && !memRegionAdd(mem.get(), ivaMmuBase, 0x1000, accessBus, this)) ||
             (symbianCore && !memRegionAdd(mem.get(), 0x70000000, 0x10000000, accessVrfb, this)) ||
             !memRegionAdd(mem.get(), 0x68000000, 0x20000, accessBus, this))
             throw std::runtime_error("could not map OMAP2420 memory");
@@ -622,6 +626,7 @@ struct Omap2420::Impl {
             if (!write) value = prcm[(offset - 0x20) / 4] & prcm[(offset - 0x10) / 4];
             // The secure watchdog has no functional clock to turn on, only its interface clock.
             if (!write && e90 && offset == 0x420) value |= prcm[0x410 / 4] & (1u << 4);
+            if (!write && e90 && offset == 0x820) value |= e90Dsp.awake();  // ST_DSP
             return true;
         }
         if (offset == 0x84) { if (!write) value = 0; return true; }
@@ -820,6 +825,12 @@ struct Omap2420::Impl {
         if (address - dspIpiBase < sizeof(dspIpi) && size == 4 && !(address & 3)) {
             if (address == dspIpiBase && !write) { value = 0x10; return true; }
             return omap2420::reg(dspIpi[(address - dspIpiBase) / 4], write, value);
+        }
+        // The DSP driver puts the video processor, its MMU and its mailbox in standby before it stops the DSP domain.
+        if (e90 && size == 4) {
+            constexpr std::array idle{ivaMailboxBase + 0x10000, ivaMmuBase + 0x10, ivaMailboxBase + 0x10};
+            for (unsigned i = 0; i < idle.size(); ++i)
+                if (address == idle[i]) return omap2420::reg(ivaIdle[i], write, value);
         }
         if (e90 && address - Omap2420DspMailbox::base < 0x120 && size == 4)
             return e90Dsp.access(address - Omap2420DspMailbox::base, write, value, now);

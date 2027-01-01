@@ -96,6 +96,7 @@ class NokiaE90Io {
 
     // The guest asks the phone side for the time as it starts.
     void setClock(uint32_t secondsSince2000, uint64_t now) { phone.setClock(secondsSince2000, now); }
+    void forwardClock(uint64_t seconds, uint64_t now) { phone.forwardClock(seconds, now); }
 
     void setModemPower(bool on, uint64_t now) {
         ssi.modemPins(on, on, false, now);
