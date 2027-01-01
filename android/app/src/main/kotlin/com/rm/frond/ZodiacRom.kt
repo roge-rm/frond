@@ -3,7 +3,7 @@ package com.rm.frond
 import java.io.File
 
 // Makes the Zodiac's ROM from Tapwave's Zodiac 1.1 update (the zip or its PRC), with the same C++ as
-// the desktop (zodiac-rom/ZodiacRom.cpp). In libfrondcard.so.
+// the desktop (shared/zodiac-rom/ZodiacRom.cpp). In libfrondcard.so.
 object ZodiacRom {
     init {
         System.loadLibrary("frondcard")

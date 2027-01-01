@@ -109,6 +109,12 @@ class PcUart final : public HostUartPort {
         }
     }
 
+    // CF sessions keep the guest's modem status but reconnect the host at a fresh clock.
+    template <class A> void ModemStatus(A& a) {
+        a.Do8(msr).Do8(hostPins);
+        a.Require(!(hostPins & 0x0f), "CF modem signals");
+    }
+
     uint8_t ReadRegister(unsigned reg) {
         if ((lcr & 0x80) && reg < 2) return divisor >> (8 * reg);
         switch (reg) {

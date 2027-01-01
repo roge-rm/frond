@@ -535,6 +535,10 @@ class MainWindow : public QMainWindow {
     QString waveLanState;
     QCheckBox* netPadGsmCard{};
     QString netPadGsmState;
+    QCheckBox* cfModem{};
+    QString cfModemState;
+    bool cfModemStartup{};
+    bool cfModemBlocks(int slot) const;
     QCheckBox *psionPcModem{}, *netBookEthernet{};
     QString psionPcModemState, netBookEthernetState;
     QPushButton* netPadPower{};

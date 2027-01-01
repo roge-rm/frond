@@ -67,8 +67,12 @@ MipsCpu::Fault MipsCpu::decodedStep(uint32_t instruction, unsigned size, uint32_
     delay = false;
     r[0] = 0;
     Fault fault = Ok;
+    const auto previous = cost.load;
     if (!compact) {
-        if (timed) issue(instruction);
+        if (timed) {
+            if (slot && instruction) cost.pair = false;
+            issue(instruction);
+        }
         fault = execute(instruction, next);
     } else {
         mips16::Decoded decoded{mips16::Kind(kind), expanded};
@@ -102,6 +106,14 @@ MipsCpu::Fault MipsCpu::decodedStep(uint32_t instruction, unsigned size, uint32_
                 break;
         }
     }
+    if (timed && bus.costs) {
+        const auto op = compact ? expanded : instruction;
+        // Translation records the effective address, including PC-relative MIPS16 loads.
+        if (fault == Ok && op >> 26 == 35 && !(cp0.reg[12] & 4 && !(faultAddress >> 31)))
+            cost.wordLoad(faultAddress, op >> 21 & 31, op >> 16 & 31, previous, r[op >> 16 & 31],
+                          bus.costs->pageChange, bus.costs->pageReplace);
+        else cost.word = {};
+    }
     if (timed && compact && !slot && (delay || next != pc + size)) predict(true, delay ? target : next);
     if (delay) branchPc = pc;
     r[0] = 0;
@@ -118,7 +130,10 @@ MipsCpu::Fault MipsCpu::execute(uint32_t op, uint32_t& next) {
     const uint64_t a = r[rs], b = r[rt], imm = int16_t(op);
     const int64_t x = a, y = b;
     auto branch = [&](bool taken, bool likely, uint32_t destination) {
-        if (timed) predict(taken, destination);
+        if (timed) {
+            predict(taken, destination);
+            if (!taken && bus.costs && be300BranchPair(pc, op)) cost.pair = true;
+        }
         if (!taken && likely) {
             next += 4;
         } else {

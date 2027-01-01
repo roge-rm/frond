@@ -121,7 +121,7 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.gamepad = input.gamepad;
     t.controls = !controllerPalmKeys(profile).empty();
     t.voiceKey = frondFirmware::hasVoiceKey(device);
-    t.rotate = !t.runs68k && !frondFirmware::isPsion(device) && !deviceTypeIsNewton5(int(device));
+    t.rotate = !t.runs68k && !frondFirmware::isLinda(device) && !frondFirmware::isPsion(device) && !deviceTypeIsNewton5(int(device));
 #ifndef Q_OS_WIN
     t.casioFiles = profile.deviceType == deviceTypeCasioBe300;
     t.pcLink = frondFirmware::zaurusPcLink(device) && (!frondFirmware::isTosa(device) || caps.usb);
@@ -137,7 +137,7 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
 inline bool internalFiles(frondFirmware::Device device) {
     return !frondFirmware::isHp360lx(device) && !frondFirmware::isIpaq210(device) && !frondFirmware::isRx5915(device) &&
            !frondFirmware::isZaurus(device) &&
-           !frondFirmware::isNokiaN8x0(device) &&
+           !frondFirmware::isNokiaN8x0(device) && !frondFirmware::isLinda(device) &&
            (!frondFirmware::isPsion(device) || frondFirmware::psionLink(device));
 }
 inline bool palmBackups(frondFirmware::Device device) {

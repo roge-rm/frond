@@ -3,7 +3,9 @@
 #include "DeviceControls.h"
 #include "WorkaboutKeys.h"
 
-inline KeyId sienaHostKey(SDL_Scancode scan) {
+// The Siena types ' and ? with one key and / with its keypad's.
+inline KeyId sienaHostKey(SDL_Scancode scan, bool shift = false) {
+    if (scan == SDL_SCANCODE_SLASH) scan = shift ? SDL_SCANCODE_APOSTROPHE : SDL_SCANCODE_KP_DIVIDE;
     switch (scan) {
         case SDL_SCANCODE_7: case SDL_SCANCODE_KP_7: return siboKey(0, 0, deviceTypePsionSiena);
         case SDL_SCANCODE_6: case SDL_SCANCODE_KP_6: return siboKey(0, 1, deviceTypePsionSiena);
@@ -56,7 +58,7 @@ inline KeyId sienaHostKey(SDL_Scancode scan) {
         case SDL_SCANCODE_J: return siboKey(5, 1, deviceTypePsionSiena);
         case SDL_SCANCODE_M: return siboKey(5, 2, deviceTypePsionSiena);
         case SDL_SCANCODE_RIGHT: return siboKey(5, 3, deviceTypePsionSiena);
-        case SDL_SCANCODE_SLASH: return siboKey(5, 4, deviceTypePsionSiena);
+        case SDL_SCANCODE_APOSTROPHE: return siboKey(5, 4, deviceTypePsionSiena);
         case SDL_SCANCODE_BACKSPACE: return siboKey(5, 5, deviceTypePsionSiena);
         case SDL_SCANCODE_KP_MULTIPLY: return siboKey(5, 6, deviceTypePsionSiena);
         case SDL_SCANCODE_END: return siboKey(5, 7, deviceTypePsionSiena);
@@ -85,8 +87,8 @@ inline KeyId sienaHostKey(SDL_Scancode scan) {
     }
 }
 
-inline KeyId siboHostKey(SDL_Scancode scan, DeviceType5 type = deviceTypePsion3a, bool laser = false) {
-    if (type == deviceTypePsionSiena) return sienaHostKey(scan);
+inline KeyId siboHostKey(SDL_Scancode scan, DeviceType5 type = deviceTypePsion3a, bool laser = false, bool shift = false) {
+    if (type == deviceTypePsionSiena) return sienaHostKey(scan, shift);
     if (deviceTypeIsWorkabout5(type)) {
         const auto key = [type](unsigned col, unsigned row) { return siboKey(col, row, type); };
         if (scan >= SDL_SCANCODE_A && scan <= SDL_SCANCODE_Z)

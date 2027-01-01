@@ -151,6 +151,8 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 | Sharp Zaurus SL-C3100 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
 | Sharp Zaurus SL-C3200 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
 | [Sharp Zaurus SL-6000L](#sharp-zaurus-sl-6000l) | Sharp Qtopia (Linux) | 480×640 colour | SD and CF, second CF in jacket | yes | SIR | | Virtual Wi-Fi | USB PC Link, serial |
+| [Nokia 9210](#nokia-9210) | Symbian Series 80 | 640×200 inner, 84×48 cover | MMC | yes | yes | | | Serial |
+| [Nokia 9210i](#nokia-9210) | Symbian Series 80 | 640×200 inner, 84×48 cover | MMC | yes | yes | | | Serial |
 | Nokia 9300 | Symbian Series 80 | 640×200 inner, 128×128 cover | MMC | yes | yes | yes | GPRS on Frond’s virtual network | USB PC Link sync |
 | Nokia 9300i | Symbian Series 80 | 640×200 inner, 128×128 cover | MMC | yes | yes | yes | GPRS and Wi-Fi on Frond’s virtual network | USB PC Link sync |
 | Nokia 9500 | Symbian Series 80 | 640×200 inner, 128×128 cover | MMC | yes | yes | yes | GPRS and Wi-Fi on Frond’s virtual network | USB PC Link sync |
@@ -210,9 +212,11 @@ These models run in `frond-68k` with the Exact engine. Both apps offer these mod
 
 For USB HotSync on the CLIÉ S300 and Acer s11, choose Frond's **HotSync** button to prepare the USB link. In Palm OS, set up a USB profile in **Connection** preferences, select it in the **HotSync** app and tap the HotSync icon.
 
-The S360 wired remote, the T6xx infrared remote and the TRGpro’s optional CompactFlash modem are unavailable. The SL10 runs on AAA cells.
+The S360 wired remote and the T6xx infrared remote are unavailable. The SL10 runs on AAA cells.
 
-The HandEra 330 has independent SD and CompactFlash slots. Use **Storage** to pick the slot. HandEra VoicePad records from the microphone. CompactFlash modem and Ethernet cards are unavailable.
+On the TRGpro and HandEra 330, remove CompactFlash storage before inserting the CompactFlash modem. For Modem HotSync, dial 4687962. Loading a save ends the call.
+
+The HandEra 330 has independent SD and CompactFlash slots. Use **Storage** to pick the slot. HandEra VoicePad records from the microphone. CompactFlash Ethernet is unavailable.
 
 The Legend P168 plays MP3 files from `/PALM/AUDIOPLY` on the card. In **Voice Memo**, tap **Internal** to switch to SD before recording. The recordings are WAV files under `/PALM/VOICEMEM`. The internal music store is empty. USB, infrared and headphone switching are unavailable.
 
@@ -246,7 +250,7 @@ Each device you run is a machine on the Devices list (Home on Android). For devi
 
 On Linux each machine is a folder, `~/.local/share/frond/sessions/<name>/`, with the session (`<name>.frond`), its settings (`<name>.frond.settings.json`), a lock file, the card files (`sd.frondsd`, `ms.frondms` or `ms.frondmsp`) and, on a device with NAND, its internal NAND (`nand.frondnand`). A machine that was never saved has a `<name>.frond.new` marker instead of the session. Export writes the same folder with the NAND packed as `nand.frondnand.gz`, so keep the settings with it when you move it. A T|X exports at about 43 MB though its folder is about 160 MB, and an E2 at about 9 MB against 40 MB. Android exports the folder as a zip, and both apps import either. Android keeps the same folders in the app's storage. A machine is locked while it's open, so two windows can't overwrite it. SIBO machines keep their SSD packs, the slot assignments and accessory images under `cards/`. Keep that folder with the session when moving it by hand.
 
-Nokia Communicator sessions keep the imported firmware, the live C: drive and the lid position. **Reset** keeps C:. **Hard reset** restores the factory C: drive. Export the machine with its MMC to carry the card along.
+Nokia Communicator sessions keep the imported firmware, the live C: drive and the lid position. **Reset** keeps C:. On the 9300, 9300i and 9500, **Hard reset** restores the factory C: drive. Export the machine with its MMC to carry the card along.
 
 Sony Ericsson P800, P900 and P910i sessions keep the matched firmware, the live C: drive and the flip position. **Reset** keeps C:. **Hard reset** restores the C: drive from the imported factory image. Export the machine with its Memory Stick, or keep `ms.frondms` or `ms.frondmsp` beside the session when moving it by hand.
 
@@ -376,6 +380,8 @@ Which file each device takes. The sections below cover the ones that need more.
 | Apple MessagePad 130, 2000 and 2100, eMate 300 | 8 MiB stock ROM for the chosen model | none |
 | Sony Magic Link PIC-2000 | 4 MiB ROM, see [Magic Cap](#magic-cap) | none |
 | Motorola Envoy | 4 MiB Envoy 1.0 ROM, see [Magic Cap](#magic-cap) | none |
+| Nokia 9210 | Packed 12 MiB NOR image | |
+| Nokia 9210i | Packed 16 MiB NOR image | |
 | Nokia 9300 | Stock 05.22 core (`.c01`) and matching language pack (`.l18` or similar) | User disk (`.u18` or similar) |
 | Nokia 9300i | Stock 06.27 core (`.c01`) and matching language pack (`.l18` or similar) | User disk (`.u18` or similar) |
 | Nokia 9500 | Stock 06.27 core (`.c01`) and matching language pack (`.l18` or similar) | User disk (`.u18` or similar) |
@@ -691,6 +697,16 @@ With the Debian package, use `/usr/lib/frond/frond-core` in place of `out/frond`
 
 The N900 starts in Exact. Use **Show keyboard** to move the slide. A hardware keyboard uses F4 and F5 for volume, F6 for half-press focus, F7 for the full press and F10 for power. Open the lens cover in the machine controls. Choose a Frond camera source or use the test pattern. Maemo apps can receive camera frames through V4L2. The stock Camera app currently fails to save photos. Find applications, backups and files in Maemo’s Application manager, Backup and File Manager. After a long graphics session fills the saved graphics history, a save keeps the storage but not the running state, so the N900 starts again when you open it. Save open work in Maemo first. **Hard reset** starts a fresh graphics session with the same storage. Maemo runs without a SIM. Cellular calls and SMS, internal GPS, TV-out and DSP video are greyed out. The virtual USB cable runs at full speed. Supply a WAV file for FM reception. FM transmission and consumer infrared have no host connection.
 
+### Nokia 9210
+
+To pack a stock update, run `python3 tools/nokia-9210-import.py 9210 CORE PPM 9210.bin` with the core and matching language pack. For a 9210i, use `9210i` and `9210i.bin`. Choose a new output filename.
+
+In **Import firmware**, choose **Nokia 9210** or **Nokia 9210i** and select the packed NOR image for that model. It includes the language pack. On first start, let the phone prepare drive C: and follow the setup prompts. Use the command keys to the right of the display to accept each screen.
+
+Use **Close lid** and **Open lid** to change keyboards. On a PC keyboard, use F1 to F8 for the application keys and F9 for Help. With the English layout, Shift and the full stop key type an apostrophe, and Shift and the plus key type a minus sign.
+
+The stock updates lack the factory data for the cover phone. The cover shows **Contact service**. You can use the organiser with the lid open. Calls, texts and PC Suite sync are unavailable.
+
 ### Nokia 9300
 
 In **Import firmware**, choose **Nokia 9300**, **Nokia 9300i** or **Nokia 9500**, or use **Detect** with the stock core. The 9300 uses version 05.22. The 9300i and 9500 use 06.27, with a different flash set for each model. Choose the **Language pack** and **User disk** from the same flash set and import it. On first start, follow the phone’s city, date and contact prompts.
@@ -904,7 +920,8 @@ On Linux the window shows the running machine's controls instead of the list, an
 - **Save** (Ctrl+S) saves the machine. **Save a copy…** writes a separate snapshot and leaves the machine as it is.
 - **Save and stop** saves and goes back to the list. Closing the window saves too, and the next launch resumes the last machine if **Resume last machine on startup** is on (File → Settings…). On Android, leaving the machine saves it.
 - In Frond's **Settings**, set **Autosave** to every 1, 5, 10 or 30 minutes. It starts off. Each save updates the current machine. Frond skips a turn while busy, for example during sync. On Android the timer runs in the foreground. If an autosave fails, Frond tells you and stops the timer for that session. Save manually before closing.
-- **Share clipboard text with 68k Palms** is off by default. Turn it on in Frond's **Settings** before starting a machine. While its window has focus, apps on that Palm can read and replace your computer's or phone's clipboard text. Use this only with apps you trust. Sharing is limited to text that fits the Western Palm character set and 1,000 Palm bytes. Frond keeps this choice on the host when you export settings.
+- **Share clipboard text with 68k Palms** and **Share clipboard text with the Palm T|X** are separate and off by default. The T|X setting covers Copy, Cut and Paste in standard text fields on the stock ROM. Turn sharing on in Frond's **Settings** before starting a machine. While its window has focus, apps on that Palm can read and replace your computer's or phone's clipboard text. Use this only with apps you trust. Sharing is limited to text that fits the Western Palm character set and 1,000 Palm bytes. Frond keeps this choice on the host when you export settings.
+- In Settings choose **Save FrondClipboard.exe…**, copy it to the iPAQ h4350, Dell Axim X51v or iPAQ 210 and turn on sharing for that model before starting it. Sharing is off by default and lets any guest app access clipboard text while focused. Open the helper for each transfer and choose **Yes** to send text to the host or **No** to bring it into the guest.
 - **Emulator log** shows the core's messages. It has a Copy button.
 - **Force stop…** shows up if the emulator stops answering (Linux only). It stops without saving.
 - **Rotate** turns the view, and the button bar stays under the screen.

@@ -1,4 +1,7 @@
 <RCC>
+  <qresource prefix="/clipboard">
+    <file alias="FrondClipboard.exe">../tools/FrondClipboard.exe</file>
+  </qresource>
   <qresource prefix="/frondbench">
     <file alias="FrondBench.prc">../tools/frondbench/FrondBench.prc</file>
   </qresource>

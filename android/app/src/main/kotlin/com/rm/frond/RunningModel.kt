@@ -117,8 +117,9 @@ class RunningModel(
             startPutIns[n] = true
             return s
         }
-        startPutIns[n] = true
-        if (s != SdCard.State.NONE || (n == 0 && !device.runs68k)) return s
+        if (!RunningSheets.takeStartPutIn(device, n, s, startPutIns) {
+                link?.request("cf-modem", timeoutSeconds = 10)?.let { it.ok && it.message == "off" } == true
+            }) return s
         val dir = machineDir ?: return s
         val argument = if (device.runs68k) Cards.startAttachArgument(sessions, dir, n) else Cards.secondPutIn(sessions, dir)
         if (argument != null) try {
@@ -369,6 +370,39 @@ class RunningModel(
         val reply = l.request(command, if (insert) "ethernet" else "off", timeoutSeconds = 10)
         if (reply.ok) activity.runOnUiThread { netBookEthernet = reply.message }
         if (reply.ok) null else reply.message
+    }
+
+    var cfModem by mutableStateOf<String?>(null)
+        private set
+
+    fun readCfModem() {
+        if (RunningSheets.cfModemSlot(device) < 0 || busy != null || waitingForGdb) return
+        val l = link ?: return
+        cfModem = null
+        activity.lifecycleScope.launch {
+            val reply = withContext(Dispatchers.IO) { l.request("cf-modem", timeoutSeconds = 10) }
+            if (link !== l || busy != null) return@launch
+            if (reply.ok) cfModem = reply.message
+            else alert = "Couldn't read the CompactFlash modem" to reply.message
+        }
+    }
+
+    fun changeCfModem(insert: Boolean) {
+        val slot = RunningSheets.cfModemSlot(device)
+        if (slot < 0) return
+        val command = Peripherals.card(device.id, "modem", insert, cfModem.orEmpty(), "", "", "",
+            stateOf(slot) != SdCard.State.NONE) ?: return
+        val l = link ?: return
+        // The card job reads both slots again, including a card waiting for the modem to come out.
+        job("Changing CompactFlash modem", "Couldn't change the CompactFlash modem") {
+            val reply = l.request(command, if (insert) "in" else "out", timeoutSeconds = 10)
+            if (!reply.ok) throw SdCard.Failed(reply.message)
+            activity.runOnUiThread { cfModem = reply.message }
+            if (sessionId != null) {
+                val sync = l.request("modem-sync", if (insert) "sync" else "off", timeoutSeconds = 30)
+                if (!sync.ok) throw SdCard.Failed(sync.message)
+            }
+        }
     }
 
     var geofoxModem by mutableStateOf<String?>(null)

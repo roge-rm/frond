@@ -1,7 +1,7 @@
 #ifndef FROND_PLP_LINK_H
 #define FROND_PLP_LINK_H
 
-// The Psion Link Protocol's link layer, the PC's end, as EPOC Release 5 machines speak it over a serial line.
+// The Psion Link Protocol's link layer, the PC's end, as EPOC machines speak it over a serial line.
 // Facts from plptools (ncpd's link and data link, GPL-2.0, read for the protocol only) and from the Revo's own
 // replies.
 //
@@ -29,23 +29,30 @@ using Bytes = std::vector<uint8_t>;
 
 uint16_t Crc16(const uint8_t* data, size_t size, uint16_t crc = 0);
 
+// The first byte of every frame, in both directions.
+enum class Peer : uint8_t { psion = 0x16, nokia9210 = 0x17 };
+
 // The payload as a frame on the wire; epoc stuffs ETX as DLE EOT (EPOC's side does, SIBO's doesn't).
-void EncodeFrame(const Bytes& payload, bool epoc, Bytes& out);
+void EncodeFrame(const Bytes& payload, bool epoc, Bytes& out, Peer peer = Peer::psion);
 
 // Frames out of a byte stream. Bytes outside a frame are skipped; a frame whose CRC doesn't match, one longer
 // than maxFrame or one cut short by a new SYN DLE STX is dropped and counted.
 class FrameDecoder {
    public:
+    FrameDecoder() = default;
+    explicit FrameDecoder(Peer peer) : syn(static_cast<uint8_t>(peer)) {}
     // EPOC's longest is an NCP frame of 250 bytes and its headers; this leaves room.
     static constexpr size_t maxFrame = 1024;
     // True when byte ends a good frame, then in Frame().
     bool Feed(uint8_t byte);
     const Bytes& Frame() const { return frame; }
     uint64_t BadFrames() const { return bad; }
-    void Reset() { state = State::hunt; frame.clear(); }
+    void Reset() { state = State::hunt; escaped = false; frame.clear(); }
 
    private:
     enum class State { hunt, dle, stx, body, bodyDle, crcHigh, crcLow };
+    uint8_t syn = static_cast<uint8_t>(Peer::psion);
+    bool escaped = false;
     State state{State::hunt};
     Bytes frame;
     uint16_t crc{0}, received{0};
@@ -64,9 +71,10 @@ class Link {
         unsigned retries = 8;
         // The connect is sent this often until EPOC answers.
         uint64_t connectEveryNs = 1000000000;
+        Peer peer = Peer::psion;
     };
     Link() = default;
-    explicit Link(const Options& options) : options(options) {}
+    explicit Link(const Options& options) : options(options), decoder(options.peer) {}
 
     // Starts (or starts again) connecting at now.
     void Start(uint64_t now);

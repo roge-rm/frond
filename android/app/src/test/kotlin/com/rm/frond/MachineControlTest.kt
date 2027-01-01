@@ -26,7 +26,7 @@ class MachineControlTest {
             check(Action.Cradle, d.zodiac, "cradle", "attached", "detached")
             check(Action.Flip, d.rita, "rita-flip", "open", "closed")
             check(Action.Case, d.epoc && !d.geofox && !d.netPad, "psion-case", "open", "closed")
-            check(Action.Lid, d.runs(Device.LID), if (d.nokiaGeos) "geos-lid" else if (d.nokiaS80) "fold" else "treo-lid", "open", "closed")
+            check(Action.Lid, d.runs(Device.LID), if (d.nokiaGeos) "geos-lid" else if (d.folds) "fold" else "treo-lid", "open", "closed")
             check(Action.BatteryDoor, d.h4350, "ipaq-battery-door", "open", "closed")
             check(Action.Slider, d.hasSlider, "--slider", "open", "closed")
             check(Action.ZaurusDoor, d.zaurus && !d.zaurusTosa, "zaurus-battery-door", "locked", "unlocked")

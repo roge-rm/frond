@@ -152,7 +152,7 @@ void PhoneLine::SendVoice(int16_t sample) {
     if (toneHertz[0]) {
         float tone = 0;
         for (unsigned i = 0; i < 2; ++i) {
-            tone += std::sin(float(tonePhase[i]) * float(2 * M_PI / voiceRate));
+            tone += std::sin(float(tonePhase[i]) * float(6.283185307179586 / voiceRate));
             tonePhase[i] = uint16_t((tonePhase[i] + toneHertz[i]) % voiceRate);
         }
         sample = int16_t(tone * 8000);

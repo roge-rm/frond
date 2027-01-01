@@ -63,6 +63,16 @@ class MipsRunner {
         } else c.access(kind, va, pa, size);
     }
 
+    // Most PClocks one instruction can take in a batch. Six to issue, then with board
+    // costs a fetch line and a data line, uncached RAM or port access.
+    static unsigned opClocks(const MipsCpu& c) {
+        auto x = c.bus.costs;
+        if (!x) return 6;
+        // A 32-byte line or a fetch without streaming takes longer.
+        return 6 + x->fetchLine + (c.cp0.reg[16] >> 31 ? 14 : 0) +
+               std::max({x->dataLine + 8 + x->writeback + x->pageLimit(), x->ramRead, x->ramWrite, x->portRead, x->portWrite});
+    }
+
     struct TraceOp {
         Lite a;
         uint32_t pc, next, va, addr;
@@ -91,7 +101,7 @@ class MipsRunner {
         unsigned limit = std::min(left, direct ? 128u : 32u);
         if (c.cp0.reg[1] > 31 || c.cp0.reg[6] > c.cp0.reg[1]) return 0;
         if (c.cp0.reg[18] & 3) return 0;
-        while (!granted && !canBatch(c.pc, limit * 6)) {
+        while (!granted && !canBatch(c.pc, limit * opClocks(c))) {
             if (!direct || limit <= 2) return 0;
             limit = std::max(2u, limit / 4);
         }
@@ -203,7 +213,7 @@ class MipsRunner {
                 } else if (!guard(c, va, addr, a.bytes, true, a.store)) break;
             }
             if (!wholePage && count && (c.pc != last + 4 || line != (off & ~lineMask)) &&
-                !canBatch(c.pc, limit * 6)) break;
+                !canBatch(c.pc, limit * opClocks(c))) break;
             if (line != (off & ~lineMask)) {
                 unsigned phys = (pa & ~1023u) | off;
                 if (!direct && !hit(c, c.pc, phys, false)) break;
@@ -212,7 +222,12 @@ class MipsRunner {
                 touch<MipsBus::Fetch>(c, c.pc, phys, 4);
                 line = off & ~lineMask;
             }
-            unsigned key = state | (unsigned(c.pc == pairPc) << 17);
+            if (c.delay && op) {
+                state &= ~65536u;
+                if constexpr (!direct) t.pair = false;
+            }
+            unsigned key = state | (unsigned(c.pc == pairPc) << 17) |
+                           (unsigned(c.bus.costs != nullptr) << 18);
             if (!direct || a.before != key) {
                 if constexpr (direct) {
                     unpack(state);
@@ -220,11 +235,13 @@ class MipsRunner {
                 }
                 // Count pairing and data dependencies using the cached input mask.
                 bool load = a.bytes && !a.store;
-                bool stall = a.inputs >> t.load & 1;
+                bool stall = (a.inputs >> t.load & 1) ||
+                             (load && a.dest && a.dest == t.load && c.bus.costs);
                 bool previous = a.inputs >> t.previousLoad & 1;
                 bool pair = t.pair && c.pc == t.pairPc && a.alu && !(a.inputs >> t.pairDest & 1)
                             && (!a.dest || a.dest != t.pairDest) && !previous;
                 a.charge = 1 - pair + (stall ? 2 : previous || (t.store && load));
+                if (a.store && c.bus.costs && be300ForwardStore(op, t.load)) --a.charge;
                 t.pair = !pair && a.alu && !(c.pc & 4);
                 t.pairPc = c.pc + 4;
                 t.pairDest = a.dest;
@@ -275,6 +292,10 @@ class MipsRunner {
                     }
 #endif
                     c.predict(taken, target);
+                    if (!taken && c.bus.costs && be300BranchPair(c.pc, op)) {
+                        state |= 65536;
+                        if constexpr (!direct) t.pair = true;
+                    }
                     if (likely && !taken) {
                         c.delay = false;
                         next += 4;
@@ -330,7 +351,13 @@ class MipsRunner {
                 c.r[0] = 0;
                 c.pc = next;
             }
+            if (major == 35 && c.bus.costs)
+                t.wordLoad(va, op >> 21 & 31, a.dest, key & 31, c.r[a.dest],
+                           c.bus.costs->pageChange, c.bus.costs->pageReplace);
+            else t.word = {};
             c.uncached = uncached;
+            if (uncached && c.bus.costs)
+                clocks += a.store ? c.bus.costs->write(addr, a.bytes) : c.bus.costs->read(addr, a.bytes);
             if (a.bytes && !uncached) {
                 if (a.store) touch<MipsBus::Write>(c, va, addr, a.bytes);
                 else touch<MipsBus::Read>(c, va, addr, a.bytes);
@@ -400,7 +427,7 @@ class MipsRunner {
     unsigned runLine(MipsCpu& c, uint32_t pa, unsigned remaining, uint32_t& last, MipsCpu::Fault& result) {
         unsigned bytes = (c.cp0.reg[16] & 32) ? 32 : 16;
         unsigned n = std::min(remaining, (bytes - (pa & (bytes - 1))) / 4);
-        if (!canBatch(c.pc, n * 3)) return 0;
+        if (!canBatch(c.pc, n * (c.bus.costs ? opClocks(c) : 3))) return 0;
         auto p = c.bus.direct(pa, 4 * n);
         if (!p) return 0;
         unsigned count = 0;
@@ -552,22 +579,28 @@ class MipsRunner {
 
     unsigned runBudget(MipsCpu& c, MipsBus::FlatRam ram, unsigned pa, unsigned left, uint32_t& last) {
         const unsigned budget = clockBudget();
+        if (!budget) return 0;
         const auto start = c.cost.cycles;
+        [[maybe_unused]] const auto costs = c.bus.costs;
+        const unsigned most = opClocks(c);
 #if defined(FROND_MIPS_DISPATCH) && (defined(__GNUC__) || defined(__clang__)) && !defined(FROND_MIPS_DYNARMIC_TRACE)
         if (!tagless && (c.cp0.reg[12] & 2) && dispatchEnabled && left >= DispatchRefill::length &&
-            budget >= DispatchRefill::length * 6 && dispatchRefill(c, ram, pa, last))
+            budget >= DispatchRefill::most(costs) && dispatchRefill(c, ram, pa, last))
             return DispatchRefill::length;
 #endif
         unsigned count = 0;
         for (;;) {
             auto elapsed = c.cost.cycles - start;
-            if (elapsed >= budget) break;
-            // At most six clocks per guarded operation on zero-wait RAM.
-            unsigned room = std::min({left - count, (budget - unsigned(elapsed)) / 6, 128u});
+            // With board costs an instruction can start while any clocks are left, as in
+            // single steps. Only the last one runs past the grant.
+            if (costs ? elapsed > budget : elapsed >= budget) break;
+            unsigned fits = (budget - unsigned(elapsed)) / most;
+            if (costs) fits = std::max(fits, 1u);
+            unsigned room = std::min({left - count, fits, 128u});
             if (!room) break;
             unsigned pc = c.pc;
 #if defined(FROND_MIPS_REGION) && defined(__linux__) && defined(__aarch64__)
-            if (regionEnabled()) {
+            if (!costs && regionEnabled()) {
                 if (unsigned n = regionRun(c,ram,pa,room,last)) {
                     count += n;
                     if (count == left || (c.pc & 3) || !batchPage(c.pc & ~1023u) ||
@@ -580,15 +613,21 @@ class MipsRunner {
             unsigned n = 0;
             bool fallback = true;
             if (dispatchEnabled) {
-                auto available = std::min(left - count, (budget - unsigned(elapsed)) / 6);
+                auto available = std::min(left - count, fits);
 #if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
-                if (fast && dynTraceEnabled) {
+                if (fast && dynTraceEnabled && !costs) {
                     n = dynSample(available)
                         ? dispatchPage<true, true>(c, ram, pa, available, last, fallback, pc)
                         : dispatchPage<false, true>(c, ram, pa, available, last, fallback, pc);
                 } else
 #endif
-                if (quickDispatch(c)) {
+                if (costs) {
+                    available = left - count;
+                    const unsigned spare = budget - unsigned(elapsed);
+                    n = quickDispatch(c)
+                        ? dispatchPage<false, false, true, true>(c, ram, pa, available, last, fallback, pc, spare)
+                        : dispatchPage<false, false, false, true>(c, ram, pa, available, last, fallback, pc, spare);
+                } else if (quickDispatch(c)) {
                     // Only a taken branch after a load can take four clocks. It
                     // clears both load hazards, so its slot costs at most one.
                     // Allow one split branch and six clocks for dispatchSpecial.
@@ -604,7 +643,7 @@ class MipsRunner {
             unsigned n =
 #endif
 #if defined(FROND_MIPS_EXPERIMENT) && defined(__linux__) && defined(__aarch64__)
-                traceEnabled() ? runPage<true, true>(c, ram, pa, room, last, true) :
+                !costs && traceEnabled() ? runPage<true, true>(c, ram, pa, room, last, true) :
 #endif
                 runPage<true>(c, ram, pa, room, last, true);
 #if defined(FROND_MIPS_REGION) && defined(__linux__) && defined(__aarch64__)
@@ -615,6 +654,7 @@ class MipsRunner {
 #endif
             count += n;
             if (count == left || (c.pc & 3)) break;
+            if (costs && c.cost.cycles - start > budget) break;
             if ((pc ^ c.pc) < 1024) {
                 pa = (pa & ~1023u) | (c.pc & 1023);
                 if (n < room) {
@@ -626,18 +666,82 @@ class MipsRunner {
                         continue;
                     }
 #endif
+#if defined(FROND_MIPS_DISPATCH) && (defined(__GNUC__) || defined(__clang__)) && !defined(FROND_MIPS_DYNARMIC_TRACE)
+                    if (const unsigned k = dataRefill(c, ram, pa, left - count, budget, start, last)) {
+                        count += k;
+                        if (k == 1 || count == left || (c.pc & 3) || !batchPage(c.pc & ~1023u) ||
+                            !mappedCode(c, c.pc, pa)) break;
+                        continue;
+                    }
+#endif
                     if (!(c.cp0.reg[12] & 2)) break;
                     if (!refillBlocks) refillBlocks.reset(new RefillBlock[64]);
                     bool returned = false;
-                    unsigned k = runRefill(c, ram, pa, room - n, last, returned);
+                    unsigned space = room - n;
+                    if (costs) space = std::min(space, std::max(1u, (budget - unsigned(c.cost.cycles - start)) / most));
+                    unsigned k = runRefill(c, ram, pa, space, last, returned);
                     count += k;
                     if (!k || returned || count == left || !(c.pc & 1023)) break;
                     pa += 4 * k;
                 }
-            } else if (!batchPage(c.pc & ~1023u) || !mappedCode(c, c.pc, pa)) break;
+            } else if (!batchPage(c.pc & ~1023u)) break;
+            else if (!mappedCode(c, c.pc, pa)) {
+#if defined(FROND_MIPS_DISPATCH) && (defined(__GNUC__) || defined(__clang__)) && !defined(FROND_MIPS_DYNARMIC_TRACE)
+                if (!refills(c, c.pc)) break;
+                last = c.pc;
+                batchFault = c.stepSystem();
+                const unsigned k = walkRefill(c, ram, left - count, budget, start, last);
+                count += k;
+                if (k == 1 || count == left || !batchPage(c.pc & ~1023u) || !mappedCode(c, c.pc, pa)) break;
+#else
+                break;
+#endif
+            }
         }
         return count;
     }
+
+#if defined(FROND_MIPS_DISPATCH) && (defined(__GNUC__) || defined(__clang__)) && !defined(FROND_MIPS_DYNARMIC_TRACE)
+    // True when an access in a grant goes to the stock TLB refill handler. No IRQ can be due
+    // until the board moves, so the handler and its return can stay in the batch.
+    bool refills(MipsCpu& c, unsigned va) {
+        return c.bus.costs && batchRefills && refillWalk.tmp && dispatchEnabled && quickDispatch(c) &&
+               (va >> 31 ? va >> 30 == 3 && c.kernel() : true) && !(c.cp0.reg[12] & 0x400006) &&
+               !c.extended() && !(va & 3) && batchPage(0x80000000u) && c.probe(va) < 0;
+    }
+
+    // Finish a TLB miss. Returns the instructions run, one when the handler has to wait.
+    unsigned walkRefill(MipsCpu& c, MipsBus::FlatRam ram, unsigned left, unsigned budget, uint64_t start,
+                        uint32_t& last) {
+        retryPc = 1;
+        const uint64_t used = c.cost.cycles - start;
+        if (c.pc != 0x80000000u || left <= DispatchRefill::length ||
+            used + DispatchRefill::most(c.bus.costs) > budget || !dispatchRefill(c, ram, 0, last)) return 1;
+        batchFault = MipsCpu::Ok;
+        return 1 + DispatchRefill::length;
+    }
+
+    [[gnu::noinline]] unsigned dataRefill(MipsCpu& c, MipsBus::FlatRam ram, unsigned pa, unsigned left,
+                                          unsigned budget, uint64_t start, uint32_t& last) {
+        if (!c.bus.costs || uint64_t(pa) + 4 > ram.size) return 0;
+        unsigned op;
+        memcpy(&op, ram.base + pa, 4);
+        const unsigned m = op >> 26;
+        if (m < 32 || m > 46 || m == 39 || m == 44 || m == 45) return 0;
+        const unsigned va = unsigned(c.r[op >> 21 & 31]) + int16_t(op);
+        const unsigned bytes = m == 34 || m == 38 || m == 42 || m == 46 ? 1 : 1u << std::min(2u, m & 3);
+        if ((va & (bytes - 1)) || !refills(c, va & ~3u)) return 0;
+        last = c.pc;
+        c.refill = c.uncached = false;
+        c.cop = 0;
+        c.timed = true;
+        c.faultAddress = int32_t(last);
+        ++c.cost.cycles;
+        scalarFetch(c, last, pa);
+        batchFault = c.finishSystem(c.decodedStep(op, 4, op, mips16::Normal));
+        return walkRefill(c, ram, left, budget, start, last);
+    }
+#endif
 
     bool mappedCode(MipsCpu& c, uint32_t va, uint32_t& pa) {
         if (mapped(c, va, pa, 4, false)) return true;
@@ -687,54 +791,18 @@ class MipsRunner {
         return guard(c, va, pa, size, true, m >= 40 && m != 55);
     }
 
-#if FROND_BE300_SDRAM && defined(FROND_MIPS_DISPATCH) && (defined(__GNUC__) || defined(__clang__))
-    unsigned dispatchFills(MipsCpu& c, unsigned left, uint32_t& last) {
-        auto& v = c.cp0.reg;
-        bool irq = (v[12] & 7) == 1 && (v[12] & v[13] & 0xff00);
-        if (!dispatchEnabled || !clockBudget || !canBatch || !batchPage || c.trace || irq ||
-            c.config.core != 4130 || !batchPage(c.pc & ~1023u)) return 0;
-        // Six issue clocks and at most one 32-byte fill per cache.
-        unsigned budget = clockBudget();
-        unsigned room = std::min(left, budget / (6 + 22 + 22));
-        unsigned pa;
-        auto ram = c.bus.flatRam();
-        if (!room || !ram.base || !ram.zeroWait || !mappedCode(c, c.pc, pa)) return 0;
-        unsigned start = c.pc;
-        bool fallback = false;
-        if (!tagless && quickDispatch(c)) {
-#if !defined(FROND_MIPS_DYNARMIC_TRACE)
-            // Five instruction lines, ten data transfers and 29 issue costs fit in 512 clocks.
-            if ((v[12] & 2) && left >= DispatchRefill::length && budget >= 512 &&
-                dispatchRefill(c, ram, pa, last)) return DispatchRefill::length;
-#endif
-            if (uint64_t(pa & ~1023u) + 1024 <= ram.size && !(v[18] & 3) && !c.delay) {
-                unsigned op = ram.base[pa+3] >> 2;
-                // Only CACHE can enter the index invalidate loop in runPage.
-                if (op == 47 && c.kernel() && room >= 4) {
-                    if (lite.empty()) lite.resize(4096, Lite{0,0,0,0,true,false,false});
-                    return runPage<true>(c, ram, pa, room, last, true);
-                }
-                if (!op && dispatchSpecial(c, ram, pa, last)) return 1;
-            }
-            // With streaming, eight fetch clocks plus 22 for data and six to issue.
-            if (!(v[16] >> 31)) room = std::min(left, budget / 36);
-            return dispatchPage<false, false, true>(c, ram, pa, room, last, fallback, start, left, budget);
-        }
-        return dispatchPage(c, ram, pa, room, last, fallback, start);
-    }
-#endif
-
    public:
-#if FROND_BE300_POLL
-    bool pollGraphics{};
-    uint64_t pollLaps{};
+    bool batchRefills = true;  // Take TLB misses and their stock handler within a grant.
+    uint64_t pollLaps{}, readyLaps{}, dmaLaps{};
    private:
+    MipsCpu::Fault batchFault{};  // From the last instruction of a grant
+    // Skip whole laps of the stock drawing poll while the board stays busy.
     unsigned graphicsPoll(MipsCpu& c, unsigned left, uint64_t deadline, uint32_t& last) {
         auto& t = c.cost;
         auto& v = c.cp0.reg;
         const unsigned pc = c.pc;
         // Resume just after a taken BNEL and its uncached LW delay slot.
-        if (!pollGraphics || !fast || c.delay || t.pair || t.load != 24 || c.r[24] != 1 || c.r[25] != 1 ||
+        if (c.delay || t.pair || t.load != 24 || c.r[24] != 1 || c.r[25] != 1 ||
             c.branchPc != pc + 4 || c.target != pc || left < 3 || (pc & 31) > 20 ||
             c.config.chip != MipsChip::VR4131 || (v[16] & 0x10020) != 0x10020 ||
             (v[12] & 4) || (v[18] & 3) || v[1] > 31 || v[6] > v[1] ||
@@ -749,9 +817,7 @@ class MipsRunner {
         if (!busy) return 0;
         // Three issues, two load-use stalls and one taken branch clock.
         unsigned period = 6;
-#if FROND_BE300_READS
-        if (c.fillCost) period += c.bus.readStall(page.frame | (addr & 1023), 4);
-#endif
+        period += c.bus.costs->read(page.frame | (addr & 1023), 4);
         auto room = std::min({busy - 1, deadline - t.cycles, uint64_t(clockBudget())});
         unsigned laps = std::min<uint64_t>(left / 3, room / period);
         if (!laps) return 0;
@@ -786,12 +852,8 @@ class MipsRunner {
         last = pc + 8;
         return n;
     }
-   public:
-#endif
-#if FROND_BE300_NAND_TIMING
-    bool pollNand{};
-    uint64_t readyLaps{}, dmaLaps{};
-   private:
+
+    // The same for the NAND ready and DMA polls, which count up to a timeout.
     unsigned nandPoll(MipsCpu& c, unsigned left, uint64_t deadline, uint32_t& last) {
         auto& t = c.cost;
         auto& v = c.cp0.reg;
@@ -813,11 +875,11 @@ class MipsRunner {
             page.page != addr >> 10 || page.asid != uint8_t(v[10]) || !page.uncached) return 0;
         unsigned port = page.frame | (addr & 1023);
         if (port != (dma ? 0x0a001cd0u : 0x0a00a440u)) return 0;
-        uint64_t busy = c.bus.nandPollClocks(port);
+        uint64_t busy = c.bus.pollClocks(port);
         if (!busy) return 0;
 
         // Only take whole laps before completion, timeout, sleep or another event.
-        unsigned period = (dma ? 19 : 12) + c.bus.readStall(port, 4);
+        unsigned period = (dma ? 19 : 12) + c.bus.costs->read(port, 4);
         auto room = std::min({busy - 1, deadline - t.cycles, uint64_t(clockBudget())});
         unsigned laps = std::min<uint64_t>(left / length, room / period);
         unsigned pa;
@@ -883,7 +945,6 @@ class MipsRunner {
         return n;
     }
    public:
-#endif
     // Opt-in clients guarantee no events for the run and consume one combined
     // callback at the final PC. All other clients keep per-step callbacks.
     std::function<bool(uint32_t,unsigned)> canBatch;
@@ -939,47 +1000,8 @@ class MipsRunner {
     template<class After>
     unsigned run(MipsCpu& c, unsigned limit, After after, uint64_t deadline = UINT64_MAX) {
         unsigned done = 0;
-#if FROND_BE300_SDRAM
-        // Use grants that include both cache fills.
-        if (auto fill = fast ? c.bus.fillCost() : nullptr) {
-            while (done < limit && c.cp0.power == MipsCpu::Running && c.cost.cycles < deadline) {
-                auto before = c.cost.cycles;
-                auto pc = c.pc;
-                c.fillCost = fill;
-                auto fault = MipsCpu::Ok;
-                unsigned n = 0;
-#if FROND_BE300_POLL
-                n = graphicsPoll(c, limit - done, deadline, pc);
-#endif
-#if FROND_BE300_NAND_TIMING
-                if (!n && pollNand) n = nandPoll(c, limit - done, deadline, pc);
-#endif
-#if defined(FROND_MIPS_DISPATCH) && (defined(__GNUC__) || defined(__clang__))
-                if (!n && deadline == UINT64_MAX) n = dispatchFills(c, limit - done, pc);
-#endif
-                c.jitInstructions += n;
-                if (!n) {
-#if FROND_BE300_NAND_TIMING
-                    c.bus.timeNand = true;
-#endif
-                    fault = c.stepSystem();
-#if FROND_BE300_NAND_TIMING
-                    c.bus.timeNand = false;
-#endif
-                    n = 1;
-                }
-                c.fillCost = nullptr;
-                done += n;
-                batchSize = n;
-                batched += n - 1;
-                bool more = after(pc, fault, c.cost.cycles - before);
-                batchSize = 1;
-                if (!more) break;
-            }
-            return done;
-        }
-#endif
         if (native) native->publish();
+        const bool polls = !single && c.bus.costs && clockBudget && canBatch && batchPage;
         const bool pageRuns = !single && canBatch && c.config.core == 4130 && deadline == UINT64_MAX;
         if (pageRuns && lite.empty()) lite.resize(4096, Lite{0,0,0,0,true,false,false});
         Block* block = nullptr;
@@ -994,19 +1016,19 @@ class MipsRunner {
             const bool retry = done && retryPc == pc;
             retryPc = 1;
 #endif
-#if FROND_BE300_POLL
-            if (unsigned n = graphicsPoll(c, limit - done, deadline, pc)) {
-                done += n;
-                c.jitInstructions += n;
-                batchSize = n;
-                batched += n - 1;
+            unsigned laps = polls ? graphicsPoll(c, limit - done, deadline, pc) : 0;
+            if (polls && !laps) laps = nandPoll(c, limit - done, deadline, pc);
+            if (laps) {
+                done += laps;
+                c.jitInstructions += laps;
+                batchSize = laps;
+                batched += laps - 1;
                 bool more = after(pc, MipsCpu::Ok, c.cost.cycles - before);
                 batchSize = 1;
                 if (!more) break;
                 block = nullptr;
                 continue;
             }
-#endif
             bool compact = pc & 1, slot = c.delay;
             unsigned size = compact ? 2 : 4;
             auto& v = c.cp0.reg;
@@ -1052,7 +1074,11 @@ class MipsRunner {
                     if (scalar) n = 0;
                     else
 #endif
+                    {
+                        batchFault = MipsCpu::Ok;
                         n = runBudget(c, ram, pa, limit - done, pc);
+                        fault = batchFault;
+                    }
                 } else if (direct) n = runPage<true>(c, ram, pa, limit - done, pc);
                 else if (fast && c.config.core == 4130) n = runPage<false>(c, ram, pa, limit - done, pc);
                 else n = runLine(c, pa, limit - done, pc, fault);
@@ -1161,7 +1187,7 @@ class MipsRunner {
                 ++c.cost.cycles;
                 c.access(MipsBus::Fetch, va, pa, compact ? 2 : 4);
                 if (compact && size == 4) c.access(MipsBus::Fetch, va + 2, pa + 2, 2);
-                if (native && !compact && deadline == UINT64_MAX) {
+                if (native && !c.bus.costs && !compact && deadline == UINT64_MAX) {
                     Chain<After> chain{{c.r, Chain<After>::boundary, nullptr}, *this, c, after,
                                        done, limit, decoded->bits, 0, before};
                     if (auto entry = chain.lookup(pa)) {

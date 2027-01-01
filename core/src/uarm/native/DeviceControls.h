@@ -1,6 +1,7 @@
 #ifndef FROND_DEVICE_CONTROLS_H
 #define FROND_DEVICE_CONTROLS_H
 #include <SDL.h>
+#include "KeyOutline.h"
 #include <algorithm>
 #include <array>
 #include <bitset>
@@ -23,7 +24,8 @@
 enum class DeviceControlIcon { home, calendar, contacts, web, up, down, left, right, select, power, tasks, notes,
                                media, music, phone, memo, graffiti, back, legend, stick, action, function,
                                trigger, bluetooth, inbox, start, ok, wireless, taskSwitch, today,
-                               calendarGrid, menu, phoneEnd, rotate, contextMenu, close, photos, screen, files, favorites };
+                               calendarGrid, menu, phoneEnd, rotate, contextMenu, close, photos, screen, files, favorites,
+                               clieDate, cliePhone, clieTasks, clieMemo };
 enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq210, rx1950, h4350, m125, v, m100, m500,
                                 iiie, iiixe, vx, m105, c500, iiic, m505, m130, m520, t415, iii, treo650, zire31, pilot, n710c,
                                 nx70v, pilotPersonal, pilotEarly, palmZ22, treo650Sprint, hp360lx, t615c,
@@ -48,7 +50,9 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 nokia9000, nokia9000Closed, nokia9110, nokia9110Closed, nokia9210, nokia9210Closed,
                                 nokia9300, nokia9300i, nokia9300Closed, nokia9500, nokia9500Closed, nokiaE90, nokiaE90Closed,
                                 jornada820, newtonMp2x00, collie, tosa, a300, nokia6600, nokia7610, nokia3650, nokia7650,
-                                nokia6630, nokia6680, nokiaN70, nokiaN72, nokiaN90, nokiaE61 };
+                                nokia6630, nokia6680, nokiaN70, nokiaN72, nokiaN90, nokiaE61,
+                                nokiaN93, nokiaN93Twist, nokiaN95, nokiaN95Black, nokiaN95Media, nokiaN95BlackMedia, zaurusB500, zaurus5600,
+                                nr70v, nr70Tablet, nr70vTablet };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -204,6 +208,7 @@ struct DeviceControlView {
     // The Revo's lid and keyboard art around the LCD; keyboard shows or hides the keyboard half.
     std::optional<RevoVariant> revo;
     bool treoSprint{false};
+    bool zaurus5600{false};                    // an SL-B500 running the SL-5600 software, with its US keyboard
     // Tungsten T and T2: the slider is closed over the Graffiti silkscreen, so the strip sits right
     // under the LCD (deviceSilkscreenShown). The strip itself is the same either way.
     bool sliderClosed{false};
@@ -327,12 +332,15 @@ constexpr KeyId mobilePro900Key(int n) { return KeyId(keyIdGeofoxKeyboard + n); 
 constexpr int mobilePro900KeyCount=78;
 constexpr KeyId z50Key(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
 constexpr int z50KeyCount=79;
+// A-11 ids run to 65, without 28 and 55: it has no Caps or Fn key.
 constexpr KeyId casioA11Key(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
 constexpr int casioA11KeyCount=66;
+// The A-51 has no Off key and five more of a Japanese keyboard's, numbered on from the A-11's.
+constexpr int casioA51KeyCount=70;
 constexpr KeyId mobilePro450Key(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
 constexpr int mobilePro450KeyCount=61;
 constexpr KeyId veloKey(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
-constexpr int veloKeyCount=61;
+constexpr int veloKeyCount=62;
 constexpr KeyId emateKey(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
 constexpr int emateKeyCount=77;
 // Sony Ericsson P800, P900 and P910 flip key n (0 OK, 1 the flip's Back, 2 C, 3 Menu, then 1 to 9,
@@ -594,11 +602,11 @@ inline const DeviceControlProfile& visorEdgeControls(VisorEdgeColour colour) {
 // Option 20, Z to M 21-27, full stop 28, Enter 29, Shift and Find 30, 0 31, space 32, Menu and
 // Home 35. Each key hits its rounded rectangle.
 enum class TreoModel { treo90, treo180, treo180g, treo270, treo300 };
-// The closed lid's lower edge on the keyboard models, in strip units: just under the keyboard's
-// last row, dipping 2 units in the middle, clear of the app keys' arch.
+// The crease the closed lid's lower edge lies on, in strip units: under the keyboard's last row, falling to the middle
+// and rising again over the scroll keys.
 inline float treoLidEdge(float x) {
-    const float u=(x-160)/160;
-    return 149+2*(1-u*u);
+    const float u=x<160 ? 160-x : x-160;
+    return u<29 ? 152+11.5f*(u/29)*(u/29) : 163.5f-0.0014f*(u*u-841);
 }
 constexpr int treoKeyboardHeight=136;
 constexpr int treoStripHeight=214;
@@ -685,119 +693,272 @@ inline const DeviceControlProfile& tungstenTControls(bool t2) {
     };
     return profiles[t2 ? 1 : 0];
 }
-// Palm Tungsten E under its 320x320 LCD and the 'aslk' silkscreen, 1 unit per pixel, measured from
-// a straight-on scan. The whole body width (1034 scan pixels over a 763-pixel LCD) is drawn across
-// the strip, 0.31 units per scan pixel, so its rounded lower corners show. The darker upper face
-// ends at a crease, then the lighter lower piece holds four rounded-rectangle app keys in dark
-// grooves, Date Book, Address, To Do and Note Pad, either side of a wide rounded chrome five-way
-// that rises over the crease, with a pill select key. Power is on the top edge, so it isn't drawn.
-constexpr int tungstenEStripHeight=100,tungstenECrease=30;
-inline const DeviceControlProfile& tungstenEControls() {
-    static const DeviceButton keys[] = {
-        {keyIdHard1, {30,40,33,28}, "Date Book", DeviceControlIcon::calendar},
-        {keyIdHard2, {69,40,33,28}, "Address", DeviceControlIcon::contacts},
-        {keyIdHard3, {218,40,33,28}, "To Do", DeviceControlIcon::tasks},
-        {keyIdHard4, {257,40,33,28}, "Note Pad", DeviceControlIcon::notes},
-        {keyIdUp, {117,25,86,30}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {117,55,86,30}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {117,25,43,60}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {160,25,43,60}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {138,44,44,22}, "Select", DeviceControlIcon::select},
-    };
-    static const DeviceControlProfile profile{320,tungstenEStripHeight,keys,std::size(keys),{117,25,86,60},24,{138,44,44,22},
-                                              DeviceControlStyle::tungstenE,0.3f,1};
-    return profile;
-}
-// Palm Zire 21 under its 160x160 LCD at 2 units per pixel, measured from a near straight-on photo
-// of the white unit and checked against the original Zire, which has the same body. The whole
-// body width (678 photo pixels over a 450-pixel glass) is drawn across the strip, 0.47 units per
-// photo pixel, so its big rounded lower corners show. One grey capsule holds Date Book at its left
-// end and Address at its right, each hitting its end of the capsule, and Up over Down in its
-// middle; the power key stands left of it. The charge light in the power key isn't drawn.
-constexpr int zire21StripHeight=128;
-constexpr SDL_Rect zire21Pod{80,42,160,56};
-inline const DeviceControlProfile& zire21Controls() {
-    static const DeviceButton keys[] = {
-        {keyIdPower, {38,53,22,31}, "Power", DeviceControlIcon::power, 6},
-        {keyIdHard1, {80,42,54,56}, "Date Book", DeviceControlIcon::calendar, 18, DeviceControlSection::main, zire21Pod},
-        {keyIdHard2, {186,42,54,56}, "Address", DeviceControlIcon::contacts, 18, DeviceControlSection::main, zire21Pod},
-        {keyIdUp, {134,45,52,20}, "Up", DeviceControlIcon::up, 7},
-        {keyIdDown, {134,75,52,20}, "Down", DeviceControlIcon::down, 7},
-    };
-    static const DeviceControlProfile profile{320,zire21StripHeight,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},
-                                              DeviceControlStyle::zire21,0.3f,2};
-    return profile;
-}
-// Palm Zire 71 under its 320x320 LCD and the 'aslk' silkscreen, 1 unit per pixel, measured from a
-// straight-on photo with the slider closed. The whole body width (755 photo pixels over a
-// 605-pixel LCD) is drawn across the strip, 0.42 units per photo pixel. A raised band on the blue
-// face, its upper edge rising and its lower edge dipping round the middle, holds four silver
-// rectangular app keys, Date Book, Address, Photos and Note Pad, and between them the small round
-// five-way knob in a dish. Under the face a thin silver lip, and with the slider pulled up for the
-// camera (DeviceControlView::sliderOpen) the silver base below it with the shutter. Power is on the top edge.
-constexpr int zire71StripHeight=148,zire71SliderHeight=48;
-inline const DeviceControlProfile& zire71Controls() {
-    static const DeviceButton keys[] = {
-        {keyIdHard1, {32,36,40,31}, "Date Book", DeviceControlIcon::calendar},
-        {keyIdHard2, {78,36,40,31}, "Address", DeviceControlIcon::contacts},
-        {keyIdHard3, {202,36,40,31}, "Photos", DeviceControlIcon::photos},
-        {keyIdHard4, {248,36,40,31}, "Note Pad", DeviceControlIcon::notes},
-        {keyIdUp, {133,26,54,27}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {133,53,54,27}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {133,26,27,54}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {160,26,27,54}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {149,42,22,22}, "Select", DeviceControlIcon::select},
-        {keyIdCapture, {142,105,36,26}, "Shutter", DeviceControlIcon::legend, 13, DeviceControlSection::sliderBase},
-    };
-    static const DeviceControlProfile profile=[] {
-        DeviceControlProfile p{320,zire71StripHeight,keys,std::size(keys),{133,26,54,54},27,{149,42,22,22},
-                               DeviceControlStyle::zire71,0.15f,1,11};
-        p.sliderHeight=zire71SliderHeight;
-        return p;
-    }();
-    return profile;
-}
-// Palm Treo 600 under its 160x160 LCD at 2 units per pixel, measured from a straight-on photo of
-// the Sprint unit. The whole body width (380 photo pixels over a 314-pixel LCD) is drawn across the
-// strip, 0.84 units per photo pixel, with the lip under the screen and the chin a little shorter. The Treo 650's art with the 600's parts: a chrome band under
-// the screen, dipping under the oval five-way, holds four round keys, Phone and Calendar on the
-// left, Mail and Power (screen) on the right, the outer pair higher. Below it the charcoal
-// keyboard deck: three straight rows of ten domed keys, dark letters and light number keys, then
-// Shift and Find, 0, the space bar, Home and Menu. Keys follow the Treo 650's treoKey numbers, with
-// Home as keyIdHome and Menu as treoKey 35.
+// The Palm Treo 600, 650, 680, 700p and 755p and the Centro, their keys traced from photos taken out of
+// perspective by their 30 letter keys. The strip is the whole body's width, 320 units. Under the screen a metal
+// face holds the bar keys round an oval five-way; below it the keyboard deck, whose rows bow down in the middle
+// on all but the 600 and the Centro. The 30 letter keys, then Shift and Find, 0, Space, Alt, the 650's right
+// Shift (34) and the others' Menu (35), are treoKey numbers. End, or the 600's screen key, is also power.
+// 600: tilted oval keys in straight rows, Home in Alt's place. 650: the same leaning caps in bowed rows, Phone
+// and End as tilted eggs at the ends, Home and Menu as wings. 680 and 755p: Send and End over a slim bent bar
+// split into two keys either side; the 755p's body tapers to its foot and its keys are smaller. 700p: the 680's
+// places, the lower keys taller and apart. Centro: straight rows, Send and End tall at the ends, the four keys
+// between them flat parts of the band.
 constexpr int treo600StripHeight=232,treo600KeyboardHeight=140;
-inline const DeviceControlProfile& treo600Controls() {
-    static const std::vector<DeviceButton> keys=[] {
-        constexpr auto kb=DeviceControlSection::keyboard;
-        std::vector<DeviceButton> k={
-            {keyIdHard1, {17,18,34,34}, "Phone", DeviceControlIcon::phone, 17},
-            {keyIdHard2, {59,28,34,34}, "Calendar", DeviceControlIcon::calendar, 17},
-            {keyIdHard3, {227,28,34,34}, "Mail", DeviceControlIcon::inbox, 17},
-            {keyIdPower, {269,18,34,34}, "Power and screen", DeviceControlIcon::screen, 17},
-            {keyIdUp, {105,16,110,35}, "Up", DeviceControlIcon::up},
-            {keyIdDown, {105,51,110,35}, "Down", DeviceControlIcon::down},
-            {keyIdLeft, {105,16,55,70}, "Left", DeviceControlIcon::left},
-            {keyIdRight, {160,16,55,70}, "Right", DeviceControlIcon::right},
-            {keyIdSelect, {136,38,48,26}, "Select", DeviceControlIcon::select},
+constexpr int treo650StripHeight=252,treo650KeyboardHeight=155;
+constexpr int treo700StripHeight=262,treo700KeyboardHeight=159;
+constexpr int centroStripHeight=284,centroKeyboardHeight=165,centroBandTop=16,centroBandBottom=115;
+struct TreoLayout {
+    // Places in traced.body: the deck and the metal face, each with the keyboard shown and hidden, then the light
+    // lip under the 650's screen and the coloured patch on Option.
+    enum {deck, deckHidden, face, faceHidden, patch, lip};
+    std::vector<DeviceButton> buttons;
+    TracedKeys traced;
+    DeviceControlProfile profile{};
+    bool egg;                                  // caps that lean
+
+    explicit TreoLayout(DeviceControlStyle style) {
+        using S=DeviceControlStyle;
+        using I=DeviceControlIcon;
+        const bool is600=style==S::treo600,is650=style==S::treo650,is700=style==S::treo700p,is755=style==S::treo755p,centro=style==S::centro;
+        egg=is600 || is650;
+        constexpr KeyTrace m{1,0,0,0,1,0};
+        // The 755p's photo is straight on, so its knots are in photo pixels.
+        constexpr KeyTrace m755{0.2014f,0,-50.26f,0,0.2014f,-32.2f};
+        constexpr float middle=160;
+        auto& t=traced;
+        auto add=[&](KeyId key,const char* label,I icon,const KeyOutline& o,DeviceControlSection section) {
+            t.keys.push_back(o);
+            buttons.push_back({key,o.bounds(),label,icon,0,section});
         };
+        const auto bar=[&](KeyId key,const char* label,I icon,const KeyOutline& o) {
+            add(key,label,icon,o,DeviceControlSection::main);
+        };
+        const auto key=[&](int n,const char* label,const KeyOutline& o,I icon=I::legend) {
+            add(treoKey(n),label,icon,o,DeviceControlSection::keyboard);
+        };
+        // The five-way: n its middle and half sizes, s select's half sizes.
+        auto pad=[&](float y,float w,float h,float sw,float sh,float power,float selectPower) {
+            t.nav=m.oval(middle,y,w,h,power);
+            t.select=m.oval(middle,y,sw,sh,selectPower);
+            const SDL_Rect n=t.nav.bounds();
+            const KeyId keys[]={keyIdUp,keyIdDown,keyIdLeft,keyIdRight,keyIdSelect};
+            const char* const labels[]={"Up","Down","Left","Right","Select"};
+            const I icons[]={I::up,I::down,I::left,I::right,I::select};
+            const int mx=n.x+n.w/2,my=n.y+n.h/2;
+            const SDL_Rect parts[]={{n.x,n.y,n.w,my-n.y},{n.x,my,n.w,n.y+n.h-my},{n.x,n.y,mx-n.x,n.h},{mx,n.y,n.x+n.w-mx,n.h},
+                                    t.select.bounds()};
+            for(int i=0;i<5;++i) {
+                t.pad[i]=int(buttons.size());
+                t.keys.push_back({});
+                buttons.push_back({keys[i],parts[i],labels[i],icons[i]});
+            }
+            t.padX=middle;t.padY=y;t.padR=std::max(w,h);
+            profile.navigator=n;
+            profile.navigatorCorner=n.h/2;
+            profile.select=t.select.bounds();
+        };
+        int height=0,keyboard=0;
+        if(is600) {
+            height=treo600StripHeight;keyboard=treo600KeyboardHeight;
+            const auto phone=m.outline({{29,20},{41,24},{50,37},{50.5f,47},{43,55.8f},{34,56.4f},{23,50},{17.6f,38},{20,25}},34,38);
+            const auto calendar=m.outline({{70,33},{82,37},{91.5f,50},{91,62},{82,68.2f},{74,67.6f},{63,58.5f},{58.4f,46},{61.5f,36}},75,51);
+            bar(keyIdHard1,"Phone",I::phone,phone);
+            bar(keyIdHard2,"Calendar",I::calendar,calendar);
+            bar(keyIdHard3,"Mail",I::inbox,keyMirrored(calendar,middle));
+            bar(keyIdPower,"Power and screen",I::screen,keyMirrored(phone,middle));
+            pad(50,55,34,24,14,2.15f,2.1f);
+            t.body={m.outline({{0,-20,0},{320,-20,0},{320,196},{314,215},{296,224,10},{230,229},{160,231},{90,229},{24,224,10},{6,215},{0,196}},160,150),
+                    m.outline({{0,-20,0},{320,-20,0},{320,92,8},{0,92,8}},160,50),
+                    m.outline({{9.5f,-20,0},{310.5f,-20,0},{310,60,8},{262,72},{211,79,8},{196,83.6f},{179,87.6f},{160,89},{141,87.6f},
+                               {124,83.6f},{109,79,8},{58,72},{10,60,8}},160,50)};
+            t.body.push_back(t.body[face]);
+        } else if(is650) {
+            height=treo650StripHeight;keyboard=treo650KeyboardHeight;
+            const auto phone=m.outline({{31,30.6f},{40,34.5f},{46.4f,44},{48.2f,55},{45.4f,64},{38,67.4f},{29,62.5f},{23,53},{21,42},{24,33}},35,49);
+            const auto calendar=m.outline({{71,43.2f},{79,46.5f},{84.6f,55},{86.4f,65},{83.5f,73.6f},{77,76.6f},{69.4f,72},{63,63},{60.8f,53},{64,45.4f}},73.5f,60);
+            const auto home=m.outline({{51,21.6f,2},{57,19.4f},{72,19.2f},{86,20.8f},{96,25.5f},{101.8f,33},{99,38},{90,38.4f},{77,35.4f},{62,29}},84,29);
+            bar(keyIdHard1,"Phone",I::phone,phone);
+            bar(keyIdHard2,"Calendar",I::calendar,calendar);
+            bar(keyIdHome,"Home",I::home,home);
+            bar(treoKey(35),"Menu",I::menu,keyMirrored(home,middle));
+            bar(keyIdHard3,"Mail",I::inbox,keyMirrored(calendar,middle));
+            bar(keyIdPower,"End and power",I::phoneEnd,keyMirrored(phone,middle));
+            pad(53.5f,51.5f,34,22,14,2.12f,2.3f);
+            t.body={m.outline({{0,-20,0},{320,-20,0},{320,226,12},{260,243},{160,250.8f},{60,243},{0,226,12}},160,150),
+                    m.outline({{0,-20,0},{320,-20,0},{320,97,8},{0,97,8}},160,50),
+                    m.outline({{9.5f,-20,0},{310.5f,-20,0},{310.5f,46},{308.6f,62},{298,73.5f},{272,81.6f},{220,90.6f},{160,94.6f},
+                               {100,90.6f},{48,81.6f},{22,73.5f},{11.4f,62},{9.5f,46}},160,50)};
+            t.body.push_back(t.body[face]);
+        } else if(centro) {
+            height=centroStripHeight;keyboard=centroKeyboardHeight;
+            const auto send=m.outline({{11.5f,28,11},{51.5f,28,11},{51.5f,102,11},{11.5f,102,11}},31.5f,65);
+            const auto phone=m.outline({{54.5f,18,1},{126,18,0},{114,34},{109.6f,48},{108.4f,63.8f,0},{54.5f,63.8f,0}},82,42);
+            const auto calendar=m.outline({{54.5f,65.4f,0},{108.4f,65.4f,0},{109.6f,81},{114,95},{126,112,0},{54.5f,112,1}},82,88);
+            bar(keyIdHard4,"Send",I::phone,send);
+            bar(keyIdHard1,"Phone",I::phone,phone);
+            bar(keyIdHard2,"Calendar",I::calendar,calendar);
+            bar(keyIdHome,"Home",I::home,keyMirrored(phone,middle));
+            bar(keyIdHard3,"Mail",I::inbox,keyMirrored(calendar,middle));
+            bar(keyIdPower,"End and power",I::phoneEnd,keyMirrored(send,middle));
+            pad(64.5f,49,36.5f,37.5f,25,2.7f,2.9f);
+            t.body={m.outline({{0,-20,0},{320,-20,0},{320,200},{310,244},{282,270},{230,281},{160,283.4f},{90,281},{38,270},{10,244},{0,200}},160,150),
+                    m.outline({{0,-20,0},{320,-20,0},{320,119,9},{0,119,9}},160,50),
+                    m.outline({{4,centroBandTop,3},{316,centroBandTop,3},{316,centroBandBottom,3},{4,centroBandBottom,3}},160,64)};
+            t.body.push_back(t.body[face]);
+        } else {
+            height=treo700StripHeight;keyboard=treo700KeyboardHeight;
+            KeyOutline send,phone,calendar;
+            if(is700) {
+                send=m.outline({{21.5f,23.4f,4},{60,25.4f},{98,27.6f,4},{94,48.8f,5},{60,45},{26.5f,39.2f,8}},60,35);
+                phone=m.outline({{12.4f,47,4},{32,51},{51.6f,56,3},{52.2f,86,3},{33,82},{17.5f,76,8}},33,65);
+                calendar=m.outline({{61,59.2f,4},{79,61.4f},{96,63.4f,9},{100,80},{102.6f,97.2f,4},{82,95},{62,91.4f,4}},81,78);
+            } else if(is755) {
+                send=m755.outline({{362,313,5},{550,312},{741,313,5.5f},{727,418,5},{550,400},{362,369,7}},560,362);
+                phone=m755.outline({{361,434,5},{445,447},{553,467,1},{556,585,1},{450,562},{362,530,8}},458,508);
+                calendar=m755.outline({{575,471,1},{660,479},{741,488,5.5f},{758,620,5.5f},{660,607},{578,590,1}},660,540);
+            } else {
+                send=m.outline({{19.5f,30,6},{58,30.6f},{98.6f,31.8f,6},{95,52.4f,6},{58,48.8f},{21.5f,43.6f,7}},58,40);
+                phone=m.outline({{17.6f,53.8f,6},{36,57.6f},{56,60.6f,1.5f},{56,83.8f,1.5f},{37,80},{20,73.8f,8}},37,68);
+                calendar=m.outline({{61.4f,61.4f,1.5f},{79,63},{96.4f,65.8f,6},{101.4f,90.2f,6},{80,88.4f},{61.4f,85,1.5f}},80,75);
+            }
+            bar(keyIdHard4,"Send",I::phone,send);
+            bar(keyIdPower,"End and power",I::phoneEnd,keyMirrored(send,middle));
+            bar(keyIdHard1,"Phone",I::phone,phone);
+            bar(keyIdHard2,"Calendar",I::calendar,calendar);
+            bar(keyIdHard3,"Mail",I::inbox,keyMirrored(calendar,middle));
+            bar(keyIdHome,"Home",I::home,keyMirrored(phone,middle));
+            if(is700)pad(63,54.5f,37.5f,20.5f,14,3.3f,3.2f);
+            else if(is755)pad(66,52,35,22,14,3,3);
+            else pad(64.5f,54,35.5f,21.5f,14,2.9f,3);
+            t.body={is755 ? m755.outline({{246,0,0},{1842,0,0},{1840,660},{1826,860},{1796,1030},{1744,1190},{1654,1350,6},{1390,1421},{1044,1450},{698,1421},
+                                          {434,1350,6},{344,1190},{292,1030},{262,860},{248,660}},1000,700)
+                    : is700 ? m.outline({{0,-20,0},{320,-20,0},{320,196},{314,218},{303,237,13},{252,252.5f},{160,260},{68,252.5f},{17,237,13},{6,218},{0,196}},160,150)
+                          : m.outline({{0,-20,0},{320,-20,0},{320,190},{313,214},{298,235,18},{252,251},{160,260},{68,251},{22,235,18},{7,214},{0,190}},160,150),
+                    m.outline({{0,-20,0},{320,-20,0},{320,103,8},{0,103,8}},160,50)};
+            // Hidden, the face stops just short of the strip's end.
+            for(const float end:{1e9f,treo700StripHeight-treo700KeyboardHeight-1.5f}) {
+                auto line=is755 ? m755.field({{310,0,0},{1778,0,0},{1778,480},{1768,548},{1716,588},{1548,640},{1348,677},{1044,692},{740,677},{540,640},
+                                             {372,588},{320,548},{310,480}})
+                                : is700 ? m.field({{-2,-20,0},{322,-20,0},{322,66},{313,77},{296,88},{242,101},{160,107},{78,101},{24,88},{7,77},{-2,66}})
+                                : m.field({{4,-20,0},{316,-20,0},{316,66},{311,78},{292,90.5f},{242,101.5f},{160,107.5f},{78,101.5f},{28,90.5f},{9,78},{4,66}});
+                for(auto& p:line)p.y=std::min(p.y,end);
+                t.body.push_back(KeyOutline(line,160,50));
+            }
+        }
+        // The caps, from the outer key of each row in, and how the bow tips each one.
+        struct Rows {float across[3][5],down[3][5];};
+        constexpr Rows rows650{{{139,108.3f,77.4f,46.5f,15.5f},{139,108.3f,77.4f,46.5f,15.5f},{139,108.3f,77.4f,46.5f,15.5f}},
+            {{97.3f,104.5f,110.6f,114.8f,116.4f},{132.1f,139.5f,145.8f,149.8f,151.6f},{166.6f,174.8f,180.7f,184.6f,186.4f}}};
+        constexpr Rows rows700{{{143.4f,111.9f,80,48,16},{143.4f,111.9f,80,48,16},{143.4f,111.9f,80,48,16}},
+            {{108,117,123.8f,128.6f,130.6f},{144.4f,153.6f,160.6f,165.3f,167.2f},{181.7f,191,198,202.4f,204.5f}}};
+        constexpr Rows rows755{{{135.2f,104.9f,75.1f,45.5f,15.3f},{133.6f,103.5f,74.1f,44.8f,15.2f},{130.9f,101.7f,72.6f,43.8f,14.9f}},
+            {{110.7f,119.2f,124.9f,128.4f,130.1f},{146.3f,153.6f,158.7f,162.6f,164.2f},{181.7f,188.6f,193.1f,196.6f,198.4f}}};
+        const Rows& rows=is650 ? rows650 : is755 ? rows755 : rows700;
+        // Half a cap's size against the shapes below.
+        const float wide=is600 ? 0.93f : is650 ? 0.945f : is755 ? 0.9f : 0.97f,tall=is755 ? 0.945f : 0.98f;
+        constexpr float tip[]={0.25f,0.18f,0.11f,0.06f,0.02f};
         const char* const labels[]={"Q","W","E","R","T","Y","U","I","O","P","A","S","D","F","G","H","J","K","L",
                                     "Backspace","Option","Z","X","C","V","B","N","M","Full stop","Enter"};
-        for(int i=0;i<30;++i)k.push_back({treoKey(i),{8+31*(i%10),93+32*(i/10),25,29},labels[i],DeviceControlIcon::legend,0,kb});
-        k.push_back({treoKey(30),{43,197,47,22},"Shift and Find",DeviceControlIcon::legend,0,kb});
-        k.push_back({treoKey(31),{97,196,27,24},"0",DeviceControlIcon::legend,0,kb});
-        k.push_back({treoKey(32),{136,198,62,20},"Space",DeviceControlIcon::legend,0,kb});
-        k.push_back({keyIdHome,{214,197,22,22},"Home",DeviceControlIcon::home,11,kb});
-        k.push_back({treoKey(35),{248,197,30,21},"Menu",DeviceControlIcon::legend,0,kb});
-        return k;
-    }();
-    static const DeviceControlProfile profile=[] {
-        DeviceControlProfile p{320,treo600StripHeight,keys.data(),keys.size(),{105,16,110,70},35,{136,38,48,26},
-                               DeviceControlStyle::treo600,0.45f,2};
-        p.keyboardHeight=treo600KeyboardHeight;
-        p.navigatorEgg=0.04f;
-        return p;
-    }();
-    return profile;
+        for(int i=0;i<30;++i) {
+            const int row=i/10,col=i%10,in=std::min(col,9-col),side=col<5 ? -1 : 1;
+            float x,y;
+            if(is600) {x=20.5f+31*col;y=106.5f+31.8f*row;}
+            else if(centro) {x=37.2f+27.29f*col;y=140+37.f*row;}
+            else {x=middle+side*rows.across[row][in];y=rows.down[row][in];}
+            const KeyTrace at{wide,0,x,0,tall,y};
+            KeyOutline o;
+            if(egg)
+                o=is600 ? at.outline({{2.5f,-14.6f},{9,-12.8f},{12.8f,-6.5f},{13.9f,1.5f},{12.8f,9.5f},{7.5f,13.8f},{0,14.5f},{-8,13.8f},{-13,10.2f},
+                                      {-13.8f,4},{-11,-4.5f},{-5,-12}},0,0)
+                        : at.outline({{3.6f,-15.6f},{10,-13.4f},{13.3f,-7},{13.6f,1},{11.4f,9.4f},{5,14.8f},{-3,15.6f},{-10,12.8f},{-13.6f,5.6f},
+                                      {-12.8f,-3},{-9.6f,-10.4f},{-4,-14.8f}},0,0);
+            else if(centro)
+                o=at.outline({{-12,-15,6},{12,-15,6},{12.2f,15,6},{-11.8f,15,6}},0,0);
+            else {
+                const float k=-side*tip[in];
+                // Option and Enter have their outer lower corner cut to a big curve.
+                const float cut=i==20 ? 15.f : 6.5f,cutRight=i==29 ? 15.f : 6.5f;
+                o=at.outline({{-13.4f,-15-13.4f*k,7.5f},{0,-15.6f},{13.4f,-15+13.4f*k,7.5f},{14,0},{13.2f,15+13.2f*k,cutRight},{0,15.6f},
+                              {-13.2f,15-13.2f*k,cut},{-14,0}},0,0);
+            }
+            if(i==20) {
+                KeyCurve c=o.line;
+                const float s=centro ? 0.66f : 0.72f;
+                for(auto& p:c)p={x+(p.x-x)*s*(centro ? 0.9f : 0.94f)-(egg ? 0.f : 0.6f),y+(p.y-y)*s+(centro ? 0.8f : -0.4f)};
+                t.body.push_back(KeyOutline(c,x,y));
+            }
+            key(i,labels[i],o);
+        }
+        if(is600) {
+            auto pill=[&](float l,float r) {
+                return m.outline({{l,189.5f,10.5f},{r,189.5f,10.5f},{r+0.5f,214,10.5f},{l-0.5f,214,10.5f}},(l+r)/2,202);
+            };
+            key(30,"Shift and Find",pill(38,87));
+            key(31,"0",pill(91.5f,124.5f));
+            key(32,"Space",pill(130.5f,201.5f));
+            add(keyIdHome,"Home",I::home,pill(207,240),DeviceControlSection::keyboard);
+            key(35,"Menu",pill(246,285));
+        } else if(is650) {
+            key(30,"Shift and Find",m.outline({{37,200.6f,9},{61,201},{84.6f,205.4f,9},{86.4f,224.4f,9},{62,221.8f},{39,215.6f,10}},61,211));
+            key(31,"0",m.outline({{91.4f,205.4f,10},{124,208,10},{125.4f,230,10},{92.2f,227.4f,10}},108,217));
+            key(32,"Space",m.outline({{131,207.4f,10},{165,208.6f},{199,207.4f,10},{201,230.2f,11},{165,232},{129.4f,230.2f,11}},165,219.5f));
+            key(33,"Alt",m.outline({{206.8f,207.8f,10},{238.4f,204,10},{240.6f,224.6f,10},{206,229.4f,10}},223,216));
+            key(34,"Shift",m.outline({{246,203.4f,9},{264,200},{282.4f,198.2f,9},{280.8f,216.4f,10},{264,221.4f},{246.6f,223.8f,9}},264,210));
+            t.body.push_back(m.outline({{9.5f,-20,0},{310.5f,-20,0},{310.5f,-9},{299,0.6f},{270,5.6f},{220,10.4f},{160,12.6f},{100,10.4f},
+                                        {50,5.6f},{21,0.6f},{9.5f,-9}},160,2));
+        } else if(centro) {
+            key(30,"Shift and Find",m.outline({{50.5f,235.4f,4},{90.6f,235.4f,6},{91,259.4f,6},{73,259},{60,252}},74,247));
+            key(31,"0",m.outline({{94.4f,235.4f,6},{118.8f,235.4f,6},{119.2f,261.4f,6},{94.8f,261.4f,6}},107,248));
+            key(32,"Space",m.outline({{122.6f,235.4f,6},{198.8f,235.4f,6},{198.4f,261.8f,6},{122.8f,261.8f,6}},160.5f,248));
+            key(33,"Alt",m.outline({{202.4f,235.4f,6},{226.8f,235.4f,6},{226.4f,260.4f,6},{202,261,6}},214.5f,248));
+            key(35,"Menu",m.outline({{230.2f,235.4f,6},{270.5f,235.4f,4},{260.5f,251.6f},{248,257.6f},{230,259.2f,6}},247,246),I::menu);
+        } else if(is755) {
+            key(30,"Shift and Find",m755.outline({{490,1196,7},{572,1208},{660,1225,7},{656,1312,7},{570,1302},{490,1278,8}},573,1254));
+            key(31,"0",m755.outline({{694,1228,7},{770,1236},{847,1240,7},{845,1348,7},{770,1342},{692,1332,7}},770,1289));
+            key(32,"Space",m755.outline({{886,1246,7},{1044,1252},{1206,1246,7},{1208,1352,8},{1044,1360},{884,1352,8}},1044,1302));
+            key(33,"Alt",m755.outline({{1250,1238,7},{1324,1234},{1392,1225,7},{1392,1330,7},{1320,1342},{1248,1346,7}},1322,1286));
+            key(35,"Menu",m755.outline({{1430,1220,7},{1514,1206},{1600,1194,7},{1598,1280,8},{1520,1302},{1430,1312,7}},1515,1252),I::menu);
+        } else {
+            key(30,"Shift and Find",m.outline({{34,208.6f,8},{53,212.6f},{73,217,8},{74.4f,241,8},{55,238.4f},{36.4f,232,10}},54,225));
+            key(31,"0",m.outline({{78,219,8},{96,221.6f},{114,223,8},{114.8f,248.2f,8},{97,246.6f},{79,243,9}},97,234));
+            key(32,"Space",m.outline({{119,224,8},{160,226.2f},{201,224,8},{201.8f,250,9},{160,252.6f},{118.2f,250,9}},160,238));
+            key(33,"Alt",m.outline({{206,223,8},{224,221.4f},{242,218.6f,8},{241.4f,243,9},{224,246.4f},{205.4f,248.2f,8}},224,234));
+            key(35,"Menu",m.outline({{246.6f,217,8},{267,212.6f},{286,208.6f,8},{284,232,10},{265,238.4f},{245.8f,241,8}},266,225),I::menu);
+        }
+        profile.width=320;profile.height=height;
+        profile.buttons=buttons.data();profile.count=buttons.size();
+        profile.style=style;
+        profile.unit=is600 ? 2 : 1;
+        profile.keyboardHeight=keyboard;
+    }
+    TreoLayout(const TreoLayout&)=delete;
+};
+// The layout a style is drawn from: the Sprint 650 shares the GSM one's.
+inline const TreoLayout* treoLayout(DeviceControlStyle s) {
+    using S=DeviceControlStyle;
+    switch(s) {
+        case S::treo600: {static const TreoLayout l(s);return &l;}
+        case S::treo650:
+        case S::treo650Sprint: {static const TreoLayout l(S::treo650);return &l;}
+        case S::treo680: {static const TreoLayout l(s);return &l;}
+        case S::treo755p: {static const TreoLayout l(s);return &l;}
+        case S::treo700p: {static const TreoLayout l(s);return &l;}
+        case S::centro: {static const TreoLayout l(s);return &l;}
+        default: return nullptr;
+    }
+}
+inline const DeviceControlProfile& treoControls(DeviceArt art) {
+    using S=DeviceControlStyle;
+    static const DeviceControlProfile sprint=[] {auto p=treoLayout(S::treo650)->profile;p.style=S::treo650Sprint;return p;}();
+    switch(art) {
+        case DeviceArt::treo600: return treoLayout(S::treo600)->profile;
+        case DeviceArt::treo650Sprint: return sprint;
+        case DeviceArt::treo680: return treoLayout(S::treo680)->profile;
+        case DeviceArt::treo700p: return treoLayout(S::treo700p)->profile;
+        case DeviceArt::treo755p: return treoLayout(S::treo755p)->profile;
+        case DeviceArt::centro: return treoLayout(S::centro)->profile;
+        default: return treoLayout(S::treo650)->profile;
+    }
 }
 // Palm Tungsten C under its 320x320 LCD, 1 unit per pixel, measured from a straight-on product photo.
 // The whole body width (398 photo pixels over a 296-pixel LCD) is drawn across the strip, 0.8 units
@@ -864,31 +1025,6 @@ inline const DeviceControlProfile& tungstenT3Controls() {
                                               DeviceControlStyle::tungstenT3,0.3f,1};
     return profile;
 }
-// Palm Tungsten T5 under its 320x480 LCD, 1 unit per pixel, measured from a straight-on photo
-// (small) and checked against the T|X, which has the same body. The whole body width (211 photo
-// pixels over a 142-pixel LCD) is drawn across the strip, 1.52 units per photo pixel, so its
-// rounded lower corners show. Home and Calendar on the left, Contacts and Files on the right, as
-// light rounded-square keys in dark pockets, each pair in a shallow tray, either side of a wide
-// rounded chrome five-way with a big rounded select key. Power is on the top edge, so it isn't drawn.
-// ASSUMPTION: Hard1 to Hard4 run Home, Calendar, Contacts, Files left to right, as the T|X's
-// Home, Calendar, Contacts, Web.
-constexpr int tungstenT5StripHeight=112;
-inline const DeviceControlProfile& tungstenT5Controls() {
-    static const DeviceButton keys[] = {
-        {keyIdHard1, {23,50,32,29}, "Home", DeviceControlIcon::home, 8},
-        {keyIdHard2, {64,50,32,29}, "Calendar", DeviceControlIcon::calendar, 8},
-        {keyIdHard3, {224,50,32,29}, "Contacts", DeviceControlIcon::contacts, 8},
-        {keyIdHard4, {265,50,32,29}, "Files", DeviceControlIcon::files, 8},
-        {keyIdUp, {112,32,96,32}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {112,64,96,32}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {112,32,48,64}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {160,32,48,64}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {136,51,48,26}, "Select", DeviceControlIcon::select},
-    };
-    static const DeviceControlProfile profile{320,tungstenT5StripHeight,keys,std::size(keys),{112,32,96,64},20,{136,51,48,26},
-                                              DeviceControlStyle::tungstenT5,0.3f,1,8};
-    return profile;
-}
 // Palm LifeDrive under its 320x480 LCD, 1 unit per pixel, measured from a straight-on photo. The
 // whole body width (855 photo pixels over a 623-pixel LCD) is drawn across the strip, 0.374 units
 // per photo pixel, so the silver frame's rounded lower corners show. A darker key plate sits in
@@ -911,56 +1047,6 @@ inline const DeviceControlProfile& lifeDriveControls() {
     };
     static const DeviceControlProfile profile{320,lifeDriveStripHeight,keys,std::size(keys),{108,21,104,78},34,{127,39,66,42},
                                               DeviceControlStyle::lifeDrive,0.3f,1,19};
-    return profile;
-}
-// Palm Treo 680, 700p and 755p (treo700Controls) and Centro (centroControls) keyboard strips:
-// the bar keys' treoKey-free ids. ASSUMPTION until the boards: Phone Hard1, Calendar Hard2, Mail
-// Hard3, the green Send key Hard4, End and power keyIdPower, Home keyIdHome, Menu treoKey 35.
-enum class Treo700Model { treo680, treo700p, treo755p };
-constexpr int treo700StripHeight=262,treo700KeyboardHeight=159;
-inline const DeviceControlProfile& treo700Controls(Treo700Model model);
-// Palm Centro under its 320x320 LCD, 1 unit per pixel, measured from a straight-on photo of the
-// black unit. The whole body width (865 crop pixels) is drawn across the strip, 0.37 units per
-// pixel. A strip of the black face, then the silver band: the tall green Send key at its left
-// end and End at its right, Phone over Calendar and Home over Mail as flat parts of the band
-// split by seams, and an oval chrome five-way with a big oval select key (its palm logo isn't
-// drawn). Below it the keyboard deck with 35 small domed keys in four straight rows, the number
-// keys white, and a deep rounded chin. Keys follow the Treo 650's treoKey numbers.
-constexpr int centroStripHeight=284,centroKeyboardHeight=165,centroBandTop=16,centroBandBottom=115;
-inline const DeviceControlProfile& centroControls() {
-    static const std::vector<DeviceButton> keys=[] {
-        constexpr auto kb=DeviceControlSection::keyboard;
-        std::vector<DeviceButton> k={
-            {keyIdHard4, {12,27,41,75}, "Send", DeviceControlIcon::phone, 11},
-            {keyIdHard1, {56,19,55,45}, "Phone", DeviceControlIcon::phone, 3},
-            {keyIdHard2, {56,66,55,46}, "Calendar", DeviceControlIcon::calendar, 3},
-            {keyIdHome, {209,19,55,45}, "Home", DeviceControlIcon::home, 3},
-            {keyIdHard3, {209,66,55,46}, "Mail", DeviceControlIcon::inbox, 3},
-            {keyIdPower, {267,27,41,75}, "End and power", DeviceControlIcon::phoneEnd, 11},
-            {keyIdUp, {112,30,96,36}, "Up", DeviceControlIcon::up},
-            {keyIdDown, {112,66,96,36}, "Down", DeviceControlIcon::down},
-            {keyIdLeft, {112,30,48,72}, "Left", DeviceControlIcon::left},
-            {keyIdRight, {160,30,48,72}, "Right", DeviceControlIcon::right},
-            {keyIdSelect, {123,40,74,52}, "Select", DeviceControlIcon::select},
-        };
-        // Keys 24x30 on a 27.3 pitch in straight rows 37 apart.
-        const char* const labels[]={"Q","W","E","R","T","Y","U","I","O","P","A","S","D","F","G","H","J","K","L",
-                                    "Backspace","Option","Z","X","C","V","B","N","M","Full stop","Enter"};
-        for(int i=0;i<30;++i)
-            k.push_back({treoKey(i),{25+int(std::lround(27.3f*(i%10))),125+37*(i/10),24,30},labels[i],DeviceControlIcon::legend,7,kb});
-        k.push_back({treoKey(30),{52,236,40,24},"Shift and Find",DeviceControlIcon::legend,10,kb});
-        k.push_back({treoKey(31),{96,236,25,24},"0",DeviceControlIcon::legend,7,kb});
-        k.push_back({treoKey(32),{125,236,78,24},"Space",DeviceControlIcon::legend,10,kb});
-        k.push_back({treoKey(33),{207,236,24,24},"Alt",DeviceControlIcon::legend,7,kb});
-        k.push_back({treoKey(35),{235,236,40,24},"Menu",DeviceControlIcon::menu,10,kb});
-        return k;
-    }();
-    static const DeviceControlProfile profile=[] {
-        DeviceControlProfile p{320,centroStripHeight,keys.data(),keys.size(),{112,30,96,72},34,{123,40,74,52},
-                               DeviceControlStyle::centro,0.3f,1,24};
-        p.keyboardHeight=centroKeyboardHeight;
-        return p;
-    }();
     return profile;
 }
 // Sony CLIE PEG-TJ25, TJ35, TJ27 and TJ37 under the 320x320 LCD and the T615C's silkscreen, 1 unit
@@ -1068,180 +1154,12 @@ inline const DeviceControlProfile& aximX51vControls() {
                                               DeviceControlStyle::aximX51v,0.5f,1,0};
     return profile;
 }
-// Compaq iPAQ H3600 and H3700 under a 240-wide screen, 2 units per pixel, measured from a
-// straight-on H3630 photo (its height corrected for the photo's lean) and the H3700 manual's
-// drawing, which shows the same body. Four round silver keys in dark wells (Calendar, Contacts,
-// Inbox, iPAQ Task), the outer ones lower, either side of the big joypad: a light disc with eight
-// dark slots in a four-lobed chrome surround. The chin runs to elliptical lower corners at row 352.
-// Record and power aren't on the front strip.
-constexpr int ipaqH3600ChinBottom=352,ipaqH3700ChinBottom=272;
-inline const DeviceControlProfile& ipaqH3600Controls(DeviceControlStyle style) {
-    static const DeviceButton keys[] = {
-        {keyIdHard1, {24,57,56,56}, "Calendar", DeviceControlIcon::calendarGrid, 28},
-        {keyIdHard2, {92,34,56,56}, "Contacts", DeviceControlIcon::contacts, 28},
-        {keyIdHard3, {332,34,56,56}, "Inbox", DeviceControlIcon::inbox, 28},
-        {keyIdHard4, {400,57,56,56}, "iPAQ Task", DeviceControlIcon::taskSwitch, 28},
-        {keyIdUp, {128,48,224,112}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {128,160,224,112}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {128,48,112,224}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {240,48,112,224}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {212,140,56,40}, "Action", DeviceControlIcon::select},
-    };
-    static const DeviceControlProfile h3600{480,356,keys,std::size(keys),{128,48,224,224},96,{212,140,56,40},
-                                            DeviceControlStyle::ipaqH3600,0.5f,2,0};
-    // The H3700 from a straight-on photo of a real one: the same silver body and joypad with its
-    // surround wider than tall, small dark keys in chrome rings close to it (the inner pair higher)
-    // and a shorter chin.
-    static const DeviceButton h3700Keys[] = {
-        {keyIdHard1, {22,48,58,58}, "Calendar", DeviceControlIcon::calendarGrid, 29},
-        {keyIdHard2, {87,26,58,58}, "Contacts", DeviceControlIcon::contacts, 29},
-        {keyIdHard3, {335,26,58,58}, "Inbox", DeviceControlIcon::inbox, 29},
-        {keyIdHard4, {400,48,58,58}, "iPAQ Task", DeviceControlIcon::taskSwitch, 29},
-        {keyIdUp, {128,52,224,92}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {128,144,224,92}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {128,52,112,184}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {240,52,112,184}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {212,124,56,40}, "Action", DeviceControlIcon::select},
-    };
-    static const DeviceControlProfile h3700{480,ipaqH3700ChinBottom+4,h3700Keys,std::size(h3700Keys),{128,52,224,184},92,
-                                            {212,124,56,40},DeviceControlStyle::ipaqH3700,0.5f,2,0};
-    return style==DeviceControlStyle::ipaqH3700 ? h3700 : h3600;
-}
-// Compaq iPAQ H3800 under a 240-wide screen, 2 units per pixel, from a straight-on photo of a
-// real unit (height corrected for the lean) and Pen Computing's front shots. Four small round
-// chrome keys with dark icons, the inner pair higher, either side of a wide oval joypad: a silver
-// pad in a chrome rim with a faint cross. The silver face ends in a shallow curve at row 292 with
-// the dark underside below it; the dark side grips are outside the strip.
-constexpr int ipaqH3800FaceBottom=292;
-inline const DeviceControlProfile& a300Controls() {
-    using Icon = DeviceControlIcon;
-    static constexpr DeviceButton buttons[] = {
-        {keyIdHard1, {36, 25, 42, 35}, "Home", Icon::home},
-        {keyIdHard2, {187, 72, 42, 35}, "Menu", Icon::menu},
-        {keyIdHard3, {162, 25, 42, 35}, "OK", Icon::ok},
-        {keyIdHard4, {11, 72, 42, 35}, "Cancel", Icon::back},
-        {keyIdUp, {107, 16, 26, 29}, "Up", Icon::up},
-        {keyIdDown, {107, 86, 26, 29}, "Down", Icon::down},
-        {keyIdLeft, {78, 52, 25, 28}, "Left", Icon::left},
-        {keyIdRight, {137, 52, 25, 28}, "Right", Icon::right},
-        {keyIdSelect, {108, 53, 24, 26}, "Select", Icon::select},
-        {keyIdPower, {9, 121, 30, 21}, "Power", Icon::power},
-    };
-    static constexpr DeviceControlProfile profile{240, 150, buttons, std::size(buttons),
-        {}, 0, {}, DeviceControlStyle::a300};
-    return profile;
-}
-
-inline const DeviceControlProfile& ipaqH3800Controls() {
-    static const DeviceButton keys[] = {
-        {keyIdHard1, {12,122,44,44}, "Calendar", DeviceControlIcon::calendarGrid, 22},
-        {keyIdHard2, {66,70,44,44}, "Contacts", DeviceControlIcon::contacts, 22},
-        {keyIdHard3, {370,70,44,44}, "Inbox", DeviceControlIcon::inbox, 22},
-        {keyIdHard4, {424,122,44,44}, "iPAQ Task", DeviceControlIcon::taskSwitch, 22},
-        {keyIdUp, {106,76,268,68}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {106,144,268,68}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {106,76,134,136}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {240,76,134,136}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {212,128,56,32}, "Action", DeviceControlIcon::select},
-    };
-    static const DeviceControlProfile profile{480,304,keys,std::size(keys),{106,76,268,136},68,{212,128,56,32},
-                                              DeviceControlStyle::ipaqH3800,0.5f,2,0};
-    return profile;
-}
-// HP Jornada 545 and 548 under a 240-wide screen, 2 units per pixel, from a straight-on photo of
-// a 548 and the 540 series manual's drawing. Four dark oval hot keys in a shallow arc, the outer
-// ones higher, and the round power key under them. The face's lower corners round off past the
-// strip's sides at row 330. The action rocker and record key are on the left side, not drawn.
-inline const DeviceControlProfile& jornada540Controls(DeviceControlStyle style) {
-    static const DeviceButton keys[] = {
-        {keyIdHard1, {17,52,70,54}, "Home", DeviceControlIcon::home, 27},
-        {keyIdHard2, {141,70,70,54}, "Contacts", DeviceControlIcon::contacts, 27},
-        {keyIdHard3, {269,70,70,54}, "Calendar", DeviceControlIcon::calendarGrid, 27},
-        {keyIdHard4, {393,52,70,54}, "Tasks", DeviceControlIcon::tasks, 27},
-        {keyIdPower, {216,232,48,48}, "On/off", DeviceControlIcon::power, 24},
-    };
-    // The 545 from a photo of a real one: four round keys in a row, the inner pair a little lower,
-    // and the oval power key well below them.
-    static const DeviceButton keys545[] = {
-        {keyIdHard1, {28,39,64,64}, "Home", DeviceControlIcon::home, 32},
-        {keyIdHard2, {148,55,64,64}, "Contacts", DeviceControlIcon::contacts, 32},
-        {keyIdHard3, {268,55,64,64}, "Calendar", DeviceControlIcon::calendarGrid, 32},
-        {keyIdHard4, {388,39,64,64}, "Tasks", DeviceControlIcon::tasks, 32},
-        {keyIdPower, {192,236,96,42}, "On/off", DeviceControlIcon::power, 21},
-    };
-    static const DeviceControlProfile j545{480,340,keys545,std::size(keys545),{0,0,0,0},0,{0,0,0,0},
-                                           DeviceControlStyle::jornada545,0.5f,2,0};
-    static const DeviceControlProfile j548{480,340,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},
-                                           DeviceControlStyle::jornada548,0.5f,2,0};
-    return style==DeviceControlStyle::jornada548 ? j548 : j545;
-}
 // HP Jornada 720 and 728 under the 640x240 screen, 1 unit per pixel: the lid's edge and the
 // hinge, then the keyboard from a straight-on photo of a 720, its rows evened out of the photo's
 // perspective. The real base is about 1.4 times the screen's width; it keeps the screen's width
 // here, scaled down with its proportions kept. A row of short keys on top (Esc, eleven hot keys,
 // On/off), then five rows: a tall Enter across two, the record key left of Q, arrows in the
 // bottom right. The whole strip is the keyboard. Ids are jornada720Key placeholders.
-inline const DeviceControlProfile& collieControls() {
-    using I = DeviceControlIcon;
-    using namespace zaurus;
-    constexpr auto kb = DeviceControlSection::keyboard;
-    static constexpr DeviceButton keys[] = {
-        {keyIdHard1, {12,96,44,20}, "Calendar", I::calendar, 8},
-        {keyIdHard2, {69,96,44,20}, "Address Book", I::contacts, 8},
-        {keyIdHard3, {126,96,44,20}, "Menu", I::menu, 8},
-        {keyIdHard4, {183,96,44,20}, "Mail", I::inbox, 8},
-        {keyIdHome, {20,128,35,23}, "Home", I::home, 10},
-        {keyIdPower, {148,128,35,23}, "Cancel / On-Off", I::power, 10},
-        {collieKeyOk, {190,128,35,23}, "OK", I::ok, 10},
-        {keyIdUp, {111,120,18,10}, "Up", I::up, 2},
-        {keyIdDown, {111,148,18,10}, "Down", I::down, 2},
-        {keyIdLeft, {95,130,16,18}, "Left", I::left, 6},
-        {keyIdRight, {129,130,16,18}, "Right", I::right, 6},
-        {keyIdSelect, {111,130,18,18}, "Select", I::select, 8},
-        {collieLetterKey('q'), {12,3,19,18}, "Q", I::legend, 4, kb},
-        {collieLetterKey('w'), {34,3,19,18}, "W", I::legend, 4, kb},
-        {collieLetterKey('e'), {56,3,19,18}, "E", I::legend, 4, kb},
-        {collieLetterKey('r'), {78,3,19,18}, "R", I::legend, 4, kb},
-        {collieLetterKey('t'), {100,3,19,18}, "T", I::legend, 4, kb},
-        {collieLetterKey('y'), {122,3,19,18}, "Y", I::legend, 4, kb},
-        {collieLetterKey('u'), {144,3,19,18}, "U", I::legend, 4, kb},
-        {collieLetterKey('i'), {166,3,19,18}, "I", I::legend, 4, kb},
-        {collieLetterKey('o'), {188,3,19,18}, "O", I::legend, 4, kb},
-        {collieLetterKey('p'), {210,3,19,18}, "P", I::legend, 4, kb},
-        {collieKeyTab, {12,24,19,18}, "Tab", I::legend, 4, kb},
-        {collieLetterKey('a'), {34,24,19,18}, "A", I::legend, 4, kb},
-        {collieLetterKey('s'), {56,24,19,18}, "S", I::legend, 4, kb},
-        {collieLetterKey('d'), {78,24,19,18}, "D", I::legend, 4, kb},
-        {collieLetterKey('f'), {100,24,19,18}, "F", I::legend, 4, kb},
-        {collieLetterKey('g'), {122,24,19,18}, "G", I::legend, 4, kb},
-        {collieLetterKey('h'), {144,24,19,18}, "H", I::legend, 4, kb},
-        {collieLetterKey('j'), {166,24,19,18}, "J", I::legend, 4, kb},
-        {collieLetterKey('k'), {188,24,19,18}, "K", I::legend, 4, kb},
-        {collieLetterKey('l'), {210,24,19,18}, "L", I::legend, 4, kb},
-        {collieKeyShift, {12,45,19,18}, "Shift", I::legend, 4, kb},
-        {collieLetterKey('z'), {34,45,19,18}, "Z", I::legend, 4, kb},
-        {collieLetterKey('x'), {56,45,19,18}, "X", I::legend, 4, kb},
-        {collieLetterKey('c'), {78,45,19,18}, "C", I::legend, 4, kb},
-        {collieLetterKey('v'), {100,45,19,18}, "V", I::legend, 4, kb},
-        {collieLetterKey('b'), {122,45,19,18}, "B", I::legend, 4, kb},
-        {collieLetterKey('n'), {144,45,19,18}, "N", I::legend, 4, kb},
-        {collieLetterKey('m'), {166,45,19,18}, "M", I::legend, 4, kb},
-        {collieKeyComma, {188,45,19,18}, ",", I::legend, 4, kb},
-        {collieKeyPeriod, {210,45,19,18}, ".", I::legend, 4, kb},
-        {collieKeyFn, {12,66,20,18}, "Fn", I::legend, 4, kb},
-        {collieKeyApostrophe, {35,66,20,18}, "'", I::legend, 4, kb},
-        {collieKeySlash, {58,66,20,18}, "/", I::legend, 4, kb},
-        {collieKeySpace, {81,66,59,18}, "Space", I::legend, 4, kb},
-        {collieKeyRightShift, {143,66,20,18}, "Shift", I::legend, 4, kb},
-        {collieKeyBackspace, {166,66,25,18}, "Del", I::legend, 4, kb},
-        {collieKeyReturn, {194,66,29,18}, "Enter", I::legend, 4, kb},
-    };
-    static const DeviceControlProfile profile{240, 160, keys, std::size(keys), {}, 0, {},
-                                               DeviceControlStyle::collie, 0.3f, 1, 0, 88,
-                                               {}, 0, 0, 0, 0, 0, false, 0};
-    return profile;
-}
-
 inline const DeviceControlProfile& jornada720Controls(DeviceControlStyle style) {
     constexpr auto kb=DeviceControlSection::keyboard;
     static const DeviceButton keys[] = {
@@ -1335,60 +1253,6 @@ constexpr KeyId jornada820Key(unsigned scan) { return KeyId(keyIdGeofoxKeyboard 
 constexpr KeyId jornada820PointerLeft = jornada820Key(0x80), jornada820PointerRight = jornada820Key(0x81);
 constexpr SDL_Rect jornada820Touchpad{218,305,124,86};
 constexpr int jornada820KeyCount = 75;
-
-inline const DeviceControlProfile& tosaControls() {
-    using Section = DeviceControlSection;
-    using Icon = DeviceControlIcon;
-    struct Cap { SDL_Scancode scan; const char* label; int width; };
-    static const auto buttons = [] {
-        std::vector<DeviceButton> result{
-            {keyIdHard1, {16, 21, 70, 31}, "Calendar", Icon::legend, 7},
-            {keyIdHard2, {92, 21, 70, 31}, "Address", Icon::legend, 7},
-            {keyIdHard3, {318, 21, 70, 31}, "Menu", Icon::legend, 7},
-            {keyIdHard4, {394, 21, 70, 31}, "Mail", Icon::legend, 7},
-            {keyIdVoice, {16, 61, 70, 29}, "Record", Icon::legend, 7},
-            {keyIdHotSync, {92, 61, 70, 29}, "Sync", Icon::legend, 7},
-            {keyIdHome, {318, 61, 41, 29}, "Home", Icon::legend, 7},
-            {keyIdBack, {367, 61, 41, 29}, "Back", Icon::legend, 7},
-            {keyIdPower, {416, 61, 48, 29}, "Power", Icon::legend, 7},
-            {keyIdUp, {221, 8, 38, 23}, "Up", Icon::up, 8},
-            {keyIdLeft, {179, 34, 37, 32}, "Left", Icon::left, 9},
-            {keyIdSelect, {221, 34, 38, 32}, "OK", Icon::select, 9},
-            {keyIdRight, {264, 34, 37, 32}, "Right", Icon::right, 9},
-            {keyIdDown, {221, 69, 38, 23}, "Down", Icon::down, 8}
-        };
-        const auto row = [&](int y, std::initializer_list<Cap> caps) {
-            int width = 0;
-            for (const auto& cap : caps) width += cap.width + 4;
-            int x = (480 - width + 4) / 2;
-            for (const auto& cap : caps) {
-                result.push_back({tosaKeyboardKey(cap.scan), {x, y, cap.width, 26},
-                                  cap.label, Icon::legend, 6, Section::keyboard});
-                x += cap.width + 4;
-            }
-        };
-        row(108, {{SDL_SCANCODE_Q,"Q",38}, {SDL_SCANCODE_W,"W",38}, {SDL_SCANCODE_E,"E",38},
-                  {SDL_SCANCODE_R,"R",38}, {SDL_SCANCODE_T,"T",38}, {SDL_SCANCODE_Y,"Y",38},
-                  {SDL_SCANCODE_U,"U",38}, {SDL_SCANCODE_I,"I",38}, {SDL_SCANCODE_O,"O",38},
-                  {SDL_SCANCODE_P,"P",38}, {SDL_SCANCODE_BACKSPACE,"Del",44}});
-        row(139, {{SDL_SCANCODE_TAB,"Tab",44}, {SDL_SCANCODE_A,"A",38}, {SDL_SCANCODE_S,"S",38},
-                  {SDL_SCANCODE_D,"D",38}, {SDL_SCANCODE_F,"F",38}, {SDL_SCANCODE_G,"G",38},
-                  {SDL_SCANCODE_H,"H",38}, {SDL_SCANCODE_J,"J",38}, {SDL_SCANCODE_K,"K",38},
-                  {SDL_SCANCODE_L,"L",38}});
-        row(170, {{SDL_SCANCODE_LSHIFT,"Shift",48}, {SDL_SCANCODE_Z,"Z",33}, {SDL_SCANCODE_X,"X",33},
-                  {SDL_SCANCODE_C,"C",33}, {SDL_SCANCODE_V,"V",33}, {SDL_SCANCODE_B,"B",33},
-                  {SDL_SCANCODE_N,"N",33}, {SDL_SCANCODE_M,"M",33}, {SDL_SCANCODE_COMMA,",",33},
-                  {SDL_SCANCODE_PERIOD,".",33}, {SDL_SCANCODE_RETURN,"Enter",53}});
-        row(201, {{SDL_SCANCODE_F5,"Fn",47}, {SDL_SCANCODE_LCTRL,"Ctrl",48},
-                  {SDL_SCANCODE_SPACE,"Space",160}, {SDL_SCANCODE_SLASH,"/",40},
-                  {SDL_SCANCODE_APOSTROPHE,"'",40}, {SDL_SCANCODE_RSHIFT,"Shift",48}});
-        return result;
-    }();
-    static const DeviceControlProfile profile{
-        480, 238, buttons.data(), buttons.size(), {}, 0, {}, DeviceControlStyle::tosa,
-        0.3f, 1, 0, 139};
-    return profile;
-}
 
 inline const DeviceControlProfile& jornada820Controls() {
     constexpr auto kb = DeviceControlSection::keyboard;
@@ -1486,92 +1350,92 @@ inline const DeviceControlProfile& jornada820Controls() {
 }
 // NEC MobilePro 900 and 900c under the 640x240 screen, 1 unit per pixel: the lid's edge and the
 // hinge with its silver barrel, then the 78-key keyboard from the user's guide's straight-on
-// figure: a row of short keys (Esc, grave, ten application keys, brightness down and up, Del,
-// Insert), then five rows. The real base is about 1.3 times the screen's width; it keeps the
+// figure: a row of short keys (Esc, grave, ten application keys, brightness up and down, Del,
+// Power), then five rows. The real base is about 1.3 times the screen's width; it keeps the
 // screen's width here with its proportions kept. The whole strip is the keyboard. Ids are
 // mobilePro900Key placeholders. The MobilePro 790, 700 and 750c have the same keyboard in their
 // own colours.
 inline const DeviceControlProfile& mobilePro900Controls(DeviceControlStyle style=DeviceControlStyle::mobilePro900) {
     constexpr auto kb=DeviceControlSection::keyboard;
     static const DeviceButton keys[] = {
-        {mobilePro900Key(0), {24,33,32,20}, "Esc", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(1), {60,33,26,20}, "Grave", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(2), {97,33,32,20}, "App key 1", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(3), {134,33,31,20}, "App key 2", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(4), {171,33,31,20}, "App key 3", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(5), {208,33,31,20}, "App key 4", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(6), {245,33,31,20}, "App key 5", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(7), {282,33,31,20}, "App key 6", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(8), {319,33,31,20}, "App key 7", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(9), {356,33,31,20}, "App key 8", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(10), {393,33,31,20}, "App key 9", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(11), {430,33,31,20}, "App key 10", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(12), {476,33,27,20}, "Brightness down", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(13), {508,33,28,20}, "Brightness up", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(14), {544,33,30,20}, "Del", DeviceControlIcon::legend, 0, kb},
-        {keyIdPower, {581,33,35,20}, "Power", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(16), {24,57,45,33}, "1", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(17), {74,57,41,33}, "2", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(18), {118,57,42,33}, "3", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(19), {163,57,41,33}, "4", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(20), {208,57,41,33}, "5", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(21), {252,57,41,33}, "6", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(22), {297,57,41,33}, "7", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(23), {341,57,42,33}, "8", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(24), {386,57,41,33}, "9", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(25), {431,57,41,33}, "0", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(26), {475,57,40,33}, "Minus", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(27), {519,57,36,33}, "Equals", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(28), {559,57,57,33}, "Backspace", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(29), {24,93,27,34}, "Tab", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(30), {55,93,39,34}, "Q", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(31), {99,93,40,34}, "W", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(32), {144,93,39,34}, "E", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(33), {188,93,39,34}, "R", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(34), {232,93,39,34}, "T", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(35), {276,93,39,34}, "Y", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(36), {321,93,39,34}, "U", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(37), {365,93,39,34}, "I", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(38), {409,93,39,34}, "O", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(39), {453,93,39,34}, "P", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(40), {497,93,38,34}, "Left bracket", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(41), {539,93,37,34}, "Right bracket", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(42), {580,93,36,34}, "Backslash", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(43), {22,130,37,36}, "Caps lock", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(44), {62,130,39,36}, "A", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(45), {107,130,39,36}, "S", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(46), {151,130,39,36}, "D", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(47), {195,130,40,36}, "F", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(48), {240,130,39,36}, "G", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(49), {284,130,39,36}, "H", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(50), {328,130,40,36}, "J", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(51), {373,130,39,36}, "K", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(52), {417,130,39,36}, "L", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(53), {462,130,39,36}, "Semicolon", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(54), {506,130,39,36}, "Apostrophe", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(55), {550,130,66,36}, "Enter", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(56), {22,168,61,35}, "Shift", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(57), {86,168,40,35}, "Z", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(58), {131,168,39,35}, "X", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(59), {175,168,39,35}, "C", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(60), {220,168,39,35}, "V", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(61), {264,168,39,35}, "B", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(62), {309,168,39,35}, "N", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(63), {353,168,39,35}, "M", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(64), {398,168,39,35}, "Comma", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(65), {442,168,39,35}, "Full stop", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(66), {487,168,39,35}, "Slash", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(67), {529,168,87,35}, "Right shift", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(68), {19,206,35,35}, "Ctrl", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(69), {63,206,32,35}, "Windows", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(70), {104,206,42,35}, "Alt", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(71), {150,206,44,35}, "Fn", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(72), {204,206,189,35}, "Space", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(73), {398,206,35,35}, "Right alt", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(74), {441,206,40,35}, "Left", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(75), {486,206,43,35}, "Up", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(76), {534,206,40,35}, "Down", DeviceControlIcon::legend, 0, kb},
-        {mobilePro900Key(77), {579,206,42,35}, "Right", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(0), {12,33,35,22}, "Esc", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(1), {48,33,37,22}, "Grave", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(2), {86,33,35,22}, "App key 1", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(3), {122,33,35,22}, "App key 2", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(4), {158,33,35,22}, "App key 3", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(5), {194,33,36,22}, "App key 4", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(6), {231,33,35,22}, "App key 5", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(7), {267,33,35,22}, "App key 6", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(8), {303,33,35,22}, "App key 7", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(9), {339,33,37,22}, "App key 8", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(10), {377,33,38,22}, "App key 9", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(11), {416,33,38,22}, "App key 10", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(12), {455,33,40,22}, "Brightness up", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(13), {496,33,38,22}, "Brightness down", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(14), {535,33,37,22}, "Del", DeviceControlIcon::legend, 0, kb},
+        {keyIdPower, {573,33,54,22}, "Power", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(16), {12,56,49,36}, "1", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(17), {62,56,42,36}, "2", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(18), {105,56,43,36}, "3", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(19), {149,56,43,36}, "4", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(20), {193,56,43,36}, "5", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(21), {237,56,43,36}, "6", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(22), {281,56,44,36}, "7", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(23), {326,56,45,36}, "8", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(24), {372,56,44,36}, "9", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(25), {417,56,46,36}, "0", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(26), {464,56,43,36}, "Minus", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(27), {508,56,42,36}, "Equals", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(28), {551,56,76,36}, "Backspace", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(29), {12,93,31,36}, "Tab", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(30), {44,93,39,36}, "Q", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(31), {84,93,41,36}, "W", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(32), {126,93,43,36}, "E", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(33), {170,93,44,36}, "R", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(34), {215,93,44,36}, "T", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(35), {260,93,44,36}, "Y", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(36), {305,93,44,36}, "U", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(37), {350,93,45,36}, "I", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(38), {396,93,45,36}, "O", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(39), {442,93,47,36}, "P", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(40), {490,93,42,36}, "Left bracket", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(41), {533,93,43,36}, "Right bracket", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(42), {577,93,50,36}, "Backslash", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(43), {12,130,37,36}, "Caps lock", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(44), {50,130,43,36}, "A", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(45), {94,130,42,36}, "S", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(46), {137,130,44,36}, "D", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(47), {182,130,43,36}, "F", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(48), {226,130,44,36}, "G", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(49), {271,130,45,36}, "H", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(50), {317,130,44,36}, "J", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(51), {362,130,46,36}, "K", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(52), {409,130,46,36}, "L", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(53), {456,130,43,36}, "Semicolon", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(54), {500,130,43,36}, "Apostrophe", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(55), {544,130,83,36}, "Enter", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(56), {12,167,58,36}, "Shift", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(57), {71,167,43,36}, "Z", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(58), {115,167,43,36}, "X", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(59), {159,167,44,36}, "C", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(60), {204,167,44,36}, "V", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(61), {249,167,44,36}, "B", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(62), {294,167,45,36}, "N", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(63), {340,167,45,36}, "M", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(64), {386,167,47,36}, "Comma", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(65), {434,167,47,36}, "Full stop", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(66), {482,167,43,36}, "Slash", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(67), {526,167,101,36}, "Right shift", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(68), {12,204,38,36}, "Ctrl", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(69), {51,204,41,36}, "Windows", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(70), {93,204,44,36}, "Alt", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(71), {138,204,43,36}, "Fn", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(72), {182,204,203,36}, "Space", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(73), {386,204,48,36}, "Right alt", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(74), {435,204,47,36}, "Left", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(75), {483,204,49,36}, "Up", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(76), {533,204,49,36}, "Down", DeviceControlIcon::legend, 0, kb},
+        {mobilePro900Key(77), {583,204,44,36}, "Right", DeviceControlIcon::legend, 0, kb},
     };
     static_assert(std::size(keys)==size_t(mobilePro900KeyCount));
     static const DeviceControlProfile profile{640,258,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},
@@ -1708,7 +1572,7 @@ inline const DeviceControlProfile& nokia9000Controls(bool closed) {
     }();
     static const DeviceControlProfile shut=[] {
         DeviceControlProfile p{232,372,phone,std::size(phone),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::nokia9000Closed,0.3f,3,0,372};
-        p.lidLeft=32;p.lidRight=32;
+        p.lidLeft=42;p.lidRight=42;
         return p;
     }();
     return closed ? shut : open;
@@ -1717,8 +1581,6 @@ inline const DeviceControlProfile& nokia9000Controls(bool closed) {
 // keys). Open: the 640x200 screen at 1 unit per pixel with four square command keys in a column
 // right of it; the keyboard a flat grid of keys from a straight photo of a 9300i: eight application
 // keys, five rows, Enter over two, arrow keys round Down and the round joystick at the right.
-// Closed: the 128x128 cover screen at 2 units per pixel, soft keys over Call and End either side of
-// the five-way ring, and the keypad in three curved columns.
 inline const DeviceControlProfile& nokia9300Controls(DeviceControlStyle style) {
     constexpr auto kb=DeviceControlSection::keyboard;
     constexpr auto lid=DeviceControlSection::lid;
@@ -1799,48 +1661,18 @@ inline const DeviceControlProfile& nokia9300Controls(DeviceControlStyle style) {
         {nokiaS80OpenKey(73), {756,101,46,48}, "Command key 3", DeviceControlIcon::legend, 3, lid},
         {nokiaS80OpenKey(74), {756,150,46,48}, "Command key 4", DeviceControlIcon::legend, 3, lid},
     };
-    static const DeviceButton phone[] = {
-        {nokiaS80CoverKey(0), {14,14,96,56}, "Left soft key", DeviceControlIcon::legend, 5, kb},
-        {nokiaS80CoverKey(1), {278,14,96,56}, "Right soft key", DeviceControlIcon::legend, 5, kb},
-        {nokiaS80CoverKey(2), {14,74,96,62}, "Call", DeviceControlIcon::legend, 5, kb},
-        {nokiaS80CoverKey(3), {278,74,96,62}, "End", DeviceControlIcon::legend, 5, kb},
-        {nokiaS80CoverKey(4), {174,14,41,41}, "Navi up", DeviceControlIcon::legend, 61.5, kb,{132,14,123,123}},
-        {nokiaS80CoverKey(5), {132,55,41,41}, "Navi left", DeviceControlIcon::legend, 61.5, kb,{132,14,123,123}},
-        {nokiaS80CoverKey(6), {174,55,41,41}, "Navi select", DeviceControlIcon::legend, 61.5, kb,{132,14,123,123}},
-        {nokiaS80CoverKey(7), {215,55,41,41}, "Navi right", DeviceControlIcon::legend, 61.5, kb,{132,14,123,123}},
-        {nokiaS80CoverKey(8), {174,96,41,41}, "Navi down", DeviceControlIcon::legend, 61.5, kb,{132,14,123,123}},
-        {nokiaS80CoverKey(9), {10,140,100,74}, "1", DeviceControlIcon::legend, 5, kb},
-        {nokiaS80CoverKey(10), {114,140,160,74}, "2", DeviceControlIcon::legend, 5, kb},
-        {nokiaS80CoverKey(11), {278,140,100,74}, "3", DeviceControlIcon::legend, 5, kb},
-        {nokiaS80CoverKey(12), {10,218,100,74}, "4", DeviceControlIcon::legend, 5, kb},
-        {nokiaS80CoverKey(13), {114,218,160,74}, "5", DeviceControlIcon::legend, 5, kb},
-        {nokiaS80CoverKey(14), {278,218,100,74}, "6", DeviceControlIcon::legend, 5, kb},
-        {nokiaS80CoverKey(15), {10,296,100,74}, "7", DeviceControlIcon::legend, 5, kb},
-        {nokiaS80CoverKey(16), {114,296,160,74}, "8", DeviceControlIcon::legend, 5, kb},
-        {nokiaS80CoverKey(17), {278,296,100,74}, "9", DeviceControlIcon::legend, 5, kb},
-        {nokiaS80CoverKey(18), {10,374,100,72}, "*", DeviceControlIcon::legend, 5, kb},
-        {nokiaS80CoverKey(19), {114,374,160,72}, "0", DeviceControlIcon::legend, 5, kb},
-        {nokiaS80CoverKey(20), {278,374,100,72}, "#", DeviceControlIcon::legend, 5, kb},
-    };
     auto open=[](DeviceControlStyle s) {
         DeviceControlProfile p{826,264,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},s,0.2f,1,0,264};
         p.lidLeft=93;p.lidRight=93;
         return p;
     };
     static const DeviceControlProfile n9300=open(DeviceControlStyle::nokia9300),n9300i=open(DeviceControlStyle::nokia9300i);
-    static const DeviceControlProfile shut=[] {
-        DeviceControlProfile p{388,460,phone,std::size(phone),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::nokia9300Closed,0.3f,2,0,460};
-        p.lidLeft=66;p.lidRight=66;
-        return p;
-    }();
-    return style==DeviceControlStyle::nokia9300Closed ? shut : style==DeviceControlStyle::nokia9300i ? n9300i : n9300;
+    return style==DeviceControlStyle::nokia9300i ? n9300i : n9300;
 }
 // Nokia 9500. Open: the 640x200 screen at 1 unit per pixel with four square command keys in a
 // column right of it; the keyboard a flat black grid from a straight photo: eight application keys,
 // five rows, Enter over two, arrow keys round Down and the joystick in the grid's lower right.
-// Closed: the 128x128 cover screen at 2 units per pixel on a navy panel between silver sides, soft
-// keys over Call and End either side of the five-way ring and a 4x3 keypad.
-inline const DeviceControlProfile& nokia9500Controls(bool closed) {
+inline const DeviceControlProfile& nokia9500Controls() {
     constexpr auto kb=DeviceControlSection::keyboard;
     constexpr auto lid=DeviceControlSection::lid;
     static const DeviceButton keys[] = {
@@ -1920,47 +1752,18 @@ inline const DeviceControlProfile& nokia9500Controls(bool closed) {
         {nokiaS80OpenKey(73), {731,89,70,41}, "Command key 3", DeviceControlIcon::legend, 3, lid},
         {nokiaS80OpenKey(74), {731,132,70,41}, "Command key 4", DeviceControlIcon::legend, 3, lid},
     };
-    static const DeviceButton phone[] = {
-        {nokiaS80CoverKey(0), {16,25,88,37}, "Left soft key", DeviceControlIcon::legend, 4, kb},
-        {nokiaS80CoverKey(1), {248,25,88,37}, "Right soft key", DeviceControlIcon::legend, 4, kb},
-        {nokiaS80CoverKey(2), {16,89,88,45}, "Call", DeviceControlIcon::legend, 4, kb},
-        {nokiaS80CoverKey(3), {248,89,88,45}, "End", DeviceControlIcon::legend, 4, kb},
-        {nokiaS80CoverKey(4), {158,21,37,36}, "Navi up", DeviceControlIcon::legend, 54, kb,{122,21,109,109}},
-        {nokiaS80CoverKey(5), {122,57,36,37}, "Navi left", DeviceControlIcon::legend, 54, kb,{122,21,109,109}},
-        {nokiaS80CoverKey(6), {158,57,37,37}, "Navi select", DeviceControlIcon::legend, 54, kb,{122,21,109,109}},
-        {nokiaS80CoverKey(7), {195,57,36,37}, "Navi right", DeviceControlIcon::legend, 54, kb,{122,21,109,109}},
-        {nokiaS80CoverKey(8), {158,94,37,36}, "Navi down", DeviceControlIcon::legend, 54, kb,{122,21,109,109}},
-        {nokiaS80CoverKey(9), {14,150,107,55}, "1", DeviceControlIcon::legend, 3, kb},
-        {nokiaS80CoverKey(10), {124,150,105,55}, "2", DeviceControlIcon::legend, 3, kb},
-        {nokiaS80CoverKey(11), {231,150,107,55}, "3", DeviceControlIcon::legend, 3, kb},
-        {nokiaS80CoverKey(12), {14,207,107,55}, "4", DeviceControlIcon::legend, 3, kb},
-        {nokiaS80CoverKey(13), {124,207,105,55}, "5", DeviceControlIcon::legend, 3, kb},
-        {nokiaS80CoverKey(14), {231,207,107,55}, "6", DeviceControlIcon::legend, 3, kb},
-        {nokiaS80CoverKey(15), {14,265,107,55}, "7", DeviceControlIcon::legend, 3, kb},
-        {nokiaS80CoverKey(16), {124,265,105,55}, "8", DeviceControlIcon::legend, 3, kb},
-        {nokiaS80CoverKey(17), {231,265,107,55}, "9", DeviceControlIcon::legend, 3, kb},
-        {nokiaS80CoverKey(18), {14,322,107,62}, "*", DeviceControlIcon::legend, 3, kb},
-        {nokiaS80CoverKey(19), {124,322,105,62}, "0", DeviceControlIcon::legend, 3, kb},
-        {nokiaS80CoverKey(20), {231,322,107,62}, "#", DeviceControlIcon::legend, 3, kb},
-    };
     static const DeviceControlProfile open=[] {
         DeviceControlProfile p{808,260,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::nokia9500,0.2f,1,0,260};
         p.lidLeft=84;p.lidRight=84;
         return p;
     }();
-    static const DeviceControlProfile shut=[] {
-        DeviceControlProfile p{352,400,phone,std::size(phone),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::nokia9500Closed,0.2f,2,0,400};
-        p.lidLeft=48;p.lidRight=48;
-        return p;
-    }();
-    return closed ? shut : open;
+    return open;
 }
 // Nokia E90. Open: the 800x352 inner screen at 1 unit per pixel with Call and End in a column left
 // of it and the two soft keys right of it; the keyboard from a straight photo: eight application
 // keys, five rows of flat keys with the five-way over the top two rows' right end, Backspace and
-// Enter on the right. Closed: the 240x320 cover screen at 1 unit per pixel on an inner panel, soft
-// keys, Applications, C, Call and End round the five-way and a 4x3 keypad.
-inline const DeviceControlProfile& nokiaE90Controls(bool closed) {
+// Enter on the right.
+inline const DeviceControlProfile& nokiaE90Controls() {
     constexpr auto kb=DeviceControlSection::keyboard;
     constexpr auto lid=DeviceControlSection::lid;
     static const DeviceButton keys[] = {
@@ -2039,49 +1842,19 @@ inline const DeviceControlProfile& nokiaE90Controls(bool closed) {
         {communicatorKey(72), {970,78,54,104}, "Left soft key", DeviceControlIcon::legend, 6, lid},
         {communicatorKey(73), {970,184,54,104}, "Right soft key", DeviceControlIcon::legend, 6, lid},
     };
-    static const DeviceButton phone[] = {
-        {communicatorPhoneKey(0), {18,29,81,32}, "Left soft key", DeviceControlIcon::legend, 4, kb},
-        {communicatorPhoneKey(1), {18,63,81,54}, "Applications", DeviceControlIcon::legend, 4, kb},
-        {communicatorPhoneKey(2), {18,119,81,31}, "Call", DeviceControlIcon::legend, 4, kb},
-        {communicatorPhoneKey(3), {234,29,81,32}, "Right soft key", DeviceControlIcon::legend, 4, kb},
-        {communicatorPhoneKey(4), {234,63,81,54}, "Clear", DeviceControlIcon::legend, 4, kb},
-        {communicatorPhoneKey(5), {234,119,81,31}, "End", DeviceControlIcon::legend, 4, kb},
-        {communicatorPhoneKey(6), {138,29,55,34}, "Navi up", DeviceControlIcon::legend, 32, kb,{100,29,131,121}},
-        {communicatorPhoneKey(7), {100,29,38,121}, "Navi left", DeviceControlIcon::legend, 32, kb,{100,29,131,121}},
-        {communicatorPhoneKey(8), {138,63,55,53}, "Navi select", DeviceControlIcon::legend, 32, kb,{100,29,131,121}},
-        {communicatorPhoneKey(9), {194,29,38,121}, "Navi right", DeviceControlIcon::legend, 32, kb,{100,29,131,121}},
-        {communicatorPhoneKey(10), {138,116,55,34}, "Navi down", DeviceControlIcon::legend, 32, kb,{100,29,131,121}},
-        {communicatorPhoneKey(11), {18,152,97,46}, "1", DeviceControlIcon::legend, 3, kb},
-        {communicatorPhoneKey(12), {118,152,97,46}, "2", DeviceControlIcon::legend, 3, kb},
-        {communicatorPhoneKey(13), {218,152,97,46}, "3", DeviceControlIcon::legend, 3, kb},
-        {communicatorPhoneKey(14), {18,200,97,46}, "4", DeviceControlIcon::legend, 3, kb},
-        {communicatorPhoneKey(15), {118,200,97,46}, "5", DeviceControlIcon::legend, 3, kb},
-        {communicatorPhoneKey(16), {218,200,97,46}, "6", DeviceControlIcon::legend, 3, kb},
-        {communicatorPhoneKey(17), {18,248,97,46}, "7", DeviceControlIcon::legend, 3, kb},
-        {communicatorPhoneKey(18), {118,248,97,46}, "8", DeviceControlIcon::legend, 3, kb},
-        {communicatorPhoneKey(19), {218,248,97,46}, "9", DeviceControlIcon::legend, 3, kb},
-        {communicatorPhoneKey(20), {18,296,97,46}, "*", DeviceControlIcon::legend, 3, kb},
-        {communicatorPhoneKey(21), {118,296,97,46}, "0", DeviceControlIcon::legend, 3, kb},
-        {communicatorPhoneKey(22), {218,296,97,46}, "#", DeviceControlIcon::legend, 3, kb},
-    };
     static const DeviceControlProfile open=[] {
         DeviceControlProfile p{1062,416,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::nokiaE90,0.2f,1,0,416};
         p.lidLeft=131;p.lidRight=131;
         return p;
     }();
-    static const DeviceControlProfile shut=[] {
-        DeviceControlProfile p{332,352,phone,std::size(phone),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::nokiaE90Closed,0.2f,1,0,352};
-        p.lidLeft=46;p.lidRight=46;
-        return p;
-    }();
-    return closed ? shut : open;
+    return open;
 }
 // Nokia 9210 and 9210i (one body). Open: the 640x200 inner screen, 1 unit per pixel, with the four
 // command keys in a 110-unit column right of it; the keyboard from a front photo of a 9210, its
 // camera lean taken out: eight small application keys, then five rows on one 60-unit column grid
 // (no stagger once the lean is out), Enter over two rows, the arrow rocker two columns wide bottom
-// right and Menu a key after a gap beside the space bar. Closed: the 80x48 cover screen at 2 units
-// per pixel with the front 58 units either side, the soft keys, scroll rocker, Call and End in a
+// right and Menu a key after a gap beside the space bar. Closed: the 84x48 cover screen at 2 units
+// per pixel, the soft keys, scroll rocker, Call and End in a
 // cluster under it, voice and power keys either side, then the 4x3 keypad of long oval keys.
 inline const DeviceControlProfile& nokia9210Controls(bool closed) {
     constexpr auto kb=DeviceControlSection::keyboard;
@@ -2129,7 +1902,7 @@ inline const DeviceControlProfile& nokia9210Controls(bool closed) {
         {communicatorKey(39), {447,122,54,33}, "J", DeviceControlIcon::legend, 0, kb},
         {communicatorKey(40), {507,122,54,33}, "K", DeviceControlIcon::legend, 0, kb},
         {communicatorKey(41), {567,122,54,33}, "L", DeviceControlIcon::legend, 0, kb},
-        {communicatorKey(42), {627,122,54,33}, "Apostrophe", DeviceControlIcon::legend, 0, kb},
+        {communicatorKey(42), {627,122,54,33}, "Colon", DeviceControlIcon::legend, 0, kb},
         {communicatorKey(43), {27,163,54,33}, "Shift", DeviceControlIcon::legend, 0, kb},
         {communicatorKey(44), {87,163,54,33}, "Z", DeviceControlIcon::legend, 0, kb},
         {communicatorKey(45), {147,163,54,33}, "X", DeviceControlIcon::legend, 0, kb},
@@ -2142,7 +1915,7 @@ inline const DeviceControlProfile& nokia9210Controls(bool closed) {
         {communicatorKey(52), {567,163,54,33}, "Full stop", DeviceControlIcon::legend, 0, kb},
         {communicatorKey(53), {27,204,54,33}, "Ctrl", DeviceControlIcon::legend, 0, kb},
         {communicatorKey(54), {87,204,54,33}, "Chr", DeviceControlIcon::legend, 0, kb},
-        {communicatorKey(55), {147,204,54,33}, "Minus", DeviceControlIcon::legend, 0, kb},
+        {communicatorKey(55), {147,204,54,33}, "Help", DeviceControlIcon::legend, 0, kb},
         {communicatorKey(56), {207,204,54,33}, "Slash", DeviceControlIcon::legend, 0, kb},
         {communicatorKey(57), {267,204,54,33}, "Plus", DeviceControlIcon::legend, 0, kb},
         {communicatorKey(58), {327,204,191,33}, "Space", DeviceControlIcon::legend, 0, kb},
@@ -2185,7 +1958,7 @@ inline const DeviceControlProfile& nokia9210Controls(bool closed) {
     }();
     static const DeviceControlProfile shut=[] {
         DeviceControlProfile p{252,316,phone,std::size(phone),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::nokia9210Closed,0.45f,2,0,316};
-        p.lidLeft=46;p.lidRight=46;
+        p.lidLeft=42;p.lidRight=42;
         return p;
     }();
     (void)lid;
@@ -2279,6 +2052,7 @@ inline const DeviceControlProfile& nokia9110Controls(bool closed) {
     static const DeviceControlProfile shut=[] {
         DeviceControlProfile p=nokia9210Controls(true);
         p.style=DeviceControlStyle::nokia9110Closed;
+        p.lidLeft=46;p.lidRight=46;
         return p;
     }();
     return closed ? shut : open;
@@ -2301,35 +2075,6 @@ inline const DeviceControlProfile& mobilePro880Controls() {
     static const DeviceControlProfile profile{800,322,keys.data(),keys.size(),{0,0,0,0},0,{0,0,0,0},
                                               DeviceControlStyle::mobilePro880,0.16f,1,0,322};
     return profile;
-}
-// Casio E-55, EM-500 and E-700 (one body) under a 240x320 screen, 2 units per pixel, from straight-on
-// photos of all three, the body's width scaled to the strip's: a round four-way control at the
-// lower left with Select in its middle, and the three program keys at the right, one high and two
-// lower ones joined by a plate. The E-55 also has a tiny round key in the lower left corner
-// (keyIdPower, a guess). The speaker slots and grille aren't drawn. Program key order (Menu,
-// Contacts, Calendar) is a guess; Action, Record and the side keys aren't drawn.
-constexpr int casioPalmChinBottom=194;
-inline const DeviceControlProfile& casioPalmControls(DeviceControlStyle style) {
-#define CASIO_PALM_KEYS \
-        {keyIdHard1, {329,45,54,54}, "Menu", DeviceControlIcon::menu, 27}, \
-        {keyIdHard2, {301,116,54,54}, "Contacts", DeviceControlIcon::contacts, 27}, \
-        {keyIdHard3, {392,84,54,54}, "Calendar", DeviceControlIcon::calendarGrid, 27}, \
-        {keyIdUp, {40,38,136,68}, "Up", DeviceControlIcon::up}, \
-        {keyIdDown, {40,106,136,68}, "Down", DeviceControlIcon::down}, \
-        {keyIdLeft, {40,38,68,136}, "Left", DeviceControlIcon::left}, \
-        {keyIdRight, {108,38,68,136}, "Right", DeviceControlIcon::right}, \
-        {keyIdSelect, {78,76,60,60}, "Select", DeviceControlIcon::select}
-    static const DeviceButton body[] = {CASIO_PALM_KEYS};
-    static const DeviceButton e55[] = {CASIO_PALM_KEYS,
-        {keyIdPower, {12,160,22,22}, "Power", DeviceControlIcon::legend, 11}};
-#undef CASIO_PALM_KEYS
-    auto profile=[](const DeviceButton* keys, size_t count, DeviceControlStyle s) {
-        return DeviceControlProfile{480,200,keys,count,{40,38,136,136},68,{78,76,60,60},s,0.5f,2,30};
-    };
-    static const DeviceControlProfile em500=profile(body,std::size(body),DeviceControlStyle::casioEm500);
-    static const DeviceControlProfile e700=profile(body,std::size(body),DeviceControlStyle::casioE700);
-    static const DeviceControlProfile e55p=profile(e55,std::size(e55),DeviceControlStyle::casioE55);
-    return style==DeviceControlStyle::casioE55 ? e55p : style==DeviceControlStyle::casioE700 ? e700 : em500;
 }
 // Casio Cassiopeia BE-300 under its 240x320 screen, 2 units per pixel, measured from straight-on
 // photos. First the strip of the touch panel's glass with seven printed icons, at the screen's own
@@ -2558,8 +2303,8 @@ inline const DeviceControlProfile& envoyControls() {
 // under the window's top; its Back key stands for pushing the jog backwards, which all three
 // phones do. The P910's face keys are boxed and measured from a closed-flip photo; the thumb
 // keyboard on the flip's inside is p910OpenControls.
-constexpr int p900FlipHeight=340;
-// The P910's boxed keypad, measured from a closed-flip photo, ends higher.
+constexpr int p800FlipHeight=340;
+constexpr int p900FlipHeight=312;
 constexpr int p910FlipHeight=314;
 constexpr int p800CoveredRows=176, p900CoveredRows=112;
 constexpr int p800JogTop=clieJogTopGap-6-(320-p800CoveredRows)*2;
@@ -2588,22 +2333,22 @@ inline const DeviceControlProfile& p900Controls(DeviceControlStyle style) {
         clieJogKey(0,p900JogTop),clieJogKey(1,p900JogTop),clieJogKey(2,p900JogTop),clieJogKey(3,p900JogTop),
     };
     static const DeviceButton p800Keys[] = {
-        {p900Key(0), {37,30,75,34}, "OK", DeviceControlIcon::legend, 17, kb},
-        {p900Key(1), {137,49,60,30}, "Back", DeviceControlIcon::back, 15, kb},
-        {p900Key(2), {223,49,61,30}, "C", DeviceControlIcon::legend, 15, kb},
-        {p900Key(3), {306,30,75,34}, "Menu", DeviceControlIcon::menu, 17, kb},
-        {p900Key(4), {34,97,79,36}, "1", DeviceControlIcon::legend, 18, kb},
-        {p900Key(5), {170,97,79,36}, "2", DeviceControlIcon::legend, 18, kb},
-        {p900Key(6), {303,97,79,36}, "3", DeviceControlIcon::legend, 18, kb},
-        {p900Key(7), {34,157,79,36}, "4", DeviceControlIcon::legend, 18, kb},
-        {p900Key(8), {170,157,79,36}, "5", DeviceControlIcon::legend, 18, kb},
-        {p900Key(9), {303,157,79,36}, "6", DeviceControlIcon::legend, 18, kb},
-        {p900Key(10), {34,217,79,36}, "7", DeviceControlIcon::legend, 18, kb},
-        {p900Key(11), {170,217,79,36}, "8", DeviceControlIcon::legend, 18, kb},
-        {p900Key(12), {303,217,79,36}, "9", DeviceControlIcon::legend, 18, kb},
-        {p900Key(13), {34,277,79,36}, "*", DeviceControlIcon::legend, 18, kb},
-        {p900Key(14), {170,277,79,36}, "0", DeviceControlIcon::legend, 18, kb},
-        {p900Key(15), {303,277,79,36}, "#", DeviceControlIcon::legend, 18, kb},
+        {p900Key(0), {30,27,88,40}, "OK", DeviceControlIcon::legend, 20, kb},
+        {p900Key(1), {132,46,70,36}, "Back", DeviceControlIcon::back, 18, kb},
+        {p900Key(2), {218,46,70,36}, "C", DeviceControlIcon::legend, 18, kb},
+        {p900Key(3), {299,27,88,40}, "Menu", DeviceControlIcon::menu, 20, kb},
+        {p900Key(4), {27,93,94,44}, "1", DeviceControlIcon::legend, 22, kb},
+        {p900Key(5), {163,93,94,44}, "2", DeviceControlIcon::legend, 22, kb},
+        {p900Key(6), {296,93,94,44}, "3", DeviceControlIcon::legend, 22, kb},
+        {p900Key(7), {27,153,94,44}, "4", DeviceControlIcon::legend, 22, kb},
+        {p900Key(8), {163,153,94,44}, "5", DeviceControlIcon::legend, 22, kb},
+        {p900Key(9), {296,153,94,44}, "6", DeviceControlIcon::legend, 22, kb},
+        {p900Key(10), {27,213,94,44}, "7", DeviceControlIcon::legend, 22, kb},
+        {p900Key(11), {163,213,94,44}, "8", DeviceControlIcon::legend, 22, kb},
+        {p900Key(12), {296,213,94,44}, "9", DeviceControlIcon::legend, 22, kb},
+        {p900Key(13), {27,273,94,44}, "*", DeviceControlIcon::legend, 22, kb},
+        {p900Key(14), {163,273,94,44}, "0", DeviceControlIcon::legend, 22, kb},
+        {p900Key(15), {296,273,94,44}, "#", DeviceControlIcon::legend, 22, kb},
         clieJogKey(0,p800JogTop),clieJogKey(1,p800JogTop),clieJogKey(2,p800JogTop),clieJogKey(3,p800JogTop),
     };
     static const DeviceButton p910Keys[] = {
@@ -2636,7 +2381,7 @@ inline const DeviceControlProfile& p900Controls(DeviceControlStyle style) {
         return p;
     };
     static const DeviceControlProfile profiles[]={body(DeviceControlStyle::p900,p900Keys,std::size(p900Keys)),
-                                                   body(DeviceControlStyle::p800,p800Keys,std::size(p800Keys),p900FlipHeight,p800CoveredRows),
+                                                   body(DeviceControlStyle::p800,p800Keys,std::size(p800Keys),p800FlipHeight,p800CoveredRows),
                                                    body(DeviceControlStyle::p910,p910Keys,std::size(p910Keys),p910FlipHeight)};
     return profiles[style==DeviceControlStyle::p800 ? 1 : style==DeviceControlStyle::p910 ? 2 : 0];
 }
@@ -2677,101 +2422,212 @@ inline const DeviceControlProfile& p910OpenControls() {
 // Nokia N-Gage and N-Gage QD, held sideways for games with the 176x208 screen upright between the hands, so the
 // keys are always in panels either side of it (around, nothing under it): the controller on the left and the
 // keypad on the right, 5 and 7 being the game keys. 2 units per pixel, each panel 290 wide and as tall as the
-// screen (416), the right one authored from x 290. Traced from straight-on photos at 0.53 units per photo
-// pixel, so the keys above and below the real screen fit its height, and packed up to the screen with the
-// body past the keys trimmed. The keys' real shapes (lenses, wedges and arcs) are drawn by paintNgagePanel;
-// the bounds here are the hit rectangles, each over its drawn key, with corners on the curved and slanted
-// keys reaching up to about 11 units out into the groove.
+// screen (416), the right one authored from x 290. Traced from straight-on photos (ngageTrace, ngageQdTrace) at
+// about 0.53 units per photo pixel, so the keys above and below the real screen fit its height, and packed up to
+// the screen with the body past the keys trimmed. The bounds are the boxes round the traced keys.
 // N-Gage: Call over the controller, Music, Radio and Menu in a lens under it, Clear and the left selection key
 // in a lens at the foot; End over four rows of three keys tilted with the right edge, the right selection key
 // and Edit under them. QD: the controller with OK below it, Menu and the left selection key on a black arc,
 // Call at its end; three curved key columns (1 4 7 *, Edit 2 5 8 0, Clear 3 6 9 #), the right selection key
 // and End at the arcs' foot.
 constexpr int ngagePanelWidth=290;
-// The controller disc's left, top and width: select in its middle on the N-Gage, then the four directions,
-// each taking its quarter of the disc (deviceClusterKeyAt). Returns the keys written.
-inline int ngagePad(DeviceButton* k, int x, int y, int d, bool select) {
-    constexpr auto a=DeviceControlSection::around;
-    const int r=d/2,cx=x+r,cy=y+r,s=d*3/20,w=d/4,l=d/4;
-    const SDL_Rect disc{x,y,d,d};
-    int n=0;
-    if(select)k[n++]={ngageKey(13),{cx-s,cy-s,2*s,2*s},"Select",DeviceControlIcon::legend,float(s),a};
-    k[n++]={ngageKey(9),{cx-w,y,2*w,l},"Up",DeviceControlIcon::action,0,a,disc};
-    k[n++]={ngageKey(10),{cx-w,y+d-l,2*w,l},"Down",DeviceControlIcon::action,0,a,disc};
-    k[n++]={ngageKey(11),{x,cy-w,l,2*w},"Left",DeviceControlIcon::action,0,a,disc};
-    k[n++]={ngageKey(12),{x+d-l,cy-w,l,2*w},"Right",DeviceControlIcon::action,0,a,disc};
-    return n;
+// Both traced from the straight-on photos, in photo pixels. The right panel's map puts it from x 290.
+constexpr KeyTrace ngageLeftMap{0.525f,0,-23,0,0.525f,-27},ngageRightMap{0.525f,0,-404,0,0.525f,-27};
+constexpr KeyTrace ngageQdLeftMap{0.53f,0,-55,0,0.53f,-54},ngageQdRightMap{0.53f,0,-381,0,0.53f,-54};
+inline TracedKeys ngageTrace() {
+    constexpr KeyTrace l=ngageLeftMap,r=ngageRightMap;
+    constexpr float gap=2.8f,round=1.5f;
+    TracedKeys t;
+    auto& k=t.keys;
+    k.resize(ngageKeyCount);
+    k[0]=l.outline({{356,84},{366,77},{400,74},{470,71},{490,72},{502,77},{532,93},{560,115},{574,134},{577,148},
+                    {568,159},{545,162},{500,156},{450,144},{400,126},{366,111},{354,99}},462,113);
+    k[1]=r.outline({{1337,146},{1345,129},{1370,107},{1400,87},{1430,71},{1446,67},{1500,69},{1545,73},{1558,81},
+                    {1560,94},{1550,106},{1520,120},{1470,138},{1420,151},{1375,158},{1345,157}},1450,112);
+    // Music, Radio and Menu in one lens, Clear and the left selection key in the one under it.
+    const auto lens=l.field({{98,543},{112,536},{170,526},{244,515},{320,505},{395,500},{440,497},{490,500},{530,510},
+                             {547,523},{546,538},{520,564},{470,590},{408,612},{340,632},{275,648},{225,661},{195,667},
+                             {170,663},{148,646},{124,615},{105,583},{96,557}});
+    const auto l1=l.line({{246,508},{257,560},{275,655}}),l2=l.line({{391,492},{395,545},{408,620}});
+    k[7]=l.key(lens,{&l1,&l2},190,595,gap,round);
+    k[8]=l.key(lens,{&l1,&l2},329,573,gap,round);
+    k[4]=l.key(lens,{&l1,&l2},464,540,gap,round);
+    const auto foot=l.field({{317,752},{324,741},{345,732},{380,722},{430,714},{480,709},{530,708},{560,713},{577,726},
+                             {578,745},{565,766},{540,787},{510,808},{484,822},{466,827},{445,825},{420,815},{370,795},
+                             {335,778},{320,765}});
+    const auto l3=l.line({{435,706},{455,763},{482,830}});
+    k[5]=l.key(foot,{&l3},410,768,gap,round);
+    k[2]=l.key(foot,{&l3},515,752,gap,round);
+    const auto foot2=r.field({{1343,725},{1350,712},{1370,705},{1400,703},{1440,704},{1490,712},{1540,721},{1588,731},
+                              {1601,741},{1602,754},{1590,766},{1560,780},{1510,803},{1480,817},{1462,822},{1446,819},
+                              {1430,809},{1400,791},{1365,765},{1348,742}});
+    const auto r1=r.line({{1489,702},{1468,757},{1436,826}});
+    k[3]=r.key(foot2,{&r1},1410,752,gap,round);
+    k[6]=r.key(foot2,{&r1},1522,764,gap,round);
+    // The four rows, each a lens cut into three.
+    const KeyCurve rows[4]={
+        r.field({{1360,240},{1365,227},{1382,213},{1410,199},{1450,185},{1550,160},{1650,141},{1700,134},{1728,134},
+                 {1749,150},{1762,185},{1771,215},{1767,229},{1740,237},{1655,246},{1580,256},{1510,264},{1460,267},
+                 {1420,265},{1385,258},{1365,249}}),
+        r.field({{1370,349},{1372,341.5f},{1378,334},{1396,322},{1430,310},{1470,301},{1530,291},{1600,284},{1700,277},{1770,274},
+                 {1787,280},{1794,297},{1800,330},{1806,372},{1801,388},{1784,393},{1650,395},{1540,395},{1470,390},
+                 {1420,378},{1394,367},{1380,362},{1372.5f,356}}),
+        r.field({{1372,468},{1374,460},{1380,452.5f},{1397,443},{1430,433},{1470,429},{1530,427},{1600,428},{1700,430},{1800,434},
+                 {1819,442},{1825,462},{1828,500},{1829,532},{1823,549},{1805,555},{1760,552},{1680,546},{1600,539},
+                 {1530,532},{1480,525},{1430,508},{1397,491},{1382,483},{1374.5f,476}}),
+        r.field({{1370,576},{1372,569},{1379,563},{1397,558},{1440,556},{1515,560},{1590,566},{1655,576},{1720,587},{1766,594},
+                 {1785,602},{1789,616},{1779,634},{1750,662},{1720,688},{1698,701},{1678,704},{1650,699},{1570,676},
+                 {1500,655},{1450,638},{1410,617},{1385,597},{1373,584}})};
+    const KeyCurve cuts[4][2]={
+        {r.line({{1475,165},{1492,212},{1505,272}}),r.line({{1616,140},{1633,186},{1651,254}})},
+        {r.line({{1511,288},{1520,340},{1527,400}}),r.line({{1658,275},{1666,330},{1671,400}})},
+        {r.line({{1528,421},{1531,470},{1526,539}}),r.line({{1676,424},{1676,490},{1669,552}})},
+        {r.line({{1520,554},{1515,600},{1501,663}}),r.line({{1660,570},{1650,632},{1630,702}})}};
+    constexpr float at[12][2]={{1440,235},{1565,210},{1695,195},{1455,350},{1592,340},{1732,338},
+                               {1455,477},{1598,485},{1745,495},{1450,603},{1575,625},{1700,645}};
+    for(int i=0;i<12;++i)k[14+i]=r.key(rows[i/3],{&cuts[i/3][0],&cuts[i/3][1]},at[i][0],at[i][1],gap,round);
+    const auto pad=l.at(343,296);
+    t.padX=pad.x;t.padY=pad.y;t.padR=62;t.padInner=17;
+    t.pad={10,11,12,13,9};
+    // The silver body, the grey face round the screen and the raised plate the controller sits in.
+    t.body.push_back(l.outline({{760,37},{510,42},{400,48},{300,54},{185,64},{140,81},{114,112},{100,160},{80,235},
+                                {60,330},{40,440},{29,520},{30,585},{40,630},{62,668},{110,712},{200,772},{300,828},
+                                {400,875},{500,915},{760,970}},300,500));
+    t.body.push_back(r.outline({{1160,37},{1400,42},{1500,46},{1600,50},{1735,60},{1775,75},{1800,108},{1815,155},
+                                {1835,235},{1857,330},{1880,430},{1894,520},{1892,585},{1880,625},{1855,652},{1800,705},
+                                {1700,765},{1600,820},{1500,868},{1400,908},{1160,970}},1650,410));
+    t.body.push_back(l.outline({{760,30,0},{512,30,0},{493,68},{445,155},{443,178},{500,211},{540,256},{557,310},
+                                {553,350},{535,385},{500,419},{450,443},{393,456,1},{392,490},{397,545},{410,612},{425,670},
+                                {437,710},{460,770},{480,818},{500,845},{540,862},{640,888},{760,908,0}},600,500));
+    t.body.push_back(r.outline({{1160,30,0},{1402,30,0},{1422,66},{1440,100},{1462,150},{1474,177},{1507,272},
+                                {1520,340},{1529,425},{1528,500},{1520,556},{1502,660},{1486,707},{1462,765},{1438,820},
+                                {1420,843},{1395,853},{1300,880},{1160,908,0}},1300,500));
+    t.body.push_back(l.outline({{152,170},{165,140},{190,123},{215,121},{260,126},{340,146},{443,178},{500,211},
+                                {540,256},{557,310},{553,350},{535,385},{500,419},{450,443},{393,456},{310,466},{230,468},
+                                {130,461},{108,452},{101,432},{108,385},{130,270}},300,300));
+    return t;
 }
-inline const DeviceControlProfile& ngageControls(DeviceControlStyle style) {
-    constexpr auto a=DeviceControlSection::around;
-    constexpr auto legend=DeviceControlIcon::legend;
-    static const char* const names[12]={"1","2","3","4","5","6","7","8","9","*","0","#"};
-    static const auto ngageKeys=[] {
-        std::array<DeviceButton,ngageKeyCount> k{};
-        const DeviceButton keys[]={
-            {ngageKey(0),{178,21,77,34},"Call",DeviceControlIcon::phone,4,a},
-            {ngageKey(1),{325,21,77,34},"End",DeviceControlIcon::phoneEnd,4,a},
-            {ngageKey(2),{210,354,63,51},"Left selection",legend,4,a},
-            {ngageKey(3),{307,354,63,51},"Right selection",legend,4,a},
-            {ngageKey(4),{183,241,82,41},"Menu",legend,4,a},
-            {ngageKey(5),{143,365,67,46},"Clear",legend,4,a},
-            {ngageKey(6),{370,365,67,46},"Edit",legend,4,a},
-            {ngageKey(7),{35,252,74,77},"Music",DeviceControlIcon::music,4,a},
-            {ngageKey(8),{109,246,74,68},"Radio",legend,4,a},
-        };
-        int n=0;
-        for(const auto& b:keys)k[n++]=b;
-        n+=ngagePad(&k[n],92,73,124,true);
-        const SDL_Rect digits[12]={{315,80,68,36},{386,57,57,58},{457,55,58,59},{326,135,73,49},{400,116,68,75},
-                                   {474,117,73,74},{329,205,74,52},{403,191,74,77},{477,191,78,77},{320,274,70,41},
-                                   {394,269,62,67},{468,271,55,69}};
-        for(int i=0;i<12;++i)k[n++]={ngageKey(14+i),digits[i],names[i],legend,4,a};
-        return k;
-    }();
-    static const auto qdKeys=[] {
-        std::array<DeviceButton,ngageKeyCount-2> k{};
-        const DeviceButton keys[]={
-            {ngageKey(0),{133,355,48,40},"Call",DeviceControlIcon::phone,4,a},
-            {ngageKey(1),{399,357,42,42},"End",DeviceControlIcon::phoneEnd,4,a},
-            {ngageKey(2),{211,332,50,64},"Left selection",legend,4,a},
-            {ngageKey(3),{319,332,50,64},"Right selection",legend,4,a},
-            {ngageKey(4),{152,274,52,71},"Menu",legend,4,a},
-            {ngageKey(5),{392,30,35,34},"Clear",legend,4,a},
-            {ngageKey(6),{314,29,55,54},"Edit",legend,4,a},
-            {ngageKey(13),{224,216,55,55},"OK",legend,27.5f,a},
-        };
-        int n=0;
-        for(const auto& b:keys)k[n++]=b;
-        n+=ngagePad(&k[n],116,83,136,false);
-        const SDL_Rect digits[12]={{316,92,57,56},{379,66,37,74},{439,74,47,59},{317,151,72,54},{389,140,65,71},
-                                   {458,133,67,77},{316,205,73,59},{389,211,68,66},{459,210,74,73},{314,267,60,54},
-                                   {379,277,43,72},{443,284,49,72}};
-        for(int i=0;i<12;++i)k[n++]={ngageKey(14+i),digits[i],names[i],legend,4,a};
-        return k;
-    }();
-    auto make=[](const DeviceButton* keys,size_t count,DeviceControlStyle s) {
-        DeviceControlProfile p{2*ngagePanelWidth,0,keys,count,{0,0,0,0},0,{0,0,0,0},s,0.3f,2};
-        p.panelWidth=ngagePanelWidth;
-        p.panelHeight=416;
-        return p;
+inline TracedKeys ngageQdTrace() {
+    constexpr KeyTrace l=ngageQdLeftMap,r=ngageQdRightMap;
+    constexpr float gap=3,round=2;
+    TracedKeys t;
+    auto& k=t.keys;
+    k.resize(ngageKeyCount-2);
+    k[0]=l.outline({{312,787,3},{355,781},{400,769,3},{430,795},{470,824},{514,846,2},{492,873,3},{430,857},{370,830},
+                    {325,803}},408,815);
+    k[4]=l.outline({{326,637,3},{385,633},{449,621,2},{466,668},{484,706},{502,734,2},{455,741},{409,757,2},{372,717},
+                    {345,678}},420,685);
+    k[2]=l.outline({{419,769,2},{460,755},{509,747,2},{542,767},{576,785,3},{548,813},{519,839,2},{478,818},{445,795}},
+                   497,790);
+    k[7]=l.circle(533,553,26.5f);
+    // Three curved columns, each cut across between its keys.
+    const auto inner=r.field({{1344,268},{1350,257},{1364,252},{1399,250,5},{1425,289},{1446,325},{1463,368},{1475,420},
+                              {1481,485},{1479,550},{1470,610},{1453,655},{1430,695},{1398,734,5},{1366,728},{1351,721},
+                              {1345,706},{1348,650},{1351,580},{1351,480},{1351,400},{1348,330}});
+    const auto middle=r.field({{1351,189,3},{1370,165},{1386,149,3},{1430,165},{1475,195},{1520,243},{1560,297},{1592,357},
+                               {1612,420},{1620,495},{1614,565},{1597,632},{1565,697},{1517,757},{1465,800},{1404,831,3},
+                               {1377,810},{1352,787,3},{1408,741},{1445,690},{1472,630},{1486,560},{1490,490},{1486,420},
+                               {1472,350},{1445,288},{1408,240}});
+    const auto outer=r.field({{1397,141,4},{1410,121,3},{1470,135},{1530,157},{1585,187},{1628,218},{1667,263},{1700,320},
+                              {1730,385},{1750,450},{1756,500},{1750,570},{1733,628},{1705,690},{1660,745},{1610,795},
+                              {1550,830},{1490,855},{1427,868,3},{1409,843,4},{1465,811},{1525,765},{1572,703},{1604,638},
+                              {1621,570},{1628,500},{1620,425},{1600,357},{1570,298},{1528,240},{1485,192},{1440,158}});
+    const KeyCurve in[3]={r.line({{1335,376},{1405,371},{1475,363}}),r.line({{1335,495},{1410,494},{1495,491}}),
+                          r.line({{1335,607},{1410,612},{1485,622}})};
+    const KeyCurve mid[5]={r.line({{1395,249},{1450,240},{1520,225}}),r.line({{1460,366},{1530,357},{1605,350}}),
+                           r.line({{1475,495},{1550,493},{1635,491}}),r.line({{1465,614},{1530,622},{1610,633}}),
+                           r.line({{1393,741},{1450,751},{1530,760}})};
+    const KeyCurve out[5]={r.line({{1500,232},{1560,220},{1635,201}}),r.line({{1585,353},{1660,347},{1735,339}}),
+                           r.line({{1612,494},{1690,494},{1770,494}}),r.line({{1592,632},{1660,641},{1745,651}}),
+                           r.line({{1510,763},{1570,771},{1635,787}})};
+    auto cut=[&](int i, const KeyCurve& field, const KeyCurve* c, int n, float x, float y) {
+        k[i]=n==3 ? r.key(field,{&c[0],&c[1],&c[2]},x,y,gap,round)
+                  : r.key(field,{&c[0],&c[1],&c[2],&c[3],&c[4]},x,y,gap,round);
     };
-    static const DeviceControlProfile ngage=make(ngageKeys.data(),ngageKeys.size(),DeviceControlStyle::ngage);
-    static const DeviceControlProfile qd=make(qdKeys.data(),qdKeys.size(),DeviceControlStyle::ngageQd);
+    cut(12,inner,in,3,1400,310);cut(15,inner,in,3,1412,430);cut(18,inner,in,3,1414,550);cut(21,inner,in,3,1400,665);
+    cut(6,middle,mid,5,1420,197);cut(13,middle,mid,5,1508,290);cut(16,middle,mid,5,1546,425);
+    cut(19,middle,mid,5,1548,555);cut(22,middle,mid,5,1510,680);cut(3,middle,mid,5,1428,782);
+    cut(5,outer,out,5,1505,172);cut(14,outer,out,5,1620,275);cut(17,outer,out,5,1680,420);
+    cut(20,outer,out,5,1684,560);cut(23,outer,out,5,1632,690);cut(1,outer,out,5,1510,820);
+    const auto pad=l.at(403,385);
+    t.padX=pad.x;t.padY=pad.y;t.padR=74;t.padInner=18;
+    t.pad={8,9,10,11,-1};
+    // The olive body, the pale face, the black band and the pale plate beside the screen; then the right panel's.
+    t.body.push_back(l.outline({{760,45},{640,58},{500,80},{300,122},{200,148},{140,172},{100,204},{70,260},{48,340},
+                                {40,440},{44,520},{58,620},{90,720},{130,790},{190,853},{290,930},{420,985},{600,1030},
+                                {760,1055}},130,450));
+    t.body.push_back(r.outline({{1160,45},{1300,58},{1450,80},{1650,120},{1760,146},{1815,172},{1850,215},{1870,270},
+                                {1882,360},{1884,440},{1876,520},{1850,630},{1810,720},{1770,785},{1700,853},{1610,915},
+                                {1480,980},{1300,1030},{1160,1055}},1790,450));
+    t.body.push_back(l.outline({{760,99},{640,104},{545,113},{450,132},{370,162},{300,205},{240,265},{195,340},{168,430},
+                                {160,515},{168,585},{190,655},{228,720},{293,786},{330,800},{430,862},{498,875},{600,885},
+                                {760,898}},250,500));
+    t.body.push_back(l.outline({{760,113},{690,117},{600,130},{520,157},{455,193},{390,255},{320,360},{302,470},{302,530},
+                                {311,595},{323,640},{370,715},{412,764},{470,822},{535,843},{600,857},{690,868},
+                                {760,872}},380,560));
+    t.body.push_back(l.outline({{590,193},{618,181},{638,184},{646,205},{646,480},{646,770},{640,791},{620,796},{585,786},
+                                {545,765},{505,734},{472,685},{452,620},{441,560},{438,515},{445,400},{480,300},{530,235}},
+                               590,450));
+    t.body.push_back(r.outline({{1160,98},{1300,105},{1409,117.5f,1},{1440,180},{1460,480},{1450,800},{1427,871.5f,1},
+                                {1300,884},{1160,897}},1300,480));
+    t.body.push_back(r.outline({{1160,113},{1270,121},{1340,134},{1378,147,2},{1412,124,1},{1470,136},{1531,157},{1586,187},
+                                {1629,218},{1668,263},{1701,320},{1731,385},{1751,450},{1757,500},{1751,570},{1734,628},
+                                {1706,690},{1661,745},{1611,795},{1550,831},{1489,856},{1427,869,1},{1400,836,2},{1340,850},
+                                {1260,864},{1160,874}},1500,480));
+    t.body.push_back(r.outline({{1273,195},{1279,179},{1295,175},{1318,183},{1345,197},{1396,237,3},{1355,247},{1338,257},
+                                {1333,272},{1340,340},{1343,480},{1341,600},{1335,700},{1338,718},{1356,729},{1396,739,3},
+                                {1350,775},{1318,792},{1298,796},{1284,790},{1279,772},{1276,480}},1305,480));
+    return t;
+}
+// The controller's buttons: select in its middle, then the four directions, each with its quarter of the disc.
+inline void tracedPadButtons(DeviceButton* k, const TracedKeys& t) {
+    const auto n=[](float v) {return int(std::lround(v));};
+    const SDL_Rect disc{n(t.padX-t.padR),n(t.padY-t.padR),n(2*t.padR),n(2*t.padR)};
+    const float w=t.padR*0.5f,l=t.padR*0.45f;
+    const SDL_Rect parts[5]={{n(t.padX-w),disc.y,n(2*w),n(l)},{n(t.padX-w),n(t.padY+t.padR-l),n(2*w),n(l)},
+                             {disc.x,n(t.padY-w),n(l),n(2*w)},{n(t.padX+t.padR-l),n(t.padY-w),n(l),n(2*w)},
+                             {n(t.padX-t.padInner),n(t.padY-t.padInner),n(2*t.padInner),n(2*t.padInner)}};
+    for(int i=0;i<5;++i)if(t.pad[i]>=0) {
+        k[t.pad[i]].bounds=parts[i];
+        if(i<4)k[t.pad[i]].shape=disc;
+    }
+}
+struct NgageLayout {
+    TracedKeys traced;
+    DeviceButton buttons[ngageKeyCount]{};
+    DeviceControlProfile profile{};
+    explicit NgageLayout(DeviceControlStyle style) {
+        constexpr auto a=DeviceControlSection::around;
+        constexpr auto legend=DeviceControlIcon::legend;
+        static const char* const names[12]={"1","2","3","4","5","6","7","8","9","*","0","#"};
+        const bool qd=style==DeviceControlStyle::ngageQd;
+        traced=qd ? ngageQdTrace() : ngageTrace();
+        int n=0;
+        auto add=[&](int key,const char* label,DeviceControlIcon icon) {
+            if(!traced.keys[n].line.empty())buttons[n].bounds=traced.keys[n].bounds();
+            buttons[n].key=ngageKey(key);buttons[n].label=label;buttons[n].icon=icon;buttons[n].section=a;
+            ++n;
+        };
+        add(0,"Call",DeviceControlIcon::phone);add(1,"End",DeviceControlIcon::phoneEnd);
+        add(2,"Left selection",legend);add(3,"Right selection",legend);add(4,"Menu",legend);
+        add(5,"Clear",legend);add(6,"Edit",legend);
+        if(!qd) {add(7,"Music",DeviceControlIcon::music);add(8,"Radio",legend);}
+        add(13,qd ? "OK" : "Select",legend);
+        add(9,"Up",DeviceControlIcon::action);add(10,"Down",DeviceControlIcon::action);
+        add(11,"Left",DeviceControlIcon::action);add(12,"Right",DeviceControlIcon::action);
+        for(int i=0;i<12;++i)add(14+i,names[i],legend);
+        tracedPadButtons(buttons,traced);
+        profile={2*ngagePanelWidth,0,buttons,size_t(n),{0,0,0,0},0,{0,0,0,0},style,0.3f,2};
+        profile.panelWidth=ngagePanelWidth;
+        profile.panelHeight=416;
+    }
+    NgageLayout(const NgageLayout&)=delete;
+};
+inline const NgageLayout& ngageLayout(DeviceControlStyle style) {
+    static const NgageLayout ngage(DeviceControlStyle::ngage),qd(DeviceControlStyle::ngageQd);
     return style==DeviceControlStyle::ngageQd ? qd : ngage;
 }
-// Philips Nino 300 under its 240x320 screen, 2 units per pixel, from a straight-on photo: the top
-// of the chin down to just under its one small oval key at the right, under the screen's right
-// edge, then rounded lower corners. The rest of the chin (the speaker arch) and the program keys
-// on the left side aren't drawn. The key is keyIdHard1 until a board maps it.
-constexpr int ninoChinBottom=152;
-inline const DeviceControlProfile& philipsNinoControls() {
-    static const DeviceButton keys[] = {
-        {keyIdHard1, {392,60,70,50}, "Record", DeviceControlIcon::legend, 25},
-    };
-    static const DeviceControlProfile profile{480,160,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},
-                                              DeviceControlStyle::philipsNino,0.5f,2,0};
-    return profile;
-}
+inline const DeviceControlProfile& ngageControls(DeviceControlStyle style) {return ngageLayout(style).profile;}
 // IBM WorkPad z50 under the 640x480 screen, 1 unit per pixel: the lid's edge and hinge, the
 // keyboard from straight-on photos with its rows' perspective taken out (keys square in pitch),
 // then the palm rest with the TrackPoint's two buttons. A row of short keys (Esc, A1-A12, NumLk,
@@ -2865,249 +2721,6 @@ inline const DeviceControlProfile& workPadZ50Controls() {
     static const DeviceControlProfile profile{640,324,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},
                                               DeviceControlStyle::workPadZ50,0.14f,1,0,324};
     return profile;
-}
-// Philips Velo 1 under the 480x240 screen, 1 unit per pixel: the lid's edge and hinge, the power
-// key on the deck, then five rows of oval keys from a straight-on photo, the tall Enter across two
-// rows and the arrows in the bottom right. The real base is about 1.4 times the screen's width; it
-// keeps the screen's width here with its proportions kept. The whole strip is the keyboard. Ids
-// are veloKey placeholders, the power key is keyIdPower.
-inline const DeviceControlProfile& velo1Controls() {
-    constexpr auto kb=DeviceControlSection::keyboard;
-    static const DeviceButton keys[] = {
-        {veloKey(0), {10,52,30,24}, "Esc", DeviceControlIcon::legend, 0, kb},
-        {veloKey(1), {46,52,27,24}, "1", DeviceControlIcon::legend, 0, kb},
-        {veloKey(2), {79,52,27,24}, "2", DeviceControlIcon::legend, 0, kb},
-        {veloKey(3), {112,52,27,24}, "3", DeviceControlIcon::legend, 0, kb},
-        {veloKey(4), {145,52,27,24}, "4", DeviceControlIcon::legend, 0, kb},
-        {veloKey(5), {178,52,27,24}, "5", DeviceControlIcon::legend, 0, kb},
-        {veloKey(6), {211,52,27,24}, "6", DeviceControlIcon::legend, 0, kb},
-        {veloKey(7), {244,52,27,24}, "7", DeviceControlIcon::legend, 0, kb},
-        {veloKey(8), {277,52,27,24}, "8", DeviceControlIcon::legend, 0, kb},
-        {veloKey(9), {310,52,27,24}, "9", DeviceControlIcon::legend, 0, kb},
-        {veloKey(10), {343,52,27,24}, "0", DeviceControlIcon::legend, 0, kb},
-        {veloKey(11), {376,52,26,24}, "Minus", DeviceControlIcon::legend, 0, kb},
-        {veloKey(12), {408,52,62,24}, "Backspace", DeviceControlIcon::legend, 0, kb},
-        {veloKey(13), {10,84,27,24}, "Grave", DeviceControlIcon::legend, 0, kb},
-        {veloKey(14), {43,84,26,24}, "Q", DeviceControlIcon::legend, 0, kb},
-        {veloKey(15), {75,84,27,24}, "W", DeviceControlIcon::legend, 0, kb},
-        {veloKey(16), {108,84,27,24}, "E", DeviceControlIcon::legend, 0, kb},
-        {veloKey(17), {141,84,27,24}, "R", DeviceControlIcon::legend, 0, kb},
-        {veloKey(18), {174,84,26,24}, "T", DeviceControlIcon::legend, 0, kb},
-        {veloKey(19), {206,84,27,24}, "Y", DeviceControlIcon::legend, 0, kb},
-        {veloKey(20), {239,84,27,24}, "U", DeviceControlIcon::legend, 0, kb},
-        {veloKey(21), {272,84,26,24}, "I", DeviceControlIcon::legend, 0, kb},
-        {veloKey(22), {304,84,27,24}, "O", DeviceControlIcon::legend, 0, kb},
-        {veloKey(23), {337,84,27,24}, "P", DeviceControlIcon::legend, 0, kb},
-        {veloKey(24), {370,84,26,24}, "Equals", DeviceControlIcon::legend, 0, kb},
-        {veloKey(25), {402,84,27,24}, "Backslash", DeviceControlIcon::legend, 0, kb},
-        {veloKey(26), {435,84,35,58}, "Enter", DeviceControlIcon::legend, 0, kb},
-        {veloKey(27), {10,118,46,24}, "Tab", DeviceControlIcon::legend, 0, kb},
-        {veloKey(28), {62,118,27,24}, "A", DeviceControlIcon::legend, 0, kb},
-        {veloKey(29), {95,118,27,24}, "S", DeviceControlIcon::legend, 0, kb},
-        {veloKey(30), {128,118,26,24}, "D", DeviceControlIcon::legend, 0, kb},
-        {veloKey(31), {160,118,27,24}, "F", DeviceControlIcon::legend, 0, kb},
-        {veloKey(32), {193,118,27,24}, "G", DeviceControlIcon::legend, 0, kb},
-        {veloKey(33), {226,118,27,24}, "H", DeviceControlIcon::legend, 0, kb},
-        {veloKey(34), {259,118,26,24}, "J", DeviceControlIcon::legend, 0, kb},
-        {veloKey(35), {291,118,27,24}, "K", DeviceControlIcon::legend, 0, kb},
-        {veloKey(36), {324,118,27,24}, "L", DeviceControlIcon::legend, 0, kb},
-        {veloKey(37), {357,118,26,24}, "Semicolon", DeviceControlIcon::legend, 0, kb},
-        {veloKey(38), {389,118,27,24}, "Apostrophe", DeviceControlIcon::legend, 0, kb},
-        {veloKey(39), {10,152,63,24}, "Shift", DeviceControlIcon::legend, 0, kb},
-        {veloKey(40), {79,152,26,24}, "Z", DeviceControlIcon::legend, 0, kb},
-        {veloKey(41), {111,152,27,24}, "X", DeviceControlIcon::legend, 0, kb},
-        {veloKey(42), {144,152,27,24}, "C", DeviceControlIcon::legend, 0, kb},
-        {veloKey(43), {177,152,26,24}, "V", DeviceControlIcon::legend, 0, kb},
-        {veloKey(44), {209,152,27,24}, "B", DeviceControlIcon::legend, 0, kb},
-        {veloKey(45), {242,152,27,24}, "N", DeviceControlIcon::legend, 0, kb},
-        {veloKey(46), {275,152,27,24}, "M", DeviceControlIcon::legend, 0, kb},
-        {veloKey(47), {308,152,26,24}, "Comma", DeviceControlIcon::legend, 0, kb},
-        {veloKey(48), {340,152,27,24}, "Full stop", DeviceControlIcon::legend, 0, kb},
-        {veloKey(49), {373,152,27,24}, "Slash", DeviceControlIcon::legend, 0, kb},
-        {veloKey(50), {406,152,26,24}, "Up", DeviceControlIcon::legend, 0, kb},
-        {veloKey(51), {438,152,32,24}, "Right shift", DeviceControlIcon::legend, 0, kb},
-        {veloKey(52), {10,186,50,24}, "Ctrl", DeviceControlIcon::legend, 0, kb},
-        {veloKey(53), {66,186,28,24}, "Fn", DeviceControlIcon::legend, 0, kb},
-        {veloKey(54), {100,186,50,24}, "Alt", DeviceControlIcon::legend, 0, kb},
-        {veloKey(55), {156,186,175,24}, "Space", DeviceControlIcon::legend, 0, kb},
-        {veloKey(56), {337,186,29,24}, "Start", DeviceControlIcon::legend, 0, kb},
-        {veloKey(57), {372,186,28,24}, "Left", DeviceControlIcon::legend, 0, kb},
-        {veloKey(58), {406,186,29,24}, "Down", DeviceControlIcon::legend, 0, kb},
-        {veloKey(59), {441,186,29,24}, "Right", DeviceControlIcon::legend, 0, kb},
-        {keyIdPower, {14,22,34,16}, "Power", DeviceControlIcon::legend, 0, kb},
-    };
-    static_assert(std::size(keys)==size_t(veloKeyCount));
-    static const DeviceControlProfile profile{480,222,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},
-                                              DeviceControlStyle::velo1,0.5f,1,0,222};
-    return profile;
-}
-// NEC MobilePro 450 (the MobilePro 400's body) under the 480x240 screen, 1 unit per pixel: the
-// lid's edge and hinge, then five rows of small square keys from a photo of a 400, its rows
-// evened out of the perspective: Del top right, Enter across two rows, Caps Shift beside Up and
-// the arrows under them. The whole strip is the keyboard. Ids are mobilePro450Key placeholders.
-inline const DeviceControlProfile& mobilePro450Controls() {
-    constexpr auto kb=DeviceControlSection::keyboard;
-    static const DeviceButton keys[] = {
-        {mobilePro450Key(0), {12,36,24,24}, "Esc", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(1), {45,36,24,24}, "1", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(2), {78,36,25,24}, "2", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(3), {112,36,24,24}, "3", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(4), {145,36,24,24}, "4", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(5), {178,36,24,24}, "5", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(6), {211,36,25,24}, "6", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(7), {245,36,24,24}, "7", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(8), {278,36,24,24}, "8", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(9), {311,36,24,24}, "9", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(10), {344,36,24,24}, "0", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(11), {377,36,25,24}, "Minus", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(12), {421,36,47,24}, "Del", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(13), {12,68,23,24}, "Grave", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(14), {44,68,23,24}, "Q", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(15), {76,68,23,24}, "W", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(16), {108,68,22,24}, "E", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(17), {139,68,23,24}, "R", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(18), {171,68,23,24}, "T", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(19), {203,68,23,24}, "Y", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(20), {235,68,23,24}, "U", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(21), {267,68,23,24}, "I", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(22), {299,68,22,24}, "O", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(23), {330,68,23,24}, "P", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(24), {362,68,23,24}, "Equals", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(25), {394,68,23,24}, "Backslash", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(26), {426,68,42,56}, "Enter", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(27), {12,100,37,24}, "Tab", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(28), {58,100,25,24}, "A", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(29), {92,100,24,24}, "S", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(30), {125,100,24,24}, "D", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(31), {158,100,24,24}, "F", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(32), {191,100,25,24}, "G", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(33), {225,100,24,24}, "H", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(34), {258,100,24,24}, "J", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(35), {291,100,24,24}, "K", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(36), {324,100,24,24}, "L", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(37), {357,100,25,24}, "Semicolon", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(38), {391,100,24,24}, "Apostrophe", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(39), {12,132,54,24}, "Shift", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(40), {75,132,24,24}, "Z", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(41), {108,132,25,24}, "X", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(42), {142,132,24,24}, "C", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(43), {175,132,24,24}, "V", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(44), {208,132,24,24}, "B", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(45), {241,132,24,24}, "N", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(46), {274,132,25,24}, "M", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(47), {308,132,24,24}, "Comma", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(48), {341,132,24,24}, "Full stop", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(49), {374,132,24,24}, "Slash", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(50), {407,132,24,24}, "Up", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(51), {440,132,28,24}, "Right shift", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(52), {12,164,45,24}, "Ctrl", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(53), {66,164,25,24}, "Windows", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(54), {100,164,46,24}, "Alt", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(55), {155,164,143,24}, "Space", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(56), {307,164,25,24}, "Left bracket", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(57), {341,164,25,24}, "Right bracket", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(58), {375,164,25,24}, "Left", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(59), {409,164,25,24}, "Down", DeviceControlIcon::legend, 0, kb},
-        {mobilePro450Key(60), {443,164,25,24}, "Right", DeviceControlIcon::legend, 0, kb},
-    };
-    static_assert(std::size(keys)==size_t(mobilePro450KeyCount));
-    static const DeviceControlProfile profile{480,200,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},
-                                              DeviceControlStyle::mobilePro450,0.16f,1,0,200};
-    return profile;
-}
-// Casio Cassiopeia A-11 (and the A-51, the same body) under the 480x240 screen, 1 unit per
-// pixel: the lid's edge and hinge, the On and Off push switch at the deck's top left and the
-// backlight key at its top right, then five rows of oval keys. The layout follows the user's
-// manual's small figure (oval keys, five rows, the switch and backlight key); the legends are the
-// usual H/PC set. The whole strip is the keyboard. Ids are casioA11Key placeholders, On is
-// keyIdPower.
-inline const DeviceControlProfile& casioA11Controls(DeviceControlStyle style=DeviceControlStyle::casioA11) {
-    constexpr auto kb=DeviceControlSection::keyboard;
-    static const DeviceButton keys[] = {
-        {casioA11Key(0), {10,48,29,24}, "Esc", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(1), {45,48,26,24}, "1", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(2), {77,48,26,24}, "2", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(3), {109,48,26,24}, "3", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(4), {141,48,26,24}, "4", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(5), {173,48,26,24}, "5", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(6), {205,48,26,24}, "6", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(7), {237,48,26,24}, "7", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(8), {269,48,25,24}, "8", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(9), {300,48,26,24}, "9", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(10), {332,48,26,24}, "0", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(11), {364,48,26,24}, "Minus", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(12), {396,48,26,24}, "Equals", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(13), {428,48,42,24}, "Backspace", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(14), {10,80,42,24}, "Tab", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(15), {58,80,26,24}, "Q", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(16), {90,80,26,24}, "W", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(17), {122,80,26,24}, "E", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(18), {154,80,26,24}, "R", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(19), {186,80,25,24}, "T", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(20), {217,80,26,24}, "Y", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(21), {249,80,26,24}, "U", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(22), {281,80,26,24}, "I", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(23), {313,80,26,24}, "O", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(24), {345,80,26,24}, "P", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(25), {377,80,26,24}, "Left bracket", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(26), {409,80,26,24}, "Right bracket", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(27), {441,80,29,24}, "Backslash", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(28), {10,112,51,24}, "Caps", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(29), {67,112,26,24}, "A", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(30), {99,112,26,24}, "S", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(31), {131,112,26,24}, "D", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(32), {163,112,26,24}, "F", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(33), {195,112,26,24}, "G", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(34), {227,112,26,24}, "H", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(35), {259,112,26,24}, "J", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(36), {291,112,26,24}, "K", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(37), {323,112,26,24}, "L", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(38), {355,112,26,24}, "Semicolon", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(39), {387,112,26,24}, "Apostrophe", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(40), {419,112,51,24}, "Enter", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(41), {10,144,67,24}, "Shift", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(42), {83,144,26,24}, "Z", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(43), {115,144,26,24}, "X", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(44), {147,144,26,24}, "C", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(45), {179,144,26,24}, "V", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(46), {211,144,26,24}, "B", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(47), {243,144,26,24}, "N", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(48), {275,144,26,24}, "M", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(49), {307,144,26,24}, "Comma", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(50), {339,144,26,24}, "Full stop", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(51), {371,144,26,24}, "Slash", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(52), {403,144,26,24}, "Up", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(53), {435,144,35,24}, "Right shift", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(54), {10,176,38,24}, "Ctrl", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(55), {54,176,28,24}, "Fn", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(56), {88,176,28,24}, "Windows", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(57), {122,176,35,24}, "Alt", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(58), {163,176,171,24}, "Space", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(59), {340,176,28,24}, "Grave", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(60), {374,176,28,24}, "Left", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(61), {408,176,28,24}, "Down", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(62), {442,176,28,24}, "Right", DeviceControlIcon::legend, 0, kb},
-        {keyIdPower, {22,24,24,14}, "On", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(64), {48,24,24,14}, "Off", DeviceControlIcon::legend, 0, kb},
-        {casioA11Key(65), {428,24,30,14}, "Backlight", DeviceControlIcon::legend, 0, kb},
-    };
-    static_assert(std::size(keys)==size_t(casioA11KeyCount));
-    static const DeviceControlProfile a11{480,210,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},
-                                          DeviceControlStyle::casioA11,0.5f,1,0,210};
-    static const DeviceControlProfile a51=[] {
-        // The A-51 has a round power key at the deck's top right with two small keys left of it.
-        static DeviceButton moved[std::size(keys)];
-        std::copy(std::begin(keys),std::end(keys),moved);
-        moved[63].bounds={444,18,24,24};
-        moved[63].corner=12;
-        moved[64].bounds={366,24,30,14};
-        moved[65].bounds={404,24,30,14};
-        auto p=a11;
-        p.buttons=moved;
-        p.style=DeviceControlStyle::casioA51;
-        return p;
-    }();
-    return style==DeviceControlStyle::casioA51 ? a51 : a11;
 }
 // Nokia Maemo tablets (770, N800, N810, N900) beside and under their 800x480 LCD, 1 unit per
 // pixel, measured from straight-on photos. The front keys sit in a column left of the LCD (side
@@ -3248,378 +2861,1802 @@ constexpr bool deviceNxStyle(DeviceControlStyle style) {
     return style==DeviceControlStyle::nx70v || style==DeviceControlStyle::nx73v || style==DeviceControlStyle::nx80v ||
            style==DeviceControlStyle::nz90;
 }
-// Strip coordinates, two units per LCD pixel except the N90 at one. The outline also defines the touch target.
-struct S60Cap {
-    SDL_Point points[8];
-    int count;
-};
+// The 3650, 6600 and 7610, traced in photo pixels and numbered like S60Layout's buttons.
+constexpr KeyTrace nokia3650Map{1.85f,0,-194,0,1.85f,-665},nokia6600Map{1.385f,0,-101,0,1.385f,-490.3f};
+// The 6600's side keys run up beside the screen on the phone. Here they start under it, moved in along the body.
+constexpr KeyTrace nokia6600SideMap{1.385f,0.097f,-120.4f,0,1.385f,-398.9f};
+// The 7610's photo leans by about a degree, taken out against the screen's edges.
+constexpr KeyTrace nokia7610Map{0.537f,-0.01235f,-114,0.0106f,0.537f,-572.4f};
+inline TracedKeys nokia3650Trace() {
+    // Both halves are alike about the ring's middle, x 200 in the photo.
+    constexpr KeyTrace m=nokia3650Map;
+    TracedKeys t;
+    auto& k=t.keys;
+    k.resize(24);
+    k[2]=m.outline({{132.5f,366.5f},{133.8f,364.4f},{137.5f,363},{146,363.1f},{160,364.5f},{172,365.6f},{177.5f,366.4f},
+                    {180.8f,369},{184,374.2f},{186,377.8f},{184.6f,379.5f},{180,379.6f},{165,377.8f},{152,375},{141,371.4f},
+                    {135,368.6f}},160,370);
+    k[0]=m.circle(126.6f,391.5f,22.2f);
+    k[6]=m.circle(117.8f,423,15.2f);
+    k[4]=m.outline({{184.6f,497.5f},{187.8f,491},{193.2f,483.8f},{200,480.4f},{206.8f,483.8f},{212.2f,491},
+                    {215.4f,497.5f},{212.4f,501.1f},{200,502},{187.6f,501.1f}},200,493);
+    k[21]=m.outline({{161,445.8f,5},{170,450.4f},{176.5f,455.5f},{179.3f,461.5f},{177,467},{171,473},{163.3f,478,5},
+                     {159.6f,470},{158.3f,461},{159,452}},167,462);
+    // Outer edges on the ring, r 73.6 about 200,460.5.
+    k[12]=m.outline({{136.3f,423.7f,2},{141.3f,416.1f},{147.5f,408.9f},{154.3f,402.8f,2},{161.5f,411.5f},{167.8f,421.3f,5},
+                     {156.5f,433.8f,5},{146.5f,429}},152,419);
+    k[13]=m.outline({{126.4f,459.5f,2},{127.1f,450.2f},{129.1f,440.7f},{132.2f,431.9f,2},{143,436.5f},{153.8f,442.3f,5},
+                     {151.3f,450},{150.2f,458.7f,5},{138,459}},139,449);
+    k[14]=m.outline({{134.8f,494.6f,2},{131,486},{128.2f,476.7f},{126.7f,467.4f,2},{138,466.8f},{150.6f,466.6f,5},
+                     {152.4f,474},{155.6f,481.8f,5},{145,488}},139,479);
+    k[15]=m.outline({{159.4f,521.9f,2},{151.9f,516.2f},{145,509.4f},{139.1f,501.9f,2},{149,496},{159.8f,489.6f,5},
+                     {165,495.8f},{171.8f,501.8f,5},{165.5f,512}},156,506);
+    k[16]=m.outline({{194.5f,533.9f,2},{185.2f,532.6f},{175.8f,530},{167.1f,526.3f,2},{173,515.5f},{179.4f,505.2f,5},
+                     {187,508},{195.2f,509.4f,5},{195,522}},184,521);
+    constexpr int pairs[9][2]={{2,3},{0,1},{6,5},{21,23},{12,22},{13,20},{14,19},{15,18},{16,17}};
+    for(const auto& pair:pairs)k[pair[1]]=keyMirrored(k[pair[0]],176);
+    t.padX=176;t.padY=107.4f;t.padR=48.5f;t.padInner=17;
+    t.pad={7,8,9,10,11};
+    // The body as far as its rounded foot, and the ring.
+    t.body.push_back(m.outline({{60,340,0},{93,380},{95.5f,440},{101,480},{112,512},{128,536},{150,556},{200,572},
+                                {250,556},{272,536},{288,512},{299,480},{304.5f,440},{307,380},{340,340,0}},200,440));
+    t.body.push_back(m.circle(200,460.5f,137.6f));
+    return t;
+}
+inline TracedKeys nokia6600Trace() {
+    constexpr KeyTrace m=nokia6600Map,s=nokia6600SideMap;
+    constexpr float gap=2,round=1;
+    TracedKeys t;
+    auto& k=t.keys;
+    k.resize(24);
+    k[0]=s.outline({{70,292.6f,3},{75.5f,293.6f,3},{81,305},{86.5f,322},{90.2f,338},{92,350,4},{73,343.6f,6},{71,325}},
+                   79,332);
+    k[4]=s.outline({{72.6f,355,5},{93.2f,360.4f,5},{95,372},{97.4f,392},{99.6f,411.3f,6},{78,400,8},{74.5f,378}},86,382);
+    k[6]=s.outline({{80.8f,413,4},{99.8f,419.3f,6},{102.4f,433},{106.4f,447.6f,6},{95,443},{86.4f,433}},94,430);
+    k[1]=keyMirrored(k[0],176);
+    k[5]=keyMirrored(s.outline({{72.8f,355,6},{95,361.6f,4},{96.8f,377},{98.6f,392.8f,5},{88,388.5f},{79.5f,379.5f},
+                                {74.6f,368}},86,373),176);
+    // One white field: the soft keys and four rows that bow down in the middle, narrowing to the foot.
+    const auto field=m.field({{102.3f,364.6f,1},{124,372.6f},{143,379},{153.6f,385},{159.6f,394.6f},{163.5f,411.6f,0},
+                              {181,413.2f},{200,413.7f},{219,413.2f},{236.5f,411.6f,0},{240.4f,394.6f},{246.4f,385},
+                              {257,379},{276,372.6f},{297.7f,364.6f,1},{293.6f,398},{289.4f,426},{284.2f,455},
+                              {278.6f,484},{273.6f,500.5f},{265.5f,512.5f},{252,519.8f},{226,526.2f},{200,527.8f},
+                              {174,526.2f},{148,519.8f},{134.5f,512.5f},{126.4f,500.5f},{121.4f,484},{115.8f,455},
+                              {110.6f,426},{106.4f,398}});
+    const auto left=m.line({{168,396},{163.5f,411.6f,0},{167,440.3f},{170.3f,469},{173,498},{174.6f,530}});
+    const auto right=keyMirrored(left,176);
+    const auto soft=m.line({{102,396.3f},{118,402},{135,406.7f},{150,410},{166,412.4f}});
+    const auto softRight=keyMirrored(soft,176);
+    const auto r2=m.line({{106,424.4f},{135,433.6f},{167,440.2f},{200,442.5f},{233,440.2f},{265,433.6f},{294,424.4f}});
+    const auto r3=m.line({{111.5f,453.2f},{140,462.6f},{170.3f,469.2f},{200,471.6f},{229.7f,469.2f},{260,462.6f},
+                          {288.5f,453.2f}});
+    const auto r4=m.line({{117.5f,482.2f},{145,491.6f},{173,498.2f},{200,500.6f},{227,498.2f},{255,491.6f},{282.5f,482.2f}});
+    constexpr float at[14][2]={{130,389},{270,389},{135,418},{200,428},{265,418},{140,448},{200,457},{260,448},
+                               {146,477},{200,486},{254,477},{150,506},{200,514},{250,506}};
+    constexpr int button[14]={2,3,12,13,14,15,16,17,18,19,20,21,22,23};
+    for(int i=0;i<14;++i)
+        k[button[i]]=m.key(field,{&left,&right,&soft,&softRight,&r2,&r3,&r4},at[i][0],at[i][1],gap,round);
+    t.padX=176;t.padY=1.385f*391-490.3f;t.padR=29.5f;t.padInner=12;
+    t.pad={7,8,9,10,11};
+    // The dark body, and the white front down to the soft keys.
+    t.body.push_back(m.outline({{40,340,0},{68,390},{74,440},{85,490},{93,520},{104,541},{122,553},{160,559},{200,560},
+                                {240,559},{278,553},{296,541},{307,520},{315,490},{326,440},{332,390},{360,340,0}},200,450));
+    t.body.push_back(m.outline({{97.5f,340,0},{99.5f,352},{102.2f,364.4f},{112,400},{150,425},{200,428},{250,425},
+                                {288,400},{297.8f,364.4f},{300.5f,352},{302.5f,340,0}},200,380));
+    return t;
+}
+inline TracedKeys nokia7610Trace() {
+    constexpr KeyTrace m=nokia7610Map;
+    constexpr float gap=2.6f,round=1.5f;
+    TracedKeys t;
+    auto& k=t.keys;
+    k.resize(24);
+    // One field with a rounded lower left corner, cut by lines that all run through the whole pad.
+    const auto field=m.field({{241,1067,2},{241.5f,1160},{243.5f,1250},{250,1335},{264,1405},{287,1457},{322,1502},
+                              {366,1540},{412,1567},{462,1582},{530,1588},{600,1586},{690,1574},{780,1562},{880,1540,4},
+                              {883,1450},{886,1300},{888.5f,1180},{890,1055,2},{813,1056.5f},{560,1061}});
+    const auto dark=m.line({{311,1062},{318,1110},{328,1160},{341,1215},{352,1270},{366,1312},{382,1345},{406,1376},
+                            {440,1400},{490,1418},{545,1425},{600,1419},{680,1409},{745,1399},{888,1378}});
+    const auto red=m.line({{813.5f,1055},{808.5f,1100},{802.5f,1150},{794,1210},{783,1260},{770,1312},{756,1370},{745,1402},
+                           {729,1448},{712,1492},{695,1535},{675,1580}});
+    const auto middle=m.line({{676,1058},{673,1100},{668,1150},{658,1195},{645,1246},{626,1298},{603,1342},{579,1386},
+                              {550,1425},{518,1461},{480,1497},{437,1539},{395,1573}});
+    const auto foot=m.line({{318,1383},{330,1408},{346,1430},{372,1456},{410,1479},{460,1492},{520,1498},{600,1497},
+                            {710,1485},{800,1467},{888,1450}});
+    const auto edit=m.line({{254,1405},{320,1379},{382,1344},{442,1296},{474,1261},{496,1226}});
+    const auto call=m.line({{238,1236},{290,1227},{341,1214},{400,1200},{438,1183},{471,1156}});
+    const auto pad=m.line({{455,1060},{460,1106},{468,1156},{479,1196},{496,1227},{520,1243},{555,1251},{595,1252},
+                           {646,1246}});
+    const auto r2=m.line({{443,1295},{466,1316},{500,1331},{545,1339},{603,1337},{690,1323},{770,1307},{830,1297},
+                          {888,1286}});
+    const auto clear=m.line({{668,1155},{735,1143},{803,1130}}),end=m.line({{645,1247},{720,1230},{790,1216},{888,1192}});
+    constexpr float at[18][2]={{290,1130},{845,1130},{395,1120},{735,1105},{418,1240},{735,1190},{303,1300},{560,1295},
+                               {710,1280},{835,1245},{520,1375},{680,1365},{820,1335},{430,1430},{640,1455},{810,1420},
+                               {350,1490},{580,1540}};
+    for(int i=0;i<19;++i) {
+        const int n=i<7 ? i : i+5;
+        const float x=i<18 ? at[i][0] : 790,y=i<18 ? at[i][1] : 1520;
+        k[n]=m.key(field,{&dark,&red,&middle,&foot,&edit,&call,&pad,&r2,&clear,&end},x,y,gap,round);
+    }
+    // The plate round the controller has the same edges.
+    t.body.push_back(m.key(field,{&dark,&red,&middle,&foot,&edit,&call,&pad,&r2,&clear,&end},567,1160,gap,round));
+    t.body.push_back(m.outline({{130,1000,0},{140,1250},{152,1380},{180,1470},{225,1545},{290,1595},{370,1625},{460,1640},
+                                {600,1640},{960,1600,0},{960,1000,0}},500,1300));
+    const auto at0=m.at(567,1160);
+    t.padX=at0.x;t.padY=at0.y;t.padR=43.5f;t.padInner=24.5f;
+    t.pad={7,8,9,10,11};
+    return t;
+}
+// The rest of the Series 60 phones, each traced the same way with its middle on the strip's.
+constexpr KeyTrace nokia6630Map{1.45f,0,-111.825f,0,1.45f,-538.5f},nokia6680Map{1.17f,0,-156.865f,0,1.17f,-490.5f};
+constexpr KeyTrace nokia7650Map{2,0,-226,0,2,-608};
+constexpr KeyTrace nokiaN70Map{0.84f,0,-55.42f,0,0.84f,-610.5f},nokiaN72Map{0.272f,0,-79,0,0.272f,-598};
+constexpr KeyTrace nokiaN90Map{2.6f,0,-345.3f,0,2.6f,-882},nokiaE61Map{0.43f,0,-10.24f,0,0.43f,-588.5f};
+constexpr KeyTrace nokiaN93Map{4.1f,0,-561.55f,0,4.1f,-1394};
+// The N95s' keypads slide out from under the front, so each has a second map that puts them right below it.
+constexpr KeyTrace nokiaN95Map{2.6f,0,-280,0,2.6f,-901},nokiaN95KeypadMap{2.6f,0,-283.9f,0,2.6f,-935};
+constexpr KeyTrace nokiaN95BlackMap{2.35f,0,-229.295f,0,2.35f,-856.5f},nokiaN95BlackKeypadMap{2.35f,0,-229.295f,0,2.35f,-884};
+
+// A controller that isn't round, w by h photo pixels either side of its middle, with a sw by sh select key.
+inline void tracedPadShape(TracedKeys& t, const KeyTrace& m, float x, float y, float w, float h, float power, float sw,
+                           float sh, float selectPower) {
+    t.nav=m.oval(x,y,w,h,power);t.select=m.oval(x,y,sw,sh,selectPower);
+    t.padX=t.nav.cx;t.padY=t.nav.cy;
+    t.padR=std::max(w,h)*m.a;t.padInner=std::min(sw,sh)*m.a;
+    t.pad={7,8,9,10,11};
+}
+// The twelve number keys, cut from a field between two columns and rows of lines.
+inline void tracedNumbers(TracedKeys& t, const KeyTrace& m, const KeyCurve& field, std::initializer_list<const KeyCurve*> lines,
+                          const float (&at)[12][2], float gap, float round) {
+    for(int i=0;i<12;++i)t.keys[12+i]=m.key(field,lines,at[i][0],at[i][1],gap,round);
+}
+inline TracedKeys nokia6630Trace() {
+    constexpr KeyTrace m=nokia6630Map;
+    constexpr float c=198.5f,gap=2.4f,round=1.5f;
+    TracedKeys t;
+    auto& k=t.keys;
+    k.resize(24);
+    // The keypad: one shield with the controller's plate bulging out of its top.
+    const auto field=m.field(keyBothSides({{c,374.4f},{183,375.8f},{166.3f,380.4f,0},{117,380.4f,2},{118.2f,407},{120.6f,438},
+                                           {123.4f,468},{125.6f,497},{127,516.5f,4},{137,524},{152,531.6f},{171,538.4f},{c,541.4f}},c));
+    const auto left=m.line({{166.3f,379},{165.4f,404},{166,430},{167.6f,460},{169.2f,487},{171,514},{172.6f,541}});
+    const auto right=keyMirrored(left,176);
+    auto row=[&](const KeyCurve& half) {return m.line(keyBothSides(half,c));};
+    const auto r1=row({{116,407.2f},{140,418.4f},{166,430},{180,437.4f},{c,441}}),r2=row({{119,440.4f},{142,450.6f},{167.6f,459.8f},{c,464.6f}});
+    const auto r3=row({{122,469.4f},{145,478.6f},{169.2f,486.8f},{c,490.4f}}),r4=row({{124,497.2f},{147,506},{171,512.6f},{c,515.8f}});
+    tracedNumbers(t,m,field,{&left,&right,&r1,&r2,&r3,&r4},{{142,430},{c,452},{255,430},{145,460},{c,477},{252,460},
+                  {147,487},{c,502},{250,487},{150,516},{c,528},{247,516}},gap,round);
+    k[2]=m.key(field,{&left,&right,&r1},140,400,gap,round);
+    k[3]=keyMirrored(k[2],176);
+    t.nav=m.key(field,{&left,&right,&r1},c,408,gap,round);
+    t.select=m.circle(c,408,14);
+    t.padX=176;t.padY=m.at(c,408).y;t.padR=46;t.padInner=14;
+    t.pad={7,8,9,10,11};
+    // A leaf down either side, Call over Menu, and End over C and Edit.
+    const auto leaf=m.field({{93,374.4f},{97.2f,376.8f},{101,382.4f},{103.4f,391},{105,410},{106.6f,437},{109,470},{111.8f,499,2.5f},
+                             {104.6f,492.4f},{96.4f,478},{89,461.4f},{83.4f,441},{81,420},{82,404},{85.4f,390},{89.2f,378.6f}});
+    const auto call=m.line({{78,414.6f},{94,423},{109,431.8f}}),edit=m.line({{84,462.6f},{114,462.6f}});
+    k[0]=m.key(leaf,{&call},95,405,gap,round);
+    k[4]=m.key(leaf,{&call},97,450,gap,round);
+    k[1]=keyMirrored(k[0],176);
+    k[5]=keyMirrored(m.key(leaf,{&call,&edit},97,450,gap,round),176);
+    k[6]=keyMirrored(m.key(leaf,{&edit},103,475,gap,round),176);
+    // The body, wider than the strip until its rounded foot.
+    t.body.push_back(m.outline(keyBothSides({{c,300},{62,300,0},{62,380},{61.6f,420},{67,455},{81,487},{103,517},{133,541},{165,553.6f},{c,557.6f}},c),c,420));
+    return t;
+}
+inline TracedKeys nokia6680Trace() {
+    constexpr KeyTrace m=nokia6680Map;
+    constexpr float c=284.5f,gap=2.2f,round=1.3f;
+    TracedKeys t;
+    auto& k=t.keys;
+    k.resize(24);
+    const auto field=m.field(keyBothSides({{c,442.6f},{230,441.8f},{178.6f,440.2f,2},{178.6f,530},{179.2f,628.6f,2},{205,641},{245,650},{c,653.2f}},c));
+    const auto ring=m.loop(c,482.6f,44.4f,44.4f,2);
+    const auto left=m.line({{245.6f,512},{245.6f,585},{246.4f,653}}),right=keyMirrored(left,176);
+    const auto r1=m.line({{176,496.4f},{205,507.4f},{234,513.8f},{268,518}}),r1Right=keyMirrored(r1,176);
+    auto row=[&](const KeyCurve& half) {return m.line(keyBothSides(half,c));};
+    const auto r2=row({{176,529},{205,540.4f},{245.6f,549},{c,552}}),r3=row({{176,564.4f},{205,575.6f},{245.6f,583.8f},{c,586.6f}});
+    const auto r4=row({{176,599},{205,610.4f},{246,618.8f},{c,621.8f}});
+    tracedNumbers(t,m,field,{&ring,&r1,&r1Right,&left,&right,&r2,&r3,&r4},{{210,525},{c,538},{359,525},{210,559},{c,568},{359,559},
+                  {210,594},{c,603},{359,594},{210,627},{c,637},{359,627}},gap,round);
+    k[2]=m.key(field,{&ring,&r1,&r1Right},200,475,gap,round);
+    k[3]=keyMirrored(k[2],176);
+    t.padX=176;t.padY=m.at(c,482.6f).y;t.padR=48;t.padInner=15;
+    t.pad={7,8,9,10,11};
+    // The dark strip down either side.
+    const auto side=m.field({{150,421,1.5f},{162,427.6f},{171,433.4f},{175.4f,440,4},{175.4f,530},{176.4f,627.4f,2},{164,619},{149.8f,607,16}});
+    const auto call=m.line({{146,512.6f},{163,520.8f},{179,529.4f}}),edit=m.line({{146,560.4f},{163,568.6f},{179,577.4f}});
+    k[0]=m.key(side,{&call},163,475,gap,round);
+    k[4]=m.key(side,{&call},163,565,gap,round);
+    k[1]=keyMirrored(k[0],176);
+    k[5]=keyMirrored(m.key(side,{&call,&edit},163,545,gap,round),176);
+    k[6]=keyMirrored(m.key(side,{&edit},163,595,gap,round),176);
+    return t;
+}
+inline TracedKeys nokia7650Trace() {
+    constexpr KeyTrace m=nokia7650Map;
+    constexpr float c=201;
+    TracedKeys t;
+    auto& k=t.keys;
+    k.resize(24);
+    k[2]=m.outline({{146.2f,307.6f,2.5f},{172,308.8f},{199.8f,309.6f,2},{199.8f,323.2f,1.5f},{182,324.4f},{167,327},{154.6f,330.6f,2.5f},
+                    {149.4f,320.6f}},172,316);
+    k[3]=keyMirrored(k[2],176);
+    k[4]=m.outline({{131.2f,328.4f,3},{141.4f,328.6f,6},{154.4f,356.6f,2.5f},{138.6f,364.6f,2.5f},{134.4f,346}},142,347);
+    // The slide: a rocker for Call and End, and leaves that fan out from the middle column.
+    k[0]=m.outline({{165,422.4f,5},{200.6f,422.4f,1},{200.6f,430.9f,1},{197.6f,432.4f},{195.4f,437},{193,439.8f},
+                    {184,439.8f},{175,436.4f},{168.4f,430.4f}},183,430);
+    k[1]=keyMirrored(k[0],176);
+    k[6]=m.outline({{135.6f,424.4f},{137.2f,420.4f},{141.4f,419.3f},{149.4f,421.2f},{156,426.2f},{160,434.6f},{158.6f,438.4f},{152,437.8f},{143.4f,434.4f},
+                    {137.6f,429.6f}},148,429);
+    k[5]=keyMirrored(k[6],176);
+    k[12]=m.outline({{137.8f,448},{139.4f,444.6f},{143.6f,443.9f},{152,444.6f},{159.6f,447.2f},{167,452},{173.4f,460.2f},{171.8f,462.4f},{160,461},{148,457.4f},{140.4f,452.8f}},156,453.4f);
+    k[15]=m.outline({{140.6f,470.4f},{142.2f,467},{146.4f,466.3f},{154.6f,467},{162,469.6f},{169,474.4f},{175,482.6f},{173.4f,484.8f},{162,483.6f},{150.4f,480},{143,475.4f}},158,475.8f);
+    k[18]=m.outline({{144.6f,493},{146.2f,489.6f},{150.4f,488.9f},{158.6f,489.6f},{165.6f,492.2f},{172,497},{177.2f,505},{175.6f,507.2f},{164.6f,506},{153.6f,502.4f},{146.8f,498}},161,498.4f);
+    k[21]=m.outline({{150.2f,516},{151.8f,512.8f},{156,512.1f},{163.4f,512.8f},{170,515.4f},{175.6f,520},{179.6f,527.4f},{178,529.4f},{168,528.2f},{158.4f,524.8f},{152.2f,520.6f}},165,521);
+    constexpr int mirrored[4][2]={{12,14},{15,17},{18,20},{21,23}};
+    for(const auto& pair:mirrored)k[pair[1]]=keyMirrored(k[pair[0]],176);
+    k[13]=m.outline(keyBothSides({{c,447.6f,0},{179,448,5},{184.4f,455.2f},{191.6f,459.6f},{c,461.6f}},c),c,454);
+    k[16]=m.outline(keyBothSides({{c,469.6f,0},{180.4f,470,5},{185.6f,477.2f},{192.4f,481.6f},{c,483.6f}},c),c,476);
+    k[19]=m.outline(keyBothSides({{c,491.8f,0},{181.8f,492.2f,5},{186.8f,499.2f},{193,503.6f},{c,505.6f}},c),c,498);
+    k[22]=m.outline(keyBothSides({{c,513.8f,0},{183.3f,514.2f,5},{188,521.2f},{193.8f,525.6f},{c,527.6f}},c),c,520);
+    t.padX=176;t.padY=m.at(c,341.8f).y;t.padR=35;t.padInner=15;
+    t.pad={7,8,9,10,11};
+    // The front with its rounded foot, the line round it, the black shield and the dish the stick sits in.
+    t.body.push_back(m.outline(keyBothSides({{c,240},{112,240,0},{112.4f,330},{113.4f,396},{119.6f,405},{133,409.4f},{164,413.2f},{c,414.6f}},c),c,390));
+    t.body.push_back(m.outline(keyBothSides({{c,240},{118,240,0},{125.4f,293},{131.2f,328},{138.4f,364},{141.4f,377},{147.6f,384.6f},{164,389.8f},{c,392.8f}},c),c,350));
+    t.body.push_back(m.outline(keyBothSides({{c,250},{134,250,0},{138.4f,287},{145.2f,309},{153.6f,331},{163,348},{175,361.6f},{187,370.4f},{c,374.2f}},c),c,340));
+    t.body.push_back(m.outline(keyBothSides({{c,326},{181,327.4f},{155.6f,333.2f,2},{164.4f,347},{176,359.6f},{187.6f,368},{c,371.4f}},c),c,355));
+    // The slide between its rails.
+    t.body.push_back(m.outline(keyBothSides({{c,400},{126.4f,400,0},{126.4f,545,0},{c,545}},c),c,480));
+    return t;
+}
+inline TracedKeys nokiaN70Trace() {
+    constexpr KeyTrace m=nokiaN70Map;
+    constexpr float c=275.5f,gap=2.6f,round=1.5f;
+    TracedKeys t;
+    auto& k=t.keys;
+    k.resize(25);
+    const auto field=m.field(keyBothSides({{c,744.6f},{210,746.8f},{145,750.4f},{74.4f,757,38},{74.4f,1063.6f,24},{145,1076.8f},{210,1084.4f},{c,1086.8f}},c));
+    const auto ring=m.loop(c,810.6f,77,73,3.5f);
+    auto row=[&](const KeyCurve& half) {return m.line(keyBothSides(half,c));};
+    const auto soft=row({{72,808.4f},{140,811.6f},{210,814},{c,815}}),r1=row({{72,860.8f},{117,867.4f},{160,872.4f},{215,877},{c,880}});
+    const auto c0=m.line({{118,864},{118,1075}}),c1=m.line({{223,872},{223,1088}});
+    const auto c3=keyMirrored(c0,176),c2=keyMirrored(c1,176);
+    const auto r2=row({{118,921},{170,925.4f},{223,928.2f},{c,929.4f}}),r3=row({{118,975},{170,979.6f},{223,982.4f},{c,983.6f}});
+    const auto r4=row({{118,1030},{170,1034.6f},{223,1037.2f},{c,1038.2f}});
+    const auto side=m.line({{72,966},{118,973.6f}}),sideRight=keyMirrored(side,176);
+    auto key=[&](float x,float y) {
+        return m.key(field,{&ring,&c0,&c1,&c2,&c3,&soft,&r1,&r2,&r3,&r4,&side,&sideRight},x,y,gap,round);
+    };
+    constexpr float at[12][2]={{170,900},{c,905},{381,900},{170,950},{c,955},{381,950},{170,1007},{c,1010},{381,1007},{170,1058},{c,1062},{381,1058}};
+    for(int i=0;i<12;++i)k[12+i]=key(at[i][0],at[i][1]);
+    k[2]=key(140,785);k[0]=key(140,840);k[4]=key(95,915);k[6]=key(95,1010);
+    k[3]=keyMirrored(k[2],176);k[1]=keyMirrored(k[0],176);k[24]=keyMirrored(k[4],176);k[5]=keyMirrored(k[6],176);
+    tracedPadShape(t,m,c,810.6f,66,63.6f,3.6f,28.5f,23.6f,3.6f);
+    t.body.push_back(m.outline(keyBothSides({{c,742.8f},{210,745},{145,748.6f},{72.6f,755.2f,40},{72.6f,1065.2f,26},{145,1078.6f},{210,1086.2f},{c,1088.6f}},c),c,900));
+    t.body.push_back(m.oval(c,810.6f,55,50.4f,3.6f));
+    return t;
+}
+inline TracedKeys nokiaN72Trace() {
+    constexpr KeyTrace m=nokiaN72Map;
+    constexpr float c=937.5f,gap=2.4f,round=1.2f;
+    TracedKeys t;
+    auto& k=t.keys;
+    k.resize(25);
+    const auto field=m.field(keyBothSides({{c,2250},{416,2250,4},{416,3112,12},{476,3124},{700,3160},{c,3172}},c));
+    const auto ring=m.loop(c,2419,205,194,6);
+    auto row=[&](const KeyCurve& half) {return m.line(keyBothSides(half,c));};
+    const auto soft=m.line({{400,2416},{1475,2416}}),r1=m.line({{400,2580},{1475,2580}});
+    const auto c1=m.line({{761,2560},{761,3185}}),c2=keyMirrored(c1,176);
+    const auto r2=row({{400,2726},{560,2732},{761,2740},{c,2742}}),r3=row({{400,2858},{560,2872},{761,2890},{c,2895}});
+    const auto r4=row({{400,2988},{560,3006},{761,3028},{c,3034}});
+    auto key=[&](float x,float y) {return m.key(field,{&ring,&c1,&c2,&soft,&r1,&r2,&r3,&r4},x,y,gap,round);};
+    constexpr float at[12][2]={{590,2650},{c,2670},{1285,2650},{590,2800},{c,2815},{1285,2800},{590,2935},{c,2960},{1285,2935},{590,3070},{c,3100},{1285,3070}};
+    for(int i=0;i<12;++i)k[12+i]=key(at[i][0],at[i][1]);
+    k[2]=key(560,2330);k[0]=key(560,2500);
+    k[3]=keyMirrored(k[2],176);k[1]=keyMirrored(k[0],176);
+    // Menu and Edit are the foot of the silver band's left side, Music and Clear of its right.
+    k[4]=m.outline({{301,2590,1.5f},{405,2590,1.5f},{405,2861,1.5f},{299.6f,2847,1.5f}},354,2715);
+    k[6]=m.outline({{299.4f,2860,1.5f},{405,2874,1.5f},{405,3117,12},{430,3121,1.5f},{390,3151,1.5f},{299.4f,3134,24}},352,2985);
+    k[24]=keyMirrored(k[4],176);k[5]=keyMirrored(k[6],176);
+    tracedPadShape(t,m,c,2414,139,134,9,70,72,3);
+    // The band's sides above the keys, then its foot, and the controller's silver frame.
+    t.body.push_back(m.outline({{302,2100,0},{405,2100,0},{405,2578,1.5f},{302,2578,1.5f}},355,2300));
+    t.body.push_back(keyMirrored(t.body[0],176));
+    t.body.push_back(m.outline(keyBothSides({{c,3180},{700,3168},{470,3132.6f},{432,3121.4f,1.5f},{394,3152,1.5f},{420,3161},{600,3195},{c,3222}},c),c,3201));
+    t.body.push_back(m.oval(c,2419,193,182,6));
+    return t;
+}
+inline TracedKeys nokiaN90Trace() {
+    constexpr KeyTrace m=nokiaN90Map;
+    constexpr float c=200.5f,gap=2.8f,round=1.5f;
+    TracedKeys t;
+    auto& k=t.keys;
+    k.resize(24);
+    // The keys either side curve round the controller, whose housing narrows into the middle column.
+    const auto field=m.field(keyBothSides({{c,350},{180,349.4f},{160,347.4f},{137.4f,344.8f,1},{139.4f,368},{141.2f,394},{142,420},{142,498},{143.8f,507},
+                                           {150,513},{162,514.8f},{c,515.8f}},c));
+    const auto spine=m.curve(keyBothSides({{c,342.6f},{190,344.4f},{180,350.4f},{172.8f,361},{170.8f,372.6f},{173,386},{177,399.6f},{179,412},{179.6f,430},{179.6f,492},
+                                           {182,501.6f},{189,507.2f},{c,508.6f}},c),true);
+    auto closed=spine;
+    closed.push_back(spine.front());
+    auto row=[&](const KeyCurve& half) {return m.line(keyBothSides(half,c));};
+    const auto soft=row({{135,368.6f},{155,371},{175,373},{c,374}}),call=row({{138,394.8f},{160,396.8f},{180,398},{c,398.4f}});
+    const auto r1=row({{138,418.4f},{160,419.4f},{180,420.4f},{c,420.8f}}),r2=row({{138,440},{160,441.2f},{180,442.4f},{c,442.8f}});
+    const auto r3=row({{138,462},{160,463.2f},{180,464.2f},{c,464.6f}}),r4=row({{138,483.8f},{160,485.4f},{180,486.4f},{c,486.8f}});
+    const auto foot=m.line({{c,500},{c,520}}),under=row({{165,380},{174.6f,391.6f},{186,399.6f},{c,402.4f}});
+    auto side=[&](float x,float y) {return m.key(field,{&closed,&soft,&call,&r1,&r2,&r3,&r4,&foot},x,y,gap,round);};
+    auto middle=[&](float y) {return m.key(spine,{&under,&r1,&r2,&r3,&r4},c,y,gap,round);};
+    k[2]=side(155,360);k[0]=side(155,383);k[6]=side(160,408);
+    k[3]=keyMirrored(k[2],176);k[1]=keyMirrored(k[0],176);k[5]=keyMirrored(k[6],176);
+    k[4]=middle(412);
+    constexpr float rows[4]={431,453,475,497};
+    for(int j=0;j<4;++j) {
+        k[12+3*j]=side(160,rows[j]);
+        k[13+3*j]=middle(rows[j]);
+        k[14+3*j]=keyMirrored(k[12+3*j],176);
+    }
+    t.padX=176;t.padY=m.at(c,372.6f).y;t.padR=65;t.padInner=28;
+    t.select=m.oval(c,373,10.4f,10.4f,3.4f);
+    t.pad={7,8,9,10,11};
+    // The pod up to the screen, and the housing.
+    t.body.push_back(m.outline(keyBothSides({{c,300},{133,300,0},{135,325},{137.4f,345},{140,370},{141.6f,395},{142.2f,420},{142,498},{143.8f,507},{150,513},
+                                             {162,514.8f},{c,515.8f}},c),c,430));
+    t.body.push_back(KeyOutline(spine,176,m.at(c,430).y));
+    return t;
+}
+inline TracedKeys nokiaE61Trace() {
+    constexpr KeyTrace m=nokiaE61Map;
+    constexpr float c=768;
+    TracedKeys t;
+    auto& k=t.keys;
+    k.resize(50);
+    k[2]=m.outline({{122,1387,5},{300,1386},{480,1387,3},{471.6f,1408},{469,1440},{469,1476,3},{300,1475},{122,1473,3}},290,1430);
+    k[0]=m.outline({{122,1503,4},{300,1505},{469,1507,3},{471,1550},{477,1582},{489,1612,3},{330,1610},{225,1606},{178,1596},{146,1570},{127,1536}},290,1555);
+    k[4]=m.outline({{634,1384,3},{622,1406},{617,1440},{616,1500},{619,1560},{625,1590},{636,1614,3},{565,1613},{533,1606},{511,1584},{504,1550},{503,1450},
+                    {510,1412},{530,1391},{560,1384}},560,1500);
+    // Ten columns of letters. The outer ones widen to the body's edge and their ends curve.
+    constexpr float left[5]={62,218,357,500,638},right[5]={195,336,475,616,758};
+    constexpr float top[3]={1646,1829,2008},bottom[3]={1810,1988,2167};
+    for(int row=0;row<3;++row)for(int col=0;col<5;++col) {
+        const float x=(left[col]+right[col])*0.5f,y=(top[row]+bottom[row])*0.5f;
+        auto& o=k[12+10*row+col];
+        if(!row && !col)
+            o=m.outline({{64,1622,4},{92,1621},{122,1636},{152,1645},{195,1646,4},{195,1810,4},{62,1810,4}},x,y);
+        else o=m.outline({{left[col],top[row],5},{right[col],top[row],5},{right[col],bottom[row],4},{left[col],bottom[row],4}},x,y);
+        k[21+10*row-col]=keyMirrored(o,320);
+    }
+    constexpr float footLeft[4]={0,222,366,508},footRight[4]={0,347,486,626};
+    k[6]=m.outline({{64,2185,4},{205,2185,5},{205,2307,4},{160,2302},{112,2282},{80,2247}},140,2240);
+    for(int i=1;i<4;++i) {
+        k[41+i]=m.outline({{footLeft[i],2186,5},{footRight[i],2186,5},{footRight[i],2310,4},{footLeft[i],2310,4}},(footLeft[i]+footRight[i])*0.5f,2248);
+        k[49-i]=keyMirrored(k[41+i],320);
+    }
+    k[49]=keyMirrored(k[6],320);
+    k[45]=m.outline({{646,2186,5},{890,2186,5},{890,2310,4},{646,2310,4}},c,2248);
+    k[3]=keyMirrored(k[2],320);k[1]=keyMirrored(k[0],320);k[5]=keyMirrored(k[4],320);
+    tracedPadShape(t,m,c,1499,122,108,4,60,60,3.6f);
+    // The body's rounded foot, and the plate the stick stands on.
+    t.body.push_back(m.oval(c,1499,132,113,5));
+    return t;
+}
+inline TracedKeys nokiaN93Trace() {
+    constexpr KeyTrace m=nokiaN93Map;
+    constexpr float c=195.5f,gap=3.2f,round=2;
+    TracedKeys t;
+    auto& k=t.keys;
+    k.resize(25);
+    const auto top=m.field(keyBothSides({{c,350.4f},{150.2f,350.8f,12},{150.2f,391,12},{c,391.4f}},c));
+    const auto ring=m.loop(c,370.9f,20.6f,21,3.2f),soft=m.line({{145,370.6f},{246,370.6f}});
+    auto key=[&](float x,float y) {return m.key(top,{&ring,&soft},x,y,gap,round);};
+    k[2]=key(160,360);k[0]=key(160,382);
+    k[3]=keyMirrored(k[2],240);k[1]=keyMirrored(k[0],240);
+    const auto strip=m.field(keyBothSides({{c,398.6f},{150.2f,398.9f,27},{150.2f,415.1f,27},{c,415.4f}},c));
+    const auto s1=m.line({{170.8f,395},{170.8f,420}}),s2=m.line({{c,395},{c,420}}),s3=keyMirrored(s1,240);
+    constexpr int four[4]={6,4,24,5};
+    constexpr float x4[4]={160,183,208,231};
+    for(int i=0;i<4;++i)k[four[i]]=m.key(strip,{&s1,&s2,&s3},x4[i],407,gap,round);
+    const auto field=m.field(keyBothSides({{c,434.4f},{149.8f,434.9f,18},{149.6f,519.4f,38},{c,522}},c));
+    const auto c1=m.line({{179.8f,430},{179.8f,526}}),c2=keyMirrored(c1,240);
+    const auto r2=m.line({{145,456.6f},{246,456.6f}}),r3=m.line({{145,478.6f},{246,478.6f}}),r4=m.line({{145,500.4f},{246,500.4f}});
+    tracedNumbers(t,m,field,{&c1,&c2,&r2,&r3,&r4},{{164,445},{c,445},{227,445},{164,467},{c,467},{227,467},{164,489},{c,489},{227,489},
+                  {164,511},{c,511},{227,511}},gap,round);
+    tracedPadShape(t,m,c,370.9f,19.8f,20.2f,3.2f,7.6f,7.6f,3.6f);
+    // Two silver plates.
+    t.body.push_back(m.outline(keyBothSides({{c,343.8f},{141,345,32},{141,420.4f,36},{c,421.8f}},c),c,395));
+    t.body.push_back(m.outline(keyBothSides({{c,427.2f},{140.8f,428.4f,32},{140.4f,524.4f,44},{c,527.8f}},c),c,524));
+    // The recesses the keys lie in.
+    t.body.push_back(KeyOutline(keyCornersRounded(top,true),240,m.at(c,371).y));
+    t.body.push_back(KeyOutline(keyCornersRounded(strip,true),240,m.at(c,407).y));
+    t.body.push_back(KeyOutline(keyCornersRounded(field,true),240,m.at(c,480).y));
+    return t;
+}
+// The N95 and its 8GB model: a pod whose soft and call keys wrap round the two plates beside the controller, then the
+// number keys on the slide.
+inline TracedKeys nokiaN95Trace(bool black) {
+    const KeyTrace m=black ? nokiaN95BlackMap : nokiaN95Map,n=black ? nokiaN95BlackKeypadMap : nokiaN95KeypadMap;
+    constexpr float gap=2.8f,round=1.5f;
+    const float c=black ? 199.7f : 200;
+    TracedKeys t;
+    auto& k=t.keys;
+    k.resize(25);
+    const auto pod=black ? m.field(keyBothSides({{c,367},{101.2f,368,32},{101.2f,423,38},{c,428.8f}},c))
+                         : m.field(keyBothSides({{c,352.2f},{116.4f,353.2f,38},{116.4f,424.6f,46},{c,428.8f}},c));
+    const auto plates=keyCornersRounded(black ? m.field(keyBothSides({{c,380.4f},{123,381.2f,17},{123,409.6f,19},{c,413}},c))
+                                              : m.field(keyBothSides({{c,360},{135.8f,360.8f,26},{135.8f,410.6f,27},{c,413.6f}},c)),true);
+    // Each half's cuts start on the far side.
+    auto from=[&](float x) {
+        KeyCurve line=plates;
+        size_t first=0;
+        for(size_t i=0;i<line.size();++i)if((line[i].x-line[first].x)*(x<c ? 1 : -1)>0)first=i;
+        std::rotate(line.begin(),line.begin()+first,line.end());
+        line.push_back(line.front());
+        return line;
+    };
+    const float ny=black ? 397.6f : 386.6f,nw=black ? 29.4f : 28.4f,nh=black ? 34 : 29;
+    const auto rim=from(130),ring=m.loop(c,ny,nw,nh,black ? 4.6f : 5,0),middle=m.line({{c,340},{c,440}});
+    const auto call=black ? m.line({{98,391.4f},{127,391.4f}}) : m.line({{112,390.6f},{140,390.6f}});
+    const auto edit=black ? m.line({{131.8f,406},{131.8f,430}}) : m.line({{145.6f,406},{145.6f,432}});
+    auto key=[&](float x,float y) {return m.key(pod,{&middle,&rim,&ring,&call,&edit},x,y,gap,round);};
+    k[2]=black ? key(112,380) : key(126,375);
+    k[0]=black ? key(112,403) : key(126,400);
+    k[6]=black ? key(152,417) : key(162,420);
+    k[4]=m.key(plates,{&middle,&ring},black ? 147 : 154,black ? 396 : 387,gap,round);
+    constexpr int pairs[4][2]={{2,3},{0,1},{6,5},{4,24}};
+    for(const auto& pair:pairs)k[pair[1]]=keyMirrored(k[pair[0]],240);
+    tracedPadShape(t,m,c,ny,black ? 28.2f : 27.6f,black ? 29.8f : 28.2f,black ? 4.4f : 4.8f,black ? 14.6f : 11.8f,black ? 14.4f : 11.8f,4);
+    const float d=black ? 199.7f : 201.5f;
+    const auto field=black ? n.field(keyBothSides({{d,461.8f},{160,460.2f},{116.6f,456.6f,3},{116.4f,564,38},{171,566.8f},{d,567.8f}},d))
+                           : n.field(keyBothSides({{d,452.4f},{165,451.4f},{125.2f,448.6f,3},{125.2f,546.4f,36},{172,548.8f},{d,549.6f}},d));
+    auto row=[&](float edge,float at,float mid) {
+        return n.line(keyBothSides({{black ? 112.f : 121.f,edge},{black ? 171.f : 175.4f,at},{d,mid}},d));
+    };
+    const auto c1=black ? n.line({{171.2f,450},{171.2f,575}}) : n.line({{175.6f,444},{175.6f,555}}),c2=keyMirrored(c1,240);
+    const auto r2=black ? row(484.4f,489,490) : row(473.8f,477.8f,478.8f),r3=black ? row(509.2f,513.2f,514.2f) : row(496,500,501);
+    const auto r4=black ? row(534.2f,538,539) : row(518.4f,522.2f,523.2f);
+    const float x1=black ? 143.f : 150.f,y1=black ? 473.f : 463.f,step=black ? 25.f : 22.5f;
+    for(int j=0;j<12;++j)
+        k[12+j]=n.key(field,{&c1,&c2,&r2,&r3,&r4},d+(j%3-1)*(d-x1),y1+j/3*step+(j%3==1 ? 3 : 0),gap,round);
+    // The pod's rim, the front's bowed foot and the keypad.
+    t.body.push_back(KeyOutline(keyCornersRounded(pod,true),240,m.at(c,ny).y));
+    t.body.push_back(black ? m.outline(keyBothSides({{c,300},{60,300,0},{60,430,0},{140,436.6f},{c,438.6f}},c),c,400)
+                           : m.outline(keyBothSides({{c,300},{70,300,0},{70,426,0},{140,432.6f},{c,434.6f}},c),c,400));
+    t.body.push_back(KeyOutline(keyCornersRounded(field,true),240,n.at(d,500).y));
+    return t;
+}
+// The four keys the N95 slides out beside its screen, on one dark panel.
+constexpr int nokiaN95MediaWidth=98;
+inline void nokiaN95MediaKeys(TracedKeys& t) {
+    constexpr KeyTrace m{1,0,0,0,1,0};
+    const auto panel=m.field({{nokiaN95MediaWidth-9,12,12},{nokiaN95MediaWidth-9,468,12},{20,468,14},{11,240},{20,12,14}});
+    const auto a=m.line({{2,125},{96,125}}),b=m.line({{2,240},{96,240}}),c=m.line({{2,355},{96,355}});
+    for(int i=0;i<4;++i)t.keys[12+i]=m.key(panel,{&a,&b,&c},52,68+115*float(i),2.4f,2);
+}
+
+// The Series 60 phones' profiles: strip units, two per LCD pixel except the N90's one.
 struct S60Layout {
     DeviceButton buttons[50]{};
-    S60Cap caps[50]{};
+    TracedKeys traced;
     DeviceControlProfile profile{};
     explicit S60Layout(DeviceControlStyle style) {
-        constexpr const char* names[]={"Call","End","Left soft key","Right soft key","Menu","Clear","Edit",
+        using S=DeviceControlStyle;
+        static const char* const names[]={"Call","End","Left soft key","Right soft key","Menu","Clear","Edit",
             "Up","Down","Left","Right","Select","1","2","3","4","5","6","7","8","9","*","0","#","Multimedia"};
-        const bool slide=style==DeviceControlStyle::nokia7650;
-        int height=0,shown=0;
-        auto add=[&](int n,std::initializer_list<SDL_Point> vertices) {
-            auto& c=caps[n];
-            int l=352,t=600,r=0,b=0;
-            for(auto p:vertices) {
-                c.points[c.count++]=p;
-                l=std::min(l,p.x);r=std::max(r,p.x);
-                t=std::min(t,p.y);b=std::max(b,p.y);
-            }
-            buttons[n]={KeyId(keyIdKeyboard+n),{l,t,r-l,b-t},names[n],DeviceControlIcon::legend,0,
-                slide && t>=shown && shown ? DeviceControlSection::keyboard : DeviceControlSection::main};
-        };
-        auto pad=[&](int x,int y,int a) {
-            for(int n=7;n<=11;++n) {
-                const int u=x+(n==9 ? -2 : n==10 ? 2 : 0)*a;
-                const int v=y+(n==7 ? -2 : n==8 ? 2 : 0)*a;
-                // The 6600's 2 key starts at row 94, just under the stick.
-                const int bottom=style==DeviceControlStyle::nokia6600 && n==8 ? 94 : v+a;
-                add(n,{{u-a,v-a},{u+a,v-a},{u+a,bottom},{u-a,bottom}});
-            }
-        };
-        if(style==DeviceControlStyle::nokiaE61) {
-            pad(320,56,15);
-            auto key=[&](int i,int x,int y,int w,int h,const char* name) {
-                auto section=y>=110 ? DeviceControlSection::keyboard : DeviceControlSection::main;
-                buttons[i]={KeyId(keyIdGeofoxKeyboard+i),{x,y,w,h},name,DeviceControlIcon::legend,
-                            y>=110 ? 6.f : 11.f,section};
-            };
-            for(int i=7;i<=11;++i)buttons[i].key=KeyId(keyIdGeofoxKeyboard+i);
-            key(0,25,56,159,48,"Call");key(1,456,56,159,48,"End");
-            key(2,25,6,159,48,"Left soft key");key(3,456,6,159,48,"Right soft key");
-            key(4,186,6,79,98,"Menu");key(5,375,6,79,98,"Mail");
-            constexpr const char* labels[]={"Q","W","E","R","T","Y","U","I","O","P",
-                "A","S","D","F","G","H","J","K","L","Backspace",
-                "Z","X","C","V","B","N","M",",",".","Enter",
-                "Shift","&","@","Space","'","Ctrl","Shift","Chr"};
-            for(int i=0;i<30;++i)key(i+12,10+62*(i%10),114+76*(i/10),61,74,labels[i]);
-            key(6,10,342,61,58,"Function");
-            for(int i=0;i<8;++i)key(i+42,72+62*i+(i>3 ? 62 : 0),342,i==3 ? 123 : 61,58,labels[30+i]);
-            profile={640,410,buttons,50,{},0,{},style,0,2,0,300};
-            return;
+        static const char* const e61[]={"Q","W","E","R","T","Y","U","I","O","P","A","S","D","F","G","H","J","K","L","Backspace",
+            "Z","X","C","V","B","N","M",",",".","Enter","Shift","&","@","Space","'","Ctrl","Shift","Chr"};
+        static const char* const media[]={"Next","Play or pause","Stop","Previous"};
+        const bool e=style==S::nokiaE61,twist=style==S::nokiaN93Twist;
+        const bool black=style==S::nokiaN95Black || style==S::nokiaN95BlackMedia;
+        const bool sideways=style==S::nokiaN95Media || style==S::nokiaN95BlackMedia;
+        int width=352,height=0,shown=0;           // rows above a keyboard that slides or folds away
+        switch(style) {
+            case S::nokia3650: traced=nokia3650Trace();height=330;break;
+            case S::nokia6600: traced=nokia6600Trace();height=250;break;
+            case S::nokia7610: traced=nokia7610Trace();height=292;break;
+            case S::nokia6630: traced=nokia6630Trace();height=268;break;
+            case S::nokia6680: traced=nokia6680Trace();height=276;break;
+            case S::nokia7650: traced=nokia7650Trace();height=466;shown=218;break;
+            case S::nokiaN70: traced=nokiaN70Trace();height=312;break;
+            case S::nokiaN72: traced=nokiaN72Trace();height=290;break;
+            case S::nokiaN90: traced=nokiaN90Trace();height=472;break;
+            case S::nokiaE61: traced=nokiaE61Trace();width=640;height=412;shown=108;break;
+            case S::nokiaN93: case S::nokiaN93Twist: traced=nokiaN93Trace();width=480;height=782;break;
+            default: traced=nokiaN95Trace(black);width=480;height=black ? 460 : 504;shown=black ? 176 : 230;break;
         }
-        if(style==DeviceControlStyle::nokia6630 || style==DeviceControlStyle::nokia6680) {
-            const bool wide=style==DeviceControlStyle::nokia6630;
-            const int outer=wide ? 72 : 46,inner=wide ? 136 : 132;
-            const int step=wide ? 38 : 40,drop=wide ? 30 : 18;
-            height=106+4*step+10;
-            pad(176,54,16);
-            for(int side=0;side<2;++side) {
-                auto x=[&](int u) {return side ? 352-u : u;};
-                const int a=x(outer),b=x(inner),c=x(outer-4),d=x(wide ? 24 : 8);
-                add(side,{{d,8},{c,19},{c,wide ? 82 : 105},{d,wide ? 68 : 84}});
-                add(2+side,{{a,8},{x(130),8},{x(126),30},{x(126),78},{x(127),102},{b,102},{a,102-drop}});
-                if(wide) {
-                    if(side) {
-                        add(5,{{d,68},{c,82},{c,134},{d,134}});
-                        add(6,{{d,134},{c,134},{c,196},{x(37),167}});
-                    } else add(4,{{d,68},{c,82},{c,196},{x(37),167}});
-                } else {
-                    if(side) {
-                        add(5,{{d,84},{c,105},{c,163},{d,148}});
-                        add(6,{{d,148},{c,163},{c,238},{d,218}});
-                    } else add(4,{{d,84},{c,105},{c,238},{d,218}});
-                }
-                for(int j=0;j<4;++j) {
-                    const int y=102+j*step;
-                    add(12+3*j+2*side,{{a,y-drop},{b,y},{b,y+step},{a,y-drop+step}});
-                }
-            }
-            for(int j=0;j<4;++j) {
-                const int y=102+j*step;
-                add(13+3*j,{{inner,y},{352-inner,y},{352-inner,y+step},{inner,y+step}});
-            }
-            profile={352,height,buttons,24,{},0,{},style,0,2};
-            return;
+        profile={width,height,buttons,traced.keys.size(),{},0,{},style,0,style==S::nokiaN90 ? 1 : 2,0,shown ? height-shown : 0};
+        // The N93's screen twists above its keypad on its side. The N95 slides the other way, with four keys at left.
+        if(twist) {
+            traced=keyTurned(traced,0,480);
+            profile.width=height;profile.height=480;
+        } else if(sideways) {
+            traced=keyTurned(traced,nokiaN95MediaWidth+640,480);
+            nokiaN95MediaKeys(traced);
+            traced.keys[16]=traced.keys[24];
+            traced.keys.resize(17);
+            profile.count=17;
+            profile.height=profile.keyboardHeight=0;
+            profile.lidLeft=nokiaN95MediaWidth;profile.lidRight=shown;
         }
-        if(style==DeviceControlStyle::nokiaN70 || style==DeviceControlStyle::nokiaN72 ||
-           style==DeviceControlStyle::nokiaN90) {
-            const bool flip=style==DeviceControlStyle::nokiaN90;
-            const int top=flip ? 82 : 10,step=flip ? 60 : 46;
-            pad(176,top+(flip ? 65 : 52),flip ? 21 : 17);
-            for(int side=0;side<2;++side) {
-                auto x=[&](int u) {return side ? 352-u : u;};
-                const int a=x(10),b=x(flip ? 104 : 119);
-                const int h=flip ? 64 : 52;
-                for(int j=0;j<2;++j) {
-                    int y=top+h*j;
-                    if(j==0)add(2+side,{{a,y+20},{x(15),y+7},{x(29),y},{b,y},{b,y+h},{a,y+h}});
-                    else add(side,{{a,y},{b,y},{b,y+h},{a,y+h}});
-                }
-                if(flip)add(6-side,{{a,210},{x(120),210},{x(120),266},{a,266}});
-                else {
-                    add(4+side*20,{{a,114},{x(46),114},{x(46),206},{a,206}});
-                    add(6-side,{{a,206},{x(46),206},{x(46),293},{x(22),287},{x(13),278},{a,265}});
-                }
-            }
-            if(flip)add(4,{{120,210},{232,210},{232,266},{120,266}});
-            const int width=flip ? 112 : 86,base=flip ? 266 : 114;
-            for(int j=0;j<12;++j) {
-                const int x=176-width*3/2+(j%3)*width,y=base+(j/3)*step;
-                const int a=!flip && j%3!=0 ? 6 : 0,b=!flip && j%3!=2 ? 6 : 0;
-                add(12+j,{{x,y+a},{x+width,y+b},{x+width,y+b+step},{x,y+a+step}});
-            }
-            profile={352,flip ? 540 : 316,buttons,size_t(flip ? 24 : 25),{},0,{},style,0,flip ? 1 : 2};
-            if(style==DeviceControlStyle::nokiaN72)buttons[24].label="Music";
-            return;
+        for(int n=0;n<int(profile.count);++n) {
+            const int number=sideways && n>=12 ? n==16 ? 24 : n+13 : n;
+            auto& b=buttons[n];
+            b.key=KeyId((e ? keyIdGeofoxKeyboard : keyIdKeyboard)+number);
+            b.label=e && n>=12 ? e61[n-12] : e && n==5 ? "Mail" : e && n==6 ? "Function" : sideways && n>=12 && n<16 ? media[n-12] :
+                    n==24 && style==S::nokiaN72 ? "Music" : names[number];
+            b.icon=DeviceControlIcon::legend;
+            if(!traced.keys[n].line.empty())b.bounds=traced.keys[n].bounds();
         }
-        if(style==DeviceControlStyle::nokia6600) {
-            height=258;
-            pad(176,65,12);
-            add(0,{{8,4},{39,29},{48,70},{13,60}});
-            add(1,{{344,4},{313,29},{304,70},{339,60}});
-            add(2,{{44,28},{105,48},{122,62},{130,93},{54,72}});
-            add(3,{{308,28},{247,48},{230,62},{222,93},{298,72}});
-            add(4,{{14,65},{48,76},{60,141},{21,120}});
-            add(5,{{338,65},{304,76},{296,125},{332,105}});
-            add(6,{{23,126},{61,147},{69,197},{32,171}});
-            for(int j=0;j<4;++j) {
-                int y=94+38*j,x=54+j*9,z=130+j*3;
-                add(12+j*3,{{x,y-20},{z,y},{z+3,y+38},{x+9,y+18}});
-                add(13+j*3,{{z,y},{352-z,y},{349-z,y+38},{z+3,y+38}});
-                add(14+j*3,{{352-x,y-20},{352-z,y},{349-z,y+38},{343-x,y+18}});
-            }
-        } else if(style==DeviceControlStyle::nokia7610) {
-            height=292;
-            pad(176,56,14);
-            add(0,{{4,5},{40,5},{58,86},{6,97}});
-            add(1,{{310,5},{348,5},{348,84},{298,94}});
-            add(2,{{40,5},{119,5},{126,61},{58,86}});
-            add(3,{{234,5},{310,5},{302,47},{228,57}});
-            add(4,{{58,86},{126,61},{141,93},{81,155}});
-            add(5,{{228,57},{302,47},{295,94},{216,105}});
-            add(6,{{6,97},{58,86},{81,155},{15,187}});
-            add(12,{{81,155},{141,93},{153,105},{216,105},{198,153},{128,158}});
-            add(13,{{216,105},{295,94},{280,141},{198,153}});
-            add(14,{{295,94},{348,84},{348,130},{280,141}});
-            add(15,{{81,155},{128,158},{198,153},{165,199},{121,197},{94,178}});
-            add(16,{{198,153},{280,141},{263,188},{165,199}});
-            add(17,{{280,141},{348,130},{348,178},{263,188}});
-            add(18,{{47,172},{81,155},{94,178},{121,197},{165,199},{123,242},{86,225}});
-            add(19,{{165,199},{263,188},{243,235},{123,242}});
-            add(20,{{263,188},{348,178},{348,222},{243,235}});
-            add(21,{{15,187},{47,172},{86,225},{123,242},{85,279},{61,267},{42,249},{26,222}});
-            add(22,{{123,242},{243,235},{221,283},{137,286},{85,279}});
-            add(23,{{243,235},{348,222},{348,271},{221,283}});
-        } else if(style==DeviceControlStyle::nokia3650) {
-            height=330;
-            pad(176,105,15);
-            add(2,{{58,8},{134,10},{154,42},{90,36}});
-            add(3,{{294,8},{218,10},{198,42},{262,36}});
-            auto round=[&](int n,int x,int y,int r) {
-                add(n,{{x-r,y-r},{x+r,y+r}});
-                buttons[n].corner=r;
-            };
-            round(0,49,65,23);round(1,303,65,23);
-            round(6,35,117,16);round(5,317,117,16);
-            round(4,176,229,25);
-            add(21,{{106,149},{140,171},{140,195},{110,216}});
-            add(23,{{246,149},{212,171},{212,195},{242,216}});
-            for(int j=0;j<10;++j) {
-                auto point=[&](float a,int r) {
-                    return SDL_Point{176+int(std::lround(r*std::sin(a))),181+int(std::lround(r*std::cos(a)))};
-                };
-                const float a=(j-5)*0.455f,b=a+0.455f;
-                add(j==9 ? 22 : 12+j,{point(a,84),point(a,132),point((a+b)/2,132),point(b,132),point(b,84)});
-            }
-        } else {
-            height=496;shown=218;
-            pad(176,85,15);
-            add(2,{{72,24},{174,24},{174,38},{96,57}});
-            add(3,{{280,24},{178,24},{178,38},{256,57}});
-            add(4,{{39,66},{69,61},{95,122},{54,137}});
-            add(0,{{102,232},{169,235},{176,272},{128,268}});
-            add(1,{{250,232},{183,235},{176,272},{224,268}});
-            add(5,{{267,232},{319,220},{312,253},{258,269}});
-            add(6,{{85,232},{33,220},{40,253},{94,269}});
-            for(int j=0;j<4;++j) {
-                int y=281+47*j,x=39+j*7,z=123+j*4;
-                add(12+j*3,{{x,y-8},{z-20,y},{z,y+37},{x+9,y+26}});
-                add(13+j*3,{{z,y+2},{352-z,y+2},{334-z,y+39},{z+18,y+39}});
-                add(14+j*3,{{352-x,y-8},{372-z,y},{352-z,y+37},{343-x,y+26}});
-            }
-        }
-        profile={352,height,buttons,24,{},0,{},style,0,2,0,slide ? height-shown : 0};
+        tracedPadButtons(buttons,traced);
+        for(int n=0;n<int(profile.count);++n)
+            buttons[n].section=sideways ? DeviceControlSection::lid : shown && buttons[n].bounds.y>=shown ? DeviceControlSection::keyboard : DeviceControlSection::main;
     }
+    S60Layout(const S60Layout&)=delete;
 };
 inline const S60Layout& s60Layout(DeviceControlStyle s) {
     using S=DeviceControlStyle;
-    static const S60Layout a(S::nokia6600),b(S::nokia7610),c(S::nokia3650),d(S::nokia7650);
-    if(s==S::nokia6630) {static const S60Layout layout(s);return layout;}
-    if(s==S::nokia6680) {static const S60Layout layout(s);return layout;}
-    if(s==S::nokiaN70) {static const S60Layout layout(s);return layout;}
-    if(s==S::nokiaN72) {static const S60Layout layout(s);return layout;}
-    if(s==S::nokiaN90) {static const S60Layout layout(s);return layout;}
-    if(s==S::nokiaE61) {static const S60Layout layout(s);return layout;}
-    return s==S::nokia6600 ? a : s==S::nokia7610 ? b : s==S::nokia3650 ? c : d;
+    switch(s) {
+        case S::nokia7610: {static const S60Layout layout(s);return layout;}
+        case S::nokia3650: {static const S60Layout layout(s);return layout;}
+        case S::nokia7650: {static const S60Layout layout(s);return layout;}
+        case S::nokia6630: {static const S60Layout layout(s);return layout;}
+        case S::nokia6680: {static const S60Layout layout(s);return layout;}
+        case S::nokiaN70: {static const S60Layout layout(s);return layout;}
+        case S::nokiaN72: {static const S60Layout layout(s);return layout;}
+        case S::nokiaN90: {static const S60Layout layout(s);return layout;}
+        case S::nokiaE61: {static const S60Layout layout(s);return layout;}
+        case S::nokiaN93: {static const S60Layout layout(s);return layout;}
+        case S::nokiaN93Twist: {static const S60Layout layout(s);return layout;}
+        case S::nokiaN95: {static const S60Layout layout(s);return layout;}
+        case S::nokiaN95Black: {static const S60Layout layout(s);return layout;}
+        case S::nokiaN95Media: {static const S60Layout layout(s);return layout;}
+        case S::nokiaN95BlackMedia: {static const S60Layout layout(s);return layout;}
+        default: {static const S60Layout layout(S::nokia6600);return layout;}
+    }
+}
+// Sharp's Zauruses with their keys under the screen, traced from straight-on photos: the SL-5500, the SL-B500
+// and SL-5600, the SL-6000L and the SL-A300. All but the SL-A300 slide a keyboard out between the screen and the bar.
+constexpr KeyTrace zaurus5500Map{0.243f,0,-30.9f,0,0.243f,42.9f}, zaurus5500KeyboardMap{0.155f,0,-11.4f,0,0.145f,-30.7f};
+constexpr KeyTrace zaurus6000AppMap{0.47f,0,-77.25f,0,0.47f,66.7f}, zaurus6000Map{0.47f,0,-77.25f,0,0.47f,39.9f};
+constexpr KeyTrace zaurus6000KeyboardMap{0.2286f,0,0,0,0.2f,-11}, zaurusA300Map{0.19f,0,-18.2f,0,0.19f,-4.4f};
+constexpr int zaurusKeyboardKeys=37;
+struct ZaurusFrontLayout {
+    std::vector<DeviceButton> buttons;
+    TracedKeys traced;
+    DeviceControlProfile profile{};
+    int keyboard=0;                            // the first keyboard key, 0 for none
+
+    explicit ZaurusFrontLayout(DeviceControlStyle style) {
+        using S=DeviceControlStyle;
+        using I=DeviceControlIcon;
+        using namespace zaurus;
+        auto& t=traced;
+        auto add=[&](KeyId key,const char* label,I icon,const KeyOutline& o,DeviceControlSection section=DeviceControlSection::main) {
+            t.keys.push_back(o);
+            buttons.push_back({key,o.line.empty() ? SDL_Rect{} : o.bounds(),label,icon,0,section});
+        };
+        auto pad=[&](float x,float y,float r,float inner) {
+            const int n=int(buttons.size());
+            t.pad={n,n+1,n+2,n+3,n+4};
+            t.padX=x;t.padY=y;t.padR=r;t.padInner=inner;
+            add(keyIdUp,"Up",I::up,{});add(keyIdDown,"Down",I::down,{});
+            add(keyIdLeft,"Left",I::left,{});add(keyIdRight,"Right",I::right,{});
+            add(keyIdSelect,style==S::tosa ? "Centre" : "Select",I::select,{});
+            tracedPadButtons(buttons.data(),t);
+        };
+        // The three keyboards have the same keys in the same order, a row of 7 under three of 10.
+        auto keys=[&](const KeyTrace& m,const float (&at)[zaurusKeyboardKeys][2],float w,float h,float power) {
+            // Letters in key order; the gaps are the keys named below.
+            static constexpr char letters[]="QWERTYUIOPASDFGHJKL  ZXCVBNM";
+            static const auto names=[] {
+                std::array<std::array<char,2>,26> n{};
+                for(int i=0;i<26;++i)n[i][0]=char('A'+i);
+                return n;
+            }();
+            keyboard=int(buttons.size());
+            const bool sixth=style==S::tosa,us=style==S::collie || style==S::zaurus5600;
+            auto id=[&](SDL_Scancode scan,KeyId key) {return sixth ? tosaKeyboardKey(scan) : key;};
+            for(int i=0;i<zaurusKeyboardKeys;++i) {
+                const float x=at[i][0],y=at[i][1];
+                const float half=i<30 ? sixth && i==29 ? 86.f : w : i==33 ? (sixth ? 215.f : 170.f) : sixth ? 92.f : 66.f;
+                const auto k=i<30 || sixth ? m.oval(x,y,half,h,i<30 ? power : i==33 ? 26.f : 11.f) : m.oval(x,y,half,42,i==33 ? 7.f : 3.2f);
+                KeyId key;
+                const char* label;
+                if(i<28 && letters[i]!=' ') {
+                    const char c=letters[i];
+                    label=names[c-'A'].data();
+                    key=id(SDL_Scancode(SDL_SCANCODE_A+c-'A'),collieLetterKey(c));
+                } else switch(i) {
+                    case 19: key=id(SDL_SCANCODE_BACKSPACE,collieKeyBackspace);label="Backspace";break;
+                    case 20: key=id(SDL_SCANCODE_LSHIFT,collieKeyShift);label="Shift";break;
+                    case 28: key=id(SDL_SCANCODE_COMMA,collieKeyComma);label=",";break;
+                    case 29: key=id(SDL_SCANCODE_RSHIFT,collieKeyRightShift);label=us ? "Shift" : ".";break;
+                    case 30: key=id(SDL_SCANCODE_LALT,collieKeyFn);label="Fn";break;
+                    case 31: key=id(SDL_SCANCODE_TAB,collieKeyTab);label="Tab";break;
+                    case 32: key=id(SDL_SCANCODE_SLASH,collieKeySlash);label=us ? "/" : "Characters";break;
+                    case 33: key=id(SDL_SCANCODE_SPACE,collieKeySpace);label="Space";break;
+                    case 34: key=id(SDL_SCANCODE_APOSTROPHE,collieKeyApostrophe);label=us ? "'" : "Full or half width";break;
+                    case 35: key=id(SDL_SCANCODE_PERIOD,collieKeyPeriod);label=us ? "." : "-";break;
+                    default: key=id(SDL_SCANCODE_RETURN,collieKeyReturn);label="Enter";break;
+                }
+                add(key,label,I::legend,k,DeviceControlSection::keyboard);
+            }
+        };
+        if(style==S::a300) {
+            constexpr auto& m=zaurusA300Map;
+            auto box=[&](float x0,float y0,float x1,float y1,float r) {
+                return m.outline({{x0,y0,r},{x1,y0,r},{x1,y1,r},{x0,y1,r}},(x0+x1)/2,(y0+y1)/2);
+            };
+            add(keyIdHard1,"Home",I::home,box(160,137,352,337,1.2f));
+            add(keyIdHard4,"Cancel",I::back,box(352,137,542,337,1.2f));
+            add(keyIdHard3,"OK",I::ok,box(913,137,1104,337,1.2f));
+            add(keyIdHard2,"Menu",I::menu,box(1104,137,1295,337,1.2f));
+            const auto middle=m.at(727.5f,236.5f);
+            t.nav=box(590,98,865,375,2);
+            t.select=box(679,189,776,284,2);
+            pad(middle.x,middle.y,26.3f,9.2f);
+            // The recessed strip and the two plates.
+            t.body.push_back(m.outline({{135,113,2.6f},{545,113,1},{545,60,2.6f},{910,60,2.6f},{910,113,1},{1320,113,2.6f},
+                {1320,365,2.6f},{910,365,1},{910,415,2.6f},{545,415,2.6f},{545,365,1},{135,365,2.6f}},727,236));
+            t.body.push_back(box(160,137,542,337,1.4f));
+            t.body.push_back(box(913,137,1295,337,1.4f));
+            profile={240,82,buttons.data(),buttons.size(),{},0,{},style};
+        } else if(style==S::tosa) {
+            constexpr auto& a=zaurus6000AppMap;
+            constexpr auto& m=zaurus6000Map;
+            // Each outer pair is one capsule, split down its middle.
+            auto capsule=[](const KeyTrace& m,float x0,float y0,float x1,float y1,float left,float right) {
+                return m.outline({{x0,y0,left},{x1,y0,right},{x1,y1,right},{x0,y1,left}},(x0+x1)/2,(y0+y1)/2);
+            };
+            add(keyIdHard1,"Calendar",I::legend,capsule(a,200,237,374,307,16,2.5f));
+            add(keyIdHard2,"Address",I::legend,capsule(a,379,237,555,307,2.5f,16));
+            add(keyIdHome,"Home",I::legend,capsule(a,582,237,768,307,16,16));
+            add(keyIdHard3,"Menu",I::legend,capsule(a,795,237,971,307,16,2.5f));
+            add(keyIdHard4,"Mail",I::legend,capsule(a,976,237,1150,307,2.5f,16));
+            add(keyIdVoice,"Record",I::legend,capsule(m,318,378,502,440,14,14));
+            add(tosaKeyboardKey(SDL_SCANCODE_F5),"Light / Rotate",I::legend,capsule(m,848,378,1032,440,14,14));
+            add(keyIdBack,"Cancel",I::legend,capsule(m,203,523,458,600,18,18));
+            add(tosaKeyboardKey(SDL_SCANCODE_INSERT),"OK",I::legend,capsule(m,892,523,1147,600,18,18));
+            pad(240,m.at(675,562).y,75,31);
+            float at[zaurusKeyboardKeys][2];
+            for(int i=0;i<10;++i) {
+                at[i][0]=162+190.5f*i;at[i][1]=195;
+                at[10+i][0]=204+190.5f*i;at[10+i][1]=385;
+                at[20+i][0]=i<9 ? 162+190.5f*i : 1905.f;at[20+i][1]=575;
+            }
+            constexpr float foot[7]={188,430,675,1045,1415,1660,1905};
+            for(int i=0;i<7;++i) {at[30+i][0]=foot[i];at[30+i][1]=765;}
+            keys(zaurus6000KeyboardMap,at,68,65,7);
+            profile={480,387,buttons.data(),buttons.size(),{},0,{},style,0,1,0,168};
+            profile.keyboardTop=0;
+        } else {
+            constexpr auto& m=zaurus5500Map;
+            constexpr float c=621;
+            const auto cancel=m.outline({{405,508,2.6f},{411,649,4.2f},{310,611},{212,555,3.2f},{290,519}},340,565);
+            add(keyIdHard1,"Calendar",I::calendar,m.circle(220,405,13.4f));
+            add(keyIdHard2,"Address Book",I::contacts,m.circle(375,380,13.4f));
+            add(keyIdHard3,"Menu",I::menu,m.circle(2*c-375,380,13.4f));
+            add(keyIdHard4,"Mail",I::inbox,m.circle(2*c-220,405,13.4f));
+            // Home's foot is cut to a curve round the pad.
+            add(keyIdHome,"Home",I::home,m.outline(keyBothSides({{523,282,1.4f},{719,282,1.4f},{719,406,1.2f},{670,384},{c,377}},c),c,325));
+            add(keyIdPower,"Cancel / On-Off",I::power,cancel);
+            add(collieKeyOk,"OK",I::ok,keyMirrored(cancel,120));
+            pad(120,m.at(c,560).y,40.6f,18.5f);
+            constexpr float at[zaurusKeyboardKeys][2]={{187,376},{332,351},{480,328},{626,312},{771,305},{917,305},{1061,312},{1206,328},{1353,347},{1502,372},
+                {206,520},{351,494},{496,472},{640,458},{785,451},{932,451},{1078,458},{1224,472},{1369,494},{1516,520},
+                {190,668},{334,640},{481,620},{628,605},{773,598},{917,598},{1062,605},{1209,618},{1353,638},{1503,665},
+                {215,811},{394,777},{571,755},{853,745},{1132,755},{1311,777},{1490,809}};
+            keys(zaurus5500KeyboardMap,at,53,47,3);
+            // The bar's face under its curved strip, then the keyboard's plate.
+            t.body.push_back(m.outline({{60,334,0},{240,285},{440,260},{c,254},{802,260},{1002,285},{1182,334,0},{1182,1300,0},{60,1300,0}},c,700));
+            constexpr KeyTrace strip{1,0,0,0,1,0};
+            t.body.push_back(strip.outline({{-6,-60,0},{246,-60,0},{246,100,0},{190,92},{120,89},{50,92},{-6,100,0}},120,40));
+            profile={240,226,buttons.data(),buttons.size(),{},0,{},style,0,1,0,100};
+            profile.keyboardTop=0;
+        }
+    }
+    ZaurusFrontLayout(const ZaurusFrontLayout&)=delete;
+};
+inline const ZaurusFrontLayout* zaurusFrontLayout(DeviceControlStyle s) {
+    using S=DeviceControlStyle;
+    switch(s) {
+        case S::collie: {static const ZaurusFrontLayout layout(s);return &layout;}
+        case S::zaurusB500: {static const ZaurusFrontLayout layout(s);return &layout;}
+        case S::zaurus5600: {static const ZaurusFrontLayout layout(s);return &layout;}
+        case S::tosa: {static const ZaurusFrontLayout layout(s);return &layout;}
+        case S::a300: {static const ZaurusFrontLayout layout(s);return &layout;}
+        default: return nullptr;
+    }
+}
+// The CLIÉs drawn from traced keys. Their jog column's keys keep their plain bounds (paintClieColumn), so they have no
+// outline here.
+inline bool clieNr70Style(DeviceControlStyle s) {
+    using S=DeviceControlStyle;
+    return s==S::nr70 || s==S::nr70v || s==S::nr70Tablet || s==S::nr70vTablet;
+}
+inline bool clieTracedStyle(DeviceControlStyle s) {return s==DeviceControlStyle::sj33 || clieNr70Style(s);}
+// Photo pixels to strip units: the SJ33's front, then the NR70's app keys and keyboard.
+constexpr KeyTrace sj33Map{1.24f,0,-114,0,1.24f,-994.9f};
+constexpr KeyTrace nr70KeysMap{0.625f,0,-26.9f,0,0.625f,-614.6f}, nr70KeyboardMap{0.4486f,0,3,0,0.4486f,167.8f};
+// The NR70's hinge row, which is all that shows with the screen turned over the keyboard.
+constexpr int nr70Hinge=58, nr70Height=358;
+struct ClieTracedLayout {
+    std::vector<DeviceButton> buttons;
+    TracedKeys traced;
+    DeviceControlProfile profile{};
+    int keyboard=0, capture=-1, camera=-1;     // button numbers, -1 for none
+
+    explicit ClieTracedLayout(DeviceControlStyle style) {
+        using S=DeviceControlStyle;
+        using I=DeviceControlIcon;
+        constexpr KeyTrace strip{1,0,0,0,1,0};
+        auto& t=traced;
+        auto add=[&](KeyId key,const char* label,I icon,const KeyOutline& o) {
+            t.keys.push_back(o);
+            buttons.push_back({key,o.bounds(),label,icon});
+        };
+        auto tab=[&](const DeviceButton& b) {t.keys.push_back({});buttons.push_back(b);};
+        auto plate=[&](float x,float y,float w,float h,float r) {
+            return strip.outline({{x,y,r},{x+w,y,r},{x+w,y+h,r},{x,y+h,r}},x+w*0.5f,y+h*0.5f);
+        };
+        // The upper or lower part of a disc, from side*gap off its middle, less a disc of radius inner.
+        auto half=[&](float cx,float cy,float r,float inner,float gap,int side) {
+            KeyCurve c;
+            const float a=std::asin(gap/r);
+            for(int i=0;i<=36;++i) {
+                const float v=a+(3.14159265f-2*a)*i/36;
+                c.push_back({cx+r*std::cos(v),cy+side*r*std::sin(v)});
+            }
+            if(inner>gap) {
+                const float b=std::asin(gap/inner);
+                for(int i=24;i>=0;--i) {
+                    const float v=b+(3.14159265f-2*b)*i/24;
+                    c.push_back({cx+inner*std::cos(v),cy+side*inner*std::sin(v)});
+                }
+            }
+            return KeyOutline(c,cx,cy+side*(r+std::max(inner,gap))*0.5f);
+        };
+        if(style==S::sj33) {
+            constexpr float y=837;
+            add(keyIdHard1,"Date Book",I::clieDate,sj33Map.circle(118,y,13.9f));
+            add(keyIdHard2,"Address",I::cliePhone,sj33Map.circle(166,y,13.9f));
+            const auto c=sj33Map.at(221,y);
+            add(keyIdUp,"Up",I::up,half(c.x,c.y,29.8f,14.6f,1.3f,-1));
+            add(keyIdDown,"Down",I::down,half(c.x,c.y,29.8f,14.6f,1.3f,1));
+            add(keyIdHard3,"To Do",I::clieTasks,sj33Map.circle(276,y,13.9f));
+            add(keyIdHard4,"Memo Pad",I::clieMemo,sj33Map.circle(324,y,13.9f));
+            for(int i=0;i<4;++i)tab(clieJogKey(i,-416));
+            tab({keyIdHold,{-34,-242,30,24},"Hold",I::wireless,7,DeviceControlSection::sideTab});
+            tab({keyIdPower,{-34,-212,30,24},"Power",I::power,7,DeviceControlSection::sideTab});
+            profile={320,88,buttons.data(),buttons.size(),{},0,{},style,0.5f,1,0,0,clieJogTab(-416,236),clieJogWidth,0,0,120};
+            return;
+        }
+        const bool camera=style==S::nr70v || style==S::nr70vTablet,tablet=style==S::nr70Tablet || style==S::nr70vTablet;
+        // The hinge: its left knuckle turns the screen, and the power switch slides on the barrel.
+        add(keyIdRedwoodSwivel,"Swivel screen",I::rotate,plate(5,5,38,45,5));
+        add(keyIdPower,"Power",I::power,plate(186,20,60,18,9));
+        if(!tablet) {
+            add(keyIdHard1,"Date Book",I::clieDate,nr70KeysMap.circle(172,1121,15.4f));
+            add(keyIdHard2,"Address",I::cliePhone,nr70KeysMap.circle(236,1203,15.4f));
+            const auto c=nr70KeysMap.at(299,1121);
+            add(keyIdUp,"Up",I::up,half(c.x,c.y,21,0,3.6f,-1));
+            add(keyIdDown,"Down",I::down,half(c.x,c.y,21,0,3.6f,1));
+            add(keyIdHard3,"To Do",I::clieTasks,nr70KeysMap.circle(362,1203,15.4f));
+            add(keyIdHard4,"Memo Pad",I::clieMemo,nr70KeysMap.circle(426,1121,15.4f));
+            keyboard=int(buttons.size());
+            // Physical order, as matrix numbers: round keys, then pills by their ends.
+            const KeyTrace& m=nr70KeyboardMap;
+            auto round=[&](int index,const char* label,float x,float y) {
+                add(redwoodKey(index/7,index%7),label,I::legend,m.circle(x,y,12));
+            };
+            auto pill=[&](int index,const char* label,float x0,float x1,float y) {
+                const auto a=m.at(x0,y),b=m.at(x1,y);
+                add(redwoodKey(index/7,index%7),label,I::legend,plate(a.x,a.y-12,b.x-a.x,24,12));
+            };
+            using Entry=std::pair<int,const char*>;
+            auto row=[&](float x,float pitch,float y,std::initializer_list<Entry> keys) {
+                for(const auto& [index,label]:keys) {round(index,label,x,y);x+=pitch;}
+            };
+            row(53,66.35f,41,{{1,"Q"},{2,"W"},{3,"E"},{4,"R"},{5,"T"},{8,"Y"},{9,"U"},{10,"I"},{11,"O"},{12,"P"}});
+            row(78,68.3f,125,{{15,"A"},{16,"S"},{17,"D"},{18,"F"},{19,"G"},{6,"H"},{13,"J"},{20,"K"},{27,"L"}});
+            row(78,68.3f,209,{{7,"Tab"},{22,"Z"},{23,"X"},{24,"C"},{25,"V"},{26,"B"},{29,"N"},{30,"M"},{41,"BS"}});
+            row(78,68.3f,293,{{14,"Ctrl"},{28,"Fn"},{35,"Alt"},{37,","},{32,"."},{31,";"},{33,"PgUp"}});
+            pill(40,"Enter",529,651,293);
+            pill(0,"Shift",51,173,379);
+            pill(36,"Space",222,344,379);
+            row(419,68.3f,379,{{38,"Left"},{34,"PgDn"},{39,"Right"},{21,"Caps"}});
+            t.body.push_back(plate(5,170,310,184,8));
+        }
+        if(camera) {
+            // The camera turns with the ribbed roller, and the stub on the hinge's right end takes a picture.
+            this->camera=int(buttons.size());
+            add(keyIdCameraRotate,"Rotate camera",I::rotate,plate(62,8,39,42,1.5f));
+            capture=int(buttons.size());
+            add(keyIdCapture,"Capture",I::media,plate(302,11,13,33,4));
+        }
+        for(int i=0;i<4;++i)tab(clieJogKey(i,-452));
+        tab({keyIdHold,{-34,-278,30,26},"Hold",I::wireless,7,DeviceControlSection::sideTab});
+        profile={320,tablet ? nr70Hinge : nr70Height,buttons.data(),buttons.size(),{},0,{},style,0.5f,1,0,0,
+                 clieJogTab(-452,208),clieJogWidth};
+    }
+    ClieTracedLayout(const ClieTracedLayout&)=delete;
+};
+inline const ClieTracedLayout& clieTracedLayout(DeviceControlStyle s) {
+    using S=DeviceControlStyle;
+    switch(s) {
+        case S::nr70: {static const ClieTracedLayout layout(s);return layout;}
+        case S::nr70v: {static const ClieTracedLayout layout(s);return layout;}
+        case S::nr70Tablet: {static const ClieTracedLayout layout(s);return layout;}
+        case S::nr70vTablet: {static const ClieTracedLayout layout(s);return layout;}
+        default: {static const ClieTracedLayout layout(S::sj33);return layout;}
+    }
+}
+// The classic Palms, Pilot to i705, drawn from traced keys: the photos' body width at the key row is the strip's 320
+// units. Each family's shapes are measured on one body and shared by the models built on it.
+enum class PalmFamily { none, pilot, iii, iiic, v, m100, m125, m500, i705 };
+inline PalmFamily palmFamily(DeviceControlStyle s) {
+    using S=DeviceControlStyle;
+    switch(s) {
+        case S::pilot: case S::pilotPersonal: case S::pilotEarly: return PalmFamily::pilot;
+        case S::iii: case S::iiix: case S::iiie: case S::iiixe: case S::palmVII: case S::trgPro: return PalmFamily::iii;
+        case S::iiic: return PalmFamily::iiic;
+        case S::v: case S::vx: return PalmFamily::v;
+        case S::m100: case S::m105: return PalmFamily::m100;
+        case S::m125: case S::m130: return PalmFamily::m125;
+        case S::m500: case S::c500: case S::m505: case S::m515: case S::m520: return PalmFamily::m500;
+        case S::i705: return PalmFamily::i705;
+        default: return PalmFamily::none;
+    }
+}
+struct PalmLayout {
+    std::vector<DeviceButton> buttons;
+    TracedKeys traced;
+    DeviceControlProfile profile{};
+    // The traced body's parts: the four app keys' dishes from 0, what the scroll keys sit in, the front's edge and on
+    // the m100s the plate or the line on it.
+    static constexpr int housing=4, front=5, plate=6;
+
+    explicit PalmLayout(DeviceControlStyle style) {
+        using F=PalmFamily;
+        using I=DeviceControlIcon;
+        const auto family=palmFamily(style);
+        constexpr float c=160;
+        constexpr KeyTrace m{1,0,0,0,1,0};
+        auto& t=traced;
+        auto add=[&](KeyId key,const char* label,I icon,const KeyOutline& o) {
+            t.keys.push_back(o);
+            buttons.push_back({key,o.bounds(),label,icon});
+        };
+        // A shape the same both sides of the middle, from its right half.
+        auto both=[&](KeyCurve half,float y) {return m.outline(keyBothSides(std::move(half),c),c,y);};
+        // The app keys, the outer pair out units from the middle at y0 and the inner pair in units at y1.
+        auto apps=[&](float out,float y0,float in,float y1,float w,float h,float dishW,float dishH,bool memo) {
+            const float x[4]={c-out,c-in,c+in,c+out},y[4]={y0,y1,y1,y0};
+            const bool web=family==F::i705;
+            const KeyId ids[4]={keyIdHard1,keyIdHard2,keyIdHard3,keyIdHard4};
+            const char* labels[4]={"Date Book","Address",web ? "Web" : "To Do",web ? "MultiMail" : memo ? "Memo Pad" : "Note Pad"};
+            const I icons[4]={I::calendar,I::phone,web ? I::web : I::tasks,web ? I::inbox : memo ? I::memo : I::notes};
+            for(int i=0;i<4;++i) {
+                add(ids[i],labels[i],icons[i],m.oval(x[i],y[i],w,h,2));
+                t.body.push_back(m.oval(x[i],y[i],dishW,dishH,2));
+            }
+        };
+        auto scroll=[&](const KeyOutline& up,const KeyOutline& down) {
+            add(keyIdUp,"Up",I::up,up);
+            add(keyIdDown,"Down",I::down,down);
+        };
+        auto power=[&](const KeyOutline& o) {add(keyIdPower,"Power",I::power,o);};
+        // The front down to its lower edge, given from the middle out.
+        auto front=[&](KeyCurve edge) {
+            KeyCurve half{{c,-60}};
+            half[0].r=0;half.push_back({322,-60,0});
+            for(size_t i=edge.size();i--;)half.push_back(edge[i]);
+            t.body.push_back(both(half,20));
+        };
+        int height=110;
+        switch(family) {
+            case F::pilot:
+                height=108;
+                apps(107.6f,48,52.2f,47.7f,16.8f,16.8f,23.6f,23.6f,true);
+                scroll(both({{c,31},{168,31.7f},{177.5f,34,2.4f},{178.2f,47.6f,2},{c,47.6f}},40),
+                       both({{c,64.3f},{178.2f,64.3f,2},{177.5f,78.6f,2.4f},{168,81.2f},{c,82}},73));
+                power(m.outline({{1.5f,33,2},{18.5f,33,2.5f},{18.5f,61,2.5f},{1.5f,61,2}},10,47));
+                // The front's lower edge sweeps down over the base from under power.
+                t.body.push_back(both({{c,26},{181,28,5},{182,49,3},{182,64,3},{181,85,5},{c,87}},56));
+                t.body.push_back(m.outline({{-2,-60,0},{322,-60,0},{322,81,0},{306,86.5f},{275,95},{237,101.5f},{195,105},{146,103},
+                                            {110,95.5f},{74,84.5f},{45,77.5f},{20,75.2f},{-2,75,0}},c,20));
+                break;
+            case F::iii: {
+                apps(107.2f,54.4f,49.6f,57.4f,16.7f,19.6f,23.8f,26.4f,true);
+                scroll(both({{c,29.6f},{170.4f,33.9f},{174.7f,44.3f},{171.3f,54.4f},{168.3f,63,0}},45),
+                       both({{168.3f,63,0},{171.3f,72.2f},{174.7f,82.2f},{170.4f,92.6f},{c,96.9f}},82));
+                power(m.outline({{1.5f,35.5f,1.5f},{19.5f,34.5f,2.5f},{20.6f,72.5f,2.5f},{1.5f,73.5f,1.5f}},10,54));
+                t.body.push_back(both({{c,29.6f},{170.4f,33.9f},{174.7f,44.3f},{171.3f,54.4f},{168.3f,63},{171.3f,72.2f},
+                                       {174.7f,82.2f},{170.4f,92.6f},{c,96.9f}},63));
+                front({{c,108.6f},{240,107.6f},{296,103},{322,92,0}});
+                break;
+            }
+            case F::iiic:
+                height=96;
+                apps(104.6f,29.3f,48.4f,32.7f,16.4f,21.4f,22.6f,26.6f,true);
+                scroll(m.oval(c,18.4f,15.7f,12.3f,2.2f),m.oval(c,59,15.7f,12.3f,2.2f));
+                power(m.outline({{1.2f,9,1.5f},{16.4f,8.5f,2.5f},{17,50.5f,2.5f},{1.2f,50,1.5f}},8,30));
+                t.body.push_back(both({{c,2.6f},{174,6.6f},{179.2f,18},{175,30},{172.6f,38.7f},{175,47},{179.2f,59.4f},{174,71},{c,75}},38));
+                front({{c,94.4f},{240,93.2f},{298,89},{322,80,0}});
+                break;
+            case F::v: {
+                apps(109.2f,42.5f,52.9f,53,17.5f,15,22,19.2f,true);
+                scroll(both({{c,27},{170.6f,30},{176.4f,39.4f},{175.6f,49},{172.6f,59,0}},42),
+                       both({{172.6f,59,0},{175.8f,69},{177.2f,78.6f},{171.4f,88.4f},{c,91.6f}},76));
+                t.body.push_back(both({{c,27},{170.6f,30},{176.4f,39.4f},{175.6f,49},{172.6f,59},{175.8f,69},{177.2f,78.6f},
+                                       {171.4f,88.4f},{c,91.6f}},59));
+                front({{c,109},{220,105.5f},{280,94},{322,80,0}});
+                break;
+            }
+            case F::m100:
+            case F::m125: {
+                const bool plain=family==F::m100;
+                height=154;
+                if(plain) {
+                    apps(109,62,59,84,15.2f,15.2f,20.9f,20.9f,false);
+                    scroll(both({{c,42},{169.4f,45},{174.4f,55},{175,74.4f,3},{c,74.4f}},60),
+                           both({{c,83.4f},{175,83.4f,3},{174.4f,102.6f},{169.4f,112.6f},{c,115.6f}},98));
+                    t.body.push_back(m.outline({{138.4f,34,21},{181.6f,34,21},{181.6f,124,21},{138.4f,124,21}},c,79));
+                } else {
+                    apps(110.2f,62,59.6f,83.6f,15.9f,15.9f,21,21,false);
+                    scroll(both({{c,42.2f},{170,45.4f},{175.2f,55},{175.8f,75.2f,3},{c,75.2f}},60),
+                           both({{c,83.7f},{175.8f,83.7f,3},{175.2f,104},{170,113.6f},{c,116.8f}},99));
+                    t.body.push_back(both({{c,32.8f},{175,36.4f},{184.4f,49},{184.8f,62},{182.4f,79.4f},{184.8f,97},{184.4f,110},{175,122.4f},{c,126}},79));
+                }
+                front({{c,153},{205,148.5f},{250,134},{284,113},{308,86},{322,50,0}});
+                if(plain)
+                    // The moulded line round the window's surround and the scroll keys.
+                    t.body.push_back(both({{c,-60,0},{294,-60,0},{293,-8},{286,12},{264,34},{232,48.4f},{191,54.6f,4},{191,100,0},{189,115},{178,127.6f},{c,132}},20));
+                else
+                    t.body.push_back(both({{c,-60,0},{282,-60,0},{282,-2},{293,26},{299,58},{293,86},{268,114},{225,135.5f},{c,144.4f}},20));
+                break;
+            }
+            case F::m500:
+                height=100;
+                apps(112,46.4f,54,54.6f,16.4f,13.2f,20.8f,17.4f,false);
+                scroll(m.oval(c,43.6f,13,10.2f,2),m.oval(c,70.6f,13,10.2f,2));
+                {
+                    const float r=style==DeviceControlStyle::c500 ? 11 : 17;
+                    t.body.push_back(m.outline({{139.6f,26.4f,r},{180.4f,26.4f,r},{180.4f,87.8f,r},{139.6f,87.8f,r}},c,57));
+                }
+                front({{c,98.6f},{220,95.4f},{280,85.4f},{322,73.6f,0}});
+                break;
+            default:
+                height=116;
+                apps(104,50,50,55.4f,18.5f,18.5f,22.4f,22.4f,false);
+                scroll(m.circle(c,42.4f,13.7f),m.circle(c,79.8f,13.7f));
+                t.body.push_back(m.outline({{142,24.4f,18},{178,24.4f,18},{178,97.8f,18},{142,97.8f,18}},c,61));
+                front({{c,114.4f},{230,111.4f},{290,100},{322,82,0}});
+                break;
+        }
+        profile={320,height,buttons.data(),buttons.size(),{0,0,0,0},0,{0,0,0,0},style,0.5f,style==DeviceControlStyle::m520 ? 1 : 2};
+    }
+    PalmLayout(const PalmLayout&)=delete;
+};
+inline const PalmLayout* palmLayout(DeviceControlStyle s) {
+    using S=DeviceControlStyle;
+    switch(s) {
+        case S::pilot: {static const PalmLayout layout(s);return &layout;}
+        case S::pilotPersonal: {static const PalmLayout layout(s);return &layout;}
+        case S::pilotEarly: {static const PalmLayout layout(s);return &layout;}
+        case S::iii: {static const PalmLayout layout(s);return &layout;}
+        case S::iiix: {static const PalmLayout layout(s);return &layout;}
+        case S::iiie: {static const PalmLayout layout(s);return &layout;}
+        case S::iiixe: {static const PalmLayout layout(s);return &layout;}
+        case S::palmVII: {static const PalmLayout layout(s);return &layout;}
+        case S::trgPro: {static const PalmLayout layout(s);return &layout;}
+        case S::iiic: {static const PalmLayout layout(s);return &layout;}
+        case S::v: {static const PalmLayout layout(s);return &layout;}
+        case S::vx: {static const PalmLayout layout(s);return &layout;}
+        case S::m100: {static const PalmLayout layout(s);return &layout;}
+        case S::m105: {static const PalmLayout layout(s);return &layout;}
+        case S::m125: {static const PalmLayout layout(s);return &layout;}
+        case S::m130: {static const PalmLayout layout(s);return &layout;}
+        case S::m500: {static const PalmLayout layout(s);return &layout;}
+        case S::c500: {static const PalmLayout layout(s);return &layout;}
+        case S::m505: {static const PalmLayout layout(s);return &layout;}
+        case S::m515: {static const PalmLayout layout(s);return &layout;}
+        case S::m520: {static const PalmLayout layout(s);return &layout;}
+        case S::i705: {static const PalmLayout layout(s);return &layout;}
+        default: return nullptr;
+    }
+}
+// The Acer s11, HandEra 330, Legend P168 and Tungsten W, drawn from traced keys: a body's width at its keys is the
+// strip's.
+constexpr KeyTrace handera330Map{0.1574f,0,-11.43f,0,0.1574f,-30.7f};
+struct PalmOsLayout {
+    std::vector<DeviceButton> buttons;
+    TracedKeys traced;
+    DeviceControlProfile profile{};
+    // The body's parts. The front's lower edge comes first, then the s11's rocker and its chrome frame, the 330's
+    // textured lobes, or the P168's four dishes, its rocker and the groove round it.
+    static constexpr int front=0, rocker=1, frame=2, lobes=1, dishes=3;
+
+    explicit PalmOsLayout(DeviceControlStyle style) {
+        using S=DeviceControlStyle;
+        using I=DeviceControlIcon;
+        constexpr KeyTrace m{1,0,0,0,1,0};
+        auto& t=traced;
+        auto add=[&](KeyId key,const char* label,I icon,const KeyOutline& o) {
+            t.keys.push_back(o);
+            buttons.push_back({key,o.bounds(),label,icon});
+        };
+        auto tab=[&](const DeviceButton& b) {t.keys.push_back({});buttons.push_back(b);};
+        const float c=style==S::acerS11 || style==S::tungstenW ? 160 : 120;
+        auto both=[&](KeyCurve half,float y) {return m.outline(keyBothSides(std::move(half),c),c,y);};
+        // The front down to its lower edge, given from the middle out. It runs on past the bar's sides, under a jog column.
+        auto front=[&](KeyCurve edge) {
+            KeyCurve half{{c,-80,0},{edge.back().x,-80,0}};
+            for(size_t i=edge.size();i--;)half.push_back(edge[i]);
+            t.body.push_back(both(half,20));
+        };
+        auto apps=[&](const std::array<KeyOutline,4>& o,const char* third,const char* fourth) {
+            add(keyIdHard1,"Date Book",I::calendar,o[0]);
+            add(keyIdHard2,"Address",I::phone,o[1]);
+            add(keyIdHard3,third,style==S::tungstenW ? I::inbox : I::tasks,o[2]);
+            add(keyIdHard4,fourth,style==S::tungstenW ? I::web : I::memo,o[3]);
+        };
+        switch(style) {
+            case S::acerS11: {
+                front({{c,113.4f},{225,110.4f},{285,102},{322,91,0}});
+                const auto outer=m.outline({{18.5f,23.6f},{34,25.6f},{66.6f,30.2f,1.2f},{66.6f,48.6f,1.2f},{42,45.8f},{23.5f,42.2f},{13.8f,36},{11.2f,28.4f}},42,35.6f);
+                const auto inner=m.outline({{69.8f,30.6f,1.2f},{131.5f,34,1.2f},{132.5f,53.4f,1.2f},{69.8f,49,1.2f}},100,42.2f);
+                apps({outer,inner,keyMirrored(inner,c),keyMirrored(outer,c)},"To Do","Memo Pad");
+                constexpr float split=56;
+                add(keyIdUp,"Up",I::up,both({{c,20.6f},{174,21},{179.4f,23.2f,2.6f},{177.2f,38},{176.2f,split,0}},38));
+                add(keyIdDown,"Down",I::down,both({{176.2f,split,0},{177.4f,73},{180.6f,88.4f,2.6f},{173,91.4f},{c,92.2f}},74));
+                t.body.push_back(both({{c,20.6f},{174,21},{179.4f,23.2f,2.6f},{177.2f,38},{176.2f,split},{177.4f,73},{180.6f,88.4f,2.6f},{173,91.4f},{c,92.2f}},split));
+                t.body.push_back(both({{c,17.2f},{177,17.4f},{189.4f,18.6f,1.4f},{185.8f,36},{184.6f,split},{185.4f,76},{187.6f,94,1.4f},{175,98.8f},{c,100}},split));
+                profile={320,116,buttons.data(),buttons.size(),{},0,{},style,0.5f,2};
+                return;
+            }
+            case S::handera330: {
+                const KeyTrace& q=handera330Map;
+                front({{c,79.6f,0},{290,79.6f,0}});
+                auto pair=[&](float out,float y) {return q.oval(835-out,y,85,98,2.1f);};
+                const auto outer=pair(502,425),inner=pair(252,481);
+                apps({outer,inner,keyMirrored(inner,c),keyMirrored(outer,c)},"To Do","Memo Pad");
+                add(keyIdUp,"Up",I::up,q.oval(835,380,67,72,2.1f));
+                add(keyIdDown,"Down",I::down,q.oval(835,572,67,72,2.1f));
+                const auto lobe=q.outline({{-500,225,0},{60,225},{180,212},{300,212},{420,234},{540,283},{640,347},{705,420},{723,482},{702,560},
+                                           {645,628},{560,682},{480,706,0},{-500,706,0}},300,460);
+                t.body.push_back(lobe);
+                t.body.push_back(keyMirrored(lobe,c));
+                for(int i=0;i<4;++i)tab(clieJogKey(i,-300));
+                profile={240,92,buttons.data(),buttons.size(),{},0,{},style,0.5f,1,0,0,clieJogTab(-300,208),clieJogWidth};
+                return;
+            }
+            case S::legendP168: {
+                front({{c,67.6f},{150,66.2f},{194,58.8f},{226,49.4f},{290,26,0}});
+                auto ball=[&](float x,float y) {return m.circle(x,y,11.2f);};
+                const float x[4]={c-76.2f,c-40.5f,c+40.5f,c+76.2f},y[4]={23.2f,32.6f,32.6f,23.2f};
+                apps({ball(x[0],y[0]),ball(x[1],y[1]),ball(x[2],y[2]),ball(x[3],y[3])},"To Do","Memo Pad");
+                constexpr float split=34;
+                add(keyIdUp,"Up",I::up,both({{c,6.8f},{130.5f,8.6f},{135.9f,14.4f},{132.6f,21},{129.8f,27.4f},{129.3f,split,0}},18));
+                add(keyIdDown,"Down",I::down,both({{129.3f,split,0},{129.8f,41.4f},{132.6f,47.8f},{135,54},{130,59.6f},{c,61.2f}},50));
+                add(keyIdPower,"Power",I::power,m.outline({{184,56.2f,1},{195,48.8f},{206,45},{216,43.8f,1.5f},{216,51},{213,57.2f},{206,61.8f},{197,62},{189.6f,59.6f}},202.4f,54.6f));
+                t.body.push_back(both({{c,6.8f},{130.5f,8.6f},{135.9f,14.4f},{132.6f,21},{129.8f,27.4f},{129.3f,split},{129.8f,41.4f},{132.6f,47.8f},{135,54},{130,59.6f},{c,61.2f}},split));
+                t.body.push_back(both({{c,3.8f},{132,5.6f},{139.6f,14},{137,22},{134.4f,28},{133.8f,split},{134.4f,41},{137.2f,47.6f},{138.8f,55},{132,62.4f},{c,64.2f}},split));
+                for(int i=0;i<4;++i)t.body.push_back(m.oval(x[i]+0.6f,y[i]-1.2f,14.2f,15.4f,2));
+                for(int i=0;i<3;++i)tab(clieJogKey(i,-296));
+                tab({keyIdHold,{-34,-153,30,24},"Hold",I::wireless,7,DeviceControlSection::sideTab});
+                profile={240,84,buttons.data(),buttons.size(),{},0,{},style,0.5f,1,0,0,clieJogTab(-296,206),clieJogWidth};
+                return;
+            }
+            default: break;
+        }
+        // The Tungsten W: ten leaning oval keys a row, a row of pills, and the app keys bowed round the five-way.
+        front({{c,212},{230,208},{282,197},{322,179,0}});
+        auto disc=[&](float x,float y) {return m.circle(x,y,14.4f);};
+        apps({disc(46.6f,162.4f),disc(100.4f,171),disc(219.6f,171),disc(273.4f,162.4f)},"Messages","Browser");
+        const KeyId parts[5]={keyIdUp,keyIdDown,keyIdLeft,keyIdRight,keyIdSelect};
+        const char* const names[5]={"Up","Down","Left","Right","Select"};
+        const I icons[5]={I::up,I::down,I::left,I::right,I::select};
+        const SDL_Rect places[5]={{150,146,20,15},{150,190,20,15},{130,165,17,21},{173,165,17,21},{147,163,26,25}};
+        for(int i=0;i<5;++i) {
+            t.pad[i]=int(buttons.size());
+            tab({parts[i],places[i],names[i],icons[i]});
+        }
+        t.padX=c;t.padY=175.5f;t.padR=31;t.padInner=12;
+        t.nav=m.circle(c,t.padY,t.padR);
+        t.select=m.circle(c,t.padY,t.padInner);
+        using Entry=std::pair<int,const char*>;
+        auto row=[&](float y,const std::array<Entry,10>& keys) {
+            float x=25.3f;
+            for(const auto& [index,label]:keys) {
+                add(tungstenWKey(index),label,I::legend,KeyTrace{0.9703f,-0.2419f,x,0.2419f,0.9703f,y}.oval(0,0,10.4f,13.6f,2.15f));
+                x+=29.85f;
+            }
+        };
+        row(23.6f,{{{20,"Q"},{36,"W"},{40,"E"},{25,"R"},{41,"T"},{18,"Y"},{30,"U"},{42,"I"},{22,"O"},{39,"P"}}});
+        row(57.6f,{{{16,"A"},{32,"S"},{13,"D"},{21,"F"},{37,"G"},{14,"H"},{26,"J"},{38,"K"},{19,"L"},{35,"BS"}}});
+        row(91.7f,{{{12,"Tab"},{28,"Z"},{5,"X"},{17,"C"},{33,"V"},{43,"B"},{23,"N"},{34,"M"},{15,"."},{31,"Enter"}}});
+        auto pill=[&](KeyId key,const char* label,I icon,float x0,float x1) {
+            add(key,label,icon,m.outline({{x0,115.3f,9.1f},{x1,115.3f,9.1f},{x1,133.7f,9.1f},{x0,133.7f,9.1f}},(x0+x1)*0.5f,124.5f));
+        };
+        pill(tungstenWKey(9),"Fn",I::legend,15.1f,55.5f);
+        pill(tungstenWKey(10),"Caps",I::legend,64,102.6f);
+        pill(tungstenWKey(29),"Space",I::legend,115.2f,204.8f);
+        pill(tungstenWKey(11),"Command",I::legend,217.4f,255.4f);
+        pill(keyIdHome,"Home",I::home,264.5f,303);
+        profile={320,214,buttons.data(),buttons.size(),{129,144,62,63},31,{147,163,26,25},style,0.5f,1};
+    }
+    PalmOsLayout(const PalmOsLayout&)=delete;
+};
+inline const PalmOsLayout* palmOsLayout(DeviceControlStyle s) {
+    using S=DeviceControlStyle;
+    switch(s) {
+        case S::acerS11: {static const PalmOsLayout layout(s);return &layout;}
+        case S::handera330: {static const PalmOsLayout layout(s);return &layout;}
+        case S::legendP168: {static const PalmOsLayout layout(s);return &layout;}
+        case S::tungstenW: {static const PalmOsLayout layout(s);return &layout;}
+        default: return nullptr;
+    }
+}
+// The palmOne handhelds: the Tungsten E, E2 and T5, the TX and the Zires, drawn from traced keys. The Tungstens' and the
+// TX's fronts are one shape, a body's width across the strip: app keys in pairs close beside a wide five-way, which sits
+// in a loop of the seam between the upper face and the lower. The Zire 72 is drawn at its screen's width and the Zire 31
+// a little narrower than its body, so its power key just fits.
+constexpr int zire71StripHeight=148,zire71SliderHeight=48;
+constexpr SDL_Rect zire21Pod{80,42,160,56};
+constexpr KeyTrace zire72Map{0.1573f,0,96.45f,0,0.1573f,1.745f};
+struct PalmOneLayout {
+    std::vector<DeviceButton> buttons;
+    TracedKeys traced;
+    DeviceControlProfile profile{};
+    // The body's parts. The front's lower edge comes first, or the 71's band. Then the Tungstens' upper face with the
+    // loop round the five-way and their keys' faces inside the rims, the 72's step, the 31's panel, the 21's whole pod
+    // and hollow, or the 71's knob.
+    static constexpr int front=0, upper=1, faces=2, step=1, panel=1, pod=1, hollow=2, band=0, knob=1;
+
+    explicit PalmOneLayout(DeviceControlStyle style) {
+        using S=DeviceControlStyle;
+        using I=DeviceControlIcon;
+        constexpr KeyTrace m{1,0,0,0,1,0};
+        constexpr float c=160;
+        auto& t=traced;
+        auto add=[&](KeyId key,const char* label,I icon,const KeyOutline& o) {
+            t.keys.push_back(o);
+            buttons.push_back({key,o.bounds(),label,icon});
+        };
+        auto both=[&](KeyCurve half,float y) {return m.outline(keyBothSides(std::move(half),c),c,y);};
+        auto box=[&](float x,float y,float w,float h,float r) {
+            return m.outline({{x-w,y-h,r},{x+w,y-h,r},{x+w,y+h,r},{x-w,y+h,r}},x,y);
+        };
+        // The front runs on past the strip's ends, as a window turned on its side is wider than it.
+        constexpr float wide=c+440;
+        auto front=[&](KeyCurve edge) {
+            KeyCurve half{{c,-80,0},{wide,-80,0},{wide,edge.back().y,0}};
+            for(size_t i=edge.size();i--;)half.push_back(edge[i]);
+            t.body.push_back(both(half,20));
+        };
+        // The five-way's parts, each from its edge to just inside the select key's.
+        auto pad=[&](float cy,const KeyOutline& nav,const KeyOutline& select) {
+            t.nav=nav;t.select=select;
+            t.padX=c;t.padY=cy;
+            t.padR=std::max(nav.x1-c,nav.y1-cy)+1;
+            t.padInner=select.x1-c;
+            const KeyId parts[5]={keyIdUp,keyIdDown,keyIdLeft,keyIdRight,keyIdSelect};
+            const char* const names[5]={"Up","Down","Left","Right","Select"};
+            const I icons[5]={I::up,I::down,I::left,I::right,I::select};
+            const SDL_Rect n=nav.bounds();
+            const int reach=int(select.y1-cy)-3,w=int(c)-reach-n.x,h=int(cy)-reach-n.y;
+            const SDL_Rect places[5]={{n.x,n.y,n.w,h},{n.x,n.y+n.h-h,n.w,h},{n.x,n.y,w,n.h},{n.x+n.w-w,n.y,w,n.h},select.bounds()};
+            for(int i=0;i<5;++i) {
+                t.pad[i]=int(buttons.size());
+                t.keys.push_back({});
+                buttons.push_back({parts[i],places[i],names[i],icons[i]});
+            }
+        };
+        auto finish=[&](int height,int unit,int navCorner=0,float selectCorner=0) {
+            profile={320,height,buttons.data(),buttons.size(),t.nav.line.empty() ? SDL_Rect{} : t.nav.bounds(),navCorner,
+                     t.select.line.empty() ? SDL_Rect{} : t.select.bounds(),style,0.3f,unit,selectCorner};
+        };
+        switch(style) {
+            case S::zire21: {
+                // One pod: its ends are keys that meet at a split between the Up and Down tabs, which join its edge.
+                front({{c,127.4f},{222,124.5f},{282,114},{324,97,0}});
+                constexpr float x0=80.1f,y0=42.1f,y1=97.9f,tab=25.7f,gap=1.5f,up=64,dn=76,round=9;
+                const auto end=m.outline({{x0,y0,19},{c-tab-gap,y0,0},{c-tab-gap,up+gap,round+gap},{c-0.6f,up+gap,0},
+                                          {c-0.6f,dn-gap,0},{c-tab-gap,dn-gap,round+gap},{c-tab-gap,y1,0},{x0,y1,19}},106,70);
+                add(keyIdPower,"Power",I::power,m.outline({{38,53,8},{60,53,5},{60,84,5},{38,84,8}},49,68.5f));
+                add(keyIdHard1,"Date Book",I::calendar,end);
+                add(keyIdHard2,"Address",I::contacts,keyMirrored(end,c));
+                for(int i:{1,2}) {buttons[i].corner=18;buttons[i].shape=zire21Pod;}
+                add(keyIdUp,"Up",I::up,m.outline({{c-tab,y0,0},{c+tab,y0,0},{c+tab,up,round},{c-tab,up,round}},c,53));
+                add(keyIdDown,"Down",I::down,m.outline({{c-tab,dn,round},{c+tab,dn,round},{c+tab,y1,0},{c-tab,y1,0}},c,87));
+                t.body.push_back(box(c,70,c-x0,(y1-y0)*0.5f,19));
+                t.body.push_back(m.oval(c,70,41,15,2.4f));
+                finish(128,2);
+                return;
+            }
+            case S::zire31: {
+                front({{c,139.5f},{226,136},{284,127},{324,113,0}});
+                add(keyIdPower,"Power",I::power,box(17.5f,65.5f,12.4f,22.2f,7));
+                const auto key=box(75.4f,65.5f,19.6f,25.8f,12);
+                add(keyIdHard1,"Calendar",I::calendar,key);
+                add(keyIdHard2,"Contacts",I::contacts,keyMirrored(key,c));
+                pad(65.5f,box(c,65.5f,47.8f,41,24),m.oval(c,65.5f,18.8f,10.2f,3.4f));
+                t.body.push_back(box(c,65.5f,119.6f,51.4f,27));
+                finish(146,2,24);
+                return;
+            }
+            case S::zire71: {
+                // Two joined pairs inside a band that widens round the knob.
+                constexpr float cy=53;
+                t.body.push_back(both({{c,cy-29},{c+16,cy-27.6f},{c+31,cy-22},{c+43,cy-18.2f},{c+62,cy-17.5f},{wide,cy-17.5f,0},
+                                       {wide,cy+18.8f,0},{c+62,cy+18.8f},{c+43,cy+19.6f},{c+31,cy+23.6f},{c+16,cy+28},{c,cy+29}},cy));
+                t.body.push_back(m.circle(c,cy,10.6f));
+                constexpr float y0=cy-14.2f,y1=cy+16.2f;
+                const auto outer=m.outline({{c-126,y0,11},{c-87,y0,1},{c-87,y1,1},{c-126,y1,11}},c-106.5f,cy+1);
+                const auto inner=m.outline({{c-82,y0,1},{c-42.6f,y0,11},{c-42.6f,y1,11},{c-82,y1,1}},c-62.3f,cy+1);
+                add(keyIdHard1,"Date Book",I::calendar,outer);
+                add(keyIdHard2,"Address",I::contacts,inner);
+                add(keyIdHard3,"Photos",I::photos,keyMirrored(inner,c));
+                add(keyIdHard4,"Note Pad",I::notes,keyMirrored(outer,c));
+                pad(cy,m.oval(c,cy,26.8f,25.4f,3.2f),m.circle(c,cy,10.9f));
+                add(keyIdCapture,"Shutter",I::legend,box(c,118,18,13,12.9f));
+                buttons.back().section=DeviceControlSection::sliderBase;
+                finish(zire71StripHeight,1,20,11);
+                profile.sliderHeight=zire71SliderHeight;
+                return;
+            }
+            case S::zire72: {
+                // Pills in stacked pairs, each a little slacker at the corner nearest the five-way's middle.
+                const KeyTrace& q=zire72Map;
+                front({{c,113},{230,110},{284,103},{324,87.6f,0}});
+                const auto top=q.outline({{836,118,14.5f},{1356,118,14.5f},{1356,304,14.5f},{882,304,19},{836,252,14}},1100,210);
+                const auto low=q.outline({{872,376,19},{1336,376,14.2f},{1336,500,14},{1288,559,19},{828,559,14.2f},{828,428,14}},1090,468);
+                add(keyIdHard1,"Calendar",I::calendar,keyMirrored(top,c));
+                add(keyIdHard2,"Contacts",I::contacts,keyMirrored(low,c));
+                add(keyIdHard3,"Music",I::music,low);
+                add(keyIdHard4,"Camera",I::media,top);
+                constexpr float cy=57;
+                pad(cy,m.oval(c,cy,55.6f,38.4f,3.5f),box(c,cy,23,16.4f,10));
+                t.body.push_back(m.oval(c,cy,41.5f,28.6f,3.5f));
+                finish(114,1,25,10);
+                return;
+            }
+            default: break;
+        }
+        const bool tx=style==S::tx,t5=style==S::tungstenT5,e2=style==S::e2;
+        constexpr int height=86;
+        constexpr float cy=40;
+        front({{c,height-0.4f},{210,cy+44},{260,cy+38},{324,cy+24.8f,0}});
+        t.body.push_back(both({{c,-80,0},{wide,-80,0},{wide,cy-23.6f,0},{c+49,cy-23.6f,7.5f},{c+49,cy+36.5f,26},{c,cy+36.5f}},cy));
+        const float x[4]={c-116.5f,c-76.3f,c+76.3f,c+116.5f};
+        const char* const names[4]={t5 || tx ? "Home" : e2 ? "Calendar" : "Date Book",t5 || tx ? "Calendar" : e2 ? "Contacts" : "Address",
+                                    t5 || tx ? "Contacts" : e2 ? "Tasks" : "To Do",tx ? "Web" : t5 ? "Files" : "Note Pad"};
+        const I icons[4]={t5 || tx ? I::home : I::calendar,t5 || tx ? I::calendar : I::contacts,
+                          t5 || tx ? I::contacts : I::tasks,tx ? I::web : t5 ? I::files : I::notes};
+        const float rim=e2 ? 2.9f : 2;
+        for(int i=0;i<4;++i) {
+            add(KeyId(keyIdHard1+i),names[i],icons[i],box(x[i],cy,17,15,11));
+            t.body.push_back(box(x[i],cy,17-rim,15-rim,11-rim));
+        }
+        pad(cy,box(c,cy,44,30,24),box(c,cy,23,13,8));
+        finish(height,1,24,8);
+    }
+    PalmOneLayout(const PalmOneLayout&)=delete;
+};
+inline const PalmOneLayout* palmOneLayout(DeviceControlStyle s) {
+    using S=DeviceControlStyle;
+    switch(s) {
+        case S::tx: {static const PalmOneLayout layout(s);return &layout;}
+        case S::e2: {static const PalmOneLayout layout(s);return &layout;}
+        case S::tungstenE: {static const PalmOneLayout layout(s);return &layout;}
+        case S::tungstenT5: {static const PalmOneLayout layout(s);return &layout;}
+        case S::zire21: {static const PalmOneLayout layout(s);return &layout;}
+        case S::zire31: {static const PalmOneLayout layout(s);return &layout;}
+        case S::zire71: {static const PalmOneLayout layout(s);return &layout;}
+        case S::zire72: {static const PalmOneLayout layout(s);return &layout;}
+        default: return nullptr;
+    }
+}
+// The fronts of the folded Nokia 9300, 9500 and E90, traced from straight-on photos: two strip units per cover screen
+// pixel, one on the E90. The bodies run on above the strip, beside the screen. The 9300's map is from its middle.
+constexpr KeyTrace nokia9300CoverMap{0.629f,0,194,0,0.629f,-622.2f},nokia9500CoverMap{1.28f,0,-322.1f,0,1.28f,-680.5f};
+constexpr KeyTrace nokiaE90CoverMap{1.0435f,0,-249.8f,0,1.0435f,-622.2f};
+inline TracedKeys nokia9300CoverTrace() {
+    constexpr KeyTrace m=nokia9300CoverMap;
+    constexpr float gap=5.8f,round=2.2f;
+    TracedKeys t;
+    auto& k=t.keys;
+    k.resize(21);
+    // Three curved columns, the outer two following the rim round the foot.
+    const auto side=m.field({{-280,1016,3},{-277,1108},{-272.5f,1212},{-266,1343},{-258,1471},{-243,1597},{-216,1650},{-196,1676},
+                             {-172,1703,9},{-103,1703,12},{-112.5f,1610},{-120,1490},{-126,1362},{-130,1245},{-134,1215},{-139,1120},
+                             {-140,1075},{-134,1024.5f,3}});
+    const auto a=m.line({{-284,1112},{-136,1127}}),b=m.line({{-276,1212},{-200,1222},{-129,1239}});
+    const auto c=m.line({{-269,1346},{-123,1365}}),d=m.line({{-260,1474},{-117,1490}}),e=m.line({{-245,1598},{-109,1612}});
+    const auto middle=m.field(keyBothSides({{0,1272},{-93,1259,3},{-90,1362},{-85,1487},{-80,1608},{-76,1650},{-66,1716,20},{0,1717}},0));
+    const auto f=m.line({{-95,1363},{0,1369},{95,1363}}),g=m.line({{-90,1489},{0,1495},{90,1489}}),h=m.line({{-84,1608},{0,1614},{84,1608}});
+    constexpr float at[6][2]={{-205,1065},{-205,1165},{-200,1290},{-195,1420},{-185,1545},{-165,1655}};
+    for(int i=0;i<6;++i) {
+        const int n=i<2 ? 2*i : 3*i+3;
+        k[n]=m.key(side,{&a,&b,&c,&d,&e},at[i][0],at[i][1],gap,round);
+        k[i<2 ? n+1 : n+2]=keyMirrored(k[n],194);
+    }
+    for(int i=0;i<4;++i)k[10+3*i]=m.key(middle,{&f,&g,&h},0,1315+120*float(i),gap,round);
+    t.pad={4,8,5,7,6};
+    const auto pad=m.at(0,1130);
+    t.padX=pad.x;t.padY=pad.y;t.padR=61;t.padInner=27;
+    // The rim's two edges.
+    t.body.push_back(m.outline(keyBothSides({{-296,1200,0},{-294,1411},{-291,1500},{-283,1565},{-268,1625},{-245,1680},{-212,1727},
+                                             {-170,1765},{-118,1792},{-60,1804},{0,1807}},0),0,1400));
+    t.body.push_back(m.outline(keyBothSides({{-284,1200,0},{-277,1411},{-273,1500},{-264,1565},{-249,1620},{-226,1669},{-195,1711},
+                                             {-156,1742},{-107,1765},{-55,1774},{0,1777}},0),0,1400));
+    return t;
+}
+inline TracedKeys nokia9500CoverTrace() {
+    constexpr KeyTrace m=nokia9500CoverMap;
+    constexpr float c=398.5f,gap=3.2f,round=2.f;
+    TracedKeys t;
+    auto& k=t.keys;
+    k.resize(21);
+    // The panel: nearly straight on the left, swept in on the right. The keys stop just short of it.
+    auto panel=[&](float in,float top,float foot,float r) {
+        return m.field({{271.5f+in,top,2},{271.5f+in,552},{272+in,600},{274+in,671},{278+in,755},{283+in,863},{287+in,foot,r},
+                        {512-in,foot,r},{514.6f-in,886},{520-in,809},{524-in,760},{527.5f-in,724},{534-in,680},{538.5f-in,651},
+                        {541.6f-in,618},{542.5f-in,590},{542.5f-in,552},{542.5f-in,top,2}});
+    };
+    t.body.push_back(KeyOutline(keyCornersRounded(panel(0,100,938,18),true),188,0));
+    const auto field=panel(1.6f,541,936,16);
+    // Flat rows, each one plate but for the half-moon keys hanging from the top of the last four.
+    const float rows[6]={606.5f,670,732,796.5f,860,919.5f};
+    std::vector<KeyCurve> lines;
+    for(float y:rows)lines.push_back(m.line({{262,y},{556,y}}));
+    for(int i=0;i<7;++i)
+        t.body.push_back(m.key(field,{&lines[0],&lines[1],&lines[2],&lines[3],&lines[4],&lines[5]},c,i==0 ? 575.f : i==6 ? 928.f : (rows[i-1]+rows[i])/2,gap,round));
+    // The command keys reach the ring's edge, and the strips over and under it belong to neither side.
+    const auto ringLeft=m.loop(397.5f,606,60.5f,60.5f,2,0),ringRight=m.loop(397.5f,606,60.5f,60.5f,2,180);
+    const auto endLeft=m.line({{374,530},{374,680}}),endRight=m.line({{421,530},{421,680}});
+    for(int i=0;i<2;++i) {
+        k[2*i]=m.key(t.body[1+i].line,{&ringLeft,&endLeft},305,i ? 640.f : 575.f,1,1.5f);
+        k[2*i+1]=m.key(t.body[1+i].line,{&ringRight,&endRight},492,i ? 640.f : 575.f,1,1.5f);
+    }
+    constexpr float wide[4]={54,51,48.5f,45.6f},deep[4]={45,42.5f,43,40};
+    for(int i=0;i<4;++i) {
+        const float y=rows[1+i]+1.4f,w=wide[i],d=deep[i];
+        const KeyCurve moon{{-w,0},{-0.86f*w,0.34f*d},{-0.6f*w,0.7f*d},{-0.3f*w,0.93f*d},{0,d}};
+        KeyCurve bowl,whole;
+        for(const auto& p:moon)bowl.push_back({c+p.x*0.97f,y+p.y*0.97f,p.y==0 ? 1.5f : -1.f});
+        for(const auto& p:moon)whole.push_back({c+p.x,y+p.y});
+        // The side keys follow the half moon to its foot and part below it.
+        auto left=m.line({{c-w-4,y-4},{c-w,y}});
+        for(const auto& p:m.line(keyBothSides(whole,c)))if(p.x<187.9f && p.y>left.back().y+0.1f)left.push_back(p);
+        left.push_back(m.at(c,y+d));left.push_back(m.at(c,rows[2+i]+3));
+        const auto right=keyMirrored(left,188);
+        k[9+3*i]=m.key(t.body[3+i].line,{&left},c-95,y+30,1,1.5f);
+        k[11+3*i]=m.key(t.body[3+i].line,{&right},c+95,y+30,1,1.5f);
+        k[10+3*i]=m.outline(keyBothSides(bowl,c),c,y+d*0.45f);
+        // The groove round the half moon opens out where it meets the row above.
+        KeyCurve groove{{c-w-6,y-1.6f,0},{c-w-0.5f,y+4}};
+        for(size_t j=1;j<moon.size();++j)groove.push_back({c+moon[j].x*1.01f,y+moon[j].y*1.01f});
+        t.body.push_back(m.outline(keyBothSides(groove,c),c,y+d*0.45f));
+    }
+    t.pad={4,8,5,7,6};
+    const auto pad=m.at(397.5f,606);
+    t.padX=pad.x;t.padY=pad.y;t.padR=62;t.padInner=38;
+    return t;
+}
+inline TracedKeys nokiaE90CoverTrace() {
+    constexpr KeyTrace m=nokiaE90CoverMap;
+    constexpr float c=398.5f,gap=4.4f,round=2.2f;
+    TracedKeys t;
+    auto& k=t.keys;
+    k.resize(23);
+    t.body.push_back(m.outline({{253.5f,200,0},{253.5f,927,17},{543.5f,927,17},{543.5f,200,0}},c,800));
+    const auto field=m.field({{256,602,3},{256,925,15},{541,925,15},{541,602,3}});
+    auto row=[&](float y,float sag) {return m.line(keyBothSides({{250,y},{325,y+sag*0.7f},{c,y+sag}},c));};
+    const auto a=row(716,4.5f),b=row(763,2.5f),d=row(807,3),e=row(852,4),f=row(898,3);
+    const auto left=m.line({{c-49,700},{c-49,905}}),right=m.line({{c+49,700},{c+49,905}});
+    for(int i=0;i<12;++i)k[11+i]=m.key(field,{&a,&b,&d,&e,&f,&left,&right},c-95+95*float(i%3),741+45*float(i/3),gap,round);
+    t.body.push_back(m.key(field,{&f},c,915,gap,round));
+    // Applications and C run into the five-way's ring, and the keys in the corners wrap round them.
+    const auto ring=m.loop(c,660.8f,59.5f,60,5,0);
+    const auto box=m.line({{350,629.5f},{325,629.5f},{305,629.5f},{297,629.7f},{288.5f,633},{285.2f,641},{285,649},{285,671},{285.2f,679},{288.5f,687},{297,690.3f},{305,690.5f},{325,690.5f},{350,690.5f}});
+    const auto end=m.line({{354,596},{354,725}}),split=m.line({{250,660},{287,660}});
+    k[0]=m.key(field,{&a,&ring,&box,&end,&split},270,617,gap,round);
+    k[2]=m.key(field,{&a,&ring,&box,&end,&split},270,701,gap,round);
+    k[1]=m.key(m.field({{287,631.5f,10},{287,688.5f,10},{360,688.5f,0},{360,631.5f,0}}),{&ring},310,660,2,round);
+    k[3]=keyMirrored(k[0],166);k[4]=keyMirrored(k[1],166);k[5]=keyMirrored(k[2],166);
+    tracedPadShape(t,m,c,660.8f,57.5f,58,5,38,36.5f,8);
+    t.pad={6,10,7,9,8};
+    return t;
+}
+struct NokiaCoverLayout {
+    DeviceButton buttons[23]{};
+    TracedKeys traced;
+    DeviceControlProfile profile{};
+    explicit NokiaCoverLayout(DeviceControlStyle style) {
+        using S=DeviceControlStyle;
+        static const char* const s80[]={"Left soft key","Right soft key","Call","End","Navi up","Navi left","Navi select","Navi right","Navi down"};
+        static const char* const e90[]={"Left soft key","Applications","Call","Right soft key","Clear","End",
+                                        "Navi up","Navi left","Navi select","Navi right","Navi down"};
+        static const char* const numbers[]={"1","2","3","4","5","6","7","8","9","*","0","#"};
+        const bool e=style==S::nokiaE90Closed;
+        traced=e ? nokiaE90CoverTrace() : style==S::nokia9500Closed ? nokia9500CoverTrace() : nokia9300CoverTrace();
+        const int first=e ? 11 : 9,lid=e ? 46 : style==S::nokia9500Closed ? 60 : 66;
+        const int height=e ? 361 : style==S::nokia9500Closed ? 538 : 528;
+        profile={2*lid+(e ? 240 : 256),height,buttons,traced.keys.size(),{},0,{},style,0.2f,e ? 1 : 2,0,height};
+        profile.lidLeft=profile.lidRight=lid;
+        for(int n=0;n<int(profile.count);++n) {
+            auto& b=buttons[n];
+            b.key=e ? communicatorPhoneKey(n) : nokiaS80CoverKey(n);
+            b.label=n>=first ? numbers[n-first] : e ? e90[n] : s80[n];
+            b.icon=DeviceControlIcon::legend;
+            b.section=DeviceControlSection::keyboard;
+            if(!traced.keys[n].line.empty())b.bounds=traced.keys[n].bounds();
+        }
+        tracedPadButtons(buttons,traced);
+    }
+    NokiaCoverLayout(const NokiaCoverLayout&)=delete;
+};
+inline const NokiaCoverLayout* nokiaCoverLayout(DeviceControlStyle s) {
+    using S=DeviceControlStyle;
+    switch(s) {
+        case S::nokia9300Closed: {static const NokiaCoverLayout layout(s);return &layout;}
+        case S::nokia9500Closed: {static const NokiaCoverLayout layout(s);return &layout;}
+        case S::nokiaE90Closed: {static const NokiaCoverLayout layout(s);return &layout;}
+        default: return nullptr;
+    }
+}
+// Pocket PCs under a 240-wide screen, two strip units per pixel, drawn from traced keys: the Compaq iPAQ H3600, H3700
+// and H3800, the HP Jornada 545 and 548, the Casio EM-500, E-700 and E-55 and the Philips Nino. The Casio A-51's
+// keyboard is one unit per pixel.
+struct PocketPcLayout {
+    std::vector<DeviceButton> buttons;
+    TracedKeys traced;
+    DeviceControlProfile profile{};
+    // The body's parts: the front, the dish round each of the four app keys, then the iPAQs' hollow round the joypad
+    // and its bevel and face. The Casios have a metal piece under each key, one joining the lower two, the groove round
+    // each, the ring round the controller and the dark plate over a silver front. The A-51 has its keyboard's well.
+    static constexpr int front=0, dishes=1, hollow=5, bevel=6, face=7;
+    static constexpr int metal=1, groove=3, ring=5, plate=6, well=1;
+
+    explicit PocketPcLayout(DeviceControlStyle style) {
+        using S=DeviceControlStyle;
+        using I=DeviceControlIcon;
+        constexpr KeyTrace m{1,0,0,0,1,0};
+        constexpr float c=240;
+        auto& t=traced;
+        auto both=[&](const KeyCurve& half,float y) {return m.outline(keyBothSides(half,c),c,y);};
+        // The front down to its lower edge, given from the middle out.
+        auto front=[&](const KeyCurve& edge) {
+            KeyCurve half{{c,-80,0},{edge.back().x,-80,0}};
+            for(size_t i=edge.size();i--;)half.push_back(edge[i]);
+            t.body.push_back(both(half,20));
+        };
+        auto finish=[&](int height) {
+            profile={480,height,buttons.data(),buttons.size(),{},0,{},style,0.5f,2,0};
+        };
+        if(style==S::jornada545 || style==S::jornada548) {
+            front({{c,300,0},{560,300,0}});
+            // Ovals leaning out at the top.
+            auto key=[&](float x,float y,float out) {
+                return KeyTrace{0.927f,0.375f,x,-0.375f,0.927f,y}.oval(0,0,30+out,46+out,2);
+            };
+            const auto outer=key(49,81,0),inner=key(177,105,0);
+            add(keyIdHard1,"Home",I::home,outer);
+            add(keyIdHard2,"Contacts",I::contacts,inner);
+            add(keyIdHard3,"Calendar",I::calendarGrid,keyMirrored(inner,c));
+            add(keyIdHard4,"Tasks",I::tasks,keyMirrored(outer,c));
+            const auto wide=key(50,82,6),near=key(178,106,6);
+            for(const auto& o:{wide,near,keyMirrored(near,c),keyMirrored(wide,c)})t.body.push_back(o);
+            finish(178);
+            return;
+        }
+        if(style==S::philipsNino) {
+            front({{c,300,0},{560,300,0}});
+            add(keyIdHard1,"Record",I::legend,m.oval(427,33,32.5f,18.5f,2));
+            finish(66);
+            return;
+        }
+        if(style==S::casioA51) {
+            casioA51();
+            return;
+        }
+        if(style==S::casioEm500 || style==S::casioE700 || style==S::casioE55) {
+            casioFront(style);
+            return;
+        }
+        // The app keys either side, outer and inner, in dishes set a little higher and further out.
+        auto apps=[&](float outX,float outY,float inX,float inY,float r,float dish,float dx,float dy) {
+            const char* const names[4]={"Calendar","Contacts",style==S::ipaqH3600 ? "Q" : "Inbox","iPAQ Task"};
+            const I icons[4]={I::calendarGrid,I::contacts,style==S::ipaqH3600 ? I::legend : I::inbox,I::taskSwitch};
+            const float x[4]={c-outX,c-inX,c+inX,c+outX},y[4]={outY,inY,inY,outY};
+            for(int i=0;i<4;++i)add(KeyId(keyIdHard1+i),names[i],icons[i],m.circle(x[i],y[i],r));
+            for(int i=0;i<4;++i)t.body.push_back(m.circle(x[i]+(i<2 ? -dx : dx),y[i]-dy,dish));
+        };
+        if(style==S::ipaqH3800) {
+            front({{c,257},{310,252},{380,236},{430,215},{480,176},{520,140,0}});
+            apps(203,127.5f,150.5f,89.5f,22,30,3,10);
+            constexpr float y=128;
+            t.body.push_back(both({{c,58},{286,60},{316,74},{332,y},{316,182},{286,197},{c,200}},y));
+            t.body.push_back(m.oval(c,y,126.5f,56,2));
+            t.body.push_back(m.oval(c,y,103,48,2));
+            t.nav=m.oval(c,y,131,60.5f,2);
+            joypad(c,y,131,20,"Action");
+            finish(261);
+            return;
+        }
+        front({{c,282},{300,274},{360,257},{420,231},{480,197},{520,160,0}});
+        apps(186.5f,79,118,61,22,33,1,5);
+        // The joypad's chrome collar has four waisted lobes.
+        constexpr float y=144;
+        auto collar=[&](float wide,float tall) {
+            KeyCurve half;
+            for(const auto& p:KeyCurve{{0,50},{31,51.7f},{46,58},{58,70},{71,85},{86,95},{100,107},{108,123},{111,143},{108,163},{100,180},
+                                       {86,193},{71,202},{60,213},{50,227},{35,236},{0,239}})
+                half.push_back({c+p.x*wide,y+(p.y-144.5f)*tall});
+            return both(half,y);
+        };
+        t.body.push_back(collar(1.14f,1.1f));
+        t.body.push_back(m.oval(c,y,92,73,2));
+        t.body.push_back(m.oval(c,y,84,69,2));
+        t.nav=collar(1,1);
+        joypad(c,y,112,18,"Action");
+        finish(286);
+    }
+    PocketPcLayout(const PocketPcLayout&)=delete;
+
+ private:
+    void add(KeyId key, const char* label, DeviceControlIcon icon, const KeyOutline& o) {
+        traced.keys.push_back(o);
+        buttons.push_back({key,o.bounds(),label,icon});
+    }
+    void joypad(float x, float y, float reach, float inner, const char* middle) {
+        auto& t=traced;
+        using I=DeviceControlIcon;
+        const KeyId parts[5]={keyIdUp,keyIdDown,keyIdLeft,keyIdRight,keyIdSelect};
+        const char* const names[5]={"Up","Down","Left","Right",middle};
+        const I icons[5]={I::up,I::down,I::left,I::right,I::select};
+        const int cx=int(x),cy=int(y),far=int(reach*0.62f);
+        const SDL_Rect places[5]={{cx-10,cy-48,20,10},{cx-10,cy+38,20,10},{cx-far-10,cy-10,20,20},{cx+far-10,cy-10,20,20},{cx-12,cy-12,24,24}};
+        for(int i=0;i<5;++i) {
+            t.pad[i]=int(buttons.size());
+            t.keys.push_back({});
+            buttons.push_back({parts[i],places[i],names[i],icons[i]});
+        }
+        t.padX=x;t.padY=y;t.padR=reach;t.padInner=inner;
+    }
+    // Two rounds of radius r in one piece, neck either side of its middle line at the waist.
+    static KeyOutline joined(const KeyTrace& q, float ax, float ay, float bx, float by, float r, float neck) {
+        const float dx=bx-ax,dy=by-ay,far=std::hypot(dx,dy),u=dx/far,v=dy/far;
+        KeyCurve half;
+        for(float a:{180.f,155.f,130.f,105.f,80.f,58.f})half.push_back({r*std::cos(a*0.017453293f),r*std::sin(a*0.017453293f)});
+        half.push_back({far*0.5f,neck});
+        for(size_t i=6;i--;)half.push_back({far-half[i].x,half[i].y});
+        for(size_t i=half.size()-1;--i;)half.push_back({half[i].x,-half[i].y});
+        for(auto& p:half)p={ax+p.x*u-p.y*v,ay+p.x*v+p.y*u};
+        return q.outline(half,ax,ay);
+    }
+    // The Casios' bodies are wider than the screen, so the strip is the body's width: 0.74 of a strip unit per half pixel.
+    void casioFront(DeviceControlStyle style) {
+        using S=DeviceControlStyle;
+        using I=DeviceControlIcon;
+        const bool e55=style==S::casioE55,em500=style==S::casioEm500;
+        constexpr float k=0.74f;
+        const float top=e55 ? 58 : 60;
+        const KeyTrace q{k,0,84*k,0,k,-top*k};
+        auto& t=traced;
+        struct Round {float x,y,r;};
+        const Round menu=em500 ? Round{426,116,33} : Round{410,117,32},left=em500 ? Round{399,208,38} : e55 ? Round{356.5f,212,32} : Round{389,208,37},
+                    right=em500 ? Round{502,167,38} : e55 ? Round{467.5f,167,31} : Round{485,172,37},pad=em500 ? Round{34,175,81} : e55 ? Round{59,163,74} : Round{33,165,76};
+        auto disc=[&](const Round& o,float more=0) {return q.circle(o.x,o.y,(o.r+more)*k);};
+        // The E-55's menu key comes to a soft point at its foot.
+        add(keyIdHard1,"Menu",I::menu,e55 ? q.outline({{368,98},{391,89},{414,98},{424,118},{416,138},{395,152},{375,145},{362,122}},392,119) : disc(menu));
+        add(keyIdHard2,"Calendar",I::calendarGrid,disc(left));
+        add(keyIdHard3,"Contacts",I::contacts,disc(right));
+        const float edge=em500 ? 0 : -8;
+        t.body.push_back(e55 ? q.outline({{-130,-80,0},{620,-80,0},{620,500,0},{-130,500,0}},200,100)
+                             : q.outline({{-130,-80,0},{620,-80,0},{620,240+edge,0},{560,266+edge},{530,279+edge},{440,289+edge},{250,296+edge},{20,295+edge},{-36,290+edge},
+                                          {-66,272+edge},{-84,244+edge},{-90,205+edge,0},{-130,205,0}},200,100));
+        if(e55) {
+            t.body.push_back(disc({396,116,42}));
+            t.body.push_back(joined(q,362,209,477,164,42,16));
+            t.body.push_back(disc({396,116,45}));
+            t.body.push_back(joined(q,362,209,477,164,45,19));
+            t.body.push_back(disc({66,158,89}));
+        } else {
+            t.body.push_back(disc(menu,1));
+            t.body.push_back(joined(q,left.x,left.y,right.x,right.y,left.r+2,16));
+            t.body.push_back(disc(menu,10));
+            t.body.push_back(joined(q,left.x,left.y,right.x,right.y,left.r+11,25));
+            t.body.push_back(disc(pad,5));
+            t.body.push_back(em500 ? q.outline({{-130,-200,0},{-98,-60},{-72,40},{-62,92},{-46,140},{34,175,0},{45,255},{58,269},{86,280},{200,286},{350,282},{480,269},{580,252,0},{580,-200,0}},200,100)
+                                   : q.outline({{-130,-200,0},{-90,-60},{-64,40},{-55,92},{-40,135},{33,165,0},{48,252},{60,262},{86,270},{200,277},{350,273},{489,262},{580,247,0},{580,-200,0}},200,100));
+        }
+        t.nav=disc(pad);
+        joypad(t.nav.cx,t.nav.cy,pad.r*k,(e55 ? 40 : em500 ? 40 : 38)*k,"Select");
+        profile={480,e55 ? 158 : em500 ? 176 : 170,buttons.data(),buttons.size(),{},0,{},style,0.5f,2,0};
+    }
+    // The A-51's Japanese keyboard, square caps on a 30.7 unit pitch. Ids follow the A-11's for the keys both have.
+    void casioA51() {
+        using I=DeviceControlIcon;
+        constexpr KeyTrace m{1,0,0,0,1,0};
+        constexpr float pitch=30.72f,gap=3.4f;
+        auto cap=[&](float x0,float y0,float x1,float y1) {
+            return m.outline({{x0,y0,3},{x1,y0,3},{x1,y1,3},{x0,y1,3}},(x0+x1)*0.5f,(y0+y1)*0.5f);
+        };
+        struct Key {int id; const char* label; float x0, x1;};
+        std::array<KeyOutline,casioA11KeyCount+5> at;
+        std::array<const char*,casioA11KeyCount+5> names{};
+        auto row=[&](int r,std::initializer_list<Key> keys) {
+            const float y=38.5f+r*pitch;
+            for(const auto& k:keys) {at[k.id]=cap(k.x0,y,k.x1-gap,y+pitch-gap);names[k.id]=k.label;}
+        };
+        // A run of single keys from x.
+        auto run=[&](int r,float x,std::initializer_list<std::pair<int,const char*>> keys) {
+            for(const auto& [id,label]:keys) {row(r,{{id,label,x,x+pitch}});x+=pitch;}
+        };
+        constexpr float left=11.5f,end=472;
+        run(0,left,{{0,"Esc"},{1,"1"},{2,"2"},{3,"3"},{4,"4"},{5,"5"},{6,"6"},{7,"7"},{8,"8"},{9,"9"},{10,"0"},{11,"Minus"},{12,"Caret"},{27,"Yen"},{13,"Backspace"}});
+        run(1,left,{{14,"Tab"},{15,"Q"},{16,"W"},{17,"E"},{18,"R"},{19,"T"},{20,"Y"},{21,"U"},{22,"I"},{23,"O"},{24,"P"},{59,"At"},{25,"Left bracket"}});
+        constexpr float a=left+1.5f*pitch,z=left+2*pitch;
+        row(2,{{28,"Caps",left,a}});
+        run(2,a,{{29,"A"},{30,"S"},{31,"D"},{32,"F"},{33,"G"},{34,"H"},{35,"J"},{36,"K"},{37,"L"},{38,"Semicolon"},{39,"Colon"},{26,"Right bracket"}});
+        row(3,{{41,"Shift",left,z}});
+        run(3,z,{{42,"Z"},{43,"X"},{44,"C"},{45,"V"},{46,"B"},{47,"N"},{48,"M"},{49,"Comma"},{50,"Full stop"},{51,"Slash"},{66,"Backslash"},{52,"Up"},{53,"Right shift"}});
+        constexpr float alt=a+pitch,none=alt+1.5f*pitch,space=none+pitch,change=left+9*pitch;
+        row(4,{{54,"Ctrl",left,a},{56,"Windows",a,alt},{57,"Alt",alt,none},{67,"No conversion",none,space},{58,"Space",space,change}});
+        run(4,change,{{68,"Conversion"},{69,"Kana"},{70,"Half or full width"},{60,"Left"},{61,"Down"},{62,"Right"}});
+        // Enter reaches down a row past the last key of the next.
+        constexpr float e0=left+13*pitch,e1=a+12*pitch,y=38.5f+pitch;
+        at[40]=m.outline({{e0,y,3},{end-gap,y,3},{end-gap,y+2*pitch-gap,3},{e1,y+2*pitch-gap,3},{e1,y+pitch-gap,2},{e0,y+pitch-gap,3}},(e1+end-gap)*0.5f,y+pitch-3);
+        names[40]="Enter";
+        // Func, Light and the power key above.
+        auto small=[&](float x) {return m.outline({{x,16.5f,1},{x+24,16.5f,1},{x+24,26,6},{x+12,30.5f},{x,26,6}},x+12,23);};
+        at[55]=small(337);names[55]="Func";
+        at[65]=small(367.5f);names[65]="Light";
+        at[63]=m.circle(447,18,12);names[63]="Power";
+        for(int i=0;i<int(at.size());++i)if(names[i])add(i==63 ? keyIdPower : casioA11Key(i),names[i],I::legend,at[i]);
+        for(auto& b:buttons)b.section=DeviceControlSection::keyboard;
+        traced.body.push_back(m.outline({{-20,-20,0},{500,-20,0},{500,300,0},{-20,300,0}},240,100));
+        traced.body.push_back(m.outline({{7.5f,34.5f,4},{472.5f,34.5f,4},{472.5f,192.7f,4},{7.5f,192.7f,4}},240,110));
+        profile={480,200,buttons.data(),buttons.size(),{},0,{},DeviceControlStyle::casioA51,0.5f,1,0,200};
+    }
+};
+inline const PocketPcLayout* pocketPcLayout(DeviceControlStyle s) {
+    using S=DeviceControlStyle;
+    switch(s) {
+        case S::ipaqH3600: {static const PocketPcLayout layout(s);return &layout;}
+        case S::ipaqH3700: {static const PocketPcLayout layout(s);return &layout;}
+        case S::ipaqH3800: {static const PocketPcLayout layout(s);return &layout;}
+        case S::jornada545: {static const PocketPcLayout layout(s);return &layout;}
+        case S::jornada548: {static const PocketPcLayout layout(s);return &layout;}
+        case S::casioEm500: {static const PocketPcLayout layout(s);return &layout;}
+        case S::casioE700: {static const PocketPcLayout layout(s);return &layout;}
+        case S::casioE55: {static const PocketPcLayout layout(s);return &layout;}
+        case S::philipsNino: {static const PocketPcLayout layout(s);return &layout;}
+        case S::casioA51: {static const PocketPcLayout layout(s);return &layout;}
+        default: return nullptr;
+    }
+}
+// Handheld PCs with an L-shaped Enter under a 480x240 screen, 1 unit per pixel, drawn and hit from traced keys: the
+// Philips Velo 1, the NEC MobilePro 450 (from a photo of a 400, the same body) and the Casio Cassiopeia A-11. Key
+// edges are the photos' own across, straightened, and the rows are spread evenly down. The whole strip is the keyboard.
+// Ids are placeholders, power is keyIdPower.
+struct HandheldPcLayout {
+    std::vector<DeviceButton> buttons;
+    TracedKeys traced;
+    DeviceControlProfile profile{};
+
+    explicit HandheldPcLayout(DeviceControlStyle style) {
+        using S=DeviceControlStyle;
+        if(style==S::velo1)velo();
+        else if(style==S::mobilePro450)mobilePro450();
+        else casioA11();
+        profile={480,style==S::velo1 ? 222 : style==S::casioA11 ? 210 : 200,buttons.data(),buttons.size(),{},0,{},style,0.5f,1,0,0};
+        profile.keyboardHeight=profile.height;
+    }
+    HandheldPcLayout(const HandheldPcLayout&)=delete;
+
+ private:
+    struct Key {int id; const char* label; float x0, x1;};
+    float left=0, scale=1, tall=23, corner=4;  // the photo's left edge and scale, a key's height and its corners
+    KeyId first=keyInvalid;
+    float at(float x) const {return (x-left)*scale;}
+    void add(KeyId key, const char* label, const KeyOutline& o) {
+        traced.keys.push_back(o);
+        buttons.push_back({key,o.bounds(),label,DeviceControlIcon::legend,0,DeviceControlSection::keyboard});
+    }
+    static KeyOutline box(float x0, float y0, float x1, float y1, float r) {
+        return KeyTrace{1,0,0,0,1,0}.outline({{x0,y0,r},{x1,y0,r},{x1,y1,r},{x0,y1,r}},(x0+x1)*0.5f,(y0+y1)*0.5f);
+    }
+    void row(float y, std::initializer_list<Key> keys) {
+        for(const auto& k:keys)add(KeyId(first+k.id),k.label,box(at(k.x0),y,at(k.x1),y+tall,corner));
+    }
+    // A narrow part beside the second row and a wide foot in the third.
+    void enter(int id, float top, float foot, float right, float y0, float y1) {
+        const float a=at(top),b=at(foot),c=at(right),low=y1+tall;
+        add(KeyId(first+id),"Enter",KeyTrace{1,0,0,0,1,0}.outline({{a,y0,corner},{c,y0,corner},{c,low,corner},{b,low,corner},{b,y1,corner},{a,y1,3}},
+                                                                 (b+c)*0.5f,y1+tall*0.5f));
+    }
+    void velo() {
+        left=55;scale=0.2553f;tall=22;corner=11;first=veloKey(0);
+        row(53,{{0,"Esc",103,200},{1,"1",236,332},{2,"2",369,465},{3,"3",501,597},{4,"4",632,727},{5,"5",763,857},{6,"6",893,988},
+                {7,"7",1023,1117},{8,"8",1153,1248},{9,"9",1282,1377},{10,"0",1412,1506},{11,"Minus",1542,1636},{12,"Backspace",1668,1897}});
+        row(86,{{13,"Grave",100,196},{14,"Q",232,328},{15,"W",365,460},{16,"E",499,594},{17,"R",630,725},{18,"T",761,856},{19,"Y",892,987},
+                {20,"U",1023,1118},{21,"I",1153,1248},{22,"O",1284,1380},{23,"P",1415,1510},{24,"Equals",1544,1640},{25,"Backslash",1675,1770}});
+        enter(26,1803,1742,1902,86,119);
+        row(119,{{27,"Tab",97,255},{28,"A",296,392},{29,"S",430,525},{30,"D",562,657},{31,"F",695,790},{32,"G",827,922},{33,"H",958,1053},
+                 {34,"J",1090,1185},{35,"K",1220,1315},{36,"L",1352,1447},{37,"Semicolon",1483,1578},{38,"Apostrophe",1615,1710}});
+        row(152,{{39,"Shift",96,322},{40,"Z",360,455},{41,"X",495,590},{42,"C",628,723},{43,"V",760,855},{44,"B",892,987},{45,"N",1025,1120},
+                 {46,"M",1157,1252},{47,"Comma",1289,1384},{48,"Full stop",1421,1516},{49,"Slash",1552,1647},{50,"Up",1684,1779},{51,"Right shift",1812,1907}});
+        // The bottom row's places come from a photo of a whole one, so they're less sure.
+        row(189,{{52,"Ctrl",97,259},{53,"Windows",308,411},{54,"Alt",443,607},{55,"Space",649,1275},{56,"Green key",1312,1407},{61,"Key beside Left",1434,1529},
+                 {57,"Left",1554,1649},{58,"Down",1684,1779},{59,"Right",1812,1907}});
+        add(keyIdPower,"Power",box(28,21,62,37,8));
+    }
+    void mobilePro450() {
+        left=55;scale=0.254f;tall=23.5f;corner=4.6f;first=mobilePro450Key(0);
+        row(35,{{0,"Esc",112,194},{1,"1",240,323},{2,"2",370,453},{3,"3",500,583},{4,"4",630,713},{5,"5",758,841},{6,"6",888,970},{7,"7",1017,1100},
+                {8,"8",1147,1230},{9,"9",1277,1361},{10,"0",1408,1492},{11,"Minus",1541,1626},{12,"Del",1705,1897}});
+        row(68,{{13,"Grave",106,189},{14,"Q",236,320},{15,"W",366,450},{16,"E",497,580},{17,"R",627,709},{18,"T",757,839},{19,"Y",885,968},
+                {20,"U",1015,1098},{21,"I",1145,1229},{22,"O",1276,1361},{23,"P",1408,1494},{24,"Equals",1541,1627},{25,"Backslash",1676,1762}});
+        enter(26,1808,1722,1898,68,101);
+        row(101,{{27,"Tab",104,228},{28,"A",277,359},{29,"S",406,490},{30,"D",536,620},{31,"F",667,750},{32,"G",797,880},{33,"H",926,1009},
+                 {34,"J",1058,1141},{35,"K",1189,1273},{36,"L",1321,1406},{37,"Semicolon",1454,1540},{38,"Apostrophe",1588,1674}});
+        row(134,{{39,"Shift",100,268},{40,"Z",316,398},{41,"X",446,530},{42,"C",575,659},{43,"V",705,790},{44,"B",837,922},{45,"N",969,1053},
+                 {46,"M",1101,1186},{47,"Comma",1233,1318},{48,"Full stop",1366,1452},{49,"Slash",1500,1586},{50,"Up",1633,1742},{51,"Right shift",1790,1898}});
+        row(167,{{52,"Ctrl",96,243},{53,"Windows",290,396},{54,"Alt",443,590},{55,"Space",631,1170},{56,"Left bracket",1212,1298},{57,"Right bracket",1346,1431},
+                 {58,"Left",1479,1586},{59,"Down",1633,1742},{60,"Right",1790,1898}});
+    }
+    // No Caps or Fn key. The On and Off halves of the power switch and the backlight key are above the keyboard.
+    void casioA11() {
+        left=20;scale=0.2443f;tall=23;corner=4;first=casioA11Key(0);
+        row(46,{{0,"Esc",108,208},{1,"1",240,336},{2,"2",370,467},{3,"3",500,598},{4,"4",631,728},{5,"5",760,857},{6,"6",888,985},{7,"7",1016,1113},
+                {8,"8",1145,1243},{9,"9",1275,1373},{10,"0",1405,1503},{11,"Minus",1535,1635},{13,"Backspace",1663,1893}});
+        row(78,{{59,"Grave",100,198},{15,"Q",235,332},{16,"W",367,463},{17,"E",498,595},{18,"R",627,723},{19,"T",760,856},{20,"Y",888,985},{21,"U",1018,1114},
+                {22,"I",1146,1242},{23,"O",1275,1372},{24,"P",1406,1504},{12,"Equals",1536,1634},{27,"Backslash",1665,1765}});
+        enter(40,1799,1728,1904,78,110);
+        row(110,{{14,"Tab",96,263},{29,"A",296,392},{30,"S",428,524},{31,"D",560,656},{32,"F",690,786},{33,"G",822,917},{34,"H",953,1047},{35,"J",1084,1180},
+                 {36,"K",1212,1310},{37,"L",1342,1440},{38,"Semicolon",1473,1570},{39,"Apostrophe",1601,1698}});
+        row(142,{{41,"Shift",88,322},{42,"Z",360,456},{43,"X",490,586},{44,"C",622,718},{45,"V",752,849},{46,"B",883,979},{47,"N",1014,1110},{48,"M",1143,1241},
+                 {49,"Comma",1276,1374},{50,"Full stop",1407,1505},{51,"Slash",1538,1637},{52,"Up",1668,1769},{53,"Right shift",1801,1903}});
+        row(174,{{54,"Ctrl",82,250},{56,"Windows",285,383},{57,"Alt",418,581},{58,"Space",617,1246},{25,"Left bracket",1275,1374},{26,"Right bracket",1405,1506},
+                 {60,"Left",1538,1640},{61,"Down",1668,1772},{62,"Right",1802,1905}});
+        tall=14;corner=2;
+        add(keyIdPower,"On",box(45,22,80,36,2));
+        add(casioA11Key(64),"Off",box(81.5f,22,116.5f,36,2));
+        add(casioA11Key(65),"Backlight",box(418,22,454,36,2));
+    }
+};
+inline const HandheldPcLayout* handheldPcLayout(DeviceControlStyle s) {
+    using S=DeviceControlStyle;
+    switch(s) {
+        case S::velo1: {static const HandheldPcLayout layout(s);return &layout;}
+        case S::mobilePro450: {static const HandheldPcLayout layout(s);return &layout;}
+        case S::casioA11: {static const HandheldPcLayout layout(s);return &layout;}
+        default: return nullptr;
+    }
+}
+// The traced keys a style's art is drawn and hit from, null for one without them.
+inline const TracedKeys* tracedKeys(DeviceControlStyle s) {
+    using S=DeviceControlStyle;
+    if(s==S::ngage || s==S::ngageQd)return &ngageLayout(s).traced;
+    if(s>=S::nokia6600 && s<=S::nokiaN95BlackMedia)return &s60Layout(s).traced;
+    if(const auto* treo=treoLayout(s))return &treo->traced;
+    if(const auto* front=zaurusFrontLayout(s))return &front->traced;
+    if(clieTracedStyle(s))return &clieTracedLayout(s).traced;
+    if(const auto* palm=palmLayout(s))return &palm->traced;
+    if(const auto* other=palmOsLayout(s))return &other->traced;
+    if(const auto* one=palmOneLayout(s))return &one->traced;
+    if(const auto* cover=nokiaCoverLayout(s))return &cover->traced;
+    if(const auto* pocket=pocketPcLayout(s))return &pocket->traced;
+    if(const auto* handheld=handheldPcLayout(s))return &handheld->traced;
+    return nullptr;
 }
 
 inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
-    // App keys hit their whole pocket; the five-way entries place the direction parts. The TX's
-    // key row is 1.21 times the LCD's width, so the bar is drawn at 260 units per LCD width: a thin
-    // join under the screen, the step to the key band at 12, the five-way reaching just above it,
-    // and a curved chin.
-    static const DeviceButton tx[] = {
-        {keyIdHard1, {2,26,38,35}, "Home", DeviceControlIcon::home},
-        {keyIdHard2, {50,26,38,35}, "Calendar", DeviceControlIcon::calendar},
-        {keyIdHard3, {232,26,38,35}, "Contacts", DeviceControlIcon::contacts},
-        {keyIdHard4, {280,26,38,35}, "Web", DeviceControlIcon::web},
-        {keyIdUp, {150,10,20,14}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {150,64,20,14}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {109,34,18,20}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {193,34,18,20}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {132,29,56,29}, "Select", DeviceControlIcon::select},
-    };
-    static const DeviceControlProfile txProfile{320,100,tx,std::size(tx),{106,7,108,73},24,{132,29,56,29},
-                                                DeviceControlStyle::tx,0.3f,1,10};
-    // E2: app keys hard1-4 open Calendar, Contacts, Tasks and Note Pad, in pairs on one line either
-    // side of a rounded five-way, with a rounded select key. The key row is 1.21 times the LCD's
-    // width, so the bar is drawn at 261 units per LCD width, with the step to the key band at 14,
-    // a gap of body between the silkscreen and the five-way, and a curved chin.
-    static const DeviceButton e2[] = {
-        {keyIdHard1, {4,25,40,36}, "Calendar", DeviceControlIcon::calendar},
-        {keyIdHard2, {50,25,40,36}, "Contacts", DeviceControlIcon::contacts},
-        {keyIdHard3, {230,25,40,36}, "Tasks", DeviceControlIcon::tasks},
-        {keyIdHard4, {276,25,40,36}, "Note Pad", DeviceControlIcon::notes},
-        {keyIdUp, {150,10,20,14}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {150,63,20,14}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {105,33,18,20}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {197,33,18,20}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {132,26,56,34}, "Select", DeviceControlIcon::select},
-    };
-    static const DeviceControlProfile e2Profile{320,96,e2,std::size(e2),{102,9,116,68},24,{132,26,56,34},
-                                                DeviceControlStyle::e2,0.27f,1,12};
-    // Zire 72: pill-shaped app keys in stacked pairs, Calendar over Contacts on the left and
-    // Camera over Music on the right, round a rounded-square five-way with a rounded-rectangle
-    // select key. The ROM opens RealOne on hard3 and Camera on hard4. Measured at 320 units per
-    // LCD width, in one body colour from the silkscreen down to a gently curved lower edge.
-    static const DeviceButton zire72[] = {
-        {keyIdHard1, {8,20,84,31}, "Calendar", DeviceControlIcon::calendar},
-        {keyIdHard2, {8,61,84,31}, "Contacts", DeviceControlIcon::contacts},
-        {keyIdHard3, {228,61,84,31}, "Music", DeviceControlIcon::music},
-        {keyIdHard4, {228,20,84,31}, "Camera", DeviceControlIcon::media},
-        {keyIdUp, {150,23,20,14}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {150,80,20,12}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {107,48,18,20}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {195,48,18,20}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {136,42,48,33}, "Select", DeviceControlIcon::select},
-    };
-    static const DeviceControlProfile zire72Profile{320,114,zire72,std::size(zire72),{103,19,114,78},25,{136,42,48,33},
-                                                    DeviceControlStyle::zire72,0.5f,1,10};
-    // m515 on a 160-wide screen, 2 units per pixel: four round app keys (Date Book, Address,
-    // To Do, Note Pad), the outer ones higher, either side of two round scroll keys stacked in a
-    // pill-shaped housing, on a tall chin. No five-way, so up and down hit as their own round keys.
-    // The real outer keys reach past the LCD, so the bar is drawn at 0.84 of the real size with
-    // its proportions kept (268 units to the LCD's width).
-    static const DeviceButton m515[] = {
-        {keyIdHard1, {2,12,42,42}, "Date Book", DeviceControlIcon::calendar},
-        {keyIdHard2, {73,21,42,42}, "Address", DeviceControlIcon::phone},
-        {keyIdHard3, {205,21,42,42}, "To Do", DeviceControlIcon::tasks},
-        {keyIdHard4, {276,12,42,42}, "Note Pad", DeviceControlIcon::notes},
-        {keyIdUp, {146,17,28,28}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {146,51,28,28}, "Down", DeviceControlIcon::down},
-    };
-    static const DeviceControlProfile m515Profile{320,118,m515,std::size(m515),{0,0,0,0},0,{0,0,0,0},
-                                                  DeviceControlStyle::m515,0.5f,2};
-    // Palm IIIx on a 160-wide screen, 2 units per pixel: four round app keys in dark oval
-    // pockets (Date Book, Address, To Do, Memo Pad), the outer ones a hair higher, round a
-    // peanut-shaped scroll rocker that rocks up and down; its halves meet across the whole
-    // drawn waist. The teal power key sits at the far left; the real one is outside the
-    // screen's width, so the bar is drawn at 0.9 of the real size (288 units to the LCD's width).
-    static const DeviceButton iiix[] = {
-        {keyIdHard1, {18,23,46,42}, "Date Book", DeviceControlIcon::calendar},
-        {keyIdHard2, {82,24,46,42}, "Address", DeviceControlIcon::phone},
-        {keyIdHard3, {192,24,46,42}, "To Do", DeviceControlIcon::tasks},
-        {keyIdHard4, {256,23,46,42}, "Memo Pad", DeviceControlIcon::memo},
-        {keyIdUp, {145,11,30,36}, "Up", DeviceControlIcon::up, 8},
-        {keyIdDown, {145,47,30,36}, "Down", DeviceControlIcon::down, 8},
-        {keyIdPower, {2,24,13,40}, "Power", DeviceControlIcon::power, 3},
-    };
-    static const DeviceControlProfile iiixProfile{320,110,iiix,std::size(iiix),{0,0,0,0},0,{0,0,0,0},
-                                                  DeviceControlStyle::iiix,0.5f,2};
-    // Palm IIIe and IIIxe: the IIIx's bar, each in its own shade of grey.
-    static const DeviceControlProfile iiieProfile{320,110,iiix,std::size(iiix),{0,0,0,0},0,{0,0,0,0},
-                                                  DeviceControlStyle::iiie,0.5f,2};
-    static const DeviceControlProfile iiixeProfile{320,110,iiix,std::size(iiix),{0,0,0,0},0,{0,0,0,0},
-                                                   DeviceControlStyle::iiixe,0.5f,2};
-    // Palm III: the IIIx's keys, rocker and teal power key, in lighter grey plastic with the keys
-    // in raised collars.
-    static const DeviceControlProfile palmIIIProfile{320,110,iiix,std::size(iiix),{0,0,0,0},0,{0,0,0,0},
-                                                     DeviceControlStyle::iii,0.5f,2};
-    // Palm m125 on a 160-wide screen, 2 units per pixel: four round black keys sunk in pockets in
-    // the blue-grey plate (Date Book, Address, To Do, Note Pad), the outer ones much higher,
-    // either side of two black scroll keys in a peanut-shaped well, over the tall rounded chin.
-    // Each app key hits its whole pocket. The real outer keys sit wider than the LCD, so the bar
-    // is drawn at 0.78 of the real size (250 units to the LCD's width). Power is on the top edge,
-    // not on this face.
-    static const DeviceButton m125[] = {
-        {keyIdHard1, {2,12,48,48}, "Date Book", DeviceControlIcon::calendar},
-        {keyIdHard2, {66,46,48,48}, "Address", DeviceControlIcon::phone},
-        {keyIdHard3, {206,46,48,48}, "To Do", DeviceControlIcon::tasks},
-        {keyIdHard4, {270,12,48,48}, "Note Pad", DeviceControlIcon::notes},
-        {keyIdUp, {144,22,32,36}, "Up", DeviceControlIcon::up, 10},
-        {keyIdDown, {144,66,32,36}, "Down", DeviceControlIcon::down, 10},
-    };
-    static const DeviceControlProfile m125Profile{320,154,m125,std::size(m125),{0,0,0,0},0,{0,0,0,0},
-                                                  DeviceControlStyle::m125,0.5f,2};
-    // Palm m100 and m105: the m125's keys and scroll well on charcoal plastic, the m105 a lighter
-    // grey, with plain scroll keys.
-    static const DeviceControlProfile m100Profile{320,154,m125,std::size(m125),{0,0,0,0},0,{0,0,0,0},
-                                                  DeviceControlStyle::m100,0.5f,2};
-    static const DeviceControlProfile m105Profile{320,154,m125,std::size(m125),{0,0,0,0},0,{0,0,0,0},
-                                                  DeviceControlStyle::m105,0.5f,2};
-    // Palm V and Vx on a 160-wide screen, 2 units per pixel: four small black oval keys, a little
-    // wider than tall, in thin collars in the metal face (Date Book, Address, To Do, Memo Pad), the
-    // outer ones higher, either side of one narrow, tall black rocker with a slight waist that
-    // rocks up and down, over a chin whose lower edge curves up to the sides. The real outer keys
-    // sit wider than the LCD, so the bar is drawn at 0.9 of the real size (288 units to the LCD's
-    // width). Power is on the top edge, not on this face.
-    static const DeviceButton v[] = {
-        {keyIdHard1, {4,15,44,36}, "Date Book", DeviceControlIcon::calendar},
-        {keyIdHard2, {72,26,44,36}, "Address", DeviceControlIcon::phone},
-        {keyIdHard3, {204,26,44,36}, "To Do", DeviceControlIcon::tasks},
-        {keyIdHard4, {272,15,44,36}, "Memo Pad", DeviceControlIcon::memo},
-        {keyIdUp, {139,12,42,40}, "Up", DeviceControlIcon::up, 20, DeviceControlSection::main, {139,12,42,80}},
-        {keyIdDown, {139,52,42,40}, "Down", DeviceControlIcon::down, 20, DeviceControlSection::main, {139,12,42,80}},
-    };
-    static const DeviceControlProfile vProfile{320,110,v,std::size(v),{0,0,0,0},0,{0,0,0,0},
-                                               DeviceControlStyle::v,0.5f,2};
-    // Palm Vx: the V's bar in a lighter silver.
-    static const DeviceControlProfile vxProfile{320,110,v,std::size(v),{0,0,0,0},0,{0,0,0,0},
-                                                DeviceControlStyle::vx,0.5f,2};
-    // Palm m500 and WorkPad c500: the m515's shape with black keys, on blue-grey silver and on black.
-    static const DeviceControlProfile m500Profile{320,118,m515,std::size(m515),{0,0,0,0},0,{0,0,0,0},
-                                                  DeviceControlStyle::m500,0.5f,2};
-    static const DeviceControlProfile c500Profile{320,118,m515,std::size(m515),{0,0,0,0},0,{0,0,0,0},
-                                                  DeviceControlStyle::c500,0.5f,2};
-    // Palm m505 and m520: the m515's keys, on a lighter silver and on gunmetal.
-    static const DeviceControlProfile m505Profile{320,118,m515,std::size(m515),{0,0,0,0},0,{0,0,0,0},
-                                                  DeviceControlStyle::m505,0.5f,2};
-    static const DeviceControlProfile m520Profile{320,118,m515,std::size(m515),{0,0,0,0},0,{0,0,0,0},
-                                                  DeviceControlStyle::m520,0.5f,2};
-    // Palm m130: the m125's keys on a pale silver face with a blue edge.
-    static const DeviceControlProfile m130Profile{320,154,m125,std::size(m125),{0,0,0,0},0,{0,0,0,0},
-                                                  DeviceControlStyle::m130,0.5f,2};
-    // Palm IIIc on a 160-wide screen, 2 units per pixel: the teal power key at the far left, then
-    // four dark oval keys in matte grey collars (Date Book, Address, To Do, Memo Pad) in a straight
-    // row, either side of two small separate oval scroll keys, one over the other.
-    // Drawn at 0.85 of the real size (272 units to the LCD's width) to fit the row and power key.
-    static const DeviceButton iiic[] = {
-        {keyIdHard1, {17,14,46,44}, "Date Book", DeviceControlIcon::calendar},
-        {keyIdHard2, {83,14,46,44}, "Address", DeviceControlIcon::phone},
-        {keyIdHard3, {191,14,46,44}, "To Do", DeviceControlIcon::tasks},
-        {keyIdHard4, {257,14,46,44}, "Memo Pad", DeviceControlIcon::memo},
-        {keyIdUp, {143,12,34,17}, "Up", DeviceControlIcon::up, 8},
-        {keyIdDown, {143,46,34,17}, "Down", DeviceControlIcon::down, 8},
-        {keyIdPower, {2,12,13,46}, "Power", DeviceControlIcon::power, 3},
-    };
-    static const DeviceControlProfile iiicProfile{320,96,iiic,std::size(iiic),{0,0,0,0},0,{0,0,0,0},
-                                                  DeviceControlStyle::iiic,0.5f,2};
     // CLIE PEG-TG50: round Home and Graffiti keys at the ends of the app row, five slim keys in
     // a raised bar between them (Date Book, Address, the scroll rocker split across its middle,
     // To Do, Memo Pad), then the QWERTY keyboard. The Jog Dial and Back sit beside
@@ -3864,65 +4901,6 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     };
     static const DeviceControlProfile h4350Profile{480,286,h4350,std::size(h4350),{192,17,96,66},24,{220,36,40,28},
                                                    DeviceControlStyle::h4350,0.5f,2,10,198};
-    // Treo 650 under its 320x320 screen, from straight-on photos of the GSM and Sprint units. The
-    // real body is about 1.29 times the screen's width and its keyboard 1.2 times, so the bar is
-    // drawn at 260 units per screen width (as the TX and E2), the body's sides just past the strip.
-    // A thin lip under the screen, then a chrome band holding the round green Phone and red End
-    // keys at the ends, Calendar and Mail inside them, the Home and Menu pills above those and the
-    // egg-shaped five-way in the middle. Below it the thumb keyboard: domed keys 27x31 on a 30.6 by
-    // 33 pitch in rows that curve up towards the ends, then a bottom row of pills, and a short chin.
-    // End is also the power key.
-    static const DeviceButton treo650[] = {
-        {keyIdHard1, {13,48,28,32}, "Phone", DeviceControlIcon::phone, 14},
-        {keyIdHard2, {55,57,29,29}, "Calendar", DeviceControlIcon::calendar, 13},
-        {keyIdHome, {44,31,56,18}, "Home", DeviceControlIcon::home, 9},
-        {treoKey(35), {220,31,56,18}, "Menu", DeviceControlIcon::menu, 9},
-        {keyIdHard3, {236,57,29,29}, "Mail", DeviceControlIcon::inbox, 13},
-        {keyIdPower, {279,48,28,32}, "End and power", DeviceControlIcon::phoneEnd, 14},
-        {keyIdUp, {150,36,20,13}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {150,82,20,13}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {113,55,18,20}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {189,55,18,20}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {138,52,44,26}, "Select", DeviceControlIcon::select},
-        // Legends are in treo650Legends, in this order.
-        {treoKey(0), {9,97,27,31}, "Q", DeviceControlIcon::legend, 0, kb},
-        {treoKey(1), {40,104,27,31}, "W", DeviceControlIcon::legend, 0, kb},
-        {treoKey(2), {71,110,27,31}, "E", DeviceControlIcon::legend, 0, kb},
-        {treoKey(3), {101,114,27,31}, "R", DeviceControlIcon::legend, 0, kb},
-        {treoKey(4), {132,116,27,31}, "T", DeviceControlIcon::legend, 0, kb},
-        {treoKey(5), {161,116,27,31}, "Y", DeviceControlIcon::legend, 0, kb},
-        {treoKey(6), {192,114,27,31}, "U", DeviceControlIcon::legend, 0, kb},
-        {treoKey(7), {222,110,27,31}, "I", DeviceControlIcon::legend, 0, kb},
-        {treoKey(8), {253,104,27,31}, "O", DeviceControlIcon::legend, 0, kb},
-        {treoKey(9), {284,97,27,31}, "P", DeviceControlIcon::legend, 0, kb},
-        {treoKey(10), {9,130,27,31}, "A", DeviceControlIcon::legend, 0, kb},
-        {treoKey(11), {40,139,27,31}, "S", DeviceControlIcon::legend, 0, kb},
-        {treoKey(12), {71,144,27,31}, "D", DeviceControlIcon::legend, 0, kb},
-        {treoKey(13), {101,150,27,31}, "F", DeviceControlIcon::legend, 0, kb},
-        {treoKey(14), {132,152,27,31}, "G", DeviceControlIcon::legend, 0, kb},
-        {treoKey(15), {161,152,27,31}, "H", DeviceControlIcon::legend, 0, kb},
-        {treoKey(16), {192,150,27,31}, "J", DeviceControlIcon::legend, 0, kb},
-        {treoKey(17), {222,144,27,31}, "K", DeviceControlIcon::legend, 0, kb},
-        {treoKey(18), {253,139,27,31}, "L", DeviceControlIcon::legend, 0, kb},
-        {treoKey(19), {284,130,27,31}, "Backspace", DeviceControlIcon::legend, 0, kb},
-        {treoKey(20), {9,164,27,31}, "Option", DeviceControlIcon::legend, 0, kb},
-        {treoKey(21), {40,173,27,31}, "Z", DeviceControlIcon::legend, 0, kb},
-        {treoKey(22), {71,178,27,31}, "X", DeviceControlIcon::legend, 0, kb},
-        {treoKey(23), {101,184,27,31}, "C", DeviceControlIcon::legend, 0, kb},
-        {treoKey(24), {132,186,27,31}, "V", DeviceControlIcon::legend, 0, kb},
-        {treoKey(25), {161,186,27,31}, "B", DeviceControlIcon::legend, 0, kb},
-        {treoKey(26), {192,184,27,31}, "N", DeviceControlIcon::legend, 0, kb},
-        {treoKey(27), {222,178,27,31}, "M", DeviceControlIcon::legend, 0, kb},
-        {treoKey(28), {253,173,27,31}, "Full stop", DeviceControlIcon::legend, 0, kb},
-        {treoKey(29), {284,164,27,31}, "Enter", DeviceControlIcon::legend, 0, kb},
-        {treoKey(30), {41,213,45,22}, "Shift and Find", DeviceControlIcon::legend, 0, kb},
-        {treoKey(31), {92,218,30,23}, "0", DeviceControlIcon::legend, 0, kb},
-        {treoKey(32), {131,222,72,19}, "Space", DeviceControlIcon::legend, 0, kb},
-        {treoKey(33), {205,218,32,20}, "Alt", DeviceControlIcon::legend, 0, kb},
-        {treoKey(34), {244,211,35,22}, "Shift", DeviceControlIcon::legend, 0, kb},
-    };
-    static const DeviceControlProfile treo650Profile{320,252,treo650,std::size(treo650),{110,35,100,60},35,{138,52,44,26},
-                                                     DeviceControlStyle::treo650,0.45f,1,0,155,{0,0,0,0},0,0,0,0,0.1f};
     // HP 360LX under its 640x240 screen, 1 unit per pixel: a thin stylised hinge join, then the
     // base with the keyboard well in five rows of nearly square light keys and dark modifiers, from
     // a straight-on photo of a real US unit. The whole strip is the keyboard: hiding it leaves
@@ -3953,28 +4931,6 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     };
     static const DeviceControlProfile hp360lxProfile{640,266,hp360lx,std::size(hp360lx),{0,0,0,0},0,{0,0,0,0},
                                                      DeviceControlStyle::hp360lx,0.22f,1,0,266};
-    // The Sprint (CDMA) Treo 650: the same keys in Sprint's darker finish.
-    static const DeviceControlProfile treo650SprintProfile=[] {
-        auto p=treo650Profile;
-        p.style=DeviceControlStyle::treo650Sprint;
-        return p;
-    }();
-    // Zire 31 on a 160-wide screen, 2 units per pixel: a raised panel on the blue body with
-    // Calendar and Contacts as rounded keys either side of a black rounded-square five-way with
-    // a pill select key, and the power key with its green light left of the panel. The power key
-    // sits outside the LCD's width, so the bar is drawn at 266 units per LCD width.
-    static const DeviceButton zire31[] = {
-        {keyIdPower, {2,44,28,44}, "Power", DeviceControlIcon::power},
-        {keyIdHard1, {54,40,42,52}, "Calendar", DeviceControlIcon::calendar},
-        {keyIdHard2, {224,40,42,52}, "Contacts", DeviceControlIcon::contacts},
-        {keyIdUp, {150,28,20,14}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {150,90,20,14}, "Down", DeviceControlIcon::down},
-        {keyIdLeft, {116,56,18,20}, "Left", DeviceControlIcon::left},
-        {keyIdRight, {186,56,18,20}, "Right", DeviceControlIcon::right},
-        {keyIdSelect, {141,55,38,21}, "Select", DeviceControlIcon::select},
-    };
-    static const DeviceControlProfile zire31Profile{320,146,zire31,std::size(zire31),{112,24,96,83},24,{141,55,38,21},
-                                                    DeviceControlStyle::zire31,0.3f,2};
     // Palm Z22: white Calendar and Contacts keys are the ends of one long capsule with the oval
     // five-way ring over its middle; the power key and its green light sit at the left edge.
     // Measured at 293 units per LCD width.
@@ -3990,57 +4946,26 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     };
     static const DeviceControlProfile palmZ22Profile{320,138,palmZ22,std::size(palmZ22),{94,13,132,105},48,{116,34,88,62},
                                                      DeviceControlStyle::palmZ22,0.5f,2};
-    // Pilot Professional on a 160-wide screen, 2 units per pixel: four round dark keys in round
-    // collars (Date Book, Address, To Do, Memo Pad) either side of two flat scroll bars, one
-    // over the other, over the chin and the lower lip. The teal power key sits outside the
-    // screen's width on the real one, so the bar is drawn at 0.89 of the real size (285 units to
-    // the LCD's width) with power at the far left. The 1000, 5000 and Personal share the body.
-    static const DeviceButton pilot[] = {
-        {keyIdHard1, {16,11,46,46}, "Date Book", DeviceControlIcon::calendar},
-        {keyIdHard2, {74,11,46,46}, "Address", DeviceControlIcon::phone},
-        {keyIdUp, {138,12,44,18}, "Up", DeviceControlIcon::up, 8},
-        {keyIdDown, {138,38,44,18}, "Down", DeviceControlIcon::down, 8},
-        {keyIdHard3, {200,11,46,46}, "To Do", DeviceControlIcon::tasks},
-        {keyIdHard4, {258,11,46,46}, "Memo Pad", DeviceControlIcon::memo},
-        {keyIdPower, {1,16,13,34}, "Power", DeviceControlIcon::power, 3},
+    // CLIE PEG-T415, and the T6xxC, under their 320-wide screen, 1 unit per pixel: a brushed plate with the keys' icons
+    // printed on it over four wide, flat metal bars edge to edge (Date Book, Address, To Do, Memo Pad) either side of a
+    // narrow rocker, and the body's thin edge below it. The Jog Dial and Back are on the left side, beside the top half
+    // of the LCD, as on the TG50. Power is on the body below, left out with the chin. The T415's silkscreen is 128 rows
+    // to the others' 120, so its side tab's top is 8 rows higher.
+    static const auto clieBarKeys=[](int top) {
+        return std::vector<DeviceButton>{
+            {keyIdHard1, {4,31,66,24}, "Date Book", DeviceControlIcon::clieDate, 3},
+            {keyIdHard2, {72,31,66,24}, "Address", DeviceControlIcon::cliePhone, 3},
+            {keyIdHard3, {182,31,66,24}, "To Do", DeviceControlIcon::clieTasks, 3},
+            {keyIdHard4, {250,31,66,24}, "Memo Pad", DeviceControlIcon::clieMemo, 3},
+            {keyIdUp, {143,31,34,12}, "Up", DeviceControlIcon::up, 3, DeviceControlSection::main, {143,31,34,24}},
+            {keyIdDown, {143,43,34,12}, "Down", DeviceControlIcon::down, 3, DeviceControlSection::main, {143,31,34,24}},
+            clieJogKey(0,top),clieJogKey(1,top),clieJogKey(2,top),clieJogKey(3,top),
+        };
     };
-    static const DeviceControlProfile pilotProfile{320,108,pilot,std::size(pilot),{0,0,0,0},0,{0,0,0,0},
-                                                   DeviceControlStyle::pilot,0.5f,2};
-    static const DeviceControlProfile pilotPersonalProfile{320,108,pilot,std::size(pilot),{0,0,0,0},0,{0,0,0,0},
-                                                           DeviceControlStyle::pilotPersonal,0.5f,2};
-    static const DeviceControlProfile pilotEarlyProfile{320,108,pilot,std::size(pilot),{0,0,0,0},0,{0,0,0,0},
-                                                        DeviceControlStyle::pilotEarly,0.5f,2};
-    // CLIE PEG-T415 under its 320-wide screen, 1 unit per pixel, the black surround round the
-    // silkscreen and keys spanning the strip: the keys' icons printed on it, then four wide, flat
-    // chrome slats edge to edge (Date Book, Address,
-    // To Do, Memo Pad) either side of a narrow rocker split across its middle, and a thin silver edge
-    // below the surround. The Jog Dial and Back are on the left side, beside the top half of the
-    // LCD, as on the TG50. Power is below the keys, left out with the chin.
-    static const DeviceButton t415[] = {
-        {keyIdHard1, {4,33,66,42}, "Date Book", DeviceControlIcon::calendar, 3},
-        {keyIdHard2, {72,33,66,42}, "Address", DeviceControlIcon::phone, 3},
-        {keyIdHard3, {182,33,66,42}, "To Do", DeviceControlIcon::tasks, 3},
-        {keyIdHard4, {250,33,66,42}, "Memo Pad", DeviceControlIcon::memo, 3},
-        {keyIdUp, {143,33,34,21}, "Up", DeviceControlIcon::up, 3, DeviceControlSection::main, {143,33,34,42}},
-        {keyIdDown, {143,54,34,21}, "Down", DeviceControlIcon::down, 3, DeviceControlSection::main, {143,33,34,42}},
-        clieJogKey(0,-424),clieJogKey(1,-424),clieJogKey(2,-424),clieJogKey(3,-424),
-    };
-    static const DeviceControlProfile t415Profile{320,94,t415,std::size(t415),{0,0,0,0},0,{0,0,0,0},
+    static const auto t415=clieBarKeys(-424),t615c=clieBarKeys(-416);
+    static const DeviceControlProfile t415Profile{320,86,t415.data(),t415.size(),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::t415,0.5f,1,0,0,clieJogTab(-424,208),clieJogWidth,0,0,128};
-    // CLIE PEG-T615C: the T415's keys and thin lower edge, with the surround only round the silkscreen:
-    // flatter chrome slats in a silver housing, their icons printed on it above them, with the down
-    // arrow under the rocker. Its silkscreen is 120 rows to the T415's 128, so the side tab's top
-    // moves up by the difference to stay beside the same LCD rows.
-    static const DeviceButton t615c[] = {
-        {keyIdHard1, {4,30,66,28}, "Date Book", DeviceControlIcon::calendar, 3},
-        {keyIdHard2, {72,30,66,28}, "Address", DeviceControlIcon::phone, 3},
-        {keyIdHard3, {182,30,66,28}, "To Do", DeviceControlIcon::tasks, 3},
-        {keyIdHard4, {250,30,66,28}, "Memo Pad", DeviceControlIcon::memo, 3},
-        {keyIdUp, {143,30,34,14}, "Up", DeviceControlIcon::up, 3, DeviceControlSection::main, {143,30,34,28}},
-        {keyIdDown, {143,44,34,14}, "Down", DeviceControlIcon::down, 3, DeviceControlSection::main, {143,30,34,28}},
-        clieJogKey(0,-416),clieJogKey(1,-416),clieJogKey(2,-416),clieJogKey(3,-416),
-    };
-    static const DeviceControlProfile t615cProfile{320,86,t615c,std::size(t615c),{0,0,0,0},0,{0,0,0,0},
+    static const DeviceControlProfile t615cProfile{320,86,t615c.data(),t615c.size(),{0,0,0,0},0,{0,0,0,0},
                                                    DeviceControlStyle::t615c,0.5f,1,0,0,clieJogTab(-416,208),clieJogWidth,0,0,120};
     // CLIE PEG-N710C under its 320-wide screen, 1 unit per pixel, the black surround spanning the
     // strip: right under the silkscreen a chrome face with four oval keys (Date Book, Address, To Do, Memo
@@ -4048,10 +4973,10 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     // thin silver edge below. The Jog Dial and Back are on the left side, below the headphone and remote
     // jack and above the Hold slide. Power is below the keys, left out with the chin.
     static const DeviceButton n710c[] = {
-        {keyIdHard1, {14,33,46,30}, "Date Book", DeviceControlIcon::calendar, 15},
-        {keyIdHard2, {76,33,46,30}, "Address", DeviceControlIcon::phone, 15},
-        {keyIdHard3, {198,33,46,30}, "To Do", DeviceControlIcon::tasks, 15},
-        {keyIdHard4, {260,33,46,30}, "Memo Pad", DeviceControlIcon::memo, 15},
+        {keyIdHard1, {14,33,46,30}, "Date Book", DeviceControlIcon::clieDate, 15},
+        {keyIdHard2, {76,33,46,30}, "Address", DeviceControlIcon::cliePhone, 15},
+        {keyIdHard3, {198,33,46,30}, "To Do", DeviceControlIcon::clieTasks, 15},
+        {keyIdHard4, {260,33,46,30}, "Memo Pad", DeviceControlIcon::clieMemo, 15},
         {keyIdUp, {132,19,56,29}, "Up", DeviceControlIcon::up, 6, DeviceControlSection::main, {132,19,56,58}},
         {keyIdDown, {132,48,56,29}, "Down", DeviceControlIcon::down, 6, DeviceControlSection::main, {132,19,56,58}},
         clieJogKey(0,-440),clieJogKey(1,-440),clieJogKey(2,-440),clieJogKey(3,-440),
@@ -4066,10 +4991,10 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     // pill on the S300). The Jog Dial sits beside the upper LCD as on the T415. These models have
     // no Back key, so the tab holds only the jog keys.
     static const DeviceButton clieS3xx[] = {
-        {keyIdHard1, {37,32,42,30}, "Date Book", DeviceControlIcon::calendar, 15},
-        {keyIdHard2, {91,32,42,30}, "Address", DeviceControlIcon::phone, 15},
-        {keyIdHard3, {187,32,42,30}, "To Do", DeviceControlIcon::tasks, 15},
-        {keyIdHard4, {241,32,42,30}, "Memo Pad", DeviceControlIcon::memo, 15},
+        {keyIdHard1, {37,32,42,30}, "Date Book", DeviceControlIcon::clieDate, 15},
+        {keyIdHard2, {91,32,42,30}, "Address", DeviceControlIcon::cliePhone, 15},
+        {keyIdHard3, {187,32,42,30}, "To Do", DeviceControlIcon::clieTasks, 15},
+        {keyIdHard4, {241,32,42,30}, "Memo Pad", DeviceControlIcon::clieMemo, 15},
         {keyIdUp, {138,28,44,25}, "Up", DeviceControlIcon::up, 8, DeviceControlSection::main, {138,28,44,50}},
         {keyIdDown, {138,53,44,25}, "Down", DeviceControlIcon::down, 8, DeviceControlSection::main, {138,28,44,50}},
         clieJogKey(0,-448),clieJogKey(1,-448),clieJogKey(2,-448),
@@ -4078,10 +5003,10 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     // band under the silkscreen holds the S320's oval keys and an hourglass rocker. The navy glass
     // band with the logo between them is left out. Power is below the band, left out with the chin.
     static const DeviceButton clieN6xx[] = {
-        {keyIdHard1, {34,21,42,30}, "Date Book", DeviceControlIcon::calendar, 15},
-        {keyIdHard2, {88,21,42,30}, "Address", DeviceControlIcon::phone, 15},
-        {keyIdHard3, {190,21,42,30}, "To Do", DeviceControlIcon::tasks, 15},
-        {keyIdHard4, {244,21,42,30}, "Memo Pad", DeviceControlIcon::memo, 15},
+        {keyIdHard1, {34,21,42,30}, "Date Book", DeviceControlIcon::clieDate, 15},
+        {keyIdHard2, {88,21,42,30}, "Address", DeviceControlIcon::cliePhone, 15},
+        {keyIdHard3, {190,21,42,30}, "To Do", DeviceControlIcon::clieTasks, 15},
+        {keyIdHard4, {244,21,42,30}, "Memo Pad", DeviceControlIcon::clieMemo, 15},
         {keyIdUp, {137,12,46,26}, "Up", DeviceControlIcon::up, 6, DeviceControlSection::main, {137,12,46,52}},
         {keyIdDown, {137,38,46,26}, "Down", DeviceControlIcon::down, 6, DeviceControlSection::main, {137,12,46,52}},
         clieJogKey(0,-424),clieJogKey(1,-424),clieJogKey(2,-424),clieJogKey(3,-424),
@@ -4103,10 +5028,10 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     // rocker split across its middle, then the silver lip. The Jog Dial and Back sit beside the
     // upper LCD.
     static const DeviceButton sj22[] = {
-        {keyIdHard1, {12,38,52,26}, "Date Book", DeviceControlIcon::calendar, 6},
-        {keyIdHard2, {68,38,54,26}, "Address", DeviceControlIcon::phone, 6},
-        {keyIdHard3, {198,38,54,26}, "To Do", DeviceControlIcon::tasks, 6},
-        {keyIdHard4, {256,38,52,26}, "Memo Pad", DeviceControlIcon::memo, 6},
+        {keyIdHard1, {12,38,52,26}, "Date Book", DeviceControlIcon::clieDate, 6},
+        {keyIdHard2, {68,38,54,26}, "Address", DeviceControlIcon::cliePhone, 6},
+        {keyIdHard3, {198,38,54,26}, "To Do", DeviceControlIcon::clieTasks, 6},
+        {keyIdHard4, {256,38,52,26}, "Memo Pad", DeviceControlIcon::clieMemo, 6},
         {keyIdUp, {138,37,44,17}, "Up", DeviceControlIcon::up, 6, DeviceControlSection::main, {138,37,44,34}},
         {keyIdDown, {138,54,44,17}, "Down", DeviceControlIcon::down, 6, DeviceControlSection::main, {138,37,44,34}},
         clieJogKey(0,-416),clieJogKey(1,-416),clieJogKey(2,-416),clieJogKey(3,-416),
@@ -4119,50 +5044,16 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     // Address, To Do and Memo Pad) either side of a rounded square rocker in its own trough, then the
     // silver lip. The Jog Dial and Back sit beside the upper LCD.
     static const DeviceButton sl10[] = {
-        {keyIdHard1, {9,38,50,30}, "Date Book", DeviceControlIcon::calendar, 8},
-        {keyIdHard2, {61,38,50,30}, "Address", DeviceControlIcon::phone, 8},
-        {keyIdHard3, {209,38,50,30}, "To Do", DeviceControlIcon::tasks, 8},
-        {keyIdHard4, {261,38,50,30}, "Memo Pad", DeviceControlIcon::memo, 8},
+        {keyIdHard1, {9,38,50,30}, "Date Book", DeviceControlIcon::clieDate, 8},
+        {keyIdHard2, {61,38,50,30}, "Address", DeviceControlIcon::cliePhone, 8},
+        {keyIdHard3, {209,38,50,30}, "To Do", DeviceControlIcon::clieTasks, 8},
+        {keyIdHard4, {261,38,50,30}, "Memo Pad", DeviceControlIcon::clieMemo, 8},
         {keyIdUp, {134,38,52,16}, "Up", DeviceControlIcon::up, 8, DeviceControlSection::main, {134,38,52,32}},
         {keyIdDown, {134,54,52,16}, "Down", DeviceControlIcon::down, 8, DeviceControlSection::main, {134,38,52,32}},
         clieJogKey(0,-424),clieJogKey(1,-424),clieJogKey(2,-424),clieJogKey(3,-424),
     };
     static const DeviceControlProfile sl10Profile{320,92,sl10,std::size(sl10),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::sl10,0.5f,1,0,0,clieJogTab(-424,208),clieJogWidth,0,0,128};
-    // Palm VII and VIIx, and the TRGpro: the IIIx's keys, rocker and teal power key on the same body,
-    // the VIIs in a mid charcoal and the TRGpro in a warm dark grey.
-    static const DeviceControlProfile palmVIIProfile{320,110,iiix,std::size(iiix),{0,0,0,0},0,{0,0,0,0},
-                                                     DeviceControlStyle::palmVII,0.5f,2};
-    static const DeviceControlProfile trgProProfile{320,110,iiix,std::size(iiix),{0,0,0,0},0,{0,0,0,0},
-                                                    DeviceControlStyle::trgPro,0.5f,2};
-    // Palm i705 on a 160-wide screen, 2 units per pixel: dark round keys in light rings on light
-    // silver in one straight row (Date Book, Address, Web, MultiMail) round two small round scroll
-    // keys stacked in a pill housing, measured from a straight-on front so the whole body width
-    // shows. Power is on the top edge.
-    static const DeviceButton i705[] = {
-        {keyIdHard1, {36,32,40,40}, "Date Book", DeviceControlIcon::calendar},
-        {keyIdHard2, {88,32,40,40}, "Address", DeviceControlIcon::phone},
-        {keyIdHard3, {192,32,40,40}, "Web", DeviceControlIcon::web},
-        {keyIdHard4, {244,32,40,40}, "MultiMail", DeviceControlIcon::inbox},
-        {keyIdUp, {147,26,26,26}, "Up", DeviceControlIcon::up},
-        {keyIdDown, {147,64,26,26}, "Down", DeviceControlIcon::down},
-    };
-    static const DeviceControlProfile i705Profile{320,116,i705,std::size(i705),{0,0,0,0},0,{0,0,0,0},
-                                                  DeviceControlStyle::i705,0.5f,2};
-    // Acer s11 on a 160-wide screen, 2 units per pixel, from the s10's front (the same body): four
-    // flat wide silver keys in a shallow V (Date Book, Address, To Do, Memo Pad), the inner pair
-    // lower, either side of a tall rocker split across its middle, on brushed silver. The speaker
-    // grille below the keys is left out.
-    static const DeviceButton acerS11[] = {
-        {keyIdHard1, {12,20,58,22}, "Date Book", DeviceControlIcon::calendar, 11},
-        {keyIdHard2, {76,30,54,22}, "Address", DeviceControlIcon::phone, 11},
-        {keyIdHard3, {190,30,54,22}, "To Do", DeviceControlIcon::tasks, 11},
-        {keyIdHard4, {250,20,58,22}, "Memo Pad", DeviceControlIcon::memo, 11},
-        {keyIdUp, {138,22,44,31}, "Up", DeviceControlIcon::up, 14, DeviceControlSection::main, {138,22,44,62}},
-        {keyIdDown, {138,53,44,31}, "Down", DeviceControlIcon::down, 14, DeviceControlSection::main, {138,22,44,62}},
-    };
-    static const DeviceControlProfile acerS11Profile{320,100,acerS11,std::size(acerS11),{0,0,0,0},0,{0,0,0,0},
-                                                     DeviceControlStyle::acerS11,0.5f,2};
     // CLIE PEG-NX70V, the base of the swivel clamshell under its 320x480 screen, 1 unit per pixel:
     // a panel with round Date Book and Memo Pad keys either side of a round rocker split across its
     // middle and Address and To Do below between them, then the thumb keyboard of round keys in
@@ -4297,16 +5188,16 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     static const DeviceControlProfile ux40Profile{666,466,ux50,std::size(ux50),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::ux40,0.3f,1,0,384,{0,0,0,0},0,
                                                   0,0,0,0,false,0};
-    // CLIE PEG-TH55 (1 unit a pixel of the 320x480 screen), like the T415: the charcoal strip
-    // under the LCD with four small square keys set into it, their icons on them: Date Book, CLIE
-    // Memo, Data (データ活用) and CLIE Organizer. The Jog Dial, BACK and the left and right keys
-    // are on the back: the jog and BACK are the shared side tab beside the screen's upper half,
-    // left and right aren't in the bar.
+    // CLIE PEG-TH55 (1 unit a pixel of the 320x480 screen): a gunmetal face under the LCD with the
+    // keys' marks printed on it, and along the body's black lower edge four thin flat keys joined end
+    // to end: Date Book, CLIE Memo, Data (データ活用) and CLIE Organizer. The Jog Dial, BACK and the
+    // left and right keys are on the back: the jog and BACK are the shared side tab beside the
+    // screen's upper half, left and right aren't in the bar.
     static const DeviceButton th55[] = {
-        {keyIdHard1, {34,12,36,30}, "Date Book", DeviceControlIcon::calendar, 4},
-        {keyIdHard2, {106,12,36,30}, "CLIE Memo", DeviceControlIcon::notes, 4},
-        {keyIdHard3, {178,12,36,30}, "データ活用", DeviceControlIcon::tasks, 4},
-        {keyIdHard4, {250,12,36,30}, "CLIE Organizer", DeviceControlIcon::memo, 4},
+        {keyIdHard1, {28,30,65,19}, "Date Book", DeviceControlIcon::calendar, 2},
+        {keyIdHard2, {94,30,65,19}, "CLIE Memo", DeviceControlIcon::notes, 2},
+        {keyIdHard3, {160,30,65,19}, "データ活用", DeviceControlIcon::tasks, 2},
+        {keyIdHard4, {226,30,65,19}, "CLIE Organizer", DeviceControlIcon::memo, 2},
         clieJogKey(0,-456),clieJogKey(1,-456),clieJogKey(2,-456),clieJogKey(3,-456),
     };
     static const DeviceControlProfile th55Profile{320,54,th55,std::size(th55),{0,0,0,0},0,{0,0,0,0},
@@ -4329,38 +5220,8 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
     static const DeviceControlProfile vz90Profile{624,166,vz90,std::size(vz90),{0,0,0,0},0,{0,0,0,0},
                                                   DeviceControlStyle::vz90,0.5f,1};
     static const DeviceControlProfile empty{0,0,nullptr,0,{0,0,0,0},0,{0,0,0,0}};
-    static const DeviceButton handera330[] = {
-        {keyIdHard1,{23,28,28,28},"Date Book",DeviceControlIcon::calendar,14},
-        {keyIdHard2,{66,39,28,28},"Address",DeviceControlIcon::phone,14},
-        {keyIdHard3,{146,39,28,28},"To Do",DeviceControlIcon::tasks,14},
-        {keyIdHard4,{189,28,28,28},"Memo Pad",DeviceControlIcon::memo,14},
-        {keyIdUp,{109,20,22,22},"Up",DeviceControlIcon::up,11},
-        {keyIdDown,{109,46,22,22},"Down",DeviceControlIcon::down,11},
-        {keyIdPower,{-34,-101,30,24},"Power",DeviceControlIcon::power,7,DeviceControlSection::sideTab},
-        clieJogKey(0,-300),clieJogKey(1,-300),clieJogKey(2,-300),clieJogKey(3,-300),
-    };
-    static const DeviceControlProfile handera330Profile{
-        240,82,handera330,std::size(handera330),{},0,{},DeviceControlStyle::handera330,
-        0.5f,1,0,0,clieJogTab(-300,228),clieJogWidth};
-
-    static const DeviceButton legendP168[] = {
-        {keyIdHard1,{21,23,25,25},"Date Book",DeviceControlIcon::calendar,12.5f},
-        {keyIdHard2,{57,31,27,27},"Address",DeviceControlIcon::phone,13.5f},
-        {keyIdUp,{101,16,38,22},"Up",DeviceControlIcon::up,10},
-        {keyIdDown,{101,44,38,22},"Down",DeviceControlIcon::down,10},
-        {keyIdHard3,{156,31,27,27},"To Do",DeviceControlIcon::tasks,13.5f},
-        {keyIdHard4,{194,23,25,25},"Memo Pad",DeviceControlIcon::memo,12.5f},
-        {keyIdPower,{200,54,23,19},"Power",DeviceControlIcon::power,9},
-        clieJogKey(0,-296),clieJogKey(1,-296),clieJogKey(2,-296),
-        {keyIdHold,{-34,-153,30,24},"Hold",DeviceControlIcon::wireless,7,DeviceControlSection::sideTab},
-    };
-    static const DeviceControlProfile legendP168Profile{
-        240,80,legendP168,std::size(legendP168),{},0,{},DeviceControlStyle::legendP168,
-        0.5f,1,0,0,clieJogTab(-296,206),clieJogWidth};
-
     static const auto naplesButtons = [] {
-        std::vector<DeviceButton> keys(std::begin(t615c),std::end(t615c));
-        keys.push_back({keyIdPower,{279,63,23,21},"Power",DeviceControlIcon::power,9});
+        auto keys=t615c;
         keys.push_back({keyIdHold,{-34,-242,30,24},"Hold",DeviceControlIcon::wireless,7,DeviceControlSection::sideTab});
         return keys;
     }();
@@ -4376,159 +5237,49 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         p.style = DeviceControlStyle::t675c;
         return p;
     }();
-    static const DeviceButton sj33[] = {
-        {keyIdHard1,{21,34,33,33},"Date Book",DeviceControlIcon::calendar,16.5f},
-        {keyIdHard2,{77,34,33,33},"Address",DeviceControlIcon::phone,16.5f},
-        {keyIdUp,{134,25,52,24},"Up",DeviceControlIcon::up,12},
-        {keyIdDown,{134,51,52,24},"Down",DeviceControlIcon::down,12},
-        {keyIdHard3,{210,34,33,33},"To Do",DeviceControlIcon::tasks,16.5f},
-        {keyIdHard4,{266,34,33,33},"Memo Pad",DeviceControlIcon::memo,16.5f},
-        clieJogKey(0,-416),clieJogKey(1,-416),clieJogKey(2,-416),clieJogKey(3,-416),
-        {keyIdHold,{-34,-242,30,24},"Hold",DeviceControlIcon::wireless,7,DeviceControlSection::sideTab},
-        {keyIdPower,{-34,-212,30,24},"Power",DeviceControlIcon::power,7,DeviceControlSection::sideTab},
-    };
-    static const DeviceControlProfile sj33Profile{
-        320,88,sj33,std::size(sj33),{},0,{},DeviceControlStyle::sj33,
-        0.5f,1,0,0,clieJogTab(-416,236),clieJogWidth,0,0,120};
-
-    // Redwood's physical QWERTY order, using matrix indices from KeyBoardExtn.
-    static const auto redwoodButtons = [](bool camera) {
-        std::vector<DeviceButton> keys{
-            {keyIdRedwoodSwivel,{119,3,79,28},"Swivel screen",DeviceControlIcon::rotate,9},
-            {keyIdPower,{213,6,42,21},"Power",DeviceControlIcon::power,10},
-            {keyIdHard1,{50,41,31,31},"Date Book",DeviceControlIcon::calendar,15.5f},
-            {keyIdHard2,{94,65,31,31},"Address",DeviceControlIcon::phone,15.5f},
-            {keyIdUp,{143,34,34,22},"Up",DeviceControlIcon::up,11},
-            {keyIdDown,{143,61,34,22},"Down",DeviceControlIcon::down,11},
-            {keyIdHard3,{195,65,31,31},"To Do",DeviceControlIcon::tasks,15.5f},
-            {keyIdHard4,{239,41,31,31},"Memo Pad",DeviceControlIcon::memo,15.5f},
-            clieJogKey(0,-452),clieJogKey(1,-452),clieJogKey(2,-452),clieJogKey(3,-452),
-            {keyIdHold,{-34,-278,30,26},"Hold",DeviceControlIcon::wireless,7,DeviceControlSection::sideTab},
-        };
-        if (camera) {
-            keys.push_back({keyIdCameraRotate,{64,6,32,21},"Rotate camera",DeviceControlIcon::rotate,10});
-            keys.push_back({keyIdCapture,{268,6,35,21},"Capture",DeviceControlIcon::memo,10});
-        }
-        auto row = [&](int y, int left, int pitch, const auto& entries) {
-            for (const auto& [index, label] : entries) {
-                keys.push_back({redwoodKey(index / 7,index % 7),{left,y,24,23},label,DeviceControlIcon::legend,11.5f});
-                left += pitch;
-            }
-        };
-        using Entry = std::pair<int, const char*>;
-        row(109,12,30,std::array<Entry,10>{{{1,"Q"},{2,"W"},{3,"E"},{4,"R"},{5,"T"},
-            {8,"Y"},{9,"U"},{10,"I"},{11,"O"},{12,"P"}}});
-        row(140,27,30,std::array<Entry,9>{{{15,"A"},{16,"S"},{17,"D"},{18,"F"},{19,"G"},
-            {6,"H"},{13,"J"},{20,"K"},{27,"L"}}});
-        row(171,27,30,std::array<Entry,9>{{{7,"Tab"},{22,"Z"},{23,"X"},{24,"C"},{25,"V"},
-            {26,"B"},{29,"N"},{30,"M"},{41,"BS"}}});
-        row(202,14,36,std::array<Entry,8>{{{14,"Ctrl"},{28,"Fn"},{35,"Alt"},{37,","},{32,"."},
-            {31,";"},{33,"PgUp"},{40,"Enter"}}});
-        row(233,28,45,std::array<Entry,6>{{{0,"Shift"},{36,"Space"},{38,"Left"},
-            {34,"PgDn"},{39,"Right"},{21,"Caps"}}});
-        keys[keys.size()-5].bounds.w = 39;
-        keys[keys.size()-5].corner = 11.5f;
-        return keys;
-    };
-    static const auto nr70Buttons = redwoodButtons(false);
-    static const auto nr70vButtons = redwoodButtons(true);
-    static const auto tabletButtons = [](const auto& keys) {
-        std::vector<DeviceButton> result;
-        for (const auto& key : keys)
-            if (key.section == DeviceControlSection::sideTab || key.bounds.y < 32) result.push_back(key);
-        return result;
-    };
-    static const auto nr70TabletButtons = tabletButtons(nr70Buttons);
-    static const auto nr70vTabletButtons = tabletButtons(nr70vButtons);
-    static const auto redwoodProfile = [](const auto& keys, int height) {
-        return DeviceControlProfile{320,height,keys.data(),keys.size(),{},0,{},DeviceControlStyle::nr70,
-            0.5f,1,0,0,clieJogTab(-452,208),clieJogWidth};
-    };
-    static const auto nr70Profile = redwoodProfile(nr70Buttons,266);
-    static const auto nr70vProfile = redwoodProfile(nr70vButtons,266);
-    static const auto nr70TabletProfile = redwoodProfile(nr70TabletButtons,38);
-    static const auto nr70vTabletProfile = redwoodProfile(nr70vTabletButtons,38);
-
-    static const auto tungstenWButtons = [] {
-        std::vector<DeviceButton> keys{
-            {keyIdHard1,{38,163,29,29},"Date Book",DeviceControlIcon::calendar,14.5f},
-            {keyIdHard2,{86,163,29,29},"Address",DeviceControlIcon::phone,14.5f},
-            {keyIdHard3,{205,163,29,29},"Messages",DeviceControlIcon::inbox,14.5f},
-            {keyIdHard4,{253,163,29,29},"Browser",DeviceControlIcon::wireless,14.5f},
-            {keyIdPower,{276,135,26,17},"Power",DeviceControlIcon::power,8.5f},
-            // The five-way's parts, so its keys are listed; the navigator ring draws and hits them.
-            {keyIdUp,{150,147,20,15},"Up",DeviceControlIcon::up},
-            {keyIdDown,{150,191,20,15},"Down",DeviceControlIcon::down},
-            {keyIdLeft,{129,166,17,21},"Left",DeviceControlIcon::left},
-            {keyIdRight,{174,166,17,21},"Right",DeviceControlIcon::right},
-            {keyIdSelect,{147,164,26,25},"Select",DeviceControlIcon::select},
-        };
-        using Entry = std::pair<int, const char*>;
-        auto row = [&](int y, int left, const auto& entries) {
-            for (const auto& [index,label] : entries) {
-                keys.push_back({tungstenWKey(index),{left,y,23,28},label,DeviceControlIcon::legend,11.5f});
-                left += 29;
-            }
-        };
-        row(8,18,std::array<Entry,10>{{{20,"Q"},{36,"W"},{40,"E"},{25,"R"},{41,"T"},
-            {18,"Y"},{30,"U"},{42,"I"},{22,"O"},{39,"P"}}});
-        row(42,19,std::array<Entry,10>{{{16,"A"},{32,"S"},{13,"D"},{21,"F"},{37,"G"},
-            {14,"H"},{26,"J"},{38,"K"},{19,"L"},{35,"BS"}}});
-        row(76,20,std::array<Entry,10>{{{12,"Tab"},{28,"Z"},{5,"X"},{17,"C"},{33,"V"},
-            {43,"B"},{23,"N"},{34,"M"},{15,"."},{31,"Enter"}}});
-        keys.push_back({tungstenWKey(9),{24,113,39,23},"Fn",DeviceControlIcon::legend,11.5f});
-        keys.push_back({tungstenWKey(10),{70,113,42,23},"Caps",DeviceControlIcon::legend,11.5f});
-        keys.push_back({tungstenWKey(29),{119,113,82,23},"Space",DeviceControlIcon::legend,11.5f});
-        keys.push_back({tungstenWKey(11),{208,113,42,23},"Symbol",DeviceControlIcon::legend,11.5f});
-        keys.push_back({keyIdHome,{257,107,40,25},"Home",DeviceControlIcon::home,12.5f});
-        return keys;
-    }();
-    static const DeviceControlProfile tungstenWProfile{
-        320,214,tungstenWButtons.data(),tungstenWButtons.size(),{127,146,66,61},30,{147,164,26,25},
-        DeviceControlStyle::tungstenW,0.5f,1};
     switch(art) {
-        case DeviceArt::tx: return txProfile;
-        case DeviceArt::e2: return e2Profile;
-        case DeviceArt::zire72: return zire72Profile;
-        case DeviceArt::m515: return m515Profile;
-        case DeviceArt::iiix: return iiixProfile;
-        case DeviceArt::m125: return m125Profile;
-        case DeviceArt::iiie: return iiieProfile;
-        case DeviceArt::iiixe: return iiixeProfile;
-        case DeviceArt::iii: return palmIIIProfile;
-        case DeviceArt::m100: return m100Profile;
-        case DeviceArt::m105: return m105Profile;
-        case DeviceArt::v: return vProfile;
-        case DeviceArt::vx: return vxProfile;
-        case DeviceArt::m500: return m500Profile;
-        case DeviceArt::c500: return c500Profile;
-        case DeviceArt::m505: return m505Profile;
-        case DeviceArt::m520: return m520Profile;
-        case DeviceArt::m130: return m130Profile;
-        case DeviceArt::iiic: return iiicProfile;
+        case DeviceArt::tx: return palmOneLayout(DeviceControlStyle::tx)->profile;
+        case DeviceArt::e2: return palmOneLayout(DeviceControlStyle::e2)->profile;
+        case DeviceArt::zire72: return palmOneLayout(DeviceControlStyle::zire72)->profile;
+        case DeviceArt::m515: return palmLayout(DeviceControlStyle::m515)->profile;
+        case DeviceArt::iiix: return palmLayout(DeviceControlStyle::iiix)->profile;
+        case DeviceArt::m125: return palmLayout(DeviceControlStyle::m125)->profile;
+        case DeviceArt::iiie: return palmLayout(DeviceControlStyle::iiie)->profile;
+        case DeviceArt::iiixe: return palmLayout(DeviceControlStyle::iiixe)->profile;
+        case DeviceArt::iii: return palmLayout(DeviceControlStyle::iii)->profile;
+        case DeviceArt::m100: return palmLayout(DeviceControlStyle::m100)->profile;
+        case DeviceArt::m105: return palmLayout(DeviceControlStyle::m105)->profile;
+        case DeviceArt::v: return palmLayout(DeviceControlStyle::v)->profile;
+        case DeviceArt::vx: return palmLayout(DeviceControlStyle::vx)->profile;
+        case DeviceArt::m500: return palmLayout(DeviceControlStyle::m500)->profile;
+        case DeviceArt::c500: return palmLayout(DeviceControlStyle::c500)->profile;
+        case DeviceArt::m505: return palmLayout(DeviceControlStyle::m505)->profile;
+        case DeviceArt::m520: return palmLayout(DeviceControlStyle::m520)->profile;
+        case DeviceArt::m130: return palmLayout(DeviceControlStyle::m130)->profile;
+        case DeviceArt::iiic: return palmLayout(DeviceControlStyle::iiic)->profile;
         case DeviceArt::tg50: return gamepad ? tg50GamepadProfile : tg50Profile;
         case DeviceArt::t415: return t415Profile;
-        case DeviceArt::treo650: return treo650Profile;
-        case DeviceArt::treo650Sprint: return treo650SprintProfile;
-        case DeviceArt::zire31: return zire31Profile;
+        case DeviceArt::treo650: return treoControls(art);
+        case DeviceArt::treo650Sprint: return treoControls(art);
+        case DeviceArt::zire31: return palmOneLayout(DeviceControlStyle::zire31)->profile;
         case DeviceArt::palmZ22: return palmZ22Profile;
-        case DeviceArt::pilotProfessional: return pilotProfile;
-        case DeviceArt::pilotPersonal: return pilotPersonalProfile;
+        case DeviceArt::pilotProfessional: return palmLayout(DeviceControlStyle::pilot)->profile;
+        case DeviceArt::pilotPersonal: return palmLayout(DeviceControlStyle::pilotPersonal)->profile;
         case DeviceArt::pilot1000:
-        case DeviceArt::pilot5000: return pilotEarlyProfile;
+        case DeviceArt::pilot5000: return palmLayout(DeviceControlStyle::pilotEarly)->profile;
         case DeviceArt::t615c: return t615cProfile;
         case DeviceArt::n710c: return n710cProfile;
         case DeviceArt::nx70v: return nx70vProfile;
-        case DeviceArt::handera330: return handera330Profile;
-        case DeviceArt::legendP168: return legendP168Profile;
-        case DeviceArt::nr70: return nr70Profile;
-        case DeviceArt::nr70v: return nr70vProfile;
-        case DeviceArt::nr70Tablet: return nr70TabletProfile;
-        case DeviceArt::nr70vTablet: return nr70vTabletProfile;
-        case DeviceArt::tungstenW: return tungstenWProfile;
+        case DeviceArt::handera330: return palmOsLayout(DeviceControlStyle::handera330)->profile;
+        case DeviceArt::legendP168: return palmOsLayout(DeviceControlStyle::legendP168)->profile;
+        case DeviceArt::nr70: return clieTracedLayout(DeviceControlStyle::nr70).profile;
+        case DeviceArt::nr70v: return clieTracedLayout(DeviceControlStyle::nr70v).profile;
+        case DeviceArt::nr70Tablet: return clieTracedLayout(DeviceControlStyle::nr70Tablet).profile;
+        case DeviceArt::nr70vTablet: return clieTracedLayout(DeviceControlStyle::nr70vTablet).profile;
+        case DeviceArt::tungstenW: return palmOsLayout(DeviceControlStyle::tungstenW)->profile;
         case DeviceArt::t650c: return t650cProfile;
         case DeviceArt::t675c: return t675cProfile;
-        case DeviceArt::sj33: return sj33Profile;
+        case DeviceArt::sj33: return clieTracedLayout(DeviceControlStyle::sj33).profile;
         case DeviceArt::ux50: return ux50Profile;
         case DeviceArt::ux40: return ux40Profile;
         case DeviceArt::th55: return th55Profile;
@@ -4550,27 +5301,29 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::tungstenT2: return tungstenTControls(true);
         case DeviceArt::hpIpaqRx5915: return rx5915Controls();
         case DeviceArt::aximX51v: return aximX51vControls();
-        case DeviceArt::ipaqH3600: return ipaqH3600Controls(DeviceControlStyle::ipaqH3600);
-        case DeviceArt::ipaqH3700: return ipaqH3600Controls(DeviceControlStyle::ipaqH3700);
-        case DeviceArt::ipaqH3800: return ipaqH3800Controls();
-        case DeviceArt::a300: return a300Controls();
-        case DeviceArt::jornada545: return jornada540Controls(DeviceControlStyle::jornada545);
-        case DeviceArt::jornada548: return jornada540Controls(DeviceControlStyle::jornada548);
-        case DeviceArt::collie: return collieControls();
+        case DeviceArt::ipaqH3600: return pocketPcLayout(DeviceControlStyle::ipaqH3600)->profile;
+        case DeviceArt::ipaqH3700: return pocketPcLayout(DeviceControlStyle::ipaqH3700)->profile;
+        case DeviceArt::ipaqH3800: return pocketPcLayout(DeviceControlStyle::ipaqH3800)->profile;
+        case DeviceArt::a300: return zaurusFrontLayout(DeviceControlStyle::a300)->profile;
+        case DeviceArt::jornada545: return pocketPcLayout(DeviceControlStyle::jornada545)->profile;
+        case DeviceArt::jornada548: return pocketPcLayout(DeviceControlStyle::jornada548)->profile;
+        case DeviceArt::collie: return zaurusFrontLayout(DeviceControlStyle::collie)->profile;
+        case DeviceArt::zaurusB500: return zaurusFrontLayout(DeviceControlStyle::zaurusB500)->profile;
+        case DeviceArt::zaurus5600: return zaurusFrontLayout(DeviceControlStyle::zaurus5600)->profile;
         case DeviceArt::jornada720: return jornada720Controls(DeviceControlStyle::jornada720);
         case DeviceArt::jornada728: return jornada720Controls(DeviceControlStyle::jornada728);
         case DeviceArt::jornada820: return jornada820Controls();
-        case DeviceArt::tosa: return tosaControls();
+        case DeviceArt::tosa: return zaurusFrontLayout(DeviceControlStyle::tosa)->profile;
         case DeviceArt::mobilePro900: return mobilePro900Controls();
         case DeviceArt::mobilePro790: return mobilePro900Controls(DeviceControlStyle::mobilePro790);
         case DeviceArt::mobilePro700: return mobilePro900Controls(DeviceControlStyle::mobilePro700);
         case DeviceArt::mobilePro750c: return mobilePro900Controls(DeviceControlStyle::mobilePro750);
         case DeviceArt::mobilePro880: return mobilePro880Controls();
-        case DeviceArt::casioE55: return casioPalmControls(DeviceControlStyle::casioE55);
-        case DeviceArt::casioEm500: return casioPalmControls(DeviceControlStyle::casioEm500);
-        case DeviceArt::casioE700: return casioPalmControls(DeviceControlStyle::casioE700);
+        case DeviceArt::casioE55: return pocketPcLayout(DeviceControlStyle::casioE55)->profile;
+        case DeviceArt::casioEm500: return pocketPcLayout(DeviceControlStyle::casioEm500)->profile;
+        case DeviceArt::casioE700: return pocketPcLayout(DeviceControlStyle::casioE700)->profile;
         case DeviceArt::casioBe300: return casioBe300Controls();
-        case DeviceArt::philipsNino: return philipsNinoControls();
+        case DeviceArt::philipsNino: return pocketPcLayout(DeviceControlStyle::philipsNino)->profile;
         case DeviceArt::newtonOmp: return newtonSilkControls(DeviceControlStyle::newtonOmp);
         case DeviceArt::sharpPi7000: return newtonSilkControls(DeviceControlStyle::newtonPi7000);
         case DeviceArt::siemensNotePhone: return newtonSilkControls(DeviceControlStyle::newtonNotePhone);
@@ -4597,6 +5350,13 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::nokiaN90: return s60Layout(DeviceControlStyle::nokiaN90).profile;
         case DeviceArt::nokiaE61: return s60Layout(DeviceControlStyle::nokiaE61).profile;
         case DeviceArt::nokiaN90Closed: return deviceControls(DeviceArt::none,false);
+        case DeviceArt::nokiaN93: return s60Layout(DeviceControlStyle::nokiaN93).profile;
+        case DeviceArt::nokiaN93Twist: return s60Layout(DeviceControlStyle::nokiaN93Twist).profile;
+        case DeviceArt::nokiaN95: return s60Layout(DeviceControlStyle::nokiaN95).profile;
+        case DeviceArt::nokiaN95Black: return s60Layout(DeviceControlStyle::nokiaN95Black).profile;
+        case DeviceArt::nokiaN95Media: return s60Layout(DeviceControlStyle::nokiaN95Media).profile;
+        case DeviceArt::nokiaN95BlackMedia: return s60Layout(DeviceControlStyle::nokiaN95BlackMedia).profile;
+        case DeviceArt::nokiaN93Closed: return deviceControls(DeviceArt::none,false);
         case DeviceArt::ngage: return ngageControls(DeviceControlStyle::ngage);
         case DeviceArt::ngageQd: return ngageControls(DeviceControlStyle::ngageQd);
         case DeviceArt::nokia9210: return nokia9210Controls(false);
@@ -4607,35 +5367,35 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::nokia9000Closed: return nokia9000Controls(true);
         case DeviceArt::nokia9300: return nokia9300Controls(DeviceControlStyle::nokia9300);
         case DeviceArt::nokia9300i: return nokia9300Controls(DeviceControlStyle::nokia9300i);
-        case DeviceArt::nokia9300Closed: return nokia9300Controls(DeviceControlStyle::nokia9300Closed);
-        case DeviceArt::nokia9500: return nokia9500Controls(false);
-        case DeviceArt::nokia9500Closed: return nokia9500Controls(true);
-        case DeviceArt::nokiaE90: return nokiaE90Controls(false);
-        case DeviceArt::nokiaE90Closed: return nokiaE90Controls(true);
+        case DeviceArt::nokia9300Closed: return nokiaCoverLayout(DeviceControlStyle::nokia9300Closed)->profile;
+        case DeviceArt::nokia9500: return nokia9500Controls();
+        case DeviceArt::nokia9500Closed: return nokiaCoverLayout(DeviceControlStyle::nokia9500Closed)->profile;
+        case DeviceArt::nokiaE90: return nokiaE90Controls();
+        case DeviceArt::nokiaE90Closed: return nokiaCoverLayout(DeviceControlStyle::nokiaE90Closed)->profile;
         case DeviceArt::workPadZ50: return workPadZ50Controls();
-        case DeviceArt::casioA11: return casioA11Controls();
-        case DeviceArt::casioA51: return casioA11Controls(DeviceControlStyle::casioA51);
-        case DeviceArt::mobilePro450: return mobilePro450Controls();
-        case DeviceArt::velo1: return velo1Controls();
+        case DeviceArt::casioA11: return handheldPcLayout(DeviceControlStyle::casioA11)->profile;
+        case DeviceArt::casioA51: return pocketPcLayout(DeviceControlStyle::casioA51)->profile;
+        case DeviceArt::mobilePro450: return handheldPcLayout(DeviceControlStyle::mobilePro450)->profile;
+        case DeviceArt::velo1: return handheldPcLayout(DeviceControlStyle::velo1)->profile;
         case DeviceArt::nokia770: return maemoControls(MaemoModel::n770);
         case DeviceArt::nokiaN800: return maemoControls(MaemoModel::n800);
         case DeviceArt::nokiaN810: return maemoControls(MaemoModel::n810);
         case DeviceArt::nokiaN900: return maemoControls(MaemoModel::n900);
-        case DeviceArt::tungstenE: return tungstenEControls();
-        case DeviceArt::zire21: return zire21Controls();
-        case DeviceArt::zire71: return zire71Controls();
-        case DeviceArt::treo600: return treo600Controls();
+        case DeviceArt::tungstenE: return palmOneLayout(DeviceControlStyle::tungstenE)->profile;
+        case DeviceArt::zire21: return palmOneLayout(DeviceControlStyle::zire21)->profile;
+        case DeviceArt::zire71: return palmOneLayout(DeviceControlStyle::zire71)->profile;
+        case DeviceArt::treo600: return treoControls(art);
         case DeviceArt::tungstenC: return tungstenCControls();
         case DeviceArt::tungstenT3: return tungstenT3Controls();
         // The NX60 is the NX70V's body without the camera, which isn't drawn.
         case DeviceArt::nx60: return nx70vProfile;
         case DeviceArt::nx73v: case DeviceArt::nx80v: case DeviceArt::nz90: return nxControls(art);
-        case DeviceArt::tungstenT5: return tungstenT5Controls();
+        case DeviceArt::tungstenT5: return palmOneLayout(DeviceControlStyle::tungstenT5)->profile;
         case DeviceArt::lifeDrive: return lifeDriveControls();
-        case DeviceArt::treo680: return treo700Controls(Treo700Model::treo680);
-        case DeviceArt::treo700p: return treo700Controls(Treo700Model::treo700p);
-        case DeviceArt::treo755p: return treo700Controls(Treo700Model::treo755p);
-        case DeviceArt::centro: return centroControls();
+        case DeviceArt::treo680: return treoControls(art);
+        case DeviceArt::treo700p: return treoControls(art);
+        case DeviceArt::treo755p: return treoControls(art);
+        case DeviceArt::centro: return treoControls(art);
         case DeviceArt::tj25: case DeviceArt::tj27: case DeviceArt::tj35: case DeviceArt::tj37: return clieTjControls(art);
         case DeviceArt::s300: return s300Profile;
         case DeviceArt::s320: return s320Profile;
@@ -4647,10 +5407,10 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::sj22: return sj22Profile;
         case DeviceArt::sl10: return sl10Profile;
         case DeviceArt::palmVII:
-        case DeviceArt::palmVIIx: return palmVIIProfile;
-        case DeviceArt::palmI705: return i705Profile;
-        case DeviceArt::acerS11: return acerS11Profile;
-        case DeviceArt::trgPro: return trgProProfile;
+        case DeviceArt::palmVIIx: return palmLayout(DeviceControlStyle::palmVII)->profile;
+        case DeviceArt::palmI705: return palmLayout(DeviceControlStyle::i705)->profile;
+        case DeviceArt::acerS11: return palmOsLayout(DeviceControlStyle::acerS11)->profile;
+        case DeviceArt::trgPro: return palmLayout(DeviceControlStyle::trgPro)->profile;
         case DeviceArt::zodiac: return zodiacProfile;
         case DeviceArt::hpIpaq210: return ipaq210Profile;
         case DeviceArt::hpIpaqRx1950: return rx1950Profile;
@@ -4672,6 +5432,7 @@ inline DeviceArt deviceClosedArt(DeviceArt art) {
         case DeviceArt::nokia9500: return DeviceArt::nokia9500Closed;
         case DeviceArt::nokiaE90: return DeviceArt::nokiaE90Closed;
         case DeviceArt::nokiaN90: return DeviceArt::nokiaN90Closed;
+        case DeviceArt::nokiaN93: return DeviceArt::nokiaN93Closed;
         default: return DeviceArt::none;
     }
 }
@@ -4761,53 +5522,11 @@ inline const DeviceControlProfile& nxControls(DeviceArt art) {
         default: return nx73v;
     }
 }
-// The Treo 680, 700p and 755p under their 320x320 LCD, 1 unit per pixel, measured from a
-// straight-on photo of the 700p (the whole body width, 616 photo pixels, across the strip, 0.52
-// units per pixel) and checked against the 680. One layout for the three: the silver face runs
-// from the screen down to a lower edge dipping under the five-way. On it the wide Send and End
-// pills, under them Phone and Calendar, Mail and Home, the outer pair higher, round a rounded
-// square chrome five-way with a chrome select key. Below it the Treo 650's keyboard, 6 units
-// lower, with Menu (treoKey 35) where the 650's right Shift is.
-// ASSUMPTION: the 680's and 755p's bar and keyboard places are the 700p's (the 680 photos are
-// angled; no 755p photo), and the 755p's body is the 680's.
-inline const DeviceControlProfile& treo700Controls(Treo700Model model) {
-    static const std::vector<DeviceButton> keys=[] {
-        std::vector<DeviceButton> k={
-            {keyIdHard4, {16,27,75,21}, "Send", DeviceControlIcon::phone, 10},
-            {keyIdPower, {229,27,75,21}, "End and power", DeviceControlIcon::phoneEnd, 10},
-            {keyIdHard1, {8,50,38,37}, "Phone", DeviceControlIcon::phone, 9},
-            {keyIdHard2, {54,57,40,37}, "Calendar", DeviceControlIcon::calendar, 9},
-            {keyIdHard3, {226,57,40,37}, "Mail", DeviceControlIcon::inbox, 9},
-            {keyIdHome, {274,50,38,37}, "Home", DeviceControlIcon::home, 9},
-            {keyIdUp, {102,32,116,35}, "Up", DeviceControlIcon::up},
-            {keyIdDown, {102,67,116,35}, "Down", DeviceControlIcon::down},
-            {keyIdLeft, {102,32,58,70}, "Left", DeviceControlIcon::left},
-            {keyIdRight, {160,32,58,70}, "Right", DeviceControlIcon::right},
-            {keyIdSelect, {138,55,44,24}, "Select", DeviceControlIcon::select},
-        };
-        const auto& treo650=deviceControls(DeviceArt::treo650,false);
-        for(size_t i=0;i<treo650.count;++i) {
-            DeviceButton b=treo650.buttons[i];
-            if(b.section!=DeviceControlSection::keyboard)continue;
-            b.bounds.y+=6;
-            if(b.key==treoKey(34)) {b.key=treoKey(35);b.label="Menu";b.icon=DeviceControlIcon::menu;}
-            k.push_back(b);
-        }
-        return k;
-    }();
-    auto profile=[&](DeviceControlStyle style) {
-        DeviceControlProfile p{320,treo700StripHeight,keys.data(),keys.size(),{102,32,116,70},18,{138,55,44,24},style,0.45f,1};
-        p.keyboardHeight=treo700KeyboardHeight;
-        return p;
-    };
-    static const DeviceControlProfile profiles[]={profile(DeviceControlStyle::treo680),profile(DeviceControlStyle::treo700p),
-                                                  profile(DeviceControlStyle::treo755p)};
-    return profiles[int(model)];
-}
 inline const DeviceControlProfile& deviceControls(DeviceType5 device) {return deviceControls(deviceArt(device));}
 // The profile a view shows: with the game controller when it is attached.
 inline const DeviceControlProfile& deviceControls(DeviceType5 device, const DeviceControlView& view) {
     auto art = device == deviceTypeTreo650 && view.treoSprint ? DeviceArt::treo650Sprint : deviceArt(device);
+    if (art == DeviceArt::zaurusB500 && view.zaurus5600) art = DeviceArt::zaurus5600;
     if (art == DeviceArt::p910 && view.p910FlipOpen) art = DeviceArt::p910Open;
     if (view.nokiaGeosClosed && (art == DeviceArt::nokia9000 || art == DeviceArt::nokia9110))
         art = deviceClosedArt(art);
@@ -4943,7 +5662,8 @@ inline std::pair<int,int> deviceSideTabKeys(const DeviceControlProfile& profile)
 // Strips scaled to the screen's width: the Zodiac's, the Device Emulator's, whose skins grow
 // with the screen, and the UX's and VZ90's, drawn at real proportions wider than the screen.
 inline bool deviceControlsFitWidth(const DeviceControlProfile& profile) {
-    return profile.style==DeviceControlStyle::zodiac || profile.style==DeviceControlStyle::deviceEmulator ||
+    return profile.style==DeviceControlStyle::nokiaN93Twist ||
+           profile.style==DeviceControlStyle::zodiac || profile.style==DeviceControlStyle::deviceEmulator ||
            profile.style==DeviceControlStyle::deviceEmulatorSmartphone || profile.style==DeviceControlStyle::ux50 ||
            profile.style==DeviceControlStyle::ux40 || profile.style==DeviceControlStyle::vz90;
 }
@@ -4968,7 +5688,7 @@ inline bool deviceJogColumnBesideScreen(const DeviceControlProfile& profile, con
 // the view (deviceControlsUnits).
 inline float clieColumnFoot(const DeviceControlProfile& profile, int units) {
     switch(profile.style) {
-        case DeviceControlStyle::t415: return 84;
+        case DeviceControlStyle::t415:
         case DeviceControlStyle::t615c:
         case DeviceControlStyle::t600c:
         case DeviceControlStyle::t625c:
@@ -4977,7 +5697,6 @@ inline float clieColumnFoot(const DeviceControlProfile& profile, int units) {
         case DeviceControlStyle::n710c: return 94;
         case DeviceControlStyle::sj22:
         case DeviceControlStyle::sl10: return 78;
-        case DeviceControlStyle::sj33: return 76;
         case DeviceControlStyle::clieS300:
         case DeviceControlStyle::clieS320:
         case DeviceControlStyle::clieS360: return 89;
@@ -5069,9 +5788,13 @@ inline float deviceNavigatorDistance(const DeviceControlProfile& profile, const 
 // Five-way part at a strip point: the select pill, else the ring split along its diagonals.
 inline KeyId deviceNavigatorAt(const DeviceControlProfile& profile, float x, float y) {
     const auto& n=profile.navigator;
-    if(n.w<=0 || deviceNavigatorDistance(profile,n,x,y)>0)return keyInvalid;
     const auto& s=profile.select;
-    if(deviceRoundedDistance(s,profile.selectCorner>0 ? profile.selectCorner : s.h*0.5f,x,y)<=1)return keyIdSelect;
+    const auto* traced=n.w>0 ? tracedKeys(profile.style) : nullptr;
+    if(traced) {
+        if(traced->nav.distance(x,y)>0)return keyInvalid;
+        if(traced->select.distance(x,y)<=1)return keyIdSelect;
+    } else if(n.w<=0 || deviceNavigatorDistance(profile,n,x,y)>0)return keyInvalid;
+    else if(deviceRoundedDistance(s,profile.selectCorner>0 ? profile.selectCorner : s.h*0.5f,x,y)<=1)return keyIdSelect;
     const float dx=x-n.x-n.w*0.5f,dy=y-n.y-n.h*0.5f;
     if(std::fabs(dx)*n.h>std::fabs(dy)*n.w)return dx<0 ? keyIdLeft : keyIdRight;
     return dy<0 ? keyIdUp : keyIdDown;
@@ -5256,6 +5979,8 @@ inline KeyId deviceControlAt(const DeviceControlProfile& profile, int screenWidt
     const auto part=deviceNavigatorAt(profile,sx,sy);
     if(part!=keyInvalid)return part;
     KeyId hit=keyInvalid;
+    const auto* traced=tracedKeys(profile.style);
+    float nearest=tracedKeyReach;
     for(size_t i=0;i<profile.count;++i) {
         if(deviceNavigatorButton(profile,profile.buttons[i]) || !deviceControlShown(profile.buttons[i],view))continue;
         const auto& b=profile.buttons[i];
@@ -5271,17 +5996,15 @@ inline KeyId deviceControlAt(const DeviceControlProfile& profile, int screenWidt
                  : sidebar ? (y-screenHeight-transform.sidebarTop+0.5f)*profile.unit : sy;
         if(sidebar && deviceControlsAround(profile,view))
             deviceJogLandscapePoint(profile,screenWidth,screenHeight,view,x+0.5f,y+0.5f,bx,by);
+        if(traced && !sidebar) {
+            const float d=traced->distance(int(i),bx,by);
+            if(d<nearest) {nearest=d;hit=b.key;}
+            continue;
+        }
         bool on=false;
         // A keyboard's key numbers can be the pad's too. The pad is never in a keyboard section.
         const bool pad=clieGamepadKey(b.key) && (panel || b.section==DeviceControlSection::below);
-        if(profile.style>=DeviceControlStyle::nokia6600 && profile.style<=DeviceControlStyle::nokiaE61) {
-            const auto& c=s60Layout(profile.style).caps[i];
-            if(b.corner)on=deviceRoundedDistance(r,b.corner,bx,by)<=0;
-            else for(int j=0,k=c.count-1;j<c.count;k=j++) {
-                auto a=c.points[j],z=c.points[k];
-                if((a.y>by)!=(z.y>by) && bx<a.x+(by-a.y)*(z.x-a.x)/(z.y-a.y))on=!on;
-            }
-        } else if(pad) {
+        if(pad) {
             if(b.shape.w>0) {
                 // Exactly on a diagonal both arrows claim the point as their own.
                 const int at=deviceGamepadDishAt(b,bx,by);
@@ -5631,13 +6354,13 @@ struct RevoGeometry {
     SDL_Rect hidden;
 };
 // The Revo's: the icon names are printed under the panel. The keyboard half is 0.45 of the body's
-// width, with near-square keys 43 units apart in rows.
-constexpr RevoGeometry revoGeometryRevo{551,246,248,527,208,12,12,45,5,480,160,{13,63,9,31},{12,12,527,224}};
+// width, with near-square keys 45 units apart in rows.
+constexpr RevoGeometry revoGeometryRevo{551,246,248,527,208,12,12,45,5,480,160,{16,56,9,30},{12,12,527,224}};
 // The 5mx's: the panel is 695x280 (MAME's psion5mx), names printed on the icon bar; the recorder
 // buttons sit in the top bezel, so the side bezels are equal.
-constexpr RevoGeometry revoGeometryFiveMx{723,324,292,695,280,14,28,45,5,640,240,{27,80,10,26},{14,28,695,280}};
+constexpr RevoGeometry revoGeometryFiveMx{723,324,292,695,280,14,28,45,5,640,240,{20,67,9,32},{14,28,695,280}};
 // The Series 5's: the 5mx's, with the bar's names printed on the bezel under the panel.
-constexpr RevoGeometry revoGeometrySeries5{723,324,292,695,280,14,28,45,5,640,240,{27,80,10,26},{14,28,695,294}};
+constexpr RevoGeometry revoGeometrySeries5{723,324,292,695,280,14,28,45,5,640,240,{20,67,9,32},{14,28,695,294}};
 // The Osaris's: a 440x200 panel, the 320x200 LCD between five printed zones on each side, the
 // Revo's keyboard and a slim hinge barrel under the panel. No charge light.
 constexpr RevoGeometry revoGeometryOsaris{551,252,248,440,200,55,32,60,0,320,200,{0,0,0,0},{55,32,440,200}};
@@ -5986,10 +6709,11 @@ void drawZaurusControls(SDL_Renderer* renderer, const ZaurusLayout& layout, cons
 
 // Printed silkscreen under the LCD. Taps on it reach the guest as pen input; these
 // rectangles only place the artwork.
-enum class SilkscreenIcon { home, menu, favorites, find, clock, brightness, letters, numbers, calc, contrast, hotSync, pilotApplications };
+enum class SilkscreenIcon { home, menu, favorites, find, clock, brightness, letters, numbers, calc, contrast, hotSync, pilotApplications, service,
+                            chinese, handwriting, zhuyin, dictionary };
 // E2 and Zire 72: two Graffiti areas between full-height lines; the 68k Palms: one rounded box.
 enum class SilkscreenStyle { e2, zire72, m515, iiix, m125, v, iiic, t415, m500, iii, zire31, pilot, pilotEarly, palmZ22, visor, visorPrism,
-                             tungstenT, clieMono, acerS11, zire21 };
+                             tungstenT, clieMono, acerS11, zire21, m130, i705, m520 };
 struct SilkscreenButton {
     SDL_Rect bounds;
     const char* label;
@@ -6006,6 +6730,12 @@ struct DeviceSilkscreen {
     int unit{1};
     // The Graffiti box is a filled dark grey pane on the panel, not only an outline (T615C).
     bool filledGraffiti{false};
+    // The older Home, Menu and Find marks instead of Sony's own.
+    bool plainMarks{false};
+    // No name round each disc (some Pilots).
+    bool unnamed{false};
+    // Calc's fourth key is equals, not minus (N610C, N710C).
+    bool calcEquals{false};
 };
 inline const DeviceSilkscreen& deviceSilkscreen(DeviceArt art) {
     // The E2 ROM's 'aslk' 19000 rectangles, in LCD pixels (twice the Palm OS
@@ -6094,10 +6824,26 @@ inline const DeviceSilkscreen& deviceSilkscreen(DeviceArt art) {
     };
     static const DeviceSilkscreen m500Silkscreen{320,120,m500,std::size(m500),{54,8,124,112},{178,8,88,112},
                                                  SilkscreenStyle::m500,2};
-    // m505 and m520: 'silk' 10000 of the ROM's DeviceResources, the m125's rectangles with clock
+    // m505: 'silk' 10000 of the ROM's DeviceResources, the m125's rectangles with clock
     // and contrast, printed like the m515's.
     static const DeviceSilkscreen m505Silkscreen{320,120,m125,std::size(m125),{54,8,124,112},{178,8,88,112},
                                                  SilkscreenStyle::m515,2};
+    // m520: the ROM has the m505's table on a 320-wide screen. Its upper right key sends Calc and is printed as a
+    // star, and its contrast corner as a sun.
+    static const SilkscreenButton m520[] = {
+        {{0,6,42,54}, "Home", SilkscreenIcon::home},
+        {{0,62,42,56}, "Menu", SilkscreenIcon::menu},
+        {{274,6,44,60}, "Calculator", SilkscreenIcon::favorites},
+        {{274,62,44,76}, "Find", SilkscreenIcon::find},
+        {{44,6,22,38}, "Clock", SilkscreenIcon::clock},
+        {{254,6,22,38}, "Brightness", SilkscreenIcon::brightness},
+        {{44,92,28,46}, "Letter keyboard", SilkscreenIcon::letters},
+        {{242,88,30,50}, "Number keyboard", SilkscreenIcon::numbers},
+    };
+    static const DeviceSilkscreen m520Silkscreen{320,120,m520,std::size(m520),{54,8,124,112},{178,8,88,112},
+                                                 SilkscreenStyle::m520,1};
+    // m130: the m125's, printed light on black.
+    static const DeviceSilkscreen m130Silkscreen=[] {auto s=m125Silkscreen;s.style=SilkscreenStyle::m130;return s;}();
     // IIIc: the IIIx's table, the same in the IIIc ROM, printed light on dark.
     static const DeviceSilkscreen iiicSilkscreen{320,120,iiix,std::size(iiix),{54,8,124,112},{178,8,88,112},
                                                  SilkscreenStyle::iiic,2};
@@ -6192,7 +6938,7 @@ inline const DeviceSilkscreen& deviceSilkscreen(DeviceArt art) {
         {{8,108,16,16}, "Brightness", SilkscreenIcon::brightness},
     };
     static const DeviceSilkscreen n710cSilkscreen{320,144,n710c,std::size(n710c),{54,10,116,112},{174,10,90,112},
-                                                  SilkscreenStyle::t415,1};
+                                                  SilkscreenStyle::t415,1,false,false,false,true};
     // Visor, Visor Deluxe and Visor Solo: the 3.1H ROMs' pen button list (Home, Menu, Calc and Find,
     // as the IIIx's) and the Visor 3.52 ROM's 'silk' table, which adds abc, 123 and four 6x6 corner
     // spots (0x1600-0x1603); only the lower left one, contrast, is printed. Doubled from row 160.
@@ -6283,27 +7029,35 @@ inline const DeviceSilkscreen& deviceSilkscreen(DeviceArt art) {
         {{242,88,30,50}, "Number keyboard", SilkscreenIcon::numbers},
     };
     static const DeviceSilkscreen i705Silkscreen{320,120,i705,std::size(i705),{54,8,124,112},{178,8,88,112},
-                                                 SilkscreenStyle::m125,2};
-    // Acer s11: the ROM's SilkScreenSC 'silk' 19000, doubled from row 160: narrow Home, Menu, Calc
-    // and Find columns and contrast (0x123) in the writing area's top left corner. The table's four
-    // small keys left of the writing area (0x1801-0x1803, 0x1805: keyboard, keyboard, Zhuyin input
-    // and dictionary in the Acer system extension) aren't printed on the English s10/s11, so they
-    // stay unprinted tap spots. The panel ends at Palm OS row 230.
+                                                 SilkscreenStyle::i705,2};
+    // Acer s11: the ROM's SilkScreenSC 'silk' 19000, doubled from row 160: narrow Home, Menu, Service and Find
+    // columns, contrast (0x123) in the writing area's top left corner and four boxes beside it (0x1801-0x1803 and
+    // 0x1805: Chinese keyboard, handwriting, Zhuyin input and dictionary). The panel ends at Palm OS row 230.
     static const SilkscreenButton acerS11[] = {
         {{0,22,34,42}, "Home", SilkscreenIcon::home},
         {{0,90,34,42}, "Menu", SilkscreenIcon::menu},
-        {{286,22,34,42}, "Calc", SilkscreenIcon::calc},
+        {{286,22,34,42}, "Service", SilkscreenIcon::service},
         {{286,90,34,42}, "Find", SilkscreenIcon::find},
+        {{40,20,32,24}, "Chinese keyboard", SilkscreenIcon::chinese},
+        {{40,50,32,24}, "Handwriting", SilkscreenIcon::handwriting},
+        {{40,80,32,24}, "Zhuyin input", SilkscreenIcon::zhuyin},
+        {{40,110,32,24}, "Dictionary", SilkscreenIcon::dictionary},
         {{76,16,18,16}, "Contrast", SilkscreenIcon::contrast},
         {{76,120,18,16}, "Letter keyboard", SilkscreenIcon::letters},
         {{262,120,18,16}, "Number keyboard", SilkscreenIcon::numbers},
     };
     static const DeviceSilkscreen acerS11Silkscreen{320,140,acerS11,std::size(acerS11),{76,16,118,120},{194,16,86,120},
                                                     SilkscreenStyle::acerS11,2};
+    static const DeviceSilkscreen tjSilkscreen=[] {auto s=t615cSilkscreen;s.plainMarks=true;return s;}();
+    static const DeviceSilkscreen n610cSilkscreen=[] {auto s=n6xxSilkscreen;s.calcEquals=true;return s;}();
+    // The photographed 1000 and Professional have no names on the glass, the 5000 and Personal do.
+    static const DeviceSilkscreen pilotProfessionalSilkscreen=[] {auto s=pilotSilkscreen;s.unnamed=true;return s;}();
+    static const DeviceSilkscreen pilot1000Silkscreen=[] {auto s=pilotEarlySilkscreen;s.unnamed=true;return s;}();
     static const DeviceSilkscreen none{0,0,nullptr,0,{0,0,0,0},{0,0,0,0}};
     switch(art) {
         case DeviceArt::s300: case DeviceArt::s320: case DeviceArt::s360: return clieS3xxSilkscreen;
-        case DeviceArt::n600c: case DeviceArt::n610c: return n6xxSilkscreen;
+        case DeviceArt::n600c: return n6xxSilkscreen;
+        case DeviceArt::n610c: return n610cSilkscreen;
         // The T600C, T625C and SJ22 ROMs carry the T615C's table byte for byte.
         case DeviceArt::t600c: case DeviceArt::t625c: case DeviceArt::sj22: return t615cSilkscreen;
         // The Palm VII, VIIx and TRGpro ROMs carry the IIIx's table.
@@ -6315,8 +7069,10 @@ inline const DeviceSilkscreen& deviceSilkscreen(DeviceArt art) {
         case DeviceArt::m515: return m515Silkscreen;
         case DeviceArt::iiix: case DeviceArt::iiie: case DeviceArt::iiixe: return iiixSilkscreen;
         // The m100, m105 and m130 ROMs carry the m125's rectangles, with clock and contrast.
-        case DeviceArt::m125: case DeviceArt::m100: case DeviceArt::m105: case DeviceArt::m130: return m125Silkscreen;
-        case DeviceArt::m505: case DeviceArt::m520: return m505Silkscreen;
+        case DeviceArt::m125: case DeviceArt::m100: case DeviceArt::m105: return m125Silkscreen;
+        case DeviceArt::m130: return m130Silkscreen;
+        case DeviceArt::m505: return m505Silkscreen;
+        case DeviceArt::m520: return m520Silkscreen;
         case DeviceArt::iiic: return iiicSilkscreen;
         case DeviceArt::iii: return palmIIISilkscreen;
         case DeviceArt::v: case DeviceArt::vx: return vSilkscreen;
@@ -6326,12 +7082,12 @@ inline const DeviceSilkscreen& deviceSilkscreen(DeviceArt art) {
         // The two 'silk' 10000 records match the T615C in each Naples ROM.
         case DeviceArt::t650c: case DeviceArt::t675c: case DeviceArt::sj33: return t615cSilkscreen;
         // The TJs' SilkCord 'aslk' 10000 (the same in all four) has the T615C's rectangles.
-        case DeviceArt::tj25: case DeviceArt::tj27: case DeviceArt::tj35: case DeviceArt::tj37: return t615cSilkscreen;
+        case DeviceArt::tj25: case DeviceArt::tj27: case DeviceArt::tj35: case DeviceArt::tj37: return tjSilkscreen;
         case DeviceArt::zire31: return zire31Silkscreen;
         case DeviceArt::palmZ22: return palmZ22Silkscreen;
-        case DeviceArt::pilotProfessional:
+        case DeviceArt::pilotProfessional: return pilotProfessionalSilkscreen;
         case DeviceArt::pilotPersonal: return pilotSilkscreen;
-        case DeviceArt::pilot1000:
+        case DeviceArt::pilot1000: return pilot1000Silkscreen;
         case DeviceArt::pilot5000: return pilotEarlySilkscreen;
         case DeviceArt::t615c: return t615cSilkscreen;
         case DeviceArt::n710c: return n710cSilkscreen;

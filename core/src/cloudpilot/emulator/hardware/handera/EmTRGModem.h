@@ -1,20 +1,41 @@
 #pragma once
 
 #include "EmTRGModemSocket.h"
+#include "../../../../uarm/uarm/machine_state_archive.h"
 #include "../../../../uarm/uarm/geofox_modem.h"
 
 namespace frondCF {
 class Modem final : public Socket {
    public:
-    // Start only after the runner has checked the slot is empty and barred mounts and saves.
+    // The runner checks the slot before inserting the card.
     static bool Start(std::string& error) {
         if (active) {
             error = "The CF modem is already running.";
             return false;
         }
         std::unique_ptr<Modem> test(new Modem);
-        if (!test->card.start(error)) return false;
+        if (!test->card.start(error, &test->sync)) return false;
         active = test.release();
+        return true;
+    }
+    static frondModem::PipeLine& Sync() { return static_cast<Modem*>(active)->sync; }
+    std::vector<uint8_t> Snapshot() override {
+        std::vector<uint8_t> bytes;
+        StateWriter writer(bytes);
+        card.cfState(writer);
+        return bytes;
+    }
+    static bool Restore(const std::vector<uint8_t>& bytes) {
+        std::unique_ptr<Modem> next(new Modem);
+        StateReader reader(bytes.data(), bytes.size());
+        next->card.cfState(reader);
+        if (!reader.complete()) return false;
+        next->pins = next->card.socketPins();
+        next->generation = frondLab::Current().cardGeneration;
+        std::string error;
+        if (!next->card.start(error, &next->sync)) return false;
+        Stop();
+        active = next.release();
         return true;
     }
     static bool Active() { return active != nullptr; }
@@ -52,11 +73,11 @@ class Modem final : public Socket {
     uint16_t Access(uint32_t offset, unsigned bytes, bool swapped, bool write, uint16_t value) override {
         Refresh();
         if (bytes != 1 && bytes != 2) return 0xffff;
-        // Assume direct byte addressing. Words follow the CF bus swap latch.
+        // CF16550 uses byte ports at 0x800 + the CIS port. Words follow the CF bus swap latch.
         uint8_t data[2]{uint8_t(value), uint8_t(value >> 8)};
         if (bytes == 2 && swapped) std::swap(data[0], data[1]);
-        const bool io = offset >= 0x1000 && offset < 0x2000;
-        card.accessWindow(offset < 0x800, io, io ? offset - 0x1000 : offset, bytes, write, data);
+        const bool io = offset >= 0x800 && offset < 0x1000;
+        card.accessWindow(offset < 0x800, io, io ? offset - 0x800 : offset, bytes, write, data);
         // A reset detached the UART. The driver can send AT in the same slice as COR.
         if (write && offset == 0x200 && card.ready()) card.service(now);
         Notify();
@@ -67,6 +88,7 @@ class Modem final : public Socket {
 
     uint64_t now{}, generation{};
     GeofoxPcCard::Pins pins{true, false};
+    frondModem::PipeLine sync;
     GeofoxModem card;
 };
 }

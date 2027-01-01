@@ -95,6 +95,8 @@ SOURCE_CXX = 						\
 	sync/PsionSync.cpp \
 	device/DeviceSession.cpp \
 	device/PsionDevice.cpp \
+	device/ZaurusPcLinkFiles.cpp \
+	device/ZaurusDevice.cpp \
 	device/CasioDevice.cpp \
 	device/SymbianDevice.cpp \
 	device/WindowsMobileDevice.cpp \
@@ -106,6 +108,8 @@ SOURCE_CXX = 						\
 	sync/SyncMl.cpp \
 	sync/SyncMlDoc.cpp \
 	sync/SyncMlWbxml.cpp \
+	sync/SyncMlDiscovery.cpp \
+	sync/ObexIdentify.cpp \
 	sync/NokiaSync.cpp \
 	sync/VObject.cpp \
 	sync/MagicCapSync.cpp \
