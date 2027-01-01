@@ -6503,6 +6503,7 @@ struct Env final : public A32::UserCallbacks {
         Env &e = *x.env;
         stats.wmmx++;
         stats.wmmxXfer++;
+        if (e.lateCharged) cpuLateWmmx(e.cpu);
         Pxa270wmmxFault f;
         if (!pxa270wmmxTransfer(cpuJitWmmx(e.cpu), e.cpu, x.cp1, x.N, x.store, x.wR, ea, &f)) {
             stats.wmmxFaults++;
@@ -7911,9 +7912,13 @@ static uint32_t jitPrvRun(FrondJit *j, uint32_t *regs, uint32_t &cpsr, uint32_t 
             cpuExitStatsNote(cause, regs[15], word, clocks, cycles);
         }
         // Late charges: every exit but a budget end settles (cpuLateRunExit).
-        if (latePrevious) cpuLateRunExit(j->cpu, cause);
+        if (latePrevious) cpuLateRunExit(j->cpu, cause, clocks);
     }
     return clocks;
+}
+
+void jitEndRun(FrondJit *j) {
+    if (j->running && j->running->inRun) j->running->jit->HaltExecution(kStepped);
 }
 
 unsigned jitQueuedBranches(const FrondJit *j) { return j->queuedBranches; }
