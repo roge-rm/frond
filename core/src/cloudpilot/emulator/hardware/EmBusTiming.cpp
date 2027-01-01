@@ -115,6 +115,7 @@ EmBusSteal EmEzBusSteal(const EmEzBusRegisters& r) {
         }
         const uint32_t burst = first >= kEzLcdCycleClocks ? 1 : 1 + (kEzLcdCycleClocks - first) / next;
         steal.lcdLineClocks = std::max<uint32_t>(uint32_t(line + 0.5), 1);
+        steal.lcdPeriod = steal.lcdLineClocks;
         steal.lcdDmaClocks = BurstClocks(transfers, burst, first, next);
     }
 
@@ -131,8 +132,9 @@ EmBusSteal EmEzBusSteal(const EmEzBusRegisters& r) {
 EmBusSteal EmVzBusSteal(const EmVzBusRegisters& r) {
     EmBusSteal steal;
 
-    // LCD: LRRA's frame period (VZ manual 8.3.14), DMACR's burst length. SDRAM bursts are
-    // taken like EDO: a page miss for the first word, then one clock a word.
+    // LCD: LRRA's frame period (VZ manual 8.3.14), DMACR's burst length. An SDRAM burst is a page
+    // miss for the first word, then one clock a word (figure 19-24). Each DMA cycle loads the burst
+    // length into the pixel buffer (8.3.20), spread evenly over the frame (8.2.4).
     if ((r.lcdClockControl & 0x80) && r.lcdScreenWidth) {
         const double line = (12. + (r.lcdRefreshRateAdj & 0x3ff) + r.lcdScreenWidth) *
                             ((r.lcdPixelClock & 0x3f) + 1) * LcdClockInSystemClocks(r.pllControl);
@@ -148,9 +150,15 @@ EmBusSteal EmVzBusSteal(const EmVzBusRegisters& r) {
         } else {
             first = next = (r.lcdClockControl & 0x0f) + 1;
         }
-        const uint32_t burst = (r.lcdDmaControl >> 4) & 0x0f;
+        const uint32_t burst = std::max((r.lcdDmaControl >> 4) & 0x0f, 1);
         steal.lcdLineClocks = std::max<uint32_t>(uint32_t(line + 0.5), 1);
-        steal.lcdDmaClocks = BurstClocks(transfers, burst ? burst : 1, first, next);
+        if (r.lcdInDram && r.dramEnabled && r.sdram) {
+            steal.lcdPeriod = std::max<uint32_t>(uint32_t(line * burst / transfers + 0.5), 1);
+            steal.lcdDmaClocks = first + (burst - 1) * next;
+        } else {
+            steal.lcdPeriod = steal.lcdLineClocks;
+            steal.lcdDmaClocks = BurstClocks(transfers, burst, first, next);
+        }
     }
 
     // DRAM refresh as on the EZ; SDRAM auto refresh when SDCTRL RE is set, holding the SDRAM
@@ -253,16 +261,16 @@ namespace EmBusTiming {
 
     void Set(const EmBusSteal& steal, uint64_t now) {
         // Keeps an event's phase while its period stays and it is due within one period.
-        const bool lcdKept = steal.lcdLineClocks == gSteal.lcdLineClocks &&
-                             gNextLcd != ~uint64_t(0) && gNextLcd <= now + steal.lcdLineClocks;
+        const bool lcdKept = steal.lcdPeriod == gSteal.lcdPeriod &&
+                             gNextLcd != ~uint64_t(0) && gNextLcd <= now + steal.lcdPeriod;
         const bool refreshKept = steal.refreshPeriod == gSteal.refreshPeriod &&
                                  gNextRefresh != ~uint64_t(0) &&
                                  gNextRefresh <= now + steal.refreshPeriod;
         gSteal = steal;
-        if (!steal.lcdLineClocks || !steal.lcdDmaClocks)
+        if (!steal.lcdPeriod || !steal.lcdDmaClocks)
             gNextLcd = ~uint64_t(0);
         else if (!lcdKept)
-            gNextLcd = now + steal.lcdLineClocks;
+            gNextLcd = now + steal.lcdPeriod;
         if (!steal.refreshPeriod || !steal.refreshClocks)
             gNextRefresh = ~uint64_t(0);
         else if (!refreshKept)
@@ -296,7 +304,7 @@ namespace EmBusTiming {
         if (!(state.steal == gSteal) || state.sdramConfig != SdramConfig() ||
             state.lcdFraction > 0xffff || state.refreshFraction > 0xffff ||
             state.wait > state.cycles ||
-            !validDeadline(state.nextLcd, gSteal.lcdLineClocks && gSteal.lcdDmaClocks) ||
+            !validDeadline(state.nextLcd, gSteal.lcdPeriod && gSteal.lcdDmaClocks) ||
             !validDeadline(state.nextRefresh, gSteal.refreshPeriod && gSteal.refreshClocks))
             return false;
         for (const auto row : state.openRow)
@@ -337,7 +345,7 @@ namespace EmBusTiming {
         const uint32_t dramShare = uint32_t((uint64_t(std::min(dramClocks, cycles)) << 16) / cycles);
         uint64_t extra = 0;
         if (gNextLcd != ~uint64_t(0) && gNextLcd <= end) {
-            extra += Due(gNextLcd, gSteal.lcdLineClocks, gSteal.lcdDmaClocks, start, end,
+            extra += Due(gNextLcd, gSteal.lcdPeriod, gSteal.lcdDmaClocks, start, end,
                          busShare, gLcdFraction);
             if (gLcdBank != ~0u && gSdram.continuousPage) gOpenRow[gLcdBank] = ~0u;
         }
