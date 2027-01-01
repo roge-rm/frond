@@ -267,7 +267,7 @@ struct Client::Impl {
         tid = Exchange(smbTreeConnect, words, data).Header().U16(24);
     }
 
-    std::vector<Entry> List(const std::string& remote) {
+    std::vector<Entry> List(const std::string& remote, Listing policy) {
         const auto path = DiskPath(remote, true, cards);
         const auto rootCards = remote.empty() ? cards : std::nullopt;
         std::vector<Entry> entries;
@@ -310,7 +310,7 @@ struct Client::Impl {
             const auto count = response.U16(0);
             const bool end = response.U16(2) != 0;
             if (count > 256 || (!count && !end)) InvalidReply();
-            ReadEntries(entries, ViewOf(reply.data), count, rootCards);
+            ReadEntries(entries, ViewOf(reply.data), count, rootCards, policy);
             if (end) return entries;
         }
         throw Failure(ErrorCode::incomplete, "The Zaurus folder has too many files to list.");
@@ -542,7 +542,7 @@ struct Client::Impl {
     }
 
     static void ReadEntries(std::vector<Entry>& entries, View data, uint16_t count,
-                            std::optional<RemovableVolumes> rootCards) {
+                            std::optional<RemovableVolumes> rootCards, Listing policy) {
         constexpr size_t nameOffset = 64;
         for (uint16_t i = 0; i < count; ++i) {
             const size_t next = data.U32(0), nameLength = data.U32(60);
@@ -554,7 +554,7 @@ struct Client::Impl {
                 const auto card = AvailableVolume(*rootCards, utf8);
                 utf8 = directory ? card : std::string_view{};
             }
-            if (!rootCards && utf8 != "." && utf8 != ".." && !ValidName(utf8))
+            if (policy == Listing::complete && !rootCards && utf8 != "." && utf8 != ".." && !ValidName(utf8))
                 throw Failure(ErrorCode::incomplete, "The Zaurus returned an unusable file name.");
             if (ValidName(utf8)) {
                 if (entries.size() == 65536) throw Failure(ErrorCode::incomplete, "The Zaurus folder has too many files to list.");
@@ -668,7 +668,7 @@ Client::Client(Stream& stream, std::optional<RemovableVolumes> cards, bool readO
     : impl(std::make_unique<Impl>(stream, cards, readOnly)) {}
 Client::~Client() = default;
 
-std::vector<Entry> Client::List(const std::string& remote) { return impl->List(remote); }
+std::vector<Entry> Client::List(const std::string& remote, Listing policy) { return impl->List(remote, policy); }
 void Client::MakeFolder(const std::string& remote) { impl->MakeFolder(remote); }
 void Client::Remove(const std::string& remote, bool folder) { impl->Remove(remote, folder); }
 void Client::Rename(const std::string& from, const std::string& to) { impl->Rename(from, to); }

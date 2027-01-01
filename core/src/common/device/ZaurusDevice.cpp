@@ -117,7 +117,7 @@ class Zaurus final : public Session, public pc::Stream {
     Result<std::vector<Volume>> DoVolumes() override {
         Result<std::vector<Volume>> out;
         out.error = RunFile({}, [&] {
-            for (const auto& item : client->List("")) {
+            for (const auto& item : client->List("", pc::Client::Listing::complete)) {
                 if (!item.directory) continue;
                 Volume v;
                 v.id = v.label = item.name;
@@ -133,7 +133,7 @@ class Zaurus final : public Session, public pc::Stream {
     Result<std::vector<Entry>> DoList(const Path& path) override {
         Result<std::vector<Entry>> out;
         out.error = RunFile(path.path, [&] {
-            for (const auto& item : client->List(Remote(path))) out.value.push_back(Convert(item));
+            for (const auto& item : client->List(Remote(path), pc::Client::Listing::complete)) out.value.push_back(Convert(item));
         });
         return out;
     }
@@ -144,7 +144,7 @@ class Zaurus final : public Session, public pc::Stream {
             const auto split = remote.rfind('/');
             const auto name = remote.substr(split + 1);
             const auto parent = split == std::string::npos ? std::string{} : remote.substr(0, split);
-            for (const auto& item : client->List(parent)) {
+            for (const auto& item : client->List(parent, pc::Client::Listing::complete)) {
                 const auto fold = [](unsigned char c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; };
                 if (std::equal(item.name.begin(), item.name.end(), name.begin(), name.end(),
                                [&](unsigned char a, unsigned char b) { return fold(a) == fold(b); })) {

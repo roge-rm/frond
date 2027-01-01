@@ -55,7 +55,8 @@ class Client {
                     bool readOnly = false);
     ~Client();
 
-    std::vector<Entry> List(const std::string& remote);
+    enum class Listing { browse, complete };
+    std::vector<Entry> List(const std::string& remote, Listing policy = Listing::browse);
     void Send(const std::string& remote, const frondDevice::Source& source);
     void Receive(const std::string& remote, const frondDevice::Sink& target);
     void MakeFolder(const std::string& remote);
