@@ -99,7 +99,7 @@ class LibertasSdio::Functions final : public SdioFunctions {
         router->Poll(now);
         std::vector<uint8_t> frame;
         while (outgoing.size() < maxDataQueued && router->Receive(frame)) {
-            if (frame.size() < 14 || frame.size() > 1518 || !network.wifi.Receive(frame.data())) continue;
+            if (frame.size() < 14 || frame.size() > 1518 || !network.wifi.Receive(frame.data(), true)) continue;
             if (trace) std::fprintf(stderr, "8686 RX %zu bytes EtherType %02x%02x\n",
                                     frame.size(), frame[12], frame[13]);
             Queue(packetData, libertas::ReceiveFrame(frame));
@@ -281,7 +281,7 @@ class LibertasSdio::Functions final : public SdioFunctions {
                 router = std::make_unique<frondNet::WifiRouter>();
                 router->Wireless();
             }
-            if (!network.wifi.Send(input.data() + 4 + offset, size)) return;
+            if (!network.wifi.Send(input.data() + 4 + offset, size, true)) return;
             router->Input(input.data() + 4 + offset, size, now);
         }
     }

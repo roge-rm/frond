@@ -6720,7 +6720,7 @@ int main(int argc, char** argv) {
 
     program.add_argument("nor_or_session").help("Firmware image or saved session").required();
 
-    program.add_argument("--wifi-security").help("Virtual Wi-Fi security (open, wep, wpa, wpa2 or mixed)");
+    program.add_argument("--wifi-security").help("Virtual Wi-Fi security (open, wep, wpa, wpa2 or mixed). Protected modes are unfinished and for driver tests only.");
     program.add_argument("--mde-network").help("Device Emulator: Off, CS8900 or NE2000 network adapter");
     program.add_argument("--mde-folder").help("Device Emulator: Host folder shared as a Storage Card");
     program.add_argument("--mde-com1").help("Device Emulator: COM1 endpoint");

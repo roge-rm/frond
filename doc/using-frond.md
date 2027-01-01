@@ -1277,7 +1277,7 @@ The T|X, Tungsten C and CLIÉ TJ37 have built-in Wi-Fi. On desktop and Android, 
 
 Tungsten E3 with the CloudPilot E3 v2 ROM uses the same card. Prepare its driver files with `python3 tools/prepare-e3-wifi.py WiFi_Installer1.2.prc e3-wifi-driver`. Install all the numbered PRCs from that folder, then soft reset Palm OS. Insert the card and join Frond as on the E2.
 
-The apps use an open network for **Virtual Wi-Fi (Frond)**. Protected modes are available for driver tests from the command line.
+The apps use an open network for **Virtual Wi-Fi (Frond)**. Protected modes are unfinished and for command-line driver tests only.
 
 The 68k Palms connect over PPP on their serial port, see [68k Palm serial and PPP](#68k-palm-serial-and-ppp). Choose a mode before opening a network app:
 
