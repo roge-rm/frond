@@ -45,7 +45,7 @@ public:
     uint32_t mmcReadBlocks() const { return mmc.readBlocks(); }
     uint32_t mmcWrittenBlocks() const { return mmc.writtenBlocks(); }
     bool phoneBusy() const {
-        return smsOffered || smsSubmitReply || voiceLine.ReceiptPending() || guestVoiceSlot ||
+        return smsOffered || smsSubmitReply || voiceLine.ReceiptBusy() || guestVoiceSlot ||
                voiceLine.State() != frondRadio::PhoneLine::Call::Idle;
     }
     void pausePhoneLink(bool paused) { phoneLinkPaused = paused; }
@@ -238,9 +238,12 @@ private:
     uint8_t smsReady = 0;
     bool phoneLinkPaused = false;
     bool smsOffered = false;
+    // While waiting for ECI 8011 this is the reply deadline.
     uint64_t smsRetryAt = 0;
+    static constexpr unsigned smsReplySeconds = 30;
     void pollSms();
     void resetSmsTransfer();
+    void retrySms();
     uint64_t voiceDeadline = UINT64_MAX;
     std::string pendingDialNumber;
     uint8_t pendingDialKind = 0;

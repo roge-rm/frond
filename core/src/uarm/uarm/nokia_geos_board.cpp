@@ -302,7 +302,7 @@ void Board::clearVoiceConnection() {
     guestVoiceConnected = false;
     deskAudio = false;
     syncCallAudio();
-    voiceDeadline = voiceLine.Connected() || guestVoiceSlot || smsSubmitReply ? timerCycles : UINT64_MAX;
+    voiceDeadline = voiceLine.Connected() || guestVoiceSlot || smsSubmitReply || smsOffered ? timerCycles : UINT64_MAX;
 }
 
 void Board::receivePhoneByte(uint8_t byte) {
@@ -313,6 +313,10 @@ void Board::receivePhoneByte(uint8_t byte) {
     const auto resyncs = phone.resyncCount();
     phone.receive(byte);
     if (phone.resyncCount() != resyncs) {
+        if (smsOffered) {
+            retrySms();
+            smsReady = 0;
+        }
         batteryReady = false;
         batteryPending = batteryEnabled || batteryReported;
     }
@@ -347,15 +351,15 @@ void Board::receivePhoneByte(uint8_t byte) {
         if (phone.lastEci() == 8011 && phone.lastEciFieldCount() == 1 && smsOffered) {
             if (phone.lastEciFields()[0] == 1) {
                 voiceLine.AcceptSms();
+                smsRetryAt = 0;
                 if (!offeredText.empty()) {
                     if (coverMessages.size() == coverHistoryLength) coverMessages.pop_back();
                     coverMessages.insert(coverMessages.begin(), offeredText);
                     coverOffset = 0;
                 }
-            }
-            else smsRetryAt = timerCycles + 5 * cpuClock();
-            offeredText.clear();
-            smsOffered = false;
+                offeredText.clear();
+                smsOffered = false;
+            } else retrySms();
         } else if (phone.lastEci() == 8101 && voiceLine.Connected() && !smsSubmitReply) {
             const auto message = sms::submit(phone.lastEciFields(), phone.lastEciFieldCount(), e3g);
             using Result = frondRadio::MessagingRouter::Result;
@@ -441,17 +445,26 @@ void Board::pollVoice() {
             break;
     }
     syncCallAudio();
-    if (!voiceLine.Connected() && !guestVoiceSlot && !smsSubmitReply) voiceDeadline = UINT64_MAX;
+    if (!voiceLine.Connected() && !guestVoiceSlot && !smsSubmitReply && !smsOffered) voiceDeadline = UINT64_MAX;
 }
 
 void Board::resetSmsTransfer() {
+    voiceLine.RestartSms();
     offeredText.clear();
     smsOffered = false;
     smsReady = smsSubmitReply = 0;
     smsRetryAt = 0;
 }
 
+void Board::retrySms() {
+    voiceLine.RestartSms();
+    offeredText.clear();
+    smsOffered = false;
+    smsRetryAt = timerCycles + 5 * cpuClock();
+}
+
 void Board::pollSms() {
+    if (smsOffered && timerCycles >= smsRetryAt) retrySms();
     if (smsSubmitReply && phone.sendSmsSubmitResult(smsSubmitReply == 1)) smsSubmitReply = 0;
     if (!voiceLine.Connected()) return;
     if (smsReady == 0 && phone.sendDataPhonePowered()) ++smsReady;
@@ -466,6 +479,7 @@ void Board::pollSms() {
     }
     smsOffered = phone.sendSmsDelivery(fields);
     if (smsOffered) {
+        smsRetryAt = timerCycles + smsReplySeconds * cpuClock();
         offeredText = reinterpret_cast<const char*>(fields.data() + 5);
         offeredText += " ";
         offeredText.append(reinterpret_cast<const char*>(fields.data() + 62), fields[60]);

@@ -9,6 +9,7 @@ constexpr uint32_t BoardStateWithCoverHistory = 13;
 constexpr uint32_t BoardStateWithCoverMemory = 14;
 constexpr uint32_t BoardStateWithSim = 15;
 constexpr uint32_t BoardStateWithRetries = 16;
+constexpr uint32_t BoardStateWithRoutedSms = 17;
 constexpr uint32_t BoardStateWithData = 8;
 constexpr uint32_t BoardStateWithVoice = 7;
 constexpr uint32_t BoardStateBeforeVoice = 6;
@@ -157,6 +158,12 @@ template <class Archive> void Board::stateFields(Archive& a, uint32_t version) {
         coverBook.clear();
         coverMessages.clear();
     }
+    if (version >= BoardStateWithRoutedSms) {
+        a.Require(voiceLine.RoutedState(a, smsOffered), "GEOS routed SMS")
+            .Require(!smsOffered || smsRetryAt <= timerCycles + smsReplySeconds * cpuClock(), "GEOS SMS deadline");
+    } else if constexpr (Archive::loading) {
+        if (smsOffered) smsRetryAt = timerCycles + smsReplySeconds * cpuClock();
+    }
     if constexpr (Archive::loading) {
         closeCoverMenu();
         coverButtons = 0;
@@ -174,14 +181,13 @@ template <class Archive> void Board::stateFields(Archive& a, uint32_t version) {
 }
 
 std::vector<uint8_t> Board::saveState() {
-    // Live mailbox IDs cannot follow a saved machine to another mailbox.
-    if ((smsOffered && voiceLine.RoutedSmsOffered()) || voiceLine.ReceiptPending()) return {};
     std::vector<uint8_t> bytes;
     const auto section = isE3g() ? E3gBoardSection : BoardSection;
     // Saves without call history still open in earlier 9110 builds.
     const bool history = std::any_of(coverHistory.begin(), coverHistory.end(),
                                      [](const auto& entries) { return !entries.empty(); });
-    const auto version = sim.changed() || !offeredText.empty() ? BoardStateWithRetries :
+    const auto version = smsOffered || voiceLine.ReceiptPending() ? BoardStateWithRoutedSms :
+                         sim.changed() || !offeredText.empty() ? BoardStateWithRetries :
                          silent || !coverBook.empty() || !coverMessages.empty() ? BoardStateWithCoverMemory :
                          isE3g() || history ? BoardStateWithCoverHistory : BoardStateWithClockAlert;
     StateContainerWriter archive(bytes, version, stateLayoutMix(14695981039346656037ull, section), 0);
@@ -195,7 +201,7 @@ std::vector<uint8_t> Board::saveState() {
 bool Board::loadState(const std::vector<uint8_t>& bytes) {
     StateContainerReader archive;
     const auto sectionId = isE3g() ? E3gBoardSection : BoardSection;
-    const auto version = BoardStateWithRetries;
+    const auto version = BoardStateWithRoutedSms;
     const auto layout = isE3g() ? stateLayoutMix(14695981039346656037ull, sectionId) : BoardLayout;
     const size_t coverHistoryBytes = coverHistory.size() * (1 + coverHistoryLength * (4 + coverNumberLength));
     const size_t otherStateLimit = 16384 + coverHistoryBytes + coverHistoryLength * (180 + 12 + 8);
@@ -233,6 +239,7 @@ void Board::powerCycle() {
     replaceExternalPeers();
     Board reset(osFlash, userFlash, x86::Engine::exact, model);
     reset.voiceLine.KeepMessages(voiceLine);
+    reset.voiceLine.KeepReceipt(voiceLine);
     reset.firmwareIdentity = firmwareIdentity;
     if (!reset.mountMmc(mmc.media(), mmc.identity())) return;
     reset.cmos = cmos;
@@ -251,7 +258,7 @@ void Board::powerCycle() {
     reset.sim.powerCycle();
     std::vector<uint8_t> bytes;
     StateWriter writer(bytes);
-    const auto version = BoardStateWithRetries;
+    const auto version = BoardStateWithRoutedSms;
     reset.stateFields(writer, version);
     StateReader reader(bytes.data(), bytes.size());
     stateFields(reader, version);

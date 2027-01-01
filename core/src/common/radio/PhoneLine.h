@@ -44,6 +44,7 @@ public:
     void RejectSms();
     bool RoutedSmsOffered() const { return offered && routed.has_value(); }
     bool ReceiptPending() const { return pendingReceipt.has_value(); }
+    bool ReceiptBusy() const { return pendingReceipt && !pendingReceipt->restored; }
     void ClearMessages() {
         inbox.clear();
         pendingReceipt.reset();
@@ -57,6 +58,30 @@ public:
     }
     // After a reset, the messages from the peer that the guest hadn't taken.
     void KeepMessages(const PhoneLine& old) { inbox = old.inbox; }
+    void KeepReceipt(const PhoneLine& old) { pendingReceipt = old.pendingReceipt; }
+
+    // Boards that save a delivery in progress call this after State. A receipt
+    // can be outstanding alongside an offer from a paired phone.
+    template <typename Helper>
+    bool RoutedState(Helper& helper, bool awaitingReply) {
+        bool delivering = awaitingReply && RoutedSmsOffered(), accepted = ReceiptPending();
+        helper.DoBool(delivering).DoBool(accepted);
+        if (delivering && (!awaitingReply || (offered && Helper::loading) || accepted)) return false;
+        if (!delivering && !accepted) return true;
+        auto& message = delivering ? routed : pendingReceipt;
+        if constexpr (Helper::loading) {
+            message.emplace();
+            message->restored = true;
+            if (delivering) offered = true;
+        }
+        uint32_t size = message->pdu.size();
+        helper.DoString(message->number, 16).Do64(message->id).Do32(size);
+        if (size < 12 || size > maxPdu || !message->id || message->number.empty() ||
+            MessagingRouter::CanonicalNumber(message->number) != message->number) return false;
+        message->pdu.resize(size);
+        helper.DoBuffer(message->pdu.data(), size);
+        return message->pdu.front() == 0;
+    }
 
     Call State() const { return call; }
     bool Incoming() const { return incoming; }
@@ -112,8 +137,13 @@ private:
     MessagingCentre::Calls link;
     MessagingCentre::Radio messaging;
     std::deque<std::vector<uint8_t>> inbox;
-    std::optional<uint64_t> routed;  // The router message the guest was last given.
-    std::optional<uint64_t> pendingReceipt;  // A failed acknowledgement on this connection.
+    struct RoutedSms {
+        std::string number;
+        uint64_t id = 0;
+        std::vector<uint8_t> pdu;
+        bool restored = false;
+    };
+    std::optional<RoutedSms> routed, pendingReceipt;
     bool offered = false;
     uint64_t nextMessagePoll = 0;
     Call call = Call::Idle;
