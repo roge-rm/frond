@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "NokiaGeosBackup.h"
 #include "NokiaGeosControls.h"
 #include "NokiaGeosConnections.h"
 #include "NokiaTerminalLine.h"
@@ -373,13 +374,12 @@ public:
     enum class BackupState { none, pending, complete, failed, cancelled };
 
     std::string StartManagedBackup(const std::filesystem::path& destination) {
-        std::error_code error;
-        if (!destination.is_absolute() || !std::filesystem::is_directory(destination.parent_path(), error))
-            return "Choose a new backup file in an existing folder.";
-        if (std::filesystem::exists(destination, error) || error)
-            return "Choose a new backup file.";
+        const auto target = frond::nokiaGeos::backupTarget(destination);
+        if (target == frond::nokiaGeos::BackupTarget::invalid)
+            return "Choose a backup file in an existing folder.";
         if (!AttachPcCom(std::make_unique<frond::nokiaGeos::PcComHost>(true), destination))
             return "The Nokia cable is already in use.";
+        backupTarget = target;
         backupState = BackupState::pending;
         return {};
     }
@@ -667,8 +667,9 @@ private:
             void* bytes = nullptr;
             const auto amount = zip_stream_copy(zip.get(), &bytes, nullptr);
             std::unique_ptr<void, decltype(&std::free)> owned(bytes, &std::free);
-            return amount > 0 && frondStorage::writeNewFile(destination, "pccom-backup",
-                static_cast<const uint8_t*>(owned.get()), size_t(amount), false);
+            const auto target = backupState == BackupState::pending
+                ? backupTarget : frond::nokiaGeos::BackupTarget::create;
+            return amount > 0 && frond::nokiaGeos::publishBackup(destination, target, owned.get(), size_t(amount));
         };
         const bool saved = publish();
         if (backupState == BackupState::pending) {
@@ -765,6 +766,7 @@ private:
     std::string exportGeneration;
     bool pccomManagedShare = false;
     BackupState backupState = BackupState::none;
+    frond::nokiaGeos::BackupTarget backupTarget = frond::nokiaGeos::BackupTarget::invalid;
     RestoreState restoreState = RestoreState::none;
     std::vector<uint8_t> restoreCheckpoint;
     std::unique_ptr<frond::nokiaGeos::PcComHost> pccom;

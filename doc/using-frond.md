@@ -161,8 +161,8 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 | Nokia N810 | Maemo 4.1 | 800×480 colour | miniSD, 2 GB internal | yes | | yes | Wi-Fi, serial GPS | USB |
 | Nokia N900 | Maemo 5 | 800×480 colour | microSD, 32 GB internal | yes | | yes | Wi-Fi, FM | USB |
 | **GEOS, x86** | | | | | | | | |
-| Nokia 9000 and 9000i | GEOS | 640×200 grey, 50×38 cover | | Speaker and Clock alarm | Infrared printer | | Circuit-switched data | PCCom cable in the runner |
-| Nokia 9110 and 9110i | GEOS | 640×200 grey, 84×48 cover | MMC with machine stopped | PIT speaker | IrDA and infrared printer | | Circuit-switched data | PCCom cable in the runner |
+| Nokia 9000 and 9000i | GEOS | 640×200 grey, 50×38 cover | | Speaker and Clock alarm | Infrared printer | | Circuit-switched data | PC Link cable backup and restore |
+| Nokia 9110 and 9110i | GEOS | 640×200 grey, 84×48 cover | MMC with machine stopped | PIT speaker | IrDA and infrared printer | | Circuit-switched data | PC Link cable backup, restore in the runner |
 | **Magic Cap, 68k** | | | | | | | | |
 | Sony Magic Link PIC-2000 | Magic Cap | 480×320 grey | PC Card | yes | yes | | built-in modem | Magic Bus serial |
 | Motorola Envoy | Magic Cap | 480×320 grey | PC Card | | | | | Magic Bus serial |
@@ -779,7 +779,9 @@ To export Contacts, open a saved machine at the Desk with `frond SESSION --pccom
 
 To install an add-on by cable in the standalone runner, pass its package description and payload files with one `--pccom-file` option per file. For example, run `frond PDA_FLASH --pccom-file pickapic.ins --pccom-file pickapic.geo`. On the Communicator, open **System → Install/Remove software**, select **Cable** in Settings and press **Install**. Choose the package and press **Install** again.
 
-To back up from stock GEOS over the virtual cable, launch the standalone runner with `--pccom-backup NEW.zip`. Open **System → Backup/Restore**, choose **Cable** and keep the default backup directory. Choose what to back up, then press **Backup** and confirm. Frond writes the ZIP when stock reports completion. To restore, launch with `--pccom-restore BACKUP.zip`, choose **Restore** on the Communicator and follow its prompts. Existing guest files with the same name can be overwritten. Frond leaves the ZIP unchanged and lets you save the machine once stock reports that restore is complete. If the transfer is interrupted, quit and reopen the pre-restore session. Cable backup and restore were tested with UK 6.08 and UK 7.04.
+On desktop and Android choose **Back up over PC Link…**. On the 9000 and 9000i you can also choose **Restore over PC Link…**.
+
+In the standalone runner, start a backup with `--pccom-backup NEW.zip`. Open **System → Backup/Restore**, choose **Cable** and keep the default backup directory. Choose what to back up, then press **Backup** and confirm. Frond writes the ZIP when stock reports completion. To restore, launch with `--pccom-restore BACKUP.zip`, choose **Restore** on the Communicator and follow its prompts. Existing guest files with the same name can be overwritten. Frond leaves the ZIP unchanged and lets you save the machine once stock reports that restore is complete. If the transfer is interrupted, quit and reopen the pre-restore session. Cable backup and restore were tested with UK 6.08 and UK 7.04.
 
 For dial-up data, set **Network** to **Internet via host** in Frond. In GEOS, create an Internet access point with a dial-up number such as `2025550100` and leave the login script off. Select that access point when opening a page in WWW. Frond answers the emulated modem and connects through the host. Set **Network** to **Disabled** to drop the connection. Stock WWW loaded a local HTTP page on UK 6.08 and UK 7.04. On both versions, stock Mail fetched and opened a message from a local POP3 mailbox and hung up.
 
@@ -787,7 +789,7 @@ In the Communicator, open **Fax → Write fax**, add a recipient and press **Sen
 
 To try calls and short text messages, set **Phone peer** to **Frond test phone** in the machine's connection settings and start the machine. Call or send a message to `+12025550102` in GEOS. The peer runs inside Frond and answers calls and replies to short messages. Call audio is unavailable.
 
-On the 9000 and 9110 families, Sync Manager only receives Contacts. It leaves the phone book unchanged. PC Suite exports have no permanent card IDs. Frond skips identical cards and asks about possible matches. A card with a changed name and number may appear as a new contact.
+On the 9000 and 9110 families, Sync Manager only receives Contacts. It leaves the phone book unchanged. PC Suite exports have no permanent card IDs. Frond skips identical cards and asks about possible matches. On the 9110 and 9110i, Frond skips cards with characters outside printable ASCII, including accented letters, and counts them as unsupported. A card with a changed name and number may appear as a new contact.
 
 ### Sharp Zaurus SL-5500
 

@@ -268,6 +268,18 @@ inline bool dropAbsentPeripherals(frondFirmware::Device device, Preferences* pre
     };
     drop(DeviceHardware5::infrared, prefs->infrared);
     drop(DeviceHardware5::serial, prefs->serial);
+    if (frondFirmware::isNokiaGeos(device)) {
+        auto check = [&](QString& choice, bool infrared) {
+            if (choice == off || choice == "pty" || (infrared && choice == "printer")) return;
+            if (choice.startsWith("link:") && choice.size() > 5) return;
+            if (choice.startsWith("tcp:") && choice.mid(4).toUShort() > 0) return;
+            if (infrared && choice.startsWith("unix:") && QDir::isAbsolutePath(choice.mid(5))) return;
+            choice = off;
+            changed = true;
+        };
+        check(prefs->serial, false);
+        check(prefs->infrared, true);
+    }
     drop(DeviceHardware5::usb, prefs->usb);
     drop(DeviceHardware5::bluetooth, prefs->bluetooth);
 #ifdef Q_OS_WIN

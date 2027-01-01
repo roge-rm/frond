@@ -2308,7 +2308,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         clearNokiaLinkJob();
         zaurusRemoteRelease->stop();
         zaurusRemoteKey.clear();
-        if (syncWindow) syncWindow->hide();
+        if (syncWindow && frondFirmware::isNokiaGeos(runningDevice)) syncWindow->hide();
         syncMachineId.clear(); syncMachineError.clear(); syncRunning = false; voiceWanted = voiceSent = false;
         askPartnership(false);
         askMatch({});
@@ -6299,7 +6299,7 @@ void MainWindow::launch(const QString& target, QStringList arguments, frondFirmw
     danaView.configure(dana, runningPreferences.danaView, devicePixelRatioF());
     if (dana) arguments << "--dana-view" << frondDana::argument(runningPreferences.danaView, devicePixelRatioF());
     loadSerialSettings(); loadUsbSettings(); loadIrdaSettings(); loadBluetoothSettings();
-    if (syncWindow) syncWindow->hide();
+    if (syncWindow && frondFirmware::isNokiaGeos(startDevice)) syncWindow->hide();
     syncMachineId.clear(); syncMachineError.clear(); syncRunning = false;
     if (!emateDiagnostics && frondDesktopSync::available(frondDesktopSync::protocol(startDevice))) {
         syncMachineId = frondDesktopSync::machineId(target, syncMachineError);

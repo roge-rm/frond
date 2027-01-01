@@ -1846,6 +1846,7 @@ frondSessions::Preferences MachineSettings::values() const {
         prefs.webPages = webPages->isChecked();
         prefs.webBlockLocal = webBlockLocal->isChecked();
     }
+    if (frondFirmware::isNokiaGeos(device)) frondSessions::dropAbsentPeripherals(device, &prefs);
     return prefs;
 }
 void MachineSettings::setNewMachine() {
