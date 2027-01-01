@@ -1,6 +1,7 @@
 #ifndef FROND_NOKIA_E90_IMAGE_H
 #define FROND_NOKIA_E90_IMAGE_H
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -14,7 +15,7 @@ namespace nokiaE90Image {
 constexpr std::size_t maxFlashFileBytes = 96u << 20;
 
 enum class Status {
-    unrelated, invalidCore, otherFirmware, missingLanguage, invalidLanguage, otherLanguage,
+    unrelated, missingCore, invalidCore, otherFirmware, missingLanguage, invalidLanguage, otherLanguage,
     missingUser, invalidUser, otherUser, accepted
 };
 
@@ -31,7 +32,11 @@ struct Firmware {
 bool LooksLikeCore(std::string_view input);
 // Accepted, or why this core file can't be used.
 Status DetectCore(std::string_view input);
-// Fills firmware only when the whole set is accepted.
+// True for a core, language pack or user disk, whatever its version.
+bool LooksLikePart(std::string_view input);
+// Which of three files, given in any order, is the core, the language pack and the user disk.
+std::array<unsigned, 3> Order(std::string_view first, std::string_view second, std::string_view third);
+// Takes the files in any order. Fills firmware only when the whole set is accepted.
 Status Import(std::string_view core, std::string_view language, std::string_view user, Firmware& firmware);
 const char* Error(Status status);
 

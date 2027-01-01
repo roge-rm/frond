@@ -35,6 +35,7 @@ constexpr Release releases[] = {
 
 // The record that tells each kind of file, in any version.
 constexpr std::string_view corePart = "SOS*CORE", languagePart = "SOS+ROFX", userPart = "SOS-USER";
+constexpr std::string_view parts[] = {corePart, languagePart, userPart};
 
 // Named records come once for each kind of phone they're signed for, told apart by the start of a 20 byte ID. The
 // OMAP2420 has two kinds and the other processor three. Which one a sold E90 uses isn't known, and only the
@@ -132,6 +133,18 @@ Problem examine(std::string_view file, std::string_view part) {
         return intact(record);
     });
     return !whole ? Problem::damaged : found ? Problem::otherVersion : Problem::otherPart;
+}
+
+// A file's place among the three, or 3 when it's none of them.
+unsigned partOf(std::string_view file) {
+    unsigned part = 3;
+    const bool whole = forRecords(file, [&](const Record& record) {
+        if (record.omap)
+            for (unsigned i = 0; i < 3; ++i)
+                if (record.name == parts[i]) part = std::min(part, i);
+        return true;
+    });
+    return whole ? part : 3;
 }
 
 const Release* findRelease(std::string_view core) {
@@ -344,19 +357,48 @@ bool readLanguage(std::string_view file, Flash& flash) {
 
 }  // namespace
 
-bool LooksLikeCore(std::string_view input) {
-    bool found = false;
-    return forRecords(input, [&](const Record& record) {
-               found |= record.omap && record.name == corePart;
-               return true;
-           }) && found;
+bool LooksLikeCore(std::string_view input) { return partOf(input) == 0; }
+bool LooksLikePart(std::string_view input) { return partOf(input) < 3; }
+
+std::array<unsigned, 3> Order(std::string_view first, std::string_view second, std::string_view third) {
+    const std::string_view files[] = {first, second, third};
+    std::array<unsigned, 3> order{3, 3, 3};
+    bool placed[3]{};
+    for (unsigned i = 0; i < 3; ++i)
+        if (const auto part = partOf(files[i]); part < 3 && order[part] == 3) {
+            order[part] = i;
+            placed[i] = true;
+        }
+    // What's left takes the free places, its own one first.
+    for (unsigned i = 0; i < 3; ++i)
+        if (!placed[i] && order[i] == 3) {
+            order[i] = i;
+            placed[i] = true;
+        }
+    for (unsigned i = 0; i < 3; ++i)
+        if (!placed[i]) *std::find(order.begin(), order.end(), 3u) = i;
+    return order;
 }
 
 Status DetectCore(std::string_view input) {
     return findRelease(input) ? Status::accepted : coreProblem(input);
 }
 
-Status Import(std::string_view core, std::string_view language, std::string_view user, Firmware& firmware) {
+Status Import(std::string_view first, std::string_view second, std::string_view third, Firmware& firmware) {
+    const std::string_view files[] = {first, second, third};
+    const auto order = Order(first, second, third);
+    auto core = files[order[0]], language = files[order[1]], user = files[order[2]];
+    // A file that belongs elsewhere, like a second language pack, leaves its place empty.
+    const auto misplaced = [](std::string_view file, unsigned place) {
+        const auto part = partOf(file);
+        return part < 3 && part != place;
+    };
+    if (misplaced(core, 0)) core = {};
+    if (misplaced(language, 1)) language = {};
+    if (misplaced(user, 2)) user = {};
+    for (const auto file : {core, language, user})
+        if (!file.empty() && byteAt(file, 0) != 0xb2) return Status::unrelated;
+    if (core.empty()) return Status::missingCore;
     const auto* release = findRelease(core);
     if (!release) return coreProblem(core);
     if (language.empty()) return Status::missingLanguage;
@@ -381,9 +423,10 @@ Status Import(std::string_view core, std::string_view language, std::string_view
 
 const char* Error(Status status) {
     switch (status) {
-        case Status::unrelated: return "This isn't a Nokia E90 core file.";
+        case Status::unrelated: return "One of these files isn't Nokia E90 firmware.";
+        case Status::missingCore: return "The Nokia E90 also needs its core file (.c00).";
         case Status::invalidCore: return "The Nokia E90 core file (.c00) is damaged or incomplete.";
-        case Status::otherFirmware: return "This Nokia firmware version isn't supported.";
+        case Status::otherFirmware: return "Only firmware 300.34.84 is supported for the Nokia E90.";
         case Status::missingLanguage: return "The Nokia E90 also needs its language pack (.v16 or similar).";
         case Status::invalidLanguage: return "The Nokia E90 language pack is damaged or incomplete.";
         case Status::otherLanguage: return "The Nokia E90 language pack is for a different firmware version or region.";

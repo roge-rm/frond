@@ -26,21 +26,21 @@ enum class DisplayMode {
     mode_320x320 = 5, mode_320x480 = 6, mode_480x480 = 7, mode_480x720 = 8, mode_560x160 = 9,
     mode_480x320 = 10, mode_480x640 = 11, mode_480x160 = 12, mode_640x240 = 13, mode_320x200 = 14, mode_640x320 = 15,
     mode_240x160 = 16, mode_240x100 = 17, mode_240x80 = 18, mode_176x220 = 19, mode_320x240 = 20,
-    mode_240x400 = 21, mode_480x800 = 22, mode_800x480 = 23, mode_480x854 = 24, mode_640x480 = 25, mode_208x320 = 26, mode_336x240 = 27, mode_640x200 = 28
+    mode_240x400 = 21, mode_480x800 = 22, mode_800x480 = 23, mode_480x854 = 24, mode_640x480 = 25, mode_208x320 = 26, mode_336x240 = 27, mode_640x200 = 28, mode_800x352 = 29
 };
 
-enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand, hplxRom, treoDiskOnChip, siboRom, deviceEmulator, h4350DiskOnChip, ipaq210Nand, tungstenTNor, clieHhe, clieTj, sz68k, aximX51vDiskOnChip, nokia770Nand, nokiaN8x0OneNand, nokiaN900OneNand, magiccapRom, jornada720Rom, jornada820Rom, p900Flash, p800Flash, p910Flash, newtonRom, tungstenCNor, tungstenT3Nor, tungstenT5DiskOnChip, lifeDriveNor, palmOmap31xNor, treo700pNor, treo680DiskOnChip, centroMdoc, rx5915Mdoc, collieRom, a300Nor, nokiaS80Flash, be300Nand };
+enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand, hplxRom, treoDiskOnChip, siboRom, deviceEmulator, h4350DiskOnChip, ipaq210Nand, tungstenTNor, clieHhe, clieTj, sz68k, aximX51vDiskOnChip, nokia770Nand, nokiaN8x0OneNand, nokiaN900OneNand, magiccapRom, jornada720Rom, jornada820Rom, p900Flash, p800Flash, p910Flash, newtonRom, tungstenCNor, tungstenT3Nor, tungstenT5DiskOnChip, lifeDriveNor, palmOmap31xNor, treo700pNor, treo680DiskOnChip, centroMdoc, rx5915Mdoc, collieRom, a300Nor, nokiaS80Flash, be300Nand, nokiaE90Flash };
 enum class DeviceSupport5 { txDesktop, e2Desktop, zire72Desktop, inheritedUnverified, staged, reserved, experimentalDesktop, deviceEmulatorDesktop, desktop };
 // How a device is told from its firmware: the card header's company and HAL IDs, the NOR size, or a
 // big-endian 68k card header, an EPOC ROM image, a NAND boot header or an HP LX Windows CE ROM.
-enum class DeviceDetect5 { cardHeader, norSize, none, romHeader68k, epocRom, nandBoot, hplxRom, treoUpdater, siboRom, deviceEmulator, h4350Updater, ipaq210Update, clieHheSplit, aximX51vDisk, nokia770Nand, nokiaN8x0OneNand, nokiaN900OneNand, magiccapRom, jornada720Rom, jornada820Rom, p900Flash, p800Flash, p910Flash, newtonRom, tungstenT5Updater, lifeDriveUpdater, treo700pUpdater, treo680Updater, centroArchive, rx5915Disk, collieRom, nokiaS80Flash, be300Nand };
+enum class DeviceDetect5 { cardHeader, norSize, none, romHeader68k, epocRom, nandBoot, hplxRom, treoUpdater, siboRom, deviceEmulator, h4350Updater, ipaq210Update, clieHheSplit, aximX51vDisk, nokia770Nand, nokiaN8x0OneNand, nokiaN900OneNand, magiccapRom, jornada720Rom, jornada820Rom, p900Flash, p800Flash, p910Flash, newtonRom, tungstenT5Updater, lifeDriveUpdater, treo700pUpdater, treo680Updater, centroArchive, rx5915Disk, collieRom, nokiaS80Flash, be300Nand, nokiaE90Flash };
 // Which board model runs it. ez328, vz328 and sz328 run in frond-68k, the others in frond. imx1Zodiac is the
 // guarded i.MX1 machine behind SocIMX1 (imx1ClieTj the same machine behind SocClieTj), s3c2442Rx1950 the S3C2442 machine behind SocS3C2442, windermereRevo
 // the Windermere machine behind SocRevo.
 enum class DeviceBoard5 { pxa255E2, pxa270Tx, pxa270Zire72, paravirtual, none, pxa250SonyTG50, ez328, vz328, imx1Zodiac,
                           s3c2442Rx1950, pxa270Spitz, windermereRevo, pxa255Zire31, s3c2410Z22, sh7707HpLx, eigerSeries5, eigerOsaris, eigerGeofox,
                           pxa270Treo650, siboAsic9, s3c2410DeviceEmulator, pxa255H4350, pxa310Ipaq210, sa1100Series7,
-                          sa1110NetPad, omap1510TungstenT, sonyHhe, sz328, pxa270AximX51v, omap1710Nokia770, omap2420NokiaN8x0, omap3430NokiaN900, magiccapSony, magiccapEnvoy, sa1110Jornada720, sa1100Jornada820, rita, newtonA, newtonB, voyager, imx1ClieTj, pxa255TungstenC, pxa263TungstenT3, pxa270PalmDoc, pxa270LifeDrive, pxa270Treo700p, pxa270Treo680, pxa270Centro, s3c2442Rx5915, pxa25xCorgi, sa1110Collie, pxa255Tosa, pxa210A300, pxa25xPoodle, omap1510Helen, vr4131Be300 };
+                          sa1110NetPad, omap1510TungstenT, sonyHhe, sz328, pxa270AximX51v, omap1710Nokia770, omap2420NokiaN8x0, omap3430NokiaN900, magiccapSony, magiccapEnvoy, sa1110Jornada720, sa1100Jornada820, rita, newtonA, newtonB, voyager, imx1ClieTj, pxa255TungstenC, pxa263TungstenT3, pxa270PalmDoc, pxa270LifeDrive, pxa270Treo700p, pxa270Treo680, pxa270Centro, s3c2442Rx5915, pxa25xCorgi, sa1110Collie, pxa255Tosa, pxa210A300, pxa25xPoodle, omap1510Helen, vr4131Be300, omap2420NokiaE90 };
 // Which button bar and silkscreen art a device gets (native/DeviceControls.h draws them).
 enum class DeviceArt { none, tx, e2, zire72, m515, iiix, tg50, zodiac, hpIpaq210, hpIpaqRx1950, hpIpaqH4350,
                        m125, iiie, iiixe, v, vx, m100, m105, m500, c500, iiic, m505, m130, m520, t415, iii,
@@ -229,6 +229,7 @@ inline constexpr size_t h4350DiskOnChipBytes5 = 1056u * 32768;
 inline constexpr size_t palmZ22NandBytes5 = 34603008;
 inline constexpr size_t nokia770NandBytes5 = 2112u * 65536;
 inline constexpr size_t nokiaN8x0OneNandBytes5 = 2112u * 131072;
+inline constexpr size_t nokiaE90OneNandBytes5 = 2112u * 131072;
 inline constexpr size_t nokiaN900OneNandBytes5 = 2112u * 131072;
 inline constexpr uint64_t nokiaN900EmmcBytes5 = 32000000000ull;
 inline constexpr size_t psionSeries5RomBytes5 = 6u << 20;
@@ -1689,6 +1690,15 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2ull << 30,
      {.available = true, .setup = "nokia-9500", .width = 640, .height = 200, .camera = true, .launcher = "nokia-9500", .storageSlot = DeviceStorageSlot5::mmc},
      0, 0, 150000000},
+    // OMAP2420 with S60 3.1, its flash built from Nokia's three files.
+    {deviceTypeNokiaE90, "nokia-e90", "Nokia E90", DeviceGroup5::nokia, 200706,
+     DeviceCohort5::nokiaE90Flash, DeviceSupport5::desktop, DeviceDetect5::nokiaE90Flash, 0, 0,
+     DeviceBoard5::omap2420NokiaE90, DeviceArt::nokiaE90,
+     {.network=false,.keyboard=false,.serial=false,.usb=false,.fastAudio=false,.infrared=false,.bluetooth=false,.sound=false,.microphone=false},
+     0, nokiaE90OneNandBytes5, 128u<<20, 128u<<20, DisplayMode::mode_800x352, 1u<<int(DisplayMode::mode_800x352), false,
+     DeviceNorLayout5::any, 0, 0, false, 0, 0,
+     {.available=true,.setup="nokia-e90",.width=800,.height=352,.launcher="nokia-e90"},
+     0, 0, 330000000},
     // Spitfire with Windows CE 2.0, keyboard, touch, speaker, serial, IrDA, PC Card and CF.
     {deviceTypeHp360lx, "hp-360lx", "HP 360LX", DeviceGroup5::hp, 199711,
      DeviceCohort5::hplxRom, DeviceSupport5::experimentalDesktop, DeviceDetect5::hplxRom, 0, 0,
@@ -2559,7 +2569,8 @@ inline bool deviceProfileRunnerEligible5(int32_t deviceType) {
            profile->board != DeviceBoard5::sonyHhe && profile->board != DeviceBoard5::pxa270AximX51v && profile->board != DeviceBoard5::omap1710Nokia770 &&
            profile->board != DeviceBoard5::omap2420NokiaN8x0 && profile->board != DeviceBoard5::omap3430NokiaN900 &&
            profile->board != DeviceBoard5::magiccapSony && profile->board != DeviceBoard5::magiccapEnvoy &&
-           profile->board != DeviceBoard5::rita && profile->board != DeviceBoard5::omap1510Helen;
+           profile->board != DeviceBoard5::rita && profile->board != DeviceBoard5::omap1510Helen &&
+           profile->board != DeviceBoard5::omap2420NokiaE90;
 }
 
 // The OS a device runs, from its board. Palm OS guest services (installing, the application list, hard reset)
@@ -2568,7 +2579,8 @@ enum class DeviceOs5 { palmOs, windowsCe, linuxOs, epoc, magiccap, symbian, newt
 inline DeviceOs5 deviceProfileOs5(const DeviceProfile5& profile) {
     if (deviceTypeIsNewton5(profile.deviceType)) return DeviceOs5::newtonOs;
     if (profile.cohort == DeviceCohort5::magiccapRom) return DeviceOs5::magiccap;
-    if (profile.board == DeviceBoard5::rita || profile.board == DeviceBoard5::omap1510Helen) return DeviceOs5::symbian;
+    if (profile.board == DeviceBoard5::rita || profile.board == DeviceBoard5::omap1510Helen ||
+        profile.board == DeviceBoard5::omap2420NokiaE90) return DeviceOs5::symbian;
     if (profile.board == DeviceBoard5::pxa210A300 || profile.board == DeviceBoard5::sa1110Collie || deviceTypeIsZaurusNand5(profile.deviceType) || profile.board == DeviceBoard5::omap1710Nokia770 ||
         profile.board == DeviceBoard5::omap2420NokiaN8x0 || profile.board == DeviceBoard5::omap3430NokiaN900)
         return DeviceOs5::linuxOs;
@@ -2751,6 +2763,10 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
                bit(caps.infrared, DeviceHardware5::infrared) | bit(caps.bluetooth, DeviceHardware5::bluetooth) |
                bit(caps.usb, DeviceHardware5::usb) | bit(p.frontend.camera, DeviceHardware5::camera);
     }
+    if (p.deviceType == deviceTypeNokiaE90)
+        return uint64_t(DeviceHardware5::display) | uint64_t(DeviceHardware5::buttons) |
+               uint64_t(DeviceHardware5::builtInKeyboard) | uint64_t(DeviceHardware5::lid) |
+               uint64_t(DeviceHardware5::battery);
     if (deviceTypeIsJornada5(p.deviceType)) {
         if (!p.frontend.available) return 0;
         const bool touchscreen = p.deviceType != deviceTypeHpJornada820;
@@ -2847,7 +2863,7 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
 // those with a full keyboard of their own: the Zaurus, the Psions, Osaris and Geofox, the HP 360LX, the Dana,
 // the Treo 90 to 300 and the CLIÉ UX40 and UX50.
 inline bool deviceProfileFullKeyboard5(int32_t deviceType) {
-    return deviceTypeIsNokiaS80v25(deviceType) || deviceType == deviceTypeZaurusCollie || deviceTypeIsZaurusNand5(deviceType) || deviceTypeIsPsionEpoc5(deviceType) ||
+    return deviceTypeIsNokiaCommunicator5(deviceType) || deviceType == deviceTypeZaurusCollie || deviceTypeIsZaurusNand5(deviceType) || deviceTypeIsPsionEpoc5(deviceType) ||
            deviceTypeIsSibo5(deviceType) ||
            deviceType == deviceTypeHp360lx || deviceTypeIsDana5(deviceType) || deviceType == deviceTypeTreo90 ||
            deviceTypeIsTreoPhone5(deviceType) || deviceType == deviceTypePalmTreo600 ||
@@ -2944,7 +2960,7 @@ inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
         return (uint64_t(DeviceHardware5::usb) | uint64_t(DeviceHardware5::serial) |
                 uint64_t(DeviceHardware5::infrared) | uint64_t(DeviceHardware5::wiredRemote) |
                 uint64_t(DeviceHardware5::indicators)) & ~deviceProfileSupportedHardware5(p);
-    if (deviceTypeIsNokiaS80v25(p.deviceType)) {
+    if (deviceTypeIsNokiaCommunicator5(p.deviceType)) {
         uint64_t hardware = 0;
         for (const auto part : {DeviceHardware5::display, DeviceHardware5::backlight, DeviceHardware5::buttons,
                                 DeviceHardware5::builtInKeyboard, DeviceHardware5::lid, DeviceHardware5::battery,
@@ -2952,7 +2968,11 @@ inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
                                 DeviceHardware5::callAudio, DeviceHardware5::infrared, DeviceHardware5::bluetooth,
                                 DeviceHardware5::usb, DeviceHardware5::network})
             hardware |= uint64_t(part);
-        if (p.deviceType == deviceTypeNokia9500) hardware |= uint64_t(DeviceHardware5::camera);
+        if (p.deviceType == deviceTypeNokia9500 || p.deviceType == deviceTypeNokiaE90)
+            hardware |= uint64_t(DeviceHardware5::camera);
+        if (p.deviceType == deviceTypeNokiaE90)
+            hardware |= uint64_t(DeviceHardware5::gps) | uint64_t(DeviceHardware5::vibrator) |
+                        uint64_t(DeviceHardware5::indicators);
         return hardware & ~deviceProfileSupportedHardware5(p);
     }
     if (deviceTypeIsNewton5(p.deviceType)) {
@@ -3304,7 +3324,7 @@ inline bool deviceProfileSupportsRam5(int32_t deviceType, uint32_t bytes) {
 
 inline bool deviceProfileSupportsDisplay5(int32_t deviceType, int32_t mode) {
     const auto* profile = deviceProfile5(deviceType);
-    return profile && mode >= 1 && mode <= int32_t(DisplayMode::mode_640x200) && (profile->displayModes & (1u << mode));
+    return profile && mode >= 1 && mode <= int32_t(DisplayMode::mode_800x352) && (profile->displayModes & (1u << mode));
 }
 
 enum class DeviceFirmwareError5 { none, unknownDevice, norSize, explicitNand, nandSize, norLayout };
