@@ -378,11 +378,15 @@ bool Cpu::execute(unsigned op) {
         case 0xce: if (s.eflags & OF) vector(4, true); break;
         case 0xcf: {
             s.nmiBlocked = false;
-            if (s.eflags & NT) return false;
+            if (protectedMode() && (s.eflags & NT)) {
+                // No nested hardware tasks. Report the invalid TSS backlink to the guest.
+                const auto link = s.tr.selector && s.tr.limit >= 1 ? bus.read(s.tr.base, 2) : 0;
+                throw Fault{10, uint16_t(link & ~3u)};
+            }
             const auto ip = pop(width);
             const auto cs = pop(width);
             const auto flags = pop(width);
-            if (flags & VM) return false;
+            if (protectedMode() && (flags & VM)) throw Fault{13, 0};
             farJump(uint16_t(cs), ip);
             flagsFromStack(flags, width);
             break;
@@ -518,6 +522,9 @@ bool Cpu::execute(unsigned op) {
         default:
             if (op >= 0xd8 && op <= 0xdf) {
                 if (s.cr0 & 0xc) throw Fault{7, 0};
+                // Without a coprocessor, consume the ESC operand and leave probe data alone.
+                decode(fetch());
+                break;
             }
             return false;
     }

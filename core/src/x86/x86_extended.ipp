@@ -178,13 +178,15 @@ bool Cpu::extended(unsigned op) {
             const unsigned count = (op & 1 ? getReg(ECX, 1) : fetch()) & 31;
             if (count == 0) break;
             const unsigned bits = width * 8;
-            if (count > bits) return false;
-            const auto src = getReg((modrm >> 3) & 7, width);
-            const auto old = get(dst, width);
+            auto src = getReg((modrm >> 3) & 7, width);
+            auto old = get(dst, width);
+            // Counts 17..31 on words are undefined. Continue around the 32-bit pair.
+            const auto shift = count > bits ? count - bits : count;
+            if (count > bits) std::swap(old, src);
             const bool right = op & 8;
             const uint64_t combined = right ? (uint64_t(src) << bits) | old : (uint64_t(old) << bits) | src;
-            const uint32_t result = uint32_t(right ? combined >> count : combined >> (bits - count));
-            setFlag(CF, (old >> (right ? count - 1 : bits - count)) & 1);
+            const uint32_t result = uint32_t(right ? combined >> shift : combined >> (bits - shift));
+            setFlag(CF, (old >> (right ? shift - 1 : bits - shift)) & 1);
             if (count == 1) setFlag(OF, (old ^ result) & sign(width));
             setSzp(result, width);
             put(dst, width, result);
