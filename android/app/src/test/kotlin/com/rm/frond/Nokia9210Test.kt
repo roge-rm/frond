@@ -33,11 +33,26 @@ class Nokia9210Test {
         }
     }
 
+    @Test fun exactByDefaultAndSavedFastStillLaunches() {
+        for (device in models) {
+            assertFalse(device.coreDefaultsFast)
+            assertTrue(device.engineChoice)
+            val defaults = MachineSettings.defaults(device)
+            assertEquals(Engine.EXACT, defaults.engine)
+            val saved = defaults.copy(engine = Engine.FAST).json()
+            val loaded = MachineSettings.from(saved, defaults).forDevice(device)
+            assertEquals(Engine.FAST, loaded.engine)
+            val args = loaded.arguments()
+            assertTrue("--engine" in args)
+            assertEquals("fast", args[args.indexOf("--engine") + 1])
+        }
+    }
+
     @Test fun communicatorControlsAndPorts() {
         for (device in models) {
             assertTrue(device in Device.shown)
             assertEquals(listOf("--device", device.id), device.coreFlags)
-            assertTrue(device.coreDefaultsFast && device.folds && device.turnsScreen)
+            assertTrue(device.folds && device.turnsScreen)
             assertEquals("fold", device.lidCommand)
             assertTrue(device.runs(Device.LID))
             assertEquals("serial-mode", ConnectionRoute.mode(device, Device.SERIAL, "link:wired"))
