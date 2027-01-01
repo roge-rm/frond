@@ -51,7 +51,7 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 nokia9300, nokia9300i, nokia9300Closed, nokia9500, nokia9500Closed, nokiaE90, nokiaE90Closed,
                                 jornada820, newtonMp2x00, collie, tosa, a300, nokia6600, nokia7610, nokia3650, nokia7650,
                                 nokia6630, nokia6680, nokiaN70, nokiaN72, nokiaN90, nokiaE61,
-                                nokiaN93, nokiaN93Twist, nokiaN95, nokiaN95Black, nokiaN95Media, nokiaN95BlackMedia, zaurusB500,
+                                nokiaN93, nokiaN93Twist, nokiaN95, nokiaN95Black, nokiaN95Media, nokiaN95BlackMedia, zaurusB500, zaurus5600,
                                 nr70v, nr70Tablet, nr70vTablet };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
@@ -208,6 +208,7 @@ struct DeviceControlView {
     // The Revo's lid and keyboard art around the LCD; keyboard shows or hides the keyboard half.
     std::optional<RevoVariant> revo;
     bool treoSprint{false};
+    bool zaurus5600{false};                    // an SL-B500 running the SL-5600 software, with its US keyboard
     // Tungsten T and T2: the slider is closed over the Graffiti silkscreen, so the strip sits right
     // under the LCD (deviceSilkscreenShown). The strip itself is the same either way.
     bool sliderClosed{false};
@@ -1900,7 +1901,7 @@ inline const DeviceControlProfile& nokia9210Controls(bool closed) {
         {communicatorKey(39), {447,122,54,33}, "J", DeviceControlIcon::legend, 0, kb},
         {communicatorKey(40), {507,122,54,33}, "K", DeviceControlIcon::legend, 0, kb},
         {communicatorKey(41), {567,122,54,33}, "L", DeviceControlIcon::legend, 0, kb},
-        {communicatorKey(42), {627,122,54,33}, "Apostrophe", DeviceControlIcon::legend, 0, kb},
+        {communicatorKey(42), {627,122,54,33}, "Colon", DeviceControlIcon::legend, 0, kb},
         {communicatorKey(43), {27,163,54,33}, "Shift", DeviceControlIcon::legend, 0, kb},
         {communicatorKey(44), {87,163,54,33}, "Z", DeviceControlIcon::legend, 0, kb},
         {communicatorKey(45), {147,163,54,33}, "X", DeviceControlIcon::legend, 0, kb},
@@ -1913,7 +1914,7 @@ inline const DeviceControlProfile& nokia9210Controls(bool closed) {
         {communicatorKey(52), {567,163,54,33}, "Full stop", DeviceControlIcon::legend, 0, kb},
         {communicatorKey(53), {27,204,54,33}, "Ctrl", DeviceControlIcon::legend, 0, kb},
         {communicatorKey(54), {87,204,54,33}, "Chr", DeviceControlIcon::legend, 0, kb},
-        {communicatorKey(55), {147,204,54,33}, "Minus", DeviceControlIcon::legend, 0, kb},
+        {communicatorKey(55), {147,204,54,33}, "Help", DeviceControlIcon::legend, 0, kb},
         {communicatorKey(56), {207,204,54,33}, "Slash", DeviceControlIcon::legend, 0, kb},
         {communicatorKey(57), {267,204,54,33}, "Plus", DeviceControlIcon::legend, 0, kb},
         {communicatorKey(58), {327,204,191,33}, "Space", DeviceControlIcon::legend, 0, kb},
@@ -3412,8 +3413,8 @@ inline const S60Layout& s60Layout(DeviceControlStyle s) {
         default: {static const S60Layout layout(S::nokia6600);return layout;}
     }
 }
-// Sharp's Zauruses with their keys under the screen, traced from straight-on photos: the SL-5500, the SL-B500, the
-// SL-6000L and the SL-A300. The first three slide a keyboard out between the screen and the bar.
+// Sharp's Zauruses with their keys under the screen, traced from straight-on photos: the SL-5500, the SL-B500
+// and SL-5600, the SL-6000L and the SL-A300. All but the SL-A300 slide a keyboard out between the screen and the bar.
 constexpr KeyTrace zaurus5500Map{0.243f,0,-30.9f,0,0.243f,42.9f}, zaurus5500KeyboardMap{0.155f,0,-11.4f,0,0.145f,-30.7f};
 constexpr KeyTrace zaurus6000AppMap{0.47f,0,-77.25f,0,0.47f,66.7f}, zaurus6000Map{0.47f,0,-77.25f,0,0.47f,39.9f};
 constexpr KeyTrace zaurus6000KeyboardMap{0.2286f,0,0,0,0.2f,-11}, zaurusA300Map{0.19f,0,-18.2f,0,0.19f,-4.4f};
@@ -3452,7 +3453,7 @@ struct ZaurusFrontLayout {
                 return n;
             }();
             keyboard=int(buttons.size());
-            const bool sixth=style==S::tosa,us=style==S::collie;
+            const bool sixth=style==S::tosa,us=style==S::collie || style==S::zaurus5600;
             auto id=[&](SDL_Scancode scan,KeyId key) {return sixth ? tosaKeyboardKey(scan) : key;};
             for(int i=0;i<zaurusKeyboardKeys;++i) {
                 const float x=at[i][0],y=at[i][1];
@@ -3560,6 +3561,7 @@ inline const ZaurusFrontLayout* zaurusFrontLayout(DeviceControlStyle s) {
     switch(s) {
         case S::collie: {static const ZaurusFrontLayout layout(s);return &layout;}
         case S::zaurusB500: {static const ZaurusFrontLayout layout(s);return &layout;}
+        case S::zaurus5600: {static const ZaurusFrontLayout layout(s);return &layout;}
         case S::tosa: {static const ZaurusFrontLayout layout(s);return &layout;}
         case S::a300: {static const ZaurusFrontLayout layout(s);return &layout;}
         default: return nullptr;
@@ -5305,6 +5307,7 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::jornada548: return pocketPcLayout(DeviceControlStyle::jornada548)->profile;
         case DeviceArt::collie: return zaurusFrontLayout(DeviceControlStyle::collie)->profile;
         case DeviceArt::zaurusB500: return zaurusFrontLayout(DeviceControlStyle::zaurusB500)->profile;
+        case DeviceArt::zaurus5600: return zaurusFrontLayout(DeviceControlStyle::zaurus5600)->profile;
         case DeviceArt::jornada720: return jornada720Controls(DeviceControlStyle::jornada720);
         case DeviceArt::jornada728: return jornada720Controls(DeviceControlStyle::jornada728);
         case DeviceArt::jornada820: return jornada820Controls();
@@ -5521,6 +5524,7 @@ inline const DeviceControlProfile& deviceControls(DeviceType5 device) {return de
 // The profile a view shows: with the game controller when it is attached.
 inline const DeviceControlProfile& deviceControls(DeviceType5 device, const DeviceControlView& view) {
     auto art = device == deviceTypeTreo650 && view.treoSprint ? DeviceArt::treo650Sprint : deviceArt(device);
+    if (art == DeviceArt::zaurusB500 && view.zaurus5600) art = DeviceArt::zaurus5600;
     if (art == DeviceArt::p910 && view.p910FlipOpen) art = DeviceArt::p910Open;
     if (view.fold && !view.fold->open) art = deviceClosedArt(art);
     const auto& profile=view.deviceEmulator

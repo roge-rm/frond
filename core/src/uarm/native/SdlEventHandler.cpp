@@ -543,7 +543,8 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                         builtIn = revoHostKey(scan, recorder, osaris, Geofox(), deviceTypeIsPsionThera5(soc->GetDeviceType()));
                     }
                     else if (sibo) builtIn = siboHostKey(scan, soc->GetDeviceType(),
-                                                        controlView.sibo == SiboVariant::workaboutLaser);
+                                                        controlView.sibo == SiboVariant::workaboutLaser,
+                                                        event.key.keysym.mod & KMOD_SHIFT);
                     else if (hp360lx) builtIn = hp360lxHostKey(event.key.keysym);
                     else if (nokiaS80) builtIn = nokiaS80HostKey(scan, !controlView.fold || controlView.fold->open);
                     else if (jornada) builtIn = jornadaHostKey(scan, jornada820);

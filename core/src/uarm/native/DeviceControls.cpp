@@ -4722,7 +4722,7 @@ const ClamLegend nokiaE90Legends[74]={
     {"","br",CM::corner,CI::fn}
 };
 const CommunicatorLook nokiaE90Look=openBody({83,71,63},{80,69,61},{50,44,40},5,15);
-// Nokia 9210: warm silver lid, hinge and deck, dark grey keys with white print and green Chr
+// Nokia 9210, with the UK keyboard: warm silver lid, hinge and deck, dark grey keys with white print and green Chr
 // print, small slate application keys, dark grey command keys. Closed: a silver front, dark
 // keypad keys with white print, light cluster keys with dark print.
 const ClamLegend nokia9210Legends[68]={
@@ -4737,11 +4737,11 @@ const ClamLegend nokia9210Legends[68]={
     {"Esc","",CM::label},
     {"1","!"},
     {"2","\""},
-    {"3","#"},
-    {"4","$"},
-    {"5","%"},
-    {"6","&"},
-    {"7","/"},
+    {"3","\xe2\x82\xac"},
+    {"4","\xc2\xa3"},
+    {"5","&"},
+    {"6","#"},
+    {"7","*"},
     {"8","("},
     {"9",")"},
     {"0","?"},
@@ -4768,7 +4768,7 @@ const ClamLegend nokia9210Legends[68]={
     {"J",""},
     {"K",""},
     {"L",""},
-    {"'","@"},
+    {":",";"},
     {"Shift","",CM::shift},
     {"Z",""},
     {"X",""},
@@ -4777,13 +4777,13 @@ const ClamLegend nokia9210Legends[68]={
     {"B",""},
     {"N",""},
     {"M",""},
-    {",",";"},
-    {".",":"},
+    {",","@"},
+    {".","'"},
     {"Ctrl","",CM::label},
     {"Chr","",CM::label,CI::fn},
-    {"-","_"},
-    {"/","\\"},
-    {"+","*"},
+    {"","<"},
+    {"/",">"},
+    {"+","-"},
     {"",""},
     {"Menu","",CM::label},
     {"",""},
@@ -5915,6 +5915,17 @@ KeyInk& inkHandset(KeyInk& ink, bool end) {
                    {-0.22f,-0.04f},{-0.21f,0.07f},{-0.25f,0.15f},{-0.38f,0.2f},{-0.49f,0.19f}});
     if(end)ink.dot(0,0.12f,0.12f);
     return ink;
+}
+// A plain upright window of four panes, 12 units across.
+KeyInk& inkWindow(KeyInk& ink, float w=0.6f) {
+    return ink.stroke({{-5.5f,-4.5f},{5.5f,-4.5f},{5.5f,4.5f},{-5.5f,4.5f}},w,-1,true).stroke({{0,-4.5f},{0,4.5f}},w*0.85f).stroke({{-5.5f,0},{5.5f,0}},w*0.85f);
+}
+// The Psion key's sign, an open ring round a dot, and the Acorn key's leaf.
+KeyInk& inkPsionSign(KeyInk& ink, float s=1) {
+    return ink.arc(0,0,5*s,-30,250,0.7f*s).dot(0,0,1.5f*s);
+}
+KeyInk& inkLeaf(KeyInk& ink) {
+    return ink.arc(2.5f,2.5f,6,-81,-189,0.6f).arc(-2.5f,-2.5f,6,-9,99,0.6f).stroke({{-3.4f,3.4f},{-5.6f,5.6f}},0.6f).stroke({{-3,3},{2.6f,-2.6f}},0.4f);
 }
 KeyInk& inkMenu(KeyInk& ink) {
     // Two swirls round a square and a dot.
@@ -9210,10 +9221,8 @@ void paintJornadaKeys(Canvas& canvas, const DeviceControlProfile& profile, int o
             }
             case JM::numCtrl: words(l.face,left,big ? y+13 : y+20,word,ink);break;
             case JM::window: {
-                // Four leaning panes.
-                KeyInk p(canvas,big ? x+15 : cx,big ? y+15 : y+14,big ? 0.95f : 1,0,0.14f);
-                for(float u:{-5.6f,0.5f})for(float v:{-5.4f,0.5f})p.fill({{u,v+0.3f},{u+5,v-0.5f},{u+5,v+4.5f},{u,v+5.3f}});
-                p.paint(ink,held);
+                KeyInk p(canvas,big ? x+15 : cx,big ? y+15 : y+14,big ? 0.95f : 1);
+                inkWindow(p).paint(ink,held);
                 continue;
             }
             case JM::up: case JM::down: case JM::left: case JM::right: {
@@ -9514,7 +9523,8 @@ void paintOpenCommunicator(Canvas& canvas, const DeviceControlProfile& profile, 
         }
         auto extra=[&](const char* t,float fx,float fy,float tall) {paintKeyPrint(canvas,t,x+w*fx,y+h*fy,{tall,tall*0.09f,0,0.9f},look.mark,held);};
         if(oval) {
-            if(i>=13 && i<=18)extra(i==13 ? "\xe2\x82\xac" : i==14 ? "<" : i==15 ? ">" : i==16 ? "[" : i==17 ? "]" : "=",0.78f,0.66f,7);
+            if(i==52)extra("\\",0.8f,0.34f,8);
+            if(i==55)sign(O::help,0.27f,0.64f,ink,0.85f);
             if(i==55)sign(O::zoomOut,0.68f,0.62f,look.mark,0.95f);
             if(i==56)sign(O::zoomIn,0.68f,0.62f,look.mark,0.95f);
             if(i==58)sign(O::lamp,0.1f,0.5f,look.mark,0.95f);
@@ -9894,7 +9904,8 @@ void inkMobileProIcon(Canvas& canvas, int icon, float x, float y, float size, Rg
     auto frame=[&](float u,float v,float w) {m.stroke({{-u,-v},{u,-v},{u,v},{-u,v}},w,-1,true);};
     switch(icon) {
         case 0: frame(7,4.8f,0.7f);m.stroke({{-7,-4.8f},{0,1,0},{7,-4.8f}},0.6f).stroke({{-7,4.8f},{-2.4f,-0.8f}},0.5f).stroke({{7,4.8f},{2.4f,-0.8f}},0.5f);break;
-        case 1: m.arc(0,0.6f,4.6f,25,-330+25,1.1f).stroke({{-4.4f,0.7f},{4.4f,0.7f}},0.9f).curve({{-5.6f,5.6f},{-7.6f,4.8f},{-5,0},{1,-4.6f},{6,-6.2f},{7,-4.6f}},0.6f);break;
+        case 1: m.arc(0,0,5.8f,0,360,0.65f).stroke({{-5.8f,0},{5.8f,0}},0.5f).stroke({{0,-5.8f},{0,5.8f}},0.5f)
+            .curve({{0,-5.8f},{-2.7f,-3},{-2.7f,3},{0,5.8f}},0.5f).curve({{0,-5.8f},{2.7f,-3},{2.7f,3},{0,5.8f}},0.5f);break;
         case 2: frame(6.6f,5.4f,0.6f);m.fill({{-6.6f,-5.4f},{6.6f,-5.4f},{6.6f,-3.2f},{-6.6f,-3.2f}});
             for(float u:{-3.3f,0.f,3.3f})m.stroke({{u,-3},{u,5}},0.45f);
             for(float v:{-0.4f,2.5f})m.stroke({{-6.4f,v},{6.4f,v}},0.45f);
@@ -9919,12 +9930,6 @@ void inkMobileProIcon(Canvas& canvas, int icon, float x, float y, float size, Rg
         }
     }
     m.paint(colour,held);
-}
-// The Windows flag, its left edge breaking up into dots.
-void inkWindowsFlag(KeyInk& m) {
-    for(float u:{-1.f,3.6f})for(float v:{-5.f,0.5f})
-        m.fill({{u,v+0.35f},{u+3.7f,v-0.35f},{u+3.7f,v+4.1f},{u,v+4.8f}});
-    for(float u:{-7.2f,-5.2f,-3.f})for(int i=0;i<5;++i)m.dot(u,-4.2f+2.2f*i+u*0.06f,0.34f-u*0.03f);
 }
 
 struct MobileProLook {
@@ -10000,7 +10005,7 @@ void paintMobileProControls(Canvas& canvas, const DeviceControlProfile& profile,
                 if(*l.upper)paintKeyPrintTo(canvas,l.upper,right-3*z,y+8.6f*z,{8*z,0.8f*z,0,0.9f},look.blue,held);
                 continue;
             }
-            case JM::window: {auto p=pen(cx+1.4f*z,cy);inkWindowsFlag(p);p.paint(ink,held);continue;}
+            case JM::window: {auto p=pen(cx,cy);inkWindow(p).paint(ink,held);continue;}
             case JM::up: case JM::down: case JM::left: case JM::right: {
                 if(i==29) {
                     // Tab over an arrow back to a bar and one on to a bar.
@@ -13251,10 +13256,10 @@ static void paintZaurusKeys(const S60Brush& b,int first,const ZaurusKeysLook& q,
     }
 }
 
-// The SL-5500 and SL-B500: round keys in an arch over a big round pad, under a curved strip, and the keyboard the
+// The SL-5500, SL-B500 and SL-5600: round keys in an arch over a big round pad, under a curved strip, and the keyboard the
 // strip slides down to show.
 static void paintZaurusArch(Canvas& canvas,const DeviceControlProfile& p,DeviceKeyMask pressed,bool keyboard) {
-    const bool blue=p.style==DeviceControlStyle::zaurusB500;
+    const bool japanese=p.style==DeviceControlStyle::zaurusB500,blue=japanese || p.style==DeviceControlStyle::zaurus5600;
     const auto& layout=*zaurusFrontLayout(p.style);
     const auto& t=layout.traced;
     const S60Brush b{canvas,p,t,pressed,zaurus5500Map};
@@ -13266,8 +13271,8 @@ static void paintZaurusArch(Canvas& canvas,const DeviceControlProfile& p,DeviceK
         paintSurface(canvas,t.body[1],blue ? Rgb{74,82,86} : Rgb{42,43,56},1.5f);
         const CapLook light{blue ? Rgb{222,223,224} : Rgb{226,220,208},4,0.22f,0.5f},purple{Rgb{64,64,150},4,0.25f,0.35f};
         paintZaurusKeys(b,layout.keyboard,ZaurusKeysLook{light,purple,purple,Rgb{24,26,32},Rgb{36,37,42},Rgb{240,240,246},
-            Rgb{226,184,66},Rgb{206,208,210},0.8f,6.9f,6.1f,4.3f,0.62f,-8,-9,-11,true},blue);
-        if(blue)paintCjkText(canvas,CjkScript::japanese,"\xe3\x82\xb9\xe3\x83\x9a\xe3\x83\xbc\xe3\x82\xb9",120.8f,83.6f,4.8f,Rgb{206,208,210});
+            Rgb{226,184,66},Rgb{206,208,210},0.8f,6.9f,6.1f,4.3f,0.62f,-8,-9,-11,true},japanese);
+        if(japanese)paintCjkText(canvas,CjkScript::japanese,"\xe3\x82\xb9\xe3\x83\x9a\xe3\x83\xbc\xe3\x82\xb9",120.8f,83.6f,4.8f,Rgb{206,208,210});
     }
     paintSeam(canvas,t.body[0],0.45f,line,0.9f);
     b.shell(t.body[0],face,5,-0.06f);
@@ -14105,21 +14110,15 @@ void paintTungstenW(const S60Brush& b) {
         paintSeam(canvas,k,2.3f,mix(Rgb{152,158,172},light,0.6f),0.5f,true);
         paintSeam(canvas,k,1.3f,well,1,true);
     }
-    // The dead Home and centre positions of the keyboard's own matrix show on the keys they work.
-    auto down=[&](int i) {
-        const KeyId key=b.p.buttons[i].key;
-        const KeyId twin=key==keyIdHome ? tungstenWKey(27) : key==keyIdSelect ? tungstenWKey(7) : key==keyIdLeft ? tungstenWKey(45) : key==keyIdRight ? tungstenWKey(46) : key;
-        return (b.pressed&(deviceKeyBit(key)|deviceKeyBit(twin)))!=0;
-    };
     for(int i=0;i<count;++i)if(!t.keys[i].line.empty())
-        paintCap(canvas,t.keys[i],CapLook{i==caps-1 ? Rgb{46,94,176} : white,i<4 ? 6.f : 4.f,i==caps-1 ? 0.24f : 0.16f,0.6f},down(i));
+        paintCap(canvas,t.keys[i],CapLook{i==caps-1 ? Rgb{46,94,176} : white,i<4 ? 6.f : 4.f,i==caps-1 ? 0.24f : 0.16f,0.6f},b.down(i));
 
     // The letters stand low on the left and what Fn types high on the right.
     static const char* const second[30]={"1","2","3","4","5","6","7","8","9","0",":","/","+","-","*","_","\"","'","@","","","$","(",")","#","!",",","?","",""};
     for(int n=0;n<30;++n) {
         const int i=letters+n;
         const auto& k=t.keys[i];
-        const bool held=down(i);
+        const bool held=b.down(i);
         const bool back=n==19,tabKey=n==20,enter=n==29,stop=n==28;
         if(back || enter) {
             KeyInk m(canvas,k.cx,k.cy+(enter ? 0.6f : 0),11);
@@ -14137,14 +14136,14 @@ void paintTungstenW(const S60Brush& b) {
     // Caps and Find, Space and Symbol, the command stroke and Menu, Home and the shortcut stroke.
     {
         const float y=124.5f;
-        KeyInk(canvas,78,y).text("CAPS",0,0,{7.4f,0.62f,0.74f,6,4.5f}).paint(ink,down(caps));
-        {KeyInk m(canvas,94.6f,y,9.4f);inkMagnifier(m).paint(blue,down(caps));}
-        KeyInk(canvas,160,y).text("SYMBOL",0,0,{7.6f,0.6f,0.8f,6,4.5f}).paint(blue,down(caps+1));
-        KeyInk(canvas,227.6f,y).stroke({{4.4f,-4.6f},{-2.6f,3.2f}},0.8f).dot(-3,3.2f,1.7f).paint(ink,down(caps+2));
-        {KeyInk m(canvas,244.4f,y,9.6f);inkList(m,0.06f).paint(blue,down(caps+2));}
+        KeyInk(canvas,78,y).text("CAPS",0,0,{7.4f,0.62f,0.74f,6,4.5f}).paint(ink,b.down(caps));
+        {KeyInk m(canvas,94.6f,y,9.4f);inkMagnifier(m).paint(blue,b.down(caps));}
+        KeyInk(canvas,160,y).text("SYMBOL",0,0,{7.6f,0.6f,0.8f,6,4.5f}).paint(blue,b.down(caps+1));
+        KeyInk(canvas,227.6f,y).stroke({{4.4f,-4.6f},{-2.6f,3.2f}},0.8f).dot(-3,3.2f,1.7f).paint(ink,b.down(caps+2));
+        {KeyInk m(canvas,244.4f,y,9.6f);inkList(m,0.06f).paint(blue,b.down(caps+2));}
         KeyInk(canvas,275,y+0.4f).fill({{-6,-0.4f},{0,-5.4f},{6,-0.4f}}).fill({{-4.2f,-1.4f},{4.2f,-1.4f},{4.2f,4.8f},{1.2f,4.8f},{1.2f,1.2f},{-1.2f,1.2f},{-1.2f,4.8f},{-4.2f,4.8f}})
-            .paint(ink,down(caps+3));
-        KeyInk(canvas,292,y).curve({{-3,4.8f},{0,0.6f},{2.2f,-3},{0,-5},{-2.2f,-3},{0,0.6f},{3,4.8f}},0.6f).paint(blue,down(caps+3));
+            .paint(ink,b.down(caps+3));
+        KeyInk(canvas,292,y).curve({{-3,4.8f},{0,0.6f},{2.2f,-3},{0,-5},{-2.2f,-3},{0,0.6f},{3,4.8f}},0.6f).paint(blue,b.down(caps+3));
     }
     // The app keys, drawn in lines.
     const Rgb line{52,56,68};
@@ -14166,10 +14165,10 @@ void paintTungstenW(const S60Brush& b) {
         return white*(1+0.12f*out*out*aim-0.2f*in*aim);
     });
     DeviceKeyMask pad=b.pressed;
-    for(int i=0;i<5;++i)if(down(t.pad[i]))pad|=deviceKeyBit(b.p.buttons[t.pad[i]].key);
+    for(int i=0;i<5;++i)if(b.down(t.pad[i]))pad|=deviceKeyBit(b.p.buttons[t.pad[i]].key);
     S60Brush{canvas,b.p,t,pad,b.map}.pressPad(Rgb{24,28,38},0.28f);
     b.disc(cx,cy,12,[&](float,float,Rgb) {return well;});
-    const bool in=down(t.pad[4]);
+    const bool in=b.down(t.pad[4]);
     b.disc(cx,cy,10.8f,[&](float x,float y,Rgb) {
         const float dx=(x-cx)/10.8f,dy=(y-cy)/10.8f,r=std::hypot(dx,dy),aim=-(0.42f*dx+0.9f*dy),glint=clamp01(1-std::hypot(dx+0.25f,dy+0.35f)/0.7f);
         const Rgb c=mix(Rgb{204,208,216}*(1+0.22f*aim*r),light,0.7f*glint*glint*(3-2*glint));
@@ -14705,8 +14704,7 @@ void paintCasioA51(const S60Brush& b) {
             case 53: text("Shift",0,0,KeyInk::Lettering{6.8f,0.55f,0.68f,6,4},ink);break;
             case 54: text("Ctrl",0,0,word,ink);break;
             case 56:
-                pen(0,0,1).fill({{-6.6f,-4.6f},{-0.7f,-5.6f},{-0.7f,-0.6f},{-6.6f,-0.6f}}).fill({{0.7f,-5.8f},{6.6f,-6.8f},{6.6f,-0.6f},{0.7f,-0.6f}})
-                    .fill({{-6.6f,0.8f},{-0.7f,0.8f},{-0.7f,5.8f},{-6.6f,4.8f}}).fill({{0.7f,0.8f},{6.6f,0.8f},{6.6f,7},{0.7f,6}}).paint(ink,held);
+                {auto m=pen(0,0,1.1f);inkWindow(m).paint(ink,held);}
                 break;
             case 57: text("Alt",0,0,word,amber);break;
             case 58: text("Space",0,0,word,ink);break;
@@ -14794,7 +14792,7 @@ void paintHandheldPc(Canvas& canvas, const DeviceControlProfile& p, int width, D
             } else if(is("Ctrl"))from("ctrl",k.x0+4.4f,cy,7.4f,white);
             else if(is("Alt"))from("alt",k.x0+4.8f,cy,7.4f,gold);
             else if(is("Esc"))print("esc",cx,cy,7,0.11f,white,0.84f);
-            else if(is("Windows")) {auto m=pen(cx+1.4f,cy,0.86f);inkWindowsFlag(m);m.paint(white,held);}
+            else if(is("Windows")) {auto m=pen(cx,cy,0.86f);inkWindow(m).paint(white,held);}
             else if(is("Power"))print("power",cx,cy,6,0.1f,white,0.84f);
             else if(plain && signs.plain[0]>='0' && signs.plain[0]<='9') {
                 print(signs.plain,k.x0+w*0.32f,y+h*0.63f,7.2f,0.11f,ink,0.78f);
@@ -14827,7 +14825,7 @@ void paintHandheldPc(Canvas& canvas, const DeviceControlProfile& p, int width, D
             } else if(is("Right shift")) {
                 print("Caps",cx,y+7.4f,6.4f,0.11f,white,0.84f);
                 print("Shift",cx,y+15.8f,6.4f,0.11f,white,0.84f);
-            } else if(is("Windows")) {auto m=pen(cx+1.4f,cy,0.94f);inkWindowsFlag(m);m.paint(white,held);}
+            } else if(is("Windows")) {auto m=pen(cx,cy,0.94f);inkWindow(m).paint(white,held);}
             else if(is("On"))print("I",cx,cy,7,0.08f,Rgb{60,62,72});
             else if(is("Off"))pen(cx,cy).arc(0,0,3.4f,0,360,0.55f).paint(Rgb{60,62,72},held);
             else if(is("Backlight"))continue;
@@ -14851,7 +14849,7 @@ void paintHandheldPc(Canvas& canvas, const DeviceControlProfile& p, int width, D
         } else if(is("Right shift")) {
             print("Caps",cx,y+7.2f,7,0.1f,white,0.84f);
             print("Shift",cx,y+16.8f,7,0.1f,white,0.84f);
-        } else if(is("Windows")) {auto m=pen(cx+1.4f,cy);inkWindowsFlag(m);m.paint(white,held);}
+        } else if(is("Windows")) {auto m=pen(cx,cy);inkWindow(m).paint(white,held);}
         else if(!plain) {
             from(label,k.x0+(is("Esc") ? 2 : 2.4f),y+7,7.6f,white,is("Esc") ? 0.76f : 0.84f);
             if(is("Alt"))KeyInk(canvas,cx,k.y0-3.4f).stroke({{-17.4f,1.4f},{-16.4f,0,1},{16.4f,0,1},{17.4f,1.4f}},0.5f).paint(cyan);
@@ -15632,13 +15630,8 @@ static void paintH4350(Canvas& canvas,const DeviceControlProfile& p,const H4350T
             }
             case H4350Mark::fn: KeyInk(canvas,x,y).dot(0,0,5.6f).paint(blue,held);break;
             case H4350Mark::start: {
-                // Four panes, waving as a flag does.
-                KeyInk a(canvas,x,y,6.4f);
-                for(float px:{-1.f,0.1f})for(float py:{-0.92f,0.12f}) {
-                    const float l=0.14f*(px<0 ? 0 : -1),q=0.14f*(px<0 ? -1 : 0);
-                    a.fill({{px,py+l},{px+0.9f,py+q},{px+0.9f,py+q+0.84f},{px,py+l+0.84f}});
-                }
-                a.paint(ink,held);
+                KeyInk a(canvas,x,y,1.1f);
+                inkWindow(a).paint(ink,held);
                 break;
             }
             case H4350Mark::today: {
@@ -15865,6 +15858,7 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
     switch(profile.style) {
         case DeviceControlStyle::collie:
         case DeviceControlStyle::zaurusB500:
+        case DeviceControlStyle::zaurus5600:
         case DeviceControlStyle::tosa:
         case DeviceControlStyle::a300: paintZaurusFront(canvas,profile,pressed,view);break;
         case DeviceControlStyle::tg50: paintTg50Controls(canvas,profile,profile.width,pressed,view,transform);break;
@@ -15951,7 +15945,12 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::acerS11:
         case DeviceControlStyle::handera330:
         case DeviceControlStyle::legendP168:
+            paintTraced(canvas,profile,pressed,[&](DeviceKeyMask held) {paintPalmOs(canvas,profile,held,beside);},beside);
+            break;
         case DeviceControlStyle::tungstenW:
+            // The keyboard's own matrix reads Home, the centre, Left and Right, so their places in it press the drawn keys.
+            for(const auto& [key,at]:{std::pair{keyIdHome,27},std::pair{keyIdSelect,7},std::pair{keyIdLeft,45},std::pair{keyIdRight,46}})
+                if(pressed&deviceKeyBit(tungstenWKey(at)))pressed|=deviceKeyBit(key);
             paintTraced(canvas,profile,pressed,[&](DeviceKeyMask held) {paintPalmOs(canvas,profile,held,beside);},beside);
             break;
         case DeviceControlStyle::nx70v: paintNx70vControls(canvas,profile,pressed,view,transform);break;
@@ -18372,8 +18371,7 @@ void paintWorkaboutKey(Canvas& canvas, const SiboKeyArt& key, const KeyOutline& 
             m.stroke({{8,-9.2f},{-4,-9.2f}},0.8f).fill({{-9,-9.2f},{-3,-12},{-3,-6.4f}}).text("Del",0,3.4f,{11.6f,0.95f,0.95f});
             break;
         case SiboMark::brand:
-            // An open bowl resting on a line.
-            m.curve({{-7,-7.4f},{-5.8f,-6},{-5.2f,-2},{-3,2.2f},{0,3.6f},{3,2.2f},{5.2f,-2},{5.8f,-6},{7,-7.4f}},1.1f).stroke({{-9.4f,5.4f},{9.4f,5.4f}},0.9f);
+            inkPsionSign(m,1.3f);
             break;
         case SiboMark::contrast:
             // A frame, its lower right half filled.
@@ -18463,10 +18461,8 @@ void paintSiboKey(Canvas& canvas, SiboVariant variant, const SiboKeyArt& key, co
             break;
         }
         case SiboMark::brand:
-            if(siboAcorn(variant))
-                m.fillCurve({{0,-8.6f},{3.2f,-6.2f},{4.6f,-2},{4.9f,1.2f,0},{-4.9f,1.2f,0},{-4.6f,-2},{-3.2f,-6.2f}})
-                    .fill({{-4.9f,2.8f},{4.9f,2.8f},{3.8f,5,1},{1,6.8f,1},{-1.6f,6.6f,1},{-4,4.8f,1}}).curve({{-0.6f,6},{2,7.6f},{6,9.2f}},0.7f);
-            else m.curve({{-5.4f,-6.4f},{-5.2f,-3},{-3.4f,0.4f},{0,1.8f},{3.4f,0.4f},{5.2f,-3},{5.4f,-6.4f}},0.85f).stroke({{-8.2f,5},{8.2f,5}},0.85f);
+            if(siboAcorn(variant))inkLeaf(m);
+            else inkPsionSign(m);
             break;
         case SiboMark::infrared: {
             // Three arcs beaming up for send, arriving down for receive.

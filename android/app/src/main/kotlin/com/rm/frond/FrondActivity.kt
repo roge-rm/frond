@@ -1332,7 +1332,7 @@ open class FrondActivity : SDLActivity() {
                 device.workabout -> PalmKeyboard(this) {
                     SiboKeys.forWorkaboutText(it, machineSettings.workaboutSerialFor(device) == "laser")
                 }
-                device.sibo -> PalmKeyboard(this) { SiboKeys.forText(it, device.asic1Sibo) }
+                device.sibo -> PalmKeyboard(this) { SiboKeys.forText(it, device.asic1Sibo, device.pocketBook2) }
                 device.epoc -> PalmKeyboard(this) {
                     RevoKeys.forText(it, RevoKeys.layout(device, machineSettings.psionModel,
                         psionKeyboardLayout ?: machineSettings.geofoxKeyboard.takeIf { device.geofox }))
