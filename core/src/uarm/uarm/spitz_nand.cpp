@@ -1,5 +1,6 @@
 #include "spitz_nand.h"
 
+#include <array>
 #include <cstring>
 
 #include "mem.h"
@@ -17,6 +18,16 @@ namespace {
     constexpr uint8_t ready = 0x20;
     constexpr uint8_t statusCommand = 0x70;
     constexpr uint8_t resetCommand = 0xff;
+
+    // The line parity bits a byte of odd parity flips, by its place in the ECC step: bit 2n where bit n of the place
+    // is clear, bit 2n + 1 where it is set.
+    constexpr auto eccLineBits = [] {
+        std::array<uint16_t, 256> bits{};
+        for (unsigned place = 0; place < bits.size(); ++place)
+            for (unsigned bit = 0; bit < 8; ++bit)
+                bits[place] |= 1u << (2 * bit + ((place >> bit) & 1));
+        return bits;
+    }();
 }
 
 struct SpitzNand {
@@ -41,9 +52,9 @@ struct SpitzNand {
 
     void AddEccByte(uint8_t value) {
         eccColumns ^= value;
-        if (__builtin_parity(value))
-            for (unsigned bit = 0; bit < 8; ++bit)
-                eccLines ^= 1u << (2 * bit + ((eccCount >> bit) & 1));
+        // Without a branch on the parity, which the host can't predict.
+        const unsigned nibbles = value ^ value >> 4;
+        eccLines ^= eccLineBits[eccCount] & -(0x6996u >> (nibbles & 15) & 1);
         ++eccCount;  // A 256-byte ECC step wraps the counter to zero.
     }
 
@@ -154,21 +165,51 @@ static bool spitzNandAccess(void* context, uint32_t pa, uint_fast8_t size, bool 
 }
 
 SpitzNand* spitzNandInit(ArmMem* mem, Reschedule reschedule, uint8_t* raw, size_t size,
-                         const MemoryBuffer* pageBuffer) {
-    if (size != spitzNandRawSize && size != spitzLargeNandRawSize) return nullptr;
+                         const MemoryBuffer* pageBuffer, SpitzNandModel model) {
+    constexpr NandSpecs smallSpecs{528, 1024, 5, NAND_FLAG_SAMSUNG_ADDRESSED_VIA_AREAS,
+                                   2, {0xec, 0x73}};
+    constexpr NandSpecs largeSpecs{2112, 1024, 6, NAND_HAS_SECOND_READ_CMD,
+                                   5, {0xec, 0xf1, 0x00, 0x95, 0x40}};
+    constexpr NandSpecs c700Specs{528, 4096, 5, NAND_FLAG_SAMSUNG_ADDRESSED_VIA_AREAS,
+                                   2, {0x98, 0x76}};
+    constexpr NandSpecs clamshell64Specs{528, 4096, 5, NAND_FLAG_SAMSUNG_ADDRESSED_VIA_AREAS,
+                                        2, {0xec, 0x76}};
+    constexpr NandSpecs clamshell128Specs{528, 8192, 5, NAND_FLAG_SAMSUNG_ADDRESSED_VIA_AREAS,
+                                         2, {0xec, 0x79}};
+    const NandSpecs* specs;
+    size_t expectedSize;
+    switch (model) {
+        case SpitzNandModel::slC700:
+            specs = &c700Specs;
+            expectedSize = spitzClamshell64RawSize;
+            break;
+        case SpitzNandModel::slB500:
+        case SpitzNandModel::sl5600:
+        case SpitzNandModel::slC750:
+            specs = &clamshell64Specs;
+            expectedSize = spitzClamshell64RawSize;
+            break;
+        case SpitzNandModel::slC760:
+        case SpitzNandModel::slC860:
+            specs = &clamshell128Specs;
+            expectedSize = spitzClamshell128RawSize;
+            break;
+        default:
+            if (size == spitzNandRawSize) specs = &smallSpecs;
+            else if (size == spitzLargeNandRawSize) specs = &largeSpecs;
+            else return nullptr;
+            expectedSize = size;
+            break;
+    }
+    if (size != expectedSize) return nullptr;
 
     auto* controller = new SpitzNand;
     if (!memRegionAdd(mem, base, regionSize, spitzNandAccess, controller)) {
         delete controller;
         return nullptr;
     }
-    constexpr NandSpecs smallSpecs{528, 1024, 5, NAND_FLAG_SAMSUNG_ADDRESSED_VIA_AREAS,
-                                   2, {0xec, 0x73}};
-    constexpr NandSpecs largeSpecs{2112, 1024, 6, NAND_HAS_SECOND_READ_CMD,
-                                   5, {0xec, 0xf1, 0x00, 0x95, 0x40}};
     controller->mem = mem;
-    controller->largePage = size == spitzLargeNandRawSize;
-    const auto* specs = controller->largePage ? &largeSpecs : &smallSpecs;
+    controller->largePage = specs == &largeSpecs;
     controller->flash = nandInit(raw, pageBuffer, reschedule, size, specs, nullptr, nullptr);
     return controller;
 }

@@ -115,8 +115,7 @@ data class MachineRows(val contrast: Boolean, val speed: Boolean, val engine: Bo
             contrast = device.lcdContrast,
             speed = true,
             engine = device.engineChoice,
-            audioPreview = !device.listsPresentOnly && !device.zodiac && device.cohort != "clie-tj" &&
-                !device.tungstenSlider && device.id != "palm-z22",
+            audioPreview = !device.listsPresentOnly && !device.hostAudio.refused,
         )
     }
 }
@@ -326,7 +325,7 @@ data class MachineSettings(
     // bursty output like normal audio, plus --fast-audio on qualified firmware (qualified reads
     // the NOR, so it's only called with low latency on) or --low-latency-queue.
     fun audioArguments(lowLatencyAvailable: Boolean, period: Int, qualified: () -> Boolean): List<String> = buildList {
-        if (fastAudio && lowLatencyAvailable) add(if (qualified()) "--fast-audio" else "--low-latency-queue")
+        if (fastAudio && lowLatencyAvailable) add(HostAudio.option(qualified()))
         addAll(listOf("--audio-period", period.toString()))
     }
 

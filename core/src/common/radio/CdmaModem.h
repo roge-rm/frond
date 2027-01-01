@@ -6,11 +6,16 @@
 #include <cstdint>
 #include <deque>
 #include <initializer_list>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
+
+#include "MessagingCalls.h"
+#include "MessagingCentre.h"
 
 namespace frondModem { class PppServer; }
 namespace frondNet { class IpNetwork; }
@@ -19,13 +24,16 @@ namespace frondRadio {
 
 class CdmaModem {
 public:
-    enum class Protocol { treo650, treo300 };
+    enum class Protocol { treo650, treo300, treo700p, centro };
     explicit CdmaModem(std::unique_ptr<frondNet::IpNetwork> network,
                        Protocol protocol = Protocol::treo650);
     ~CdmaModem();
 
+    // File-backed machines attach their NAND after the modem is created.
+    void SetCentroVariant(std::function<bool()> isVerizon) { verizonCentro = std::move(isVerizon); }
     void SetPower(bool enabled, uint64_t now);
     bool Powered() const { return powered; }
+    bool Online() const { return powered && online; }
     uint32_t Signal() const { return signal; }
     void SetSignal(uint32_t value);
     template<typename Helper>
@@ -50,12 +58,19 @@ public:
     bool PacketDataUp() const;
     // Sends the Treo 300's unsolicited 1x status, as the network does on registration.
     void Treo300ReportOneX();
-    // A Treo 300 voice call to the test line, once it has connected. The test line echoes the
-    // caller's voice back in 20 ms blocks.
-    bool VoiceActive() const { return protocol == Protocol::treo300 && powered && treo300CallResult == 1 && !treo300CallAt; }
+    // The local test line echoes the caller’s voice in 20 ms blocks.
+    bool VoiceActive() const {
+        return powered && (testCallActive || (protocol == Protocol::treo300 && treo300CallResult == 1 && !treo300CallAt));
+    }
+    template <typename Helper>
+    bool UsbCallState(Helper& helper, bool present) {
+        if (present) helper.DoBool(testCallActive);
+        else testCallActive = false;
+        return !testCallActive || Online();
+    }
     void SendVoice(int16_t sample);
     int16_t ReceiveVoice();
-    static constexpr uint32_t voiceRate = 8000;
+    static constexpr uint32_t voiceRate = MessagingCentre::Calls::voiceRate;
     void SetTrace(bool enabled) { trace = enabled; }
     void RestoreLinks();
     void BeforeReset();
@@ -148,14 +163,17 @@ private:
     void Send(std::initializer_list<uint8_t> bytes);
     void Send(const uint8_t* bytes, size_t size);
 
-    size_t MaxFrame() const { return protocol == Protocol::treo300 ? 1024 : 192; }
+    // The 700p sends a 273-byte voice request before framing.
+    size_t MaxFrame() const { return protocol == Protocol::treo650 ? 192 : 1024; }
     static constexpr size_t maxLine = 256, maxOutput = 32768;
     const Protocol protocol;
+    std::function<bool()> verizonCentro;
     std::unique_ptr<frondNet::IpNetwork> network;
     std::unique_ptr<frondModem::PppServer> ppp;
     std::vector<uint8_t> frame;
     std::string line;
     std::deque<uint8_t> out, dataOut;
+    bool testCallActive = false;
     bool powered = false, online = false, trace = false, escaped = false, dropping = false;
     bool dataActive = false;
     uint32_t signal = 24;
@@ -174,8 +192,7 @@ private:
     uint8_t treo300ActiveProfile = 1;
     uint64_t nextNetworkPoll = 0;
     unsigned ioCheckpoints = 0;
-    std::deque<int16_t> voiceEcho;
-    bool echoing = false;
+    MessagingCentre::Calls calls;
 };
 
 }

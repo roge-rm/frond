@@ -55,6 +55,11 @@ struct RraRefused : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
+// It said nothing for as long as an answer may take. The connections can still work.
+struct RraSilent : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
 class RraClient {
    public:
     struct Waits {
@@ -71,13 +76,15 @@ class RraClient {
     // Asks for the records of these types, and waits for their lists. Only once, after Types. A type can be late with
     // its list once another has one.
     void Subscribe(const std::set<uint32_t>& wanted);
-    // Waits for the list of a late type. Throws when it doesn't come, which leaves the others as they are.
+    // Waits for the list of a late type. Throws RraSilent when it doesn't come, which leaves the others as they are.
     void Listed(uint32_t type);
     // The records there are now, with those written here, and those that changed since the handheld last had them marked as synced.
     const std::set<uint32_t>& Ids(uint32_t type) const;
     const std::set<uint32_t>& Changed(uint32_t type) const;
     // Those added or changed on the handheld since its lists.
     const std::set<uint32_t>& Fresh(uint32_t type) const;
+    // From here on only for what changes next. Right before all of them are read again.
+    void Seen(uint32_t type) { listings[type].fresh.clear(); }
     // Reads these records. each gets them in the order they come. One the handheld no longer has is left out.
     // Nothing is marked as synced.
     void Read(uint32_t type, const std::vector<uint32_t>& ids, const std::function<void(RraObject)>& each);

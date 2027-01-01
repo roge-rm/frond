@@ -32,15 +32,15 @@ internal enum class SyncProtocol(val label: String, val startCommand: String) {
     PSION("Sync", "psion-sync"),
     NEWTON("Sync", "newton-dock-sync"),
     MAGIC_CAP("Sync", "magiccap-sync"),
-    PC_LINK("PC Link", "");
+    PC_LINK("Sync", "phone-sync");
 
     companion object {
         // HotSync on a Palm OS device over USB, serial or infrared, ActiveSync on Windows Mobile. A Psion syncs its
-        // Contacts and Agenda over the PLP link.
+        // Contacts and Agenda over the PLP link, a Symbian phone over the PC link.
         fun forDevice(device: Device): SyncProtocol? = when {
             serialHotSync(device) || usbHotSync(device) || device.palmOs && device.infrared -> HOT_SYNC
             device.deviceEmulator || (device.rx1950 || device.rx5915 || device.ipaq210 || device.aximX51v) && device.usb -> ACTIVE_SYNC
-            device.rita -> PC_LINK
+            device.splitFirmware -> PC_LINK
             device.epoc && device.serialPort -> PSION
             device.newtonDock -> NEWTON
             device.cohort == "magic-cap-rom" -> MAGIC_CAP
@@ -59,7 +59,7 @@ internal enum class SyncProtocol(val label: String, val startCommand: String) {
         fun usbHotSync(device: Device): Boolean = device.usb && (cradleHotSync(device) || device.nandBoot || device.clieSplit)
 
         // Whether the device can start a sync from the bar.
-        fun startsFromBar(device: Device): Boolean = cradleHotSync(device) || forDevice(device).let { it == ACTIVE_SYNC || it == PSION || it == MAGIC_CAP || it == NEWTON }
+        fun startsFromBar(device: Device): Boolean = cradleHotSync(device) || forDevice(device).let { it == ACTIVE_SYNC || it == PSION || it == MAGIC_CAP || it == NEWTON || it == PC_LINK }
 
         // The kind an assignment records for the device.
         fun deviceKind(protocol: SyncProtocol?): String = when (protocol) {
@@ -98,4 +98,55 @@ internal enum class SyncKind(val wire: String, val label: String) {
     CALENDAR("calendar", "Calendar"),
     TASKS("tasks", "Tasks"),
     MEMOS("memos", "Memos")
+}
+
+internal class SyncMatch(json: JSONObject) {
+    val id = json.getString("id")
+    val kind = json.getString("kind")
+    val allowed = json.getJSONArray("allowed").let { array ->
+        (0 until array.length()).map { array.getString(it) }.toSet()
+    }
+
+    class Field(val key: String, val device: String?, val computer: String?) {
+        val differs get() = device != computer
+    }
+
+    val fields = compare(json.getJSONObject("device"), json.getJSONObject("computer"))
+
+    companion object {
+        fun compare(left: JSONObject, right: JSONObject): List<Field> {
+            val keys = (left.keys().asSequence() + right.keys().asSequence()).toSortedSet()
+            return keys.map { key ->
+                Field(key, if (left.has(key)) left.getString(key) else null, if (right.has(key)) right.getString(key) else null)
+            }
+        }
+    }
+}
+
+internal class DuplicatePair(row: JSONObject) {
+    private val a = row.getLong("a")
+    private val b = row.getLong("b")
+    private val revA = row.getLong("revA")
+    private val revB = row.getLong("revB")
+    val key = "$a/$revA/$b/$revB"
+    val exact = row.getBoolean("exact")
+    val kind = SyncKind.entries.first { it.wire == row.getString("kind") }
+    private val left = row.getJSONObject("left")
+    val fields = SyncMatch.compare(left, if (exact) left else row.getJSONObject("right"))
+
+    fun decision(right: Boolean = false) = JSONObject()
+        .put("a", if (right) b else a).put("revA", if (right) revB else revA)
+        .put("b", if (right) a else b).put("revB", if (right) revA else revB)
+        .put("exact", exact)
+}
+
+internal class DuplicateScan(json: JSONObject) {
+    val undo = json.getBoolean("undo")
+    val more = json.optBoolean("more")
+    val pairs = json.rows().map(::DuplicatePair)
+    val identical = pairs.filter { it.exact }
+    val possible = pairs.filterNot { it.exact }
+    fun bulk(skipped: Set<String> = emptySet()) = JSONArray().apply {
+        identical.forEach { if (it.key !in skipped) put(it.decision()) }
+    }
 }

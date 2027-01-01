@@ -8,12 +8,15 @@
 #include <new>
 #include <random>
 
+#include "BatteryPower.h"
+#include "radio/GsmModem.h"
+#include "TreoCellularNetwork.h"
 #include "BluetoothBackend.h"
-#include "CPCrc.h"
 #include "BluetoothBootstrap.h"
 #include "BluetoothUartMessaging.h"
 #include "CPU.h"
 #include "audio_queue.h"
+#include "ds2761.h"
 #include "MMU.h"
 #include "RAM.h"
 #include "ROM.h"
@@ -22,8 +25,7 @@
 #include "omap1_peripherals.h"
 #include "patch_dispatch.h"
 #include "system_state.h"
-#include "sdcard.h"
-#include "vSD.h"
+#include "sd_spi_card.h"
 #include "../../common/ir/Sir.h"
 
 namespace {
@@ -64,7 +66,14 @@ constexpr unsigned sdSelect = 6, sdLock = 7, sdPower = 9, sdDetect = 12;
 constexpr unsigned mmcDetect = 4, mmcLock = 8;   // An MPUIO pin and a GPIO pin
 constexpr unsigned mmcIrq = 23, mmcTransmit = 21, mmcReceive = 22;
 constexpr uint32_t mmcClock = 48000000;
-constexpr unsigned cameraIrq = 1, connectorPin = 5;
+constexpr unsigned cameraIrq = 1, connectorPin = 5, jackPin = 14, chargerPin = 2;
+// The Treo 600's charging signal on GPIO, and external power on MPUIO.
+constexpr unsigned chargingPin = 2, powerPin = 0;
+// Its other inputs, high with a headset in, the ringer switch at silent and the card locked, its output latch's
+// card supply and infrared shutdown, and the interrupt a card holds up.
+constexpr unsigned headsetPin = 1, silentPin = 7, treoLockPin = 12, treoCardIrq = 3;
+constexpr uint16_t latchRadioResetN = 1 << 12, latchRadioPower = 1 << 13, latchRadioWake = 1 << 15;
+constexpr uint16_t latchCardPower = 1 << 8, latchInfraredOff = 1 << 9, latchKeysDark = 1 << 10;
 constexpr std::array<unsigned, 3> mpuTimerIrq{26, 30, 16};
 
 struct InputPins {
@@ -188,16 +197,18 @@ struct I2c {
     uint8_t rtcPointer = 0, codecPointer = 0;
     Omap1510Camera* camera = nullptr;   // On the Zire 71.
 
-    bool onCamera() const { return camera && camera->powered && registers[0x2c / 4] == Omap1510Camera::slave; }
+    bool onCamera() const { return camera && camera->powered && registers[0x2c / 4] == camera->slave(); }
 
     uint8_t transfer(uint8_t data, bool write, Rtc& rtc) {
         const bool isRtc = registers[0x2c / 4] == 0x51;
         auto& pointer = isRtc ? rtcPointer : onCamera() ? camera->pointer : codecPointer;
         if (write && addressByte) {
             pointer = data;
+            if (camera) camera->highByte = true;
             addressByte = false;
             return 0;
         }
+        if (onCamera() && camera->micron) return camera->transferHalf(data, write);
         if (onCamera()) {
             if (write) camera->sensor[pointer] = data;
             return camera->readSensor();
@@ -253,7 +264,8 @@ struct I2c {
                 const unsigned count = std::min<unsigned>(size, remaining);
                 if (!write) value = 0;
                 for (unsigned n = 0; n < count; ++n) {
-                    const unsigned shift = 8 * n;
+                    // Bit 14 sends the top byte of the port first.
+                    const unsigned shift = camera && camera->micron && (control & 0x4000) ? 8 * (1 - n) : 8 * n;
                     value |= uint32_t(transfer(value >> shift, write, rtc)) << shift;
                 }
                 remaining -= count;
@@ -270,6 +282,7 @@ struct I2c {
                 if ((value & 0x8401) == 0x8401) {
                     const unsigned slave = registers[0x2c / 4];
                     addressByte = (value & 0x200) != 0;
+                    if (camera) camera->highByte = true;
                     if (slave != 0x1a && slave != 0x51 && !onCamera()) status = 2;
                     else if (!remaining) status = 4;
                     else status = addressByte ? 0x10 : 8;
@@ -339,10 +352,10 @@ struct Lcd {
         nextFrame = cycle + frameCycles;
     }
 
-    // Writes the screen to the top left of out, screenWidth pixels a row.
-    bool readFrame(const BoardMemory& dram, const BoardMemory& sram, unsigned side, uint16_t* out) const {
-        const unsigned pixels = side * side;
-        if (!(control & 1) || (timing[0] & 0x3ff) != side - 1 || (timing[1] & 0x3ff) != side - 1) return false;
+    struct Source { const uint8_t* bytes = nullptr; uint32_t size = 0; };
+    // The palette and pixels on the panel, or nothing with it off or set up wrong.
+    Source frameSource(const BoardMemory& dram, const BoardMemory& sram, unsigned side) const {
+        if (!(control & 1) || (timing[0] & 0x3ff) != side - 1 || (timing[1] & 0x3ff) != side - 1) return {};
         const unsigned n = frame * 4;
         uint32_t top = uint32_t(dmaAddress[n + 1]) << 16 | dmaAddress[n];
         uint32_t bottom = uint32_t(dmaAddress[n + 3]) << 16 | dmaAddress[n + 2];
@@ -354,15 +367,22 @@ struct Lcd {
             top -= base;
             bottom -= base;
         }
-        if (bottom >= size - 1 || top >= bottom || bottom - top < 31) return false;
-        const auto* source = memory.buffer + top;
+        if (bottom >= size - 1 || top >= bottom || bottom - top < 31) return {};
+        return {memory.buffer + top, bottom - top + 2};
+    }
+
+    // Writes the screen to the top left of out, screenWidth pixels a row.
+    bool readFrame(const BoardMemory& dram, const BoardMemory& sram, unsigned side, uint16_t* out) const {
+        const unsigned pixels = side * side;
+        const auto [source, bytes] = frameSource(dram, sram, side);
+        if (!source) return false;
         const auto word = [](const uint8_t* p) { return uint16_t(p[0] | (p[1] << 8)); };
         const unsigned mode = (word(source) >> 12) & 7;
         const unsigned palette = mode == 3 ? 512 : 32;
         const unsigned bits = mode < 4 ? 1u << mode : 16;
         const bool monochrome = control & 2;
         // Only the monochrome panel runs under 8 bits a pixel. It is darkest at the highest level.
-        if ((mode < 3 && !monochrome) || bottom - top + 2 < palette + pixels * bits / 8) return false;
+        if ((mode < 3 && !monochrome) || bytes < palette + pixels * bits / 8) return false;
         const auto at = [&](unsigned i) -> uint16_t& { return out[i / side * Omap1510::screenWidth + i % side]; };
         if (mode < 4) {
             std::array<uint16_t, 256> colours{};
@@ -384,14 +404,12 @@ struct Lcd {
     }
 };
 
-#include "soc_OMAP1510_sd.ipp"
-
 struct McBsp {
     std::array<uint16_t, 19> registers{};
     bool receiveReady = false;
     uint16_t received = 0xffff;
 
-    bool access(unsigned offset, unsigned size, bool write, uint32_t& value, OmapSdSpi* card) {
+    bool access(unsigned offset, unsigned size, bool write, uint32_t& value, SdSpiCard* card) {
         if (size != 2 || (offset & 1) || offset > 0x24) return false;
         if (offset <= 2) {
             if (write) return false;
@@ -479,8 +497,26 @@ struct Omap1510::Impl {
     Rtc rtc{board.cpuHz};
     I2c i2c;
     McBsp mcbsp2, mcbsp3;
-    OmapSdSpi sd;
+    SdSpiCard sd;
     OmapUart uart1{board.cpuHz}, uart3{board.cpuHz};
+    std::unique_ptr<frondRadio::GsmModem> radio;
+    TreoCellularNetwork* cellular = nullptr;
+    std::shared_ptr<frondRadio::MessagingRouter> messaging;
+    std::shared_ptr<frondRadio::MmsService> mmsService;
+    std::string phoneNumber;
+    frondRadio::MessagingCapabilities capabilities{};
+    uint64_t radioTime() const { return cycle / board.cpuHz * 1000000000 + cycle % board.cpuHz * 1000000000 / board.cpuHz; }
+    SerialHostHooks radioPeer{this,
+        [](void* p) -> uint_fast16_t {
+            auto& self = *static_cast<Impl*>(p);
+            int value = self.radio->Read();
+            return value < 0 ? hostUartNone : value;
+        },
+        [](uint_fast16_t byte, void* p) {
+            auto& self = *static_cast<Impl*>(p);
+            self.radio->Receive(byte, self.radioTime());
+        },
+        [](void* p) { return static_cast<Impl*>(p)->radio->Pending(); }};
     OmapBluetooth bluetooth;
     SerialHostHooks bluetoothPeer{this,
         [](void* p) { return static_cast<Impl*>(p)->bluetooth.read(); },
@@ -489,13 +525,13 @@ struct Omap1510::Impl {
             self.bluetooth.write(byte, self.cycle);
         },
         [](void* p) { return static_cast<Impl*>(p)->bluetooth.pending(); }};
-    // UART1 is Bluetooth on the Tungsten T, and the cradle's RS-232 pins on the Zire 71.
+    // UART1 is Bluetooth on the Tungsten T, the cradle on the Zire 71 and GSM on the Treo 600.
     const SerialHostHooks* uart1Peer() const {
-        return hostIoPaused ? nullptr : board.camera ? &serial : &bluetoothPeer;
+        return hostIoPaused ? nullptr : radio ? &radioPeer : board.camera ? &serial : &bluetoothPeer;
     }
     OmapUart& cradleUart() { return board.camera ? uart1 : uart3; }
 
-    void scheduleBluetooth(uint64_t now) {
+    void scheduleUart1(uint64_t now) {
         const auto* peer = uart1Peer();
         uart1.arm(now, highUartClock(false), peer && peer->pending && peer->pending(peer->context));
     }
@@ -510,6 +546,8 @@ struct Omap1510::Impl {
     uint16_t penX = 0, penY = 0;
     std::array<uint16_t, 7> uWire{};
     uint8_t adcCommand = 0;
+    // What the touch chip reads for the battery: 4.1 V. The host sets it, so it isn't saved.
+    uint16_t batteryCount = (4100 / 4) * 4095 / 2500;
     // Registers CSDP through CEI, with DMA progress held separately from the programmed addresses.
     struct DmaChannel {
         std::array<uint16_t, 12> regs{};
@@ -574,7 +612,15 @@ struct Omap1510::Impl {
     } extras{board.cpuHz};
 
     Impl(uint8_t* flash, uint32_t bootOffset, const Omap1510Board& board) : board(board), sdram(board.dramSize) {
-        if (board.camera) i2c.camera = &extras.camera;
+        if (board.camera || board.treo600) i2c.camera = &extras.camera;
+        extras.camera.micron = board.treo600;
+        if (board.treo600) {
+            extras.mmc.setPlainCard();
+            auto network = std::make_unique<TreoCellularNetwork>();
+            cellular = network.get();
+            radio = std::make_unique<frondRadio::GsmModem>(std::move(network));
+            radio->SetTrace(std::getenv("FROND_TREO_GSM_TRACE") != nullptr);
+        }
         if (!board.tungstenT) {
             // These USB drivers set up their endpoints when the bus reset ends.
             usb.resetContext = this;
@@ -606,7 +652,7 @@ struct Omap1510::Impl {
             if (!memAccess(mem, 0x2002fefc, 4, true, &config)) std::abort();
         }
         core = cpuInit((board.loader ? loaderFlashBase : 0) + bootOffset, mem, ARM_MEMORY_SYSTEM_MMU, false, true, -1,
-                       0x54029252, 0x0514a1da, patches, nullptr, state, ArmCpuModel::arm925t);
+                       arm925tCpuId, 0x0514a1da, patches, nullptr, state, ArmCpuModel::arm925t);
         patchDispatchSetCpu(patches, core);
         if (board.tungstenT) cpuSetEarlyAudioHook(core, observeLegacyTone, this, 0x400561bc, 0x400561f8);
     }
@@ -628,6 +674,8 @@ struct Omap1510::Impl {
     }
 
     void updateInterrupts() {
+        // The Treo 600's card switch is a level.
+        if (board.treo600 && sd.sectors) level1.pending |= 1u << treoCardIrq;
         level2.select();
         // Level 2 IRQ feeds source 0, which level 1 can route to IRQ or FIQ.
         if (level2.active[0] >= 0) level1.pending |= 1;
@@ -660,7 +708,20 @@ struct Omap1510::Impl {
         cpuSetSlowPath(cpu, SLOW_PATH_REASON_RESCHEDULE);
     }
 
+    static uint32_t codeSum(const uint8_t* code, unsigned size) {
+        uint32_t hash = 2166136261;
+        for (unsigned n = 0; n < size; ++n) hash = (hash ^ code[n]) * 16777619;
+        return hash;
+    }
+
     bool dalCode(uint32_t address, unsigned size, uint32_t expected) {
+        if (board.treo600) {
+            // Its boot code unpacks the DAL into RAM.
+            uint32_t pa = 0;
+            return (address & 0x3ff) + size <= 0x400 && cpuArm920PeekWord(core, address & ~3u, nullptr, &pa) &&
+                   (pa += address & 3) >= sdramBase && pa - sdramBase <= sdram.data.size - size &&
+                   codeSum(sdram.data.buffer + (pa - sdramBase), size) == expected;
+        }
         if (address < board.flashBase || address - board.flashBase > flashSize - size ||
             (address & 0x3ff) + size > 0x400)
             return false;
@@ -669,9 +730,7 @@ struct Omap1510::Impl {
         if (!cpuArm920PeekWord(core, address, nullptr, &pa) || pa != ((address & ~3u) - board.flashBase))
             return false;
         const auto* code = static_cast<const uint8_t*>(romGetPeepholeBuffer(rom)) + address - board.flashBase;
-        uint32_t hash = 2166136261;
-        for (unsigned n = 0; n < size; ++n) hash = (hash ^ code[n]) * 16777619;
-        return hash == expected;
+        return codeSum(code, size) == expected;
     }
 
     bool idleRam(uint32_t va, unsigned size, bool write, uint32_t& pa) {
@@ -755,6 +814,7 @@ struct Omap1510::Impl {
         return true;
     }
 
+    uint64_t polledByte = 0;  // the txAt startsTransmitPoll last saw
     static bool pollSkipsEnabled() {
         static const bool enabled = [] {
             const char* value = std::getenv("FROND_POLL_SKIP");
@@ -789,26 +849,42 @@ struct Omap1510::Impl {
         return clocks;
     }
 
-    uint32_t skipSirTransmitPoll(uint32_t& budget) {
-        constexpr uint32_t pass = 3, statusAddress = uart3Base + 0x14;
-        if (!uart3.txAt || !uart3.sir() || uart3.irLastRead || irq || fiq || budget <= pass || !pollSkipsEnabled()) return 0;
+    // The first status read after a cradle byte ends the batch, so skipTransmitPoll sees the wait from its start.
+    bool startsTransmitPoll(uint32_t address) {
+        const auto& uart = cradleUart();
+        if (!fast || address != (&uart == &uart1 ? uart1Base : uart3Base) + 0x14 || uart.tx.empty() || uart.sir() ||
+            uart.txAt == polledByte)
+            return false;
+        polledByte = uart.txAt;
+        return true;
+    }
+
+    // Skips whole passes of the serial driver's wait for a sent infrared frame or a sent cradle byte.
+    uint32_t skipTransmitPoll(uint32_t& budget) {
+        constexpr uint32_t pass = 3;
+        const bool sir = uart3.txAt && uart3.sir();
+        const auto& uart = sir ? uart3 : cradleUart();
+        if (!uart.txAt || irq || fiq || budget <= pass || !pollSkipsEnabled()) return 0;
+        if (sir ? uart.irLastRead : uart.sir() || uart.loopback() || uart.tx.empty() || uart.registers[3] == 0xbf) return 0;
+        const uint32_t base = &uart == &uart1 ? uart1Base : uart3Base, statusAddress = base + 0x14;
         const auto view = cpuStepView(core);
         uint32_t physical = 0;
-        if (!*view.t || view.regs[board.tungstenT ? 6 : 5] != uart3Base ||
+        if (!*view.t || view.regs[board.tungstenT ? 6 : 5] != base ||
             !cpuArm920PeekWord(core, statusAddress, nullptr, &physical) || physical != statusAddress)
             return 0;
 
-        // Stock Serial waits for EOT with LDR r0,[r6,#20]; LSLS r0,#24; BPL back. The later ROMs load a byte from r5.
-        const uint32_t loop = board.tungstenT ? 0x397d7343 : 0x815d7677;
+        // Stock Serial waits for EOT with LDR r0,[r6,#20]; LSLS r0,#24; BPL back, and for an empty transmitter with
+        // #26. The later ROMs load a byte from r5.
+        const uint32_t loop = sir ? (board.tungstenT ? 0x397d7343 : 0x815d7677) : (board.tungstenT ? 0x25d6c0c3 : 0x68c517f7);
         const uint32_t pc = view.regs[15];
         unsigned phase = 0;
         while (phase < pass && !dalCode(pc - phase * 2, 6, loop)) ++phase;
         if (phase == pass) return 0;
 
-        const uint32_t status = uart3.lineStatus();
-        const uint32_t shiftFlags = status ? 0 : ARM_SR_Z;
+        const uint32_t status = uart.lineStatus(), shifted = status << (sir ? 24 : 26);
+        const uint32_t shiftFlags = shifted ? 0 : ARM_SR_Z;
         constexpr uint32_t mask = ARM_SR_N | ARM_SR_Z | ARM_SR_C;
-        if (view.regs[0] != (phase == 1 ? status : status << 24) || (*view.flags & mask) != shiftFlags) {
+        if (view.regs[0] != (phase == 1 ? status : shifted) || (*view.flags & mask) != shiftFlags) {
             budget = pass;
             return 0;
         }
@@ -824,9 +900,15 @@ struct Omap1510::Impl {
 
     bool sdPowered() const { return !((gpio.direction | gpio.output) & (1u << sdPower)); }
     bool sdSelected() const { return !((mpuio.direction | mpuio.output) & (1u << sdSelect)); }
-    OmapSdSpi* sdPeer() { return board.tungstenT && sd.sectors && sdPowered() && sdSelected() ? &sd : nullptr; }
+    SdSpiCard* sdPeer() { return board.tungstenT && sd.sectors && sdPowered() && sdSelected() ? &sd : nullptr; }
 
     void setSdDetect() {
+        if (board.treo600) {
+            setPending(level1, treoCardIrq, sd.sectors);
+            gpio.setInput(treoLockPin, sd.sectors && sd.writeProtected);
+            setPending(level1, 14, gpio.status & ~gpio.mask);
+            return updateInterrupts();
+        }
         if (board.mmc != Omap1510Mmc::none) {
             mpuio.setInput(mmcDetect, !sd.sectors);
             gpio.setInput(mmcLock, sd.sectors && sd.writeProtected);
@@ -840,11 +922,13 @@ struct Omap1510::Impl {
     }
 
     // The other boards route UART3's pins to the transceiver and drive GPIO 2 and 7 low to run it. The Zire 21's
-    // GPIO 7 is its panel's power.
+    // GPIO 7 is its panel's power. The Treo 600's UART3 only does infrared.
     bool infraredSelected() const {
+        if (board.treo600) return true;
         return board.tungstenT ? registerValue(modConf) & (1u << 15) : ((registerValue(uart3Mux) >> 9) & 7) == 2;
     }
     bool infraredPowered() const {
+        if (board.treo600) return !(extras.treo.latch & latchInfraredOff);
         const unsigned off = board.tungstenT ? 6 : board.buzzer ? 4 : 0x84;
         return infraredSelected() && !(gpio.direction & off) && !(gpio.output & off);
     }
@@ -916,7 +1000,8 @@ struct Omap1510::Impl {
         if (board.mmc == Omap1510Mmc::none) return;
         auto& mmc = extras.mmc;
         const uint16_t pin = 1u << sdPower;
-        mmc.power(!(gpio.direction & pin) && bool(gpio.output & pin) == (board.mmc == Omap1510Mmc::onHigh));
+        mmc.power(board.mmc == Omap1510Mmc::onLatch ? bool(extras.treo.latch & latchCardPower) :
+                  !(gpio.direction & pin) && bool(gpio.output & pin) == (board.mmc == Omap1510Mmc::onHigh));
         setPending(level2, mmcIrq, mmc.irqPending());
         const bool running = std::any_of(dma.begin(), dma.end(), [&](const auto& ch) { return mmcDma(ch); });
         if (!running) extras.nextMmc = UINT64_MAX;
@@ -969,14 +1054,18 @@ struct Omap1510::Impl {
         if (camera.line < camera.height()) {
             if (camera.taken && wanted) {
                 for (unsigned pair = 0; pair < camera.width() / 2 && channel->enabled(); ++pair) {
-                    const uint32_t word = camera.word(camera.line, pair);
-                    if ((channel->regs[0] & 3) != 2 || !inMemory(channel->destination, 4) ||
-                        !memAccess(mem, channel->destination, 4, true, const_cast<uint32_t*>(&word))) {
-                        channel->regs[3] |= 1;
-                        channel->regs[1] &= ~0x80;
-                        break;
+                    uint32_t word = camera.word(camera.line, pair);
+                    // The Treo 600 takes the words whole, or a byte at a time from the bottom up.
+                    const unsigned size = board.treo600 && !(channel->regs[0] & 3) ? 1 : 4;
+                    for (unsigned at = 0; at < 4 && channel->enabled(); at += size, word >>= 8) {
+                        if ((size == 4 && (channel->regs[0] & 3) != 2) || !inMemory(channel->destination, size) ||
+                            !memAccess(mem, channel->destination, size, true, &word)) {
+                            channel->regs[3] |= 1;
+                            channel->regs[1] &= ~0x80;
+                            break;
+                        }
+                        nextLinkElement(*channel, false);
                     }
-                    nextLinkElement(*channel, false);
                 }
                 updateDmaIrq(unsigned(channel - dma.begin()));
             } else camera.taken = false;
@@ -1020,8 +1109,10 @@ struct Omap1510::Impl {
         for (unsigned left = copySlice; ch.frames && left; --left) {
             uint32_t data = 0;
             const bool toUsb = board.treo600 && ch.destination == usbBase + 8;
-            if (size > 4 || !inMemory(ch.source, size) || !(toUsb || inMemory(ch.destination, size)) ||
-                !memAccess(mem, ch.source, size, false, &data) ||
+            // The Treo 600's camera driver empties the FIFO this way.
+            const bool fromCamera = board.treo600 && ch.source == cameraBase + 0x10;
+            if (size > 4 || !(fromCamera || inMemory(ch.source, size)) || !(toUsb || inMemory(ch.destination, size)) ||
+                (!fromCamera && !memAccess(mem, ch.source, size, false, &data)) ||
                 !(toUsb ? usb.access(8, size, true, data)
                         : memAccess(mem, ch.destination, size, true, &data))) {
                 ch.regs[3] |= 1;
@@ -1072,8 +1163,8 @@ struct Omap1510::Impl {
                 return int(int16_t(at[high] << 8 | at[1 - high]) * std::min(gain[side], 1.0f));
             };
             int left = sample(0), right = sample(1);
-            // The Tungsten E's DAL puts mono on the right side, for its one speaker.
-            if (board.tsc2102) left = right = std::clamp(left + right, -32768, 32767);
+            // The Tungsten E's one speaker plays both sides. Its DAL puts mono on the right one.
+            if (board.tsc2102 && !(gpio.inputs & (1u << jackPin))) left = right = std::clamp(left + right, -32768, 32767);
             audioQueuePush(dsp.queue, uint32_t(uint16_t(left)) | uint32_t(uint16_t(right)) << 16);
         }
     }
@@ -1147,6 +1238,10 @@ struct Omap1510::Impl {
         scheduleSound(cycle);
     }
 
+    AudioInputRoute microphoneRoute() const {
+        return gpio.inputs & (1u << headsetPin) ? AudioInputRoute::externalMic : AudioInputRoute::internalMic;
+    }
+
     static bool linkDma(const DmaChannel& ch) { return ch.enabled() && (ch.request() == 16 || ch.request() == 17); }
 
     // The Treo 600's McBSP2 is an AC'97 link: both ways run off the codec's 48 kHz frame, in bursts.
@@ -1191,7 +1286,10 @@ struct Omap1510::Impl {
                 auto& ch = dma[n];
                 if (!ch.enabled() || ch.request() != request) continue;
                 const unsigned words = Treo600::burst * (transmit ? Treo600::sendWords : Treo600::receiveWords);
-                const float gain = transmit ? link.gain() : 0;
+                const auto microphone = [&] {
+                    return dsp.input.pull && !dsp.microphoneFenced ?
+                        dsp.input.pull(dsp.input.context, microphoneRoute(), Treo600::linkRate, 1) : int16_t(0);
+                };
                 for (unsigned i = 0; i < words && ch.enabled(); ++i) {
                     auto* at = linkElement(ch, transmit ? ch.source : ch.destination);
                     if (!at) break;
@@ -1199,10 +1297,10 @@ struct Omap1510::Impl {
                         link.sent[link.sentAt] = at[0] | at[1] << 8;
                         if (++link.sentAt == link.sent.size()) {
                             link.sentAt = 0;
-                            link.finishSent(gain, dsp.queue);
+                            link.finishSent(dsp.queue);
                         }
                     } else {
-                        if (!link.receivedAt) link.buildReceived(penDown, penX, penY);
+                        if (!link.receivedAt) link.buildReceived(penDown, penX, penY, microphone);
                         storeElement(ch, link.received[link.receivedAt]);
                         if (++link.receivedAt == link.received.size()) link.receivedAt = 0;
                     }
@@ -1317,6 +1415,11 @@ struct Omap1510::Impl {
     }
 
     void tick() {
+        if (radio && radio->Powered() && cycle >= lcd.nextFrame && !hostIoPaused) {
+            radio->Service(radioTime());
+            radio->PollPeer(radioTime());
+            scheduleUart1(cycle);
+        }
         if (cycle >= nextDma) tickDma();
         if (cycle >= extras.nextSound) tickSound();
         if (cycle >= extras.copyDone) finishCopies();
@@ -1334,11 +1437,11 @@ struct Omap1510::Impl {
         }
         if (!hostIoPaused && cycle >= bluetooth.nextPoll) {
             bluetooth.poll(cycle);
-            scheduleBluetooth(cycle);
+            scheduleUart1(cycle);
         }
         if (cycle >= uart1.deadline()) {
             uart1.tick(cycle, highUartClock(false), uart1Peer());
-            scheduleBluetooth(cycle);
+            scheduleUart1(cycle);
             setPending(level2, 14, uart1.irq());
         }
         if (cycle >= uart3.deadline()) {
@@ -1413,7 +1516,7 @@ struct Omap1510::Impl {
         if (address >= uart1Base && address < uart1Base + 0x60) {
             const bool clock = highUartClock(false);
             const bool mapped = uart1.access(address - uart1Base, size, write, value, now, clock);
-            scheduleBluetooth(now);
+            scheduleUart1(now);
             setPending(level2, 14, uart1.irq());
             return mapped;
         }
@@ -1444,7 +1547,7 @@ struct Omap1510::Impl {
             return mcbsp3.access(address - 0xe1017000, size, write, value, nullptr);
         if (address >= i2cBase && address < i2cBase + 0x40) {
             const bool ok = i2c.access(address - i2cBase, size, write, value, rtc);
-            if (board.camera) updateCamera(now);
+            if (i2c.camera) updateCamera(now);
             if (write) scheduleSound(now);
             return ok;
         }
@@ -1637,7 +1740,7 @@ struct Omap1510::Impl {
         switch ((command >> 4) & 7) {
             case 0: return 600 * 4095 / 2500;
             case 1: return penY;
-            case 2: return (4100 / 4) * 4095 / 2500;
+            case 2: return batteryCount;
             case 3: return penDown ? 2048 : 0;
             case 4: return penDown ? 2047 : 4095;
             case 5: return penX;
@@ -1684,7 +1787,7 @@ struct Omap1510::Impl {
                     if (powered != bluetooth.powered) {
                         bluetooth.setPower(powered, hostIoPaused);
                         uart1.setModem(powered ? hostUartCts : 0);
-                        scheduleBluetooth(now);
+                        scheduleUart1(now);
                         setPending(level2, 14, uart1.irq());
                     }
                 }
@@ -1744,7 +1847,10 @@ struct Omap1510::Impl {
                 else value = gpio.status;
                 setPending(level1, 14, gpio.status & ~gpio.mask);
                 return true;
-            case 0x18: return readWrite(gpio.extra, write, value);
+            case 0x18:
+                readWrite(gpio.extra, write, value);
+                if (!write && board.ownsPins) value = 0xffff;
+                return true;
             default: return false;
         }
     }
@@ -1760,8 +1866,30 @@ struct Omap1510::Impl {
     static bool accessLatch(void* context, uint32_t address, uint_fast8_t size, bool write, void* data) {
         auto& self = *static_cast<Impl*>(context);
         if (!write) std::memset(data, 0xff, size);
-        else if (size == 2) std::memcpy(&self.extras.treo.latch, data, 2);
-        else if (size == 4) std::memcpy(&self.extras.treo.latch, data, 2);
+        else if (size >= 2) {
+            const uint16_t before = self.extras.treo.latch;
+            std::memcpy(&self.extras.treo.latch, data, 2);
+            const uint16_t changed = before ^ self.extras.treo.latch;
+            // MPUIO3 acknowledges the host wake request once the modem is out of reset.
+            if (changed & (latchRadioResetN | latchRadioPower | latchRadioWake)) {
+                const auto latch = self.extras.treo.latch;
+                const bool on = (latch & latchRadioResetN) && (latch & latchRadioPower);
+                if (!self.hostIoPaused) self.radio->SetPower(on, self.radioTime());
+                self.uart1.setModem(on ? hostUartCts | hostUartDsr : 0);
+                self.mpuio.setInput(3, on && (latch & latchRadioWake));
+                self.setPending(self.level2, 5, self.mpuio.status & ~self.mpuio.mask);
+                self.setPending(self.level2, 14, self.uart1.irq());
+            }
+            if (changed & (latchCardPower | latchInfraredOff)) {
+                const uint32_t progress = cpuCyclesInProgress(self.core);
+                const uint64_t now = self.cycle + (progress ? progress - 1 : 0);
+                if (changed & latchCardPower) self.updateMmc(now);
+                if ((changed & latchInfraredOff) && self.infrared.modeChanged && !self.hostIoPaused)
+                    self.infrared.modeChanged(self.infrared.context);
+                self.scheduleCradle(now);
+                cpuSetSlowPath(self.core, SLOW_PATH_REASON_RESCHEDULE);
+            }
+        }
         return true;
     }
 
@@ -1782,7 +1910,7 @@ struct Omap1510::Impl {
         if (!mapped || write || address == mpuioBase + 0x24 || address == 0xfffcf00c ||
             address == uart1Base || address == uart3Base ||
             (address >= dmaBase && address < dmaBase + self.dma.size() * 0x40 && (address & 0x3f) == 6) ||
-            (address >= usbBase && address < usbBase + 0x100))
+            (address >= usbBase && address < usbBase + 0x100) || self.startsTransmitPoll(address))
             cpuSetSlowPath(self.core, SLOW_PATH_REASON_RESCHEDULE);
         if (self.trace)
             self.trace(self.traceContext, {now, cpuGetCurInstrPC(self.core), address, value, size, write, mapped});
@@ -1829,6 +1957,17 @@ void Omap1510::skippedCycles(uint64_t& idle, uint64_t& poll) const {
 
 bool Omap1510::readFrame(uint16_t* rgb565) const {
     return impl->lcd.readFrame(impl->sdram, impl->sram, impl->board.screen, rgb565);
+}
+
+bool Omap1510::sameFrame(LcdFrame& last) const {
+    const auto source = impl->lcd.frameSource(impl->sdram, impl->sram, impl->board.screen);
+    if (!source.bytes) return last = {}, false;
+    if (last.control == impl->lcd.control && last.bytes.size() == source.size &&
+        !std::memcmp(last.bytes.data(), source.bytes, source.size))
+        return true;
+    last.control = impl->lcd.control;
+    last.bytes.assign(source.bytes, source.bytes + source.size);
+    return false;
 }
 
 uint8_t Omap1510::backlight() const { return impl->pwl[1] & 1 ? impl->pwl[0] : 0; }
@@ -1938,17 +2077,63 @@ bool Omap1510::serialDtr() const {
     return impl->board.camera ? impl->uart1.dtr() : !impl->infraredSelected() && impl->uart3.dtr();
 }
 
+bool Omap1510::infraredKeyboardReady() const {
+    const auto& uart = impl->uart3;
+    return !impl->hostIoPaused && serialMode(true).receive && uart.irRxPos == uart.irRxCount && !(uart.registers[15] & 0x20);
+}
+
+void Omap1510::receiveInfraredKeyboard(const uint8_t* packet) {
+    impl->uart3.receiveKeyboard(packet);
+    impl->setPending(impl->level1, 15, impl->uart3.irq());
+    impl->updateInterrupts();
+}
+
 void Omap1510::kickSerial() {
     impl->scheduleCradle(impl->cycle);
-    if (impl->board.camera) impl->scheduleBluetooth(impl->cycle);
+    if (impl->board.camera) impl->scheduleUart1(impl->cycle);
     impl->updateInterrupts();
+}
+
+frondRadio::GsmModem* Omap1510::phone() const { return impl->radio.get(); }
+
+bool Omap1510::SetTreoMessaging(std::shared_ptr<frondRadio::MessagingRouter> router,
+                                std::shared_ptr<frondRadio::MmsService> mms, std::string_view number,
+                                frondRadio::MessagingCapabilities capabilities) {
+    if (!impl->radio || (capabilities.mms && (!router || !mms))) return false;
+    if (!impl->radio->SetMessagingRouter(router, number, capabilities)) return false;
+    impl->messaging = std::move(router);
+    impl->mmsService = std::move(mms);
+    impl->phoneNumber = frondRadio::MessagingRouter::CanonicalNumber(number);
+    impl->capabilities = capabilities;
+    impl->cellular->SetMmsService(capabilities.mms ? impl->mmsService : nullptr, impl->phoneNumber);
+    return true;
+}
+
+void Omap1510::preservePhoneFrom(Omap1510& previous, bool checkpoint, bool reset) {
+    if (!impl->radio) return;
+    auto& old = *previous.impl;
+    if (checkpoint) {
+        // Temporary guest work paused the live modem. Keep its open links.
+        impl->radio = std::move(old.radio);
+        impl->cellular = old.cellular;
+        impl->messaging = std::move(old.messaging);
+        impl->mmsService = std::move(old.mmsService);
+        impl->phoneNumber = std::move(old.phoneNumber);
+        impl->capabilities = old.capabilities;
+        return;
+    }
+    if (reset) {
+        impl->radio->SetSim(old.radio->SimInserted());
+        impl->radio->SetSignal(old.radio->Signal());
+    } else impl->radio->RestoreLinks();
+    if (old.messaging) SetTreoMessaging(old.messaging, old.mmsService, old.phoneNumber, old.capabilities);
 }
 
 void Omap1510::setHostIoPaused(bool paused) {
     impl->hostIoPaused = paused;
     if (!paused) {
         if (impl->bluetooth.powerChangedWhilePaused) impl->bluetooth.resetLink();
-        impl->scheduleBluetooth(impl->cycle);
+        impl->scheduleUart1(impl->cycle);
         kickSerial();
     }
 }
@@ -1979,13 +2164,68 @@ void Omap1510::updateUsbIrqs() {
     impl->updateInterrupts();
 }
 
+void Omap1510::setHeadphones(bool in) {
+    if (!impl->board.jack) return;
+    impl->inputChanged = true;
+    impl->gpio.setInput(impl->board.treo600 ? headsetPin : jackPin, in);
+    impl->setPending(impl->level1, 14, impl->gpio.status & ~impl->gpio.mask);
+}
+
+bool Omap1510::keyboardLight() const { return impl->board.treo600 && !(impl->extras.treo.latch & latchKeysDark); }
+bool Omap1510::silent() const { return impl->board.treo600 && impl->gpio.inputs & (1u << silentPin); }
+
+void Omap1510::setSilent(bool on) {
+    if (!impl->board.treo600) return;
+    impl->inputChanged = true;
+    impl->gpio.setInput(silentPin, on);
+    impl->setPending(impl->level1, 14, impl->gpio.status & ~impl->gpio.mask);
+}
+
+void Omap1510::setBattery(unsigned percent, bool charger) {
+    if (!impl->board.battery) return;
+    if (impl->board.treo600) {
+        const BatteryPower power{BatteryPower::Mode::level, percent, charger};
+        impl->extras.treo.setBattery(power);
+        impl->inputChanged = true;
+        impl->gpio.setInput(chargingPin, power.ChargeInProgress());
+        impl->mpuio.setInput(powerPin, charger);
+        impl->setPending(impl->level1, 14, impl->gpio.status & ~impl->gpio.mask);
+        impl->setPending(impl->level2, 5, impl->mpuio.status & ~impl->mpuio.mask);
+        return;
+    }
+    // The DALs' curves, in hundredths of a volt.
+    static constexpr uint16_t curve[11]{371, 374, 377, 380, 383, 386, 389, 392, 397, 403, 409};
+    static constexpr uint16_t zire21Curve[11]{372, 374, 376, 378, 380, 384, 389, 394, 398, 404, 409};
+    static constexpr uint16_t zire71Curve[11]{365, 367, 370, 372, 375, 378, 383, 389, 396, 404, 414};
+    if (impl->board.tsc2102) {
+        // Against 7.5 V full scale.
+        impl->extras.tsc2102.battery = (BatteryPower::CurveCentivolts(curve, percent) * 4096 + 749) / 750;
+    } else if (impl->board.camera) {
+        // The Zire 71's DAL drops the low three bits, takes 1 away and counts 51 steps a volt.
+        impl->batteryCount = uint16_t(((BatteryPower::CurveCentivolts(zire71Curve, percent) * 51 + 50) / 100 + 1) << 3 | 4);
+    } else {
+        // The Zire 21's DAL drops the low three bits, takes 3 away and counts 0.02 V a step.
+        impl->batteryCount = uint16_t(((BatteryPower::CurveCentivolts(zire21Curve, percent) + 1) / 2 + 3) << 3 | 4);
+    }
+    impl->inputChanged = true;
+    impl->mpuio.setInput(chargerPin, !charger);
+    impl->setPending(impl->level2, 5, impl->mpuio.status & ~impl->mpuio.mask);
+}
+
+bool Omap1510::lcdEnabled() const { return impl->lcd.control & 1; }
+
 bool Omap1510::powerSleeping() const {
     // The Tungsten T's DSP sleeps too. The others have it off all the time.
-    return (impl->dsp.asleep || !impl->board.tungstenT) && !(impl->lcd.control & 1);
+    return (impl->dsp.asleep || !impl->board.tungstenT) && !lcdEnabled();
 }
 
 AudioInputDemand Omap1510::microphoneDemand() const {
     const auto& dsp = impl->dsp;
+    if (impl->board.treo600) {
+        const bool listening = impl->extras.nextSound != UINT64_MAX && impl->extras.treo.adcOn() &&
+            std::any_of(impl->dma.begin(), impl->dma.end(), [](const auto& ch) { return ch.enabled() && ch.request() == 17; });
+        return {listening, dsp.microphoneFenced, impl->microphoneRoute(), Treo600::linkRate, 1};
+    }
     return {dsp.capture.running && !dsp.asleep && impl->i2c.adcOn(), dsp.microphoneFenced, AudioInputRoute::internalMic,
             dsp.capture.rate, 1};
 }
@@ -2001,7 +2241,7 @@ void Omap1510::runUntil(uint64_t end) {
         uint32_t budget = std::clamp<uint64_t>(until > impl->cycle ? until - impl->cycle : 0, 1, 65536);
         const uint32_t idle = impl->skipIdle(budget);
         const uint32_t skipped = idle ? idle : impl->skipDelayPoll(budget);
-        const uint32_t batched = skipped ? skipped : impl->skipSirTransmitPoll(budget);
+        const uint32_t batched = skipped ? skipped : impl->skipTransmitPoll(budget);
         const uint32_t clocks = batched ? batched : cpuCycle<ARM_MEMORY_SYSTEM_ARM925T, false>(cpu(), budget);
         impl->cycle += clocks ? clocks : 1;
         impl->tick();

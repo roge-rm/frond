@@ -73,8 +73,10 @@ import com.rm.frond.FrondActivity
 import com.rm.frond.InfraredChoice
 import com.rm.frond.MessagingCentre
 import com.rm.frond.NetRelay
+import com.rm.frond.Peripherals
 import com.rm.frond.PsionFiles
 import com.rm.frond.RunningModel
+import com.rm.frond.HostSensors
 import com.rm.frond.R
 import com.rm.frond.RunningBar
 import com.rm.frond.RunningSheets
@@ -113,7 +115,7 @@ fun BoxScope.SheetLayer(sheet: Sheet, state: RunningBarState, actions: RunningBa
                 Text(RunningSheets.title(sheet, device), style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
                 when (sheet) {
-                    Sheet.APPLICATIONS -> ApplicationsSheet(model, actions)
+                    Sheet.APPLICATIONS -> ApplicationsSheet(model, state, actions)
                     Sheet.CARD -> CardSheet(model, state, actions)
                     Sheet.DISPLAY -> DisplaySheet(model, state, actions)
                     Sheet.CONNECTIONS -> ConnectionsSheet(model, state, actions)
@@ -125,7 +127,7 @@ fun BoxScope.SheetLayer(sheet: Sheet, state: RunningBarState, actions: RunningBa
 }
 
 @Composable
-private fun ApplicationsSheet(model: RunningModel, actions: RunningBarActions) {
+private fun ApplicationsSheet(model: RunningModel, state: RunningBarState, actions: RunningBarActions) {
     if (model.device.os == "newton-os") {
         val install = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) { actions.closeSheet(); model.newtonDock("install", uri) }
@@ -145,6 +147,17 @@ private fun ApplicationsSheet(model: RunningModel, actions: RunningBarActions) {
     if (model.hasMagicCapLink) { MagicCapApplications(model); return }
     if (model.device.zaurus) { ZaurusApplications(model); return }
     model.psion?.let { PsionApplications(it); return }
+    model.phoneJobs?.let { phone ->
+        val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            if (uris.isNotEmpty()) {
+                actions.closeSheet()
+                phone.machine = state.syncMachine
+                phone.install(uris)
+            }
+        }
+        SheetAction("Install…", enabled = model.busy == null) { pick.launch(arrayOf("*/*")) }
+        return
+    }
     if (model.device.epoc) return
     if (model.device.nokiaN8x0 || model.device.nokiaN900) {
         val maemo = if (model.device.nokiaN900) "Fremantle" else "Diablo"
@@ -163,11 +176,11 @@ private fun ApplicationsSheet(model: RunningModel, actions: RunningBarActions) {
         model.loadApps()
         while (true) {
             delay(2000)
-            if (model.appsNote != null) model.loadApps()
+            if (model.retrySleepingList && model.busy == null) model.loadApps(retry = true)
         }
     }
     var exportName by rememberSaveable { mutableStateOf<String?>(null) }
-    var deleting by rememberSaveable { mutableStateOf<String?>(null) }
+    var deleting by remember { mutableStateOf<com.rm.frond.PalmDatabases.Info?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> model.install(uris) }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if (uri != null) model.export(uri, exportName)
@@ -192,7 +205,7 @@ private fun ApplicationsSheet(model: RunningModel, actions: RunningBarActions) {
                         AppAction.EXPORT -> IconButton({ exportName = app.name; save.launch("${app.name}.zip") }) {
                             Icon(painterResource(R.drawable.ic_export), contentDescription = "Export ${app.name}")
                         }
-                        AppAction.DELETE -> IconButton({ deleting = app.name }) {
+                        AppAction.DELETE -> IconButton({ deleting = app }) {
                             Icon(Icons.Default.Delete, contentDescription = "Delete ${app.name}")
                         }
                     }
@@ -201,12 +214,18 @@ private fun ApplicationsSheet(model: RunningModel, actions: RunningBarActions) {
             colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
         )
     }
-    deleting?.let { name ->
+    deleting?.let { app ->
         AlertDialog(
             onDismissRequest = { deleting = null },
-            title = { Text("Delete $name?") },
-            text = { Text("Its data goes too.") },
-            confirmButton = { TextButton(onClick = { deleting = null; model.delete(name) }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
+            title = { Text("Delete ${app.name}?") },
+            text = {
+                Text(when {
+                    app.token == null -> "Its data goes too."
+                    app.related.isEmpty() -> "Only this application will be deleted."
+                    else -> "Also delete:\n" + app.related.joinToString("\n")
+                }, Modifier.verticalScroll(rememberScrollState()))
+            },
+            confirmButton = { TextButton(onClick = { deleting = null; model.delete(app) }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
         )
     }
@@ -561,7 +580,12 @@ private fun StorageRows(model: RunningModel, actions: RunningBarActions) {
         if (model.device.compactFlash) CardSlotRows(model, 1)
         return
     }
+    if (model.device.id == "casio-be300") {
+        CardSlotRows(model, 1)
+        return
+    }
     for (n in 0 until if (model.twoSlots) 2 else 1) key(n) { CardSlotRows(model, n) }
+    if (model.device.zaurusTosa) TosaJacketRows(model)
     if (model.device.nokiaN8x0 || model.device.nokiaN900) {
         val maemo = if (model.device.nokiaN900) "Fremantle" else "Diablo"
         UnavailableRow("Files…", "Use ${maemo}’s File Manager.")
@@ -583,7 +607,13 @@ private fun StorageRows(model: RunningModel, actions: RunningBarActions) {
         }
         SheetAction("Export portable folder…", enabled = model.busy == null) { savePortable.launch("${model.device.label}.zip") }
     }
-    if (model.device.zaurus) {
+    if (model.device.zaurusCorgi || model.device.zaurusPoodle) {
+        UnavailableRow("CF camera", "The CE-AG06 camera card is unavailable.")
+        UnavailableRow("Intellisync", "Contacts and calendar sync are unavailable.")
+        UnavailableRow("Back up…", "Use Backup/Restore in Qtopia.")
+        UnavailableRow("Restore…", "Use Backup/Restore in Qtopia.")
+    }
+    if (model.device.zaurusUsbHost) {
         val pickUsb = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) model.insertUsbDrive(uri)
         }
@@ -594,7 +624,7 @@ private fun StorageRows(model: RunningModel, actions: RunningBarActions) {
                     colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent))
                 SheetAction("Eject USB drive", enabled = model.busy == null) { model.ejectUsbDrive() }
             }
-            false -> when (model.zaurusUsbCable) {
+            false -> when (if (model.device.zaurusTosa) ZaurusUsbMode.OFF else model.zaurusUsbCable) {
                 ZaurusUsbMode.OFF -> SheetAction("Insert image…", enabled = model.busy == null) { pickUsb.launch(arrayOf("*/*")) }
                 null -> SheetAction("Refresh USB cable", icon = Icons.Default.Refresh, enabled = model.busy == null) { model.loadUsbCable() }
                 else -> ConnItem("Insert image…", false, "Disconnect the USB cable first") { }
@@ -701,6 +731,18 @@ private fun InternalRows(model: RunningModel, state: RunningBarState, actions: R
     Header("Internal", Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
     if (InternalRow.FILES in rows) SheetAction("Files…", R.drawable.ic_folder) { model.openInternal() }
     if (InternalRow.BACK_UP in rows && model.canBackUp) PalmBackupRows(model)
+    model.phoneJobs?.let { phone ->
+        SheetAction("Back up…", enabled = model.busy == null) {
+            actions.closeSheet()
+            phone.machine = state.syncMachine
+            phone.backUp()
+        }
+        SheetAction("Restore…", enabled = model.busy == null) {
+            actions.closeSheet()
+            phone.machine = state.syncMachine
+            phone.listBackups()
+        }
+    }
 }
 
 @Composable
@@ -908,6 +950,57 @@ private fun PalmBackupRows(model: RunningModel) {
     }
 }
 
+@Composable
+private fun TosaJacketRows(model: RunningModel) {
+    LaunchedEffect(model) { model.readTosaJacket() }
+    val attached = model.tosaJacketAttached
+    val card = model.tosaJacketCard
+    val ready = model.busy == null && attached != null && card != null
+    var replacement by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var removal by rememberSaveable { mutableStateOf<String?>(null) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            if (card == "ejected") replacement = uri else model.importTosaJacketCard(uri)
+        }
+    }
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null) model.exportTosaJacketCard(uri)
+    }
+    Header("Expansion jacket", Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
+    MachineSwitchRow("Attached", attached == true, true, enabled = ready, onChange = { insert ->
+        if (!insert && card == "inserted") removal = "jacket" else model.setTosaJacket(insert)
+    })
+    if (card == "inserted") {
+        SheetAction("Eject jacket card", enabled = ready) { removal = "card" }
+    } else {
+        SheetAction("Import jacket CF image…", enabled = ready && attached == true) { pick.launch(arrayOf("*/*")) }
+        if (card == "ejected") {
+            SheetAction("Reinsert jacket card", enabled = ready && attached == true) { model.changeTosaJacketCard(true) }
+            SheetAction("Export jacket CF image…", enabled = ready) { save.launch("Jacket CF.img") }
+        }
+    }
+    removal?.let { part ->
+        val jacket = part == "jacket"
+        AlertDialog(onDismissRequest = { removal = null },
+            title = { Text(if (jacket) "Detach jacket?" else "Eject jacket card?") },
+            text = { Text("Unmount the jacket card in Qtopia first.") },
+            confirmButton = { TextButton(onClick = {
+                removal = null
+                if (jacket) model.setTosaJacket(false) else model.changeTosaJacketCard(false)
+            }) { Text(if (jacket) "Detach" else "Eject") } },
+            dismissButton = { TextButton(onClick = { removal = null }) { Text("Cancel") } })
+    }
+    replacement?.let { uri ->
+        AlertDialog(onDismissRequest = { replacement = null }, title = { Text("Replace the jacket card?") },
+            text = { Text("Export the current CF image first to keep its files.") },
+            confirmButton = { TextButton(onClick = {
+                replacement = null
+                model.importTosaJacketCard(uri)
+            }) { Text("Replace") } },
+            dismissButton = { TextButton(onClick = { replacement = null }) { Text("Cancel") } })
+    }
+}
+
 private enum class SiboSsdType(val label: String, val id: String, val capacities: List<Int>) {
     RAM("RAM", "ram", listOf(128, 512, 1024, 2048)),
     FLASH_I("Flash I", "flash1", listOf(128, 256, 512, 1024, 2048)),
@@ -1043,6 +1136,30 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
             model.changeGeofoxModem(false)
         }
         return
+    }
+    if (cf && device.id == "casio-be300") {
+        val choices = listOf("ethernet" to "NE2000 Ethernet", "modem" to "modem", "camera" to "camera")
+        val active = choices.firstOrNull { model.casioCommand(it.first, false) != null }
+        if (active != null || model.casioCommand("storage", true) == null &&
+            model.casioCommand("storage", false) == null) {
+            Header(heading, Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
+            if (active != null) {
+                SheetAction("Eject ${active.second}", R.drawable.ic_card_ejected, enabled = model.busy == null) {
+                    model.changeCasioCard(active.first, false)
+                }
+            } else {
+                SheetAction("Refresh CF card", icon = Icons.Default.Refresh, enabled = model.busy == null) {
+                    model.readCard()
+                    model.readCfNetworkCard()
+                }
+            }
+            return
+        }
+        for ((name, label) in choices) if (model.casioCommand(name, true) != null) {
+            SheetAction("Insert $label", R.drawable.ic_card_in, enabled = model.busy == null) {
+                model.changeCasioCard(name, true)
+            }
+        }
     }
     if (cfNetworkSlot) {
         val network = model.cfNetworkCard
@@ -1202,7 +1319,7 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
             dismissButton = { TextButton(onClick = { creatingCf = false }) { Text("Cancel") } },
         )
     }
-    if (device.zaurus && n == 0) {
+    if (device.zaurus && !device.zaurusTosa && n == 0) {
         val mmc = model.zaurusMmc
         val canChange = mmc != null && model.busy == null &&
             (state == SdCard.State.NONE || state == SdCard.State.EJECTED)
@@ -1265,6 +1382,38 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
             }
             if (device.nokiaN8x0 || device.nokiaN900) {
                 val ready = model.busy == null && !model.waitingForGdb
+                val sensors = remember(device.id) { HostSensors.forDevice(device.id) }
+                for (sensor in sensors) {
+                    var editing by remember(model, sensor) { mutableStateOf(false) }
+                    SheetAction(sensor.title + "…", enabled = ready) { editing = true }
+                    if (editing) {
+                        var value by remember { mutableStateOf("") }
+                        val argument = if (sensor.command == "maemo-temperature")
+                            HostSensors.temperatureArgument(value) else value
+                        fun applyReading(reading: String) {
+                            editing = false
+                            model.setSensor(sensor.command, reading)
+                        }
+                        AlertDialog(
+                            onDismissRequest = { editing = false },
+                            title = { Text(sensor.title) },
+                            text = {
+                                if (sensor.command == "maemo-proximity") {
+                                    Row {
+                                        TextButton(enabled = ready, onClick = { applyReading("near") }) { Text("Near") }
+                                        TextButton(enabled = ready, onClick = { applyReading("far") }) { Text("Far") }
+                                    }
+                                } else OutlinedTextField(value, { value = it }, singleLine = true,
+                                    isError = value.isNotBlank() && argument.isEmpty())
+                            },
+                            confirmButton = {
+                                if (sensor.command != "maemo-proximity")
+                                    TextButton(enabled = ready && argument.isNotBlank(), onClick = { applyReading(argument) }) { Text("Set") }
+                            },
+                            dismissButton = { TextButton(onClick = { editing = false }) { Text("Cancel") } }
+                        )
+                    }
+                }
                 val switches = when {
                     device.nokiaN900 -> listOf("Camera cover open" to "maemo-camera-open")
                     device.id == "nokia-n800" -> listOf("Camera open" to "maemo-camera-open", "Turn camera" to "maemo-camera-turn")
@@ -1299,7 +1448,7 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
                 SheetAction(if (closed) "Open case" else "Close case",
                     enabled = model.psionCase != null && model.busy == null) { model.changePsionCase(closed) }
             }
-            if (device.zaurus) {
+            if (device.zaurus && !device.zaurusTosa && !device.zaurusPoodle) {
                 for ((mode, title) in listOf("open" to "Open lid", "closed" to "Close lid", "folded" to "Fold to portrait")) {
                     SheetAction(title, enabled = model.zaurusLid != null && model.zaurusLid != mode && model.busy == null) {
                         model.changeZaurusLid(mode)
@@ -1310,8 +1459,11 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
         RunningSheets.Group.AUDIO -> {
             for (row in RunningSheets.audioRows(device)) when (row) {
                 AudioRow.SOUND -> MachineSwitchRow("Sound", device.sound && state.sound, true, enabled = device.sound) { actions.toggleSound() }
-                AudioRow.HEADPHONES -> if (device.zaurus) ZaurusAudioJack(model)
-                    else MachineHeadphonesRow(model.settings, true) { model.changeSettings(it) }
+                AudioRow.HEADPHONES -> if (device.zaurus && !device.zaurusTosa && !device.zaurusPoodle) ZaurusAudioJack(model) else {
+                    MachineHeadphonesRow(model.settings, true) { model.changeSettings(it) }
+                    if (device.collie) MachineSwitchRow("Wired remote in", false, true, enabled = false,
+                        reason = Device.HARDWARE_REASON) {}
+                }
                 AudioRow.MICROPHONE -> MicrophoneRow(model)
                 AudioRow.AUDIO_PREVIEW -> MachineAudioPreviewRow(device, model.settings, true, APPLIES_AT_NEXT_START) { model.changeSettings(it) }
                 AudioRow.RUMBLE -> MachineRumbleRow(device, model.settings, true) { model.changeSettings(it) }
@@ -1329,7 +1481,7 @@ private fun DisplaySheet(model: RunningModel, state: RunningBarState, actions: R
         RunningSheets.Group.BATTERY -> {
             MachineBatteryRows(model.settings, true, FrondActivity.running?.battery?.info ?: BatteryInfo(),
                 externalPower = device.externalPower) { model.changeSettings(it) }
-            if (device.zaurus)
+            if (device.zaurus && !device.zaurusTosa)
                 MachineSwitchRow("Battery door locked", model.zaurusDoorLocked == true, true,
                     enabled = model.zaurusDoorLocked != null && model.busy == null, onChange = model::changeZaurusDoor)
             if (device.h4350)
@@ -1390,7 +1542,7 @@ private fun PhoneControls(model: RunningModel) {
     val powerTarget = model.phonePowerTarget
     Header("Phone", Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
     MachineSwitchRow("Radio on", powerTarget ?: (phone?.powered == true), true,
-        enabled = enabled && powerTarget == null, onChange = model::changePhonePower)
+        enabled = enabled && model.device.phoneRadioSwitch && powerTarget == null, onChange = model::changePhonePower)
     phone?.simInserted?.let { inserted ->
         MachineSwitchRow("SIM inserted", inserted, true,
             enabled = enabled && !phone.powered && powerTarget == null, onChange = model::changePhoneSim)
@@ -1502,12 +1654,13 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
                         RunningSheets.serialPrinterText(model.serialPrinterJobs.state)
                     else -> portText(model.serial, model.serialRelay)
                 }
-                ConnItem("Serial port", device.serialPort && !model.faxFitted,
+                ConnItem("Serial port", Peripherals.port(device, Device.SERIAL, model.faxFitted) != null,
                     if (model.faxFitted) "3Fax is fitted" else text) { choosing = LinkKind.SERIAL }
                 if (!device.serialPort)
                     device.localTalkReason?.let { UnavailableRow("LocalTalk over UDP", it) }
             }
             ConnRow.USB -> if (device.h4350) H4350UsbRow(device)
+                else if (device.collie) UnavailableRow("USB cable")
                 else if (device.clieHhe && !device.usb) UnavailableRow("USB HotSync")
                 else if (device.usbNetwork) {
                     val state = when {
@@ -1516,18 +1669,18 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
                         device.ipaq210 && model.usb.mode != BeamMode.Off -> relayText(model.usb)
                         else -> "Off"
                     }
-                    ConnItem(if (device.maemo) "USB cable" else "USB", device.usb, state) { choosing = LinkKind.USB }
+                    ConnItem(if (device.maemo || device.nokiaS80) "USB cable" else "USB", device.usb, state) { choosing = LinkKind.USB }
                 }
                 else ConnItem(if (device.jornada720) "USB serial" else if (device.jornada820) "USB" else "USB HotSync", device.usb,
                     if (device.usb) (if (model.usbSync) "Sync Manager" else relayText(model.usb)) else device.reasonFor(Device.USB)) { choosing = LinkKind.USB }
             ConnRow.ZAURUS_USB -> {
                 val cable = model.zaurusUsbCable
-                val drive = model.zaurusUsbDriveAttached
+                val drive = if (!device.zaurusUsbHost || device.zaurusTosa) false else model.zaurusUsbDriveAttached
                 val ready = model.busy == null && !model.waitingForGdb
                 when {
                     drive == true -> ConnItem("USB cable", false, "USB flash drive inserted") { }
                     drive == null || cable == null -> SheetAction("Refresh USB cable", icon = Icons.Default.Refresh, enabled = ready) {
-                        model.readUsbHost()
+                        if (device.zaurus) model.readUsbHost()
                         model.loadUsbCable()
                     }
                     else -> ConnItem("USB cable", ready, cable.label) { choosing = LinkKind.USB }
@@ -1570,12 +1723,11 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
         ConnItem(device.pendingUsb, false, Device.HARDWARE_REASON) { }
     }
     val psionCardIdle = model.busy == null && !model.waitingForGdb
-    val psionStorageIn = device.psionSeries7Family && model.stateOf(0) == SdCard.State.INSERTED
+    val gsmIn = model.netPadGsmState in listOf("inserted", "connected")
     val waveLan = model.waveLanState
     val waveLanIn = waveLan == "inserted" || waveLan == "connected"
     val modemIn = model.psionPcModem == "modem"
     val ethernetIn = model.netBookEthernet == "ethernet"
-    val gsmIn = model.netPadGsmState in listOf("inserted", "connected")
     if (device.psionSeries7Family || device.netPad) {
         LaunchedEffect(model) {
             if (device.psionSeries7Family) model.readCard()
@@ -1589,17 +1741,17 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
     }
     if (device.psionSeries7Family) {
         MachineSwitchRow("PC Card modem", modemIn, true,
-            enabled = psionCardIdle && model.psionPcModem != null && (modemIn || !(ethernetIn || waveLanIn || psionStorageIn)),
+            enabled = psionCardIdle && model.cardChange("modem", !modemIn) != null,
             onChange = model::changePsionPcModem)
     }
     if (device.netBook) {
         MachineSwitchRow("PC Card Ethernet", ethernetIn, true,
-            enabled = psionCardIdle && model.netBookEthernet != null && (ethernetIn || !(modemIn || waveLanIn || psionStorageIn)),
+            enabled = psionCardIdle && model.cardChange("ethernet", !ethernetIn) != null,
             onChange = model::changeNetBookEthernet)
     }
     if (device.psionWaveLan) {
         MachineSwitchRow("WaveLAN Wi-Fi", waveLanIn, true,
-            enabled = waveLan != null && psionCardIdle && (waveLanIn || !(gsmIn || modemIn || ethernetIn || psionStorageIn)),
+            enabled = psionCardIdle && model.cardChange("wavelan", !waveLanIn) != null,
             note = if (waveLan == "connected") "Connected" else null,
             reason = if (gsmIn) "Eject the GSM card first." else null,
             onChange = model::changeWaveLan)
@@ -1610,7 +1762,7 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
         val gsm = model.netPadGsmState
         val inserted = gsm == "inserted" || gsm == "connected"
         MachineSwitchRow("GSM/GPRS", inserted, true,
-            enabled = (inserted || gsm == "off" && !waveLanIn) && psionCardIdle,
+            enabled = psionCardIdle && model.cardChange("gsm", !inserted) != null,
             note = if (gsm == "connected") "Connected" else null,
             reason = when {
                 gsm == "unsupported" -> Device.IMAGE_REASON
@@ -1668,10 +1820,9 @@ private fun IpaqUsbDockRow(model: RunningModel) {
     val device = model.device
     val kind = model.ipaqUsbDock?.substringBefore(' ')
     val busy = model.busy != null || model.waitingForGdb
-    val options = listOf("off" to "Off", "drive" to "USB flash drive", "keyboard" to "Keyboard",
-        "mouse" to "Mouse", "printer" to "Printer").filterNot {
-        (device.nokiaN8x0 && it.first == "printer") || (device.jornada820 && it.first !in setOf("off", "mouse"))
-    }
+    val labels = mapOf("off" to "Off", "drive" to "USB flash drive", "keyboard" to "Keyboard",
+        "mouse" to "Mouse", "printer" to "Printer")
+    val options = Peripherals.dockChoices(device, kind).map { it to labels.getValue(it) }
     var picking by remember { mutableStateOf(false) }
     val image = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.insertUsbDrive(uri)
@@ -1695,7 +1846,7 @@ private fun IpaqUsbDockRow(model: RunningModel) {
         SheetAction("Save print output…", enabled = !busy) { print.launch("print.prn") }
     if (picking && kind != null) {
         ConnectionChoiceDialog(title, kind, { picking = false },
-            if (kind == "off") options else options.filter { it.first == "off" || it.first == kind }) {
+            options) {
             picking = false
             if (it != kind) {
                 if (it == "drive") image.launch(arrayOf("*/*"))

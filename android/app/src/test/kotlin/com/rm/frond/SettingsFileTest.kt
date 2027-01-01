@@ -13,6 +13,18 @@ class SettingsFileTest {
     )
 
     @Test
+    fun autosaveSettings() {
+        assertEquals(Autosave.OFF, Settings().autosave)
+        for (mode in Autosave.entries) {
+            val file = SettingsFile.appObject(Settings(autosave = mode))
+            assertEquals(mode, SettingsFile.applyApp(Settings(), file).autosave)
+        }
+        val current = Settings(autosave = Autosave.FIVE)
+        for (bad in listOf(null, -1, 5.5, "1", 60))
+            assertEquals(current, SettingsFile.applyApp(current, JSONObject().put("autosaveMinutes", bad)))
+    }
+
+    @Test
     fun machineRoundTrip() {
         val map = ControllerMap.defaults(Device.TX).assign(PalmButton.APP2, android.view.KeyEvent.KEYCODE_BUTTON_B).encode()
         val text = SettingsFile.fileText(null, listOf(SettingsFile.machineEntry("Tungsten", Device.TX.id, changed, map)))
@@ -57,6 +69,12 @@ class SettingsFileTest {
         assertNotNull(SettingsFile.parse("{\"hello\":1}").error)
         assertNotNull(SettingsFile.parse("{\"frondSettings\":99,\"app\":{\"resume\":true}}").error)
         assertNotNull(SettingsFile.parse("{\"frondSettings\":1}").error)
+    }
+
+    @Test
+    fun clipboardConsentStaysLocal() {
+        assertFalse(SettingsFile.applyApp(Settings(), JSONObject().put("palmClipboard", true)).palmClipboard)
+        assertFalse(SettingsFile.appObject(Settings(palmClipboard = true)).has("palmClipboard"))
     }
 
     @Test

@@ -5,12 +5,12 @@
 #include <cstring>
 #include <deque>
 #include <functional>
+#include <initializer_list>
 #include <map>
 #include <vector>
 
-// Synthetic Microsoft MN-510 (Prism 2.5, HFA384x over USB) full-speed leaf for the Dana's
-// external USB port. One open network "Frond" on channel 6. Owner and packet callback share
-// one thread. The owner calls busReset() on a bus or machine reset and detach() on unplug.
+// HFA384x full-speed USB adapter for the Dana and the SL-6000L. One open network "Frond"
+// on channel 6. Owner and packet callback share one thread. The owner calls busReset() on a bus or machine reset and detach() on unplug.
 // An ad hoc network has nobody else on it: frames the guest sends go nowhere and none come in.
 //
 // Host side limits: the Dana's bus driver moves 512 bytes per ATL pass, so a 1568 byte frame
@@ -22,7 +22,9 @@ class UsbPrism2Adapter {
     using Mac = std::array<uint8_t, 6>;
     using TxSink = std::function<void(const std::vector<uint8_t>&)>;
 
-    UsbPrism2Adapter() { resetConfig(); }
+    enum class Model { dana, tosa };
+    UsbPrism2Adapter() : UsbPrism2Adapter(Model::dana) {}
+    explicit UsbPrism2Adapter(Model model) : model(model) { resetConfig(); }
     void setMac(const Mac& m) { mac = m; }
     // Gets each Ethernet II frame (no FCS) the guest sends. Must not call packet().
     void setTxSink(TxSink s) { txSink = std::move(s); }
@@ -49,6 +51,18 @@ class UsbPrism2Adapter {
             push(std::move(m), true);
         } catch(...) { ++rxDropped_; return false; }
         return true;
+    }
+
+    void setNetworkAvailable(bool available) {
+        const bool changed = networkAvailable != available;
+        networkAvailable = available;
+        if(!enabled_ || adhoc()) return;
+        if(connected_ && !available) {
+            connected_ = false;
+            linkStatus(2);
+        } else if(changed && available) {
+            evaluateLink();
+        }
     }
 
     bool isEnabled() const { return enabled_; }
@@ -84,10 +98,11 @@ class UsbPrism2Adapter {
         if(n < 8 || std::memcmp(b, "P2AD", 4) || b[4] != 1 || (b[5] & ~3) || b[7]) return false;
         const bool en = b[5] & 1, up = b[5] & 2;
         if(up && !en) return false;
-        if(b[6] != kRids.size()) return false;
+        const size_t count = kRids.size() + (model == Model::tosa ? kTosaRids.size() : 0);
+        if(b[6] != count) return false;
         std::map<uint16_t, std::vector<uint8_t>> in;
         size_t o = 8;
-        for(size_t k = 0; k < kRids.size(); ++k) {
+        for(size_t k = 0; k < count; ++k) {
             if(o + 4 > n) return false;
             const uint16_t rid = uint16_t(b[o] | (b[o + 1] << 8));
             const size_t len = b[o + 2] | (b[o + 3] << 8);
@@ -142,6 +157,8 @@ class UsbPrism2Adapter {
         {0xfc07, 2, 2304}, {0xfc09, 2, 0}, {0xfc23, 2, 0}, {0xfc24, 14, 0}, {0xfc25, 14, 0},
         {0xfc26, 14, 0}, {0xfc27, 14, 0}, {0xfc28, 2, 0}, {0xfc2a, 2, 1}, {0xfc42, 2, 0},
         {0xfc83, 2, 2347}, {0xfc84, 2, 15}, {0xfce5, 38, 0}}};
+    static constexpr std::array<RidInfo, 3> kTosaRids = {{
+        {0xfc2d, 2, 1}, {0xfc81, 2, 0}, {0xfcba, 2, 0}}};
     static constexpr size_t kMaxRx = 32;
     // Most in-flight bytes a session keeps: a partly read RX frame and a few replies.
     static constexpr size_t kMaxFlight = 6144;
@@ -151,18 +168,22 @@ class UsbPrism2Adapter {
     enum class Action { none, address, configure, interface, halt, clear };
     struct Message { std::vector<uint8_t> bytes; size_t pos = 0; bool rx = false; };
 
-    static const RidInfo* find(uint16_t rid) {
+    const RidInfo* find(uint16_t rid) const {
         for(const auto& r : kRids) if(r.rid == rid) return &r;
+        if(model == Model::tosa)
+            for(const auto& r : kTosaRids) if(r.rid == rid) return &r;
         return nullptr;
     }
     static void put(std::vector<uint8_t>& v, size_t o, uint16_t x) { v[o] = uint8_t(x); v[o + 1] = uint8_t(x >> 8); }
     static void add(std::vector<uint8_t>& v, uint16_t x) { v.push_back(uint8_t(x)); v.push_back(uint8_t(x >> 8)); }
     static uint16_t get(const std::vector<uint8_t>& v, size_t o) { return uint16_t(v[o] | (v[o + 1] << 8)); }
 
+    Model model;
     Mac mac{{0x02, 0, 0, 0, 0, 1}};
     TxSink txSink;
     std::map<uint16_t, std::vector<uint8_t>> rids;
     bool enabled_ = false, connected_ = false;
+    bool networkAvailable = true;
     unsigned address = 0, configuration = 0, value = 0, index = 0;
     bool haltIn = false, haltOut = false, outToggle = false, controlToggle = true, needZlp = false;
     bool haveCache = false, cacheToggle = false;
@@ -207,7 +228,7 @@ class UsbPrism2Adapter {
         if(s > 63 || (s && n) || 5 + n + 1 > v.size()) return false;
         outAcc.assign(v.begin() + 5, v.begin() + 5 + n);
         // What is held must be the start of a valid request that is not yet complete.
-        UsbPrism2Adapter probe;
+        UsbPrism2Adapter probe(model);
         probe.acc = outAcc;
         size_t padBase = 0;
         const size_t len = probe.need(padBase);
@@ -231,10 +252,14 @@ class UsbPrism2Adapter {
 
     void resetConfig() {
         rids.clear();
-        for(const auto& r : kRids) {
-            auto& d = rids[r.rid]; d.assign(r.cap, 0);
-            d[0] = uint8_t(r.def); d[1] = uint8_t(r.def >> 8);
-        }
+        const auto addDefault = [this](const RidInfo& r) {
+            auto& d = rids[r.rid];
+            d.assign(r.cap, 0);
+            put(d, 0, r.def);
+        };
+        for(const auto& r : kRids) addDefault(r);
+        if(model == Model::tosa)
+            for(const auto& r : kTosaRids) addDefault(r);
         enabled_ = connected_ = false;
     }
 
@@ -283,7 +308,7 @@ class UsbPrism2Adapter {
                 padBase = 6; return 6;
             case 0: {
                 if(acc.size() < 60) return 0;
-                const size_t n = (acc[58] << 8) | acc[59];
+                const size_t n = transmitSize(acc);
                 if(n < 8 || n > 1540) return SIZE_MAX;
                 padBase = 60 + n; return 60 + n;
             }
@@ -349,7 +374,7 @@ class UsbPrism2Adapter {
         const unsigned len = get(ssid, 0);
         const bool adhoc = get(rids[0xfc00], 0) == 0;
         const bool match = len == 0 || (len == 5 && !std::memcmp(&ssid[2], "Frond", 5));
-        if(adhoc || match) { connected_ = true; linkStatus(1); }
+        if(adhoc || (match && networkAvailable)) { connected_ = true; linkStatus(1); }
     }
     void writeRid(uint16_t frmlen, uint16_t rid, const std::vector<uint8_t>& m) {
         const RidInfo* known = find(rid);
@@ -359,13 +384,30 @@ class UsbPrism2Adapter {
         std::fill(d.begin(), d.end(), 0);
         std::copy(m.begin() + 6, m.begin() + 6 + n, d.begin());
         respond(0x8002, 0);
+        if(model == Model::tosa && rid == 0xfce5 && n == 38) {
+            const auto len = get(d, 4);
+            const bool match = len == 0 || (len == 5 && !std::memcmp(d.data() + 6, "Frond", 5));
+            const bool hit = networkAvailable && match && (get(d, 0) & 0x20);
+            std::vector<uint8_t> results{uint8_t(hit), 0, 0, 0};
+            if(hit) {
+                const auto record = scanRecord();
+                results.insert(results.end(), record.begin(), record.end());
+            }
+            info(0xf103, results);
+        }
     }
     // FD89: header word 0 is the record stride in bytes, then 64-byte records.
     std::vector<uint8_t> scanRecords() const {
         std::vector<uint8_t> v;
-        const bool hit = (get(rids.at(0xfce5), 0) & 0x20) && get(rids.at(0xfc00), 0) != 0;
+        const bool hit = networkAvailable && (get(rids.at(0xfce5), 0) & 0x20) && get(rids.at(0xfc00), 0) != 0;
         add(v, 64); add(v, 0);
-        if(!hit) return v;
+        if(hit) {
+            const auto record = scanRecord();
+            v.insert(v.end(), record.begin(), record.end());
+        }
+        return v;
+    }
+    static std::vector<uint8_t> scanRecord() {
         std::vector<uint8_t> r(64, 0);
         put(r, 0, 6); put(r, 2, 27); put(r, 4, 80);
         std::memcpy(&r[6], kBssid, 6);
@@ -374,8 +416,7 @@ class UsbPrism2Adapter {
         const uint8_t rates[4] = {0x82, 0x84, 0x8b, 0x96};
         std::memcpy(&r[50], rates, 4);
         put(r, 60, 110);
-        v.insert(v.end(), r.begin(), r.end());
-        return v;
+        return r;
     }
     void readRid(uint16_t rid) {
         std::vector<uint8_t> d;
@@ -383,6 +424,25 @@ class UsbPrism2Adapter {
         const bool adhoc = get(rids[0xfc00], 0) == 0;
         switch(rid) {
             case 0xfc01: d.assign(mac.begin(), mac.end()); break;
+            case 0xfd02:
+            case 0xfd03:
+            case 0xfd04:
+            case 0xfd0a:
+            case 0xfd0b:
+            case 0xfd0c:
+            case 0xfd0d:
+            case 0xfd20:
+            case 0xfd21:
+            case 0xfd22:
+            case 0xfd23:
+            case 0xfd4f:
+                if(model == Model::tosa) d = tosaIdentity(rid);
+                else known = false;
+                break;
+            case 0xfd40:
+                if(model == Model::tosa) d = encodeWords({uint16_t(connected_ ? 4 : enabled_ ? 2 : 1)});
+                else known = false;
+                break;
             case 0xfd41:
                 d.assign(34, 0);
                 if(connected_) {
@@ -407,14 +467,49 @@ class UsbPrism2Adapter {
         m.insert(m.end(), d.begin(), d.end());
         push(std::move(m));
     }
-    // 802.3 with SNAP to Ethernet II. The length at +58 is 8 plus the payload.
+    static std::vector<uint8_t> tosaIdentity(uint16_t rid) {
+        // Synthetic station firmware and compatible interfaces for Sharp's wlan-ng driver.
+        switch(rid) {
+            case 0xfd02: return encodeWords({0x15, 0, 1, 1});
+            case 0xfd03: return encodeWords({0, 3, 1, 1, 4});
+            case 0xfd04: return encodeWords({1, 2, 1, 1, 4});
+            case 0xfd0a: return {'F', 'R', 'O', 'N', 'D', 'T', 'O', 'S', 'A', 0, 0, 0};
+            case 0xfd0b: return encodeWords({0x8013, 0, 1, 0});
+            case 0xfd0c: return encodeWords({0, 1, 1, 1, 1});
+            case 0xfd0d: return encodeWords({0, 2, 1, 1, 4});
+            case 0xfd20: return encodeWords({0x1f, 4, 1, 8});
+            case 0xfd21: return encodeWords({0, 4, 1, 1, 9});
+            case 0xfd22: return encodeWords({1, 1, 1, 1, 1});
+            case 0xfd23: return encodeWords({1, 2, 1, 1, 4});
+            case 0xfd4f: return encodeWords({0});
+        }
+        return {};
+    }
+    static std::vector<uint8_t> encodeWords(std::initializer_list<uint16_t> words) {
+        std::vector<uint8_t> bytes;
+        for(uint16_t word : words) add(bytes, word);
+        return bytes;
+    }
+
+    size_t transmitSize(const std::vector<uint8_t>& m) const {
+        return model == Model::tosa ? get(m, 44) : ((m[58] << 8) | m[59]);
+    }
+
+    // Dana uses the 802.3 header. Linux wlan-ng sends the addresses from the 802.11 header.
     void transmit(const std::vector<uint8_t>& m) {
-        const size_t n = (m[58] << 8) | m[59];
+        const size_t n = transmitSize(m);
         static const uint8_t snap[6] = {0xaa, 0xaa, 0x03, 0, 0, 0};
         if(!enabled_ || n - 8 > 1500 || std::memcmp(&m[60], snap, 6)) { ++txDropped_; return; }
         ++txFrames_;
         if(adhoc()) return;  // nobody else on the network
-        std::vector<uint8_t> f(m.begin() + 46, m.begin() + 58);
+        std::vector<uint8_t> f;
+        if(model == Model::tosa) {
+            const size_t destination = (m[15] & 1) ? 30 : 18;
+            f.assign(m.begin() + destination, m.begin() + destination + 6);
+            f.insert(f.end(), m.begin() + 24, m.begin() + 30);
+        } else {
+            f.assign(m.begin() + 46, m.begin() + 58);
+        }
         f.insert(f.end(), m.begin() + 66, m.end());
         if(txSink) txSink(f);
     }
@@ -505,7 +600,9 @@ class UsbPrism2Adapter {
         bool ok = false;
         if(type == 0x80 && r == 6 && i == 0) {
             if(v == 0x100) {
-                data = {18, 1, 0x10, 0x01, 0, 0, 0, 64, 0x5e, 0x04, 0x6e, 0x00, 0x00, 0x01, 0, 0, 0, 1}; ok = true;
+                data = {18, 1, 0x10, 0x01, 0, 0, 0, 64, 0x5e, 0x04, 0x6e, 0x00, 0x00, 0x01, 0, 0, 0, 1};
+                if(model == Model::tosa) { put(data, 8, 0x09aa); put(data, 10, 0x3642); }
+                ok = true;
             }
             if(v == 0x200) {
                 data = {9, 2, 32, 0, 1, 1, 0, 0x80, 0xfa,

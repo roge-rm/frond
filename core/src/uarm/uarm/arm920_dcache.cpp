@@ -62,7 +62,7 @@ bool Arm920DataCache::clean(Line& line) {
         if (!(line.dirty & (1u << half))) continue;
         const uint32_t pa = line.pa + half * 16;
         uint32_t* words = line.words + half * 4;
-        if (sa1100 && memIsBufferRange(mem, pa, 16, true)) {
+        if (sa1100 && memCacheBurst(mem, pa, 16, true)) {
             uint64_t burst[] = {words[0] | uint64_t(words[1]) << 32, words[2] | uint64_t(words[3]) << 32};
             if (memAccess<16, true>(mem, pa, burst)) continue;
         }
@@ -280,7 +280,7 @@ Arm920DataResult Arm920DataCache::accessImpl(uint32_t va, uint64_t translation, 
         const uint32_t basePa = pa & ~31u;
         const bool zeroBank = sa1100BurstZeroBank && basePa >= 0xe0000000 && basePa < 0xe8000000;
         alignas(uint64_t) uint64_t burst[4];
-        if (isSa1100 && (zeroBank || memIsBufferRange(mem, basePa, sizeof burst, false)) &&
+        if (isSa1100 && (zeroBank || memCacheBurst(mem, basePa, sizeof burst, false)) &&
             memAccess<32, false>(mem, basePa, burst)) {
             for (unsigned i = 0; i < 4; ++i) {
                 words[2 * i] = uint32_t(burst[i]);

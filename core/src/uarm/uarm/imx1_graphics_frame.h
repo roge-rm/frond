@@ -4,6 +4,9 @@
 #include "input_trace.h"
 #include <algorithm>
 #include <vector>
+#if defined(__aarch64__) && defined(__AARCH64EL__)
+#include <arm_neon.h>
+#endif
 #include "imx1_graphics_memory.h"
 
 // Host pixels and frame acknowledgements are separate from guest control state.
@@ -136,7 +139,19 @@ class Imx1GraphicsFrame {
             };
             const bool rotatedDirect = inBank && !overlaid && candidate.xStride != 2 &&
                 inside(0, first) && inside(0, last) && inside(candidate.width - 1, first) && inside(candidate.width - 1, last);
-            for (uint32_t block = first; rotatedDirect && block <= last; block += 16) {
+            uint32_t block = first;
+#if defined(__aarch64__) && defined(__AARCH64EL__)
+            if (rotatedDirect && candidate.yStride == -2 && !(candidate.width & 7)) {
+                for (; block + 7 <= last; block += 8) {
+                    const auto* bottom = range + (int64_t(candidate.base) - candidate.rangeBase - 2 * int64_t(block + 7));
+                    for (uint32_t x = 0; x < candidate.width; x += 8)
+                        rotateTile(bottom + int64_t(x) * candidate.xStride, candidate.xStride,
+                                   pixels.data() + size_t(block) * candidate.width + x, candidate.width);
+                    directRowCount += 8;
+                }
+            }
+#endif
+            for (; rotatedDirect && block <= last; block += 16) {
                 const uint32_t blockEnd = std::min(last, block + 15);
                 for (uint32_t x = 0; x < candidate.width; ++x) {
                     const uint8_t* column = range + (int64_t(candidate.base) + int64_t(x) * candidate.xStride -
@@ -187,6 +202,32 @@ class Imx1GraphicsFrame {
         valid = true;
         return true;
     }
+#if defined(__aarch64__) && defined(__AARCH64EL__)
+    // Eight columns, bottom first. Transpose each 8 by 8 tile and expand RGB565 as in panelPixel.
+    static void rotateTile(const uint8_t* bottom, int32_t pitch, uint32_t* out, uint32_t width) {
+        uint16x8x2_t pairs[4];
+        for (unsigned i = 0; i < 4; ++i) {
+            const auto* p = bottom + (2 * i) * pitch;
+            pairs[i] = vtrnq_u16(vreinterpretq_u16_u8(vld1q_u8(p)), vreinterpretq_u16_u8(vld1q_u8(p + pitch)));
+        }
+        for (unsigned i = 0; i < 2; ++i) {
+            const auto left = vtrnq_u32(vreinterpretq_u32_u16(pairs[0].val[i]), vreinterpretq_u32_u16(pairs[1].val[i]));
+            const auto right = vtrnq_u32(vreinterpretq_u32_u16(pairs[2].val[i]), vreinterpretq_u32_u16(pairs[3].val[i]));
+            for (unsigned j = 0; j < 2; ++j) {
+                const auto a = vreinterpretq_u64_u32(left.val[j]), b = vreinterpretq_u64_u32(right.val[j]);
+                for (unsigned k = 0; k < 2; ++k) {
+                    const auto v = vreinterpretq_u16_u64(k ? vtrn2q_u64(a, b) : vtrn1q_u64(a, b));
+                    const auto red = vand_u8(vshrn_n_u16(v, 8), vdup_n_u8(0xf8));
+                    const auto green = vand_u8(vshrn_n_u16(v, 3), vdup_n_u8(0xfc));
+                    const auto blue = vshl_n_u8(vmovn_u16(v), 3);
+                    const uint8x8x4_t rgba = {{vorr_u8(red, vshr_n_u8(red, 5)), vorr_u8(green, vshr_n_u8(green, 6)),
+                                              vorr_u8(blue, vshr_n_u8(blue, 5)), vdup_n_u8(255)}};
+                    vst4_u8(reinterpret_cast<uint8_t*>(out + (7 - i - 2 * j - 4 * k) * width), rgba);
+                }
+            }
+        }
+    }
+#endif
     // An RGB565 pixel as the frame holds it.
     static uint32_t panelPixel(uint32_t rgb) {
         const uint32_t red = (rgb >> 11) & 31, green = (rgb >> 5) & 63, blue = rgb & 31;

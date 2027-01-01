@@ -4,6 +4,7 @@
 #include <utility>
 #include <string>
 #include <string_view>
+#include "BatteryPower.h"
 #include "device_profile5.h"
 
 namespace frondControl {
@@ -11,7 +12,7 @@ namespace frondControl {
 // Pure requests. The caller owns the link, confirms destructive operations and applies successful replies.
 enum class Action {
     Power, Reset, HardReset, HotSync, NetPadPower, Hold, Cradle, Flip, Case, Lid, BatteryDoor,
-    Remote, Slider, ZaurusLid, ZaurusDoor, Battery, Screenshot
+    Remote, Slider, ZaurusLid, ZaurusDoor, Battery, Screenshot, BatteryLaunch, BatterySet
 };
 enum class Result { Ready, Unsupported, Invalid };
 struct Request {
@@ -33,12 +34,15 @@ public:
     bool supports(Action action) const {
         if (!profile || type == deviceTypeInvalid) return false;
         switch (action) {
+            case Action::BatteryLaunch: case Action::BatterySet:
             case Action::Power: case Action::Reset: case Action::Battery: case Action::Screenshot:
                 return true;
             case Action::HardReset: {
                 const auto os = deviceProfileOs5(*profile);
                 return os == DeviceOs5::palmOs || os == DeviceOs5::windowsCe || os == DeviceOs5::epoc ||
-                       os == DeviceOs5::newtonOs || profile->board == DeviceBoard5::rita || deviceTypeIsMaemo5(type);
+                       os == DeviceOs5::newtonOs || profile->board == DeviceBoard5::rita || deviceTypeIsMaemo5(type) ||
+                       deviceTypeIsCorgi5(type) || deviceTypeIsPoodle5(type) || type == deviceTypeA300 ||
+                       type == deviceTypeTosa || type == deviceTypeZaurusCollie || deviceTypeIsNokiaS80v25(type);
             }
             case Action::Hold: return profile->frontend.holdSupported;
             case Action::Cradle: return deviceTypeIsZodiac5(type);
@@ -50,9 +54,23 @@ public:
             case Action::Lid: return deviceProfileRuns5(*profile, DeviceHardware5::lid);
             case Action::Slider: return deviceTypeHasSlider5(type);
             case Action::ZaurusDoor: return deviceTypeIsZaurus5(type);
-            case Action::ZaurusLid: case Action::Remote: return deviceTypeIsSpitz5(type);
+            case Action::ZaurusLid: case Action::Remote: return deviceTypeIsZaurusClamshell5(type);
         }
         return false;
+    }
+
+    bool externalPowerLabel() const {
+        return profile && (deviceTypeIsPsion5mxFamily5(type) || type == deviceTypePsionSeries5 ||
+                           type == deviceTypeOregonOsaris || type == deviceTypeGeofoxOne || type == deviceTypeHp360lx ||
+                           type == deviceTypeIpaq210 || deviceTypeIsSibo5(type) || deviceTypeIsJornada5(type) ||
+                           type == deviceTypeZaurusCollie);
+    }
+
+    bool chargingEmulated() const { return profile && deviceProfileChargingEmulated5(*profile); }
+
+    Result backupBattery(unsigned level) const {
+        if (!profile || !deviceTypeIsNewton5(type)) return Result::Unsupported;
+        return level <= 100 ? Result::Ready : Result::Invalid;
     }
 
     // Power and screenshot arguments are replay contents. Write them to a private file before sending.
@@ -61,7 +79,7 @@ public:
         constexpr auto ready = Result::Ready;
         switch (action) {
             case Action::Power: {
-                const int ms = deviceTypeIsZaurus5(type) ? 2750 : type == deviceTypeHp360lx ? 250 : 80;
+                const int ms = deviceTypeIsZaurusNand5(type) ? 2750 : type == deviceTypeHp360lx ? 250 : 80;
                 return {ready, "input-replay", "0 key-down power\n" + std::to_string(ms) + " key-up power\n"};
             }
             case Action::Reset: return {ready, "reset"};
@@ -72,9 +90,7 @@ public:
             case Action::Cradle: return {ready, "cradle", on ? "attached" : "detached"};
             case Action::Flip: return {ready, "rita-flip", on ? "open" : "closed"};
             case Action::Case: return {ready, "psion-case", on ? "open" : "closed"};
-            case Action::Lid:
-                return {ready, profile->board == DeviceBoard5::linda ? "fold" : "treo-lid",
-                        on ? "open" : "closed"};
+            case Action::Lid: return {ready, (deviceTypeIsNokiaS80v25(type) || deviceTypeIsLinda5(type)) ? "fold" : "treo-lid", on ? "open" : "closed"};
             case Action::BatteryDoor: return {ready, "ipaq-battery-door", on ? "open" : "closed"};
             case Action::Slider: return {ready, "--slider", on ? "open" : "closed"};
             case Action::ZaurusDoor: return {ready, "zaurus-battery-door", on ? "locked" : "unlocked"};
@@ -87,6 +103,12 @@ public:
                     if (value == key) return {ready, "zaurus-remote-key", std::string(key) + (on ? " down" : " up")};
                 break;
             case Action::Battery: return {ready, "battery-state"};
+            case Action::BatteryLaunch: case Action::BatterySet: {
+                BatteryPower power;
+                if (value.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789 ") != value.npos ||
+                    !BatteryPower::Parse(std::string(value), power)) break;
+                return {ready, action == Action::BatteryLaunch ? "--battery" : "battery", std::string(value)};
+            }
             case Action::Screenshot: {
                 auto lines = snapshotReplay(value);
                 if (!lines.empty()) return {ready, "input-replay", std::move(lines)};

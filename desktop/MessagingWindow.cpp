@@ -25,30 +25,14 @@
 #include <QUrl>
 #include <QVBoxLayout>
 
-#include "radio/MmsService.h"
-#include "sibo_accessories.h"
+#include "radio/MessagingFax.h"
 
 namespace {
-constexpr qint64 maxFaxBytes = sibo::faxPageBytes;
-
-bool hasTiffSignature(const QByteArray& bytes) {
-    return bytes.startsWith(QByteArrayLiteral("II*\0")) || bytes.startsWith(QByteArrayLiteral("MM\0*"));
-}
-
-bool isFaxPage(const QFileInfo& page) {
-    if (!sibo::faxPageFile(page.fileName().toStdString()) || !page.isFile() || page.isSymLink() ||
-        page.size() < 8 || page.size() > maxFaxBytes) return false;
-    QFile file(page.absoluteFilePath());
-    return file.open(QIODevice::ReadOnly) && hasTiffSignature(file.read(4));
-}
-
-bool isFaxFolder(const QFileInfo& folder) {
-    return folder.isDir() && !folder.isSymLink() && !QFileInfo(folder.absolutePath()).isSymLink();
-}
+using MessagingFax = frondRadio::MessagingCentre::Fax;
 
 QString from(std::string_view value) { return QString::fromUtf8(value.data(), value.size()); }
-QString status(frondRadio::MessagingStore::State value) {
-    using State = frondRadio::MessagingStore::State;
+QString status(frondRadio::MessagingCentre::State value) {
+    using State = frondRadio::MessagingCentre::State;
     switch (value) {
         case State::Queued: return QObject::tr("Queued");
         case State::Delivered: return QObject::tr("Delivered");
@@ -60,7 +44,7 @@ QString status(frondRadio::MessagingStore::State value) {
 }
 }
 
-MessagingWindow::MessagingWindow(std::shared_ptr<frondRadio::MessagingStore> store,
+MessagingWindow::MessagingWindow(std::shared_ptr<frondRadio::MessagingCentre> store,
     std::vector<Recipient> recipients, const QString& selected,
     std::function<std::vector<FaxMachine>()> faxMachines, bool showFaxes, QWidget* parent)
     : QDialog(parent), store(std::move(store)), recipients(std::move(recipients)), faxMachines(std::move(faxMachines)) {
@@ -75,7 +59,7 @@ MessagingWindow::MessagingWindow(std::shared_ptr<frondRadio::MessagingStore> sto
     auto* messages = new QWidget(tabs);
     tabs->addTab(messages, tr("Messages"));
     auto* layout = new QVBoxLayout(messages);
-    auto* address = new QLabel(from(frondRadio::MessagingStore::centreNumber), messages);
+    auto* address = new QLabel(from(frondRadio::MessagingCentre::centreNumber), messages);
     address->setTextInteractionFlags(Qt::TextSelectableByMouse);
     layout->addWidget(address);
     auto* form = new QFormLayout;
@@ -91,6 +75,13 @@ MessagingWindow::MessagingWindow(std::shared_ptr<frondRadio::MessagingStore> sto
     list = new QListWidget(messages);
     list->setObjectName("messageHistory");
     list->setWordWrap(true);
+    cue = new QLabel(tr("New message"), messages);
+    cue->setObjectName("messageCue");
+    cue->hide();
+    clearCue = new QTimer(this);
+    clearCue->setSingleShot(true);
+    connect(clearCue, &QTimer::timeout, cue, &QWidget::hide);
+    layout->addWidget(cue);
     layout->addWidget(list, 1);
     auto* messageButtons = new QHBoxLayout;
     open = new QPushButton(tr("Open attachment"), messages);
@@ -123,6 +114,8 @@ MessagingWindow::MessagingWindow(std::shared_ptr<frondRadio::MessagingStore> sto
     connect(to, &QComboBox::currentIndexChanged, this, [this] {
         picture.clear();
         error->clear();
+        incoming = {};
+        cue->hide();
         shown.clear();
         list->clear();
         refresh();
@@ -168,7 +161,10 @@ MessagingWindow::MessagingWindow(std::shared_ptr<frondRadio::MessagingStore> sto
     connect(faxSave, &QPushButton::clicked, this, &MessagingWindow::saveFax);
     connect(faxList, &QListWidget::itemActivated, this, &MessagingWindow::openFax);
     connect(tabs, &QTabWidget::currentChanged, this, [this, tabs, faxes] {
+        incoming = {};
+        cue->hide();
         if (tabs->currentWidget() == faxes) refreshFaxes();
+        else refresh();
     });
 
     auto* poll = new QTimer(this);
@@ -190,9 +186,8 @@ void MessagingWindow::refreshFaxes() {
     std::vector<Page> pages;
     for (const auto& machine : faxMachines()) {
         const QDir folder(QDir(machine.folder).filePath("cards"));
-        if (!isFaxFolder(QFileInfo(folder.path()))) continue;
-        for (const auto& page : folder.entryInfoList({"fax-*.tif"}, QDir::Files | QDir::NoSymLinks)) {
-            if (!isFaxPage(page)) continue;
+        for (const auto& name : MessagingFax::Pages(folder.path().toStdString())) {
+            const QFileInfo page(folder, from(name));
             const auto modified = page.lastModified();
             pages.push_back({tr("%1 · %2\n%3").arg(machine.name, page.fileName(),
                 QLocale().toString(modified, QLocale::ShortFormat)), page.absoluteFilePath(), modified});
@@ -223,7 +218,7 @@ QString MessagingWindow::selectedFax() {
     const auto* item = faxList->currentItem();
     if (!item) return {};
     const QFileInfo file(item->data(Qt::UserRole).toString());
-    if (isFaxFolder(QFileInfo(file.absolutePath())) && isFaxPage(file)) return file.absoluteFilePath();
+    if (MessagingFax::IsPage(file.absolutePath().toStdString(), file.fileName().toStdString())) return file.absoluteFilePath();
     refreshFaxes();
     faxError->setText(tr("This fax page is no longer available."));
     return {};
@@ -244,10 +239,11 @@ void MessagingWindow::saveFax() {
     if (destination.isEmpty() || QFileInfo(source).canonicalFilePath() == QFileInfo(destination).canonicalFilePath())
         return;
     if (selectedFax() != source) return;
-    QFile input(source);
-    const auto bytes = input.open(QIODevice::ReadOnly) ? input.read(maxFaxBytes + 1) : QByteArray{};
+    const QFileInfo page(source);
+    const auto data = MessagingFax::Read(page.absolutePath().toStdString(), page.fileName().toStdString());
+    const auto bytes = QByteArray::fromRawData(reinterpret_cast<const char*>(data.data()), data.size());
     QSaveFile output(destination);
-    if (bytes.size() < 8 || !hasTiffSignature(bytes) || bytes.size() > maxFaxBytes || input.error() != QFile::NoError ||
+    if (bytes.isEmpty() ||
         !output.open(QIODevice::WriteOnly) || output.write(bytes) != bytes.size() || !output.commit()) {
         faxError->setText(tr("Couldn't save the fax page."));
         return;
@@ -256,7 +252,7 @@ void MessagingWindow::saveFax() {
 }
 
 QString MessagingWindow::nameFor(std::string_view value) const {
-    if (value == frondRadio::MessagingStore::centreNumber) return tr("Messaging Centre");
+    if (value == frondRadio::MessagingCentre::centreNumber) return tr("Messaging Centre");
     const auto number = from(value);
     for (const auto& recipient : recipients) if (recipient.number == number) return recipient.name;
     return number;
@@ -266,6 +262,16 @@ void MessagingWindow::refresh() {
     const auto index = to->currentIndex();
     if (index < 0) { selectionChanged(); return; }
     auto messages = store->Messages(recipients[index].number.toStdString());
+    const auto number = recipients[index].number.toStdString();
+    int64_t newest = 0;
+    for (const auto& row : messages)
+        if (row.recipient == number && row.sender != number &&
+            row.sender != frondRadio::MessagingCentre::centreNumber && row.id > uint64_t(newest))
+            newest = row.id;
+    if (incoming.update(newest) && list->isVisible()) {
+        cue->show();
+        clearCue->start(2500);
+    }
     bool same = shown.size() == messages.size();
     for (size_t i = 0; same && i < shown.size(); ++i)
         same = shown[i].id == messages[i].id && shown[i].state == messages[i].state &&
@@ -304,7 +310,7 @@ void MessagingWindow::selectionChanged() {
                            (caps.mms && !picture.isEmpty()));
     const int row = list->currentRow();
     const auto* message = row < 0 || size_t(row) >= shown.size() ? nullptr : &shown[row];
-    using State = frondRadio::MessagingStore::State;
+    using State = frondRadio::MessagingCentre::State;
     open->setEnabled(message && message->attachment);
     retry->setEnabled(message && message->state == State::Failed);
     discard->setEnabled(message && message->state != State::Discarded && message->state != State::Expired);
@@ -334,8 +340,7 @@ void MessagingWindow::send() {
     if (picture.isEmpty()) {
         sent = store->SendText(number, body);
     } else {
-        frondRadio::MmsService mms(store);
-        sent = mms.SendJpeg(frondRadio::MessagingStore::centreNumber, number, body,
+        sent = store->SendJpeg(number, body,
                           std::vector<uint8_t>(picture.begin(), picture.end()));
     }
     if (sent) {
@@ -351,7 +356,7 @@ void MessagingWindow::send() {
 void MessagingWindow::openAttachment() {
     const int row = list->currentRow();
     if (row < 0 || size_t(row) >= shown.size()) return;
-    const auto bytes = store->Attachment(shown[row].id);
+    const auto bytes = store->AttachmentBytes(shown[row].id);
     QBuffer buffer;
     buffer.setData(reinterpret_cast<const char*>(bytes.data()), bytes.size());
     buffer.open(QIODevice::ReadOnly);

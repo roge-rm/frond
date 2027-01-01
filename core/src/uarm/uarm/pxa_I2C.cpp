@@ -44,6 +44,7 @@ struct PxaI2c {
 
     // How many status reads still see the unit busy after a STOP.
     bool slowStop;
+    bool holdStopDirection;
     uint8_t stopReads;
 
     template <typename T>
@@ -115,11 +116,14 @@ static uint_fast8_t pxaI2cPrvAction(struct PxaI2c *i2c, enum ActionI2C action, u
 
 // The board's driver checks that the unit is still busy right after the last byte, while the STOP
 // is on the bus.
-void pxaI2cSetSlowStop(struct PxaI2c *i2c) { i2c->slowStop = true; }
+void pxaI2cSetSlowStop(struct PxaI2c *i2c, bool holdDirection) {
+    i2c->slowStop = true;
+    i2c->holdStopDirection = holdDirection;
+}
 
 static void pxaI2cPrvEndTransfer(struct PxaI2c *i2c) {
     if (i2c->slowStop) i2c->stopReads = slowStopReads;
-    i2c->isr &= ~0x5;
+    i2c->isr &= ~(i2c->holdStopDirection ? 0x4 : 0x5);
 }
 
 static void pxaI2cPrvCrW(struct PxaI2c *i2c, uint32_t val) {
@@ -231,8 +235,8 @@ static bool pxaI2cPrvMemAccessF(void *userData, uint32_t pa, uint_fast8_t size, 
             } else {
                 val = i2c->isr;
                 if (i2c->stopReads) {
-                    --i2c->stopReads;
                     val |= 0x4;
+                    if (!--i2c->stopReads && i2c->holdStopDirection) i2c->isr &= ~1;
                 }
             }
             break;

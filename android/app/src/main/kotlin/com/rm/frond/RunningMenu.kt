@@ -5,7 +5,7 @@ import com.rm.frond.RunningSheets.ZaurusUsbMode
 // The rows of the running bar's menu for a device, and their states. Hardware the device doesn't have isn't listed;
 // a row that can't be used says why in its note.
 object RunningMenu {
-    enum class Id { HOLD, KEYBOARD, GAMEPAD, MICROPHONE, NETWORK, PHONE, SYNC_MANAGER, DISPLAY, CONNECTIONS, PC_LINK, SCREENSHOT, TOUCH_CONTROLS, HIDE_BAR, SAVE_COPY, LOG, RESET, UPDATE_MODE, HARD_RESET }
+    enum class Id { HOLD, ROTATE_BUTTON, KEYBOARD, GAMEPAD, MICROPHONE, NETWORK, PHONE, SYNC_MANAGER, DISPLAY, CONNECTIONS, PC_LINK, SCREENSHOT, TOUCH_CONTROLS, HIDE_BAR, SAVE_COPY, LOG, RESET, UPDATE_MODE, HARD_RESET }
 
     // value is the state shown at the row's end; group sets where the dividers go.
     data class Row(
@@ -40,8 +40,9 @@ object RunningMenu {
     fun rows(device: Device, s: State): List<Row> {
         fun onOff(on: Boolean?) = when (on) { true -> "On"; false -> "Off"; null -> null }
         val rows = mutableListOf<Row>()
-        if (device.holdPresent) rows += Row(Id.HOLD, if (device.id == "palm-treo650") "Silent" else "Hold", onOff(s.hold),
+        if (device.holdPresent) rows += Row(Id.HOLD, if (device.silentSwitch) "Silent" else "Hold", onOff(s.hold),
             enabled = device.holdSupported && s.hold != null && !s.busy, note = if (device.holdSupported) null else Device.HARDWARE_REASON)
+        if (PalmButton.ROTATE in PalmButton.listed(device)) rows += Row(Id.ROTATE_BUTTON, "Press the rotate button")
         // The keyboard and beaming share the Palm's infrared port.
         if (device.has(Device.INFRARED_KEYBOARD)) rows += Row(Id.KEYBOARD, "Infrared keyboard", onOff(s.keyboard),
             enabled = device.infraredKeyboard && s.keyboard != null && s.beamOff,
@@ -50,29 +51,31 @@ object RunningMenu {
         if (device.has(Device.MICROPHONE)) rows += Row(Id.MICROPHONE, "Microphone", microphoneValue(s.microphone),
             enabled = device.microphone, note = device.reasonFor(Device.MICROPHONE))
         // The Tungsten W connects through its stock Network Preferences.
-        if (device.id != "palm-tungsten-w" && device.has(Device.NETWORK)) rows += Row(Id.NETWORK, "Network", s.network?.label,
+        if (device.id != "palm-tungsten-w" && !device.nokiaS80 && device.has(Device.NETWORK)) rows += Row(Id.NETWORK, "Network", s.network?.label,
             enabled = device.networkSupported && s.network != null, note = device.reasonFor(Device.NETWORK))
         if (SyncProtocol.forDevice(device) != null) rows += Row(Id.SYNC_MANAGER, "Sync Manager…", group = 1)
         rows += Row(Id.DISPLAY, "Settings…", group = 1)
         if (device.phoneRadio) rows += Row(Id.PHONE, "Phone…", onOff(s.phonePowered), enabled = !s.busy, group = 1)
         rows += Row(Id.CONNECTIONS, "Connections…", group = 1)
-        if (device.zaurus) {
+        if (device.id == "casio-be300") rows += Row(Id.PC_LINK, "Files…", enabled = !s.busy, group = 1)
+        if (device.zaurusPcLink) {
+            val driveAttached = if (!device.zaurusUsbHost || device.zaurusTosa) false else s.zaurusUsbDriveAttached
             val portUse = when {
-                s.zaurusUsbDriveAttached == true -> "USB flash drive inserted"
+                driveAttached == true -> "USB flash drive inserted"
                 s.zaurusUsbCable != null && s.zaurusUsbCable != ZaurusUsbMode.OFF -> "USB cable connected"
                 else -> null
             }
             rows += Row(Id.PC_LINK, "PC Link…", portUse,
-                enabled = !s.busy && ZaurusUsbMode.portFree(s.zaurusUsbCable, s.zaurusUsbDriveAttached), group = 1)
+                enabled = !s.busy && ZaurusUsbMode.portFree(s.zaurusUsbCable, driveAttached), group = 1)
         }
         rows += Row(Id.SCREENSHOT, "Screenshot", group = 1)
         rows += Row(Id.TOUCH_CONTROLS, "Touch controls", if (s.touchHidden) "Hidden" else "Shown", group = 2)
         rows += Row(Id.HIDE_BAR, "Hide bar", group = 2)
-        rows += Row(Id.SAVE_COPY, "Save a copy…", enabled = !device.zaurus, group = 2, note = if (device.zaurus) NOT_ON_DEVICE else null)
+        rows += Row(Id.SAVE_COPY, "Save a copy…", enabled = !device.internalDisk, group = 2, note = if (device.internalDisk) NOT_ON_DEVICE else null)
         rows += Row(Id.LOG, "Emulator log…", group = 2)
         rows += Row(Id.RESET, "Reset…", group = 3)
-        if (device.zaurus) rows += Row(Id.UPDATE_MODE, "Start in update mode…", enabled = s.zaurusUpdateMode == true && !s.busy, group = 3,
-            note = if (s.zaurusUpdateMode == false) NO_UPDATE_MODE else null)
+        if (device.zaurus && !device.zaurusTosa) rows += Row(Id.UPDATE_MODE, "Start in update mode…", enabled = !device.zaurusPoodle && s.zaurusUpdateMode == true && !s.busy, group = 3,
+            note = if (device.zaurusPoodle || s.zaurusUpdateMode == false) NO_UPDATE_MODE else null)
         rows += Row(Id.HARD_RESET, "Hard reset…", enabled = device.hardResetWorks, destructive = true, group = 3,
             note = if (device.hardResetWorks) null else Device.HARDWARE_REASON)
         return rows
@@ -98,8 +101,10 @@ object RunningMenu {
     }
 
     // The file name of a screenshot, from the machine's name and the time as yyyyMMdd-HHmmss.
-    fun screenshotName(machine: String, stamp: String) =
-        "Frond ${machine.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifEmpty { "Palm" }} $stamp.png"
+    fun screenshotName(machine: String, stamp: String): String {
+        val safe = machine.replace(Regex("""[\\/:*?"<>|]|[.]{2,}"""), "_").trim().ifEmpty { "Palm" }
+        return MachineControl.screenshotName(safe, stamp).orEmpty()
+    }
 
     // The core's gamepad-state reply as a menu state: "attached", "detached", "busy", or null when the device has no pad.
     fun gamepadState(reply: String): String? = when {

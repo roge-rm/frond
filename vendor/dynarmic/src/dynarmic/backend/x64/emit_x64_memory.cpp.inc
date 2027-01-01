@@ -107,7 +107,7 @@ void AxxEmitX64::EmitMemoryRead(AxxEmitContext& ctx, IR::Inst* inst) {
         ctx.deferred_emits.emplace_back([=, this, &ctx] {
             code.L(*abort);
             FrondCyclesNow(code, ctx, through, true, apc);
-            code.call(wrapped_fn);
+            code.call(FrondFallback(ctx.reg_alloc, wrapped_fn));
             FrondCyclesNow(code, ctx, through, false);
 
             fastmem_patch_info.emplace(
@@ -132,7 +132,7 @@ void AxxEmitX64::EmitMemoryRead(AxxEmitContext& ctx, IR::Inst* inst) {
         ctx.deferred_emits.emplace_back([=, this, &ctx] {
             code.L(*abort);
             FrondCyclesNow(code, ctx, through, true, apc);
-            code.call(wrapped_fn);
+            code.call(FrondFallback(ctx.reg_alloc, wrapped_fn));
             FrondCyclesNow(code, ctx, through, false);
             EmitCheckMemoryAbort(ctx, inst, end.get());
             code.jmp(*end, code.T_NEAR);
@@ -203,7 +203,7 @@ void AxxEmitX64::EmitMemoryWrite(AxxEmitContext& ctx, IR::Inst* inst) {
         ctx.deferred_emits.emplace_back([=, this, &ctx] {
             code.L(*abort);
             FrondCyclesNow(code, ctx, through, true, apc);
-            code.call(wrapped_fn);
+            code.call(FrondFallback(ctx.reg_alloc, wrapped_fn));
             FrondCyclesNow(code, ctx, through, false);
 
             fastmem_patch_info.emplace(
@@ -228,7 +228,7 @@ void AxxEmitX64::EmitMemoryWrite(AxxEmitContext& ctx, IR::Inst* inst) {
         ctx.deferred_emits.emplace_back([=, this, &ctx] {
             code.L(*abort);
             FrondCyclesNow(code, ctx, through, true, apc);
-            code.call(wrapped_fn);
+            code.call(FrondFallback(ctx.reg_alloc, wrapped_fn));
             FrondCyclesNow(code, ctx, through, false);
             EmitCheckMemoryAbort(ctx, inst, end.get());
             code.jmp(*end, code.T_NEAR);

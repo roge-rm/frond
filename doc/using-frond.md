@@ -30,15 +30,23 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 |---|---|---|---|---|---|---|---|---|
 | **Palm OS 5, ARM** | | | | | | | | |
 | Palm T\|X | 5.4 | 320×480 colour | SD | yes | yes | yes | virtual Wi-Fi | USB, serial |
+| Palm Treo 600 | 5.2.1 | 160×160 colour | SD | yes | yes | | | USB |
 | Palm Treo 650 | 5.4 | 320×320 colour | SD | yes | yes | yes | GSM GPRS or Sprint 1x | USB, serial |
+| Palm Treo 680 | 5.4 | 320×320 colour | SD | yes | yes | yes | | USB, serial |
+| Palm Treo 700p and 755p, Centro | 5.4 | 320×320 colour | SD | yes | yes | yes | | USB, serial |
 | Palm Tungsten T | 5.0 | 320×320 colour | SD | yes | yes | yes | | USB, serial |
 | Palm Tungsten T2 | 5.2.1 | 320×320 colour | SD | yes | yes | yes | | USB, serial |
+| Palm Tungsten E | 5.2.1 | 320×320 colour | SD | yes | yes | | | USB |
+| Palm Zire 21 | 5.2.1 | 160×160 grey | | buzzer tones | yes | | | USB |
+| Palm Zire 71 | 5.2.1 | 320×320 colour | SD | yes | yes | | | USB, serial |
 | [Sony CLIÉ TJ25](#sony-clié-tj25-tj27-tj35-and-tj37) | 5.2 | 320×320 colour | Memory Stick | tones and alarms | yes | | | USB, IR |
 | [Sony CLIÉ TJ27](#sony-clié-tj25-tj27-tj35-and-tj37) | 5.2 | 320×320 colour | Memory Stick | tones and alarms | yes | | | USB, IR |
 | [Sony CLIÉ TJ35](#sony-clié-tj25-tj27-tj35-and-tj37) | 5.2 | 320×320 colour | Memory Stick | yes | yes | | | USB, IR |
 | [Sony CLIÉ TJ37](#sony-clié-tj25-tj27-tj35-and-tj37) | 5.2 | 320×320 colour | Memory Stick | yes | yes | | virtual Wi-Fi | USB, IR |
 | Palm Tungsten C | 5.2.1 | 320×320 colour | SD | yes | yes | | virtual Wi-Fi | USB, serial |
 | Palm Tungsten T3 | 5.2.1 | 320×480 colour | SD | yes | yes | yes | | USB, serial |
+| Palm Tungsten T5 | 5.4 | 320×480 colour | SD | yes | yes | yes | | USB, serial |
+| Palm LifeDrive | 5.4 | 320×480 colour | SD, 4 GB drive inside | yes | yes | yes | virtual Wi-Fi | USB, serial |
 | Tungsten E2 | 5.4 | 320×320 colour | SD | yes | yes | yes | Wi-Fi card | USB, serial |
 | Tungsten E3 | 5.4 | 320×480 colour | SD | yes | yes | | | USB, serial |
 | Zire 31 | 5.2 | 160×160 colour | SD | yes | yes | | | USB |
@@ -93,15 +101,17 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 | [HP iPAQ rx5915](#hp-ipaq-rx5915) | Windows Mobile 5 | 320×240 colour | SD, 2 GB internal | yes | | yes | virtual Wi-Fi, GPS | ActiveSync over USB |
 | [HP iPAQ 210](#hp-ipaq-210) | Windows Mobile 6 | 480×640 colour | SD, SDHC and CompactFlash | yes | | yes | virtual Wi-Fi, CF Ethernet | USB ActiveSync |
 | [Microsoft Device Emulator](#microsoft-device-emulator) | Pocket PC 2003 SE, Windows Mobile 5 to 6.5.3 | colour, by SDK image | shared folder | yes | yes | | Ethernet, GSM on supported images | ActiveSync over DMA or COM1 |
+| **Windows CE, MIPS** | | | | | | | | |
+| Casio Cassiopeia BE-300 | Windows CE 3.0 | 240×320 colour | CompactFlash | yes | | | CF Ethernet or modem | |
 | **Windows CE, ARM** | | | | | | | | |
 | [HP Jornada 720 and 728](#hp-jornada) | Windows CE 3.0 | 640×240 colour | CompactFlash | yes | | | serial or PC Card modem, PC Card Ethernet | USB serial, serial |
 | [HP Jornada 820](#hp-jornada) | Windows CE 2.11 | 640×480 colour | CompactFlash | yes | | | serial or PC Card modem, PC Card Ethernet | serial |
 | **Windows CE, SH-3** | | | | | | | | |
 | HP 360LX | Windows CE 2.0 | 640×240 grey | CompactFlash, PC Card | yes | yes | | serial or PC Card modem | PC Link transport |
 | **Sony Ericsson, ARM** | | | | | | | | |
-| Sony Ericsson P800 | Symbian UIQ | 208×320 colour | Memory Stick | app audio | yes | greyed out | | PC Link files over cable |
-| Sony Ericsson P900 | Symbian UIQ | 208×320 colour | Memory Stick | app audio | yes | greyed out | | PC Link files over cable |
-| Sony Ericsson P910i | Symbian UIQ | 208×320 colour | Memory Stick, Pro | app audio | yes | yes | | PC Link files over cable |
+| Sony Ericsson P800 | Symbian UIQ | 208×320 colour | Memory Stick | app audio | yes | yes | GPRS on Frond's own network | PC Link sync, files, install and backup over cable |
+| Sony Ericsson P900 | Symbian UIQ | 208×320 colour | Memory Stick | app audio | yes | yes | GPRS on Frond's own network | PC Link sync, files, install and backup over cable |
+| Sony Ericsson P910i | Symbian UIQ | 208×320 colour | Memory Stick, Pro | app audio | yes | yes | GPRS on Frond's own network | PC Link sync, files, install and backup over cable |
 | **Psion SIBO, V30** | | | | | | | | |
 | Psion Series 3, Acorn Pocket Book | SIBO | 240×80 monochrome | two SSD slots | buzzer and dial tones | | | | 3-Link |
 | Psion Series 3a, Acorn Pocket Book II | SIBO | 480×160 grey | two SSD slots | yes | | | | 3-Link |
@@ -129,10 +139,21 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 | Apple eMate 300 | 2.2 | 480×320 grey | SRAM and 5 V flash PC Card | yes | Sharp ASK and IrDA | | PC Card modem | Newton Dock |
 | Apple MessagePad 2000 and 2100 | 2.1 | 320×480 grey | internal flash | | | | PC Card Ethernet on MessagePad 2000 | Newton Dock on MessagePad 2000 |
 | **Linux, ARM** | | | | | | | | |
+| Sharp Zaurus SL-5500 | Sharp Qtopia (Linux) | 240×320 colour | CF and SD | buzzer and headphones | | | | USB PC Link on 3.10 |
+| Sharp Zaurus SL-B500 and SL-5600 | Sharp Qtopia (Linux) | 240×320 colour | CF and SD | speaker and headphones | | serial port | | USB PC Link |
+| Sharp Zaurus SL-C700 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | yes | CF network card, IR phone | USB |
+| Sharp Zaurus SL-C750 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | yes | CF network card, IR phone | USB |
+| Sharp Zaurus SL-C760 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | yes | CF network card, IR phone | USB |
+| Sharp Zaurus SL-C860 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | yes | CF network card, IR phone | USB |
+| Sharp Zaurus SL-A300 | Sharp Qtopia (Linux) | 240×320 colour | SD and optional CF backpack | yes | yes | | | USB |
 | Sharp Zaurus SL-C3000 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
 | Sharp Zaurus SL-C1000 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
 | Sharp Zaurus SL-C3100 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
 | Sharp Zaurus SL-C3200 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
+| [Sharp Zaurus SL-6000L](#sharp-zaurus-sl-6000l) | Sharp Qtopia (Linux) | 480×640 colour | SD and CF, second CF in jacket | yes | SIR | | Virtual Wi-Fi | USB PC Link, serial |
+| Nokia 9300 | Symbian Series 80 | 640×200 inner, 128×128 cover | MMC | yes | yes | yes | GPRS on Frond’s virtual network | USB PC Link sync |
+| Nokia 9300i | Symbian Series 80 | 640×200 inner, 128×128 cover | MMC | yes | yes | yes | GPRS and Wi-Fi on Frond’s virtual network | USB PC Link sync |
+| Nokia 9500 | Symbian Series 80 | 640×200 inner, 128×128 cover | MMC | yes | yes | yes | GPRS and Wi-Fi on Frond’s virtual network | USB PC Link sync |
 | Nokia 770 | Maemo 2.2 | 800×480 colour | RS-MMC | yes | | yes | Wi-Fi | |
 | Nokia N800 | Maemo 4.1 | 800×480 colour | two SD slots | yes | | yes | Wi-Fi, FM | USB |
 | Nokia N810 | Maemo 4.1 | 800×480 colour | miniSD, 2 GB internal | yes | | yes | Wi-Fi, serial GPS | USB |
@@ -149,6 +170,7 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 - The iPAQ rx5915 runs Windows Mobile 5 from a dump of its ROM. It has a GPS receiver and installs CABs from its SD card. See [HP iPAQ rx5915](#hp-ipaq-rx5915).
 - The iPAQ 210 runs Windows Mobile 6 from HP's stock update. It installs CABs from its SD card and syncs over USB ActiveSync. See [HP iPAQ 210](#hp-ipaq-210).
 - The Microsoft Device Emulator runs Microsoft's SDK images, Pocket PC 2003 SE and Windows Mobile 5 to 6.5.3. A host folder is its Storage Card, it syncs with ActiveSync over DMA or COM1, and the phone images can call and text. See [Microsoft Device Emulator](#microsoft-device-emulator).
+- The Casio BE-300 needs `bootrom.bin` and `All_nand_300.bin` together. On first boot, wait for the starting screen to go dark, then press **Power** once. Hold each crosshair until it moves, then press **OK** to accept the clock settings. Press **Top Menu** to see the apps. Use one CompactFlash card at a time for storage, Ethernet, a modem or the camera. After setting up LAN, eject and reinsert the Ethernet card. Boot and app launches can be slow.
 - The HP 360LX runs Windows CE 2.0 for Handheld PC. It uses CompactFlash for files, beams over infrared and dials over COM1 or its PC Card modem. See [HP 360LX setup](#hp-360lx).
 - The SIBO machines use RAM and flash SSD packs and connect to a PC over serial. They have an Exact interpreter and a Fast engine that reuses decoded ROM blocks. See [Psion SIBO](#psion-sibo).
 - The ARM Psions install `.sis` files, back up and restore C: and sync Agenda over PLP. The Revo and Series 5mx families also sync Contacts. The Series 5 and 5mx families and the Osaris take CompactFlash. The Geofox One takes an ATA PC Card or a PC Card modem. See [Psion Revo](#psion-revo), [Series 5mx family](#psion-series-5mx-family) and [Series 5, Osaris and Geofox One](#psion-series-5-oregon-osaris-and-geofox-one).
@@ -216,10 +238,12 @@ Each device you run is a machine on the Devices list (Home on Android). For devi
 - **Edit settings…** changes a machine's display and sound settings while it's stopped. Cancel keeps the old ones. Two machines of the same model can have different settings.
 - **Edit settings…**, **Rename…**, **Duplicate**, **Export…** and **Delete** are in the row's menu (right-click or the … button on Linux). **Import machine…** in the File menu (Import machine… in the Android menu) brings an exported machine back. A row shows the device (left out when the machine still has its name), when it was saved and its size in MB, with the date, time and number in your locale's format. On Linux, Delete and F2 on the list delete and rename the selected machine, Ctrl+N adds one, and Enter or a double-click starts it. Delete asks first and says the saved state and settings go. "Saved by an older Frond" rows can only be deleted.
 - **Export settings…** and **Import settings…** are in the File menu (the ⋮ menu on Android) for the app's settings and every machine's, and in a machine's row menu for that machine alone. Export asks whether to put everything in one file, or make one file for the app and one for each machine. Import lists what it will change and asks before applying it, and leaves out anything it can't use (a machine that isn't set up here, one that is open, one of a different device). A machine's file only goes onto a machine of the same device. The file is JSON and both apps read it. The window size, the peripheral choices and the controls are each app's own, so those only carry between the same app. Firmware, cards, saved machines, folders, SoundFont and MIDI choices and connections to other Fronds are never in it.
-- **Hard reset** clears user data from the device. On the CLIÉ NX60, NX70V, NX73V, NX80V, NZ90 and TJs it turns Hold off first. **Save first** in its prompt saves the machine before erasing. The T|X, Tungsten C and T3, E2, E3, Palm Z22, TG50, NX73V, NX80V, TJ25, TJ27, TJ35, TJ37, the 68k Palms and Dana then ask whether to erase all data, press up to erase. The Zire 31, CLIÉ NX60, NX70V and NZ90 (NZ90U) erase at once and start at Welcome. The Zire 72 and CLIÉ NZ90 (NZ90E) erase at once and start at calibration, and the NZ90E then asks for a language. The rx1950 erases its storage (your files, programs and settings) and starts at Windows Mobile's first screen. The rx5915 does the same and keeps iPAQ File Store and the SD card. The h4350 clears programs, settings and files in RAM and keeps iPAQ File Store and the SD card.
+- **Hard reset** clears user data from the device. On the CLIÉ NX60, NX70V, NX73V, NX80V, NZ90 and TJs it turns Hold off first. **Save first** in its prompt saves the machine before erasing. The T|X, LifeDrive, Tungsten C, E, T3 and T5, E2, E3, Palm Z22, TG50, NX73V, NX80V, TJ25, TJ27, TJ35, TJ37, Treo 600, Zire 21 and 71, the 68k Palms and Dana then ask whether to erase all data, press up to erase. The Zire 31, CLIÉ NX60, NX70V and NZ90 (NZ90U) erase at once and start at Welcome. The Zire 72 and CLIÉ NZ90 (NZ90E) erase at once and start at calibration, and the NZ90E then asks for a language. The rx1950 erases its storage (your files, programs and settings) and starts at Windows Mobile's first screen. The rx5915 does the same and keeps iPAQ File Store and the SD card. The h4350 clears programs, settings and files in RAM and keeps iPAQ File Store and the SD card.
 - **Reset…** (a soft reset) is in the Machine menu on Linux and the ⋮ menu on Android.
 
 On Linux each machine is a folder, `~/.local/share/frond/sessions/<name>/`, with the session (`<name>.frond`), its settings (`<name>.frond.settings.json`), a lock file, the card files (`sd.frondsd`, `ms.frondms` or `ms.frondmsp`) and, on a device with NAND, its internal NAND (`nand.frondnand`). A machine that was never saved has a `<name>.frond.new` marker instead of the session. Export writes the same folder with the NAND packed as `nand.frondnand.gz`, so keep the settings with it when you move it. A T|X exports at about 43 MB though its folder is about 160 MB, and an E2 at about 9 MB against 40 MB. Android exports the folder as a zip, and both apps import either. Android keeps the same folders in the app's storage. A machine is locked while it's open, so two windows can't overwrite it. SIBO machines keep their SSD packs, the slot assignments and accessory images under `cards/`. Keep that folder with the session when moving it by hand.
+
+Nokia Communicator sessions keep the imported firmware, the live C: drive and the lid position. **Reset** keeps C:. **Hard reset** restores the factory C: drive. Export the machine with its MMC to carry the card along.
 
 Sony Ericsson P800, P900 and P910i sessions keep the matched firmware, the live C: drive and the flip position. **Reset** keeps C:. **Hard reset** restores the C: drive from the imported factory image. Export the machine with its Memory Stick, or keep `ms.frondms` or `ms.frondmsp` beside the session when moving it by hand.
 
@@ -269,11 +293,21 @@ Which file each device takes. The sections below cover the ones that need more.
 | Device | ROM or core | Extra files |
 |---|---|---|
 | Palm T\|X | 16 MiB | 132 MiB raw dump, with spare bytes |
+| Palm Treo 600 | Cingular GSM 1.11 updater as its ZIP or PRC, or the raw 8 MB flash | none |
 | Palm Treo 650 | [Palm updater EXE or ZIP](#palm-treo-650) | built from the updater |
+| Palm Treo 680 | Palm SD updater ZIP, AT&T 2.11 or ROW 2.12 | none |
+| Palm Treo 700p | SprintTreo700pSDUpdate.zip | none |
+| Palm Treo 755p | Treo755p_1_07_SPNT_SDupdater.zip | none |
+| Palm Centro | Palm-CentroCDMA.split_.zip or Palm-CentroGSM.split_.zip | Treo 680 SD updater ZIP for the boot loaders |
 | Palm Tungsten T | [Palm-TungstenT.split_.zip](#palm-tungsten-t-and-t2) | none |
 | Palm Tungsten T2 | [Palm-TungstenT2.split_.zip](#palm-tungsten-t-and-t2) | none |
+| Palm Tungsten E | 3,997,696 bytes | none |
+| Palm Zire 21 | 3,213,440 bytes | none |
+| Palm Zire 71 | 4,194,304 bytes | none |
 | Palm Tungsten C | [9,764,864-byte ROM dump](#palm-tungsten-c) | none |
 | Palm Tungsten T3 | [16 MiB ROM dump](#palm-tungsten-t3) | none |
+| Palm Tungsten T5 | Palm's 1.1 updater, EXE or ZIP | built from the updater |
+| Palm LifeDrive | Palm's 2.0 updater, EXE or ZIP | built from the updater |
 | Tungsten E2 | 8 MiB | 34,603,008 bytes raw dump, optional |
 | Tungsten E3 | the modified 8 MiB E2 ROM | optional |
 | Zire 31 | 3,997,696 bytes | none |
@@ -308,13 +342,14 @@ Which file each device takes. The sections below cover the ones that need more.
 | Handspring Treo 270 | stock 3.5.2H5.7 ROM | none |
 | Handspring Treo 300 | raw 4 MiB 3.5.2H6.2 ROM from the updater | none |
 | AlphaSmart Dana and Dana Wireless | one ROM file, 6 MiB | none |
-| Dell Axim X51v | [Dell A12 English or A04 Spanish](#dell-axim-x51v), a 40 MiB `.nb0` or a ZIP containing it | built from the disk image |
+| Dell Axim X51v | [Dell A12 English or A04 Spanish](#dell-axim-x51v), an `.nb0` or a ZIP containing it | built from the disk image |
 | HP iPAQ h4350 | [HP ROM 1.10.03 ENG](#hp-ipaq-h4350) | one staged DiskOnChip image made from the updater |
 | HP iPAQ rx1950 | `CEBL.nbf` from HP's WM5 ROM 1.01.00 ENG (264,794 bytes) | OS image: `CEOS.nbf` from the same ROM (67,095,130 bytes), or another OS `.nbf` |
 | HP iPAQ rx5915 | [DSK1 dump](#hp-ipaq-rx5915) of its ROM | built from the dump |
 | HP iPAQ 210 | `HPImage.bin` extracted from HP's stock Windows Mobile 6 update (56,365,056 bytes) | included in `HPImage.bin` |
 | Microsoft Device Emulator | [stock Microsoft SDK image (.bin)](#microsoft-device-emulator) | built in the machine |
 | HP 360LX | 9,471,656-byte Windows CE 2.0 ROM, or 32 MiB flash dump with erased padding | none |
+| Casio Cassiopeia BE-300 | 16 KiB boot ROM | CE 3.0 NAND image (All_nand_300.bin) |
 | HP Jornada 720 and 728 | 32 MiB flash image, raw or MAME ZIP | none |
 | HP Jornada 820 | 15,680,824-byte stock English ROM dump | none |
 | Sony Ericsson P800 | Stock R1C02 core and language pack | matched R1B02 factory C: image |
@@ -338,13 +373,24 @@ Which file each device takes. The sections below cover the ones that need more.
 | Apple MessagePad 130, 2000 and 2100, eMate 300 | 8 MiB stock ROM for the chosen model | none |
 | Sony Magic Link PIC-2000 | 4 MiB ROM, see [Magic Cap](#magic-cap) | none |
 | Motorola Envoy | 4 MiB Envoy 1.0 ROM, see [Magic Cap](#magic-cap) | none |
+| Nokia 9300 | Stock 05.22 core (`.c01`) and matching language pack (`.l18` or similar) | User disk (`.u18` or similar) |
+| Nokia 9300i | Stock 06.27 core (`.c01`) and matching language pack (`.l18` or similar) | User disk (`.u18` or similar) |
+| Nokia 9500 | Stock 06.27 core (`.c01`) and matching language pack (`.l18` or similar) | User disk (`.u18` or similar) |
 | Nokia 770 | | `nand.bin` from the [Maemo 2.2 firmware import](#nokia-770) |
 | Nokia N800 | | `onenand.bin` from the [Diablo firmware import](#nokia-n800-and-n810) |
 | Nokia N810 | | `onenand.bin` from the [Diablo firmware import](#nokia-n800-and-n810) |
 | Nokia N900 | | Prepared [Maemo 5 machine](#nokia-n900) |
+| Sharp Zaurus SL-5500 | 16 MiB stock NOR image, `OSPACK` | optional raw SD and CF images |
+| Sharp Zaurus SL-B500 and SL-5600 | | [Raw NAND with spare bytes from the stock card updater](#sharp-zaurus-sl-b500) |
+| Sharp Zaurus SL-C700 | | `SYSTC700.DBK` or raw NAND with spare bytes |
+| Sharp Zaurus SL-C750 | | `SYSTC750.DBK` or raw NAND with spare bytes |
+| Sharp Zaurus SL-C760 | | `SYSTC760.DBK` or raw NAND with spare bytes |
+| Sharp Zaurus SL-C860 | | `SYSTC860.DBK` or raw NAND with spare bytes |
+| Sharp Zaurus SL-A300 | `all.nb0` from the Sharp 1.10, 1.20 or 1.50 updater | none |
 | Sharp Zaurus SL-C3000 | optional CS0 boot PROM dump | `SYSTC300.DBK` backup or raw NAND dump with spare bytes, plus a CF image or Sharp's HDD1 archive |
 | Sharp Zaurus SL-C1000 | optional CS0 dump for fonts | `SYSTC100.DBK` or raw NAND with spare bytes |
 | Sharp Zaurus SL-C3100 and SL-C3200 | optional CS0 dump for fonts | `SYSTC310.DBK`, `SYSTC320.DBK` or raw NAND with spare bytes, plus an internal CF image, Sharp HDD1 or TRIsoft SYSPART ZIP |
+| [Sharp Zaurus SL-6000L](#sharp-zaurus-sl-6000l) | | `SYST0006.DBK` or 64 MiB raw NAND including spare bytes |
 
 Frond works out the device from the NOR and never changes your files. To try a ROM it doesn't recognise, turn on [Allow unsupported ROMs](#allow-unsupported-roms) in Settings and pick the device yourself. The exact SIBO ROM versions are in [Psion SIBO](#psion-sibo). Which ROM each 68k device and the Zodiac take is above.
 
@@ -413,6 +459,22 @@ To receive over Bluetooth, set **Connectable** to Yes in Palm OS Preferences and
 
 Install PRC and PDB files from **Applications**, as on the other Palms. **Storage → Internal** has Files, Back up and Restore. Restore from the launcher, as an open app keeps its own data from being replaced.
 
+### Palm Treo 600
+
+Choose **Phone…** to turn the GSM radio on or off and set the signal strength. To insert or remove the virtual SIM, turn the radio off first. Call audio is unavailable.
+
+### Palm Treo 680, 700p and 755p and Centro
+
+On these four phones, press Home if Phone opens after a reset. Wait for the launcher before installing or restoring apps. Palm OS may skip databases it has open during a restore.
+
+Choose **Phone…** to turn the simulated radio on or off and set the signal strength. You can also hold End to switch the radio on or off. The 700p, 755p and Centro use CDMA and have no SIM setting. On the Verizon Centro, check the signal bars. Phone leaves the network name blank on the home network.
+
+On the 700p, 755p and Centro, dial **202-555-0101** to hear your microphone echoed back. Use headphones to avoid feedback. Other numbers hang up. No calls leave Frond.
+
+For CDMA data, open **Prefs → Network** and tap **Connect**. The service may appear as **Unnamed**. Leave the password blank and accept the prompts. Use `10.0.2.2` to reach services listening on your computer’s loopback address. If **Disconnect** stays on the screen after you hang up, open Phone and go back to **Prefs → Network**.
+
+The Treo 680 has no calls or mobile data. Turn the GSM radio off before inserting or removing the virtual SIM. For a machine saved before the radio was available, choose **Reset** once. Check the signal bars or look for Frond in Select Network.
+
 ### Palm Treo 650
 
 Choose **Add machine → Palm Treo 650** and pick the Palm GSM 1.20 or Sprint 1.12 updater as an EXE or its original ZIP. Frond takes the boot loader from the updater and builds the internal flash. Import both if you want to choose a variant when making a new machine. A saved machine keeps the firmware it started with.
@@ -475,19 +537,36 @@ The UX50, UX40 and VZ90 have built-in Internal Media. These four models take cla
 
 In the firmware picker, choose **Sony Ericsson P800**, **Sony Ericsson P900** or **Sony Ericsson P910**, or use **Detect** with the stock core. Add the other two files under **Language pack** and **C: drive image** from the same set. The language pack is also called ROLF. On the P800 and P900 the three files are usually named with `.pd1`, `.pd2` and `.pd3` extensions in that order.
 
-Complete the phone's first-run setup and choose **Flight mode** from its Power menu. If it warns that drive D: is missing, dismiss the warning. Open **Applications** to use Contacts, Calendar and the other organiser apps.
+Complete the phone's first-run setup and choose **Flight mode** from its Power menu. Open **Applications** to use Contacts, Calendar and the other organiser apps.
 
 Use **Open flip** or **Close flip** in Frond to change the visible screen and keypad. On the P910i you can use the thumb keyboard with the flip open. Create a Memory Stick in the card panel and use the phone's apps to copy files between C: and external storage.
 
+With **Phone on** the phone joins Frond's own network, with its own virtual number. **Phone…** in the running menu has **Signal** and **SIM inserted**. The card can only go in or out while the phone's radio is off, so choose **Flight mode** or **Reset…** first. **Radio on** shows the state, as the Power menu switches the radio. The PIN is `1234`. Contacts keeps up to 100 names on the card under **SIM**. Use stock Messages to send to another machine's virtual number. See [Messaging Centre](#messaging-centre).
+
+For data, make an internet account of the GPRS type with `frond` as its address under **Control panel → Connections → Internet accounts** and make it the preferred one. Services on the host are at `10.0.2.2`. For picture messages, add a WAP account with **Use Proxy** on, `10.0.2.5` as the address and `9201` as the port. Then open **Messaging accounts → MMS**, enter `http://10.0.2.5:8080/mms/` as the service centre address and pick that WAP account.
+
+To sync Contacts, Calendar and Tasks, choose **Phone on** and set **Control panel → Connections → Cable** to **PC connect**, then click **Sync** in the top bar. Frond asks for a Sync Manager profile the first time. Pick a direction for each in **Sync settings**. The phone runs its own Remote sync and lists Frond there as a profile, which you can leave as it is.
+
+- The result line says how many went each way. A change made on both sides is kept as a copy. If a sync stops halfway, run it again and it carries on without making copies. After the cable came off during a sync, the phone can take up to five minutes to answer again.
+- Contacts map names, company, department, job title, web page, birthday, note, work and home addresses and up to seven phone numbers and e-mail addresses. Pictures, ring tones and further numbers stay on the phone. A birthday you clear in Sync Manager stays on the phone.
+- Calendar maps timed and all-day entries, alarms, notes, locations, private entries and repeats a Palm can hold, with their exceptions. Entries over several days and other repeats stay on the phone, and the result line counts them. A reminder edited in Sync Manager turns into an appointment with no length on the phone. To-dos become tasks, with the to-do list as the category.
+- Times are the same clock time on both sides, whatever time zone the phone is set to.
+
 For PC Link files, choose **Phone on** and set **Control panel → Connections → Cable** to **PC connect**. Assign the machine a profile in **Sync settings**, then open **Sync Manager → Files → Browse phone** for that profile. Open C: for phone memory, D: for an inserted Memory Stick or Z: for ROM. Use **Send file**, **Save file**, **New folder** and **Delete**. If a name is already in use, choose **Replace**, **Keep both** or **Cancel**. Closing Files disconnects a cable that Files attached.
 
-For infrared, select an infrared connection in Frond for each phone. Choose **Phone on** from the Power menu, then set **Control panel → Connections → Infrared** to **On**. On the sending phone, open a contact and choose **Contacts → Send as → Infrared**. Bluetooth is greyed out on the P800 and P900.
+To install a program, set the Cable as for PC Link files and choose **Install…** in **Applications** with a `.sis` file for Symbian OS 6 or 7, UIQ ones above all. Frond shows the questions of the phone's own installer. Start the program from the phone's **Applications**, and remove it with **Applications → Uninstall** there. Files queued in Sync Manager are installed after the next sync.
 
-For Bluetooth on the P910i, choose **Phone on** in the Power menu. In Frond, use **This Frond** for two machines on the same install or use a paired connection between installs. In the phone's **Control panel → Connections → Bluetooth**, turn Bluetooth on and select **Visible to other devices**. Open **Devices** and tap **Add** to look for devices on the same virtual radio. To beam a contact, open it and choose **Contacts → Send as → Bluetooth**, then accept the connection on the receiving phone. After changing the virtual radio, turn Bluetooth off and on again in the phone. See [Connections between Fronds](#connections-between-fronds).
+**Back up…** in **Storage** keeps everything on C: and the Memory Stick in the machine's sync profile. The phone restarts for it and again after, so choose from its Power menu when it's done. **Restore…** makes C: the same as a backup and puts its card files back, leaving newer files on the card. A backup only goes back on the same model. If a restore stops, the phone goes back to how it was before. The list of internet accounts and some settings stay in use, so they aren't in the backup, and the message names the files.
+
+For infrared, select an infrared connection in Frond for each phone. Choose **Phone on** from the Power menu, then set **Control panel → Connections → Infrared** to **On**. On the sending phone, open a contact and choose **Contacts → Send as → Infrared**.
+
+For Bluetooth, choose **Phone on** in the Power menu. In Frond, use **This Frond** for two machines on the same install or use a paired connection between installs. In the phone's **Control panel → Connections → Bluetooth**, turn Bluetooth on and select **Visible to other devices**. On the P800, set **Operation mode** to **Discoverable** on the **Settings** tab instead. Open **Devices** and tap **Add** to look for devices on the same virtual radio. To pair, tap one and enter the same passkey on both devices. To beam a contact, open it and choose **Contacts → Send as → Bluetooth**, then accept the connection on the receiving phone. After changing the virtual radio, turn Bluetooth off and on again in the phone. See [Connections between Fronds](#connections-between-fronds).
 
 ### Dell Axim X51v
 
-Choose **Add machine → Dell Axim X51v** and pick the Dell A12 English SD flash image as a `.nb0` or a ZIP, or a full Dell A04 Spanish disk dump made with FrondCeDump. The Windows updater EXE and IMG are for flashing the handheld. Other X51v firmware needs **Allow unsupported ROMs**.
+Choose **Add machine → Dell Axim X51v** and pick the Dell A12 English SD flash image as an `.nb0` or a ZIP, or a full Dell A04 Spanish disk dump made with FrondCeDump. The Windows updater EXE and IMG are for flashing the handheld.
+
+For other X51v images, turn on **Allow unsupported ROMs**. Some SD images omit the unused space at the end of the 40 MiB disk. Frond fills it in when the machine starts and leaves your file alone. The image must contain every partition in full.
 
 The first start opens Windows Mobile setup. Follow screen alignment to Today. **Hard reset** rebuilds the internal DiskOnChip from the installed firmware and clears the machine's internal files and settings. The SD and CompactFlash cards keep their contents.
 
@@ -591,6 +670,8 @@ Run `python3 tools/nokia-n8x0-import.py FIRMWARE MACHINE-FOLDER` on the stock RX
 
 Both have the directional pad, Back, Menu and Home. The N810 also has a slide keyboard. The N800 takes two SD cards. The N810 uses the first slot for its removable miniSD and the second for its 2 GB internal storage. **USB cable** connects the virtual host to Diablo’s USB mass-storage gadget. **USB host** connects a read-only flash drive image, keyboard or mouse to Diablo. Disconnect one USB mode before using the other.
 
+Under **Display**, set temperature in degrees Celsius on the N800 and N810, light on the N810 and N900, and tilt and proximity on the N900.
+
 ### Nokia N900
 
 The N900 runs on Linux with EGL and OpenGL ES or on Android. Prepare it on Linux from Nokia’s RX-51 PR1.3 combined image and PR1.2 Vanilla eMMC image. The graphics step builds Frond’s guest EGL and GLES libraries and adds the Ubuntu Jaunty armel fbdev 0.4.0-4 driver. Extract `fbdev_drv.so` from the [armel driver package](https://old-releases.ubuntu.com/ubuntu/pool/main/x/xserver-xorg-video-fbdev/xserver-xorg-video-fbdev_0.4.0-4_armel.deb). The build needs an Arm EABI compiler, the EGL, GLES and X11 development headers, fakeroot, ubi-reader and the UBIFS tools.
@@ -605,11 +686,45 @@ With the Debian package, use `/usr/lib/frond/frond-core` in place of `out/frond`
 
 The N900 starts in Exact. Use **Show keyboard** to move the slide. A hardware keyboard uses F4 and F5 for volume, F6 for half-press focus, F7 for the full press and F10 for power. Open the lens cover in the machine controls. Choose a Frond camera source or use the test pattern. Maemo apps can receive camera frames through V4L2. The stock Camera app currently fails to save photos. Find applications, backups and files in Maemo’s Application manager, Backup and File Manager. After a long graphics session fills the saved graphics history, a save keeps the storage but not the running state, so the N900 starts again when you open it. Save open work in Maemo first. **Hard reset** starts a fresh graphics session with the same storage. Maemo runs without a SIM. Cellular calls and SMS, internal GPS, TV-out and DSP video are greyed out. The virtual USB cable runs at full speed. Supply a WAV file for FM reception. FM transmission and consumer infrared have no host connection.
 
+### Nokia 9300
+
+In **Import firmware**, choose **Nokia 9300**, **Nokia 9300i** or **Nokia 9500**, or use **Detect** with the stock core. The 9300 uses version 05.22. The 9300i and 9500 use 06.27, with a different flash set for each model. Choose the **Language pack** and **User disk** from the same flash set and import it. On first start, follow the phone’s city, date and contact prompts.
+
+Use **Close lid** and **Open lid** to switch between the cover keypad and the inner keyboard. The MMC slot takes cards from 32 MiB to 2 GiB. Use the phone’s File manager to browse its storage and its own installer to open a compatible SIS file.
+
+Assign a Sync Manager profile to the machine, attach the **USB cable** and choose **Sync** to exchange contacts, appointments and tasks. The phone can send and receive contacts over infrared and files over Bluetooth.
+
+On the 9300i and 9500, use the phone’s wireless LAN settings to find and join **Frond**. In the 9300i browser, choose **Easy WLAN** and then **Frond**. On the 9500, close the lid and open **Camera** from the phone’s menu to take a photo. Frond’s **Camera** setting picks the picture source. Preview and JPEG photos work, and video recording remains unavailable because it needs the phone’s separate DSP path.
+
 ### Nokia 770
 
 Run `python3 tools/nokia-770-import.py FIRMWARE MACHINE-FOLDER` on the stock Nokia 770 Maemo 2.2 combined update. In **Add machine → Nokia 770**, choose the `nand.bin` in the folder the importer creates.
 
 Frond saves the internal storage and card files with the machine. A live save reopens where you left off. If a host link or audio decoder was active during the save, Maemo starts from the saved storage. **Hard reset** restarts the tablet from power off and keeps files and settings. The buttons to the left of the screen are the directional pad, Back, Menu and Home. On a hardware keyboard, Escape is Back, F4 and F5 are Menu and Home, F6 is Full screen, F7 and F8 are Zoom in and Zoom out, and F10 is Power. The card slot takes RS-MMC images. To reset Maemo’s settings, use **Restore original settings** in the guest Control panel. **USB cable** connects the virtual host to Maemo’s mass-storage gadget. Use Frond’s MMC tools to copy files.
+
+### Sharp Zaurus SL-5500
+
+Choose **Add machine → Sharp Zaurus SL-5500** and select the complete 16 MiB `OSPACK` NOR image. On the first start, wait for Sharp’s reset to finish, then press **On/Off**. Tap the Welcome screen and follow Qtopia’s calibration, time, owner and security screens.
+
+Use **Show keyboard** in Display settings to slide the cover down and reveal the QWERTY keys. Hold **Menu** to switch the front light.
+
+For PC Link on stock 3.10, open **Settings → PC Link** in Qtopia, choose **USB – TCP/IP (advanced)** and tap **OK**. Allow about 50 guest seconds for the stock service to start, then choose **PC Link…** in Frond to copy files to or from **Main_Memory**.
+
+The SL-5500 stores its home files in a RAM disk. Saving the machine keeps those files. **Hard reset** clears them and starts setup again. SD and CompactFlash files stay on their cards.
+
+### Sharp Zaurus SL-B500
+
+Extract the Japanese SL-B500 1.50 or English SL-5600 1.32 E card updater to a directory containing `zImage.bin`, `initrd.bin` and `mversion.bin`. Build a raw NAND image with spare bytes. For the Japanese updater, run
+
+```sh
+python3 tools/create-zaurus-nand.py --model SL-B500 --updater-dir updater --output sl-b500.nand
+```
+
+For the English updater, use `--model SL-5600` and give the image its own output name. In **Add machine → Sharp**, choose **SL-B500** and pick the prepared image under **NAND backup**. The first boot prepares home storage before Qtopia setup. Leave the machine running through the Sharp and Zaurus wait screens.
+
+The machine folder keeps the NAND and saved state. **Hard reset** restores the stock internal home files. The SD and CompactFlash cards stay with the machine.
+
+Set **PC Link → USB (TCP/IP)** in Qtopia and open **PC Link…** in Frond. It shows **Main Memory** and the SD and CF cards that Qtopia has mounted. **Start in update mode** is unavailable.
 
 ### Sharp Zaurus SL-C3000
 
@@ -620,6 +735,21 @@ Choose **Add machine → Sharp Zaurus SL-C3000**. Pick an SL-C3000 `SYSTC300.DBK
 - **CS0 boot PROM** is optional. With an existing CF image, supplying a CS0 dump boots through it. For a new CF image, the builder uses a CS0 dump to fill the empty stock LC Fonts. Without one it fills them with look-alike fonts, so the machine still boots straight into the kernel.
 
 New machines start on **Fast**, the JIT. Choose **Exact** for the interpreter. On the first boot, follow Qtopia’s touchscreen, date and owner setup. A fresh start can take several minutes. Sharp 1.01 NAND backups from Conics, TRIsoft and an original SL-C3000 have reached setup. A reconstructed Sharp 1.11 image has reached touchscreen setup in Exact. The TRIsoft English backup can be restored through Qtopia’s **Backup/Restore** from `Backup_Files` at the root of a partitioned FAT16 SD image. An OpenZaurus kernel also needs its matching root filesystem.
+
+#### SL-C700, SL-C750, SL-C760 and SL-C860
+
+Choose the model under **Add machine → Sharp** and pick its DBK backup or raw NAND with spare bytes. On first boot, follow the Qtopia setup on screen. The machine folder keeps the NAND, saved state and any inserted card images together.
+
+Set **PC Link → USB (TCP/IP)** in Qtopia. Open **PC Link…** on Linux, macOS or Android to copy files to and from **Main Memory** and any SD or CF cards Qtopia has mounted. Use **Applications** to queue an IPK on an ejected SD or CF card, then insert it and open the package in Qtopia. Use Qtopia's **Backup/Restore** with a card.
+
+**Start in update mode…** opens Sharp's maintenance menu when the backup includes it. The CF camera and Intellisync are greyed out.
+
+On the SL-C860, insert an SD or CF card. In Qtopia, open **Settings**, **PC Link**, choose **Storage** and the card, then tap **OK**. In Frond, choose **Read first sector** under **USB cable** to check the connection.
+#### SL-A300
+
+Choose **SL-A300** under **Add machine → Sharp** and select `all.nb0` from Sharp's 1.10, 1.20 or 1.50 updater. The NOR includes the bootloader. Stock 1.50 opens Japanese Qtopia. Tap the welcome screen and the five calibration targets, then confirm the date and time, owner and security pages.
+
+Sessions save the NOR and RAM. The SD slot is built in and the CF slot is on the optional backpack. To copy files, open **PC Link…** under Storage on desktop or **More** on Android and choose **Main Memory**.
 
 #### SL-C1000, SL-C3100 and SL-C3200
 
@@ -672,13 +802,38 @@ out/frond SYSTC300.DBK --device sharp-zaurus-sl-c3000 --microdrive microdrive.im
 
 Add `--spitz-prom cs0.bin` to boot through a CS0 dump. The core opens the internal image read-only by default. Pass `--microdrive-writable` with a working copy to keep disk writes. Use `--cf` for a raw image in the external CF slot and `--mmc` with `--sd` for a legacy MMC image. See the [developer reference](developer-reference.md#command-line) for USB probes and command line options.
 
+### Sharp Zaurus SL-6000L
+
+In **Add machine**, choose **Sharp Zaurus SL-6000L** and select the NAND backup. Use `SYST0006.DBK` from the stock English 1.12 E backup or a raw NAND image with spare bytes for this model.
+
+If stock setup puts the machine to sleep, hold Power for about three guest seconds and give Qtopia time to redraw. Type with the host keyboard or tap the drawn keys. F1 through F4 open Calendar, Address Book, Menu and Mail. F8 is Record, F9 is cradle Sync and F10 is Power.
+
+This command starts the stand-alone core with the stock backup.
+
+```sh
+out/frond SYST0006.DBK --device sharp-zaurus-sl-6000l
+```
+
+Choose **Virtual Wi-Fi** under **Network**. In the Zaurus Network settings, add a Wireless LAN service for the open network **Frond** and leave DHCP on.
+
+For **PC Link**, open the Zaurus PC Link settings and choose **USB – TCP/IP (advanced)**. PC Link in Frond gives you access to mounted cards. You can attach the expansion jacket and import its CompactFlash image in the machine's storage controls.
+
+## Back up and restore machines
+
+Save and stop your machines. Choose **Back up machines…** from the File menu on desktop or the ⋮ menu on Android. Pick a new ZIP file. Frond includes saved machines it can open, their portable settings and the cards in their slots. A linked card returned to the drawer is included as an independent copy. Frond skips unsaved machines and saves from incompatible versions.
+
+Keep the ZIP private. It can contain firmware and personal data. Keep separate copies of unused cards, sync profiles and files outside the machines. Use **Export settings…** for app preferences.
+
+Choose **Restore machines…** and open the ZIP on either platform. Frond adds new copies and gives them free names. Existing machines stay as they are. If a machine fails to restore, the ones already restored stay in the list. Android needs temporary space for the ZIP as well as the restored machines.
+
 ## Running a machine
 
 On Linux the window shows the running machine's controls instead of the list, and the title is its name. Double-click a row, press Enter or click **Start** to start it.
 
 - **Save** (Ctrl+S) saves the machine. **Save a copy…** writes a separate snapshot and leaves the machine as it is.
 - **Save and stop** saves and goes back to the list. Closing the window saves too, and the next launch resumes the last machine if **Resume last machine on startup** is on (File → Settings…). On Android, leaving the machine saves it.
-- If saving fails Frond stays open and offers Retry, Cancel or Discard. There is no autosave, so a crash or power loss loses everything since the last save.
+- In Frond's **Settings**, set **Autosave** to every 1, 5, 10 or 30 minutes. It starts off. Each save updates the current machine. Frond skips a turn while busy, for example during sync. On Android the timer runs in the foreground. If an autosave fails, Frond tells you and stops the timer for that session. Save manually before closing.
+- **Share clipboard text with 68k Palms** is off by default. Turn it on in Frond's **Settings** before starting a machine. While its window has focus, apps on that Palm can read and replace your computer's or phone's clipboard text. Use this only with apps you trust. Sharing is limited to text that fits the Western Palm character set and 1,000 Palm bytes. Frond keeps this choice on the host when you export settings.
 - **Emulator log** shows the core's messages. It has a Copy button.
 - **Force stop…** shows up if the emulator stops answering (Linux only). It stops without saving.
 - **Rotate** turns the view, and the button bar stays under the screen.
@@ -688,7 +843,7 @@ On Linux the window shows the running machine's controls instead of the list, an
 On Android the controls sit in a bar along the top of the running machine. Taps outside it go to the device, and the machine keeps running while a menu or sheet is open.
 
 - The bar has back (saves and leaves), the machine's name and engine, then Applications, Storage, Sound, Power and the ⋮ menu. Storage shows the card's state (in, out, ejected or none) on devices with a slot. Power is there on every machine (not on the de-NVFS E2 firmware, which ignores it) and presses the machine's power key. The keyboard button shows when the infrared keyboard is attached.
-- ⋮ lists Hold (TG50, NX60, NX70V, NX73V, NX80V, NZ90, TJ25, TJ27, TJ35 and TJ37), Infrared keyboard, Microphone and Network with their state, then Display…, Connections… and Screenshot, then Hide bar, Save a copy… and Emulator log, then Reset and Hard reset…. Rows the device doesn't have are left out, and ones it has but Frond doesn't run yet are greyed out with the reason. Screenshot saves a PNG of the Palm to Pictures/Frond.
+- ⋮ lists Hold (TG50, NX60, NX70V, NX73V, NX80V, NZ90, TJ25, TJ27, TJ35 and TJ37, greyed out on the LifeDrive), Press the rotate button (LifeDrive), Infrared keyboard, Microphone and Network with their state, then Display…, Connections… and Screenshot, then Hide bar, Save a copy… and Emulator log, then Reset and Hard reset…. Rows the device doesn't have are left out, and ones it has but Frond doesn't run yet are greyed out with the reason. Screenshot saves a PNG of the Palm to Pictures/Frond.
 - Applications, Storage, Display and Connections open as a sheet over the bottom of the screen, or at the side in landscape, so the screen stays in view. Tap outside it or press back to close it. Files… opens full screen.
 - Display is one list with Display, Audio, Game controller, Battery and Speed headings (Rotate is in Display). Engine in Speed is greyed: it applies at the next start. Connections has infrared, Bluetooth, serial, USB HotSync, the Dana's USB port and Wi-Fi, the debugger and HotSync.
 - Hide bar leaves a small handle at the top edge. Tap it or swipe down on it to bring the bar back. Whether the bar shows is remembered for each machine. In landscape the bar is shorter.
@@ -730,6 +885,8 @@ On a real device:
 2. Open FrondBench and tap Run. Leave the device alone until it's done. Don't run it from a card on a device that is also syncing or beaming.
 3. The results are on screen and in a new Memo. A HotSync brings the Memo to your computer.
 
+Detailed times each part of the device by itself, for matching Frond to it. It takes 2 to 4 minutes, longer with a slow card, and a tap stops it. The results go to the card, or to numbered Memos without one.
+
 To report, open a Real device benchmark issue on GitHub and paste the Memo text. Without HotSync, type in the device, the OS version, how it was run (stock, overclocked, with hacks like UDMH) and the four numbers from the screen.
 
 ## Settings
@@ -746,15 +903,15 @@ Set these when you add a machine, or in Edit settings while it's stopped. On And
 | Show CPU speed | Not on the 68k Palms and Dana. Shows the clock in MHz the emulated device is running at (the Zodiac shows million instructions a second), in a small box at the bottom right of the screen, updated every second. Where the device can't be embedded in the window (Wayland, Windows, macOS) it follows the engine under the machine name instead, like "Fast · 312 MHz". Off by default. It is in the Display panel too and is saved with the machine. |
 | Screen only | Every device. Hides the frame, the button bar and its controls and scales the LCD into the available space. The Palm OS devices keep the Graffiti area when it is open. |
 | Touch controls | Show, Hide or Hide with a controller (the default), set in the app settings and overridden per machine. Hidden takes away the on-screen buttons, jog panels and drawn keyboards, and on Android the bar and the keyboard button. Touch controls in the Machine menu (⋮ on Android) switches it for the machine. |
-| Open slider | Tungsten T, T2 and T3. Opens the Graffiti area below the screen. |
-| Show keyboard | Treo 650, CLIÉ TG50, NX60, NX70V, NX73V, NX80V, NZ90, UX50 and UX40, iPAQ h4350, HP 360LX, Device Emulator and the Psions. It draws the keyboard under the screen. Off while Screen only is on. |
+| Open slider | Tungsten T, T2 and T3. Opens the Graffiti area below the screen. On the Zire 71 it uncovers the camera. |
+| Show keyboard | Treo 600, 650, 680, 700p and 755p, Centro, CLIÉ TG50, NX60, NX70V, NX73V, NX80V, NZ90, UX50 and UX40, iPAQ h4350, HP 360LX, Device Emulator and the Psions. It draws the keyboard under the screen. Off while Screen only is on. |
 | Jog controls, Jog in landscape | On the TH55, choose Hidden or Left of screen. On the NX60, NX70V, NX73V, NX80V and NZ90, choose Hidden, Left of screen or Left of keyboard. On the TG50, Jog controls are Hidden, Left of screen or Left of keyboard; with the game controller in, Left of keyboard puts them left of the controller. Jog in landscape is where they go once the game controller's grips are either side of the screen: Hidden, Left of controller, Under screen or Over screen. Under and over turn them on their side, with jog up on the left. |
 | Sound | Turns Palm sound on or off. It can also be switched in the Display panel or the bar. |
 | Low-latency audio | Less delay between a tap and the sound. See below. |
 | Music output | Zodiac only. Where the games' music goes. See [Music output](#music-output). |
 | Contrast | The grey 68k Palms and Dana only. 0 to 100, default 50, lower fades the ink and higher darkens the panel. It's in the Display panel too and is saved with the machine. |
 | Battery | Maximum (the default, with Charging off), Set level (a 0 to 100 slider) or Computer battery, which follows this computer's level and charging, read about once a minute (a computer with no battery reads 100% on external power). On Android it is Battery of the phone or tablet and follows that. Charging says whether the device sits on its charger, for Maximum and Set level. Low levels bring up the device's own warnings and auto-off. It applies at once, is in the Settings panel (Display on Android) too, and is saved with the machine. Greyed in that panel on devices that don't have it yet, and Charging is greyed there where the charger isn't modelled (the saved choice is kept). |
-| Speed | Original, 1.5×, 2×, 3×, 4×, 8× or Uncapped (the 68k Palms stop at 4×); the multiples run that many times faster than Original. On the 68k Palms and Dana, Original runs at the real clock (16.58 MHz on the Pilots, PalmPilots, Palm III, IIIx, IIIe, IIIxe, V, m100 and m105, 20.25 MHz on the Vx and IIIc, 33.16 MHz on the m125, m130, m500, c500, m505, m515, m520 and CLIÉ T415) and Uncapped lets the host run it as fast as it can (timers stay real time); it's in the Display panel or sheet too and applies at once. On the other devices Original follows the clock the OS sets (312 MHz turbo on the T|X, Treo 650 and Zire 72, about 199 MHz on the E2, E3, Zire 31 and TG50, 200 MHz on the Z22 and up to 123 MHz on the CLIÉ Handheld Engine models, lower when the OS slows the chip down) and Uncapped passes `--mips 3000`; both apply at the next start. The rx1950 runs at 296 MHz, the Zaurus at 416 MHz, the HP 360LX at 60 MHz, the Revo and Series 5mx family at 36.86 MHz and the Series 5, Osaris and Geofox One at 18.43 MHz. |
+| Speed | Original, 1.5×, 2×, 3×, 4×, 8× or Uncapped (the 68k Palms stop at 4×); the multiples run that many times faster than Original. On the 68k Palms and Dana, Original runs at the real clock (16.58 MHz on the Pilots, PalmPilots, Palm III, IIIx, IIIe, IIIxe, V, m100 and m105, 20.25 MHz on the Vx and IIIc, 33.16 MHz on the m125, m130, m500, c500, m505, m515, m520 and CLIÉ T415) and Uncapped lets the host run it as fast as it can (timers stay real time); it's in the Display panel or sheet too and applies at once. On the other devices Original follows the clock the OS sets (416 MHz on the Tungsten T5 and LifeDrive, 312 MHz turbo on the T|X, Treo 650 and Zire 72, about 199 MHz on the E2, E3, Zire 31 and TG50, 200 MHz on the Z22 and up to 123 MHz on the CLIÉ Handheld Engine models, lower when the OS slows the chip down) and Uncapped passes `--mips 3000`; both apply at the next start. The rx1950 runs at 296 MHz, the SL-A300 at about 199 MHz, the SL-C1000 to SL-C3200 at 416 MHz, the SL-6000L at 398 MHz, the HP 360LX at 60 MHz, the Revo and Series 5mx family at 36.86 MHz and the Series 5, Osaris and Geofox One at 18.43 MHz. |
 | Engine | Exact or Fast. See [Engines](#engines). New machines start on Fast. The 68k Palms, the Danas and the HP 360LX only run Exact, so it never shows there. |
 
 Android also has Settings in the home menu: Orientation (follow the phone, portrait or landscape), Touch controls, the controller keys, and under Advanced the gdb server and its port. On Linux Touch controls is in Settings.
@@ -792,7 +949,7 @@ Anything else the FM chip plays outside the games' MIDI music isn't heard with S
 
 Off by default. On the T|X, E2, E3 and Zire 72 with their qualified firmware, it plays one open 44.1 kHz stereo stream with less delay, for music apps like SunVox, and goes back to normal audio when your computer or phone can't keep up, which can pause the sound for a moment. Anything else, like several streams or other formats, uses normal audio.
 
-On the Zire 31, Tungsten C and T3, Treo 650, TG50, NX60, NX70V, NX73V, NX80V, NZ90, iPAQs and Zaurus, and on a T|X, E2, E3 or Zire 72 with other firmware, it keeps a shorter audio queue while sound is playing, about 35 ms less delay. Set it before starting the machine.
+On the Zire 31, Tungsten C, T3 and T5, LifeDrive, Treo 650, TG50, NX60, NX70V, NX73V, NX80V, NZ90, iPAQs and Zaurus, and on a T|X, E2, E3 or Zire 72 with other firmware, it keeps a shorter audio queue while sound is playing, about 35 ms less delay. Set it before starting the machine.
 
 ## Buttons, keys and controllers
 
@@ -816,7 +973,7 @@ Keys, with the infrared keyboard detached (attached, they go to the Palm's keybo
 | F10 | | | | | Stick centre | |
 | Escape | Power | E2: Power | Power | Power | | Power |
 
-The Dana, Zaurus, HP 360LX and Psion keys are in their own sections. On the Tungsten C, F1 to F4 are Date Book, Contacts, VersaMail and Web. On the Tungsten T3, F1 to F4 are Calendar, Contacts, Tasks and Note Pad and F5 is the voice button. The CLIÉ TJ25's, TJ27's, TJ35's and TJ37's are under [Sony CLIÉ TJ25, TJ27, TJ35 and TJ37](#sony-clié-tj25-tj27-tj35-and-tj37), and the NX60's, NX70V's, NX73V's, NX80V's and NZ90's under [Sony CLIÉ NX60, NX70V, NX73V, NX80V and NZ90](#sony-clié-nx60-nx70v-nx73v-nx80v-and-nz90). On the Zire 31 and Palm Z22, F1 is Calendar, F2 is Contacts, the arrows and Enter work the five-way and Escape is Power.
+The Dana, Zaurus, HP 360LX and Psion keys are in their own sections. On the Tungsten C, F1 to F4 are Date Book, Contacts, VersaMail and Web. On the Tungsten E and T3, F1 to F4 are Calendar, Contacts, Tasks and Note Pad, and F5 is the T3's voice button. On the Zire 21, F1 and F2 are Date Book and Address. On the Zire 71, F1 to F4 are Date Book, Address, Photos and Note Pad, and F5 is the shutter with the slider open. On the Treo 600, F1 to F3 are Phone, Date Book and Messages, F6 is Home, Escape is the screen button, Page Up and Page Down are the volume keys and the keyboard types letters, digits and the symbols on its keys. On the Tungsten T5, F1 to F4 are Home, Calendar, Contacts and Files. On the LifeDrive, F1 to F4 are Home, Media, Files and Favorites, F5 is the voice button and F6 the rotate button. The CLIÉ TJ25's, TJ27's, TJ35's and TJ37's are under [Sony CLIÉ TJ25, TJ27, TJ35 and TJ37](#sony-clié-tj25-tj27-tj35-and-tj37), and the NX60's, NX70V's, NX73V's, NX80V's and NZ90's under [Sony CLIÉ NX60, NX70V, NX73V, NX80V and NZ90](#sony-clié-nx60-nx70v-nx73v-nx80v-and-nz90). On the Zire 31 and Palm Z22, F1 is Calendar, F2 is Contacts, the arrows and Enter work the five-way and Escape is Power.
 
 On the Zodiac, F1 to F4 are the Action buttons and Enter and F10 press the stick's centre. On the TG50 type with the computer keyboard, left Alt is Blue and right Alt is Red. Its jog wheel, jog press and Back are on the side tab. Help → Hardware Keyboard Controls lists the same keys.
 
@@ -877,7 +1034,7 @@ Panning is manual.
 
 ## Storage cards
 
-The T|X, Treo 650, Tungsten T, T2, T3 and C, E2, E3, Zire 31, Zire 72, h4350, rx1950 and rx5915 take an SD card, the Zaurus a CompactFlash and an SD card, the HP 360LX a CompactFlash or PC Card, the Series 5, 5mx family and Osaris a CompactFlash card, the Geofox One a PC Card, the TG50, NX60, NX70V, NZ90, TJ25, TJ27, TJ35, TJ37 and CLIÉ T415 a Memory Stick, the NX73V and NX80V a Memory Stick and a CompactFlash card. The Z22, the Revos and the Pilots and PalmPilots take no card. The rx1950 takes cards from 32 MB to 2 GB. Format a new one as FAT16 on your computer first. The m125, m130, m500, c500, m505, m515 and m520 take one SD or MMC card, handled like the Zodiac and Dana cards in [Two-slot cards](#zodiac-and-68k-palm-cards). A card is its own thing, kept in the Cards drawer, and sits in one machine at a time. Delete a machine and its card stays in the drawer.
+The T|X, LifeDrive, Treo 600, 650, 680, 700p and 755p, Centro, Tungsten T, T2, T3, T5, C and E, E2, E3, Zire 31, 71 and 72, h4350, rx1950 and rx5915 take an SD card, the Zaurus a CompactFlash and an SD card, the HP 360LX a CompactFlash or PC Card, the Series 5, 5mx family and Osaris a CompactFlash card, the Geofox One a PC Card, the TG50, NX60, NX70V, NZ90, TJ25, TJ27, TJ35, TJ37 and CLIÉ T415 a Memory Stick, the NX73V and NX80V a Memory Stick and a CompactFlash card. The Z22, Zire 21, the Revos and the Pilots and PalmPilots take no card. The rx1950 takes cards from 32 MB to 2 GB. Format a new one as FAT16 on your computer first. The m125, m130, m500, c500, m505, m515 and m520 take one SD or MMC card, handled like the Zodiac and Dana cards in [Two-slot cards](#zodiac-and-68k-palm-cards). A card is its own thing, kept in the Cards drawer, and sits in one machine at a time. Delete a machine and its card stays in the drawer.
 
 The iPAQ 210 takes SD, SDHC and CompactFlash. Its 4, 8, 16 and 32 GB SDHC choices make FAT32 cards. Use the guest to work with files on FAT32. A Socket Low Power Ethernet adapter can go in the CompactFlash slot when it is empty.
 
@@ -1008,13 +1165,13 @@ A classic Memory Stick opens in Files only when its last write is finished; if n
 
 Internal lists the databases in the device's RAM by file name, with their type and creator, while the machine runs. Add files installs PRC and PDB files (on Linux a dropped folder installs the files in it), Export… writes the selected databases to a folder as PRC and PDB files, and Delete removes them. There are no folders, so Add folder, Cut, Copy, Paste, Rename and New folder aren't there. On Android a tap on a file selects it, and **Export** in the bottom bar saves one file under a name you choose or several into a folder. As in Applications, the Palm refuses a database that is open or in ROM.
 
-On a Palm, **Back up…** under Internal (next to Files…) writes every database in RAM as a PRC or PDB file into a new folder named "Palm backup" and the time, inside the folder you pick (on Android, named after the machine), with a `frond-palm-backup.txt` that lists them. Databases the Palm won't give up, like an open one, are listed afterwards. **Restore…** installs the PRC, PDB and PQA files in a folder you pick. If some are on the machine already, it asks whether to replace them or skip them, and it lists what it left alone and what the Palm refused, like a ROM or open database. On a DragonBall Palm, a failed Restore rolls back the selected batch. Both are hidden where the device has no Internal storage to read.
+On a Palm, **Back up…** under Internal (next to Files…) writes every database in RAM as a PRC or PDB file into a new folder named "Palm backup" and the time, inside the folder you pick (on Android, named after the machine), with a `frond-palm-backup.txt` that lists them. Databases the Palm won't give up, like an open one, are listed afterwards. It leaves out the music, photos and documents on the LifeDrive's 4 GB drive, which are saved with the machine and only take the space they use. **Restore…** installs the PRC, PDB and PQA files in a folder you pick. If some are on the machine already, it asks whether to replace them or skip them, and it lists what it left alone and what the Palm refused, like a ROM or open database. On a DragonBall Palm, a failed Restore rolls back the selected batch. Both are hidden where the device has no Internal storage to read.
 
 On an ARM Psion, Files opens its C: drive, headed **C: drive**, over the PLP link, see [Psion Revo](#psion-revo). It lists, adds files, exports, makes folders, renames and deletes, but has no Cut, Copy, Paste or Add folder. Delete takes files and empty folders.
 
 ## Connections
 
-Each device only gets the connections it really has. A control it has but Frond doesn't run yet is greyed out on both apps and every device, with "Not emulated yet" next to it. A part missing from the device is "Not on this device", one missing from the firmware image is "Not in this image", and a Frond feature that isn't there yet (Save a copy on the Zaurus) is "Not supported yet". Low-latency audio is left out where it can't apply (68k, Psion, Zodiac, Z22, Tungsten T and T2, CLIÉ TJs). The Zire 72 has no serial port, so that row isn't shown.
+Each device only gets the connections it really has. A control it has but Frond doesn't run yet is greyed out on both apps and every device, with "Not emulated yet" next to it. A part missing from the device is "Not on this device", one missing from the firmware image is "Not in this image", and a Frond feature that isn't there yet (Save a copy on the Zaurus and LifeDrive) is "Not supported yet". Low-latency audio is left out where it can't apply (68k, Psion, Zodiac, Z22, Tungsten T and T2, CLIÉ TJs). The Zire 72 has no serial port, so that row isn't shown.
 
 ### Messaging Centre
 
@@ -1129,7 +1286,7 @@ Privacy: pages are fetched by your computer or phone, from its own connection, a
 
 ### Serial port
 
-The serial port (the T|X, Tungsten C and T3, E2 and E3 connector, the TG50, the NX60, NX70V, NX73V, NX80V and NZ90 and the 68k Palms' cradle) goes to a PTY or a TCP port. Open the path with `screen` or `minicom`, or connect to the port, for example `nc 127.0.0.1 5023`. Peers get CTS, DSR and DCD while connected, RTS flow control is honoured, and bytes sent with no peer are dropped. On Android the serial port goes to another Frond through a connection.
+The serial port (the T|X, LifeDrive, Tungsten C, T3 and T5, E2 and E3 connector, the TG50, the NX60, NX70V, NX73V, NX80V and NZ90 and the 68k Palms' cradle) goes to a PTY or a TCP port. Open the path with `screen` or `minicom`, or connect to the port, for example `nc 127.0.0.1 5023`. Peers get CTS, DSR and DCD while connected, RTS flow control is honoured, and bytes sent with no peer are dropped. On Android the serial port goes to another Frond through a connection.
 
 Serial HotSync works on the E2 with pilot-link (`pilot-xfer -p /dev/pts/N -l`): put the serial port on a PTY, press HotSync in the Connections panel (Linux) or in the Connections sheet (Android) on the T|X, E2 or E3, which pulls the connector's HotSync line low for half a second like the cradle button. The Palm starts HotSync and pilot-link answers. The T|X's and E3's serial HotSync isn't tested.
 
@@ -1244,8 +1401,8 @@ Modem and phone by device:
 | Zodiac 1 and 2 | no | yes | yes, Android and Linux |
 | Tungsten T, T2, Treo 650, CLIÉ NX60, NX70V, NX73V, NX80V, NZ90, TJ25, TJ27, TJ35, TJ37, UX50, UX40, TH55, VZ90 | no | yes | no |
 | Handspring Visor Platinum, Edge, Prism, Neo, Pro, Treos | no | yes, Palm OS 3.5H | no |
-| Tungsten C | no | no | no |
-| Tungsten T3 | no | no | yes, Android and Linux |
+| Treo 600, Tungsten C and E, Zire 21 and 71 | no | no | no |
+| Tungsten T3 and T5, LifeDrive | no | no | yes, Android and Linux |
 | Tungsten E3 | no | no | no |
 | Dana, Dana Wireless | no | yes | no |
 
@@ -1329,8 +1486,8 @@ On an ARM Psion the top bar has a **Sync** button. Click it to sync the Psion’
 - Frond closes Contacts, Agenda and the other programs during sync and starts them again afterwards. If an alarm changes, Frond briefly opens and closes the updated Agenda so EPOC registers it.
 - The profile only keeps its changes once the whole sync has worked. If it fails or you cancel, the Revo and the profile both go back to how they were. Cancel is in the busy dialog on Android and on Linux. Backup, restore and file copies have the same Cancel.
 - The result line says how many went each way, for example "Contacts synced: 2 to the Psion, 5 from it, 1 deleted." A change made on both sides is kept as a copy. The Agenda line also says what it left alone.
-- Contacts map title, names, company, job title, web page, notes, both addresses and the phone and e-mail fields. The Birthday, the display name and fields Frond doesn't know stay on the Revo as they are.
-- The Agenda maps timed and untimed entries, events, anniversaries, repeats a Palm can hold (with their exceptions), alarms on timed entries, titles and notes, and private entries as secret. To-dos become tasks, with the to-do list as the category. Repeating entries a Palm can't express, entries over several days, repeating to-dos and alarms over 99 minutes, hours or days stay on the Revo, and the result line counts them.
+- Contacts map title, names, company, job title, web page, notes, birthday, both addresses and the phone and e-mail fields. The display name and fields Frond doesn't know stay on the Revo as they are.
+- The Agenda maps timed and untimed entries, events, anniversaries, repeats a Palm can hold (with their exceptions), alarms on timed entries, titles and notes, and private entries as secret. To-dos become tasks, with the to-do list as the category. Repeating entries a Palm can't express, events over several days, repeating to-dos and alarms over 99 minutes, hours or days stay on the Revo, and the result line counts them.
 - Titles and notes with formatting are read as plain text. They are kept as they are until you change the text on the Palm side, then they're written plain.
 - When updating Contacts, Frond removes obsolete copies of store data if it can verify the compacted file.
 
@@ -1362,7 +1519,7 @@ Every Palm OS device with infrared can HotSync over infrared to its Sync Manager
 
 ### Infrared keyboard
 
-Infrared keyboard (Attached) makes your keyboard a Palm Universal Wireless Keyboard, on the T|X, E2, E3, Zire 72, TG50, NX60, NX70V, NX73V, NX80V and NZ90. It needs Palm's Universal Wireless Keyboard driver 1.13 in the Palm (the infrared one, not the Bluetooth Palm Wireless Keyboard driver), which Frond doesn't include. Install it, reset when it asks, open Keyboard in Palm OS and set Status to ON. Then attach the keyboard (the Machine menu on Linux, the corner menu on Android) and type in the device window. If the driver isn't in the Palm when you attach the keyboard, Frond says so. While it's attached every key goes to the driver, arrows included, so with the driver off nothing you type reaches the Palm. Left Alt is Fn and right Alt is AltGr, and the layout follows physical US keys, so pick the matching one in the driver. F1 to F4 and Escape keep their button and power uses. The attachment is saved with the machine.
+Infrared keyboard (Attached) makes your keyboard a Palm Universal Wireless Keyboard, on the T|X, E2, E3, Zire 72, Tungsten E and T5, Zire 21 and 71, LifeDrive, TG50, NX60, NX70V, NX73V, NX80V and NZ90. It needs Palm's Universal Wireless Keyboard driver 1.13 in the Palm (the infrared one, not the Bluetooth Palm Wireless Keyboard driver), which Frond doesn't include. Install it, reset when it asks, open Keyboard in Palm OS and set Status to ON. Then attach the keyboard (the Machine menu on Linux, the corner menu on Android) and type in the device window. If the driver isn't in the Palm when you attach the keyboard, Frond says so. While it's attached every key goes to the driver, arrows included, so with the driver off nothing you type reaches the Palm. Left Alt is Fn and right Alt is AltGr, and the layout follows physical US keys, so pick the matching one in the driver. F1 to F4 and Escape keep their button and power uses. The attachment is saved with the machine.
 
 ### Palm Portable Keyboard
 
@@ -1384,6 +1541,13 @@ Identities: the T|X's address comes from its image, so two clones of one T|X ima
 
 Tested: discovery, sending a Memo or file by Bluetooth (OPP), PIN and Trusted Devices on all four, and serial (SPP) on the T|X, E2 and TG50. TG50 payload transfers aren't checked on Android. Other Bluetooth networking (LAN access, PAN) and other profiles aren't supported.
 
+
+### Replay GPS over Bluetooth
+
+On the Linux desktop, start a machine with Bluetooth and open **Connections**. Set **Bluetooth** to **GPS receiver…** and choose an NMEA replay file. When the status says the receiver is ready, turn Bluetooth on in the guest and pair with **Frond GPS** using PIN 1234. In Windows Mobile, set your map app to use the outgoing Bluetooth serial port.
+
+The replay starts when the guest opens that port. Change the Bluetooth choice to detach the receiver. Closing the machine also detaches it. See the [NMEA replay format](developer-reference.md#bluetooth-gps-replay) if you're making your own file.
+
 ## Windows and macOS
 
 The Windows installer (`Frond-*-setup.exe`) and zip are for 64-bit Windows, and the dmg is for Apple silicon and Intel Macs with macOS 15 or newer. They're made as is and I haven't tried them. They aren't signed, so Windows asks before running the installer, and on a Mac you right-click Frond and pick Open the first time. Host serial ports, the NetLib redirect, Bluetooth between machines on one computer, 68k HostLink and the debugger aren't in these builds yet.
@@ -1392,22 +1556,22 @@ The Windows installer (`Frond-*-setup.exe`) and zip are for 64-bit Windows, and 
 
 What each device has, beyond the [Devices](#devices) table. The additional CLIÉs, Acer s11, HandEra, Legend and Palm wireless models have their own [68k Palm table](#additional-68k-palm-devices). The Zodiac and the Danas are under [Device notes](#device-notes). See [Sharp Zaurus SL-C3000](#sharp-zaurus-sl-c3000) for the Zaurus and [Apple Newton](#apple-newton-and-compatible-machines) for the Newtons. The SIBO models are in their own table below. Blank means the device doesn't have it, or Frond doesn't offer it yet.
 
-| | T\|X | E2 | E3 | Zire 31 | Z22 | Zire 72 | TG50 | CLIÉ NX60, NX70V, NX73V, NX80V and NZ90 | Zodiac 1 and 2 | 68k Palms | CLIÉ T415 | Dana, Dana Wireless | Treo 650 | Tungsten T and T2 | Tungsten C | Tungsten T3 | CLIÉ TJ25, TJ27, TJ35 and TJ37 |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| Sound | yes | yes | yes | yes | speaker tones | yes | yes, see below | yes | yes | yes, piezo | yes | yes | yes | yes | yes | yes | yes on the TJ35 and TJ37, tones and alarms on the others |
-| Low-latency audio | yes | yes | yes | shorter queue | | yes | shorter queue | shorter queue | | | | | shorter queue |  | shorter queue | shorter queue | |
-| Microphone | | | | | | yes | yes | yes | | | | | yes | yes | yes, for installed apps | yes | |
-| Network | Virtual Wi-Fi, IR and Bluetooth dial-up | Virtual Wi-Fi card, IR and Bluetooth dial-up | | IR dial-up | | Virtual Wi-Fi card, IR and Bluetooth dial-up | IR and Bluetooth dial-up | IR dial-up, CF Wi-Fi card on the NX73V and NX80V | IR and Bluetooth dial-up | Direct PPP, modem and IR dial-up where supported | Direct PPP, IR dial-up | USB Wi-Fi adapter (Dana), built in (Dana Wireless), IR dial-up | GSM GPRS or Sprint 1x |  | Virtual Wi-Fi | | Virtual Wi-Fi on the TJ37, IR dial-up |
-| Serial port | yes | yes | yes | not offered | not offered | not offered | yes | yes | yes | yes | yes | not offered | yes | yes | yes | yes | not emulated yet |
-| USB HotSync | yes | yes | yes | yes | yes | yes | yes | yes | yes | m125, m130, m500, c500, m505, m515, m520 | yes | | yes | yes | yes | yes | yes |
-| Infrared beaming | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes, not the Pilots and PalmPilots without the 2 MB Upgrade | yes | yes | yes | yes | yes | yes | yes |
-| Infrared keyboard | yes | yes | yes | yes | yes | yes | yes | yes | | | | | |  | | | |
-| Mobile phone (infrared) | yes | yes | | yes | | yes | yes | yes | yes | yes | yes | yes | yes | yes | | | yes |
-| Dial-up modem | | | | | | | |  | | yes, not m100, m105 | | | |  | | | |
-| Bluetooth | yes | yes | | | | yes | yes |  | yes | | | | yes | yes | | yes | |
-| Camera | | | | | | yes | | yes, not the NX60 | | | | | yes |  | | | TJ27 and TJ37 |
-| Hold | | | | | | | yes | yes | | | | | Silent switch |  | | | yes |
-| Card | SD | SD | SD | SD | none | SD | Memory Stick, Pro | Memory Stick, CompactFlash on the NX73V and NX80V | two SD | SD or MMC on the m125, m130, m500, c500, m505, m515, m520, else none | Memory Stick | two SD or MMC | SD | SD (SDSC) | SD, up to 2 GB | SD, up to 1 GB | Memory Stick, Pro |
+| | T\|X | E2 | E3 | Zire 31 | Z22 | Zire 72 | TG50 | CLIÉ NX60, NX70V, NX73V, NX80V and NZ90 | Zodiac 1 and 2 | 68k Palms | CLIÉ T415 | Dana, Dana Wireless | Treo 600 | Treo 650 | Tungsten T and T2 | Tungsten E | Zire 21 | Zire 71 | Tungsten C | Tungsten T3 | Tungsten T5 | LifeDrive | CLIÉ TJ25, TJ27, TJ35 and TJ37 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Sound | yes | yes | yes | yes | speaker tones | yes | yes, see below | yes | yes | yes, piezo | yes | yes | yes | yes | yes | yes | buzzer tones | yes | yes | yes | yes | yes | yes on the TJ35 and TJ37, tones and alarms on the others |
+| Low-latency audio | yes | yes | yes | shorter queue | | yes | shorter queue | shorter queue | | | | | | shorter queue |  | | | | shorter queue | shorter queue | shorter queue | shorter queue | |
+| Microphone | | | | | | yes | yes | yes | | | | | not emulated yet | yes | yes | | | | yes, for installed apps | yes | | yes | |
+| Network | Virtual Wi-Fi, IR and Bluetooth dial-up | Virtual Wi-Fi card, IR and Bluetooth dial-up | | IR dial-up | | Virtual Wi-Fi card, IR and Bluetooth dial-up | IR and Bluetooth dial-up | IR dial-up, CF Wi-Fi card on the NX73V and NX80V | IR and Bluetooth dial-up | Direct PPP, modem and IR dial-up where supported | Direct PPP, IR dial-up | USB Wi-Fi adapter (Dana), built in (Dana Wireless), IR dial-up | | GSM GPRS or Sprint 1x |  | | | | Virtual Wi-Fi | | Bluetooth dial-up | Virtual Wi-Fi, Bluetooth dial-up | Virtual Wi-Fi on the TJ37, IR dial-up |
+| Serial port | yes | yes | yes | not offered | not offered | not offered | yes | yes | yes | yes | yes | not offered | not emulated yet | yes | yes | | | yes | yes | yes | yes | yes | not emulated yet |
+| USB HotSync | yes | yes | yes | yes | yes | yes | yes | yes | yes | m125, m130, m500, c500, m505, m515, m520 | yes | | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| Infrared beaming | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes, not the Pilots and PalmPilots without the 2 MB Upgrade | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| Infrared keyboard | yes | yes | yes | yes | yes | yes | yes | yes | | | | | | |  | yes | yes | yes | | | yes | yes | |
+| Mobile phone (infrared) | yes | yes | | yes | | yes | yes | yes | yes | yes | yes | yes | | yes | yes | | | | | | | | yes |
+| Dial-up modem | | | | | | | |  | | yes, not m100, m105 | | | | |  | | | | | | | | |
+| Bluetooth | yes | yes | | | | yes | yes |  | yes | | | | | yes | yes | | | | | yes | yes | yes | |
+| Camera | | | | | | yes | | yes, not the NX60 | | | | | yes, still pictures | yes |  | | | yes, still pictures | | | | | TJ27 and TJ37 |
+| Hold | | | | | | | yes | yes | | | | | Silent switch | Silent switch |  | | | | | | | not emulated yet | yes |
+| Card | SD | SD | SD | SD | none | SD | Memory Stick, Pro | Memory Stick, CompactFlash on the NX73V and NX80V | two SD | SD or MMC on the m125, m130, m500, c500, m505, m515, m520, else none | Memory Stick | two SD or MMC | SD, up to 1 GB | SD | SD (SDSC) | SD, up to 1 GB | none | SD, up to 1 GB | SD, up to 2 GB | SD, up to 1 GB | SD, up to 2 GB | SD, up to 2 GB, and a 4 GB drive inside | Memory Stick, Pro |
 
 | | Visor family | Treo 90 | Treo 180, 180g and 270 | Treo 300 |
 |---|---|---|---|---|
@@ -1419,23 +1583,39 @@ What each device has, beyond the [Devices](#devices) table. The additional CLIÉ
 | Web pages in Blazer | | | yes | yes |
 | Input | Graffiti | QWERTY | QWERTY, Graffiti on 180g | QWERTY |
 
-| | X51v | h4350 | rx1950 | rx5915 | iPAQ 210 | Microsoft Device Emulator | Zaurus | HP 360LX | Psion Revo family | Psion 5mx family | Series 5 | Osaris | Geofox One | Nokia 770 | Nokia N800 | Nokia N810 | Nokia N900 |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---| --- | --- | --- | --- |
-| Sound | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | buzzer | yes | yes | yes | yes | yes |
-| Low-latency audio | | shorter queue | shorter queue | shorter queue | shorter queue | | shorter queue | | | | | | |  |  |  |  |
-| Microphone | yes | yes | yes | yes | yes | yes | yes | | | yes | yes | | yes | yes | yes | yes | yes |
-| Network | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi, CF Ethernet | CS8900, NE2000, GSM on supported images | CF network card, IR dial-up | Serial and PC Card dial-up, PC Card Ethernet | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR, serial and PC Card dial-up | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi |
-| Serial port | ActiveSync, RAPI 1 | ActiveSync, RAPI 1 | ActiveSync | | | COM1–3, ActiveSync on COM1 | not offered | yes | yes, the dock | yes | yes | yes | yes |  |  |  |  |
-| USB HotSync | ActiveSync | not offered | ActiveSync | ActiveSync | ActiveSync, USB serial route | | PC Link | | | | | | |  |  |  |  |
-| ActiveSync over DMA | | | | | | yes | | | | | | | |  |  |  |  |
-| Infrared beaming | yes | yes | yes | | | UART2 with guest driver | yes | yes | yes | yes | yes | yes | yes |  |  |  |  |
-| Mobile phone (infrared) | | | | | | | yes | | yes | yes | yes | yes | yes |  |  |  |  |
-| Dial-up modem | | | | | | | | yes | yes | yes | yes | yes | yes |  |  |  |  |
-| Card | SD and CompactFlash | SD | SD | SD | SD, SDHC and CompactFlash | Folder share | CompactFlash and SD | CompactFlash, PC Card | none | CompactFlash | CompactFlash | CompactFlash | PC Card | RS-MMC | SD and SD | miniSD and iNAND | microSD and eMMC |
-| Bluetooth | yes | yes | | yes | OPP | | | | | | | | | yes | yes | yes | yes |
-| USB dock | | | | | flash drive, keyboard, mouse, printer | | | | | | | | |  |  |  |  |
+| | X51v | h4350 | rx1950 | rx5915 | iPAQ 210 | Microsoft Device Emulator | Zaurus SL-C series | SL-5500 | SL-6000L | HP 360LX | Psion Revo family | Psion 5mx family | Series 5 | Osaris | Geofox One | Nokia 770 | Nokia N800 | Nokia N810 | Nokia N900 |
+|---|---|---|---|---|---|---|---|---| --- |---|---|---|---|---|---| --- | --- | --- | --- |
+| Sound | yes | yes | yes | yes | yes | yes | yes | buzzer and headphones | yes | yes | yes | yes | yes | buzzer | yes | yes | yes | yes | yes |
+| Low-latency audio | | shorter queue | shorter queue | shorter queue | shorter queue | | shorter queue |  | shorter queue | | | | | | |  |  |  |  |
+| Microphone | yes | yes | yes | yes | yes | yes | SL-C700 to SL-C860 | external | yes | | | yes | yes | | yes | yes | yes | yes | yes |
+| Network | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi, CF Ethernet | CS8900, NE2000, GSM on supported images | CF network card, IR dial-up |  | Virtual Wi-Fi | Serial and PC Card dial-up, PC Card Ethernet | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR and dial-up modem | IR, serial and PC Card dial-up | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi | Virtual Wi-Fi |
+| Serial port | ActiveSync, RAPI 1 | ActiveSync, RAPI 1 | ActiveSync | | | COM1–3, ActiveSync on COM1 | SL-C700 to SL-C860 |  | yes | yes | yes, the dock | yes | yes | yes | yes |  |  |  |  |
+| USB HotSync | ActiveSync | not offered | ActiveSync | ActiveSync | ActiveSync, USB serial route | | PC Link | PC Link on 3.10 | PC Link | | | | | | |  |  |  |  |
+| ActiveSync over DMA | | | | | | yes | |  |  | | | | | | |  |  |  |  |
+| Infrared beaming | yes | yes | yes | | | UART2 with guest driver | yes |  | SIR | yes | yes | yes | yes | yes | yes |  |  |  |  |
+| Mobile phone (infrared) | | | | | | | yes |  |  | | yes | yes | yes | yes | yes |  |  |  |  |
+| Dial-up modem | | | | | | | |  |  | yes | yes | yes | yes | yes | yes |  |  |  |  |
+| Card | SD and CompactFlash | SD | SD | SD | SD, SDHC and CompactFlash | Folder share | CompactFlash and SD | CompactFlash and SD | SD, main CF and jacket CF | CompactFlash, PC Card | none | CompactFlash | CompactFlash | CompactFlash | PC Card | RS-MMC | SD and SD | miniSD and iNAND | microSD and eMMC |
+| Bluetooth | yes | yes | | yes | OPP | | |  |  | | | | | | | yes | yes | yes | yes |
+| USB dock | | | | | flash drive, keyboard, mouse, printer | | |  | read-only flash drive | | | | | | |  |  |  |  |
 
 The Psion Revo family is the Revo, Revo Plus and 618c. The Psion 5mx family is the Series 5mx, Ericsson MC218 and Series 5mx Pro.
+
+| SL-A300 | Availability |
+|---|---|
+| Storage | SD and optional CF backpack |
+| USB | PC Link file transfers with stock 1.50. |
+| Infrared | Stock driver and local infrared endpoint. Stock beaming remains unverified. |
+| Audio | Speaker and headphone playback in stock Sound Settings. Microphone input is emulated. |
+| Sessions | Saves and reopens the calibrated Qtopia launcher. |
+
+| SL-B500 and SL-5600 | Availability |
+|---|---|
+| Storage | SD and CompactFlash |
+| USB | PC Link file transfers in USB (TCP/IP) mode |
+| Audio | Speaker and headphones. The SL-5600 also records to SD in Voice Recorder. |
+| Serial and infrared | Serial and infrared endpoints |
+| Sessions | Saves the stock Qtopia session and its NAND. |
 
 | Jornada | Screen and input | RAM | Engine | Sessions |
 |---|---|---|---|---|
@@ -1479,9 +1659,13 @@ The Psion Revo family is the Revo, Revo Plus and 618c. The Psion 5mx family is t
 | Card | Memory Stick | Memory Stick | Memory Stick and Pro |
 | App audio | MP3, MIDI and ring tones | MP3, MIDI and ring tones | MP3, MIDI and ring tones |
 | Infrared beaming | contacts | contacts | contacts |
-| Bluetooth | greyed out | greyed out | discovery and contact beaming |
+| Bluetooth | discovery, pairing and contact beaming | discovery, pairing and contact beaming | discovery, pairing and contact beaming |
 | PC Link files | cable | cable | cable |
-| Printer, calls and mobile data | unavailable | unavailable | unavailable |
+| Install, backup and restore | cable | cable | cable |
+| Sync Manager | Contacts, Calendar and Tasks | Contacts, Calendar and Tasks | Contacts, Calendar and Tasks |
+| Calls, texts and picture messages | on Frond's own network | on Frond's own network | on Frond's own network |
+| Mobile data | GPRS on Frond's own network | GPRS on Frond's own network | GPRS on Frond's own network |
+| Printer | unavailable | unavailable | unavailable |
 | Camera capture and Java | unavailable | unavailable | unavailable |
 
 ### Device notes
@@ -1564,6 +1748,19 @@ For your own serial peer, choose a connection in **Serial port**. On Linux, the 
 Add a Series 3a with at least 512 KiB of RAM and choose the raw 1 MiB **3Fax ROM** in Add machine. Leave the 3-Link ROM field empty. In the guest's System screen press Psion+I, choose disk C and install `Fax3.app`. Open Fax, make a message and queue it for sending.
 
 Frond answers the call locally and saves each transmitted page as a TIFF. Open **Messaging Centre → Faxes** on desktop or Android to find and export the pages, including when the machine is stopped. On desktop, you can also open a page in your image viewer. The pages and ROM stay with a portable session. With the native runner, `--3fax-rom` attaches an image for that launch.
+
+### Nokia 9300
+
+| Feature | Availability |
+|---|---|
+| Inner and cover screens | Keyboard and cover keypad with lid switching. Backlight levels are unavailable |
+| Battery and charging | Maximum, set level or host battery |
+| Phone and mobile data | Calls, SMS, MMS and GPRS on Frond’s virtual network |
+| 9300i and 9500 Wi-Fi | Connect to Frond from the phone’s wireless LAN settings |
+| 9500 camera | Take still photos in Camera on the cover screen |
+| Audio | Speaker and microphone. Headset and earpiece routing are unavailable |
+| USB PC Link | Contacts, appointments and tasks in Sync Manager |
+| Apps, phone storage and backup | The phone’s own installer and File manager. Frond’s application, file and backup controls are unavailable |
 
 ### Psion Revo
 

@@ -1,4 +1,5 @@
 #include "DbInstaller.h"
+#include "device/ReplacementGuard.h"
 
 #include <cstring>
 
@@ -32,7 +33,12 @@ namespace {
         }
     }
 
-    DbInstaller::Result exmgrInstall(size_t bufferSize, uint8* buffer) {
+    bool permitDelete(frondDevice::ReplacementGuard& guard, UInt16 card, LocalID id) {
+        if (!(id & 1)) guard.refused = true;  // ROM
+        return guard.Permit(card, id);
+    }
+
+    DbInstaller::Result exmgrInstall(size_t bufferSize, uint8* buffer, frondDevice::ReplacementGuard* guard) {
         if (gSession->IsCpuStopped()) return DbInstaller::Result::failureInternal;
 
         size_t bytesRead = 0;
@@ -46,12 +52,19 @@ namespace {
             CALLED_GET_PARAM_VAL(UInt16, cardNo);
             CALLED_GET_PARAM_VAL(LocalID, dbID);
 
+            if (guard && !permitDelete(*guard, cardNo, dbID)) {
+                failedToOverwrite = true;
+                PUT_RESULT_VAL(Boolean, 0);
+                return;
+            }
+
             if ((dbID & 0x01) == 0) {
                 PUT_RESULT_VAL(Boolean, 1);
                 return;
             }
 
             if (DmDeleteDatabase(cardNo, dbID) == 0) {
+                if (guard) guard->deleted = true;
                 PUT_RESULT_VAL(Boolean, 1);
             } else {
                 failedToOverwrite = true;
@@ -100,35 +113,44 @@ DbInstaller::DbInstaller(size_t bufferSize, uint8* buffer)
     PreprocessDb();
 }
 
-DbInstaller::Result DbInstaller::Install() {
+DbInstaller::Result DbInstaller::Install(frondDevice::ReplacementGuard* guard) {
     if (!gSystemState.IsUIInitialized()) return Result::failureInternal;
+
+    // The manual importer can remove a same-name database on card zero.
+    const auto manual = [&]() {
+        if (guard) {
+            if (guard->refused) return Result::failedCouldNotOverwrite;
+            if (bufferSize < 78 || !memchr(buffer, 0, 32)) return Result::failureDbIsCorrupt;
+            const auto id = DmFindDatabase(0, reinterpret_cast<const Char*>(buffer));
+            if (id && !permitDelete(*guard, 0, id)) return Result::failedCouldNotOverwrite;
+        }
+        return EmFileImport::LoadPalmFile(buffer, bufferSize, kMethodHomebrew) == kError_NoError
+                   ? Result::success
+                   : Result::failureUnknownReason;
+    };
 
     if (gSystemState.OSMajorVersion() < 3) {
         logPrintfDom(logging::domainInstaller, "manually installing database");
 
-        return EmFileImport::LoadPalmFile(buffer, bufferSize, kMethodHomebrew) == kError_NoError
-                   ? Result::success
-                   : Result::failureUnknownReason;
+        return manual();
     }
 
     if (gSystemState.OSMajorVersion() == 3) {
         logPrintfDom(logging::domainInstaller, "attempting to install database via exgmgr");
-        Result result = exmgrInstall(bufferSize, buffer);
+        Result result = exmgrInstall(bufferSize, buffer, guard);
 
         // Some versions of PalmOS 3.x fail to install empty DBs. A database already there that couldn't be
         // replaced keeps its answer, as for a full one.
-        if (result == Result::success || !isEmptyDb || result == Result::failedCouldNotOverwrite ||
-            result == Result::failureDbIsOpen)
+        if (result == Result::success || (guard && result == Result::needsReboot) || !isEmptyDb ||
+            result == Result::failedCouldNotOverwrite || result == Result::failureDbIsOpen)
             return result;
 
         logPrintfDom(logging::domainInstaller, "installation via exgmgr failed, retrying manually");
-        return EmFileImport::LoadPalmFile(buffer, bufferSize, kMethodHomebrew) == kError_NoError
-                   ? Result::success
-                   : Result::failureUnknownReason;
+        return manual();
     }
 
     logPrintfDom(logging::domainInstaller, "installing database via exgmgr");
-    return exmgrInstall(bufferSize, buffer);
+    return exmgrInstall(bufferSize, buffer, guard);
 }
 
 void DbInstaller::PreprocessDb() {

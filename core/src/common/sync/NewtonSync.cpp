@@ -7,6 +7,7 @@
 #include <set>
 #include <stdexcept>
 
+#include "PimRecovery.h"
 #include "PimSync.h"
 #include "Sha256.h"
 #include "SyncManager.h"
@@ -289,6 +290,48 @@ class MergeSoup {
             nowOnNewton(dock, uint32_t(previous - 1));  // Entries modified in the same minute can follow a sync.
             changed = readIds(dock, Tag("gcid"), Tag("cids"));
         }
+        auto belongs = [&](const PimRecord& record) {
+            if (!selectedFor(soup, record)) return false;
+            if (soup.kind == PimKind::tasks && taskSoups.size() > 1) {
+                // Keep tasks in their original soup when the Newton has it.
+                const auto destination = record.extras.find(frondNewton::soupKey);
+                auto target = taskSoups.end();
+                if (destination != record.extras.end())
+                    target = taskSoups.find(std::string(destination->second.begin(), destination->second.end()));
+                if (target == taskSoups.end()) target = taskSoups.find("To Do List");
+                if (target == taskSoups.end()) target = taskSoups.begin();
+                if (soup.name != *target) return false;
+            }
+            return true;
+        };
+        PimRecovery recovery;
+        std::vector<PimRecord> records;
+        std::map<uint32_t, PimRecord> unlinked;
+        if (action == PimAction::synchronize &&
+            std::any_of(ids.begin(), ids.end(), [&](uint32_t id) { return !byId.count(id); })) {
+            std::set<int64_t> linked;
+            for (const auto& link : links) linked.insert(link.recordId);
+            require(profile.ReadPimRecords(soup.kind, false, records, error), error);
+            for (const auto& record : records)
+                if (!linked.count(record.id) && belongs(record)) recovery.Add(record);
+            const auto fields = frondNewton::conduitFields(soup.kind);
+            for (const auto id : ids) {
+                if (byId.count(id)) continue;
+                PimRecord guest;
+                if (!decode(soup, read(id), guest)) continue;
+                recovery.Consider(id, guest, [&](const PimRecord& local) {
+                    if (local.category != guest.category) return false;
+                    for (const auto& name : fields) {
+                        const auto a = local.fields.find(name);
+                        const auto b = guest.fields.find(name);
+                        if (a == local.fields.end() && b == guest.fields.end()) continue;
+                        if (a == local.fields.end() || b == guest.fields.end() || a->second != b->second) return false;
+                    }
+                    return true;
+                });
+                unlinked.emplace(id, std::move(guest));
+            }
+        }
         for (const auto id : ids) {
             const auto existing = byId.find(id);
             const bool linked = existing != byId.end();
@@ -300,6 +343,24 @@ class MergeSoup {
                 matched.insert(local.id);
                 if (fast && !changed.count(id) && !local.deleted && !local.archived &&
                     local.revision == existing->second.revision) continue;
+            }
+            if (!linked && action == PimAction::synchronize) {
+                const auto item = unlinked.find(id);
+                if (item == unlinked.end()) continue;
+                auto& guest = item->second;
+                const auto [decision, record] = recovery.Find(id, guest);
+                if (!record || decision == SyncDecision::both) {
+                    const auto added = download(id, std::move(guest), {});
+                    require(recovery.Remember(profile, added, error), error);
+                    if (record) ++counts.conflicts;
+                } else {
+                    matched.insert(record->id);
+                    if (decision != SyncDecision::defer) require(recovery.Remember(profile, record->id, error), error);
+                    if (decision == SyncDecision::handheld) download(id, std::move(guest), *record);
+                    if (decision == SyncDecision::computer) upload(*record, id, &guest.extras.at(rawKey));
+                    if (decision == SyncDecision::apply) link(id, *record, guest.extras.at(rawKey));
+                }
+                continue;
             }
             const auto raw = read(id);
             PimRecord guest;
@@ -349,20 +410,10 @@ class MergeSoup {
                 ++counts.deleted;
             }
         }
-        std::vector<PimRecord> records;
-        require(profile.ReadPimRecords(soup.kind, false, records, error), error);
-        for (const auto& record : records) {
-            if (record.archived || matched.count(record.id) || !selectedFor(soup, record)) continue;
-            if (soup.kind == PimKind::tasks && taskSoups.size() > 1) {
-                // Keep tasks in their original soup when the Newton has it.
-                const auto destination = record.extras.find(frondNewton::soupKey);
-                auto target = taskSoups.end();
-                if (destination != record.extras.end())
-                    target = taskSoups.find(std::string(destination->second.begin(), destination->second.end()));
-                if (target == taskSoups.end()) target = taskSoups.find("To Do List");
-                if (target == taskSoups.end()) target = taskSoups.begin();
-                if (soup.name != *target) continue;
-            }
+        std::vector<PimRecord> outgoing;
+        require(profile.ReadPimRecords(soup.kind, false, outgoing, error), error);
+        for (const auto& record : outgoing) {
+            if (record.archived || matched.count(record.id) || recovery.Held(record.id) || !belongs(record)) continue;
             if (action == PimAction::handheldOverwrites) {
                 require(profile.DeletePimRecord(record.id, record.revision, error), error);
                 ++counts.deleted;
@@ -403,13 +454,15 @@ class MergeSoup {
         matched.insert(local.id);
     }
 
-    void download(uint32_t id, PimRecord guest, PimRecord local) {
+    int64_t download(uint32_t id, PimRecord guest, PimRecord local) {
         if (local.id) {
             // Keep metadata and fields supplied by another conduit.
+            const auto before = local;
             local.category = guest.category;
             local.deleted = false;
             for (const auto& key : frondNewton::conduitFields(soup.kind)) local.fields.erase(key);
             local.fields.insert(guest.fields.begin(), guest.fields.end());
+            KeepEditedPim(before, local);
             for (auto& [name, raw] : guest.extras) local.extras[name] = std::move(raw);
         } else {
             local = std::move(guest);
@@ -417,6 +470,7 @@ class MergeSoup {
         require(profile.SavePimRecord(local, error), error);
         link(id, local, local.extras.at(rawKey));
         ++counts.downloaded;
+        return local.id;
     }
 
     void upload(const PimRecord& local, std::optional<uint32_t> current, const Bytes* raw = nullptr) {

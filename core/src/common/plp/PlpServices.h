@@ -20,8 +20,8 @@
 
 namespace frondPlp {
 
-constexpr int32_t errNone = 0, errNotFound = -1, errAlreadyExists = -11, errPathNotFound = -12, errInUse = -14,
-                  errEof = -25, errDisconnected = -36;
+constexpr int32_t errNone = 0, errNotFound = -1, errCancelled = -3, errAlreadyExists = -11, errPathNotFound = -12, errInUse = -14,
+                  errCorrupt = -20, errAccessDenied = -21, errEof = -25, errDisconnected = -36;
 
 struct DirEntry {
     std::string name;
@@ -92,18 +92,38 @@ class Rfsv32 final : public Server {
     void SetAttributes(const std::string& path, uint32_t set, uint32_t clear, std::function<void(int32_t)> done);
     // EPOC time, microseconds since 0 AD.
     void SetModified(const std::string& path, uint64_t modified, std::function<void(int32_t)> done);
+
+    // A folder or file taken a part at a time, by a handle the Psion holds until CloseHandle.
+    using Handle = std::function<void(int32_t, uint32_t)>;
+    void OpenDir(const std::string& path, Handle done);
+    // The next entries, errEof after the last. whole is false for a reply that was cut short.
+    void ReadDir(uint32_t handle, std::function<void(int32_t, std::vector<DirEntry>, bool whole)> done);
+    void OpenRead(const std::string& path, Handle done);
+    // Makes a file; errAlreadyExists when the name is taken.
+    void Create(const std::string& path, Handle done);
+    void Replace(const std::string& path, Handle done);
+    // Up to readChunk bytes, errEof or none at the end.
+    void ReadPart(uint32_t handle, std::function<void(int32_t, Bytes)> done);
+    // Up to readChunk bytes.
+    void WritePart(uint32_t handle, const Bytes& data, std::function<void(int32_t)> done);
+    void CloseHandle(uint32_t handle, std::function<void(int32_t)> done);
+
+    enum DriveAttribute : uint32_t { driveRom = 0x02, driveRemovable = 0x20 };
+    enum MediaAttribute : uint32_t { mediaWriteProtected = 0x08, mediaLocked = 0x20 };
     struct DriveInfo {
-        uint32_t mediaType{0};
+        uint32_t mediaType{0};  // 0 with no card in
         uint64_t size{0}, free{0};
         std::string name;
+        uint32_t driveAttributes{0}, mediaAttributes{0}, uid{0};
     };
     // drive is a letter.
     void GetDriveInfo(char drive, std::function<void(int32_t, DriveInfo)> done);
 
-    static std::vector<DirEntry> ParseDir(const Bytes& data);
+    static std::vector<DirEntry> ParseDir(const Bytes& data, bool* whole = nullptr);
 
    private:
     void Answer(const Bytes& message) override;
+    void OpenHandle(uint16_t command, uint32_t mode, const std::string& path, Handle done);
     uint16_t operation{0};
 };
 
@@ -212,6 +232,8 @@ class Host {
 
     void Start() { link.Start(clock()); }
     void Service();
+    // The next time Service has work, UINT64_MAX with none.
+    uint64_t NextServiceNs() const;
     // A link job can leave the guest running until its next request.
     void AfterGuestTime(uint64_t nanoseconds, std::function<void()> done);
 

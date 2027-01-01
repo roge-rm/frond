@@ -78,16 +78,17 @@ The full manual is [Using Frond](doc/using-frond.md).
 | Family | Models |
 |---|---|
 | Palm | Pilot 1000 and 5000, PalmPilot Personal and Professional, 2 MB Upgrade, III, IIIx, IIIe, IIIxe, IIIc, V, Vx, VII, VII EZ, VIIx, m100, m105, m125, m130, m500, m505, m515, m520, i705 |
-| Palm Tungsten, Zire, Treo and T\|X | Tungsten T, T2, T3, C, E2, E3 and W, Zire 31 and 72, Z22, Treo 650, T\|X |
+| Palm Tungsten, Zire, Treo and T\|X | Tungsten T, T2, T3, T5, C, E, E2, E3 and W, Zire 21, 31, 71 and 72, Z22, Treo 600, 650, 680, 700p and 755p, Centro, T\|X, LifeDrive |
 | Handspring | Visor, Visor Deluxe, Solo, Platinum, Edge, Prism, Neo and Pro, Treo 90, 180, 180g, 270 and 300 |
 | Sony CLIÉ | S300, S320, S360, SJ22, SJ33, SL10, T415, T600C, T615C, T625C, T650C, T675C, N600C, N610C, N700C, N710C, N770C, NR70, NR70V, NX60, NX70V, NX73V, NX80V, NZ90, TG50, TH55, TJ25, TJ27, TJ35, TJ37, UX40, UX50, VZ90 |
 | Other Palm OS | AlphaSmart Dana and Dana Wireless, Tapwave Zodiac 1 and 2, IBM WorkPad c500, HandEra 330, TRGpro, Acer s11, Legend P168 |
 | Windows Mobile | Dell Axim X51v, HP iPAQ 210, h4350, rx1950 and rx5915, Microsoft Device Emulator (Pocket PC 2003 SE to Windows Mobile 6.5.3) |
-| Windows CE | HP 360LX, HP Jornada 720, 728 and 820 |
+| Windows CE | Casio Cassiopeia BE-300, HP 360LX, HP Jornada 720, 728 and 820 |
 | Psion SIBO | Series 3, 3a, 3c and 3mx, Siena, Workabout and Workabout MX, Acorn Pocket Book and Pocket Book II |
 | Psion EPOC | Series 5, 5mx, 5mx Pro and 7, Revo, Revo Plus (Diamond Mako), Revo 618c, netBook, netPad, Ericsson MC218, Oregon Osaris, Geofox One |
-| Sony Ericsson | P800, P900 and P910i, as organisers |
-| Sharp Zaurus | SL-C1000, SL-C3000, SL-C3100 and SL-C3200 |
+| Sony Ericsson | P800, P900 and P910i |
+| Sharp Zaurus | SL-5500, SL-A300, SL-B500 (SL-5600), SL-6000L, SL-C700, SL-C750, SL-C760, SL-C860, SL-C1000, SL-C3000, SL-C3100 and SL-C3200 |
+| Nokia Series 80 | 9300, 9300i and 9500 |
 | Nokia Maemo | 770, N800, N810 and N900 |
 | Apple Newton | MessagePad, MessagePad 100, 110, 120, 130, 2000 and 2100, eMate 300, Sharp ExpertPad PI-7000, Siemens NotePhone, Motorola Marco |
 | Magic Cap | Sony Magic Link PIC-2000 and Motorola Envoy |
@@ -101,7 +102,7 @@ What you get depends on the device.
 | | |
 |---|---|
 | [Machines](doc/using-frond.md#running-a-machine) | Saves where you left off. Each machine has its own settings, and you can duplicate, export and import it |
-| [Engines](doc/using-frond.md#engines) | Exact runs the device exactly. Fast, on the ARM devices and the SIBO Psions, is for slower computers and phones |
+| [Engines](doc/using-frond.md#engines) | Exact runs the device exactly. Fast is for slower computers and phones, on the SIBO Psions and most ARM devices |
 | [Controls](doc/using-frond.md#buttons-keys-and-controllers) | The device's own buttons and silkscreen, your keyboard or a game controller |
 | [Apps](doc/using-frond.md#apps) | Install PRC, PDB, CAB and SIS files, launch, export and delete apps |
 | [Storage](doc/using-frond.md#storage-cards) | SD, Memory Stick, CompactFlash, PC Card, Psion SSD and Visor Springboard modules, with a file manager |

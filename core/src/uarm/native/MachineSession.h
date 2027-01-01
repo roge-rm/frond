@@ -35,7 +35,7 @@ namespace frondNative {
 // (a v1 file's change counter) it was opened at. `takenOut` are card
 // files a take-out left in the folder for the frontend to move; a save doesn't remove them.
 struct SlotCards {
-    bool sdProtected{}, sd2Protected{}, cfProtected{};
+    bool sdProtected{}, sd2Protected{}, cfProtected{}, jacketCfProtected{};
     std::array<uint8_t, frondMachine::identityBytes> msIdentity{};
     uint64_t msChanges{};
     std::vector<std::string> takenOut;
@@ -253,8 +253,8 @@ struct MachineSave {
     std::vector<std::filesystem::path> temps;
     std::vector<std::string> keep;
     // sd2: the second SD slot's card, in sdCardStore(1); `second` when this save has one.
-    SdSave sd, nand, sd2;
-    bool saved{}, published{}, second{}, publishMicrodrive{};
+    SdSave sd, nand, sd2, jacketCf;
+    bool saved{}, published{}, second{}, jacket{}, publishMicrodrive{};
     std::string microdriveRedo;
     // With no card journal or copy, finishSdSave is only folder work and runs on the worker.
     bool sdFinished{}, sdFinishOk{}, sd2Finished{}, sd2FinishOk{};
@@ -305,6 +305,7 @@ inline bool beginMachineSave(const std::filesystem::path& path, SoC& soc, Machin
     auto& sd = out.sd;
     auto& nand = out.nand;
     auto& sd2 = out.sd2;
+    auto& jacket = out.jacketCf;
     fillState(soc, contents);
     if (out.publishMicrodrive) {
         const auto& token = out.microdriveRedo.empty() ? microdriveGeneration() : out.microdriveRedo;
@@ -321,6 +322,7 @@ inline bool beginMachineSave(const std::filesystem::path& path, SoC& soc, Machin
         abandonSdSave(sd);
         abandonSdSave(nand);
         abandonSdSave(sd2);
+        abandonSdSave(jacket);
         if (!out.microdriveRedo.empty())
             frondSession::removePath(microdriveJournal::path(folder, out.microdriveRedo));
         return false;
@@ -374,6 +376,16 @@ inline bool beginMachineSave(const std::filesystem::path& path, SoC& soc, Machin
         contents.media.push_back(std::move(media));
         out.second = true;
     }
+    if (soc.GetDeviceType() == deviceTypeTosa && sdCardStore(2).initialized()) {
+        auto& tosa = static_cast<SocPXA&>(soc);
+        frondMachine::Media media;
+        if (!beginSdSave(folder, media, tosa.TosaJacketCfInserted(), jacket,
+                         frondMachine::kindJacketCf, slotCards().jacketCfProtected))
+            return fail("the jacket CF card save could not start");
+        temps.emplace_back();
+        contents.media.push_back(std::move(media));
+        out.jacket = true;
+    }
     if (saveTimingWanted())
         std::cerr << "save timing: machine state " << stateMs << " ms, card and NAND step 1 "
                   << saveTimingMs(started) - stateMs << " ms" << std::endl;
@@ -383,6 +395,7 @@ inline bool beginMachineSave(const std::filesystem::path& path, SoC& soc, Machin
     // From here the guest's card and NAND writes are noted, for step 3 to carry onto the saved files.
     sdCardTrackWrites(true);
     sdCardStore(1).trackWrites(true);
+    if (out.jacket) sdCardStore(2).trackWrites(true);
     if (auto* chip = soc.GetNand()) nandTrackWrites(chip, true);
     return true;
 }
@@ -391,7 +404,7 @@ inline bool beginMachineSave(const std::filesystem::path& path, SoC& soc, Machin
 inline void writeMachineSave(MachineSave& save) {
     save.published = false;
     save.saved = false;
-    for (auto* store : {&save.nand, &save.sd, &save.sd2}) {
+    for (auto* store : {&save.nand, &save.sd, &save.sd2, &save.jacketCf}) {
         if (store->fullPending && !writeFull(save.folder, *store)) {
             std::cerr << "save: a card or NAND copy could not be written in " << save.folder << std::endl;
             return;
@@ -420,16 +433,19 @@ inline bool finishMachineSave(MachineSave& save, SoC& soc) {
     // Noting writes ends with this save, whichever way it goes.
     struct StopTracking {
         NAND* chip;
+        bool jacket;
         ~StopTracking() {
             sdCardTrackWrites(false);
             sdCardStore(1).trackWrites(false);
+            if (jacket) sdCardStore(2).trackWrites(false);
             if (chip) nandTrackWrites(chip, false);
         }
-    } stop{soc.GetNand()};
+    } stop{soc.GetNand(), save.jacket};
     // The full copies are written; their pins go here, before the stores move.
     save.sd.fullPin.reset();
     save.nand.fullPin.reset();
     save.sd2.fullPin.reset();
+    save.jacketCf.fullPin.reset();
     if (!save.published) {
         if (!save.copiedSsds.empty()) {
             std::error_code ec;
@@ -438,6 +454,7 @@ inline bool finishMachineSave(MachineSave& save, SoC& soc) {
         abandonSdSave(save.sd);
         abandonSdSave(save.nand);
         abandonSdSave(save.sd2);
+        abandonSdSave(save.jacketCf);
         if (!save.microdriveRedo.empty())
             frondSession::removePath(microdriveJournal::path(folder, save.microdriveRedo));
         std::cerr << "save: the session file could not be written in " << folder << std::endl;
@@ -468,6 +485,7 @@ inline bool finishMachineSave(MachineSave& save, SoC& soc) {
         afterSdPublish(folder, save.sd2.kind);
     else if (second)
         std::fprintf(stderr, "frond: saved, but the second card file is still to be finished\n");
+    if (save.jacket) finished = completeSdSave(folder, save.jacketCf) && finished;
     if (saveTimingWanted()) std::cerr << "save timing: card and NAND step 3 " << saveTimingMs(finishing) << " ms" << std::endl;
     if (!save.saved)
         std::cerr << "save: the session file is written, but a card file could not be renamed or an unused one removed in "
@@ -494,7 +512,7 @@ inline bool attachFolderMedia(const frondSession::Contents& contents, const std:
             char id[SD_CARD_ID_MAX_LEN + 1]{};
             std::memcpy(id, media.identity.data(), SD_CARD_ID_MAX_LEN);
             if (!cardStore(media.kind).initializeFromFile((folder / media.name).c_str(), media.physicalSize,
-                                                          frondSdFile::headerBytes, id, media.kind == frondMachine::kindCf))
+                                                          frondSdFile::headerBytes, id, frondMachine::compactFlashKind(media.kind)))
                 return false;
         }
     }

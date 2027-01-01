@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "IrKeyboard.h"
 #include "SoC.h"
 #include "UsbHostHooks.h"
 #include "pace_patch.h"
@@ -25,6 +26,29 @@ class SocTungstenT final : public SoC, public RomPace {
     uint64_t Run(uint64_t maxCycles, uint64_t cyclesPerSecond) override;
     void Reset() override;
     void HardReset() override;
+    // The Palm Universal Wireless Keyboard on the infrared port, refused while a host infrared link has it.
+    bool KeyboardAttached() const override { return irKeyboard.Attached(); }
+    void AttachKeyboard(bool value) override;
+    bool KeyboardKey(uint8_t code, bool down) override;
+    void ReleaseKeyboard() override { irKeyboard.ReleaseAll(); }
+    bool HeadphonesSupported() const override { return board.jack; }
+    bool HeadphonesIn() const override { return headphones; }
+    bool SetHeadphones(bool in) override;
+    bool SetTreoMessaging(std::shared_ptr<frondRadio::MessagingRouter> router,
+                          std::shared_ptr<frondRadio::MmsService> mms, std::string_view number,
+                          frondRadio::MessagingCapabilities capabilities);
+    std::string PhoneState() const;
+    bool SetPhonePower(bool on);
+    bool SetPhoneSim(bool in);
+    bool SetPhoneSignal(unsigned signal);
+
+    // The Treo 600's ringer switch, on at silent.
+    bool HoldSwitchSupported() const override { return board.treo600; }
+    bool HoldSwitchOn() const override { return machine->silent(); }
+    bool SetHoldSwitch(bool on) override;
+    bool TreoKeyboardLight() const { return lcdOn && machine->keyboardLight(); }
+    bool BatterySupported() const override { return board.battery; }
+    bool SetBattery(const BatteryPower& value) override;
     bool SliderOpen() const;
     void SetSliderOpen(bool open);
     bool Save() override;
@@ -97,6 +121,7 @@ class SocTungstenT final : public SoC, public RomPace {
     void RestorePeripheralLinks(bool checkpoint);
     std::unique_ptr<Omap1510> NewMachine();
     uint64_t ServiceUsb(uint64_t cycle);
+    void ServiceKeyboard();
     void DisarmMicrophone();
     void FenceMicrophone(bool on);
     void PumpInput(uint64_t now);
@@ -112,15 +137,21 @@ class SocTungstenT final : public SoC, public RomPace {
     const uint32_t flashVirtualBase;
     const size_t norBytes;
     std::vector<uint8_t> firmware;
+    // The ROM the Treo 600's boot code unpacks from its flash and runs at flashVirtualBase. The others run the flash.
+    std::vector<uint8_t> unpackedRom;
+    const std::vector<uint8_t>& Rom() const { return board.treo600 ? unpackedRom : firmware; }
     std::unique_ptr<Omap1510> machine;
     std::unique_ptr<SerialPort> serialPort;
     std::unique_ptr<InfraredPort> infraredPort;
     UsbHostHooks usbHost{};
     unsigned serialCheckpoints = 0;
-    bool usbCable = false, sdProtected = false;
+    IrKeyboard irKeyboard;
+    bool usbCable = false, sdProtected = false, headphones = false;
     std::array<uint16_t, width * height> rgb565{};
     std::array<uint32_t, width * height> pixels{};
+    Omap1510::LcdFrame lastFrame;
     std::array<uint64_t, keyIdCount> keyNextEdge{};
+    uint64_t optionSettled{};
     Omap1510::Access fault{};
     AudioInputSource microphone{};
     unsigned microphoneFences = 0;

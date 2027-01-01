@@ -6,6 +6,7 @@
 #include <ctime>
 #include <stdexcept>
 
+#include "PimMerge.h"
 #include "Sha256.h"
 
 namespace frondSync {
@@ -898,13 +899,15 @@ bool EpocAgenda::Map(const Entry& e, PimRecord& r) const {
         return true;
     }
     r.kind = PimKind::calendar;
-    if (e.startDate != e.endDate || e.startDate > lastPalmDay) return false;
+    const bool later = e.type == appointment && !(e.flags & (dayNote | repeats)) && e.endDate > e.startDate;
+    if ((e.startDate != e.endDate && !later) || e.startDate > lastPalmDay || e.endDate > lastPalmDay) return false;
     r.fields["date"] = DateText(e.startDate);
     const bool timed = e.type == appointment && !(e.flags & dayNote);
     if (timed) {
-        if (e.startTime >= 1440 || e.endTime >= 1440 || e.endTime < e.startTime) return false;
+        if (e.startTime >= 1440 || e.endTime >= 1440 || (e.endTime < e.startTime && !later)) return false;
         r.fields["startTime"] = TimeText(e.startTime);
         r.fields["endTime"] = TimeText(e.endTime);
+        if (later) r.fields["endDate"] = DateText(e.endDate);
     } else {
         r.fields["startTime"] = "";
         r.fields["endTime"] = "";
@@ -1043,12 +1046,16 @@ bool EpocAgenda::SetText(Entry& e, const std::string& title, const std::string* 
 bool EpocAgenda::ApplyCalendar(const PimRecord& r, const Entry& before, Entry& e, PutNote& note) const {
     uint16_t date;
     if (!ParseDate(Field(r, "date"), date)) return false;
-    const std::string start = Field(r, "startTime"), end = Field(r, "endTime");
+    // One that repeats ends on the same day here.
+    uint16_t last = date;
+    const bool later = PimEndsLater(r) && Number(r, "repeatType", 0) == 0 && ParseDate(Field(r, "endDate"), last) && last <= lastPalmDay;
+    if (!later) last = date;
+    const std::string start = Field(r, "startTime"), end = later ? Field(r, "endTime") : PimDayEnd(r);
     const bool timed = !start.empty();
     uint16_t from = 0, to = 0;
     if (timed) {
         if (!ParseTime(start, from)) return false;
-        if (!ParseTime(end, to) || to < from) to = from;
+        if (!ParseTime(end, to) || (to < from && !later)) to = from;
     }
     const bool repeat = r.fields.count("repeatType") && Number(r, "repeatType", 0) != 0;
     Repeat rule;
@@ -1069,7 +1076,8 @@ bool EpocAgenda::ApplyCalendar(const PimRecord& r, const Entry& before, Entry& e
         made.extension = e.extension;
         e = std::move(made);
     }
-    e.startDate = e.endDate = date;
+    e.startDate = date;
+    e.endDate = e.type == appointment ? last : date;
     if (e.type == appointment) {
         if (timed) {
             e.flags &= uint16_t(~(dayNote | dateOnly));
@@ -1281,6 +1289,7 @@ void EpocAgenda::ApplyMapped(const PimRecord& from, PimRecord& to, const std::se
                                                "repeatWeekStart", "exceptions", "summary", "note"};
     static const char* const taskKeys[] = {"dueDate", "priority", "complete", "summary", "note"};
     std::map<std::string, std::string> alarm;
+    const auto before = to;
     if (from.kind == PimKind::tasks) {
         for (const auto* k : taskKeys) to.fields.erase(k);
         // A task filed under a category with no to-do list of its name keeps it.
@@ -1297,14 +1306,39 @@ void EpocAgenda::ApplyMapped(const PimRecord& from, PimRecord& to, const std::se
     for (const auto& [k, v] : alarm) to.fields[k] = v;
     to.kind = from.kind;
     to.secret = from.secret;
+    if (from.kind == PimKind::tasks) {
+        if (Field(to, "dueDate").empty() && to.fields.count("dueTime")) to.fields["dueTime"] = "";
+    } else if (!from.fields.count("endDate") && before.fields.count("endDate")) {
+        // Only a repeating event has its end cut to the day here.
+        if (from.fields.count("repeatType") || Field(from, "startTime").empty()) KeepPimEnd(before, to);
+        else to.fields["endDate"] = "";
+    }
 }
+
+namespace {
+class AgendaBook final : public PimBook {
+   public:
+    explicit AgendaBook(EpocAgenda& book) : book(book), lists(book.ListNames()) {}
+    bool Put(uint32_t id, const PimRecord& record, uint32_t& newId, std::string& hash, std::string& error) override {
+        return book.Put(id, record, newId, hash, error);
+    }
+    bool Remove(uint32_t id, std::string&) override { return book.Remove(id), true; }
+    void Take(const PimGuest& from, PimRecord& to) const override { EpocAgenda::ApplyMapped(from.record, to, &lists); }
+    bool Has(uint32_t id) const override { return book.Has(id); }
+
+   private:
+    EpocAgenda& book;
+    const std::set<std::string> lists;  // as they were before the merge
+};
+}  // namespace
 
 bool EpocAgendaSync::Finish(std::string& error) {
     if (!ran) return true;
     ran = false;
     const PimKind kinds[2] = {PimKind::calendar, PimKind::tasks};
     for (int k = 0; k < 2; ++k)
-        if (actions[k] != PimAction::skip && !profile.FinishPimAction(deviceKey, kinds[k], actions[k], error)) return false;
+        // An overwrite isn't done while part of it waits.
+        if (actions[k] != PimAction::skip && !(judge && judge->Receipt(kinds[k]).deferred) && !profile.FinishPimAction(deviceKey, kinds[k], actions[k], error)) return false;
     return true;
 }
 
@@ -1315,6 +1349,8 @@ bool EpocAgendaSync::Run(const Bytes& in, Bytes& out, PimSyncCounts& counts, std
     alarmsChanged = false;
     const PimKind kinds[2] = {PimKind::calendar, PimKind::tasks};
     for (int k = 0; k < 2; ++k) actions[k] = profile.GetPimAction(deviceKey, kinds[k]);
+    if (judge)
+        for (int k = 0; k < 2; ++k) actions[k] = judge->Action(kinds[k], actions[k]);
     if (actions[0] == PimAction::skip && actions[1] == PimAction::skip) return true;
     EpocAgenda book;
     std::string why;
@@ -1352,118 +1388,17 @@ bool EpocAgendaSync::Run(const Bytes& in, Bytes& out, PimSyncCounts& counts, std
                 links[k].clear();
             }
         const auto items = book.Items();
-        const auto listNames = book.ListNames();
+        AgendaBook there(book);
+        SyncJudge none;
         for (int k = 0; k < 2; ++k) {
             const PimAction action = actions[k];
             if (action == PimAction::skip) continue;
             const PimKind kind = kinds[k];
             const std::string linkScope = scope + "/agenda/" + PimKindName(kind);
-            std::map<uint32_t, EpocAgenda::Item> guests;
+            std::map<uint32_t, PimGuest> guests;
             for (const auto& item : items)
-                if (item.record.kind == kind) guests.emplace(item.uid, item);
-            std::set<int64_t> matched;
-
-            auto saveIncoming = [&](const EpocAgenda::Item& guest, PimRecord local) {
-                EpocAgenda::ApplyMapped(guest.record, local, &listNames);
-                local.deleted = false;
-                check(profile.SavePimRecord(local, error));
-                check(profile.SavePimLink(linkScope, {guest.uid, local.id, local.revision, guest.hash}, error));
-                matched.insert(local.id);
-                ++counts.downloaded;
-            };
-            auto removeGuest = [&](uint32_t id) {
-                book.Remove(id);
-                check(profile.RemovePimLink(linkScope, id, error));
-                ++counts.deleted;
-            };
-            auto push = [&](const PimRecord& local, uint32_t id, const std::string* current) {
-                uint32_t newUid = 0;
-                std::string hash;
-                check(book.Put(id, local, newUid, hash, error));
-                if (!newUid) return;
-                check(profile.SavePimLink(linkScope, {newUid, local.id, local.revision, hash}, error));
-                if (!current || *current != hash) ++counts.uploaded;
-            };
-
-            for (const auto& [id, guest] : guests) {
-                auto link = links[k].find(id);
-                if (link == links[k].end()) {
-                    if (action == PimAction::desktopOverwrites) {
-                        book.Remove(id);
-                        ++counts.deleted;
-                    } else {
-                        saveIncoming(guest, PimRecord{});
-                    }
-                    continue;
-                }
-                const auto record = profile.FindPimRecord(link->second.recordId);
-                if (!record) throw std::runtime_error("Missing mapped profile record");
-                const auto& local = *record;
-                const bool guestChanged = guest.hash != link->second.guestHash;
-                const bool localChanged = local.revision != link->second.revision;
-                const bool gone = local.deleted || local.archived;
-                matched.insert(local.id);
-                if (action == PimAction::desktopOverwrites) {
-                    if (gone) removeGuest(id);
-                    else push(local, id, &guest.hash);
-                } else if (action == PimAction::handheldOverwrites) {
-                    if (guestChanged || localChanged || gone) saveIncoming(guest, local);
-                } else if (!guestChanged) {
-                    if (gone) removeGuest(id);
-                    else if (localChanged) push(local, id, &guest.hash);
-                } else if (!localChanged || gone) {
-                    saveIncoming(guest, local);
-                } else {
-                    PimRecord projected = local;
-                    EpocAgenda::ApplyMapped(guest.record, projected, &listNames);
-                    if (projected.fields == local.fields && projected.secret == local.secret &&
-                        projected.category == local.category) {
-                        check(profile.SavePimLink(linkScope, {id, local.id, local.revision, guest.hash}, error));
-                        continue;
-                    }
-                    // Both changed: the Psion's version becomes a new profile record, the profile's goes over as
-                    // a new entry.
-                    PimRecord copy = local;
-                    copy.id = 0;
-                    copy.revision = 0;
-                    saveIncoming(guest, copy);
-                    matched.erase(local.id);
-                    ++counts.conflicts;
-                }
-            }
-            for (const auto& [id, link] : links[k]) {
-                if (guests.count(id)) continue;
-                if (book.Has(id)) {
-                    // Still on the Psion but no longer mapped: both sides stay as they are.
-                    matched.insert(link.recordId);
-                    continue;
-                }
-                const auto record = profile.FindPimRecord(link.recordId);
-                if (!record) throw std::runtime_error("Missing mapped profile record");
-                const bool gone = record->deleted || record->archived;
-                if (!gone && (action == PimAction::desktopOverwrites ||
-                              (action == PimAction::synchronize && record->revision != link.revision))) {
-                    check(profile.RemovePimLink(linkScope, id, error));
-                    continue;
-                }
-                if (!gone) {
-                    check(profile.DeletePimRecord(record->id, record->revision, error));
-                    ++counts.deleted;
-                }
-                check(profile.RemovePimLink(linkScope, id, error));
-                matched.insert(record->id);
-            }
-            std::vector<PimRecord> records;
-            check(profile.ReadPimRecords(kind, false, records, error));
-            for (const auto& record : records) {
-                if (record.archived || matched.count(record.id)) continue;
-                if (action == PimAction::handheldOverwrites) {
-                    check(profile.DeletePimRecord(record.id, record.revision, error));
-                    ++counts.deleted;
-                } else {
-                    push(record, 0, nullptr);
-                }
-            }
+                if (item.record.kind == kind) guests.emplace(item.uid, PimGuest{item.record, item.hash});
+            check(MergePim(profile, kind, action, linkScope, links[k], guests, there, judge ? *judge : none, counts, error));
         }
         ran = true;
         if (book.Changed() && !book.Save(out, error)) throw std::runtime_error(error);

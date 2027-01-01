@@ -23,7 +23,7 @@ struct Cx3110x {
             return receiveFrame(bytes, size, channel, now);
         };
         accessPoint.ethernetOut = [this](const uint8_t* bytes, size_t size) {
-            if (router) router->Input(bytes, size, clockNs);
+            if (router && !hostPaused) router->Input(bytes, size, clockNs);
         };
     }
 
@@ -40,6 +40,25 @@ struct Cx3110x {
         router = std::move(network);
         routerPoll = clockNs;
         return true;
+    }
+
+    bool isPowered() const { return powered; }
+    bool isSelected() const { return selected; }
+
+    void pauseHost(bool paused) { hostPaused = paused; }
+    void setClock(uint64_t now) { clockNs = now; }
+
+    template <class A> void state(A& a) {
+        accessPoint.state(a);
+        stateQueue(a, packets, maxPackets, [&](auto& packet) { a.DoVector(packet, maxTransfer); });
+        stateQueue(a, dmaInput, maxTransfer / 2, [&](auto& word) { a.Do16(word); });
+        a.DoVector(writeBytes, maxTransfer);
+        a.Do64(clockNs).Do64(scanDone).Do32(scanFrequency).Do32(enabledInterrupts).Do32(interrupts)
+            .Do32(uploaded).Do32(channel).Do32(address).Do32(position).Do32(rxPosition).Do16(dmaLength)
+            .DoBool(powered).DoBool(selected).DoBool(running).DoBool(header).DoBool(directionRead)
+            .DoBool(readLength);
+        a.Require(address <= 0x7f && position <= maxTransfer &&
+                  (packets.empty() ? rxPosition == 0 : rxPosition <= packets.front().size()), "CX3110x transfer");
     }
 
     void setPins(bool power, bool select, uint64_t now) {
@@ -105,7 +124,8 @@ struct Cx3110x {
     bool irq() const { return powered && (interrupts & enabledInterrupts); }
 
     uint64_t deadlineNs() const {
-        return listening() ? std::min({scanDone, routerPoll, accessPoint.nextEvent(true)}) : scanDone;
+        return listening() ? std::min({scanDone, hostPaused ? UINT64_MAX : routerPoll,
+                                       accessPoint.nextEvent(true)}) : scanDone;
     }
 
     void tick(uint64_t now) {
@@ -120,7 +140,7 @@ struct Cx3110x {
             queue(std::move(scanComplete));
         }
         if (!listening()) return;
-        if (now >= routerPoll) {
+        if (!hostPaused && now >= routerPoll) {
             routerPoll = now + 1000000;
             router->Poll(now);
             std::vector<uint8_t> ethernet;
@@ -154,7 +174,16 @@ struct Cx3110x {
     unsigned channel = 0, address = 0, position = 0, rxPosition = 0;
     uint16_t dmaLength = 0;
     bool powered = false, selected = false, running = false;
-    bool header = false, directionRead = false, readLength = true;
+    bool header = false, directionRead = false, readLength = true, hostPaused = false;
+
+    template <class A, class T, class Item>
+    static void stateQueue(A& a, std::deque<T>& queue, uint32_t limit, Item item) {
+        uint32_t size = queue.size();
+        a.Do32(size);
+        a.Require(size <= limit, "CX3110x queue length");
+        if constexpr (A::loading) queue.resize(a.ok() ? size : 0);
+        for (auto& entry : queue) item(entry);
+    }
 
     void resetFifos() {
         packets.clear();
@@ -308,6 +337,12 @@ struct Cx3110x {
                 std::vector<uint8_t> response(controlHeader + (type == 10 ? 0x4c : 0));
                 std::copy_n(bytes, controlHeader, response.begin());
                 store16(response, 2, response.size() - controlHeader);
+                if (type == 10) {
+                    // The statistics record carries the low 32 bits of the radio clock in microseconds.
+                    const uint32_t tsf = clockNs / 1000;
+                    store16(response, controlHeader + 0x18, tsf & 0xffff);
+                    store16(response, controlHeader + 0x1a, tsf >> 16);
+                }
                 queue(std::move(response));
             }
             return;

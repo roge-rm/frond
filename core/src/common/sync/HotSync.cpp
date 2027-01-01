@@ -4,6 +4,7 @@
 #include <ctime>
 #include <random>
 
+#include "../device/PalmDevice.h"
 #include "PalmConduit.h"
 #include "Sha256.h"
 
@@ -150,12 +151,12 @@ struct Session {
         int index = 0;
         for (const auto& item : items) {
             Progress(index++, item.dbName);
-            std::string why;
-            if (InstallOne(item, why)) {
+            std::string why, note;
+            if (InstallOne(item, why, note)) {
                 ++result.installed;
-                if (!profile.FinishInstall(item.id, true, "Installed"))
+                if (!profile.FinishInstall(item.id, true, "Installed" + note))
                     throw Failure("Could not update the install queue");
-                Log("Installed " + item.dbName);
+                Log("Installed " + item.dbName + note);
             } else {
                 ++result.installFailed;
                 Log("Not installed " + item.dbName + ": " + why);
@@ -167,7 +168,8 @@ struct Session {
         Progress(index, "");
     }
 
-    bool InstallOne(const InstallItem& item, std::string& why) {
+    // note gets what of the file the handheld doesn't have now.
+    bool InstallOne(const InstallItem& item, std::string& why, std::string& note) {
         Bytes file;
         PalmDb db;
         if (!profile.LoadInstall(item.id, file) || !PalmDb::Read(file, db, why)) {
@@ -175,42 +177,55 @@ struct Session {
             return false;
         }
         if (!Installable(db, why)) return false;
+        if (OnlyEmptyResources(db)) return why = db.name + " has only empty resources, which the handheld doesn't take.", false;
         const auto ram = ListRam();
         const auto existing = std::find_if(ram.begin(), ram.end(), [&](const DbInfo& entry) { return entry.name == db.name; });
         PalmDb original;
         std::string recovery;
+        bool archived = false;
         if (existing != ram.end()) {
-            if (!SaveRecovery(*existing, original, recovery, why)) {
+            if (!SaveRecovery(*existing, original, recovery, why, &archived)) {
                 why = "Could not save a recovery copy: " + why;
                 return false;
             }
-            if (!Installable(original, why)) return false;
             const int removed = dlp.DeleteDB(0, db.name);
             if (removed)
-                return why = removed < 0 ? dlp.LinkError() : "Could not replace it: " + DlpErrorText(uint16_t(removed)), false;
+                return why = removed < 0 ? dlp.LinkError() + ". Recovery backup: " + recovery
+                                         : "Could not replace it: " + DlpErrorText(uint16_t(removed)), false;
         }
         if (!WriteDatabase(db, why)) {
             if (!recovery.empty()) {
                 if (link.error.empty()) {
                     std::string restoreError;
-                    if (WriteDatabase(original, restoreError)) why += ". Restored the previous copy";
-                    else why += ". Could not restore the previous copy: " + restoreError;
+                    // One the handheld can't take back stays in the recovery backup.
+                    if (Installable(original, restoreError) && WriteDatabase(original, restoreError)) {
+                        why += ". Restored the previous copy";
+                        const bool less = archived || std::any_of(original.records.begin(), original.records.end(),
+                                                                  [&](const PalmRecord& r) { return !WritesEntry(original, r); });
+                        if (less) why += original.Resource() ? " without its empty resources" : " without its deleted and archived records";
+                    } else why += ". Could not restore the previous copy: " + restoreError;
                 }
                 why += ". Recovery backup: " + recovery;
             }
             return false;
         }
         if (db.attributes & dbResetAfterInstall) result.reset = true;
+        if (const auto empty = EmptyResources(db); !empty.empty()) note = " without its empty resources: " + empty;
+        if (RepeatedIds(db)) note += ". " + item.fileName + " has repeated IDs, the handheld kept one of each";
         return true;
     }
 
     bool Installable(const PalmDb& db, std::string& why) const {
-        if (db.appInfo.size() > 0xffff || db.sortInfo.size() > 0xffff)
-            return why = "The database has a block over 64 KB.", false;
-        for (const auto& r : db.records)
-            if (r.data.size() > 0xffff - 10 || (sys.maxRecordSize && r.data.size() > sys.maxRecordSize))
-                return why = "A record or resource is too large for this handheld.", false;
-        return true;
+        const uint32_t told = sys.maxRecordSize ? sys.maxRecordSize : UINT32_MAX;
+        const auto problem = FindWriteProblem(db, told, dlp.LargeEntries() ? UINT32_MAX : dlpLargestRequest);
+        // The handheld decides about repeated IDs.
+        if (problem == WriteProblem::none || problem == WriteProblem::repeated) return true;
+        why = WriteProblemText(problem, db.name);
+        return false;
+    }
+
+    bool RepeatedIds(const PalmDb& db) const {
+        return FindWriteProblem(db, UINT32_MAX, UINT32_MAX) == WriteProblem::repeated;
     }
 
     bool WriteDatabase(const PalmDb& db, std::string& why) {
@@ -230,10 +245,10 @@ struct Session {
         if (!db.appInfo.empty() && (rc = dlp.WriteAppBlock(handle, db.appInfo))) return fail(rc, "App info");
         if (!db.sortInfo.empty() && (rc = dlp.WriteSortBlock(handle, db.sortInfo))) return fail(rc, "Sort info");
         for (const auto& r : db.records) {
+            if (!WritesEntry(db, r)) continue;
             if (db.Resource()) {
                 if ((rc = dlp.WriteResource(handle, r))) return fail(rc, "Writing a resource");
             } else {
-                if (r.attributes & recDeleted) continue;
                 uint32_t uid = 0;
                 if ((rc = dlp.WriteRecord(handle, 0, r, uid))) return fail(rc, "Writing a record");
             }
@@ -266,8 +281,18 @@ struct Session {
         std::string error;
         if (!profile.SetDeviceValue(scope, "pim-sync-date", "", &error)) throw Failure(error);
         const auto ram = ListRam();
-        for (const auto& database : SelectPalmPimDatabases(ram)) {
+        const auto databases = SelectPalmPimDatabases(ram);
+        if (databases.empty()) return;
+        frondDevice::PalmOptions access;
+        access.access = frondDevice::Access::readWrite;
+        auto handheld = frondDevice::BorrowPalm(dlp, access);
+        if (!handheld.ok()) throw Failure(Why(handheld.error));
+        for (const auto& database : databases) {
             Stage(PimKindName(database.kind));
+            if (profile.GetPimAction(result.deviceKey, database.kind) == PimAction::skip) {
+                if (!profile.SetDeviceValue(scope + "/" + database.name, "pim-categories", "", &error)) throw Failure(error);
+                continue;
+            }
             if (profile.GetPimAction(result.deviceKey, database.kind) == PimAction::desktopOverwrites) {
                 const auto existing = std::find_if(ram.begin(), ram.end(), [&](const DbInfo& entry) { return entry.name == database.name; });
                 PalmDb original;
@@ -275,9 +300,37 @@ struct Session {
                 if (!SaveRecovery(*existing, original, recovery, error))
                     throw Failure("Could not save a recovery copy of " + database.name + ": " + error);
             }
-            if (!SyncPalmPim(dlp, profile, result.deviceKey, scope, database, fast, result.pim, error))
-                throw Failure(error);
+            // One kind at a time, by the profile's action for it.
+            frondDevice::SyncRequest request;
+            request.root = library.Root();
+            request.profile = info.name;
+            request.deviceKey = options.machineKey;
+            request.within = true;
+            request.trustMarks = fast;
+            for (const auto kind : {PimKind::contacts, PimKind::calendar, PimKind::tasks, PimKind::memos})
+                if (kind != database.kind) request.rules[kind].direction = SyncDirection::off;
+            frondDevice::JobControl control;
+            control.decideMatch = [](const auto& c) { return frondSync::SyncManager::Get().DecideMatch(c); };
+            const auto done = handheld.value->Sync(request, control);
+            for (const auto& receipt : done.value.receipts) Count(receipt);
+            if (!done.ok()) throw Failure(database.name + ": " + Why(done.error));
         }
+    }
+    std::string Why(const frondDevice::Error& error) const { return dlp.LinkError().empty() ? error.message : dlp.LinkError(); }
+    // Its log on the handheld counts a record that was deleted there with a copy kept here as received.
+    void Count(const SyncReceipt& receipt) {
+        unsigned here = 0;
+        for (const auto& touched : receipt.touched) {
+            if (touched.to != SyncSide::computer) continue;
+            const auto record = profile.FindPimRecord(touched.record);
+            if (!record || record->deleted) continue;
+            ++here;
+            if (record->archived) ++result.pim.archived;
+        }
+        result.pim.downloaded += here;
+        result.pim.uploaded += receipt.toDevice;
+        result.pim.deleted += receipt.fromDevice + receipt.deleted - here;
+        result.pim.conflicts += receipt.conflicts;
     }
 
     void SyncVendorConduits(const std::atomic<bool>* stop) {
@@ -341,7 +394,8 @@ struct Session {
         Progress(index, "");
     }
 
-    bool ReadDatabase(const DbInfo& entry, PalmDb& db, uint8_t& handle, std::string& why, bool recovery) {
+    bool ReadDatabase(const DbInfo& entry, PalmDb& db, uint8_t& handle, std::string& why, bool recovery,
+                      bool* archived = nullptr) {
         db.name = entry.name;
         db.attributes = entry.attributes & ~dbOpen;
         db.version = entry.version;
@@ -361,7 +415,15 @@ struct Session {
         if ((rc = dlp.ReadSortBlock(handle, db.sortInfo))) return fail(rc, "Reading sort info");
         for (uint16_t i = 0; i < open.records; ++i) {
             PalmRecord r;
-            rc = db.Resource() ? dlp.ReadResourceByIndex(handle, i, r) : dlp.ReadRecordByIndex(handle, i, r);
+            if (db.Resource()) {
+                rc = dlp.ReadResourceByIndex(handle, i, r);
+            } else {
+                // The archived flag has no place in a file.
+                DlpRecord got;
+                if (!(rc = dlp.ReadPimRecordByIndex(handle, i, got)))
+                    r = {got.uid, uint8_t((got.flags & 0xf0) | got.category), 0, 0, std::move(got.data)};
+                if (archived && got.flags & recArchived) *archived = true;
+            }
             if (rc == dlpErrNotFound && !db.Resource() && !recovery) continue;
             if (rc == dlpErrLimit) return fail(rc, "A record or resource is larger than this handheld can send");
             if (rc) return fail(rc, "Reading a record");
@@ -370,9 +432,10 @@ struct Session {
         return true;
     }
 
-    bool SaveRecovery(const DbInfo& entry, PalmDb& db, std::string& source, std::string& why) {
+    // archived is set when the old database has a record the copy can't mark as archived.
+    bool SaveRecovery(const DbInfo& entry, PalmDb& db, std::string& source, std::string& why, bool* archived = nullptr) {
         uint8_t handle = 0;
-        if (!ReadDatabase(entry, db, handle, why, true)) return false;
+        if (!ReadDatabase(entry, db, handle, why, true, archived)) return false;
         const int rc = dlp.CloseDB(handle);
         if (rc) return why = rc < 0 ? dlp.LinkError() : DlpErrorText(uint16_t(rc)), false;
         Bytes file, verified;

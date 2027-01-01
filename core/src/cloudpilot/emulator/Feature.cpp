@@ -11,7 +11,7 @@ void Feature::SetClipboardIntegration(bool toggle) {
     clipboardIntegration = toggle;
 
     if (!toggle && SuspendManager::IsSuspended() &&
-        (SuspendManager::GetContext().GetKind() == SuspendContext::Kind::clipboardCopy &&
+        (SuspendManager::GetContext().GetKind() == SuspendContext::Kind::clipboardCopy ||
          SuspendManager::GetContext().GetKind() == SuspendContext::Kind::clipboardPaste)) {
         SuspendManager::GetContext().Cancel();
     }

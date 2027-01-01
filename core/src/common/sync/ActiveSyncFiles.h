@@ -31,7 +31,7 @@ struct ActiveSyncNotes {
     std::set<std::string> unsettled;
     struct Pass {
         std::set<std::string> blocked, conflicts, fileOnly;
-        unsigned unwrittenMemos{0};
+        unsigned unwrittenMemos{0}, memosWithoutRoom{0};
     } pass;
 };
 

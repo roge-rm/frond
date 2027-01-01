@@ -77,6 +77,7 @@ void SpringboardGps::Service(uint64_t now) {
     if (second != lastSecond && nextByte == ready && (!drainingRestore || ready == data.size())) {
         data = replyPending ? "$$\r\n" : "";
         replyPending = false;
+        hostData = useHost;
         data += Sentences(second);
         ready = nextByte = 0;
         lastSecond = second;

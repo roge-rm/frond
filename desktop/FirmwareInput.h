@@ -1,6 +1,8 @@
 #ifndef FROND_FIRMWARE_INPUT_H
 #define FROND_FIRMWARE_INPUT_H
 
+#include "../core/src/common/HostAudio.h"
+#include "../core/src/common/HostInput.h"
 #include "../core/src/common/device_emulator_firmware.h"
 #include "../core/src/uarm/uarm/ipaq210_nand_image.h"
 #include "../core/src/common/Nokia770Firmware.h"
@@ -19,6 +21,9 @@
 #include <vector>
 #include "clie_hhe_import.h"
 #include "device_profile5.h"
+#include "Firmware.h"
+#include "be300_image.h"
+#include "a300_firmware.h"
 #include "ZipfileWalker.h"
 #include "h4350_firmware.h"
 #include "treo650_firmware.h"
@@ -32,6 +37,9 @@
 #include "magiccap_image.h"
 #include "p900_image.h"
 #include "rx5915_image.h"
+#include "lifedrive_import.h"
+#include "tungsten_t5_import.h"
+#include "nokia_s80_image.h"
 
 namespace frondFirmware {
 // The devices the desktop starts. Settings and the core get the device's fixed name from
@@ -61,8 +69,15 @@ inline bool nokia770Nand(QFile& file) {
         return file.seek(qint64(offset)) && file.read(reinterpret_cast<char*>(bytes), qint64(count)) == qint64(count);
     });
 }
-inline bool isZaurus(Device device) { return deviceTypeIsZaurus5(int(device)); }
+inline bool isA300(Device device) { return int(device) == deviceTypeA300; }
+inline bool isTosa(Device device) { return int(device) == deviceTypeTosa; }
+inline bool isZaurus(Device device) { return deviceTypeIsZaurus5(int(device)) || isTosa(device); }
+inline bool isCollie(Device device) { return int(device) == deviceTypeZaurusCollie; }
+inline bool zaurusPcLink(Device device) { return isZaurus(device) || isCollie(device) || isA300(device); }
 inline bool hasZaurusMicrodrive(Device device) { return deviceTypeHasZaurusMicrodrive5(int(device)); }
+inline bool isLifeDrive(Device device) { return int(device) == deviceTypePalmLifeDrive; }
+// The machine folder holds the device's internal disk, so it only copies whole and stopped.
+inline bool hasInternalDisk(Device device) { return isZaurus(device) || isLifeDrive(device); }
 inline bool hasCompactFlash(Device device) { return deviceTypeHasCompactFlash5(int(device)); }
 inline bool hasCompactFlash(const QString& id) {
     const auto* profile = deviceProfileNamed5(id.toLatin1().constData());
@@ -78,6 +93,32 @@ inline bool keyboardShownByDefault(Device device) { return int(device) != device
 inline constexpr Device treoDevice = static_cast<Device>(deviceTypeTreo650);
 inline constexpr Device tungstenT5Device = static_cast<Device>(deviceTypePalmTungstenT5);
 inline constexpr Device lifeDriveDevice = static_cast<Device>(deviceTypePalmLifeDrive);
+// Takes Palm's updater, kept as it is. The core makes the new machine's storage from it.
+inline bool isPalmUpdater(Device device) { return device == tungstenT5Device || device == lifeDriveDevice; }
+
+struct PalmUpdater {
+    Device device{Device::automatic};
+    bool stock{false};
+};
+// Reading and unpacking an updater is slow, so each file is looked at once. other also takes one that isn't
+// the stock updater.
+inline PalmUpdater palmUpdater(QFile& file, bool other = false) {
+    const auto size = size_t(file.size());
+    if (!frondImages::candidate(size, other)) return {};
+    struct Seen { QDateTime modified; size_t size{}; bool other{}; PalmUpdater updater; };
+    static thread_local QHash<QString, Seen> seen;
+    const QFileInfo info(file);
+    auto& last = seen[info.absoluteFilePath()];
+    if (last.size == size && last.modified == info.lastModified() && (last.other || !other || last.updater.stock)) return last.updater;
+    if (!file.seek(0)) return {};
+    const auto data = file.readAll();
+    const auto* bytes = reinterpret_cast<const uint8_t*>(data.constData());
+    const auto length = size_t(data.size());
+    const auto found = frondImages::inspect(bytes, length, other);
+    const PalmUpdater updater{Device(found.device), found.stock};
+    last = {info.lastModified(), size, other, updater};
+    return updater;
+}
 inline constexpr Device treo600Device = static_cast<Device>(deviceTypePalmTreo600);
 inline bool isTreo(Device device) { return device == treoDevice; }
 inline treo650Firmware::Variant treoIpl(const QByteArray& bytes) {
@@ -106,15 +147,15 @@ inline constexpr Device ipaq210Device = static_cast<Device>(deviceTypeIpaq210);
 inline bool isIpaq210(Device device) { return device == ipaq210Device; }
 inline bool isClieNx73(Device device) { return deviceTypeIsClieNx73Board5(int(device)); }
 // A CF slot that also takes a network card.
-inline bool hasCfNetworkSlot(Device device) { return isZaurus(device) || isIpaq210(device) || isClieNx73(device); }
+inline bool hasCfNetworkSlot(Device device) { return deviceTypeIsZaurus5(int(device)) || isIpaq210(device) || isClieNx73(device); }
 inline constexpr Device aximX51vDevice = static_cast<Device>(deviceTypeAximX51v);
 
 inline x51vImage::Status aximX51vImage(QFile& file) {
     const auto size = file.size();
     if (size < 4 || size > qint64(x51vImage::maxInputBytes) || !file.seek(0))
         return x51vImage::Status::unrelated;
-    const auto header = file.peek(4);
-    if (header.size() != 4 || !x51vImage::IsCandidate(reinterpret_cast<const uint8_t*>(header.constData()), size_t(size)))
+    const auto header = file.peek(x51vImage::probeBytes);
+    if (!x51vImage::IsCandidate(reinterpret_cast<const uint8_t*>(header.constData()), header.size(), size_t(size)))
         return x51vImage::Status::unrelated;
     const auto bytes = file.readAll();
     return x51vImage::Inspect(reinterpret_cast<const uint8_t*>(bytes.constData()), size_t(bytes.size()));
@@ -312,7 +353,7 @@ inline bool isZodiac(Device device) {
 inline bool gdbServer(Device device) {
     if (device == Device::automatic) return true;
     const auto board = profile(device).board;
-    return board != DeviceBoard5::imx1Zodiac && board != DeviceBoard5::s3c2442Rx1950 && !isRx5915(device) &&
+    return board != DeviceBoard5::imx1Zodiac && board != DeviceBoard5::s3c2442Rx1950 && !isRx5915(device) && !isCollie(device) &&
            board != DeviceBoard5::s3c2410Z22 && !deviceTypeIsPsionEpoc5(int(device)) && !isHp360lx(device) &&
            !isSibo(device) && !isMde(device) && !isIpaq210(device) && (!isClieSplit(device) || deviceTypeIsClieNx5(int(device))) && !isMaemo(device) &&
            !deviceTypeIsJornada5(int(device));
@@ -330,11 +371,14 @@ inline bool runs(Device device, DeviceHardware5 part) {
     if (isRita(device) && part == DeviceHardware5::battery) return true;
     return deviceProfileRuns5(profile(device), part);
 }
+// A machine that folds shut to a cover screen, which the core's fold command opens and closes.
+inline bool folds(Device device) { return device != Device::automatic && deviceTypeIsNokiaS80v25(int(device)); }
+inline bool splitFirmware(Device device) { return isRita(device) || folds(device); }
 // The Network modes a device offers, as the core's network-mode names: none when it has no emulated network,
 // Disabled and Virtual Wi-Fi when it is Wi-Fi only (the Palm modes do nothing there), else all of them.
 inline QStringList networkModes(Device device) {
-    // The Tungsten W's network is the guest's own, with no menu.
-    if (!runs(device, DeviceHardware5::network) || int(device) == deviceTypePalmTungstenW) return {};
+    // The Tungsten W and Nokia configure their mobile data in the guest.
+    if (!runs(device, DeviceHardware5::network) || int(device) == deviceTypePalmTungstenW || folds(device)) return {};
     const auto& caps = capabilities(device);
     const bool wifiOnly = caps.wifiOnlyNetwork || (deviceProfileHasPalmSdioWifi5(int(device)) && !caps.network);
     QStringList modes{"disabled", "wireless"};
@@ -370,7 +414,7 @@ inline QString hardwareTip(Device device, DeviceHardware5 part, const QString& t
 inline bool infraredKeyboard(Device device) { return runs(device, DeviceHardware5::infraredKeyboard); }
 // The Palm Portable Keyboard on the serial port.
 inline bool directPpp(Device device) { return device != Device::automatic && deviceProfileDirectPpp5(int(device)); }
-inline bool serialKeyboard(Device device) { return device != Device::automatic && deviceProfileSerialKeyboard5(int(device)); }
+inline bool serialKeyboard(Device device) { return frondInput::HostInput(int(device)).serialKeyboard; }
 
 // DragonBall devices run in frond-68k. Their capabilities list all the hardware they have, so
 // controls for anything else are hidden rather than greyed.
@@ -408,14 +452,11 @@ inline bool infraredPrinter(Device device) {
 }
 inline bool serialPrinter(Device device) { return psionLink(device) || ((isSibo(device) || isHp360lx(device)) && capabilities(device).serial); }
 inline bool headphonesSupported(Device device) {
-    return int(device) == deviceTypeEmate300 || isH4350(device) || isIpaq210(device) || isRx5915(device) || isZaurus(device) || isClieHhe(device) || isMaemo(device) ||
-           deviceTypeIsClieTjCodec5(int(device)) || deviceTypeIsClieNx5(DeviceType5(int(device))) || int(device) == deviceTypeAximX51v ||
-           int(device) == deviceTypeHpJornada720 ||
-           int(device) == deviceTypeHpJornada728 || deviceProfileHasPalmBoardInputs5(int(device));
+    return frondAudio::HostAudio(int(device)).headphones;
 }
 // Windows CE hard reset clears RAM or starts the stock clean boot.
 inline bool ceHardReset(Device device) {
-    return installsToCard(device) || isHp360lx(device) || isMde(device) || int(device) == deviceTypeAximX51v ||
+    return int(device) == deviceTypeCasioBe300 || installsToCard(device) || isHp360lx(device) || isMde(device) || int(device) == deviceTypeAximX51v ||
            deviceTypeIsJornada5(int(device));
 }
 // The infrared phone links on Windows CE but its infrared dial-up isn't checked there, so the choice is greyed.
@@ -429,12 +470,12 @@ inline bool irPcLink(Device device) {
 }
 // The device's USB is a network link (RNDIS) with no host endpoint: on or off.
 inline bool usbNetwork(Device device) {
-    return device != Device::automatic && !palmOs(device) && !deviceTypeIsJornada5(int(device));
+    return device != Device::automatic && !palmOs(device) && !isA300(device) && !isCollie(device) && !deviceTypeIsJornada5(int(device));
 }
 // These cores start on Fast and need an explicit Exact override.
 inline bool coreDefaultsFast(Device device) {
-    return isRita(device) || isZaurus(device) || device == Device::zire31 || nandBootDevice(device) || deviceTypeIsPsionEpoc5(int(device)) ||
-           deviceTypeIsPsion5mxFamily5(int(device)) || isTreo(device) || device == tungstenT5Device || device == lifeDriveDevice || int(device) == deviceTypePalmTungstenC || int(device) == deviceTypePalmTungstenT3 || isMde(device) || isH4350(device) || isIpaq210(device) || device == aximX51vDevice || deviceTypeIsPalmOmap15xx5(int(device)) || (isClieSplit(device) && !deviceTypeIsClieNx5(int(device))) || isNokiaN8x0(device) || isRx5915(device);
+    return isA300(device) || isCollie(device) || splitFirmware(device) || isZaurus(device) || device == Device::zire31 || nandBootDevice(device) || deviceTypeIsPsionEpoc5(int(device)) ||
+           deviceTypeIsPsion5mxFamily5(int(device)) || deviceTypeIsPxaTreo5(int(device)) || isPalmUpdater(device) || int(device) == deviceTypePalmTungstenC || int(device) == deviceTypePalmTungstenT3 || isMde(device) || isH4350(device) || isIpaq210(device) || device == aximX51vDevice || deviceTypeIsPalmOmap15xx5(int(device)) || (isClieSplit(device) && !deviceTypeIsClieNx5(int(device))) || isNokiaN8x0(device) || isRx5915(device);
 }
 // A 68k device has no JIT to pick and the HP 360LX and Jornadas always run Exact.
 inline bool engineChoice(Device device) {
@@ -468,6 +509,24 @@ inline bool firmwareFileMatches(const QString& path, const DeviceFirmwareFile5& 
         it = hashes.insert(key, {info.size(), modified, hash.result().toHex()});
     }
     return it->sha256 == QByteArray(expected.sha256);
+}
+
+inline bool treoSdUpdater(Device d) {
+    return int(d) == deviceTypePalmTreo680 || deviceTypeIsTreo700p5(int(d));
+}
+
+inline Device treoArchive(const QString& path) {
+    static constexpr struct { DeviceType5 model; DeviceFirmwareFile5 file; } archives[] = {
+        {deviceTypePalmTreo680, {"Treo680_2_11_ATT_SDupdater.zip", 19243365, "fc295cd2f8ad48a705731daa54276f7a4b91a7ca80c959ee08a7f1085b23de6f", 0}},
+        {deviceTypePalmTreo680, {"Treo680_2_12_ROW_SDupdater.zip", 23895615, "5551f3672b5ba0df8e4bd7a7f2e8d1f08fdb452d77d336cdd7201f67a75cd1ed", 0}},
+        {deviceTypePalmTreo700p, {"SprintTreo700pSDUpdate.zip", 17692276, "1c51bd293b8b5e0ecb5f5c9ad66b8ef7faa32543fddfa25d9881b8660452a280", 0}},
+        {deviceTypePalmTreo755p, {"Treo755p_1_07_SPNT_SDupdater.zip", 18859886, "801bc93aca64896d463652a6b020452e7f6b02c13804dfc9001cc7b0d944948c", 0}},
+        {deviceTypePalmCentro, {"Palm-CentroCDMA.split_.zip", 15647246, "b1534375edbffbb5fa7ea834ae12042617e9f4aaad482262dbd594cc995bea25", 0}},
+        {deviceTypePalmCentro, {"Palm-CentroGSM.split_.zip", 15991642, "c67e0202cd7d86b18231c8ac35555487d16ec1a0e3b3d9bfc4c54acb87c749fa", 0}},
+    };
+    for (const auto& entry : archives)
+        if (firmwareFileMatches(path, entry.file)) return Device(entry.model);
+    return Device::automatic;
 }
 
 inline bool firmwareArchiveMatches(QFile& file, const DeviceFirmwareFile5& expected) {
@@ -756,9 +815,24 @@ inline magiccapImage::Result magiccapRom(QFile& rom) {
     return magiccapImage::Inspect(reinterpret_cast<const uint8_t*>(bytes.constData()), size_t(bytes.size()));
 }
 
+inline bool a300Stock(QFile& nor) {
+    if (nor.size() != qint64(a300Firmware::updaterBytes) && nor.size() != qint64(a300Firmware::norBytes)) return false;
+    if (!nor.seek(0) || nor.peek(4) != QByteArray("\xfe\x03\x00\xea", 4)) return false;
+    const auto bytes = nor.readAll();
+    return bytes.size() == nor.size() &&
+           a300Firmware::IsStock(reinterpret_cast<const uint8_t*>(bytes.constData()), size_t(bytes.size()));
+}
+
 inline Device detectDevice(const QString& norPath) {
+    if (QFileInfo(norPath).size() == 16384 && be300Image::acceptsFiles(norPath.toStdString()))
+        return Device(deviceTypeCasioBe300);
+    if (auto model = treoArchive(norPath); model != Device::automatic) return model;
     QFile nor(norPath);
     if (!QFileInfo(norPath).isFile() || !nor.open(QIODevice::ReadOnly)) return Device::automatic;
+    if (const auto updater = palmUpdater(nor); updater.device != Device::automatic)
+        return pickerOffers(int(updater.device)) ? updater.device : Device::automatic;
+    if (a300Stock(nor))
+        return static_cast<Device>(deviceTypeA300);
     if (rx5915Firmware(nor) == rx5915Image::Status::accepted) return static_cast<Device>(deviceTypeRx5915);
     if (const auto newton = detectNewton(nor); newton.bootable(true))
         return static_cast<Device>(newton.device);
@@ -774,6 +848,17 @@ inline Device detectDevice(const QString& norPath) {
         case p900Image::Model::p900: return Device(deviceTypeSonyEricssonP900);
         case p900Image::Model::p910: return Device(deviceTypeSonyEricssonP910);
         case p900Image::Model::unknown: break;
+    }
+    if (nor.size() <= qint64(nokiaS80Image::maxFlashFileBytes) &&
+        nor.seek(0) && nor.peek(1) == QByteArray(1, char(0xa2))) {
+        const auto bytes = nor.readAll();
+        const auto model = nokiaS80Image::DetectCore(std::string_view(bytes.constData(), bytes.size()));
+        if (model == nokiaS80Image::Model::nokia9300 && pickerOffers(deviceTypeNokia9300))
+            return Device(deviceTypeNokia9300);
+        if (model == nokiaS80Image::Model::nokia9500 && pickerOffers(deviceTypeNokia9500))
+            return Device(deviceTypeNokia9500);
+        if (model == nokiaS80Image::Model::nokia9300i && pickerOffers(deviceTypeNokia9300i))
+            return Device(deviceTypeNokia9300i);
     }
     if (nokiaN900Nand(nor)) return static_cast<Device>(deviceTypeNokiaN900);
     if (const auto n8x0 = nokiaN8x0Nand(nor); n8x0 != Device::automatic) return n8x0;
@@ -820,6 +905,11 @@ inline QString validateRom68k(Device device, QFile& rom, const QString& nandPath
     return {};
 }
 
+inline QString palmUpdaterChoose(Device device) {
+    return device == lifeDriveDevice ? QStringLiteral("Choose Palm's LifeDrive 2.0 updater, the ZIP or the EXE.")
+                                     : QStringLiteral("Choose Palm's Tungsten T5 1.1 updater, the ZIP or the EXE.");
+}
+
 // Readability, geometry and which device the NOR header names; no boot claim.
 // A chosen device is never swapped for another one. 'resolved' gets the device to start.
 // With anyFirmware on, the rx1950 takes any NOR of HP's size, and an empty one reuses storedNorPath.
@@ -841,7 +931,49 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
                  : nandBootDevice(chosen) ? QStringLiteral("Choose a readable Palm Z22 NAND image.")
                  : isIpaq210(chosen) ? QStringLiteral("Choose HPImage.bin for the HP iPAQ 210.")
                  : isRx5915(chosen) ? QStringLiteral("Choose the DSK1 dump of the HP iPAQ rx5915.")
+                 : isPalmUpdater(chosen) ? palmUpdaterChoose(chosen)
                                       : QStringLiteral("Choose a readable firmware file.");
+    if (int(chosen) == deviceTypeCasioBe300 ||
+        (chosen == Device::automatic && nor.size() == 16384 && be300Image::acceptsFiles(norPath.toStdString()))) {
+        if (nandPath.isEmpty() || !be300Image::acceptsFiles(norPath.toStdString(), nandPath.toStdString()))
+            return QStringLiteral("Choose the BE-300 boot ROM and Windows CE 3.0 NAND image.");
+        if (resolved) *resolved = Device(deviceTypeCasioBe300);
+        return {};
+    }
+    const auto model = treoArchive(norPath);
+    if (model != Device::automatic || treoSdUpdater(chosen) || int(chosen) == deviceTypePalmCentro) {
+        if (model == Device::automatic || (chosen != Device::automatic && chosen != model))
+            return int(chosen) == deviceTypePalmCentro ? QStringLiteral("Choose a Palm Centro split ROM ZIP.")
+                : QStringLiteral("Choose the Palm SD updater ZIP for %1.").arg(deviceName(chosen));
+        if (int(model) == deviceTypePalmCentro) {
+            if (int(treoArchive(nandPath)) != deviceTypePalmTreo680)
+                return QStringLiteral("Choose the Treo 680 SD updater ZIP for the Centro loaders.");
+        } else if (!nandPath.isEmpty()) return QStringLiteral("Choose only the SD updater ZIP.");
+        if (resolved) *resolved = model;
+        return {};
+    }
+    const auto updater = palmUpdater(nor, isPalmUpdater(chosen));
+    if (isPalmUpdater(chosen) || updater.device != Device::automatic) {
+        if (updater.device == Device::automatic) return palmUpdaterChoose(chosen);
+        if (chosen != Device::automatic && chosen != updater.device)
+            return QStringLiteral("This firmware is for the %1. Choose %1.").arg(deviceName(updater.device));
+        if (!pickerOffers(int(updater.device)))
+            return QStringLiteral("The %1 isn't available yet.").arg(deviceName(updater.device));
+        if (!nandPath.isEmpty()) return QStringLiteral("The %1 takes one firmware updater.").arg(deviceName(updater.device));
+        if (!updater.stock && !(unsupported && unsupported->tolerate()))
+            return QStringLiteral("This firmware updater needs Allow unsupported ROMs in Settings.");
+        if (resolved) *resolved = updater.device;
+        return {};
+    }
+    const bool a300Image = a300Stock(nor);
+    if (isA300(chosen) || a300Image) {
+        if (chosen != Device::automatic && !isA300(chosen))
+            return QStringLiteral("This firmware is for the Sharp Zaurus SL-A300.");
+        if (!a300Image) return QStringLiteral("Choose the stock SL-A300 all.nb0 for Sharp 1.10, 1.20 or 1.50.");
+        if (!nandPath.isEmpty()) return QStringLiteral("The Sharp Zaurus SL-A300 takes one NOR image.");
+        if (resolved) *resolved = static_cast<Device>(deviceTypeA300);
+        return {};
+    }
     rx5915Image::Info rx5915;
     const auto rx5915Status = rx5915Firmware(nor, &rx5915);
     if (rx5915Status == rx5915Image::Status::accepted && (chosen == Device::automatic || isRx5915(chosen))) {
@@ -1039,6 +1171,18 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
     }
     const auto header = norHeader(nor);
     const auto detected = inspectNor(nor).profile;
+    constexpr auto collie = static_cast<Device>(deviceTypeZaurusCollie);
+    const bool collieImage = detected && detected->deviceType == deviceTypeZaurusCollie;
+    if (collieImage || isCollie(chosen)) {
+        if (!collieImage) return QStringLiteral("Choose a complete 16 MiB Sharp SL-5500 NOR image.");
+        if (chosen != Device::automatic && chosen != collie)
+            return QStringLiteral("This firmware is for the Sharp Zaurus SL-5500.");
+        if (!pickerOffers(deviceTypeZaurusCollie))
+            return QStringLiteral("The Sharp Zaurus SL-5500 isn't available yet.");
+        if (!nandPath.isEmpty()) return QStringLiteral("The Sharp Zaurus SL-5500 takes one firmware image.");
+        if (resolved) *resolved = collie;
+        return {};
+    }
     if (detected && !detected->frontend.available)
         return QStringLiteral("The %1 isn't supported yet. Choose another device.").arg(QString::fromUtf8(detected->displayName));
     const auto epoc = epocRom(nor);
@@ -1119,7 +1263,7 @@ inline QString validateFiles(Device chosen, const QString& norPicked, const QStr
     const auto* profile = &frondFirmware::profile(device);
     const bool nandGiven = !nandPath.isEmpty();
     QFile nand(nandPath);
-    if (profile->requiresExplicitNand || nandGiven) {
+    if (frondImages::layout(int(device)).nand == frondImages::Companion::Required || nandGiven) {
         if (!QFileInfo(nandPath).isFile() || !nand.open(QIODevice::ReadOnly))
             return device == Device::tx ? QStringLiteral("Choose readable NOR and NAND firmware files for the Palm TX.")
                                         : QStringLiteral("Choose a readable NAND file, or leave it empty.");

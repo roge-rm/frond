@@ -375,7 +375,8 @@ void calendarLines(QByteArray& out, const PimRecord& record) {
         if (start.isEmpty()) line(out, "DTSTART;VALUE=DATE:" + date);
         else {
             line(out, "DTSTART:" + date + 'T' + start + "00");
-            if (end > start) line(out, "DTEND:" + date + 'T' + end + "00");
+            if (frondSync::PimEndsLater(record)) line(out, "DTEND:" + compactDate(field(record, "endDate")) + 'T' + end + "00");
+            else if (end > start) line(out, "DTEND:" + date + 'T' + end + "00");
         }
     } else {
         property(out, "DUE;VALUE=DATE", compactDate(field(record, "dueDate")));

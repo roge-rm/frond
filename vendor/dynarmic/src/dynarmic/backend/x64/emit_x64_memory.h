@@ -76,12 +76,12 @@ void EmitDetectMisalignedVAddr(BlockOfCode& code, EmitContext& ctx, size_t bitsi
 template<typename EmitContext>
 Xbyak::RegExp EmitVAddrLookup(BlockOfCode& code, EmitContext& ctx, size_t bitsize, Xbyak::Label& abort, Xbyak::Reg64 vaddr, bool write = false);
 
-template<>
-[[maybe_unused]] Xbyak::RegExp EmitVAddrLookup<A32EmitContext>(BlockOfCode& code, A32EmitContext& ctx, size_t bitsize, Xbyak::Label& abort, Xbyak::Reg64 vaddr, bool write) {
+static Xbyak::RegExp EmitA32Lookup(BlockOfCode& code, A32EmitContext& ctx, size_t bitsize, Xbyak::Label& abort,
+                                  Xbyak::Reg64 vaddr, bool write, Xbyak::Reg64 bias = Xbyak::Reg64{}, Xbyak::Label* direct = nullptr) {
     const Xbyak::Reg64 page = ctx.reg_alloc.ScratchGpr();
     const Xbyak::Reg32 tmp = ctx.conf.absolute_offset_page_table ? page.cvt32() : ctx.reg_alloc.ScratchGpr().cvt32();
 
-    EmitDetectMisalignedVAddr(code, ctx, bitsize, abort, vaddr, tmp.cvt64());
+    if (!direct) EmitDetectMisalignedVAddr(code, ctx, bitsize, abort, vaddr, tmp.cvt64());
 
     // Frond: the data cache hint (A32::UserConfig::frond_cost_hint), in page and t.
     // Frond: late charges (A32::UserConfig::frond_late_log): no hint check, a log record once the table took the access.
@@ -96,6 +96,14 @@ template<>
     const Xbyak::Reg32 late_time = !late ? Xbyak::Reg32{} : ctx.conf.frond_fcse_mva ? Xbyak::Reg32{} : ctx.reg_alloc.ScratchGpr().cvt32();
     if (key_mva) {
         key = ctx.reg_alloc.ScratchGpr().cvt32();
+        // Both paths need any spills from allocating the lookup registers. A nonzero bias
+        // already covers this word's permissions and its entry in the memory log.
+        if (direct) {
+            ASSERT(late);
+            code.test(bias, bias);
+            code.jnz(*direct, code.T_NEAR);
+            EmitDetectMisalignedVAddr(code, ctx, bitsize, abort, vaddr, tmp.cvt64());
+        }
         // The carry selects the FCSE PID for addresses below 32 MiB.
         const auto* const start = code.getCurr<const u8*>();
         code.cmp(vaddr.cvt32(), 0x02000000);
@@ -340,6 +348,11 @@ template<>
     code.mov(tmp, vaddr.cvt32());
     code.and_(tmp, static_cast<u32>(page_mask));
     return page + tmp.cvt64();
+}
+
+template<>
+[[maybe_unused]] Xbyak::RegExp EmitVAddrLookup<A32EmitContext>(BlockOfCode& code, A32EmitContext& ctx, size_t bitsize, Xbyak::Label& abort, Xbyak::Reg64 vaddr, bool write) {
+    return EmitA32Lookup(code, ctx, bitsize, abort, vaddr, write);
 }
 
 template<>

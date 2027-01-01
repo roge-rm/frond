@@ -85,6 +85,9 @@ namespace {
     uint32_t gOpenRow[4] = {~0u, ~0u, ~0u, ~0u};
     uint32_t gLcdBank = ~0u;
 
+    // Extra clocks of a page miss with CAS latency 2 (VZ manual table 19-16, numbers 11 and 15).
+    uint32_t SlowRow() { return gSdram.casLatency2 ? 2 : 0; }
+
     uint32_t SdramBank(uint32_t address) {
         return (gSdram.bankHigh == 0xff ? 0 : ((address >> gSdram.bankHigh) & 1) << 1) |
                (gSdram.bankLow == 0xff ? 0 : (address >> gSdram.bankLow) & 1);
@@ -115,6 +118,7 @@ EmBusSteal EmEzBusSteal(const EmEzBusRegisters& r) {
         }
         const uint32_t burst = first >= kEzLcdCycleClocks ? 1 : 1 + (kEzLcdCycleClocks - first) / next;
         steal.lcdLineClocks = std::max<uint32_t>(uint32_t(line + 0.5), 1);
+        steal.lcdPeriod = steal.lcdLineClocks;
         steal.lcdDmaClocks = BurstClocks(transfers, burst, first, next);
     }
 
@@ -131,8 +135,9 @@ EmBusSteal EmEzBusSteal(const EmEzBusRegisters& r) {
 EmBusSteal EmVzBusSteal(const EmVzBusRegisters& r) {
     EmBusSteal steal;
 
-    // LCD: LRRA's frame period (VZ manual 8.3.14), DMACR's burst length. SDRAM bursts are
-    // taken like EDO: a page miss for the first word, then one clock a word.
+    // LCD: LRRA's frame period (VZ manual 8.3.14), DMACR's burst length. An SDRAM burst is a page
+    // miss for the first word, then one clock a word (figure 19-24). Each DMA cycle loads the burst
+    // length into the pixel buffer (8.3.20), spread evenly over the frame (8.2.4).
     if ((r.lcdClockControl & 0x80) && r.lcdScreenWidth) {
         const double line = (12. + (r.lcdRefreshRateAdj & 0x3ff) + r.lcdScreenWidth) *
                             ((r.lcdPixelClock & 0x3f) + 1) * LcdClockInSystemClocks(r.pllControl);
@@ -140,7 +145,8 @@ EmBusSteal EmVzBusSteal(const EmVzBusRegisters& r) {
                                                  r.lcdClockControl, r.lcdPanningOffset);
         uint32_t first, next;
         if (r.lcdInDram && r.dramEnabled && r.sdram) {
-            first = 4 + ((r.sdramControl >> 1) & 1);
+            // CAS latency 2 adds a clock each to precharge, activate and the read (table 19-16).
+            first = (r.sdramControl & 2) ? 7 : 4;
             next = 1;
         } else if (r.lcdInDram && r.dramEnabled) {
             first = 4 + ((r.dramControl >> 5) & 1);
@@ -148,9 +154,15 @@ EmBusSteal EmVzBusSteal(const EmVzBusRegisters& r) {
         } else {
             first = next = (r.lcdClockControl & 0x0f) + 1;
         }
-        const uint32_t burst = (r.lcdDmaControl >> 4) & 0x0f;
+        const uint32_t burst = std::max((r.lcdDmaControl >> 4) & 0x0f, 1);
         steal.lcdLineClocks = std::max<uint32_t>(uint32_t(line + 0.5), 1);
-        steal.lcdDmaClocks = BurstClocks(transfers, burst ? burst : 1, first, next);
+        if (r.lcdInDram && r.dramEnabled && r.sdram) {
+            steal.lcdPeriod = std::max<uint32_t>(uint32_t(line * burst / transfers + 0.5), 1);
+            steal.lcdDmaClocks = first + (burst - 1) * next;
+        } else {
+            steal.lcdPeriod = steal.lcdLineClocks;
+            steal.lcdDmaClocks = BurstClocks(transfers, burst, first, next);
+        }
     }
 
     // DRAM refresh as on the EZ; SDRAM auto refresh when SDCTRL RE is set, holding the SDRAM
@@ -207,22 +219,24 @@ namespace EmSdram {
         const uint32_t readHit = gSdram.szCas ? gSdram.szCas : 1 + gSdram.casLatency2;
         const uint32_t hit = write ? 0 : readHit;
         const uint32_t miss = gSdram.szCas ? hit + gSdram.szActivateClocks :
-                                           (write ? 1 : readHit + 2);
+                                           (write ? 1 : readHit + 2) + SlowRow();
         if (!gSdram.continuousPage) return words * miss;
         const uint32_t bank = SdramBank(address);
         const uint32_t row = address >> gSdram.pageShift;
-        const uint32_t first = gOpenRow[bank] == row ? hit : miss;
+        if (gOpenRow[bank] == row) return words * hit;
+        // The VZ precharges every bank on a miss (figures 19-15 and 19-18).
+        if (!gSdram.szCas) PrechargeAll();
         gOpenRow[bank] = row;
-        return first + (words - 1) * hit;
+        return miss + (words - 1) * hit;
     }
 
     const EmSdramTiming& Get() { return gSdram; }
 
     uint32_t ReadFirst(uint32_t writeWait, uint32_t words) {
         const uint32_t hit = gSdram.szCas ? gSdram.szCas : 1 + gSdram.casLatency2;
-        const uint32_t miss = hit + (gSdram.szCas ? gSdram.szActivateClocks : 2);
-        // Without continuous page mode every access is a miss, a write one clock.
-        if (!gSdram.continuousPage) return words * (miss + 1);
+        const uint32_t miss = hit + (gSdram.szCas ? gSdram.szActivateClocks : 2 + SlowRow());
+        // Without continuous page mode every access is a miss, the write too.
+        if (!gSdram.continuousPage) return words * (miss + 1 + SlowRow());
         return (writeWait ? miss : hit) + (words - 1) * hit;
     }
 
@@ -253,16 +267,16 @@ namespace EmBusTiming {
 
     void Set(const EmBusSteal& steal, uint64_t now) {
         // Keeps an event's phase while its period stays and it is due within one period.
-        const bool lcdKept = steal.lcdLineClocks == gSteal.lcdLineClocks &&
-                             gNextLcd != ~uint64_t(0) && gNextLcd <= now + steal.lcdLineClocks;
+        const bool lcdKept = steal.lcdPeriod == gSteal.lcdPeriod &&
+                             gNextLcd != ~uint64_t(0) && gNextLcd <= now + steal.lcdPeriod;
         const bool refreshKept = steal.refreshPeriod == gSteal.refreshPeriod &&
                                  gNextRefresh != ~uint64_t(0) &&
                                  gNextRefresh <= now + steal.refreshPeriod;
         gSteal = steal;
-        if (!steal.lcdLineClocks || !steal.lcdDmaClocks)
+        if (!steal.lcdPeriod || !steal.lcdDmaClocks)
             gNextLcd = ~uint64_t(0);
         else if (!lcdKept)
-            gNextLcd = now + steal.lcdLineClocks;
+            gNextLcd = now + steal.lcdPeriod;
         if (!steal.refreshPeriod || !steal.refreshClocks)
             gNextRefresh = ~uint64_t(0);
         else if (!refreshKept)
@@ -296,7 +310,7 @@ namespace EmBusTiming {
         if (!(state.steal == gSteal) || state.sdramConfig != SdramConfig() ||
             state.lcdFraction > 0xffff || state.refreshFraction > 0xffff ||
             state.wait > state.cycles ||
-            !validDeadline(state.nextLcd, gSteal.lcdLineClocks && gSteal.lcdDmaClocks) ||
+            !validDeadline(state.nextLcd, gSteal.lcdPeriod && gSteal.lcdDmaClocks) ||
             !validDeadline(state.nextRefresh, gSteal.refreshPeriod && gSteal.refreshClocks))
             return false;
         for (const auto row : state.openRow)
@@ -313,6 +327,23 @@ namespace EmBusTiming {
         std::copy(std::begin(state.openRow), std::end(state.openRow), gOpenRow);
         next = std::min(gNextLcd, gNextRefresh);
         return true;
+    }
+
+    bool RestoreVersion1(State state, uint64_t now) {
+        state.steal.lcdPeriod = state.steal.lcdLineClocks;
+        if (Restore(state)) return true;
+        // Only the LCD transfers of a VZ screen in SDRAM are modelled differently since.
+        const EmBusSteal model = gSteal;
+        if (gLcdBank == ~0u || gSdram.szCas || state.steal.lcdLineClocks != model.lcdLineClocks ||
+            !state.steal.lcdDmaClocks != !model.lcdDmaClocks)
+            return false;
+        // The rest has to hold for the chunk's own transfers.
+        gSteal.lcdPeriod = state.steal.lcdPeriod;
+        gSteal.lcdDmaClocks = state.steal.lcdDmaClocks;
+        const bool valid = Restore(state);
+        gSteal = model;
+        if (valid) Reset(now);
+        return valid;
     }
 
     void Reset(uint64_t now) {
@@ -337,9 +368,15 @@ namespace EmBusTiming {
         const uint32_t dramShare = uint32_t((uint64_t(std::min(dramClocks, cycles)) << 16) / cycles);
         uint64_t extra = 0;
         if (gNextLcd != ~uint64_t(0) && gNextLcd <= end) {
-            extra += Due(gNextLcd, gSteal.lcdLineClocks, gSteal.lcdDmaClocks, start, end,
+            extra += Due(gNextLcd, gSteal.lcdPeriod, gSteal.lcdDmaClocks, start, end,
                          busShare, gLcdFraction);
-            if (gLcdBank != ~0u && gSdram.continuousPage) gOpenRow[gLcdBank] = ~0u;
+            if (gLcdBank != ~0u && gSdram.continuousPage) {
+                // The VZ precharges every bank for it (figure 19-24).
+                if (gSdram.szCas)
+                    gOpenRow[gLcdBank] = ~0u;
+                else
+                    EmSdram::PrechargeAll();
+            }
         }
         if (gNextRefresh != ~uint64_t(0) && gNextRefresh <= end) {
             extra += Due(gNextRefresh, gSteal.refreshPeriod, gSteal.refreshClocks, start, end,

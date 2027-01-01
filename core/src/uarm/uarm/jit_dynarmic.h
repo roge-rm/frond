@@ -38,8 +38,8 @@ struct FrondJitAbort {
 
 FrondJit *jitCreate(ArmCpu *cpu, bool singleStep);
 FrondJit *jitCreate(ArmCpu *cpu, bool singleStep, bool arm926Blocks);
-// Fast stops at every instruction boundary for this CPU (the Treo 650 takes timer interrupts there in cold boot).
-bool cpuJitEveryBoundary(const ArmCpu *cpu);
+// The Treo 650 needs a timer check at every instruction during boot. Zero uses the usual limit.
+uint32_t cpuJitTreoBlockLimit(const ArmCpu *cpu);
 // Sync mode for JITs made after this: each block is compiled where it was asked for, on the
 // compile thread with the guest thread waiting, so Fast runs repeat exactly (FROND_JIT_SYNC=1
 // does the same). Without it, blocks compile in the background and runs don't repeat.
@@ -55,6 +55,8 @@ void jitSetExecutionCounts(FrondJit* jit, uint64_t blocks, uint64_t instructions
 void jitDestroy(FrondJit *jit);
 // Drops the code and makes the levels again, for a change to what their dynarmic configs read (late charges).
 void jitRemakeLevels(FrondJit *jit);
+// From a callback: the run ends at the next link, or carries on when none is running.
+void jitEndRun(FrondJit *jit);
 const FrondJitAbort &jitLastAbort(const FrondJit *jit);
 // The first access the last run refused without a fault status (an ARM920T lean path exit), or null. The run
 // stopped at its instruction (FROND_JIT_INTERPRET) without running it.
@@ -398,6 +400,12 @@ void cpuJitSetDomain(ArmCpu *cpu, uint32_t value);
 // handler, as the interpreter runs it, privileged modes only. *value holds Rd for an MCR
 // and gets the result of an MRC. False where the interpreter would raise undefined.
 bool cpuJitCp15Xfer(ArmCpu *cpu, uint32_t word, uint32_t *value);
+// The ARM925T Nokias: page entries and code pages are kept over a whole TLB flush while the table words behind them
+// are as they were.
+bool cpuJitKeepsTables(const ArmCpu *cpu);
+// ARM925T: the host page of on-chip RAM at va, after an access cpuJitIoRead or cpuJitIoWrite took. As cpuJitReadPage
+// and cpuJitWritePage otherwise. Null for a device page.
+uint8_t *cpuJitSramPage(ArmCpu *cpu, uint32_t va, bool write);
 // MRC p7 (jitCpSlotWordXscaleCe) through the CPU's coprocessor 7 handler, as the interpreter runs it: false when
 // CPAR bit 7 is clear or the handler refuses the word, where the interpreter raises undefined.
 bool cpuJitCp7Xfer(ArmCpu *cpu, uint32_t word, uint32_t *value);
@@ -440,6 +448,14 @@ inline bool jitCp15SlotWord(uint32_t w) {
             return true;
     }
     return false;
+}
+
+// The cache cleans and the branch buffer flush the ARM925T's handler does nothing for (MCR p15 with cond and Rd not
+// checked). In privileged code they need no call and don't end their block.
+inline bool jitCp15QuietWord925(uint32_t w) {
+    if ((w & 0x0fff0f10) != 0x0e070f10) return false;
+    const uint32_t crm = w & 15, op2 = (w >> 5) & 7;
+    return (crm == 14 && op2 == 2) || (crm == 10 && (op2 <= 2 || op2 == 4)) || (crm == 5 && op2 == 6);
 }
 
 // WinCE's abort handler words on the XScale (cpuSetJitXscaleKernelOps): MRC p15 c5, c6 and c13 (fault status,

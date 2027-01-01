@@ -33,12 +33,15 @@ class ReadOnlyGuest {
         }
         if (auto* ms = soc.GetMemoryStick())
             msPinned = msCtrlrSaveCheckpoint(ms, msPin, msProtect);
-        // The second card slot: the VZ90's CompactFlash, the W4200's second SD.
-        if (auto& second = sdCardStore(1); second.initialized()) {
-            secondPin = second.snapshot();
-            if (!secondPin) throw std::runtime_error("cannot checkpoint the second card");
-            secondPages = copy(second.dirtyPages());
-            secondDirty = second.isDirty();
+        const unsigned stores = soc.GetDeviceType() == deviceTypeTosa ? sdCardStoreCount : 2;
+        for (unsigned slot = 1; slot < stores; ++slot) {
+            auto& store = sdCardStore(slot);
+            if (!store.initialized()) continue;
+            auto& checkpoint = extraCards[slot - 1];
+            checkpoint.pin = store.snapshot();
+            if (!checkpoint.pin) throw std::runtime_error("cannot checkpoint a removable card");
+            checkpoint.pages = copy(store.dirtyPages());
+            checkpoint.dirty = store.isDirty();
         }
         syscallDispatchBeginRecovery(soc.GetSyscallDispatch());
     }
@@ -70,10 +73,13 @@ class ReadOnlyGuest {
         }
         if (auto* ms = soc.GetMemoryStick(); msPinned && msCtrlrPresent(ms))
             msCtrlrRestoreCheckpoint(ms, msPin, msProtect);
-        if (auto& second = sdCardStore(1); secondPin) {
-            if (!second.restore(secondPin)) ERR("cannot restore the second card checkpoint");
-            restore(second.dirtyPages(), secondPages);
-            second.setDirty(secondDirty);
+        for (unsigned slot = 1; slot < sdCardStoreCount; ++slot) {
+            const auto& checkpoint = extraCards[slot - 1];
+            if (!checkpoint.pin) continue;
+            auto& store = sdCardStore(slot);
+            if (!store.restore(checkpoint.pin)) ERR("cannot restore a removable card checkpoint");
+            restore(store.dirtyPages(), checkpoint.pages);
+            store.setDirty(checkpoint.dirty);
         }
         soc.SetFramebufferDirty();
     }
@@ -96,8 +102,13 @@ class ReadOnlyGuest {
     NetworkSimulation::Checkpoint networkCheckpoint;
     bool sdDirty{false};
     NandCheckpoint nand;
-    std::vector<uint8_t> state, ram, ramPages, sdPages, secondPages;
-    std::shared_ptr<const CardSnapshot> sdPin, msPin, secondPin;
-    bool msProtect{false}, msPinned{false}, secondDirty{false};
+    std::vector<uint8_t> state, ram, ramPages, sdPages;
+    std::shared_ptr<const CardSnapshot> sdPin, msPin;
+    bool msProtect{false}, msPinned{false};
+    struct ExtraCardCheckpoint {
+        std::shared_ptr<const CardSnapshot> pin;
+        std::vector<uint8_t> pages;
+        bool dirty{};
+    } extraCards[sdCardStoreCount - 1];
 };
 #endif

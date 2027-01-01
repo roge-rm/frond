@@ -61,6 +61,13 @@ inline bool parsePutIn(const std::string& argument, CardIdentity& identity, bool
     return parseIdentityHex(std::string_view(argument).substr(0, space), identity);
 }
 
+inline bool parseSdPutIn(int device, const std::string& argument, CardIdentity& identity, bool& writeProtected,
+                         bool& ejected) {
+    const std::string_view suffix = " ejected";
+    ejected = deviceTypeIsZaurusNand5(device) && frondMachine::endsWith(argument, suffix);
+    return parsePutIn(ejected ? argument.substr(0, argument.size() - suffix.size()) : argument, identity, writeProtected);
+}
+
 // The take-out reply: the identity and protection for the frontend's card.json.
 inline std::string takenOutReply(const CardIdentity& identity, bool writeProtected) {
     return identityHex(identity) + (writeProtected ? " protected" : " writable");

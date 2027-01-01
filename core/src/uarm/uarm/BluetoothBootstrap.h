@@ -13,6 +13,7 @@ class BluetoothBootstrap {
     using HciSink=std::function<bool(const uint8_t*,size_t)>;
     enum Stage : uint32_t { hciBeforeUpload, replyDelay, bootAckDelay, mini, patch, bootReadyDelay, hci, failed };
     explicit BluetoothBootstrap(bool e2=true):e2(e2){}
+    void SetBinaryDownload() {binaryDownload=true;}
     // The Tungsten T3 leaves the length byte off its download command and repeats it until the chip answers.
     // The repeat's first two bytes complete it, and the chip ignores the byte after them.
     void SetShortDownload() {shortDownload=true;}
@@ -46,6 +47,22 @@ class BluetoothBootstrap {
         if(Failed())return false;
         if(shortDownload && stage==replyDelay)return true;
         if(stage==replyDelay || stage==bootAckDelay || stage==bootReadyDelay)return Reject();
+        if (binaryDownload && (stage == mini || stage == patch)) {
+            // The Centro writes BCM2045 records without an H4 packet type.
+            if (!rxCount && c != 0x4c && c != 0x4e) return Reject();
+            if (rxCount == 1 && c != 0xfc) return Reject();
+            if (rxCount >= 258) return Reject();
+            rx[rxCount++] = c;
+            if (rxCount == 3) wanted = 3 + c;
+            if (rxCount != wanted) return true;
+            const bool launch = rx[0] == 0x4e;
+            const uint8_t status = launch ? (rx[2] != 4 ? 0x12 : stage != patch ? 0x0c : 0)
+                                          : (rx[2] > 4 ? 0 : 0x12);
+            const uint8_t reply[]{4, 14, 4, 1, rx[0], 0xfc, status};
+            if (!status) stage = launch ? hci : patch;
+            ClearRx();
+            return Emit(reply, sizeof(reply));
+        }
         if(stage==patch && !rxCount && c=='Z') {
             if(e2){stage=bootReadyDelay;due=now+100000000;}else stage=hci;
             return true;
@@ -107,6 +124,10 @@ class BluetoothBootstrap {
             header=rx[0]==2?5:4;
             if(rxCount>=header)expected=header+(rx[0]==2?uint32_t(rx[3])+(uint32_t(rx[4])<<8):rx[3]);
         }else if(stage==mini || stage==patch){
+            if (binaryDownload) {
+                if ((rx[0] != 0x4c && rx[0] != 0x4e) || (rxCount > 1 && rx[1] != 0xfc)) return false;
+                return rxCount < 3 ? !wanted : wanted == 3u + rx[2] && rxCount < wanted;
+            }
             if(rx[0]!=(stage==mini?':':'@'))return false;
             header=stage==mini?3:5;
             if(rxCount>=header){
@@ -119,7 +140,7 @@ class BluetoothBootstrap {
         return rxCount<header?!wanted:expected<=rx.size() && wanted==expected && rxCount<expected;
     }
  private:
-    bool e2,shortDownload{};
+    bool e2,shortDownload{},binaryDownload{};
     uint32_t stage{hciBeforeUpload},rxCount{},wanted{},head{},count{};
     uint64_t due{};
     std::array<uint8_t,maxFrame> rx{};

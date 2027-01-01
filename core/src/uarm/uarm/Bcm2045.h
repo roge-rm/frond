@@ -15,6 +15,8 @@ class Bcm2045 {
 public:
     using Address = std::array<uint8_t, 6>;
 
+    Bcm2045() = default;
+    explicit Bcm2045(bool palm) : palm(palm) {}
     void Attach(PxaUart* port);
     bool SetBackend(const std::string& endpoint, Address& address, std::string& error);
     std::string State() const;
@@ -43,7 +45,7 @@ private:
     Firmware firmware = Firmware::rom;
     unsigned patchRecords = 0, patchBytes = 0;
     uint64_t nextPoll = 0;
-    bool powered = false, blocked = false;
+    bool powered = false, blocked = false, palm = false;
 };
 
 #endif

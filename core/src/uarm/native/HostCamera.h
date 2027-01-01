@@ -22,10 +22,9 @@
 #define FROND_HOST_V4L2 1
 #endif
 #include "../uarm/camera_input.h"
+#include "../../common/Camera.h"
 
-// Host pictures for the Zire 72 camera: a picture file, a V4L2 webcam (Linux desktop) or frames
-// a frontend writes into a shared file in the machine folder (Android). The core scales and
-// converts; with no source, or a fenced one, the QCI draws its test pattern.
+// Desktop writers use the frames file. Android passes frames in the emulator process.
 namespace frondCamera {
 
 // The shared frames file, all fields little-endian. The writer makes sequence odd, writes the
@@ -34,10 +33,8 @@ namespace frondCamera {
 // left to right after rotating, bit 1 marks limited-range YUV (16-235).
 constexpr char framesMagic[8] = {'F', 'r', 'o', 'n', 'd', 'C', 'a', 'm'};
 constexpr uint32_t framesVersion = 1, framesHeaderBytes = 64;
-constexpr uint32_t framesCapacity = 1280 * 960 * 4;
+
 constexpr const char *framesFileName = ".camera-frames";
-enum class Format : uint32_t { rgb24 = 1, rgba32 = 2, i420 = 3, nv21 = 4, yuyv = 5 };
-constexpr uint32_t flagMirror = 1, flagLimited = 2;
 struct FramesHeader {
     char magic[8];
     uint32_t version, capacity, sequence, format, width, height, rotation, flags;
@@ -65,19 +62,6 @@ inline void yccToRgb(int y, int cb, int cr, bool limited, uint8_t *out) {
     out[0] = clamp8(y + ((91881 * v + 32768) >> 16));
     out[1] = clamp8(y - ((22554 * u + 46802 * v + 32768) >> 16));
     out[2] = clamp8(y + ((116130 * u + 32768) >> 16));
-}
-
-// Bytes a frame of this format and size takes, or 0 when the format is unknown or odd-sized.
-inline size_t frameBytes(Format format, uint32_t w, uint32_t h) {
-    const size_t n = size_t(w) * h;
-    switch (format) {
-        case Format::rgb24: return n * 3;
-        case Format::rgba32: return n * 4;
-        case Format::i420:
-        case Format::nv21: return (w & 1) || (h & 1) ? 0 : n + n / 2;
-        case Format::yuyv: return (w & 1) ? 0 : n * 2;
-    }
-    return 0;
 }
 
 // Converts a tightly packed frame into a picture, rotated and mirrored. False on a bad size.
@@ -390,7 +374,7 @@ private:
 // the app put it back to the pattern. Nothing here is session state.
 class HostCamera {
 public:
-    enum class Mode { pattern, picture, webcam, frames };
+    using Mode = frondCamera::Mode;
     ~HostCamera() {
         if (detach) detach();
         Close();
@@ -435,9 +419,12 @@ public:
         return false;
 #endif
     }
-    // Opens the frames file in folder; its path is in FramesPath() for the writer.
+    // Android returns a feed number to the writer. Desktop returns a file path.
     bool Frames(const std::string &folder) {
         if (folder.empty()) { error = "Frames need a machine folder"; return false; }
+#ifdef __ANDROID__
+        return OpenLive();
+#else
         if (!Prepare()) return false;
         const auto file = (std::filesystem::path(folder) / frondCamera::framesFileName).string();
         if (frames.IsOpen() && frames.Path() == file) frames.Rewind();
@@ -446,8 +433,16 @@ public:
         ++version;
         mode = Mode::frames;
         return true;
+#endif
     }
-    const std::string &FramesPath() const { return frames.Path(); }
+    bool OpenLive() {
+        if (!Prepare()) return false;
+        liveId = frondCamera::live.open();
+        feed = std::to_string(liveId);
+        mode = Mode::frames;
+        return true;
+    }
+    const std::string &FramesPath() const { return liveId ? feed : frames.Path(); }
 
     // Back to the pattern, as for a save.
     void Disarm() { Close(); }
@@ -472,7 +467,15 @@ public:
     // The newest host picture at w x h, or false for the pattern.
     bool Pull(uint32_t w, uint32_t h, uint8_t *rgb) {
         if (fenced || mode == Mode::pattern) return false;
-        if (mode == Mode::frames && frames.Read(picture)) ++version;
+        if (background.load() != handled) { Close(); return false; }
+        if (liveId) {
+            if (!frondCamera::live.current(liveId)) { Close(); return false; }
+            if (auto frame = frondCamera::live.take()) {
+                if (frondCamera::convertFrame(frame->format, frame->width, frame->height,
+                                              frame->bytes.data(), frame->bytes.size(),
+                                              frame->rotation, frame->flags, picture)) ++version;
+            }
+        } else if (mode == Mode::frames && frames.Read(picture)) ++version;
 #ifdef FROND_HOST_V4L2
         if (mode == Mode::webcam) {
             bool failed = false;
@@ -492,6 +495,7 @@ public:
             scaledWidth = w;
             scaledHeight = h;
         }
+        if (liveId && !frondCamera::live.current(liveId)) { Close(); return false; }
         memcpy(rgb, scaled.data(), scaled.size());
         return true;
     }
@@ -510,6 +514,11 @@ private:
         return true;
     }
     void Close() {
+        if (liveId) {
+            frondCamera::live.close();
+            liveId = 0;
+        }
+        scaled.clear();
         mode = Mode::pattern;
 #ifdef FROND_HOST_V4L2
         webcam.Close();
@@ -524,6 +533,8 @@ private:
     uint64_t version{}, scaledVersion{UINT64_MAX};
     uint32_t scaledWidth{}, scaledHeight{};
     std::vector<uint8_t> scaled;
+    uint64_t liveId{};
+    std::string feed;
     frondCamera::FramesFile frames;
 #ifdef FROND_HOST_V4L2
     frondCamera::Webcam webcam;

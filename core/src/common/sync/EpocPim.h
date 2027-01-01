@@ -8,8 +8,8 @@
 // template row (CM_Type 0x1000130b). Template fields are known by their content UIDs, so a template in another
 // language maps the same. Mapped to the profile's keys: names, company, job title, web page, notes, home and
 // work addresses, and the phone, fax, pager and e-mail fields as phone1-7 with Palm labels. Phone-type
-// fields past the seventh, the PO box and extended address lines keep their own epoc... keys. Birthday,
-// the display name and fields Frond doesn't know stay on the Psion as they are. EPOC has no categories,
+// fields past the seventh, the PO box and extended address lines keep their own epoc... keys. The birthday is
+// birthday. The display name and fields Frond doesn't know stay on the Psion as they are. EPOC has no categories,
 // so a contact's category and private flag stay in the profile.
 
 #include <map>
@@ -18,17 +18,20 @@
 #include <string>
 
 #include "EpocStore.h"
+#include "PimRules.h"
 #include "PimSync.h"
 #include "SyncStore.h"
 
 namespace frondSync {
+
+struct PimGuest;
 
 class EpocContacts {
    public:
     struct Contact {
         int32_t id{0};
         PimRecord record;  // mapped fields only, kind contacts
-        std::string hash;  // of the stored fields, to see an edit on the Psion
+        std::string hash;  // of the stored fields and the birthday, to see an edit on the Psion
     };
 
     bool Load(const Bytes& file, std::string& error);
@@ -38,8 +41,12 @@ class EpocContacts {
     int64_t NextId() const { return nextId; }
     std::vector<Contact> Contacts() const;
     // Adds (id 0) or changes a contact from a profile record, keeping fields that don't map. The new id and
-    // the hash the Psion's copy will have. False when the text can't be stored.
-    bool Put(int32_t id, const PimRecord& record, int32_t& newId, std::string& hash, std::string& error);
+    // the hash the Psion's copy will have. keepBirthday leaves one the record lacks. False when the text can't be
+    // stored.
+    bool Put(int32_t id, const PimRecord& record, int32_t& newId, std::string& hash, std::string& error,
+             bool keepBirthday = false);
+    // Whether a contact is as it was for a link, which can be from before the birthday was in the hash.
+    static bool SameHash(const std::string& hash, const std::string& linked);
     bool Remove(int32_t id);
     bool Changed() const { return changed; }
     bool Save(Bytes& out, std::string& error);
@@ -89,16 +96,22 @@ class EpocContacts {
 // only marks the action done.
 class EpocContactSync {
    public:
-    EpocContactSync(SyncProfile& profile, std::string deviceKey, std::string scope, bool shared = false)
-        : profile(profile), deviceKey(std::move(deviceKey)), scope(std::move(scope)), shared(shared) {}
+    EpocContactSync(SyncProfile& profile, std::string deviceKey, std::string scope, bool shared = false,
+                    SyncJudge* judge = nullptr)
+        : profile(profile), deviceKey(std::move(deviceKey)), scope(std::move(scope)), shared(shared), judge(judge) {}
     ~EpocContactSync();
     bool Run(const Bytes& in, Bytes& out, PimSyncCounts& counts, std::string& error);
     bool Commit(std::string& error);
 
    private:
+    // For a link from before birthdays synced: takes the Psion's and brings the link up to date. False when the two
+    // stay as they are for now, or with an error.
+    bool TakeBirthday(const std::string& linkScope, const PimGuest& guest, PimLink& link, PimSyncCounts& counts, std::string& error);
+
     SyncProfile& profile;
     std::string deviceKey, scope;
     bool shared{false};
+    SyncJudge* const judge;  // null for the profile's PimAction and nobody to ask
     bool open{false};
     PimAction action{PimAction::synchronize};
 };

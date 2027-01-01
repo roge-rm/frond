@@ -60,6 +60,13 @@ void Bcm2045Usb::Poll(bool power, uint64_t now) {
     radio.Poll(power, now);
 }
 
+bool Bcm2045Usb::HostWake(uint64_t now) {
+    if (!powered || paused || !bus.configuration) return false;
+    radio.Poll(true, now);
+    Collect();
+    return !events.frames.empty() || !received.frames.empty();
+}
+
 bool Bcm2045Usb::SetBackend(const std::string& endpoint, std::string& error) {
     if (!radio.SetBackend(endpoint, address, error)) return false;
     ClearData();
@@ -116,8 +123,12 @@ int Bcm2045Usb::Setup(const uint8_t* packet, unsigned length) {
         bus.phase = bus.data.empty() && !bus.zero ? Phase::statusOut : Phase::dataIn;
         return 8;
     };
-    if (type == 0x80 && request == 6 && value == 0x100)
-        return reply({std::begin(deviceDescriptor), std::end(deviceDescriptor)});
+    if (type == 0x80 && request == 6 && value == 0x100) {
+        std::vector<uint8_t> descriptor(std::begin(deviceDescriptor), std::end(deviceDescriptor));
+        descriptor[10] = uint8_t(product);
+        descriptor[11] = uint8_t(product >> 8);
+        return reply(std::move(descriptor));
+    }
     if (type == 0x80 && request == 6 && value == 0x200) return reply(configuration());
     if (request == 0 && type == 0x80) return reply({1, 0});
     if (request == 0 && (type == 0x81 || type == 0x82)) return reply({0, 0});

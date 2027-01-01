@@ -22,6 +22,9 @@ void pxa255UdcSave(struct Pxa255Udc *udc, T &savestate);
 template<class T> class SavestateLoader;
 void pxa255UdcLoad(Pxa255Udc*, SavestateLoader<ChunkType>&);
 
+// Sharp's driver clears RPC before reading the OUT FIFO.
+void pxa255UdcUseEarlyOutAck(Pxa255Udc*);
+
 // Clock changes stop transfers without discarding endpoint state.
 void pxa255UdcSetClockEnabled(Pxa255Udc*, bool enabled, bool refresh = true);
 bool pxa255UdcHostReset(Pxa255Udc*);

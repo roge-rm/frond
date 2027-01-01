@@ -102,11 +102,11 @@ internal class FirmwareForm(
     }
     val installed: List<TreoFirmware.Variant> get() { refresh(); return cachedInstalled }
     // Something is picked that still has to be copied in.
-    val hasPicks: Boolean get() = if (device?.rita == true) norUri != null || language != null || drive != null
+    val hasPicks: Boolean get() = if (device?.splitFirmware == true) norUri != null || language != null || drive != null
         else norUri != null || nand != null || (device?.treo650 == true && installed.isNotEmpty())
     val canImport: Boolean get() {
         val d = device ?: return false
-        if (d.rita) return !busy && hasPicks
+        if (d.splitFirmware) return !busy && hasPicks
         return !busy && (nor != null || (d.treo650 && norUri == null && variant in installed) ||
             (anyFirmware && d.rx1950 && run { refresh(); cachedStoredNor })) &&
             (nand != null || !d.hasSecondaryNand || !d.nandRequired)
@@ -168,7 +168,7 @@ internal class FirmwareForm(
         busy = true
         error = null
         scope.launch {
-            if (d.rita) {
+            if (d.splitFirmware) {
                 val result = RitaFirmware.import(context, d, listOf(norUri, language, drive), anyFirmware, ::name) {
                     val decision = CompletableDeferred<Boolean>()
                     replacing = decision
@@ -238,7 +238,7 @@ internal fun FirmwareRows(form: FirmwareForm, zaurus: Boolean, stored: Boolean) 
     val chosen = form.chosen
     val detected = form.detected
     val device = form.device
-    val showStored = stored && (device?.rita != true || !form.hasPicks)
+    val showStored = stored && (device?.splitFirmware != true || !form.hasPicks)
     form.replacing?.let { decision ->
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { decision.complete(false) },
@@ -292,17 +292,17 @@ internal fun FirmwareRows(form: FirmwareForm, zaurus: Boolean, stored: Boolean) 
                 }
             },
         )
-        if (device?.rita == true) {
+        if (device?.splitFirmware == true) {
             for ((label, pick, launch) in listOf(
                 Triple("Language pack", form.language, { pickLanguage.launch(arrayOf("*/*")) }),
-                Triple("C: drive image", form.drive, { pickDrive.launch(arrayOf("*/*")) }),
+                Triple(if (device.nokiaS80) "User disk" else "C: drive image", form.drive, { pickDrive.launch(arrayOf("*/*")) }),
             )) ListItem(
                 headlineContent = { Text(label) },
                 supportingContent = { Text(form.name(pick) ?: if (showStored) "Already imported" else "Not chosen", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 trailingContent = { TextButton(onClick = launch, enabled = !form.busy) { Text("Choose") } },
             )
         } else if (device?.hasSecondaryNand != false) ListItem(
-            headlineContent = { Text(if (device?.rx1950 == true) "OS image (CEOS.nbf)" else if (device?.nandRequired == false) "NAND image (optional)" else "NAND image") },
+            headlineContent = { Text(if (device?.centro == true) "Treo 680 SD updater ZIP" else if (device?.rx1950 == true) "OS image (CEOS.nbf)" else if (device?.nandRequired == false) "NAND image (optional)" else "NAND image") },
             supportingContent = { Text(form.name(form.nand) ?: "Not chosen", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             trailingContent = { TextButton(onClick = { pickNand.launch(arrayOf("*/*")) }, enabled = !form.busy) { Text("Choose") } },
         )

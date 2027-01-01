@@ -238,8 +238,8 @@ android {
         minSdk = 26
         targetSdk = 37
         testInstrumentationRunner = "com.rm.frond.MachineSettingsInstrumentation"
-        versionCode = 25
-        versionName = "0.24.0"
+        versionCode = 26
+        versionName = "0.25.0"
         ndk { abiFilters += frondAbis }
         externalNativeBuild {
             cmake {
@@ -353,6 +353,10 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
     group = "build"
     description = "Builds the storage library's JNI for the host, for unit tests"
     dependsOn(prepareCore)
+    val printJni = File(projectDir, "src/main/cpp/PrintWprtJni.cpp")
+    val printing = File(repoRoot, "print")
+    inputs.file(printJni)
+    inputs.dir(printing)
     val jni = File(projectDir, "src/main/cpp/CardStorageJni.cpp")
     val zaurusJni = File(projectDir, "src/main/cpp/ZaurusCfJni.cpp")
     val tungstenRomJni = File(projectDir, "src/main/cpp/TungstenRomJni.cpp")
@@ -370,7 +374,7 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
     val zaurusNand = File(uarm, "spitz_nand_image.cpp")
     val zaurusSources = listOf("TarStream", "Ext3Writer", "Fat32Writer", "ZaurusCf", "ZaurusLcFonts")
         .joinToString(" ") { "\"$common/storage/$it.cpp\"" }
-    val messagingSources = listOf("palm_updater", "treo600_import", "treo650_import", "tungsten_t5_import", "lifedrive_import", "tungsten_import", "ZipfileWalker", "plp/PlpLink", "radio/MessagingStore",
+    val messagingSources = listOf("be300_image", "palm_updater", "treo600_import", "treo650_import", "tungsten_t5_import", "lifedrive_import", "tungsten_import", "ZipfileWalker", "plp/PlpLink", "radio/MessagingStore",
         "radio/MessagingRouter", "radio/MmsService", "radio/SmsPdu").map { File(common, "$it.cpp") }
     val clieSources = listOf("clie_hhe_import", "sync/PalmDb").map { File(common, "$it.cpp") }
     val jornadaImages = listOf("jornada720_image", "jornada820_image")
@@ -388,6 +392,7 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
     inputs.files(jornadaJni, jornadaSources, jornadaImages.map { File(common, "$it.h") })
     inputs.files(magiccapJni, File(common, "magiccap_image.h"), File(common, "magiccap_image.cpp"))
     inputs.files(p900Jni, File(common, "p900_image.h"), File(common, "p900_image.cpp"))
+    inputs.files(File(common, "nokia_s80_image.h"), File(common, "nokia_s80_image.cpp"))
     inputs.file(clieJni)
     inputs.files(rx5915Jni, File(uarm, "rx5915_image.h"), File(uarm, "rx5915_image.cpp"))
     inputs.file(File(common, "device_emulator_files.h"))
@@ -408,6 +413,18 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
     inputs.file(File(uarm, "spitz_nand.h"))
     inputs.file(File(common, "device_type5.h"))
     inputs.file(File(common, "device_profile5.h"))
+    inputs.file(File(common, "Peripherals.h"))
+    inputs.file(File(common, "MachineControl.h"))
+    inputs.file(File(common, "BatteryPower.h"))
+    inputs.file(File(common, "HostAudio.h"))
+    inputs.file(File(common, "HostInput.h"))
+    inputs.file(File(common, "HostSensors.h"))
+    inputs.file(File(common, "HostNotifications.h"))
+    inputs.files(listOf("Location.h", "LocationReplay.h", "GpsPosition.h").map { File(common, it) })
+    inputs.file(File(common, "Connections.h"))
+    inputs.files(File(common, "session/MachineStore.h"), File(common, "NokiaGeosMmcImage.h"), File(common, "LegacyCardGeometry.h"))
+    inputs.file(File(common, "Firmware.h"))
+    inputs.file(File(common, "RitaSet.h"))
     inputs.dir(File(common, "storage"))
     inputs.file(File(common, "zip/miniz.c"))
     outputs.file(File(hostStorage, "libfrondcard.so"))
@@ -418,11 +435,11 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
         "cc -std=gnu99 -O1 -fPIC -I\"$common\" -c \"$common/sync/SqliteBuild.c\" -o \"$hostStorage/sqlite.o\" && " +
         "c++ -std=c++17 -O1 -g -fPIC -shared -Wall -Wextra -Wno-unused-parameter " +
         "-I\"$jdk/include\" -I\"$jdk/include/linux\" -I\"$common\" -I\"$uarm\" " +
-        "\"$jni\" \"$zaurusJni\" \"$h4350Jni\" \"$zaurusNand\" $zaurusSources " +
+        "-I\"$printing\" \"$printJni\" \"$jni\" \"$zaurusJni\" \"$h4350Jni\" \"$zaurusNand\" $zaurusSources " +
         "-I\"$common/sync/vendor/arduinojson\" \"$treoMessagingJni\" \"$tungstenRomJni\" " +
         "\"$clieJni\" \"$x51vJni\" \"$common/x51v_image.cpp\" \"$jornadaJni\" " +
         "\"$magiccapJni\" \"$common/magiccap_image.cpp\" \"$p900Jni\" \"$common/p900_image.cpp\" " +
-        "\"$newtonJni\" \"$common/newton_image.cpp\" \"$rx5915Jni\" \"$uarm/rx5915_image.cpp\" " +
+        "\"$common/nokia_s80_image.cpp\" \"$newtonJni\" \"$common/newton_image.cpp\" \"$rx5915Jni\" \"$uarm/rx5915_image.cpp\" " +
         (messagingSources + clieSources + jornadaSources).joinToString(" ") { "\"$it\"" } + " " +
         "\"$hostStorage/miniz.o\" \"$hostStorage/zip.o\" \"$hostStorage/sqlite.o\" -lz -ldl -pthread " +
         "-o \"$hostStorage/libfrondcard.so\"")

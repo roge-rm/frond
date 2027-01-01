@@ -18,6 +18,7 @@ class Jornada720Board final : public Sa1110WinCeMachine::Board {
     static std::unique_ptr<Sa1110WinCeMachine> create(std::vector<uint8_t> flash, unsigned ramMiB,
                                                       std::string& error);
     void reset(Sa11x0& soc, Sa11x0::Reset cause) override;
+    bool staticZero(unsigned chip, uint32_t offset, unsigned width) const override;
     bool staticAccess(unsigned chip, uint32_t offset, uint16_t config, unsigned width, bool write,
                       uint32_t& value) override;
     bool cardAccess(unsigned socket, Sa11x0::CardSpace space, uint32_t offset, unsigned width,

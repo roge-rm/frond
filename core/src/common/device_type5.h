@@ -165,7 +165,18 @@ enum DeviceType5 {
     deviceTypeClieTJ27 = 168,
     deviceTypeClieTJ35 = 169,
     deviceTypeClieTJ37 = 170,
+    deviceTypeZaurusC700 = 179,
+    deviceTypeZaurusC750 = 180,
+    deviceTypeZaurusC760 = 181,
+    deviceTypeZaurusC860 = 182,
+    deviceTypeZaurusCollie = 183,
     deviceTypeTosa = 184,
+    deviceTypeA300 = 185,
+    deviceTypeZaurusB500 = 186,
+    deviceTypeNokia9300 = 171,
+    deviceTypeNokia9500 = 173,
+    deviceTypeNokia9300i = 174,
+    deviceTypeCasioBe300 = 187,
     deviceTypeNokia9210 = 188,
     deviceTypeNokia9210i = 189,
     deviceTypeInvalid = -1
@@ -177,6 +188,11 @@ inline constexpr bool deviceTypeIsLinda5(int deviceType) {
 
 inline constexpr bool deviceTypeIsNewton5(int deviceType) {
     return deviceType >= deviceTypeNewtonNotepad && deviceType <= deviceTypeNewtonMp2100;
+}
+
+// Nokia Communicators with Series 80 2.0, all on the same OMAP1510 board.
+inline constexpr bool deviceTypeIsNokiaS80v25(int deviceType) {
+    return deviceType == deviceTypeNokia9300 || deviceType == deviceTypeNokia9500 || deviceType == deviceTypeNokia9300i;
 }
 
 inline constexpr bool deviceTypeIsN8x05(int deviceType) {
@@ -315,18 +331,33 @@ constexpr bool deviceTypeHasSlider5(int deviceType) {
            deviceType == deviceTypePalmZire71;
 }
 
+inline constexpr bool deviceTypeIsCorgi5(int deviceType) {
+    return deviceType >= deviceTypeZaurusC700 && deviceType <= deviceTypeZaurusC860;
+}
+
 inline constexpr bool deviceTypeIsSpitz5(int deviceType) {
     return deviceType == deviceTypeSpitz || deviceType == deviceTypeAkita ||
            deviceType == deviceTypeBorzoi || deviceType == deviceTypeTerrier;
 }
 
+inline constexpr bool deviceTypeIsPoodle5(int deviceType) {
+    return deviceType == deviceTypeZaurusB500;
+}
+
+inline constexpr bool deviceTypeIsZaurusClamshell5(int deviceType) {
+    return deviceTypeIsSpitz5(deviceType) || deviceTypeIsCorgi5(deviceType);
+}
+
 inline constexpr bool deviceTypeIsZaurus5(int deviceType) {
-    return deviceType == deviceTypeSpitz || deviceType == deviceTypeAkita ||
-           deviceType == deviceTypeBorzoi || deviceType == deviceTypeTerrier;
+    return deviceTypeIsZaurusClamshell5(deviceType) || deviceTypeIsPoodle5(deviceType);
+}
+
+inline constexpr bool deviceTypeIsZaurusNand5(int deviceType) {
+    return deviceTypeIsZaurus5(deviceType) || deviceType == deviceTypeTosa;
 }
 
 inline constexpr bool deviceTypeHasZaurusMicrodrive5(int deviceType) {
-    return deviceTypeIsZaurus5(deviceType) && deviceType != deviceTypeAkita;
+    return deviceTypeIsSpitz5(deviceType) && deviceType != deviceTypeAkita;
 }
 
 // A built-in Microdrive kept as an image in the machine's folder.
@@ -379,7 +410,9 @@ constexpr bool deviceTypeIsJornada5(int type) {
 
 // The NX70V, NX60 and NZ90 have a CF slot too, but nothing in their ROMs drives a card.
 constexpr bool deviceTypeHasCompactFlash5(int deviceType) {
-    return deviceTypeIsZaurus5(deviceType) || deviceTypeIsPsion5mxFamily5(deviceType) ||
+    if (deviceType == deviceTypeCasioBe300) return true;
+    return deviceTypeIsZaurusNand5(deviceType) || deviceType == deviceTypeA300 || deviceType == deviceTypeZaurusCollie ||
+           deviceTypeIsPsion5mxFamily5(deviceType) ||
            deviceType == deviceTypeHp360lx || deviceType == deviceTypePsionSeries5 ||
            deviceType == deviceTypeOregonOsaris || deviceType == deviceTypeGeofoxOne ||
            deviceType == deviceTypeIpaq210 || deviceType == deviceTypeClieVZ90 ||

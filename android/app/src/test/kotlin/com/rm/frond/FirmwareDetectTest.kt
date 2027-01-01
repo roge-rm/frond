@@ -14,6 +14,109 @@ import java.io.RandomAccessFile
 
 class FirmwareDetectTest {
 
+    @Test fun poodleSetupUsesOneNandAndNoUsbHost() {
+        val device = checkNotNull(Device.byId("sharp-zaurus-sl-b500"))
+        val picks = ZaurusImages.Picks(nand = "content://frond.test/poodle")
+        assertTrue(picks.ready(device))
+        assertFalse(picks.copy(nand = null).ready(device))
+        assertFalse(device.zaurusUsbHost)
+        assertFalse(device.zaurusHasInternalCf)
+        assertTrue(device.hardResetWorks)
+        assertEquals(Engine.FAST, device.defaultEngine)
+        val rows = RunningMenu.rows(device, RunningMenu.State(zaurusUpdateMode = true))
+        val update = rows.single { it.id == RunningMenu.Id.UPDATE_MODE }
+        assertFalse(update.enabled)
+        assertEquals(RunningMenu.NO_UPDATE_MODE, update.note)
+    }
+
+    @Test fun poodleAcceptsStockNand() {
+        val stock = System.getenv("FROND_TEST_POODLE_NAND")?.let(::File)
+        assumeTrue("Set FROND_TEST_POODLE_NAND to a private stock NAND image", stock != null)
+        assertTrue(checkNotNull(stock).isFile)
+        val device = checkNotNull(Device.byId("sharp-zaurus-sl-b500"))
+        val machine = tmp.newFolder()
+        stock.copyTo(File(machine, ZaurusImages.NAND))
+        assertNull(ZaurusImages.portableError(machine, saved = false, device))
+    }
+
+    @Test fun collieTakesOneCompleteNorImage() {
+        val device = checkNotNull(Device.byId(Device.COLLIE_ID)
+            ?: stagedFirmwareDevices.firstOrNull { it.collie })
+        assertTrue(device.sdSlot && device.sdWriteProtection)
+        val available = Device.byId(Device.COLLIE_ID) != null
+        val image = tmp.newFile("OSPACK")
+        RandomAccessFile(image, "rw").use { flash ->
+            flash.setLength(16L shl 20)
+            flash.seek(0x1d64)
+            flash.writeBytes("SHARP-ROMIMAGE00")
+            flash.seek(0xc0024)
+            flash.writeInt(0x18286f01)
+            flash.seek(0x1c0000)
+            flash.writeInt(0x453dcd28)
+        }
+        assertTrue(ZaurusImages.collieNor(image.path))
+        assertEquals(device.takeIf { available }, Firmware.detect(image))
+        assertEquals(if (available) null else "The Sharp Zaurus SL-5500 isn't available yet.",
+            Firmware.check(device, image, null))
+        assertNotNull(Firmware.check(device, image, image))
+        assertEquals("This firmware is for the Sharp Zaurus SL-5500.",
+            Firmware.check(Device.TX, image, null))
+        assertEquals("NOR image (OSPACK)", device.firmwareLabel)
+        assertEquals(Engine.FAST, device.defaultEngine)
+        assertTrue(device.engineChoice)
+        assertFalse(device.zaurus)
+        assertTrue(device.hardResetWorks)
+        assertTrue(device.keyboardChoice)
+        assertTrue(device.headphonesSupported)
+        assertTrue(device.externalPower)
+        assertTrue(device.zaurusPcLink)
+        fun pcLink(mode: RunningSheets.ZaurusUsbMode): RunningMenu.Row =
+            RunningMenu.rows(device, RunningMenu.State(zaurusUsbCable = mode)).single { it.id == RunningMenu.Id.PC_LINK }
+        assertTrue(pcLink(RunningSheets.ZaurusUsbMode.OFF).enabled)
+        assertFalse(pcLink(RunningSheets.ZaurusUsbMode.PC_LINK).enabled)
+        assertFalse(device.usbNetwork)
+        assertFalse(device.gdbServer)
+        RandomAccessFile(image, "rw").use { flash ->
+            flash.seek(0x1c0000)
+            flash.writeInt(0)
+        }
+        assertFalse(ZaurusImages.collieNor(image.path))
+        assertNotNull(Firmware.check(device, image, null))
+        RandomAccessFile(image, "rw").use { flash -> flash.setLength(image.length() - 1) }
+        assertFalse(ZaurusImages.collieNor(image.path))
+        val unsupported = Firmware.Unsupported(true)
+        assertNotNull(Firmware.check(device, image, null, unsupported = unsupported))
+        assertFalse(unsupported.used)
+    }
+
+    @Test fun tosaTakesOneStockNandImage() {
+        val device = checkNotNull(Device.byId(Device.ZAURUS_TOSA_ID))
+        assertTrue(device.zaurusTosa)
+        assertFalse(device.zaurusHasInternalCf)
+        assertFalse(ZaurusImages.Picks().ready(device))
+        assertTrue(ZaurusImages.Picks(nand = "content://fixture/SYST0006.DBK").ready(device))
+    }
+
+    @Test fun a300Nor() {
+        val device = checkNotNull(Device.byId(Device.A300_ID))
+        assertTrue(device.coreDefaultsFast)
+        assertTrue(device.hardResetWorks)
+        assertTrue(device.sdWriteProtection)
+        assertTrue(device.headphonesSupported)
+        assertTrue(device.compactFlash)
+        val unknown = tmp.newFile("unknown-a300.nb0")
+        RandomAccessFile(unknown, "rw").use { it.setLength(a300UpdaterBytes) }
+        assertFalse(Firmware.a300Stock(unknown))
+        assertNotNull(Firmware.check(device, unknown, null))
+
+        val directory = System.getenv("FROND_ZAURUS_A300_IMAGES") ?: return
+        val rom = File(directory, "all.nb0")
+        assertTrue(Firmware.a300Stock(rom))
+        assertNull(Firmware.check(device, rom, null))
+        assertNotNull(Firmware.check(device, rom, rom))
+        assertEquals(device, Firmware.detect(rom))
+    }
+
     @Test fun nokia770TakesOnePreparedNandImage() {
         val device = checkNotNull(Device.byId("nokia-770"))
         val flash = tmp.newFile("nokia-nand.bin")

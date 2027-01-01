@@ -10,7 +10,7 @@ class DevicePickerTest {
     private fun ids(group: String) = DevicePicker.groups().first { it.first == group }.second.map { it.id }
 
     @Test fun groupsInOrder() {
-        assertEquals(listOf("Palm OS 5", "Palm classic", "Handspring", "Sony CLIÉ", "Tapwave", "Dell", "HP", "AlphaSmart", "IBM", "Sharp", "Psion", "Microsoft", "Nokia", "Magic Cap", "Sony Ericsson", "Newton"), DevicePicker.groups().map { it.first })
+        assertEquals(listOf("Palm OS 5", "Palm classic", "Handspring", "Sony CLIÉ", "Tapwave", "Dell", "HP", "AlphaSmart", "IBM", "Sharp", "Psion", "Microsoft", "Nokia", "Magic Cap", "Sony Ericsson", "Newton", "Casio"), DevicePicker.groups().map { it.first })
     }
 
     @Test fun everyDeviceHasAGroupAndADate() {
@@ -48,24 +48,23 @@ class DevicePickerTest {
         val phones = DevicePicker.groups().single { it.first == "Sony Ericsson" }.second
         assertEquals(listOf("sonyericsson-p800", "sonyericsson-p900", "sonyericsson-p910"), phones.map { it.id })
         for (phone in phones) {
-            val p910 = phone.id == "sonyericsson-p910"
             assertTrue(phone.hardResetWorks)
             assertTrue(phone.memoryStick)
             assertTrue(phone.runs("speaker"))
             assertTrue(RunningBar.soundKey(phone))
             assertFalse(phone.lowLatencyAudio)
             assertTrue(phone.infrared)
-            assertEquals(p910, phone.bluetooth)
+            assertTrue(phone.bluetooth)
             assertNull(phone.reasonFor(Device.INFRARED))
-            assertEquals(if (p910) null else "Bluetooth contact beaming is unavailable.", phone.reasonFor(Device.BLUETOOTH))
+            assertNull(phone.reasonFor(Device.BLUETOOTH))
             val settings = MachineSettings(infrared = "link:peer", bluetooth = "link:peer").forDevice(phone)
             assertEquals("link:peer", settings.infrared)
-            assertEquals(if (p910) "link:peer" else BluetoothChoice.OFF, settings.bluetooth)
+            assertEquals("link:peer", settings.bluetooth)
         }
     }
 
     @Test fun oldestFirst() {
-        assertEquals(listOf("palm-tungsten-t", "palm-tungsten-c", "palm-tungsten-t2", "palm-tungsten-t3", "palm-zire-31", "palm-zire-72", "palm-treo650", "palm-e2", "palm-e2-franken", "palm-tx", "palm-z22"),
+        assertEquals(listOf("palm-tungsten-t", "palm-zire-71", "palm-tungsten-c", "palm-tungsten-t2", "palm-tungsten-e", "palm-zire-21", "palm-treo-600", "palm-tungsten-t3", "palm-zire-31", "palm-zire-72", "palm-tungsten-t5", "palm-treo650", "palm-e2", "palm-e2-franken", "palm-lifedrive", "palm-tx", "palm-z22", "palm-treo700p", "palm-treo680", "palm-treo755p", "palm-centro"),
             ids("Palm OS 5"))
         assertEquals(listOf("tapwave-zodiac-1", "tapwave-zodiac-2"), ids("Tapwave"))
         assertEquals(
@@ -76,7 +75,9 @@ class DevicePickerTest {
             ids("Sony CLIÉ"),
         )
         assertEquals(listOf("alphasmart-dana", "alphasmart-dana-wireless"), ids("AlphaSmart"))
-        assertEquals(listOf(Device.ZAURUS_ID, Device.ZAURUS_C1000_ID, "sharp-zaurus-sl-c3100",
+        assertEquals(listOf(Device.COLLIE_ID, Device.A300_ID, "sharp-zaurus-sl-b500", "sharp-zaurus-sl-c700",
+            "sharp-zaurus-sl-c750", "sharp-zaurus-sl-c760", "sharp-zaurus-sl-c860",
+            Device.ZAURUS_TOSA_ID, Device.ZAURUS_ID, Device.ZAURUS_C1000_ID, "sharp-zaurus-sl-c3100",
             Device.ZAURUS_C3200_ID), ids("Sharp"))
         assertEquals(
             listOf("pilot-1000", "pilot-5000", "pilot-professional", "pilot-personal", "pilot-2mb-upgrade", "pilot-original-2mb-upgrade",

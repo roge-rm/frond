@@ -24,7 +24,9 @@ enum class PalmButton(val id: String) {
     // The CLIE game controller's A, B, X, Y and Hold. Its arrows are UP, DOWN, LEFT and RIGHT, and its Home
     // and Menu are HOME and MENU; they reach the pad only while it's plugged in.
     PAD_A("pad-a"), PAD_B("pad-b"), PAD_X("pad-x"), PAD_Y("pad-y"), PAD_HOLD("pad-hold"),
-    PSION_ENTER("psion-enter"), PSION_RECORD("psion-record"), PSION_PLAY("psion-play"), PSION_STOP("psion-stop");
+    PSION_ENTER("psion-enter"), PSION_RECORD("psion-record"), PSION_PLAY("psion-play"), PSION_STOP("psion-stop"),
+    // The LifeDrive's side rotate button.
+    ROTATE("rotate");
 
     val gamepadOnly: Boolean get() = this in PAD
 
@@ -56,6 +58,7 @@ enum class PalmButton(val id: String) {
         PSION_RECORD -> "Record"
         PSION_PLAY -> "Play"
         PSION_STOP -> "Stop"
+        ROTATE -> "Rotate screen"
     }
 
     // The Action keys go by place: bottom, right, left, top.
@@ -79,9 +82,6 @@ enum class PalmButton(val id: String) {
     companion object {
         fun byId(id: String) = entries.firstOrNull { it.id == id }
 
-        // What the Zodiac's controller settings list.
-        val ZODIAC = listOf(UP, DOWN, LEFT, RIGHT, STICK_PRESS, APP1, APP2, APP3, APP4, HOME, FUNCTION, TRIGGER_LEFT, TRIGGER_RIGHT)
-        private val PSION_5MX = listOf(UP, DOWN, LEFT, RIGHT, PSION_ENTER, POWER, PSION_RECORD, PSION_PLAY, PSION_STOP)
 
         // The CLIE game controller's buttons and the arrows and Menu it adds to the TG50's own.
         val PAD = listOf(PAD_A, PAD_B, PAD_X, PAD_Y, PAD_HOLD)
@@ -95,17 +95,12 @@ enum class PalmButton(val id: String) {
         // default keys and aren't listed (see listed).
         fun on(device: Device): List<PalmButton> =
             own(device).let { buttons ->
-                if (device.clieGamepad) buttons + PAD_SHARED.filter { it !in buttons } + PAD else buttons
+                if (device.hostInput.gamepad) buttons + PAD_SHARED.filter { it !in buttons } + PAD else buttons
             }
 
         // The buttons the settings list, in order: the device's own, without the ones only the game controller uses.
         fun listed(device: Device): List<PalmButton> = own(device)
-        private fun own(device: Device): List<PalmButton> = when {
-            device.zodiac -> ZODIAC
-            device.psionWithRecorder -> PSION_5MX
-            device.osaris || device.geofox -> PSION_5MX.take(6)
-            else -> device.buttons.mapNotNull { byId(it) }
-        }
+        private fun own(device: Device): List<PalmButton> = device.hostInput.targets
     }
 }
 

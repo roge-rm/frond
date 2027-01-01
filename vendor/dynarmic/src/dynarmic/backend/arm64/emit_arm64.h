@@ -40,6 +40,7 @@ struct UserConfig;
 
 namespace Dynarmic::Backend::Arm64 {
 
+class A32AddressSpace;
 struct EmitContext;
 
 using CodePtr = std::byte*;
@@ -57,6 +58,9 @@ enum class LinkTarget {
     WrappedReadMemory32,
     WrappedReadMemory64,
     WrappedReadMemory128,
+    FrondWrappedReadMemory8Gpr,
+    FrondWrappedReadMemory16Gpr,
+    FrondWrappedReadMemory32Gpr,
     ExclusiveReadMemory8,
     ExclusiveReadMemory16,
     ExclusiveReadMemory32,
@@ -72,6 +76,9 @@ enum class LinkTarget {
     WrappedWriteMemory32,
     WrappedWriteMemory64,
     WrappedWriteMemory128,
+    FrondWrappedWriteMemory8Gpr,
+    FrondWrappedWriteMemory16Gpr,
+    FrondWrappedWriteMemory32Gpr,
     ExclusiveWriteMemory8,
     ExclusiveWriteMemory16,
     ExclusiveWriteMemory32,
@@ -140,6 +147,7 @@ struct EmitConfig {
     // Frond: LinkBlockFast checks the cycles left like LinkBlock (A32 only).
     std::size_t max_unchecked_instructions = 0;
     const A32::UserConfig* frond_page_guard_config = nullptr;
+    A32AddressSpace* frond_call_owner = nullptr;
 
     // Page table
     u64 page_table_pointer;

@@ -28,6 +28,8 @@ struct Entry {
 struct RemovableVolumes {
     bool sd;
     bool cf;
+    bool mainMemory{false};
+    bool jacketCf{false};
 };
 
 // A guest session on the stock Samba share, rooted on Internal Disk or the inserted cards.

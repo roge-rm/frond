@@ -9,6 +9,7 @@
 #include <type_traits>
 #include <utility>
 #include "CPU.h"
+#include "cost_split.h"
 #include "arm920_state.h"
 #include "cpu_diagnostics.h"
 #ifdef FROND_DYNARMIC
@@ -352,6 +353,10 @@ struct ArmCpu {
     struct LateCost *late;
     bool lateAsked, lateOn;
     uint64_t lateDebt;
+    uint32_t lateStepUs;  // the largest clock step they may make
+    uint64_t lateMost;    // the most they can come to before the guest takes them (cpuPrvLateBound)
+    uint32_t lateClock[2], lateAccess;  // the most a run's clock adds (without, with write-allocate pages), and an access
+    bool lateCut;            // the current JIT run's budget is cpuLateRunBudget's, not the batch's
     // For the hint's page drop (cpuJitCostHintDropPage): per MVA page (2^20), the policies the hint noted lines,
     // store halves, joins or page entries under since the page's last drop, as hintEpoch << 5 | a bit per
     // cost::Policy; an entry of an older epoch is empty. cpuPrvHintClear bumps the epoch. Allocated with the hint.
@@ -459,6 +464,8 @@ struct ArmCpu {
     void *delayPeekContext;
     // The same for the GPIO level polls (poll_loops.h, cpuPrvPollSkip), and the level peek (cpuSetPollPeek).
     uint32_t pollHeads[2];
+    // Keep both Zaurus VSYNC waits when the audio driver starts polling.
+    uint32_t vsyncHeads[2];
     IdleMatch pollMatch[2];
     bool (*pollPeek)(void *, uint32_t, uint32_t *);
     void *pollPeekContext;
@@ -470,6 +477,7 @@ struct ArmCpu {
 
     struct stub *debugStub;
     struct PatchDispatch *patchDispatch;
+    bool epocKernel;  // cpuSetEpocKernel
     struct SystemState *systemState;
 
     uint32_t slowPath;

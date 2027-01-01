@@ -55,6 +55,7 @@ inline KeyId palmKeyToKeyId(PalmKey key, bool psionKeyboard = false, bool osaris
         case PalmKey::home: return keyIdHome;
         case PalmKey::power: return psionKeyboard ? revoKey(2, 6) : keyIdPower;
         case PalmKey::voice: return keyIdVoice;
+        case PalmKey::rotate: return keyIdCameraRotate;
         case PalmKey::jogUp: return keyIdJogUp;
         case PalmKey::jogDown: return keyIdJogDown;
         case PalmKey::jogPress: return keyIdJogPress;

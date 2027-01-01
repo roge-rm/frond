@@ -144,24 +144,14 @@ inline bool qualified(frondFirmware::Device device, const QString& session, cons
 }
 // Machines whose core refuses both low-latency options, so the setting isn't shown for them.
 inline bool lowLatencyRefused(frondFirmware::Device device) {
-    if (device == frondFirmware::Device::automatic) return false;
-    const auto board = frondFirmware::profile(device).board;
-    return board == DeviceBoard5::imx1Zodiac || board == DeviceBoard5::imx1ClieTj || board == DeviceBoard5::s3c2410Z22 ||
-           deviceTypeIsPalmOmap15xx5(int(device));
+    return frondAudio::HostAudio(int(device)).refused;
 }
-// ARM devices use the preview on qualified firmware, otherwise the queue limits only.
 inline bool lowLatencyAvailable(frondFirmware::Device device) {
-    if (device == frondFirmware::Device::automatic || lowLatencyRefused(device)) return false;
-    const auto board = frondFirmware::profile(device).board;
-    const auto caps = frondFirmware::capabilities(device);
-    return caps.sound && (deviceProfileRunnerEligible5(int(device)) || board == DeviceBoard5::s3c2442Rx1950 ||
-                          board == DeviceBoard5::s3c2442Rx5915 ||
-                          board == DeviceBoard5::pxa270Spitz || board == DeviceBoard5::pxa255H4350 ||
-                          board == DeviceBoard5::pxa310Ipaq210);
+    return frondAudio::HostAudio(int(device)).lowLatency(true);
 }
 inline QString lowLatencyOption(frondFirmware::Device device, const QString& session, const QString& nor) {
     if (!lowLatencyAvailable(device)) return {};
-    return qualified(device, session, nor) ? QStringLiteral("--fast-audio") : QStringLiteral("--low-latency-queue");
+    return QString::fromLatin1(HostAudio::option(qualified(device, session, nor)));
 }
 
 // Whether the machine's firmware takes the Power button: the de-NVFS E2 image doesn't, and the core

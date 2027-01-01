@@ -438,6 +438,12 @@ bool nandWrite(struct NAND *nand, bool cle, bool ale, uint8_t val) {
 bool nandRead(struct NAND *nand, bool cle, bool ale, uint8_t *valP) {
     if (cle || ale) return false;
 
+    // The next byte of a page already read, as nearly every read is.
+    if (nand->state == K9nandStateReading && nand->addrBytesRxed == 0xff && nand->pageOfst < nand->bytesPerPage) {
+        *valP = nand->pageBuf.buffer[nand->pageOfst++];
+        return true;
+    }
+
     switch (nand->state) {
         case K9nandStateReadId:
             if (nand->addrBytesRxed != 1) return false;

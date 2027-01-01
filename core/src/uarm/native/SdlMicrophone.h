@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <chrono>
 #include <mutex>
 #include <string>
 #include "../uarm/audio_input.h"
@@ -87,69 +88,82 @@ private:
 class SdlMicrophone {
 public:
     ~SdlMicrophone() {
-        deviceThread = {};
-        CloseOnDeviceThread();
+        Shutdown();
         if (detach) detach();
     }
     std::function<void()> detach;
     std::function<bool()> prepare;
-    // The guest is awake, so capture can come back after a sleep.
     std::function<bool()> awake;
-    void SetDeviceThread(std::function<void(const std::function<void()>&)> run) { deviceThread = std::move(run); }
+
+    // The emulator attaches the source. Only the SDL pump opens and closes capture.
     bool Arm(uint64_t expectedEpoch = UINT64_MAX) {
-        error.clear();
+        const auto start = Epoch();
         preparing = true;
         const bool ready = !prepare || prepare();
         preparing = false;
-        if (!ready) { error = "Wake the device to enable capture"; return false; }
-        OnDeviceThread([&] {
-            CloseOnDeviceThread();
-            if (expectedEpoch != UINT64_MAX && expectedEpoch != epoch.load()) { error = "Capture request expired"; return; }
-            if (background) { error = "Return to the device to enable capture"; return; }
-            SDL_AudioSpec wanted{}; wanted.freq = 48000; wanted.format = AUDIO_S16SYS;
-            wanted.channels = 1; wanted.samples = 512; wanted.callback = Callback; wanted.userdata = this;
-            SDL_AudioSpec actual{};
-            const auto opened = SDL_OpenAudioDevice(nullptr, 1, &wanted, &actual, SDL_AUDIO_ALLOW_SAMPLES_CHANGE);
-            if (!opened) { error = SDL_GetError(); return; }
-            device.store(opened);
-            SDL_PauseAudioDevice(opened, 0);
-        });
-        const bool on = device.load() != 0;
-        if (on) wanted = true;
-        return on;
+        std::lock_guard lock(mutex);
+        if (start != epoch || (expectedEpoch != UINT64_MAX && expectedEpoch != epoch)) return false;
+        Stop();
+        error.clear();
+        if (!ready) error = "Wake the device to enable capture";
+        else if (background) error = "Return to the device to enable capture";
+        else armed = wanted = true;
+        return armed;
     }
-    // Capture off, and the user's choice with it.
-    void Disarm() { wanted = false; Close(); }
-    // Capture off from the host side while the user's choice stays, so it comes back once the guest is awake.
-    void Suspend() { Close(); }
-    uint64_t Epoch() const { return epoch.load(); }
+    void Disarm() { Close(false); }
+    void Suspend() { Close(true); }
+    uint64_t Epoch() const { std::lock_guard lock(mutex); return epoch; }
     bool ArmOnForeground(uint64_t expectedEpoch) {
-        bool accepted = false;
-        OnDeviceThread([&] {
-            if (expectedEpoch != epoch.load()) return;
-            pendingEpoch = expectedEpoch; pendingArm = true; accepted = true;
-        });
-        return accepted;
+        std::lock_guard lock(mutex);
+        if (expectedEpoch != epoch) return false;
+        pendingArm = true;
+        return true;
     }
-    // SDL app events are emitted in the SDL pump before Android pauses device locks.
+    // SDL events may arrive during a slow open. Invalidate the handle before returning.
     void AppEventOnDeviceThread(uint32_t type) {
-        if (type == SDL_APP_WILLENTERBACKGROUND) { background = true; ++epoch; pendingArm = false; wanted = false; CloseOnDeviceThread(); }
-        else if (type == SDL_APP_DIDENTERFOREGROUND) background = false;
+        std::lock_guard lock(mutex);
+        if (type == SDL_APP_WILLENTERBACKGROUND) {
+            background = true;
+            ++epoch;
+            Stop();
+        } else if (type == SDL_APP_DIDENTERFOREGROUND) background = false;
     }
-    void CloseOnDeviceThread() {
-        const auto closing = device.exchange(0);
-        queue.Reset();
-        if (closing) SDL_CloseAudioDevice(closing);
+    void Removed(SDL_AudioDeviceID id) {
+        std::lock_guard lock(mutex);
+        if (device && deviceGeneration == generation && device == id) {
+            ++epoch;
+            Stop();
+            error = "Capture device disconnected";
+        }
     }
-    void Removed(SDL_AudioDeviceID id) { if (device.load() == id) { Disarm(); error = "Capture device disconnected"; } }
-    // A capture the guest dropped by sleeping or resetting comes back once the guest is awake, while the
-    // user still has the microphone on. A failed re-arm leaves it off.
-    void Service(const AudioInputDemand& demand) {
-        if (pendingArm.load() && !background.load() && pendingArm.exchange(false)) Arm(pendingEpoch);
-        else if (wanted.load() && !device.load() && !background.load() && awake && awake() && !Arm()) wanted = false;
+    void Shutdown() {
+        Disarm();
+        PumpCapture();
+    }
+    // Wake a sleeping SDL pump once when recording starts.
+    bool Service(const AudioInputDemand& demand) {
+        std::unique_lock lock(mutex);
+        if (background) return false;
+        if (pendingArm || (wanted && !armed && awake && awake())) {
+            const auto request = epoch;
+            pendingArm = false;
+            lock.unlock();
+            Arm(request);
+            lock.lock();
+        }
+        if (!armed) return false;
         queue.Configure(demand);
+        if (demand.fenced) return false;
+        const bool active = demand.active && demand.rateNumerator && demand.rateDenominator;
+        if (active == recording) return false;
+        recording = active;
+        if (!recording) idleUntil = Clock::now() + std::chrono::milliseconds(1500);
+        return recording;
     }
-    std::string State() const { return device.load() ? "on" : error.empty() ? "off" : "off " + error; }
+    std::string State() const {
+        std::lock_guard lock(mutex);
+        return armed ? "on" : error.empty() ? "off" : "off " + error;
+    }
     size_t Pending() const { return queue.Pending(); }
     uint64_t Dropped() const { return queue.Dropped(); }
     uint64_t Underruns() const { return queue.Underruns(); }
@@ -157,24 +171,79 @@ public:
         return {this, [](void* p, AudioInputRoute r, uint32_t n, uint32_t d) {
                     return static_cast<SdlMicrophone*>(p)->queue.Pull(r, n, d); },
                 [](void* p, bool f) { static_cast<SdlMicrophone*>(p)->queue.Fence(f); },
-                [](void* p) { static_cast<SdlMicrophone*>(p)->Close(); }};
+                [](void* p) { static_cast<SdlMicrophone*>(p)->Close(true); }};
     }
 private:
     static void Callback(void* p, uint8_t* stream, int bytes) {
         auto& self = *static_cast<SdlMicrophone*>(p);
-        self.queue.Publish(reinterpret_cast<int16_t*>(stream), size_t(bytes) / sizeof(int16_t), self.queue.Generation());
+        std::lock_guard lock(self.mutex);
+        if (self.device && self.deviceGeneration == self.generation && self.recording)
+            self.queue.Publish(reinterpret_cast<int16_t*>(stream), size_t(bytes) / sizeof(int16_t), self.queue.Generation());
     }
-    void OnDeviceThread(const std::function<void()>& work) { deviceThread ? deviceThread(work) : work(); }
-    // Capture off from the guest's side (sleep, reset, a load); the user's choice stays.
-    void Close() { pendingArm = false; OnDeviceThread([&] { if (!preparing) ++epoch; CloseOnDeviceThread(); }); }
+
+    void Close(bool keepChoice) {
+        std::lock_guard lock(mutex);
+        if (!preparing) ++epoch;
+        const bool resume = keepChoice && wanted;
+        Stop();
+        wanted = resume;
+    }
+    void Stop() {
+        ++generation;
+        recording = wanted = armed = pendingArm = false;
+        queue.Reset();
+    }
+
+public:
+    // Run on the SDL pump thread between event batches. Android pauses devices by
+    // holding their mixer locks on the pump following WILLENTERBACKGROUND.
+    // A true result lets a single-threaded core exclude the device wait from guest time.
+    bool PumpCapture() {
+        std::unique_lock lock(mutex);
+        bool waited = false;
+        if (device && (deviceGeneration != generation || (!recording && Clock::now() >= idleUntil))) {
+            const auto closing = device;
+            device = 0;
+            lock.unlock();
+            SDL_CloseAudioDevice(closing);
+            waited = true;
+            lock.lock();
+        }
+        if (device || !recording) return waited;
+        const auto request = generation;
+        lock.unlock();
+        SDL_AudioSpec spec{}, actual{};
+        spec.freq = 48000;
+        spec.format = AUDIO_S16SYS;
+        spec.channels = 1;
+        spec.samples = 512;
+        spec.callback = Callback;
+        spec.userdata = this;
+        const auto opened = SDL_OpenAudioDevice(nullptr, 1, &spec, &actual, SDL_AUDIO_ALLOW_SAMPLES_CHANGE);
+        lock.lock();
+        if (request != generation) {
+            lock.unlock();
+            if (opened) SDL_CloseAudioDevice(opened);
+        } else if (!opened) {
+            error = SDL_GetError();
+            Stop();
+        } else {
+            deviceGeneration = generation;
+            device = opened;
+            lock.unlock();
+            SDL_PauseAudioDevice(opened, 0);
+        }
+        return true;
+    }
+
+private:
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point idleUntil{};
     MicrophoneQueue queue;
-    std::function<void(const std::function<void()>&)> deviceThread;
-    std::atomic<SDL_AudioDeviceID> device{0};
-    std::atomic<bool> background{false}, pendingArm{false};
-    // The user turned capture on and hasn't turned it off; the emulation thread re-arms it after a sleep.
-    std::atomic<bool> wanted{false};
-    std::atomic<uint64_t> epoch{0};
-    uint64_t pendingEpoch{};
+    mutable std::mutex mutex;
+    SDL_AudioDeviceID device{};
+    bool recording{}, armed{}, wanted{}, background{}, pendingArm{};
+    uint64_t epoch{}, generation{}, deviceGeneration{};
     bool preparing{}; // emulator thread, while attaching its source
     std::string error;
 };

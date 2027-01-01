@@ -41,7 +41,7 @@ class SyncWindow : public QDialog {
     void refresh();
     // The device the window is for: palm, winmo, psion or newton. Empty shows the whole profile.
     void setDeviceKind(const std::string& kind);
-    void setPhoneMachine(const QString& id);
+    void setRunningMachine(const QString& id);
     QHash<QString, QString> machineNames;
 
  signals:
@@ -55,6 +55,7 @@ class SyncWindow : public QDialog {
     void showRecords();
     void editRecord(bool existing);
     void deleteRecords();
+    void findDuplicates();
     void importRecords();
     void exportRecords();
     void showBackups();
@@ -75,7 +76,7 @@ class SyncWindow : public QDialog {
     frondSync::SyncLibrary library;
     frondSync::SyncProfile profile;
     int64_t profileId{0};
-    std::string deviceKind, phoneMachine;
+    std::string deviceKind, runningMachineKey;
     QWidget* filesPage;
     QPushButton* browsePhone;
     QComboBox *profiles, *recordKind, *backupDevice, *recoveryCopy;

@@ -455,6 +455,32 @@ class CardsTest {
         return dest to error
     }
 
+    @Test fun bulkBackupCopiesDrawerLinkWithoutTakingIt() {
+        val dir = machine("Linked", false)
+        val card = drawerCard("Shared")
+        val entry = Cards.entryDir(library, card.id)
+        assertTrue(Cards.writeCard(entry, card))
+        val original = File(entry, "sd.frondsd")
+        original.writeBytes(sdCard(1, ByteArray(card.bytes.toInt())))
+        val slot = Cards.Slot(present = true, link = card.id, swap = true)
+        assertTrue(Cards.writeSlot(dir, slot))
+        val device = requireNotNull(Device.byId("palm-tx"))
+        val packed = ByteArrayOutputStream()
+        assertNull(withBackupCards(dir, library, device) {
+            zipPackable(dir, packed, bulk = true, drawer = it)
+            null
+        })
+        val dest = tmp.newFolder("backup-restored")
+        assertTrue(unzipPackable(packed.toByteArray().inputStream(), dest, bulk = true))
+        assertEquals(slot, Cards.readSlot(dir))
+        assertTrue(original.isFile)
+        assertFalse(File(dir, "sd.frondsd").exists())
+        assertArrayEquals(original.readBytes(), File(dest, "sd.frondsd").readBytes())
+        assertEquals(Cards.Slot(present = true, name = "Shared", swap = true), Cards.readSlot(dest))
+        assertTrue(original.renameTo(File(entry, "held")))
+        assertNotNull(withBackupCards(dir, library, device) { error("Missing card accepted") })
+    }
+
     @Test fun exportImportRoundTrip() {
         val a = machine("Palm TX", true)
         val partner = machine("Partner", false)

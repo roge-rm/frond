@@ -4,6 +4,7 @@
 #include <string>
 #include "device_profile5.h"
 #include "sibo_firmware.h"
+#include "a300_firmware.h"
 
 // The largest standard-capacity SD card.
 static constexpr uint64_t classicCardBytes = 2048ull << 20;
@@ -38,7 +39,10 @@ static const char* cohortName(DeviceCohort5 cohort) {
         case DeviceCohort5::p900Flash: return "p900-flash";
         case DeviceCohort5::p800Flash: return "p800-flash";
         case DeviceCohort5::p910Flash: return "p910-flash";
+        case DeviceCohort5::nokiaS80Flash: return "nokia-s80-flash";
         case DeviceCohort5::spitzNand: return "spitz-nand";
+        case DeviceCohort5::collieRom: return "collie-rom";
+        case DeviceCohort5::a300Nor: return "a300-nor";
         case DeviceCohort5::newtonRom: return "newton-rom";
         case DeviceCohort5::epoc: return "epoc-rom";
         case DeviceCohort5::treoDiskOnChip: return "treo-diskonchip";
@@ -54,6 +58,7 @@ static const char* cohortName(DeviceCohort5 cohort) {
         case DeviceCohort5::clieHhe: return "clie-hhe";
         case DeviceCohort5::clieTj: return "clie-tj";
         case DeviceCohort5::aximX51vDiskOnChip: return "axim-x51v-diskonchip";
+        case DeviceCohort5::be300Nand: return "be300-nand";
         case DeviceCohort5::jornada720Rom: return "jornada720-rom";
         case DeviceCohort5::jornada820Rom: return "jornada820-rom";
     }
@@ -112,7 +117,14 @@ int main() {
         const auto* profile = deviceProfile5(image.type);
         firmware(profile->name, {profile->displayName, profile->norSize, image.sha256});
     }
-    std::cout << "},\"profiles\":[";
+    std::cout << "},\"a300_firmware\":{\"bytes\":" << a300Firmware::updaterBytes << ",\"sha256\":[";
+    bool firstA300Hash = true;
+    for (const auto hash : a300Firmware::stockHashes) {
+        if (!firstA300Hash) std::cout << ',';
+        firstA300Hash = false;
+        std::cout << '"' << hash << '"';
+    }
+    std::cout << "]},\"profiles\":[";
     bool first = true;
     for (const auto& p : deviceProfiles5) {
         if (!first) std::cout << ',';
@@ -205,7 +217,7 @@ int main() {
                     if (csd) std::cout << ",\"csd_format\":" << std::quoted(csd);
                     std::cout << ",\"min_bytes\":" << minBytes << ",\"max_bytes\":" << maxBytes
                               << ",\"block_bytes\":512,\"size_rule\":"
-                              << std::quoted(ata ? "ata-aligned-512" : rule.legacyCsd ? "legacy-csd-fixed-512" : units ? "sdhc-aligned-512k" : "legacy-profile-aligned-512")
+                              << std::quoted(ata ? "ata-aligned-512" : rule.legacyCsdWide ? "legacy-csd-512-or-1024" : rule.legacyCsdFull ? "legacy-csd-full-512" : rule.legacyCsd ? "legacy-csd-fixed-512" : units ? "sdhc-aligned-512k" : "legacy-profile-aligned-512")
                               << ",\"runtime_sizes_bytes\":[";
                     for (unsigned i=0;i<rule.sizeCount;++i) std::cout << (i ? "," : "") << rule.sizes[i];
                     std::cout << "],\"guest_qualified_sizes_bytes\":[";

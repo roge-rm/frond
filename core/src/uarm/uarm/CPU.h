@@ -21,6 +21,7 @@ constexpr bool cpuModelIsStrongArm(ArmCpuModel model) {
 
 constexpr uint32_t arm610CpuId = 0x41560610;
 constexpr uint32_t arm7100CpuId = 0x41047100;
+constexpr uint32_t arm925tCpuId = 0x54029252;
 constexpr uint32_t sa110CpuId = 0x4401a100;
 constexpr uint32_t sa1100CpuId = 0x4401a11b;
 constexpr uint32_t sa1110CpuId = 0x6901b118;
@@ -175,10 +176,12 @@ void cpuDropPrefetch(ArmCpu*);
 bool cpuArm920PeekStep(ArmCpu*, uint32_t va, uint32_t* word, uint8_t** note, uint8_t* bit);
 // cpuArm920RunExact's progress, for the machine's callbacks during the run: instructions finished, their clocks, and
 // the running instruction's pc, word and CPSR flags (cpu->flags) before it ran. After the run they're the last one's.
-// A callback sets stopAfter to end the run after the running instruction.
+// A callback sets stopAfter to end the run after the running instruction. cpuArm926RunTimedFast keeps in stretch the
+// clocks where an Exact run would start: at its last fetch outside the page memo, or after its last MSR CPSR.
 struct ArmExactRun {
     uint32_t count, accBefore, pc, instr, flags;
     bool stopAfter;
+    uint32_t stretch;
 };
 // Whether cpuArm920RunExact may run the ARM word instr. note is the slot's note bytes (cpuArm920PeekStep), bit its bit;
 // note[2] & bit set means yes without asking again while the slot holds the word.
@@ -405,19 +408,25 @@ unsigned cpuJitCostSetBits(const struct ArmCpu *cpu);
 void cpuJitCostRunStart(struct ArmCpu *cpu, uint32_t budget, bool joins);
 // The run is ending for its memory charges (at the next link).
 void cpuJitCostHalted(struct ArmCpu *cpu);
-// Late charges, XScale Fast with the full memory model (the device profile's lateCharges). Generated code and
+// Late charges, XScale Fast with the full memory model (the device profile's lateStepUs). Generated code and
 // the callbacks log their cached accesses in place of charging them; a model thread runs the data cache and
 // write buffer model on the log. The guest thread settles with it at every JIT run exit but budget ends (the
 // charges go into the run's pending charge) and at the end of each SoC Run call (they become lateDebt, which
-// the next batches pay before running anything), so results don't depend on host timing.
-void cpuSetLateCharges(struct ArmCpu *cpu, bool on);
+// the next batches pay before running anything). At budget ends it takes the charges a stretch of log later, and runs
+// are kept short enough that the charges still to come never pass stepUs of guest time, so the clock can't step
+// over two timer ticks. All of it happens at points of the guest's run, so results don't depend on host timing.
+void cpuSetLateCharges(struct ArmCpu *cpu, bool on, uint32_t stepUs = 750);
 bool cpuLateAsked(const struct ArmCpu *cpu);
 // The JIT keeps the log pointer in its own state during a run: cpuLateEnterRun moves it to slot and returns
 // where it was (null when off), cpuLateLeaveRun moves it back. cpuLateRunExit settles for every exit cause but
-// a budget end (0).
+// a budget end (0), which only takes the charges up to the mark before (cpuPrvLateMark). ran: the clocks it ran.
+// cpuLateRunBudget is the longest the next run can be, up to want.
 uint8_t **cpuLateEnterRun(struct ArmCpu *cpu, uint8_t **slot);
 void cpuLateLeaveRun(struct ArmCpu *cpu, uint8_t **slot, uint8_t **previous);
-void cpuLateRunExit(struct ArmCpu *cpu, unsigned cause);
+uint32_t cpuLateRunBudget(struct ArmCpu *cpu, uint32_t want);
+void cpuLateRunExit(struct ArmCpu *cpu, unsigned cause, uint32_t ran);
+// Before a run makes a WMMX load or store, which its clocks don't cover.
+void cpuLateWmmx(struct ArmCpu *cpu);
 // The same outside a run, with late charges on: gives the charges to add. cpuLateSettled: nothing was logged since the
 // last settle that handed them over, so the guest thread can look at the data cache model. cpuLateShift moves the
 // model's bus and write buffer on by clocks that go by in an idle loop skip.
@@ -433,6 +442,7 @@ constexpr uint32_t cpuLateMaxBudget = (1u << 21) - 1;
 // Counters since late charges started, for benchmark-replay; settles first. False when off.
 struct CpuLateStats {
     uint64_t accesses, inlineRecords, guestRecords, charges, settles, exitSettles, slices, debt, unknownPages, skipped;
+    uint64_t learnedCalls, learnedPrefixes, learnedAccesses;
 };
 bool cpuLateStats(struct ArmCpu *cpu, struct CpuLateStats *out);
 // Empties the hint (a TLB flush, the page table cleared or the control register's C bit changed).
@@ -556,6 +566,11 @@ uint64_t cpuCoreCycles(const ArmCpu* cpu);
 // Take one unmasked interrupt at this boundary, without fetching or executing an instruction.
 bool cpuProcessPendingInterrupts(struct ArmCpu* cpu);
 void cpuArm920EnableWait(ArmCpu*);
+// Fetched code goes with each whole instruction TLB flush. The fetch cache here holds far more than a real
+// one, so a program that reuses an unloaded one's addresses would find its old code.
+void cpuDropCodeWithTlb(ArmCpu*);
+// The guest runs EPOC, not Palm OS: LDR R12, [R9] and LDR PC, [R12] are plain loads to the JIT.
+void cpuSetEpocKernel(ArmCpu*);
 bool cpuArm920BeginWait(ArmCpu*);
 bool cpuArm920Waiting(const ArmCpu*);
 void cpuArm920EndWait(ArmCpu*);

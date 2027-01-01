@@ -33,7 +33,7 @@ class ActiveSyncSession {
         : ActiveSyncSession(serial ? Transport::serial : Transport::usb, listApplications) {}
     explicit ActiveSyncSession(Transport transport, bool listApplications = false)
         : transport(transport), listApplications(listApplications) {}
-    ~ActiveSyncSession();
+    virtual ~ActiveSyncSession();
     ActiveSyncSession(const ActiveSyncSession&) = delete;
     ActiveSyncSession& operator=(const ActiveSyncSession&) = delete;
 
@@ -102,10 +102,10 @@ class ActiveSyncSession {
     SyncPipe& Pipe(size_t channel) { return *pipes[channel]; }
     // A pipe for a new guest connection to desktop port 26675, or nullptr while Pocket Outlook
     // sync isn't running. Called from the emulation thread.
-    std::shared_ptr<SyncPipe> AcceptAirSync();
+    virtual std::shared_ptr<SyncPipe> AcceptAirSync();
     // Transport::legacy: a pipe for the handheld's next connection to port 5678, or nullptr unless the session
     // is waiting for one. The first is for commands, the second for records. Called from the link's thread.
-    std::shared_ptr<SyncPipe> AcceptReplication();
+    virtual std::shared_ptr<SyncPipe> AcceptReplication();
     // What the guest network did, for the log when the guest doesn't connect.
     std::atomic<unsigned> wakeups{0}, connections{0}, refused{0};
     // Transport::legacy's RAPI connection. The session wants it, then the link says how that goes and tries
@@ -144,12 +144,14 @@ class ActiveSyncSession {
     // Ends the session with this message, or with hungUpText once the handheld has closed its connection.
     [[noreturn]] void Fail(const std::string& why);
     std::string FailureText(const std::exception& failure);
-    // Serves Desktop AirSync until the guest's sync finishes. Returns the summary.
-    std::string SyncPocketOutlook(FrondRapi* client, SyncProfile& profile, const std::string& key,
-                                  const std::string& guid, const std::vector<PimKind>& kinds);
+    // Has the guest sync Pocket Outlook with the profile (device/WindowsMobilePim.cpp). Returns the summary.
+    std::string SyncPocketOutlook(FrondRapi* client, const SyncLibrary& library, const ProfileInfo& info,
+                                  const std::string& machineKey, const std::string& guid);
+    // Gives the guest's connections to port 26675 to this server, or ends them.
+    void ServeAirSync(AirSyncServer* server);
     // Syncs Pocket Outlook over a legacy handheld's own replication. Returns the summary. files is PocketOutlookCounts'.
     std::string ReplicatePocketOutlook(FrondRapi* client, SyncProfile& profile, const std::string& key,
-                                       const std::string& guid, const std::vector<PimKind>& wanted,
+                                       const std::string& guid, bool pairedBefore,
                                        std::optional<bool> sendMemos, std::optional<std::set<std::string>>& files);
     std::mutex replicationMutex;
     std::vector<std::shared_ptr<SyncPipe>> replicationPipes;
@@ -173,6 +175,18 @@ class ActiveSyncSession {
     std::thread worker;
     std::atomic<bool> running{false}, kept{false}, rapiUnavailable{false}, passwordCancelled{false};
 };
+
+// Starts a Desktop AirSync sync on the handheld and waits until it's over, for whoever serves its connections. Returns
+// why it failed, or nothing.
+struct DesktopSyncHost {
+    std::function<std::chrono::steady_clock::time_point()> now;
+    std::function<bool()> ended;                          // the link is gone or the sync was stopped
+    std::function<void(std::chrono::milliseconds)> rest;  // waits about this long
+};
+std::string RunDesktopSync(FrondRapi* client, AirSyncServer& server, uint32_t pcId, const std::string& guid,
+                           const std::vector<PimKind>& kinds, const ActiveSyncSession::Waits& waits, const DesktopSyncHost& host);
+// What the sync manager says about one, once it's over.
+std::string AirSyncSummary(AirSyncServer& server);
 
 }  // namespace frondSync
 

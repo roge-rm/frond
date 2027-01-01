@@ -37,17 +37,17 @@ class PalmButtons(private val device: Device, private val link: ControlLink, pri
             val file = File(dir, "controller-${button.id}.replay")
             file.writeText("0 pen-down $x $y\n$TAP_MS pen-up\n")
             val reply = link.request("input-replay", file.path, timeoutSeconds = 5)
-            if (!reply.ok) Log.w(FrondActivity.TAG, "tap ${button.id}: ${reply.code} ${reply.message}")
+            if (!reply.ok) Log.w(FrondActivity.TAG, "Controller tap failed: ${reply.code}")
         }
     }
 
-    // The guest's own screen orientation, which moves the TX's status bar, or null when the core can't
+    // The guest's own screen orientation, which moves the TX's, T5's and LifeDrive's status bar, or null when the core can't
     // read it. Then there's no tap, as a guess could land inside the running app.
     private fun orientation(): String? {
         if (!device.rotatingStatusBar) return PORTRAIT
         val reply = link.request("guest-orientation", timeoutSeconds = 5)
         if (reply.ok) return reply.message
-        Log.w(FrondActivity.TAG, "guest-orientation: ${reply.code} ${reply.message}")
+        Log.w(FrondActivity.TAG, "Guest orientation unavailable: ${reply.code}")
         return null
     }
 
@@ -84,8 +84,6 @@ class PalmButtons(private val device: Device, private val link: ControlLink, pri
 
         // SDL keycodes (SDL_keycode.h) the core maps to each hardware button.
         private const val SDLK_ESCAPE = 27
-        private val MENU_KEY_DEVICES = setOf("palm-tungsten-c", "palm-treo-600", "palm-treo650", "palm-treo680",
-            "palm-treo700p", "palm-treo755p", "palm-centro")
         private fun scancodeKey(scancode: Int) = scancode or (1 shl 30)
 
         fun sdlKey(button: PalmButton, device: Device? = null): Int = when (button) {
@@ -100,6 +98,7 @@ class PalmButtons(private val device: Device, private val link: ControlLink, pri
             PalmButton.CENTRE -> scancodeKey(119) // SDLK_SELECT
             PalmButton.POWER -> SDLK_ESCAPE
             PalmButton.VOICE -> scancodeKey(62) // F5
+            PalmButton.ROTATE -> scancodeKey(63) // F6
             PalmButton.PSION_ENTER -> 13
             PalmButton.PSION_RECORD -> scancodeKey(73) // Insert
             PalmButton.PSION_PLAY -> scancodeKey(74) // Home
@@ -110,7 +109,7 @@ class PalmButtons(private val device: Device, private val link: ControlLink, pri
                 else -> device?.homeKey ?: 0
             }
             // The Tungsten C, the ARM Treos and the Centro have a Menu key. Elsewhere it is a tap.
-            PalmButton.MENU -> if (device?.id in MENU_KEY_DEVICES) scancodeKey(101) else 0
+            PalmButton.MENU -> if (device?.hostInput?.menuKey == true) scancodeKey(101) else 0
             // Page Up, Page Down, End and Home, which frond-68k turns into the Jog Dial and Back.
             PalmButton.JOG_UP -> scancodeKey(75)
             PalmButton.JOG_DOWN -> scancodeKey(78)
@@ -124,8 +123,8 @@ class PalmButtons(private val device: Device, private val link: ControlLink, pri
         // Where Home and Menu are in the core's pen coordinates (screen pixels, the silkscreen below
         // the screen), for the guest's orientation. E2 and Zire 72: the left column of the 320x120
         // silkscreen, the middle of the ROM's Home and Menu areas.
-        // TX: Menu is the second icon of the status bar, along the bottom of its 320x480 screen in
-        // portrait. The status bar's rotate icon turns it to reverse landscape, which puts the bar
+        // TX, Tungsten T5 and LifeDrive: Menu is an icon of the status bar, along the bottom of its 320x480 screen in
+        // portrait. The rotate icon, or the LifeDrive's rotate button, turns it to reverse landscape, which puts the bar
         // along the top, its icons in reverse. Other orientations aren't measured, so no tap.
         fun tapPoint(device: Device, button: PalmButton, orientation: String): Pair<Int, Int>? {
             if (button == PalmButton.HOME && device.homeKey != 0) return null

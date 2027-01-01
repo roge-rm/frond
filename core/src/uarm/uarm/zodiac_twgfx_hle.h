@@ -19,6 +19,8 @@
 #include <cstdlib>
 #include <cstring>
 
+struct ArmCpu;
+
 namespace twgfxhle {
 
 enum Entry : int {
@@ -127,10 +129,13 @@ inline Mode ReadMode() {
 // stores (CPU.h Arm920HleWrite). FROND_TWGFX_HLE_STATS=1 prints calls taken and declined per entry at exit.
 using DeviceWrite = bool (*)(void* context, uint32_t pa, uint32_t value, uint32_t pc, uint32_t ran, uint32_t left,
                              uint32_t* cost, bool full);
+struct Write;
+bool WriteRing(ArmCpu*, uint32_t pa, const Write*, unsigned count, uint32_t ranNow);
 struct Hook {
     bool armed = false, countOnly = false;
     int pages = 0;
     DeviceWrite write = nullptr;
+    bool (*ring)(void*, uint32_t, const Write*, unsigned, uint32_t, uint32_t, uint32_t*) = nullptr;
     uint64_t taken[kEntries] = {}, declined[kEntries] = {}, late = 0;
     double charged = 0;  // cycles charged for the calls taken
     ~Hook();
@@ -158,17 +163,15 @@ class Journal {
     bool R32(uint32_t va, uint32_t& v) const {
         if (va & 3) return false;
         const int i = find(va);
-        if (i >= 0 && words[i].mask == 0xf) {
-            v = words[i].value;
+        if (i < 0) return read(va, &v);
+        const Word& w = words[i];
+        if (w.mask == 0xf) {
+            v = w.value;
             return true;
         }
-        uint32_t m;
-        if (!read(va, &m)) return false;
-        if (i >= 0) {
-            const uint32_t keep = byteMask(words[i].mask);
-            m = (m & ~keep) | (words[i].value & keep);
-        }
-        v = m;
+        if (!read(va, &v)) return false;
+        const uint32_t keep = byteMask(w.mask);
+        v = (v & ~keep) | (w.value & keep);
         return true;
     }
     bool R8(uint32_t va, uint32_t& v) const {
