@@ -30,6 +30,7 @@ bool jitArm926Plain(uint32_t word, bool thumb, uint32_t pc) {
 uint32_t cpuArm926RunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, const uint32_t *stops, uint32_t stopCount,
                            uint32_t rangeStart, uint32_t rangeEnd, ArmExactCheck check, void *context,
                            ArmExactRun *run) {
+    FROND_COST_GRANT();
     if (cpu->T)
         return cpuPrvRunExact<true, true>(cpu, budget, count, stops, stopCount, rangeStart, rangeEnd, check, context,
                                          run);
@@ -39,6 +40,22 @@ uint32_t cpuArm926RunExact(ArmCpu *cpu, uint32_t budget, uint32_t count, const u
 uint32_t cpuArm926RunFast(ArmCpu* cpu, uint32_t budget, uint32_t count, const uint32_t* stops, uint32_t stopCount,
                           uint32_t rangeStart, uint32_t rangeEnd, ArmExactCheck check, void* context,
                           ArmExactRun* run) {
+    FROND_COST_GRANT();
+    // The CLIÉ board still needs stop PCs, instruction limits and the faulting instruction's registers.
+    if (stopCount && cpu->arm920DataCache && !cpu->ic->costOn && !cpu->costMemory) {
+        auto& cache = *cpu->arm920DataCache;
+        const bool resident = cache.arm926ResidentRead;
+        const bool boardFast = cache.arm926BoardFast;
+        cache.arm926ResidentRead = true;
+        cache.arm926BoardFast = true;
+        const auto execute = cpu->T ? cpuPrvRunExact<true, true, true, true, true>
+                                    : cpuPrvRunExact<true, false, true, true, true>;
+        const auto clocks = execute(cpu, budget, count, stops, stopCount, rangeStart, rangeEnd, check, context, run,
+                                    UINT32_MAX, UINT32_MAX, false, nullptr);
+        cache.arm926BoardFast = boardFast;
+        cache.arm926ResidentRead = resident;
+        return clocks;
+    }
     if (cpu->T)
         return cpuPrvRunExact<true, true, true>(cpu, budget, count, stops, stopCount, rangeStart, rangeEnd, check,
                                                 context, run);
@@ -48,6 +65,7 @@ uint32_t cpuArm926RunFast(ArmCpu* cpu, uint32_t budget, uint32_t count, const ui
 
 uint32_t cpuArm926RunTimedFast(ArmCpu* cpu, uint32_t budget, uint32_t stop, ArmExactCheck check,
                                void* context, ArmExactRun* run) {
+    FROND_COST_GRANT();
     if (cpu->T)
         return cpuPrvRunExact<true, true, true, true, false, false, true>(cpu, budget, budget, &stop, 1, 0, 0,
                                                                          check, context, run);
@@ -56,6 +74,7 @@ uint32_t cpuArm926RunTimedFast(ArmCpu* cpu, uint32_t budget, uint32_t stop, ArmE
 }
 
 uint32_t cpuArm926RunDmaCacheLoop(ArmCpu* cpu, uint32_t budget, bool clean) {
+    FROND_COST_GRANT();
     constexpr uint32_t cleared = SLOW_PATH_REASON_INSTRUCTION_SET_CHANGE | SLOW_PATH_REASON_RESCHEDULE |
                                  SLOW_PATH_REASON_PACE_SYSCALL_BREAK | SLOW_PATH_REASON_INJECTED_CALL_DONE;
     auto* ic = cpu->ic;
@@ -128,6 +147,7 @@ uint32_t cpuArm926RunDmaCacheLoop(ArmCpu* cpu, uint32_t budget, bool clean) {
 
 uint32_t cpuArm926RunBoardFast(ArmCpu* cpu, uint32_t budget, ArmExactCheck check, void* context, ArmExactRun* run,
                                uint32_t delayPc, uint32_t blankCheckPc) {
+    FROND_COST_GRANT();
     if (cpu->T || (delayPc == UINT32_MAX && blankCheckPc == UINT32_MAX))
         return cpuArm926RunFast(cpu, budget, budget, nullptr, 0, 0, 0, check, context, run);
     return cpuPrvRunExact<true, false, true>(cpu, budget, budget, nullptr, 0, 0, 0, check, context,
@@ -136,6 +156,7 @@ uint32_t cpuArm926RunBoardFast(ArmCpu* cpu, uint32_t budget, ArmExactCheck check
 
 uint32_t cpuArm926RunBoardFastCount(ArmCpu* cpu, uint32_t budget, ArmExactCheck check, void* context,
                                    uint32_t& executed, uint32_t delayPc, uint32_t blankCheckPc) {
+    FROND_COST_GRANT();
     ArmExactRun run;
     uint32_t clocks;
     if (cpu->ic->costOn || cpu->costMemory) {
@@ -159,6 +180,7 @@ uint32_t cpuArm926RunBoardFastCount(ArmCpu* cpu, uint32_t budget, ArmExactCheck 
 
 uint32_t cpuArm926RunMixed(ArmCpu* cpu, Arm926MixedState& state, uint32_t budget, ArmExactCheck check, void* context,
                            uint32_t& executed, uint32_t delayPc, uint32_t blankCheckPc) {
+    FROND_COST_GRANT();
 #ifdef FROND_DYNARMIC
     if (cpu->jitArm926Blocks && cpu->jit && !cpu->T && !cpu->ic->costOn && !cpu->costMemory) {
         ArmExactRun run;
@@ -177,6 +199,7 @@ uint32_t cpuArm926RunMixed(ArmCpu* cpu, Arm926MixedState& state, uint32_t budget
 
 uint32_t cpuArm926RunExactCount(ArmCpu* cpu, uint32_t budget, ArmExactCheck check, void* context,
                               uint32_t& executed, uint32_t delayPc, uint32_t blankCheckPc) {
+    FROND_COST_GRANT();
     ArmExactRun run;
     if (!cpu->ic->costOn) {
         static const bool loopFolds = [] {

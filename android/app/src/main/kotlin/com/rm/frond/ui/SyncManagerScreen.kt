@@ -44,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.rm.frond.DuplicateScan
 import com.rm.frond.Firmware
 import com.rm.frond.Session
 import com.rm.frond.Sessions
@@ -61,6 +62,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -141,6 +143,7 @@ internal fun SyncDeviceDialog(
     val palm = protocol == SyncProtocol.HOT_SYNC
     val winmo = protocol == SyncProtocol.ACTIVE_SYNC
     val magicCap = protocol == SyncProtocol.MAGIC_CAP
+    val phone = protocol == SyncProtocol.PC_LINK
     val deviceKind = SyncProtocol.deviceKind(protocol)
     val scope = rememberCoroutineScope()
     val work = remember(scope) { SyncWork(scope) }
@@ -272,8 +275,8 @@ internal fun SyncDeviceDialog(
                         }) { Text("Enable file exchange") }
                     }
                 }
-                // A Psion syncs Agenda through Calendar and Tasks.
-                if ((palm || psion || magicCap || newton) && assigned != 0L && start == null) SyncKind.entries.filter { !psion || it != SyncKind.MEMOS }.forEach { kind ->
+                // A Psion and a Symbian phone sync their agenda through Calendar and Tasks.
+                if ((palm || psion || magicCap || newton || phone) && assigned != 0L && start == null) SyncKind.entries.filter { !(psion || phone) || it != SyncKind.MEMOS }.forEach { kind ->
                     if (kind == SyncKind.CONTACTS && !hasContacts) {
                         Text("Contacts · ${com.rm.frond.Device.ABSENT_REASON}")
                         return@forEach
@@ -322,7 +325,11 @@ internal fun SyncManagerScreen(
     val deviceKind = SyncProtocol.deviceKind(protocol)
     // Backups are HotSync's; a Psion has no install queue either.
     val phone = protocol == SyncProtocol.PC_LINK
-    val sections = if (phone) listOf(SyncSection.FILES, SyncSection.LOG) else SyncSection.entries.filter {
+    val phoneFiles = phoneMachine != null && onBrowsePhone != null
+    val sections = if (phone) {
+        listOf(SyncSection.CONTACTS, SyncSection.CALENDAR, SyncSection.TASKS, SyncSection.FILES, SyncSection.LOG)
+            .filter { it != SyncSection.FILES || phoneFiles }
+    } else SyncSection.entries.filter {
         it != SyncSection.FILES &&
         (protocol !in listOf(SyncProtocol.ACTIVE_SYNC, SyncProtocol.PSION, SyncProtocol.NEWTON, SyncProtocol.MAGIC_CAP) || it != SyncSection.BACKUPS) &&
             (protocol !in listOf(SyncProtocol.PSION, SyncProtocol.NEWTON, SyncProtocol.MAGIC_CAP) || it != SyncSection.INSTALLS)
@@ -332,7 +339,7 @@ internal fun SyncManagerScreen(
     val work = remember(scope) { SyncWork(scope) }
     var profiles by remember { mutableStateOf(emptyList<ProfileChoice>()) }
     var profileId by rememberSaveable { mutableStateOf(0L) }
-    var section by rememberSaveable(protocol) { mutableStateOf(if (phone) SyncSection.FILES else SyncSection.CONTACTS) }
+    var section by rememberSaveable(protocol, phoneFiles) { mutableStateOf(SyncSection.CONTACTS) }
     var rows by remember { mutableStateOf(emptyList<JSONObject>()) }
     var assignments by remember { mutableStateOf(JSONObject()) }
     var assignment by rememberSaveable { mutableStateOf<String?>(null) }
@@ -347,6 +354,7 @@ internal fun SyncManagerScreen(
     var showPrivate by rememberSaveable { mutableStateOf(false) }
     var showArchived by rememberSaveable { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
+    var duplicates by remember { mutableStateOf<ProfileChoice?>(null) }
     var installerChoice by remember { mutableStateOf<InstallerChoice?>(null) }
 
     fun call(op: String, vararg args: Pair<String, Any>) = SyncNative.call(context, op, *args)
@@ -358,7 +366,7 @@ internal fun SyncManagerScreen(
         work.run(change = false, task = {
             val library = call("profiles")
             val choices = library.profiles()
-            val assigned = if (phone && phoneMachine != null)
+            val assigned = if (phoneMachine != null)
                 library.getJSONObject("assignments").optLong(SyncNative.deviceKey(phoneMachine)) else 0
             val id = choices.firstOrNull { it.id == selected }?.id
                 ?: choices.firstOrNull { it.id == assigned }?.id ?: choices.firstOrNull()?.id ?: 0L
@@ -494,17 +502,21 @@ internal fun SyncManagerScreen(
                     }
                 }) { Text("Delete") }
             }
-            if (syncMachines.isNotEmpty()) TextButton(enabled = !work.busy, onClick = { assignment = "" }) { Text("Device settings") }
+            androidx.compose.foundation.layout.FlowRow {
+                if (syncMachines.isNotEmpty()) TextButton(enabled = !work.busy, onClick = { assignment = "" }) { Text("Device settings") }
+                TextButton(enabled = !work.busy, onClick = { duplicates = selected }) { Text("Find duplicates") }
+            }
         } else TextButton(enabled = !work.busy, onClick = { renaming = false; profileName = "" }) { Text("New profile") }
     }
 
+    val runningProfile = phoneMachine?.let { assignments.optLong(SyncNative.deviceKey(it)) }
     Scaffold(topBar = {
         TopAppBar(title = { Text("Sync Manager") }, navigationIcon = {
             androidx.compose.material3.IconButton(onClick = onClose) {
                 androidx.compose.material3.Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
             }
         }, actions = {
-            if (onSync != null) TextButton(enabled = !work.busy, onClick = onSync) { Text("Sync") }
+            if (onSync != null && (runningProfile == 0L || runningProfile == profileId)) TextButton(enabled = !work.busy, onClick = onSync) { Text("Sync") }
         })
     }) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -661,6 +673,9 @@ internal fun SyncManagerScreen(
             exporter.launch("memo.txt")
         })
     }
+    duplicates?.let { profile ->
+        DuplicateDialog(profile, work, refresh, onSync?.takeIf { profile.id == runningProfile }) { duplicates = null }
+    }
     confirm?.let { (message, action) ->
         AlertDialog(
             onDismissRequest = { confirm = null },
@@ -795,7 +810,7 @@ private fun SyncRecordEditor(
             }
         },
         confirmButton = { TextButton(enabled = !busy, onClick = {
-            error = validateFields(kind, fields)
+            error = validateFields(kind, fields, original.optString("endDate") > original.optString("date"))
             if (error == null) {
                 val fresh = JSONObject(record.toString())
                 val changed = JSONObject(original.toString())
@@ -813,12 +828,12 @@ private fun SyncRecordEditor(
     )
 }
 
-private fun validateFields(kind: SyncKind, fields: Map<String, String>): String? {
+private fun validateFields(kind: SyncKind, fields: Map<String, String>, endsLater: Boolean): String? {
     val start = fields["startTime"].orEmpty()
     val end = fields["endTime"].orEmpty()
     if (kind == SyncKind.CALENDAR) {
         if (fields["date"].isNullOrEmpty()) return "Enter a date for the event."
-        if (start.isEmpty() != end.isEmpty() || end < start) return "Enter both times in order, or leave both empty for an all-day event."
+        if (start.isEmpty() != end.isEmpty() || (end < start && !endsLater)) return "Enter both times in order, or leave both empty for an all-day event."
     }
     for (key in listOf("date", "birthday", "dueDate", "completionDate")) {
         val value = fields[key]?.takeIf(String::isNotEmpty) ?: continue
@@ -842,5 +857,104 @@ private fun LabelledCheck(label: String, checked: Boolean, onChange: (Boolean) -
     ) {
         Checkbox(checked, null)
         Text(label, Modifier.padding(start = 8.dp))
+    }
+}
+
+@Composable
+private fun DuplicateDialog(profile: ProfileChoice, work: SyncWork, refresh: Int, sync: (() -> Unit)?, close: () -> Unit) {
+    val context = LocalContext.current.applicationContext
+    var scan by remember { mutableStateOf<DuplicateScan?>(null) }
+    var offset by remember { mutableStateOf(0) }
+    var skipped by remember { mutableStateOf(emptySet<String>()) }
+    var confirm by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+
+    fun load(start: Int = 0) {
+        offset = start
+        scan = null
+        work.run(change = false, task = {
+            DuplicateScan(SyncNative.call(context, "duplicates", "profile" to profile.id, "offset" to start))
+        }) { scan = it }
+    }
+    fun apply(rows: JSONArray?, separate: Boolean = false) {
+        work.run(task = {
+            if (rows == null) SyncNative.call(context, "undo-duplicates", "profile" to profile.id)
+            else SyncNative.call(context, "resolve-duplicates", "profile" to profile.id, "rows" to rows, "separate" to separate)
+        }) {
+            notice = when {
+                rows == null -> "Last merge undone."
+                separate -> "These records will stay separate."
+                else -> "Records merged."
+            }
+            load()
+        }
+    }
+
+    LaunchedEffect(profile.id, refresh) { load() }
+    AlertDialog(
+        onDismissRequest = { if (!work.busy) close() },
+        title = { Text("Duplicates in ${profile.name}") },
+        text = {
+            val result = scan
+            val pair = result?.pairs?.firstOrNull { it.key !in skipped }
+            androidx.compose.runtime.key(pair?.key) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("Sync first to include recent handheld edits. Sync again after merging or undoing to update the handheld.")
+                    notice?.let { Text(it, style = MaterialTheme.typography.titleSmall) }
+                    if (work.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (result != null) {
+                        if (result.undo) TextButton(enabled = !work.busy, onClick = {
+                            confirm = "Restore the records from the last merge?" to { apply(null) }
+                        }) { Text("Undo last merge") }
+                        val count = result.identical.count { it.key !in skipped }
+                        if (count > 0) {
+                            TextButton(enabled = !work.busy, onClick = {
+                                confirm = "Merge identical records on this page and remove $count extra copies?" to { apply(result.bulk(skipped)) }
+                            }) {
+                                Text("Merge identical records ($count)")
+                            }
+                        }
+                        if (pair == null) {
+                            if (result.pairs.isNotEmpty()) TextButton(onClick = { skipped = emptySet() }) { Text("Review skipped pairs") }
+                            else Text("No duplicates found.")
+                        } else {
+                            Text(if (pair.exact) "Identical records in ${pair.kind.label}" else "Possible match in ${pair.kind.label}",
+                                style = MaterialTheme.typography.titleMedium)
+                            ComparisonFields(pair.fields, "A", "B")
+                            Text("Merging keeps fields found only in the other record.")
+                            fun resolve(right: Boolean = false, separate: Boolean = false) {
+                                val rows = JSONArray().put(pair.decision(right))
+                                if (separate) apply(rows, true)
+                                else confirm = "Merge these records? Where both have a value, use ${if (right) "B" else "A"}." to { apply(rows) }
+                            }
+                            Row {
+                                TextButton(enabled = !work.busy, modifier = Modifier.weight(1f), onClick = { resolve() }) { Text("Merge into A") }
+                                TextButton(enabled = !work.busy, modifier = Modifier.weight(1f), onClick = { resolve(right = true) }) { Text("Merge into B") }
+                            }
+                            Row {
+                                TextButton(enabled = !work.busy, onClick = { resolve(separate = true) }) { Text("Keep separate") }
+                                TextButton(enabled = !work.busy, onClick = { skipped = skipped + pair.key }) { Text("Skip") }
+                            }
+                        }
+                    }
+                    if (result?.more == true) TextButton(enabled = !work.busy, onClick = {
+                        load(offset + result.pairs.size)
+                    }) { Text("Next page") }
+                    TextButton(enabled = !work.busy, onClick = { skipped = emptySet(); load() }) { Text("Scan again") }
+                }
+            }
+        },
+        confirmButton = { TextButton(enabled = !work.busy, onClick = close) { Text("Done") } },
+        dismissButton = { if (sync != null) TextButton(enabled = !work.busy, onClick = sync) { Text("Sync") } },
+    )
+    confirm?.let { (question, action) ->
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            text = { Text("$question The next sync applies the changes to the handheld.") },
+            confirmButton = {
+                TextButton(enabled = !work.busy, onClick = { confirm = null; action() }) { Text("Continue") }
+            },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } },
+        )
     }
 }

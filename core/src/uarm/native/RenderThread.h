@@ -76,6 +76,39 @@ class DrawGate {
     uint32_t flushPipelineCounter{0};
 };
 
+// Picks when a stick move is drawn, on the guest thread, so a pad that sends hundreds of moves a second
+// doesn't draw for each. A new frame always takes the newest place. Between frames it waits for the next
+// one while they keep coming, and over a still picture the knob moves about once a display refresh.
+class StickPacing {
+   public:
+    // The stick to draw now: as given, or with the place already drawn while a move waits.
+    DeviceStick Next(DeviceStick stick, bool frame, uint64_t nowUsec) {
+        if (frame) {
+            playing = seen && nowUsec - lastFrame < FRAME_WAIT;
+            seen = true;
+            lastFrame = nowUsec;
+        }
+        const bool waits = playing && nowUsec - lastFrame < FRAME_WAIT;
+        const bool moved = stick.x != x || stick.y != y || stick.held != held;
+        if (frame || (moved && !waits && nowUsec - lastDraw >= REFRESH)) {
+            x = stick.x;
+            y = stick.y;
+            held = stick.held;
+            lastDraw = nowUsec;
+        }
+        stick.x = x;
+        stick.y = y;
+        stick.held = held;
+        return stick;
+    }
+
+   private:
+    static constexpr uint64_t FRAME_WAIT = 60000, REFRESH = 15000;  // microseconds
+    float x{0}, y{0};
+    bool held{false}, playing{false}, seen{false};
+    uint64_t lastFrame{0}, lastDraw{0};
+};
+
 // What the render thread draws next. Draws the guest thread published since the last
 // take are merged: the newest pixels, LCD state and buttons, and every row any of them
 // changed.
@@ -88,6 +121,7 @@ struct RenderDrawState {
     std::optional<ZaurusViewState> zaurus;
     std::optional<DeviceEmulatorSkin> deviceEmulator;
     std::optional<bool> nokiaGeosClosed;
+    std::optional<FoldView> fold;  // the machine this frame is of, open or closed
     std::optional<RevoVariant> revo;  // the Revo's art changed
     bool redraw{false};  // the guest asked for a redraw, e.g. after an expose or a new layout
 };
@@ -216,17 +250,10 @@ class RenderLink {
     void Publish(const uint32_t* frame, uint32_t firstDirtyLine, uint32_t lastDirtyLine, bool lcdEnabled,
                  DeviceKeyMask buttons, bool redraw, DeviceStick stick = {}, std::optional<ZaurusViewState> zaurus = {},
                  std::optional<RevoVariant> revo = {}, std::optional<DeviceEmulatorSkin> deviceEmulator = {},
-                 std::optional<bool> nokiaGeosClosed = {}) {
-        if (frame && nokiaGeosClosed) {
-            width = *nokiaGeosClosed ? geosCoverWidth : 640;
-            height = *nokiaGeosClosed ? geosCoverHeight : 200;
-            if (buffers[back].size() != size_t(width) * height) {
-                buffers[back].resize(size_t(width) * height);
-                firstDirtyLine = 0;
-                lastDirtyLine = height - 1;
-                staleLines[back] = {UINT32_MAX, 0};
-            }
-        }
+                 std::optional<FoldView> fold = {}, std::optional<bool> nokiaGeosClosed = {}) {
+        if (frame && nokiaGeosClosed)
+            fold = *nokiaGeosClosed ? FoldView{false, geosCoverWidth, geosCoverHeight}
+                                    : FoldView{true, 640, 200};
         if (frame && deviceEmulator) {
             width = deviceEmulator->screenWidth;
             height = deviceEmulator->screenHeight;
@@ -235,6 +262,16 @@ class RenderLink {
             lastDirtyLine = height - 1;
             staleLines[back] = {UINT32_MAX, 0};
         }
+        // A machine that opened or closed has a screen of another size: every buffer takes a whole frame of it.
+        const bool newSize = frame && fold && (fold->width != width || fold->height != height);
+        if (newSize) {
+            width = fold->width;
+            height = fold->height;
+            firstDirtyLine = 0;
+            lastDirtyLine = height - 1;
+            for (auto& stale : staleLines) stale = {0, uint32_t(height - 1)};
+        }
+        if (frame) buffers[back].resize(size_t(width) * height);
         if (frame) {
             lastDirtyLine = std::min<uint32_t>(lastDirtyLine, height - 1);
             // The back buffer last held the frame from a few draws ago: bring the rows
@@ -256,7 +293,7 @@ class RenderLink {
             std::lock_guard<std::mutex> lock(mutex);
             if (frame) {
                 std::swap(back, middle);
-                if (!pendingFrame || deviceEmulator || (nokiaGeosClosed && pending.nokiaGeosClosed != nokiaGeosClosed)) {
+                if (!pendingFrame || deviceEmulator || newSize) {
                     pending.firstDirtyLine = firstDirtyLine;
                     pending.lastDirtyLine = lastDirtyLine;
                 } else {
@@ -272,6 +309,7 @@ class RenderLink {
             if (revo) pending.revo = revo;
             if (deviceEmulator) pending.deviceEmulator = deviceEmulator;
             if (nokiaGeosClosed) pending.nokiaGeosClosed = nokiaGeosClosed;
+            if (frame && fold && !nokiaGeosClosed) pending.fold = fold;
             pending.redraw = pending.redraw || redraw;
             pendingDraw = true;
             woken = true;
@@ -291,6 +329,7 @@ class RenderLink {
         pending.revo.reset();
         pending.deviceEmulator.reset();
         pending.nokiaGeosClosed.reset();
+        pending.fold.reset();
         if (pendingFrame) {
             std::swap(front, middle);
             out.pixels = buffers[front].data();

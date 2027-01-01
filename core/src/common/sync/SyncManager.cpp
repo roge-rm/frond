@@ -4,6 +4,7 @@
 #include "HotSync.h"
 #include "Link.h"
 #include "SyncStore.h"
+#include "vendor/arduinojson/ArduinoJson.h"
 
 namespace frondSync {
 
@@ -49,6 +50,8 @@ SyncManager& SyncManager::Get() {
 void SyncManager::Configure(const SyncOptions& value) {
     std::lock_guard lock(mutex);
     options = value;
+    frontend = std::this_thread::get_id();
+    if (!options.askMatches) match = {};
     network = value.network;
 }
 
@@ -98,6 +101,7 @@ void SyncManager::Update(const std::function<void(SyncStatus&)>& change) {
         std::lock_guard lock(mutex);
         const auto before = status.Describe();
         change(status);
+        if (status.state != SyncStatus::State::syncing) match = {};
         status.time = NowSeconds();
         line = status.Describe();
         if (line != before) tell = listener;
@@ -129,6 +133,88 @@ bool SyncManager::AnswerPartnership(bool setUp) {
     if (!questionOpen || answer) return false;
     answer = setUp;
     questionChanged.notify_all();
+    return true;
+}
+
+namespace {
+const std::map<std::string, SyncDecision> choices{{"computer", SyncDecision::computer}, {"handheld", SyncDecision::handheld},
+                                                   {"both", SyncDecision::both}, {"defer", SyncDecision::defer}};
+
+std::string Comparison(const SyncChange& c, const std::string& id) {
+    ArduinoJson::DynamicJsonDocument json(448 * 1024);
+    json["id"] = id;
+    json["kind"] = PimKindName(c.kind);
+    auto allowed = json.createNestedArray("allowed");
+    for (const auto& [name, d] : choices)
+        if (c.Allows(d)) allowed.add(name);
+    const auto add = [&](const char* side, const PimRecord& r) {
+        auto values = json.createNestedObject(side);
+        if (r.secret) {
+            values["private"] = "Private";
+            return;
+        }
+        const auto& other = &r == &*c.computer ? *c.device : *c.computer;
+        const auto binary = [&](const auto& values, const auto& key, const auto& value) {
+            auto label = std::to_string(value.size()) + " bytes";
+            const auto found = values.find(key);
+            if (found != values.end() && found->second != value)
+                label += &r == &*c.computer ? " (computer version)" : " (handheld version)";
+            return label;
+        };
+        if (!r.category.empty()) values["category"] = r.category;
+        for (const auto& [key, value] : r.fields) {
+            if (key == "airsyncPicture" || key == "airsyncRtf") {
+                if (!value.empty()) values[key] = binary(other.fields, key, value);
+            } else values[key] = value;
+        }
+        for (const auto& [key, value] : r.extras) values["extra." + key] = binary(other.extras, key, value);
+    };
+    add("computer", *c.computer);
+    add("device", *c.device);
+    std::string text;
+    if (!json.overflowed() && ArduinoJson::measureJson(json) < 440000) ArduinoJson::serializeJson(json, text);
+    return text;
+}
+}  // namespace
+
+std::optional<SyncDecision> SyncManager::DecideMatch(const SyncChange& c) {
+    using namespace std::chrono;
+    std::unique_lock lock(mutex);
+    if (!options.askMatches || !c.possibleMatch || !c.computer || !c.device) return SyncDecision::defer;
+    if (match.id.empty()) {
+        match.id = std::to_string(++nextMatch);
+        match.change = c.id;
+        match.json = Comparison(c, match.id);
+        match.until = steady_clock::now() + minutes(2);
+    }
+    if (match.change != c.id) return SyncDecision::defer;
+    const auto poll = frontend == std::this_thread::get_id() ? options.pollMatches : nullptr;
+    const auto id = match.id;
+    lock.unlock();
+    const bool connected = !poll || poll();
+    lock.lock();
+    if (match.id != id) return SyncDecision::defer;
+    if (match.answer || !connected || match.json.empty() || steady_clock::now() >= match.until) {
+        const auto result = match.answer.value_or(SyncDecision::defer);
+        match = {};
+        return result;
+    }
+    lock.unlock();
+    std::this_thread::sleep_for(milliseconds(30));
+    return std::nullopt;
+}
+
+std::string SyncManager::MatchQuestion(std::string* id) const {
+    std::lock_guard lock(mutex);
+    if (id) *id = match.id;
+    return match.json;
+}
+
+bool SyncManager::AnswerMatch(const std::string& id, const std::string& choice) {
+    std::lock_guard lock(mutex);
+    const auto found = choices.find(choice);
+    if (id.empty() || id != match.id || match.answer || found == choices.end()) return false;
+    match.answer = found->second;
     return true;
 }
 

@@ -1,6 +1,8 @@
 #include "EmRegsVZPegModena.h"
 
 #include <algorithm>
+#include <cstdio>
+#include "HardwareLab.h"
 #include <utility>
 
 #include "EmBankRegs.h"  // EmBankRegs::InvalidAccess
@@ -196,6 +198,7 @@ void EmRegsVzPegModena::UpdateDockLevel() {
 }
 
 void EmRegsVzPegModena::Reset(Bool hardwareReset) {
+    receiver = {};
     VZ::Reset(hardwareReset);
     eeprom.Reset();
     if (hardwareReset) lcdVcom = 20;
@@ -223,6 +226,7 @@ void EmRegsVzPegModena::Save(SavestateProbe<ChunkType>& state) {
 }
 
 void EmRegsVzPegModena::Load(SavestateLoader<ChunkType>& state) {
+    receiver = {};
     VZ::Load(state);
     Pwm2Changed();
     if (!sj22) return;
@@ -241,9 +245,21 @@ void EmRegsVzPegModena::Load(SavestateLoader<ChunkType>& state) {
 
 void EmRegsVzPegModena::SetSubBankHandlers() {
     VZ::SetSubBankHandlers();
+    if (!sj22) {
+        // Selecting the pin can start or end a burst without a PWM register write.
+        SetHandler((ReadFunction)&EmRegsVzPegModena::StdRead,
+                   (WriteFunction)&EmRegsVzPegModena::WriteCarrierPin, db_addressof(portKDir), 1);
+        SetHandler((ReadFunction)&EmRegsVzPegModena::StdRead,
+                   (WriteFunction)&EmRegsVzPegModena::WriteCarrierPin, db_addressof(portKSelect), 1);
+    }
     if (sj22)
         SetHandler((ReadFunction)&EmRegsVzPegModena::ReadSj22PortK,
                    (WriteFunction)&EmRegsVzPegModena::portXDataWrite, db_addressof(portKData), 1);
+}
+
+void EmRegsVzPegModena::WriteCarrierPin(emuptr address, int size, uint32 value) {
+    StdWrite(address, size, value);
+    Pwm2Changed();
 }
 
 uint32 EmRegsVzPegModena::ReadSj22PortK(emuptr address, int size) {
@@ -270,7 +286,9 @@ void EmRegsVzPegModena::TraceInfraredCarrier(std::function<void(uint64, double, 
 }
 
 void EmRegsVzPegModena::Pwm2Changed() {
-    if (sj22 || !infraredTrace) return;
+    const bool listen = frondLab::Current().remoteReceiver;
+    if (!listen) receiver = {};
+    if (sj22 || (!listen && !infraredTrace)) return;
 
     const uint16 control = READ_REGISTER(pwm2Control);
     const uint16 period = READ_REGISTER(pwm2Period);
@@ -280,7 +298,14 @@ void EmRegsVzPegModena::Pwm2Changed() {
     const uint32 clocks = enabled ? (uint32(period) + 1) << (2 + (control & 7)) : 0;
     double duty = enabled ? std::min(double(width) / period, 1.0) : 0;
     if (enabled && (control & 0x20)) duty = 1 - duty;
-    if (clocks == infraredCarrierClocks && duty == infraredDuty) return;
+    if (listen && gSession) {
+        const uint64 tick = gCPU68K ? gCPU68K->CycleNow() : gSession->GetSystemCycles();
+        receiver.Observe(tick, clocks, duty, [](uint64_t duration, uint32_t period) {
+            std::fprintf(stderr, "IR burst %llu cycles, period %u cycles\n",
+                         static_cast<unsigned long long>(duration), unsigned(period));
+        });
+    }
+    if (!infraredTrace || (clocks == infraredCarrierClocks && duty == infraredDuty)) return;
 
     infraredCarrierClocks = clocks;
     infraredDuty = duty;

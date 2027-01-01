@@ -352,11 +352,8 @@ public:
         return true;
     }
     unsigned FmFrequency() const { return fmFrequency; }
-    bool SetTemperature(int millicelsius, uint16_t broad, uint16_t infrared) {
-        board.setTemperature(millicelsius);
-        if (device == deviceTypeNokiaN810) return board.setAmbientLight(broad, infrared);
-        return true;
-    }
+    void SetTemperature(int millicelsius) { board.setTemperature(millicelsius); }
+    void SetAmbientLight(uint16_t broad, uint16_t infrared) { board.setAmbientLight(broad, infrared); }
 
     bool HasSecondSdSlot() const override { return true; }
     bool Sd2Inserted() const override { return secondInserted; }

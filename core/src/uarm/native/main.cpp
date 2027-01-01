@@ -1,3 +1,5 @@
+#include "MachineControl.h"
+#include "SymbianConnections.h"
 #include "sibo_accessories.h"
 #include <stdexcept>
 #pragma GCC diagnostic ignored "-Wmultichar"
@@ -26,10 +28,14 @@
 #include <iterator>
 
 #include "Cli.h"
+#include "HostNotifications.h"
+#include "HardwareControls.h"
 #include "Commands.h"
 #include "DesktopControl.h"
 #include "JornadaSoc.h"
+#include "Be300Soc.h"
 #include "RitaSoc.h"
+#include "HelenSoc.h"
 #include "WindowId.h"
 #include "CardSwap.h"
 #include "CardTool.h"
@@ -97,6 +103,7 @@ void frondGuestAttentionChanged(int ledColour, bool vibrate, bool lamp);
 #include "device_type5.h"
 #include "x51v_doc_image.h"
 #include "x51v_image.h"
+#include "nokia_s80_image.h"
 #include "p900_image.h"
 #include "jornada720_image.h"
 #include "jornada820_image.h"
@@ -104,15 +111,11 @@ void frondGuestAttentionChanged(int ledColour, bool vibrate, bool lamp);
 #include "magiccap_image.h"
 #include "MagicCapSoc.h"
 #include "NokiaGeosSoc.h"
-#if __has_include("radio/MessagingCentre.h")
-#include "radio/MessagingCentre.h"
-#endif
 #include "gles_hle.h"
 #include "lifedrive_import.h"
 #include "treo600_import.h"
 #include "treo650_firmware.h"
-#include "radio/MessagingStore.h"
-#include "radio/MmsService.h"
+#include "radio/MessagingCentre.h"
 #include "md5.h"
 #include "rom_info5.h"
 #include "sdcard.h"
@@ -144,6 +147,7 @@ void frondGuestAttentionChanged(int ledColour, bool vibrate, bool lamp);
 #include "sibo_firmware.h"
 #include "soc_Sibo.h"
 #include "h4350_doc.h"
+#include "a300_firmware.h"
 #include "sync/Sha256.h"
 #include "rx1950_nand_image.h"
 #include "rx5915_board.h"
@@ -164,6 +168,7 @@ using namespace std;
 struct Options {
     string norOrSession;
     optional<string> p900Rolf, p900CDrive;
+    optional<string> nokiaLanguage, nokiaUser;
     optional<string> nand;
     optional<string> sd;
     bool pcCard = false;
@@ -182,6 +187,7 @@ struct Options {
     bool smoothLcd;
     bool hideKeyboard;
     optional<bool> sliderOpen;
+    optional<bool> foldOpen;
     // The button bar art and its keys start left out (a host using a controller).
     bool hideButtons;
     // The CLIÉ game controller at start (the machine setting); unset keeps the session's.
@@ -265,6 +271,9 @@ struct Options {
     optional<string> compactFlash;
     optional<string> psionOs;
     bool compactFlashProtected;
+    optional<string> tosaJacketCf;
+    bool tosaJacketCfProtected;
+    bool a300Backpack;
     bool spitzMmc;
     bool spitzFactoryReset;
     bool spitzUpdateMode;
@@ -321,7 +330,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
     bool sdInsertOnSwap = true;
     // The session's second SD card (the Zodiac's slot 2) was saved in its slot.
     bool secondCardIn = false;
-    bool cfIn = false, cfSwapped = false;
+    bool cfIn = false, cfSwapped = false, jacketCfIn = false;
     // The drive of a new LifeDrive, between reading its updater and mounting it.
     std::vector<lifeDriveFirmware::DrivePiece> lifeDriveDisk;
     // A v9 session's NAND, attached from nand.frondnand once the SoC is made. A NAND in RAM came
@@ -518,15 +527,34 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "Sony Ericsson session requires its firmware and saved machine state" << endl;
             return false;
         }
-        const bool jornada = deviceTypeIsJornada5(sessionDevice);
-        if (jornada) {
+        if (sessionDevice == deviceTypeCasioBe300 &&
+            (contents.nor.size() != 16384 || !contents.nand.empty() || !contents.memory.empty() ||
+             contents.savestate.empty() || contents.ramSize != (16u << 20))) {
+            cerr << "Invalid BE-300 session." << endl;
+            return false;
+        }
+        const bool helen = profile->board == DeviceBoard5::omap1510Helen;
+        const bool helenOtherMedia = std::any_of(contents.media.begin(), contents.media.end(),
+            [](const auto& media) { return media.kind != frondMachine::kindSd; });
+        if (helen && (!HelenSoc::MatchesFirmware(contents.nor) || !contents.nand.empty() || !contents.memory.empty() ||
+                      helenOtherMedia || contents.savestate.empty() || contents.ramSize != profile->minRam ||
+                      contents.displayMode != int(profile->defaultDisplay))) {
+            cerr << "Nokia session requires its firmware and saved machine state" << endl;
+            return false;
+        }
+        const bool collie = sessionDevice == deviceTypeZaurusCollie;
+        const bool sa1110 = collie || deviceTypeIsJornada5(sessionDevice);
+        if (sa1110) {
             const uint8_t* flash = contents.nor.data();
             const size_t size = contents.nor.size();
-            const bool validRom = size == profile->norSize && (sessionDevice == deviceTypeHpJornada820
+            const bool validRom = size == profile->norSize && (collie ? zaurusCollieImage::Matches(flash, size)
+                : sessionDevice == deviceTypeHpJornada820
                 ? jornada820Image::Inspect(flash, size) == jornada820Image::Status::accepted
                 : jornada720Image::Inspect(flash, size, anySession) == jornada720Image::Status::accepted);
             const bool otherMedia = std::any_of(contents.media.begin(), contents.media.end(),
-                [](const auto& media) { return media.kind != frondMachine::kindCf; });
+                [collie](const auto& media) {
+                    return media.kind != frondMachine::kindCf && !(collie && media.kind == frondMachine::kindSd);
+                });
             if (!validRom || contents.ramSize != profile->minRam || contents.displayMode != int(profile->defaultDisplay) ||
                 contents.savestate.empty() || !contents.memory.empty() || !contents.nand.empty() || otherMedia) {
                 cerr << profile->displayName << " session requires matching firmware, RAM size and saved state" << endl;
@@ -692,7 +720,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         nandFromMalloc = true;
         for (const auto& media : contents.media) {
             if (media.kind != frondMachine::kindNand) continue;
-            if (nandMedia || nand.data) {
+            if (sessionDevice == deviceTypeCasioBe300 || nandMedia || nand.data) {
                 cerr << "session NAND is described twice" << endl;
                 return false;
             }
@@ -777,6 +805,16 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cfIn = media.inserted;
             frondNative::slotCards().cfProtected = media.writeProtected;
         }
+        for (const auto& media : contents.media) {
+            if (media.kind != frondMachine::kindJacketCf) continue;
+            if (profile->deviceType != deviceTypeTosa || options.tosaJacketCf ||
+                !frondNative::attachFolderMedia(contents, folder, frondMachine::kindJacketCf)) {
+                cerr << "session jacket CF card is unsupported, missing or unreadable" << endl;
+                return false;
+            }
+            jacketCfIn = media.inserted;
+            frondNative::slotCards().jacketCfProtected = media.writeProtected;
+        }
         cfSwapped = contents.cfSwapped;
         if (cfSwapped && std::filesystem::exists(folder / frondMachine::cfSibling))
             frondNative::noteTakenOut(frondMachine::cfSibling, true);
@@ -792,7 +830,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         sdSwapped = contents.sdSwapped;
         sd2Swapped = contents.sd2Swapped;
         msSwapped = contents.msSwapped;
-        if (geos || rita || x51v || hplx || jornada || siboSession || ipaq210 || clieRom || sessionDevice == deviceTypeMicrosoftDeviceEmulator ||
+        if (sessionDevice == deviceTypeCasioBe300 || geos || rita || helen || x51v || hplx || sa1110 || siboSession || ipaq210 || clieRom || sessionDevice == deviceTypeMicrosoftDeviceEmulator ||
             sessionDevice == deviceTypeNokia770 || profile->cohort == DeviceCohort5::magiccapRom) return true;
         if (profile->board == DeviceBoard5::s3c2442Rx5915) {
             // The kernel region, the flash and, once saved, the machine state, which holds SDRAM.
@@ -874,9 +912,17 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             return true;
         }
+        if (sessionDevice == deviceTypeA300) {
+            if (nand.size || nor.size != a300Firmware::norBytes ||
+                !a300Firmware::IsStock(static_cast<const uint8_t*>(nor.data), nor.size)) {
+                cerr << "Sharp Zaurus SL-A300 session requires its stock NOR" << endl;
+                return false;
+            }
+            return true;
+        }
         if (deviceTypeIsN8x05(sessionDevice) || sessionDevice == deviceTypeNokiaN900) return true;
         romInfo = RomInfo5(nor.data, nor.size);
-        if (!options.anyFirmware && !sessionAnyFirmware && !deviceTypeIsZaurus5(sessionDevice) && profile->detect != DeviceDetect5::norSize &&
+        if (!options.anyFirmware && !sessionAnyFirmware && !deviceTypeIsZaurusNand5(sessionDevice) && profile->detect != DeviceDetect5::norSize &&
             !deviceProfileTakesArmRom5(sessionDevice, romInfo.GetDeviceType())) {
             cerr << "session device profile does not match ROM" << endl;
             return false;
@@ -1021,6 +1067,17 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 return false;
             }
         }
+        if (requestedDevice == deviceTypeCasioBe300) {
+            unique_ptr<uint8_t[]> flash;
+            size_t size{};
+            if (norOrSessionLen != 16384 || !options.nand || !util::ReadFile(options.nand, flash, size)) {
+                cerr << "The BE-300 needs its boot ROM and NAND image." << endl;
+                return false;
+            }
+            nor = {norOrSessionLen, norOrSessionData.release()};
+            nand = {size, flash.release()};
+            return true;
+        }
         if (requestedDevice == deviceTypeInvalid || requestedDevice == deviceTypePsionNetBook) {
             if (auto flash = frondNative::psionNetBookZipMember(norOrSessionData.get(), norOrSessionLen, psionNetBookBootFlash5)) {
                 norOrSessionLen = psionNetBookBootFlash5.bytes;
@@ -1033,6 +1090,46 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         const auto* image = norOrSessionData.get();
         const auto* requestedProfile = deviceProfile5(requestedDevice);
+        const std::string_view coreFile(reinterpret_cast<const char*>(image), norOrSessionLen);
+        const bool namedNokiaS80 = deviceTypeIsNokiaS80v25(requestedDevice);
+        if (namedNokiaS80 || options.nokiaLanguage || options.nokiaUser ||
+            (norOrSessionLen && image[0] == 0xa2 && nokiaS80Image::LooksLikeCore(coreFile))) {
+            if (options.nand || (requestedDevice != deviceTypeInvalid && !namedNokiaS80)) {
+                cerr << "Nokia Communicator firmware needs its core, language pack and user disk." << endl;
+                return false;
+            }
+            unique_ptr<uint8_t[]> language, user;
+            size_t languageSize{}, userSize{};
+            if (options.nokiaLanguage && !util::ReadFile(options.nokiaLanguage, language, languageSize)) return false;
+            if (options.nokiaUser && !util::ReadFile(options.nokiaUser, user, userSize)) return false;
+            nokiaS80Image::Firmware firmware;
+            auto wanted = nokiaS80Image::Model::unknown;
+            if (requestedDevice == deviceTypeNokia9300) wanted = nokiaS80Image::Model::nokia9300;
+            if (requestedDevice == deviceTypeNokia9500) wanted = nokiaS80Image::Model::nokia9500;
+            if (requestedDevice == deviceTypeNokia9300i) wanted = nokiaS80Image::Model::nokia9300i;
+            const auto status = nokiaS80Image::Import(
+                coreFile, std::string_view(reinterpret_cast<const char*>(language.get()), languageSize),
+                std::string_view(reinterpret_cast<const char*>(user.get()), userSize),
+                wanted, firmware);
+            if (status != nokiaS80Image::Status::accepted) {
+                cerr << nokiaS80Image::Error(status) << endl;
+                return false;
+            }
+            const auto packed = HelenSoc::PackFirmware(firmware);
+            if (packed.empty()) {
+                cerr << "The Nokia firmware doesn't fit its disk." << endl;
+                return false;
+            }
+            switch (firmware.model) {
+                case nokiaS80Image::Model::nokia9500: requestedDevice = deviceTypeNokia9500; break;
+                case nokiaS80Image::Model::nokia9300i: requestedDevice = deviceTypeNokia9300i; break;
+                default: requestedDevice = deviceTypeNokia9300; break;
+            }
+            auto firmwareBytes = std::make_unique<uint8_t[]>(packed.size());
+            std::copy(packed.begin(), packed.end(), firmwareBytes.get());
+            nor = {packed.size(), firmwareBytes.release()};
+            return true;
+        }
         // The rx5915 starts from its OS disk. Its root store is named and refused.
         rx5915Image::Info rx5915;
         const auto rx5915Status = rx5915Image::Inspect(image, norOrSessionLen, &rx5915);
@@ -1154,6 +1251,18 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             if (requestedDevice == deviceTypeAximX51v ||
                 status == x51vImage::Status::updater || status == x51vImage::Status::otherFirmware) {
                 cerr << x51vImage::Error(status) << endl;
+                return false;
+            }
+        }
+        const bool namedCollie = requestedDevice == deviceTypeZaurusCollie;
+        if (namedCollie || requestedDevice == deviceTypeInvalid) {
+            if (zaurusCollieImage::Matches(image, norOrSessionLen) && !options.nand) {
+                requestedDevice = deviceTypeZaurusCollie;
+                nor = {norOrSessionLen, norOrSessionData.release()};
+                return true;
+            }
+            if (namedCollie) {
+                cerr << "Select one complete 16 MiB Sharp Zaurus SL-5500 NOR image." << endl;
                 return false;
             }
         }
@@ -1641,6 +1750,24 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             requestedDevice = deviceTypeNokia770;
             return true;
         }
+        const auto* a300Image = norOrSessionData.get();
+        const bool a300Stock = (requestedDevice == deviceTypeA300 || requestedDevice == deviceTypeInvalid) &&
+                               a300Firmware::IsStock(a300Image, norOrSessionLen);
+        if (requestedDevice == deviceTypeA300 || a300Stock) {
+            if (options.nand || !a300Stock) {
+                cerr << "Sharp Zaurus SL-A300 requires a stock NOR image without NAND" << endl;
+                return false;
+            }
+            if (norOrSessionLen < a300Firmware::norBytes) {
+                auto padded = make_unique<uint8_t[]>(a300Firmware::norBytes);
+                memcpy(padded.get(), a300Image, norOrSessionLen);
+                memset(padded.get() + norOrSessionLen, 0xff, a300Firmware::norBytes - norOrSessionLen);
+                norOrSessionData = std::move(padded);
+            }
+            nor = {a300Firmware::norBytes, norOrSessionData.release()};
+            requestedDevice = deviceTypeA300;
+            return true;
+        }
         SpitzNandInfo zaurusInfo;
         const auto zaurusDevice = spitzReadNandInfo(norOrSessionData.get(), norOrSessionLen, zaurusInfo)
             ? spitzNandDevice(zaurusInfo.model) : deviceTypeInvalid;
@@ -1679,7 +1806,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             requestedDevice = deviceTypePalmZ22;
             nand = {norOrSessionLen, norOrSessionData.release()};
             return true;
-        } else if (deviceTypeIsZaurus5(requestedDevice) || deviceTypeIsZaurus5(zaurusDevice)) {
+        } else if (deviceTypeIsZaurusNand5(requestedDevice) || deviceTypeIsZaurusNand5(zaurusDevice)) {
             if (requestedDevice == deviceTypeInvalid) requestedDevice = zaurusDevice;
             if ((zaurusDevice != deviceTypeInvalid && requestedDevice != zaurusDevice) ||
                 (requestedDevice != deviceTypeSpitz && zaurusDevice == deviceTypeInvalid)) {
@@ -1704,14 +1831,14 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             if (options.spitzProm) {
                 if (!util::ReadFile(*options.spitzProm, prom, promSize)) return false;
                 if (promSize != profile.norSize || memcmp(prom.get(), "\xff\xff\xff\xff", 4) == 0) {
-                    cerr << "Expected an 8 MiB Zaurus CS0 boot PROM" << endl;
+                    cerr << "Expected a " << profile.norSize / (1u << 20) << " MiB Zaurus CS0 boot PROM" << endl;
                     return false;
                 }
             } else {
                 prom = make_unique<uint8_t[]>(promSize);
                 memset(prom.get(), 0xff, promSize);
                 if (requestedDevice != deviceTypeSpitz &&
-                    !frondZaurusFontRom::fillFallback(prom.get(), promSize)) {
+                    !frondZaurusFontRom::fillFallback(prom.get(), std::min<size_t>(promSize, 8u << 20))) {
                     cerr << "Could not prepare the Zaurus CS0 font resources" << endl;
                     return false;
                 }
@@ -2427,7 +2554,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return false;
         };
         std::unique_ptr<DesktopChannel> desktop;
-        if (options.desktopSocket) desktop = std::make_unique<DesktopChannel>(*options.desktopSocket);
+        if (options.desktopSocket) {
+            desktop = std::make_unique<DesktopChannel>(*options.desktopSocket);
+            EnableDesktopMatches(*desktop);
+        }
         std::string desktopDock;
         uint64_t lastDockProgress = 0;
         bool closedByLauncher = false;
@@ -2597,6 +2727,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     machine->setHeadphones(arg == "in");
                     reply(true, "headphones", arg);
                 }
+            } else if (command == "hardware-lab") {
+                if (arg.find("serial-overrun=") != 0 && frondLab::Set(device, arg)) reply(true, "hardware-lab", arg);
+                else reply(false, "argument", "Invalid or unavailable hardware test.");
             } else if (command == "network-state" || command == "keyboard-state") {
                 reply(true, command, "off");
             } else if (command == "device-state") {
@@ -2617,6 +2750,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             desktop->Flush();
         };
         while (running && !machine->stopped() && machine->clocks() < end) {
+            if (frondLab::Current().serialDelayMs) frondLab::Current().nowNs = uint64_t(__uint128_t(machine->clocks()) * 1000000000 / machine->clockHz());
             serial.Service();
             infrared.Service();
             if (dock.Busy()) {
@@ -2815,7 +2949,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         machine->setBattery(options.battery);
         if (options.newtonBackupBattery) {
-            if (*options.newtonBackupBattery > 100) {
+            if (frondControl::MachineControl(device).backupBattery(*options.newtonBackupBattery) != frondControl::Result::Ready) {
                 cerr << "--newton-backup-battery takes a level from 0 to 100." << endl;
                 return false;
             }
@@ -2960,7 +3094,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return false;
         };
         std::unique_ptr<DesktopChannel> desktop;
-        if (options.desktopSocket) desktop = std::make_unique<DesktopChannel>(*options.desktopSocket);
+        if (options.desktopSocket) {
+            desktop = std::make_unique<DesktopChannel>(*options.desktopSocket);
+            EnableDesktopMatches(*desktop);
+        }
         std::string desktopDock;
         uint64_t lastDockProgress = 0;
         bool closedByLauncher = false;
@@ -3084,6 +3221,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 reply(true, "power");
             } else if (command == "sync-state") {
                 reply(true, "sync", frondSync::SyncManager::Get().Status().Describe());
+            } else if (command == "hardware-lab") {
+                if (arg.find("serial-overrun=") != 0 && frondLab::Set(device, arg)) reply(true, "hardware-lab", arg);
+                else reply(false, "argument", "Invalid or unavailable hardware test.");
             } else if (command == "network-state" || command == "keyboard-state") {
                 reply(true, command, "off");
             } else if (command == "device-state") {
@@ -3104,6 +3244,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             desktop->Flush();
         };
         while (running && machine->clocks() < end && !machine->stopped()) {
+            if (frondLab::Current().serialDelayMs) frondLab::Current().nowNs = uint64_t(__uint128_t(machine->clocks()) * 1000000000 / NewtonRunt::cpuHz);
             serial->Service();
             localTalk.service(machine->clocks());
             infrared.Service();
@@ -3309,12 +3450,14 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
     }
 
     bool run(const Options& requested) {
+        frondLab::Current() = {};
         frondNative::managedMicrodriveFolder().clear();
         frondNative::microdriveGeneration().clear();
         cfIn = cfSwapped = false;
         lifeDriveDisk.clear();
         sdInsertOnSwap = true;
         frondNative::slotCards().cfProtected = false;
+        frondNative::slotCards().jacketCfProtected = false;
         Options options = requested;
         if (!options.cardSwap && (options.cardIdentity || options.cardProtected)) {
             cerr << "--card-identity and --card-protected go with --card-swap" << endl;
@@ -3509,11 +3652,13 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const DeviceType5 deviceType = sessionDevice != DeviceType5::deviceTypeInvalid
             ? sessionDevice : requestedDevice != deviceTypeInvalid ? requestedDevice
                                                                    : romInfo.GetDeviceType();
+        const bool a300 = deviceType == deviceTypeA300;
         const bool nokia770 = deviceType == deviceTypeNokia770;
         const bool n8x0 = deviceTypeIsN8x05(deviceType);
         const bool n900 = deviceType == deviceTypeNokiaN900;
         const bool maemo = deviceTypeIsMaemo5(deviceType);
         const bool spitz = deviceTypeIsZaurus5(deviceType);
+        const bool zaurus = deviceTypeIsZaurusNand5(deviceType);
         const bool hasMicrodrive = deviceTypeHasMicrodrive5(deviceType);
         const bool z22 = deviceType == deviceTypePalmZ22;
         const bool treo = deviceType == deviceTypeTreo650;
@@ -3523,10 +3668,23 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool treoStaged = treo680 || deviceTypeIsTreo700p5(deviceType);
         const bool h4350 = deviceType == deviceTypeH4350;
         const bool x51v = deviceType == deviceTypeAximX51v;
+        const bool be300 = deviceType == deviceTypeCasioBe300;
         const bool jornada = deviceTypeIsJornada5(deviceType);
+        const bool collie = deviceType == deviceTypeZaurusCollie;
+        const bool sa1110 = jornada || collie;
         const bool rita = deviceProfile5(deviceType) && deviceProfile5(deviceType)->board == DeviceBoard5::rita;
-        if (options.pcLinkCable && !rita) {
-            cerr << "--pc-link-cable requires a Sony Ericsson P-series phone." << endl;
+        const bool helen = deviceProfile5(deviceType) && deviceProfile5(deviceType)->board == DeviceBoard5::omap1510Helen;
+        if (rita || helen) {
+            using Port = DeviceHardware5;
+            if ((options.infrared && !frond::symbian::routed(deviceType, Port::infrared, *options.infrared)) ||
+                (options.bluetooth && !frond::symbian::routed(deviceType, Port::bluetooth, *options.bluetooth)) ||
+                (options.usb && *options.usb != "off" && !frond::symbian::routed(deviceType, Port::usb, *options.usb))) {
+                cerr << "This connection is unavailable on this phone." << endl;
+                return false;
+            }
+        }
+        if (options.pcLinkCable && !rita && !helen) {
+            cerr << "--pc-link-cable requires a Sony Ericsson P-series phone or Nokia Communicator." << endl;
             return false;
         }
         const auto releaseX51vDisk = [fromSession = sessionDevice != deviceTypeInvalid](uint8_t* bytes) {
@@ -3538,8 +3696,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             rx5915 ? static_cast<uint8_t*>(nor.data) : nullptr, releaseX51vDisk);
         std::unique_ptr<uint8_t[], decltype(releaseX51vDisk)> x51vDisk(
             x51v ? static_cast<uint8_t*>(nor.data) : nullptr, releaseX51vDisk);
-        std::unique_ptr<uint8_t[], decltype(releaseX51vDisk)> jornadaRom(
-            jornada ? static_cast<uint8_t*>(nor.data) : nullptr, releaseX51vDisk);
+        std::unique_ptr<uint8_t[], decltype(releaseX51vDisk)> sa1110Rom(
+            sa1110 || be300 ? static_cast<uint8_t*>(nor.data) : nullptr, releaseX51vDisk);
+        std::unique_ptr<uint8_t[], decltype(releaseX51vDisk)> be300Nand(
+            be300 ? static_cast<uint8_t*>(nand.data) : nullptr, releaseX51vDisk);
         const auto treoVariant = treo ? treo650Firmware::identifyIpl(static_cast<const uint8_t*>(nor.data), nor.size)
                                       : treo650Firmware::Variant::Unknown;
         const bool revo = deviceTypeIsPsionEpoc5(deviceType);
@@ -3728,18 +3888,28 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "--serial plp-printer needs a Psion with a serial port" << endl;
             return false;
         }
+        if (options.foldOpen && deviceClosedArt(deviceArt(deviceType)) == DeviceArt::none)
+            throw runtime_error("--fold is for a machine that folds shut");
         const bool tungstenT = deviceTypeIsPalmOmap15xx5(deviceType);
         const bool hasSlider = deviceTypeHasSlider5(deviceType);
         if (options.sliderOpen && !hasSlider) throw runtime_error("--slider requires a Tungsten T, T2, T3 or Zire 71");
         const bool pxaTungsten = deviceTypeIsPxaTungsten5(deviceType);
-        const bool fastByDefault = geos || rita || pxaTungsten || tungstenT || spitz || revo || deviceType == deviceTypeZire31 || z22 || treo || treoStaged || t5 || lifeDrive || mde || h4350 || x51v || rx5915 || ipaq210 || clieHhe || n8x0;
+        const bool fastByDefault = be300 || collie || a300 || geos || rita || helen || pxaTungsten || tungstenT || zaurus || revo || deviceType == deviceTypeZire31 || z22 || treo || treoStaged || t5 || lifeDrive || mde || h4350 || x51v || rx5915 || ipaq210 || clieHhe || n8x0;
         const bool fastEngine = options.engine.value_or(fastByDefault ? "fast" : "exact") == "fast";
+        if (be300 && (options.gdbPort || options.mips)) {
+            cerr << "The BE-300 uses its own clock and has no GDB server." << endl;
+            return false;
+        }
         if (rx5915 && (options.gdbPort || options.experimentalFastAudio)) {
             cerr << "--gdb and --fast-audio are not available on the rx5915" << endl;
             return false;
         }
         if (jornada && (fastEngine || options.gdbPort)) {
             cerr << "The HP Jornada 720, 728 and 820 run Exact and have no GDB server." << endl;
+            return false;
+        }
+        if (collie && options.gdbPort) {
+            cerr << "The Sharp Zaurus SL-5500 has no GDB server." << endl;
             return false;
         }
         if (jornada && (options.mips || speed.kind != SpeedSetting5::Kind::original)) {
@@ -3752,12 +3922,13 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << deviceProfile5(deviceType)->displayName << " requires its own NOR, with no NAND or debugger" << endl;
             return false;
         }
-        if ((!spitz && options.spitzProm) ||
+        if ((!zaurus && options.spitzProm) ||
             (startWithCf && !deviceTypeHasCompactFlash5(deviceType)) ||
             (options.compactFlashProtected && !startWithCf) ||
+            (options.a300Backpack && (!a300 || sessionDevice != deviceTypeInvalid)) ||
             (startWithCf && cfSwapped) ||
             (options.spitzMmc && (!spitz || !options.sd || sessionDevice != deviceTypeInvalid)) ||
-            (options.spitzFactoryReset && (!spitz || deviceType == deviceTypeSpitz || sessionDevice != deviceTypeInvalid)) ||
+            (options.spitzFactoryReset && (!zaurus || deviceType == deviceTypeSpitz || sessionDevice != deviceTypeInvalid)) ||
             (options.spitzUpdateMode && (!spitz || sessionDevice != deviceTypeInvalid)) ||
             (options.microdrive && !hasMicrodrive) ||
             (options.microdriveWritable && !options.microdrive) ||
@@ -3771,7 +3942,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool unknownIdentity = romInfo.IsValid() && romInfo.GetDeviceType() == deviceTypeInvalid &&
             (romInfo.GetCompanyId() == 0x736f6e79 /* sony */ || !deviceProfile5(deviceType) ||
              (!treoStaged && deviceProfile5(deviceType)->detect != DeviceDetect5::norSize));
-        const bool identityFailed = !geos && !rita && !magicCap && !maemo && !spitz && !ipaq210 && !clieHhe && !jornada && (
+        const bool identityFailed = !be300 && !a300 && !geos && !rita && !helen && !magicCap && !maemo && !zaurus && !ipaq210 && !clieHhe && !sa1110 && (
             (romInfo.IsValid() && deviceProfile5(romInfo.GetDeviceType()) && !deviceProfileTakesArmRom5(deviceType, romInfo.GetDeviceType())) ||
             unknownIdentity ||
             (!revo && !z22 && !treo && !treoStaged && !t5 && !lifeDrive && !hplx && !siboDevice && !(deviceProfile5(deviceType) && deviceProfile5(deviceType)->detect == DeviceDetect5::norSize) && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid)) ||
@@ -3783,12 +3954,12 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 const auto* firmware = sibo::detectFirmware(static_cast<const uint8_t*>(nor.data), nor.size);
                 return !firmware || firmware->type != deviceType;
             }()));
-        if (!anyRom && !spitz && romInfo.IsValid() && deviceProfile5(romInfo.GetDeviceType()) &&
+        if (!anyRom && !zaurus && romInfo.IsValid() && deviceProfile5(romInfo.GetDeviceType()) &&
             !deviceProfileTakesArmRom5(deviceType, romInfo.GetDeviceType())) {
             cerr << "selected device profile does not match ROM" << endl;
             return false;
         }
-        if (!anyRom && !spitz && romInfo.IsValid() && romInfo.GetDeviceType() == deviceTypeInvalid &&
+        if (!anyRom && !zaurus && romInfo.IsValid() && romInfo.GetDeviceType() == deviceTypeInvalid &&
             (romInfo.GetCompanyId() == 0x736f6e79 /* sony */ || !deviceProfile5(deviceType) ||
              (!treoStaged && deviceProfile5(deviceType)->detect != DeviceDetect5::norSize))) {
             cerr << romInfo << "unknown ROM device identity" << endl;
@@ -3830,7 +4001,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "device: " << deviceName5(deviceType) << " (DiskOnChip, " << nand.size << " bytes)" << endl;
         } else if (lifeDrive) {
             cerr << "device: palm-lifedrive (NOR, " << nor.size << " bytes, and Microdrive)" << endl;
-        } else if (treoStaged) {
+        } else if (treoStaged || a300) {
             cerr << "device: " << deviceName5(deviceType) << " (NOR, " << nor.size << " bytes)" << endl;
         } else if (x51v) {
             cerr << "device: dell-axim-x51v (OS disk, " << nor.size << " bytes)" << endl;
@@ -3844,17 +4015,20 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "device: hp-360lx (Windows CE ROM, " << nor.size << " bytes)" << endl;
         } else if (rita) {
             cerr << "device: " << deviceName5(deviceType) << " (Sony Ericsson flash set)" << endl;
-        } else if (jornada) {
-            cerr << "device: " << deviceName5(deviceType) << " (Windows CE ROM, " << nor.size << " bytes)" << endl;
+        } else if (helen) {
+            cerr << "device: " << deviceName5(deviceType) << " (Nokia flash set)" << endl;
+        } else if (sa1110 || be300) {
+            cerr << "device: " << deviceName5(deviceType) << " ("
+                 << (collie ? "NOR" : "Windows CE ROM") << ", " << nor.size << " bytes)" << endl;
         } else if (ipaq210 || maemo) {
             cerr << "device: " << deviceName5(deviceType) << " (raw NAND, " << nand.size << " bytes)" << endl;
         } else if (clieHhe) {
             cerr << "device: " << deviceName5(deviceType) << " (split ROM archive)" << endl;
-        } else if (!rx1950 && !spitz && !mde) {
+        } else if (!rx1950 && !zaurus && !mde) {
             romInfo.Print(cerr, deviceType);
         }
 
-        if (!geos && !rita && !magicCap && !anyRom && !spitz && !revo && !z22 && !treo && !treoStaged && !t5 && !lifeDrive && !h4350 && !x51v && !rx5915 && !hplx && !jornada && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
+        if (!be300 && !geos && !rita && !helen && !magicCap && !anyRom && !zaurus && !a300 && !revo && !z22 && !treo && !treoStaged && !t5 && !lifeDrive && !h4350 && !x51v && !rx5915 && !hplx && !sa1110 && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
             return false;
 
         // A new rx1950 takes HP's CEBL.nbf as its NOR and an OS .nbf (HP's CEOS.nbf, or one that lays out the same) as --nand, made into the 64 MB flash here.
@@ -3919,7 +4093,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                                                                                            : romInfo.GetRecommendedRamSize();
         // The ROM header doesn't distinguish the Zodiac models or report their RAM sizes.
         if (!options.ramSize && sessionDevice == deviceTypeInvalid &&
-            (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || ipaq210 || spitz || revo || z22 || treo || treoStaged || t5 || lifeDrive || h4350 || x51v || rx5915 || hplx || jornada || clieHhe || maemo || magicCap || rita || geos))
+            (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || ipaq210 || zaurus || a300 || revo || z22 || treo || treoStaged || t5 || lifeDrive || h4350 || x51v || rx5915 || hplx || sa1110 || be300 || clieHhe || maemo || magicCap || geos || rita || helen))
             ramSize = deviceType == deviceTypeGeofoxOne ? 16u << 20 :
                       deviceType == deviceTypePsionSeries5 || deviceType == deviceTypeOregonOsaris ? 8u << 20 :
                       deviceProfile5(deviceType)->minRam;
@@ -3940,8 +4114,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return false;
         }
 
-        auto firmwareError = geos || clieHhe || x51v || rx5915 || jornada || rita ? DeviceFirmwareError5::none : deviceProfileValidateFirmware5(deviceType, nor.size, nand.size,
-            sessionDevice != deviceTypeInvalid, options.nand.has_value() || spitz || z22 || treoStaged || t5 || ipaq210 || maemo, romInfo.GetFirmwareVariant());
+        auto firmwareError = be300 || clieHhe || x51v || rx5915 || sa1110 || geos || rita || helen ? DeviceFirmwareError5::none : deviceProfileValidateFirmware5(deviceType, nor.size, nand.size,
+            sessionDevice != deviceTypeInvalid, options.nand.has_value() || zaurus || z22 || treoStaged || t5 || ipaq210 || maemo, romInfo.GetFirmwareVariant());
         if (firmwareError == DeviceFirmwareError5::none && romInfo.IsValid())
             firmwareError = deviceProfileValidateNorLayout5(deviceType, romInfo.GetHeaderOffset(),
                                                             sessionDevice != deviceTypeInvalid,
@@ -3965,8 +4139,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
 
         // Windows CE, EPOC and Linux boards also run here.
-        if (!geos && !rita && !treoStaged && !pxaTungsten && !t5 && !lifeDrive && !deviceProfileRunnerEligible5(deviceType) && !magicCap && !rx1950 && !spitz && !revo && !h4350 && !x51v && !rx5915 && !hplx &&
-            !jornada && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo && !deviceTypeIsClieNx5(deviceType)) {
+        if (!geos && !rita && !helen && !treoStaged && !pxaTungsten && !t5 && !lifeDrive && !deviceProfileRunnerEligible5(deviceType) && !magicCap && !rx1950 && !zaurus && !a300 && !revo && !h4350 && !x51v && !rx5915 && !hplx &&
+            !be300 && !sa1110 && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo && !deviceTypeIsClieNx5(deviceType)) {
             cerr << deviceName5(deviceType) << ": native board is not implemented" << endl;
             return false;
         }
@@ -4057,9 +4231,25 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             frondNative::slotCards().cfProtected = options.compactFlashProtected;
         }
+        if (options.tosaJacketCfProtected && !options.tosaJacketCf) {
+            cerr << "--tosa-jacket-cf-protected requires --tosa-jacket-cf" << endl;
+            return false;
+        }
+        if (options.tosaJacketCf) {
+            if (deviceType != deviceTypeTosa) {
+                cerr << "--tosa-jacket-cf requires an SL-6000L" << endl;
+                return false;
+            }
+            const auto loaded = frondNative::loadSdImage(sessionFolder, deviceType, *options.tosaJacketCf, {}, 2, true);
+            if (!loaded.ok) {
+                cerr << "Jacket CF: " << loaded.message << endl;
+                return false;
+            }
+            frondNative::slotCards().jacketCfProtected = options.tosaJacketCfProtected;
+        }
         const int gdbPort = options.gdbPort ? static_cast<int>(*options.gdbPort) : -1;
 
-        if (options.desktopSocket && !geos && !rita && !magicCap && !revo && !x51v && !jornada && !rx5915 && !deviceTypeIsClieNx5(deviceType) && !deviceProfileSupportsDesktop5(deviceType)) {
+        if (options.desktopSocket && !be300 && !geos && !rita && !helen && !magicCap && !revo && !x51v && !sa1110 && !rx5915 && !deviceTypeIsClieNx5(deviceType) && !deviceProfileSupportsDesktop5(deviceType)) {
             cerr << deviceProfile5(deviceType)->displayName << " doesn't run in the desktop app yet" << endl;
             return false;
         }
@@ -4107,14 +4297,15 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
 
         const auto board = deviceProfile5(deviceType)->board;
-        const bool pxa270 = board == DeviceBoard5::pxa270Tx || board == DeviceBoard5::pxa270Zire72 || t5 || lifeDrive || spitz;
+        const bool pxa270 = board == DeviceBoard5::pxa270Tx || board == DeviceBoard5::pxa270Zire72 || t5 || lifeDrive || deviceTypeIsSpitz5(deviceType);
         if (deviceTypeIsClieTg5(sessionDevice) &&
             (memory.size != tg50RamBackingSize(sessionDevice) + 2 * MEMORY_BUFFER_GRANULARITY || !savestate.size)) {
             cerr << deviceProfile5(sessionDevice)->displayName << " session requires complete RAM and CPU/peripheral state" << endl;
             return false;
         }
         SoC* soc = nullptr;
-        std::unique_ptr<JornadaSoc> jornadaMachine;
+        std::unique_ptr<Be300Soc> casioMachine;
+        std::unique_ptr<JornadaSoc> sa1110Machine;
         std::unique_ptr<SocHhe> clieMachine;
         SocClieTj* tjSoc = nullptr;  // kept for the life of the process, as the Zodiac's
         std::unique_ptr<Nokia770Soc> nokiaMachine;
@@ -4137,6 +4328,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         unique_ptr<deviceEmulator::Soc> mdeSoc;
         std::unique_ptr<RitaSoc> ritaSoc;
+        std::unique_ptr<HelenSoc> helenSoc;
         if (rita) {
             if (options.gdbPort || options.lowLatencyQueue) {
                 cerr << "GDB and low-latency audio are unavailable on Sony Ericsson phones" << endl;
@@ -4154,18 +4346,46 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 return false;
             }
             soc = ritaSoc.get();
-        } else if (jornada) {
+        } else if (be300) {
+            const auto* bytes = static_cast<const uint8_t*>(nor.data);
+            const Be300Soc::Bytes rom(bytes, bytes + nor.size);
+            if (sessionDevice != deviceTypeInvalid)
+                casioMachine = Be300Soc::ForRestore(rom, fastEngine);
+            else if (be300Nand && nand.size)
+                casioMachine = Be300Soc::Create(rom, {be300Nand.get(), be300Nand.get() + nand.size}, fastEngine);
+            if (!casioMachine) {
+                cerr << "Invalid BE-300 boot ROM or CE 3.0 NAND image." << endl;
+                return false;
+            }
+            soc = casioMachine.get();
+        } else if (helen) {
+            if (options.gdbPort || options.lowLatencyQueue) {
+                cerr << "GDB and low-latency audio are unavailable on Nokia Series 80 phones" << endl;
+                return false;
+            }
+            const auto* bytes = static_cast<const uint8_t*>(nor.data);
+            helenSoc = HelenSoc::Create(deviceType, {bytes, bytes + nor.size},
+                                        fastEngine ? HelenMachine::Engine::fast : HelenMachine::Engine::exact);
+            if (sessionDevice != deviceTypeInvalid) free(nor.data);
+            else delete[] bytes;
+            nor = {};
+            if (!helenSoc) {
+                cerr << "Could not initialise the Nokia phone" << endl;
+                return false;
+            }
+            soc = helenSoc.get();
+        } else if (sa1110) {
             string why;
             const auto* bytes = static_cast<const uint8_t*>(nor.data);
-            jornadaMachine = JornadaSoc::Create(deviceType, vector<uint8_t>(bytes, bytes + nor.size), 0, anyRom, why);
-            if (!jornadaMachine) {
+            sa1110Machine = JornadaSoc::Create(deviceType, vector<uint8_t>(bytes, bytes + nor.size), 0, anyRom, why, collie && fastEngine);
+            if (!sa1110Machine) {
                 cerr << deviceProfile5(deviceType)->displayName << ": " << why << endl;
                 return false;
             }
-            jornadaRom.reset();
-            jornadaMachine->SetHostTimeLimit(!options.emulatedTime);
-            cpuSetAbortLogLimit(jornadaMachine->Machine().cpu(), true);
-            soc = jornadaMachine.get();
+            sa1110Rom.reset();
+            sa1110Machine->SetHostTimeLimit(!options.emulatedTime);
+            cpuSetAbortLogLimit(sa1110Machine->Machine().cpu(), true);
+            soc = sa1110Machine.get();
         } else if (mde) {
             if (options.gdbPort || options.experimentalFastAudio || options.lowLatencyQueue) {
                 cerr << "GDB and low-latency audio are unavailable on Microsoft Device Emulator" << endl;
@@ -4587,14 +4807,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             if (options.messagingFolder && options.messagingMachine) {
                 constexpr frondRadio::MessagingCapabilities smsOnly{true, false};
-#if __has_include("radio/MessagingCentre.h")
                 auto radio = frondRadio::MessagingCentre::Attach(*options.messagingFolder, *options.messagingMachine, smsOnly);
                 if (!radio || !machine->SetMessaging(radio->router, radio->number))
-#else
-                auto store = frondRadio::MessagingStore::Open(*options.messagingFolder);
-                const auto number = store ? store->Register(*options.messagingMachine, smsOnly) : string{};
-                if (number.empty() || !store->Acquire(number) || !machine->SetMessaging(store, number))
-#endif
                     cerr << "Messaging Centre is unavailable for this session" << endl;
             }
             if (options.pcComFiles) {
@@ -4715,15 +4929,20 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "Palm Treo 650: messaging is off on other firmware" << endl;
         if (treoVariant == treo650Firmware::Variant::Gsm120 && !(treo && anyFirmwareRecorded) &&
             options.messagingFolder && options.messagingMachine) {
-            auto store = frondRadio::MessagingStore::Open(*options.messagingFolder);
-            constexpr frondRadio::MessagingCapabilities capabilities{true, true};
-            const auto number = store ? store->Register(*options.messagingMachine, capabilities) : std::string{};
-            if (number.empty() || !store->Acquire(number) ||
-                !static_cast<SocPXA*>(soc)->SetTreoMessaging(store, std::make_shared<frondRadio::MmsService>(store),
-                                                           number, capabilities))
+            auto line = frondRadio::MessagingCentre::Attach(
+                *options.messagingFolder, *options.messagingMachine, {true, true});
+            if (!line || !static_cast<SocPXA*>(soc)->SetTreoMessaging(
+                    line->router, line->mms, line->number, line->capabilities))
                 cerr << "Messaging Centre is unavailable for this session" << endl;
         }
 
+        if ((helen || rita) && options.messagingFolder && options.messagingMachine) {
+            const auto line = frondRadio::MessagingCentre::Attach(*options.messagingFolder,
+                                                                 *options.messagingMachine, {true, true});
+            if (!line || !(helen ? helenSoc->SetMessaging(line->router, line->mms, line->number)
+                                 : ritaSoc->SetMessaging(line->router, line->mms, line->number, line->capabilities)))
+                cerr << "Messaging Centre is unavailable for this session" << endl;
+        }
         if (board != DeviceBoard5::imx1Zodiac && (options.musicHooks || options.musicSoundFont || options.musicMidiOut))
             cerr << "--music-hooks, --music-soundfont and --music-midi-out are for the Tapwave Zodiac only; ignored" << endl;
 
@@ -4778,7 +4997,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 cerr << "session NAND does not match its device profile" << endl;
                 return false;
             }
-            if (sessionDevice != deviceTypeInvalid && spitz && deviceType != deviceTypeSpitz) {
+            if (sessionDevice != deviceTypeInvalid && zaurus && deviceType != deviceTypeSpitz) {
                 const auto nandDevice = zaurusNandDevice(chip);
                 if (nandDevice != deviceTypeInvalid && nandDevice != deviceType) {
                     cerr << "session NAND does not match its Zaurus device profile" << endl;
@@ -4796,7 +5015,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         if ((deviceTypeIsPalmTxBoard5(sessionDevice) || sessionDevice == deviceTypeH4350 ||
              sessionDevice == deviceTypeAximX51v || deviceTypeIsPalmOmap15xx5(sessionDevice) || sessionDevice == deviceTypePalmTungstenT3 ||
-             deviceTypeIsZaurus5(sessionDevice)) &&
+             deviceTypeIsZaurusNand5(sessionDevice)) &&
             (memory.size != soc->GetMemoryData().size || !savestate.size)) {
             cerr << deviceProfile5(sessionDevice)->displayName
                  << " session requires complete RAM and CPU/peripheral state" << endl;
@@ -4827,8 +5046,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     cerr << "The updater makes its own drive; --microdrive goes with a boot flash image" << endl;
                     return false;
                 }
-                if (!frondNative::prepareLifeDriveDisk(folder, lifeDriveDisk, temporaryDisk.path)) {
-                    cerr << "Could not make the Palm LifeDrive's drive" << endl;
+                string why;
+                if (!frondNative::prepareLifeDriveDisk(folder, lifeDriveDisk, temporaryDisk.path, why)) {
+                    cerr << why << endl;
                     return false;
                 }
                 lifeDriveDisk = {};
@@ -4866,6 +5086,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
         }
         if (options.spitzMmc && !socPxa->SetSpitzMmcCard(true)) return false;
+        if (options.a300Backpack) socPxa->AttachA300Backpack();
         auto* memoryStick = soc->GetMemoryStick();
         if (msProCard) {
             if (!frondNative::attachMsPro(memoryStick, false) ||
@@ -4917,6 +5138,11 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 return false;
             }
         }
+        if (jacketCfIn && (!socPxa || !socPxa->SetTosaJacketAttached(true) ||
+                           !socPxa->InsertTosaJacketCf(frondNative::slotCards().jacketCfProtected))) {
+            cerr << "session jacket CF card could not be inserted" << endl;
+            return false;
+        }
         const bool thera = deviceTypeIsPsionThera5(deviceType);
         if (thera) static_cast<SocRevo*>(soc)->Machine().setSeries7PcCardSwapOnLoad(sdSwapped);
         if (deviceType == deviceTypePsionNetPad) {
@@ -4936,7 +5162,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return false;
         }
         const size_t resumeSize = (maemo && sdSwapped) || (n8x0 && sd2Swapped) ? 0 : savestate.size;
-        if (!soc->Load(resumeSize, savestate.data)) {
+        if ((!be300 || resumeSize) && !soc->Load(resumeSize, savestate.data)) {
             cerr << "failed to restore savestate" << endl;
             return false;
         }
@@ -4996,9 +5222,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 }
                 if (options.mdeCellular && *options.mdeCellular != "off" &&
                     options.messagingFolder && options.messagingMachine) {
-                    auto store = frondRadio::MessagingStore::Open(*options.messagingFolder);
-                    const auto number = store ? store->Register(*options.messagingMachine, {true, false}) : string{};
-                    if (number.empty() || !store->Acquire(number) || !hardware.setCellularMessaging(store, number))
+                    auto line = frondRadio::MessagingCentre::Attach(
+                        *options.messagingFolder, *options.messagingMachine, {true, false});
+                    if (!line || !hardware.setCellularMessaging(line->router, line->number))
                         cerr << "Messaging Centre is unavailable for this session" << endl;
                 }
                 return true;
@@ -5047,6 +5273,11 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 cerr << "Could not recover the matching Microdrive generation" << endl;
                 return false;
             }
+            // A stop between a first save and its ID leaves the ID pending. A Zaurus save with no generation can be
+            // older than the ID, so that one still needs a save.
+            if (!managed.empty() && sessionDevice != deviceTypeInvalid && (lifeDrive || !generation.empty()) &&
+                !frondNative::publishMicrodriveId(managed))
+                cerr << "The Microdrive identity couldn't be recorded; the next save tries again" << endl;
         }
         if (soc->HasCompactFlashSlot()) {
             soc->SetCompactFlashSwapOnLoad(false);
@@ -5054,6 +5285,11 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 cerr << "CF card could not be inserted" << endl;
                 return false;
             }
+        }
+        if (options.tosaJacketCf && (!socPxa || !socPxa->SetTosaJacketAttached(true) ||
+                                    !socPxa->InsertTosaJacketCf(options.tosaJacketCfProtected))) {
+            cerr << "Jacket CF card could not be inserted" << endl;
+            return false;
         }
         if (savestate.size && savestate.data) {
             // A saved machine opened again: its clock moves on by the time it was closed, as a device asleep that
@@ -5146,11 +5382,12 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const int portraitTurns = soc->FrameQuarterTurn() ? 1 : turningProfile ? turningProfile->portraitTurns : 0;
         const bool followGuest = portraitTurns && !options.viewFollowsWindow;
         unsigned guestOrientation = 0;
-        AttentionThrottle attention;
+        frondNotifications::Output attention;
         // The button bar draws the LED only where the device has one.
-        const auto* attentionProfile = deviceProfile5(soc->GetDeviceType());
-        const uint8_t ledColours = attentionProfile ? attentionProfile->capabilities.ledColours : 0;
-        const bool spitzSwivelled = spitz && soc->SpitzSwivelled();
+        const frondNotifications::HostNotifications notifications(soc->GetDeviceType());
+        const uint8_t ledColours = notifications.colours;
+        const bool zaurusClamshell = deviceTypeIsZaurusClamshell5(deviceType);
+        const bool spitzSwivelled = zaurusClamshell && soc->SpitzSwivelled();
         bool spitzPortrait = spitzSwivelled;
         int guestTurns = 0;
 
@@ -5178,7 +5415,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         DeviceControlView controlView = deviceTypeIsClieTg5(deviceType)
             ? deviceControlView(display.keyboard, display.jog) : DeviceControlView{};
         controlView.treoSprint = treoVariant == treo650Firmware::Variant::Sprint112;
-        if (spitz) controlView.zaurus = spitzSwivelled ? ZaurusStyle::view : ZaurusStyle::clamshell;
+        if (zaurusClamshell) controlView.zaurus = spitzSwivelled ? ZaurusStyle::view : ZaurusStyle::clamshell;
         if (revo) controlView.revo = revoVariant(deviceType, *static_cast<SocRevo*>(soc));
         if (deviceArt(deviceType) == DeviceArt::sibo)
             controlView.sibo = options.workaboutSerial == "laser" ?
@@ -5191,10 +5428,22 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "Could not start the Nokia PCCom operation" << endl;
             return false;
         }
+        if (geos && options.foldOpen) geosSoc->SetLidOpen(*options.foldOpen);
         if (geos && !geosSoc->LidOpen()) {
             controlView.nokiaGeosClosed = true;
             displayConfiguration.width = geosSoc->CoverWidth();
             displayConfiguration.height = geosSoc->CoverHeight();
+        }
+        // A machine that folds shut shows the screen it was left at, or the one asked for.
+        const bool folds = soc->Fold().has_value();
+        auto applyFold = [&](const FoldView& fold) {
+            controlView.fold = fold;
+            displayConfiguration.width = fold.width;
+            displayConfiguration.height = fold.height;
+        };
+        if (folds) {
+            if (options.foldOpen) soc->SetFoldOpen(*options.foldOpen);
+            applyFold(*soc->Fold());
         }
         auto applyFlip = [&](RitaBoard::Flip flip) {
             controlView.p910FlipOpen = deviceType == deviceTypeSonyEricssonP910 && flip == RitaBoard::Flip::open;
@@ -5205,24 +5454,26 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         auto drawnFlip = rita ? ritaSoc->Flip() : RitaBoard::Flip::open;
         std::atomic<RitaBoard::Flip> publishedFlip{drawnFlip};
         if (rita) applyFlip(drawnFlip);
-        if (revo || treo || treoStaged || deviceType == deviceTypePalmTreo600 || h4350 || jornada || siboDevice || mde || deviceType == deviceTypeHp360lx)
+        if (revo || treo || treoStaged || deviceType == deviceTypePalmTreo600 || h4350 || sa1110 || siboDevice || mde || folds || deviceType == deviceTypeHp360lx)
             controlView.keyboard = display.keyboard;
         if (deviceType == deviceTypeNokiaN810 && n8x0Machine) {
             controlView.keyboard = display.keyboard;
             n8x0Machine->SetSlideOpen(display.keyboard);
         }
         // The Tungstens' sliders cover the writing area, the Zire 71's shows the base under its face.
+        const bool cameraSlider = deviceType == deviceTypePalmZire71;
         const auto setSliderView = [&] {
-            const bool lifts = deviceType == deviceTypePalmZire71;
-            controlView.sliderClosed = !lifts && !display.keyboard;
-            controlView.sliderOpen = lifts && display.keyboard;
+            controlView.sliderClosed = !cameraSlider && !display.keyboard;
+            controlView.sliderOpen = cameraSlider && display.keyboard;
             // The Tungsten T3 has no silkscreen: its slider covers the bottom of the LCD.
             if (pxaTungsten) controlView.flipCoveredRows = display.keyboard ? 0 : tungstenT3CoveredRows;
         };
         if (hasSlider) {
-            display.keyboard = options.sliderOpen.value_or(!options.hideKeyboard && soc->SliderOpen());
+            const bool open = options.sliderOpen.value_or(
+                (cameraSlider || !options.hideKeyboard) && soc->SliderOpen());
+            soc->SetSliderOpen(open);
+            display.keyboard = cameraSlider ? soc->SliderOpen() : open;
             setSliderView();
-            soc->SetSliderOpen(display.keyboard);
         }
         controlView.gamepad = display.gamepad;
         display.buttons = !options.hideButtons;
@@ -5244,7 +5495,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         // the grips either side of the upright LCD instead of turning the frame.
         auto frameRotation = [&](Rotation shown) {
             if (controlView.sibo && !controlView.bare) return Rotation::portrait_0;
-            if (spitz && !spitzPortrait && !options.viewFollowsWindow)
+            if (zaurusClamshell && !spitzPortrait && !options.viewFollowsWindow)
                 return Rotation((int(shown) + 1) % 4);
             const bool landscape = shown == Rotation::landscape_90 || shown == Rotation::landscape_270;
             return tg50Pad() && landscape ? Rotation::portrait_0 : shown;
@@ -5433,8 +5684,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             commandContext.camera = &camera;
             camera.attach = [&](const CameraSource* source) {
                 if (soc->PowerSleeping()) return false;
+                if (casioMachine) return casioMachine->CameraInput(source);
                 if (n8x0Machine) n8x0Machine->SetCameraSource(source);
-                if (n900Machine) n900Machine->SetCameraSource(source);
+                else if (n900Machine) n900Machine->SetCameraSource(source);
+                else if (helenSoc) helenSoc->SetCameraSource(source);
                 else if (clieMachine) clieMachine->SetCameraSource(source);
                 else if (tjSoc) tjSoc->SetCameraSource(source);
                 else if (tungstenSoc) tungstenSoc->SetCameraSource(source);
@@ -5442,8 +5695,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 return true;
             };
             camera.detach = [&] {
+                if (casioMachine) { casioMachine->CameraInput(nullptr); return; }
                 if (n8x0Machine) n8x0Machine->SetCameraSource(nullptr);
-                if (n900Machine) n900Machine->SetCameraSource(nullptr);
+                else if (n900Machine) n900Machine->SetCameraSource(nullptr);
+                else if (helenSoc) helenSoc->SetCameraSource(nullptr);
                 else if (clieMachine) clieMachine->SetCameraSource(nullptr);
                 else if (tjSoc) tjSoc->SetCameraSource(nullptr);
                 else if (tungstenSoc) tungstenSoc->SetCameraSource(nullptr);
@@ -5467,9 +5722,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         if (psion) commandContext.wprtPrinter = &pcPrinter;
         const auto& capabilities = deviceProfile5(deviceType)->capabilities;
         if (deviceTypeIsPalmTxBoard5(soc->GetDeviceType()) || deviceProfileIsE2Board5(soc->GetDeviceType()) ||
-            soc->GetDeviceType() == DeviceType5::deviceTypeTreo650 || deviceTypeIsClieTg5(soc->GetDeviceType()) ||
-            deviceTypeIsPxaTungsten5(soc->GetDeviceType()) ||
-            soc->GetDeviceType() == DeviceType5::deviceTypeH4350 || x51v) {
+            deviceTypeIsPxaTreo5(soc->GetDeviceType()) || deviceTypeIsClieTg5(soc->GetDeviceType()) ||
+            deviceTypeIsPxaTungsten5(soc->GetDeviceType()) || deviceTypeIsCorgi5(soc->GetDeviceType()) ||
+            deviceTypeIsPoodle5(soc->GetDeviceType()) ||
+            soc->GetDeviceType() == DeviceType5::deviceTypeH4350 || deviceType == deviceTypeTosa || x51v) {
             commandContext.serialUart = static_cast<SocPXA*>(soc)->GetSerialUart();
             commandContext.serialRoute = static_cast<SocPXA*>(soc)->GetSerialRoute();
         }
@@ -5478,7 +5734,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             commandContext.serialUart = static_cast<SocIpaq210*>(soc)->DebugUart(*options.ipaqUart == "stuart");
         const bool serialFree = !sibo || !sibo->HasThreeFax();
         if (serialFree && serialConfig.kind != HostSerial::Kind::off) {
-            if ((h4350 || x51v) && serialConfig.kind == HostSerial::Kind::syncManager) {
+            if ((h4350 || x51v || deviceTypeIsCorgi5(deviceType) || deviceTypeIsPoodle5(deviceType)) &&
+                serialConfig.kind == HostSerial::Kind::syncManager) {
                 cerr << "This serial connection takes off, pty, tcp:PORT or unix:PATH" << endl;
                 return false;
             }
@@ -5572,10 +5829,19 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         commandContext.usb = &usb;
         if (zaurusUsbProbe) {
             auto* pxa = dynamic_cast<SocPXA*>(soc);
-            const bool started = options.zaurusUsbNetworkProbe || options.zaurusPcLinkFiles
-                ? usb.StartZaurusNetworkProbe(pxa, commandContext.usbError, uint16_t(options.zaurusPcLinkFiles.value_or(0)))
-                : usb.StartZaurusProbe(pxa, options.zaurusUsbStorageProbe || storageWriteCheck.has_value(),
-                                       commandContext.usbError);
+            if (collie && options.zaurusPcLinkFiles) {
+                if (const char* error = sa1110Machine->PcLinkFirmwareError()) {
+                    cerr << "usb: " << error << endl;
+                    return false;
+                }
+            }
+            const bool pcLink = options.zaurusUsbNetworkProbe || options.zaurusPcLinkFiles;
+            const auto filesPort = uint16_t(options.zaurusPcLinkFiles.value_or(0));
+            const bool started = pcLink && collie
+                ? usb.StartZaurusNetworkProbe(jornadaUsbBackend(sa1110Machine->Machine()), commandContext.usbError, filesPort)
+                : pcLink ? usb.StartZaurusNetworkProbe(pxa, commandContext.usbError, filesPort)
+                         : usb.StartZaurusProbe(pxa, options.zaurusUsbStorageProbe || storageWriteCheck.has_value(),
+                                                commandContext.usbError);
             if (!started) {
                 cerr << "usb: " << commandContext.usbError << endl;
                 return false;
@@ -5611,7 +5877,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                                : n900 ? n900Machine->AttachUsbStorage(usb, commandContext.usbError)
                                : n8x0 ? n8x0Machine->AttachUsbStorage(usb, commandContext.usbError)
                                : nokia770 ? nokiaMachine->AttachUsbStorage(usb, commandContext.usbError)
-                               : jornadaMachine ? usb.Start(jornadaUsbBackend(jornadaMachine->Machine()), usbConfig, commandContext.usbError)
+                               : sa1110Machine ? usb.Start(jornadaUsbBackend(sa1110Machine->Machine()), usbConfig, commandContext.usbError)
                                : usbCable ? usb.StartCable(soc, commandContext.usbError)
                                           : usb.Start(soc, usbConfig, commandContext.usbError);
             if (!started)
@@ -5624,7 +5890,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         unique_ptr<DesktopControl> desktop;
         if (options.pcLinkCable) {
             std::string why;
-            if (!ritaSoc->SetPcLink(true, why)) {
+            const bool attached = helenSoc ? (usbCable || usb.StartCable(soc, why)) : ritaSoc->SetPcLink(true, why);
+            if (!attached) {
                 cerr << "PC link: " << why << endl;
                 return false;
             }
@@ -5716,17 +5983,35 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         // The rumble setting from the desktop, set on the guest thread and read by the loop that drives the controllers.
         std::atomic<bool> rumbleOff{options.disableRumble};
         commandContext.setRumble = [&rumbleOff](bool on) { rumbleOff.store(!on); };
+        commandContext.stopMotor = [&] {
+            if (!attention.stopMotor()) return;
+            const auto& quiet = attention.Shown();
+#ifdef __ANDROID__
+            frondGuestAttentionChanged(quiet.ledColour, false, quiet.led);
+#else
+            hostControllers.StopRumble();
+            link.Wake();
+            if (desktop) {
+                desktop->rumbleChanged(false);
+                desktop->attentionChanged(quiet);
+            }
+#endif
+        };
         // Display changes from the guest thread wait here for the SDL thread.
         mutex displayMutex;
         optional<DisplayChange> displayRequest;
         commandContext.changeDisplay = [&](const DisplayChange& change) {
-            if (hasSlider && change.keyboard) soc->SetSliderOpen(*change.keyboard);
+            auto applied = change;
+            if (hasSlider && applied.keyboard) {
+                soc->SetSliderOpen(*applied.keyboard);
+                if (cameraSlider) applied.keyboard = soc->SliderOpen();
+            }
             if (n8x0Machine && change.keyboard) n8x0Machine->SetSlideOpen(*change.keyboard);
             if (n900Machine && change.keyboard) n900Machine->SetSlideOpen(*change.keyboard);
             {
                 lock_guard<mutex> lock(displayMutex);
-                if (displayRequest) displayRequest->Merge(change);
-                else displayRequest = change;
+                if (displayRequest) displayRequest->Merge(applied);
+                else displayRequest = applied;
             }
             link.Wake();
         };
@@ -5739,7 +6024,6 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         });
         audioDriver.SetDeviceThread([&](const function<void()>& work) { link.Call(work); });
 
-        microphone.SetDeviceThread([&](const function<void()>& work) { link.Call(work); });
 
         // SDL thread state: what it drew last, whether the app is hidden, and whether the
         // window needs drawing again (redraw) or the whole frame uploaded again (redrawAll).
@@ -5831,6 +6115,24 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     sdlResizeWindow(window, displayConfiguration, scale, frameRotation(shownRotation),
                                     deviceControls(deviceType, controlView), controlView);
                 rebuild = !newRenderer(shownRotation);
+            } else if (draw.fold && controlView.fold != draw.fold) {
+                applyFold(*draw.fold);
+                frameRows = displayConfiguration.height;
+                // Each position has its own size, so a scale picked for the display is picked again.
+                SDL_Rect usable{};
+                if (!fitted && !options.windowScale && !options.smallWindow &&
+                    SDL_GetDisplayUsableBounds(0, &usable) == 0) {
+                    const auto size = deviceWindowSize(displayConfiguration, frameRotation(shownRotation),
+                                                       deviceControls(deviceType, controlView), controlView);
+                    scale = fittingWindowScale(size.x, size.y, usable.w, usable.h);
+                }
+                if (!fitted)
+                    sdlResizeWindow(window, displayConfiguration, scale, frameRotation(shownRotation),
+                                    deviceControls(deviceType, controlView), controlView);
+                rebuild = !newRenderer(shownRotation);
+#ifdef __ANDROID__
+                frondGuestOrientationChanged(draw.fold->open ? 2 : 1);
+#endif
             }
             if (draw.revo && controlView.revo != *draw.revo) {
                 controlView.revo = *draw.revo;
@@ -5891,6 +6193,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             const uint32_t* lastSpitzFrame = nullptr;
             optional<RevoVariant> revoShown = controlView.revo;
             bool geosLidWasOpen = geos ? geosSoc->LidOpen() : true;
+            StickPacing stickPacing;
+            bool foldShown = folds && soc->Fold()->open;
             auto handOff = [&](bool headless) {
                 if (geos && geosSoc->LidOpen() != geosLidWasOpen) {
                     geosLidWasOpen = geosSoc->LidOpen();
@@ -5900,6 +6204,11 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     const auto flip = ritaSoc->Flip();
                     if (publishedFlip.exchange(flip) != flip && desktop)
                         desktop->event("rita-flip", flip == RitaBoard::Flip::closed ? "closed" : "open");
+                }
+                const auto fold = soc->Fold();
+                if (fold && fold->open != foldShown) {
+                    foldShown = fold->open;
+                    if (desktop) desktop->event("fold", foldShown ? "open" : "closed");
                 }
                 if (headless) return;
                 const uint64_t handoffStart = zodiacSpeed ? timestampUsec() : 0;
@@ -5913,7 +6222,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     const auto variant = revoVariant(deviceType, *static_cast<SocRevo*>(soc));
                     if (variant != revoShown) revoArt = variant;
                 }
-                if (spitz) {
+                if (zaurusClamshell) {
                     if (frame) lastSpitzFrame = frame;
                     const bool wasHolding = swivel.HoldFrame();
                     const bool wasPortrait = swivel.Portrait();
@@ -5928,12 +6237,14 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 DeviceKeyMask buttons = sdlEventHandler.PressedButtons();
                 // The pad's Hold slide stays over while it's on.
                 if (soc->GamepadHold()) buttons |= deviceKeyBit(keyIdPadHold);
-                DeviceStick stick = sdlEventHandler.Stick();
+                DeviceStick stick = stickPacing.Next(sdlEventHandler.Stick(), frame != nullptr, timestampUsec());
                 stick.lamp = attention.Shown().ledColour;
                 if ((h4350 || deviceType == deviceTypeRx5915) && attention.Shown().led) stick.lamp |= 4;
                 stick.lampShown = ledColours != 0;
                 if (deviceTypeIsPxaTreo5(deviceType))
                     stick.keyboardLit = static_cast<SocPXA*>(soc)->TreoKeyboardLight();
+                if (deviceType == deviceTypePalmTreo600)
+                    stick.keyboardLit = static_cast<SocTungstenT*>(soc)->TreoKeyboardLight();
                 if (spitz) {
                     SpitzPowerState power{};
                     static_cast<SocPXA*>(soc)->GetSpitzPower(power);
@@ -5942,7 +6253,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 const bool redrawRequested = sdlEventHandler.RedrawRequested() || zaurus.has_value() || revoArt.has_value();
                 if (gate.Pass(frame != nullptr, redrawRequested, buttons, lcdEnabled, stick)) {
                     link.Publish(frame, firstDirtyLine, lastDirtyLine, lcdEnabled, buttons, redrawRequested, stick, zaurus, revoArt,
-                                 mde && frame ? optional(mdeSoc->Skin()) : nullopt,
+                                 mde && frame ? optional(mdeSoc->Skin()) : nullopt, fold,
                                  geos && frame ? optional(!geosSoc->LidOpen()) : nullopt);
                     if (revoArt) revoShown = revoArt;
                     if (frame) inputTrace::published();
@@ -5959,7 +6270,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             // slice and makes even motion judder (Firehammer's scrolling).
             const bool handOffAtSliceEnd = zodiac != nullptr;
 #ifdef __ANDROID__
-            if (spitz) frondGuestOrientationChanged(spitzSwivelled ? 1 : 2);
+            if (zaurusClamshell) frondGuestOrientationChanged(spitzSwivelled ? 1 : 2);
+            if (folds) frondGuestOrientationChanged(foldShown ? 2 : 1);
             if (deviceType == deviceTypePsionNetPad) frondGuestOrientationChanged(netPadDisplay.portrait ? 1 : 2);
 #endif
             while (!link.Stopped()) {
@@ -5969,9 +6281,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     auto* revoSoc = dynamic_cast<SocRevo*>(soc);
                     cout << "bounded run complete; PC=0x" << hex
                          << (soc->GetCpu() ? cpuGetRegExternal(soc->GetCpu(), 15)
-                             : revoSoc ? revoSoc->Machine().pc() : jornadaMachine ? jornadaMachine->Machine().pc()
-                             : z22Soc ? z22Soc->Pc() : hplxSoc ? hplxSoc->Pc() : magicCapSoc ? magicCapSoc->Pc()
-                             : geosSoc ? geosSoc->Pc() : 0) << dec
+                             : revoSoc ? revoSoc->Machine().pc() : sa1110Machine ? sa1110Machine->Machine().pc()
+                             : z22Soc ? z22Soc->Pc() : hplxSoc ? hplxSoc->Pc() : magicCapSoc ? magicCapSoc->Pc() : geosSoc ? geosSoc->Pc() : 0) << dec
                          << ", LCD=" << soc->LcdEnabled() << endl;
                     if (spitz) {
                         cout << "Spitz: " << soc->GetTime() / 1000000 << " ms guest time at "
@@ -6015,12 +6326,14 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     throw runtime_error("Palm Z22: the machine stopped: " + z22Soc->StopText());
                 if (rita && ritaSoc->Machine().hardware().fault())
                     throw runtime_error("Sony Ericsson phone stopped at an unmapped access");
+                if (helenSoc && helenSoc->Halted())
+                    throw runtime_error("The Nokia phone stopped at an unmapped access");
                 if (magicCapSoc && magicCapSoc->Halted())
                     throw runtime_error("Magic Cap stopped at " + magicCapSoc->StopText());
                 if (hplxSoc && hplxSoc->Halted())
                     throw runtime_error("HP 360LX: the machine stopped: " + hplxSoc->StopText());
-                if (jornadaMachine && jornadaMachine->Halted())
-                    throw runtime_error(string(deviceProfile5(deviceType)->displayName) + ": the machine stopped: " + jornadaMachine->StopText());
+                if (sa1110Machine && sa1110Machine->Halted())
+                    throw runtime_error(string(deviceProfile5(deviceType)->displayName) + ": the machine stopped: " + sa1110Machine->StopText());
                 // A Pro can stop after handing off to an invalid card image. Keep its card and reset controls.
                 if (auto* revoSoc = dynamic_cast<SocRevo*>(soc); revoSoc && revoSoc->Halted() && !psionPro)
                     throw runtime_error(string(deviceProfile5(deviceType)->displayName) + ": the machine stopped: " + revoSoc->StopText());
@@ -6080,6 +6393,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     }
                 }
                 if (sdlEventHandler.InBackground() && !headless) {
+                    commandContext.stopMotor();
                     wasHeadless = false;
                     mainLoop.PauseAt(now);
                     if (desktop && desktop->poll(commandContext)) break;
@@ -6116,18 +6430,25 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     if (!waitForPreviewAudio && pending > 6 * audioPeriod) waitForPreviewAudio = true;
                     if (waitForPreviewAudio && pending < 4 * audioPeriod) waitForPreviewAudio = false;
                 } else waitForPreviewAudio = false;
-                if (hasMicrophone) microphone.Service(soc->MicrophoneDemand());
+                if (hasMicrophone && microphone.Service(soc->MicrophoneDemand())) link.Wake();
                 if (hasCamera) camera.Service();
+                if (frondLab::Current().serialDelayMs) frondLab::Current().nowNs = soc->GetTime();
                 serial.Service();
-                if (h4350) static_cast<SocPXA*>(soc)->SetH4350SerialCableAttached(serial.Connected());
-                if (x51v) static_cast<SocPXA*>(soc)->AximX51vBoard()->SetSerialCradle(
-                    serial.Connected() || static_cast<SocPXA*>(soc)->AximX51vBoard()->SerialActiveSyncAttached());
+                if (h4350 || x51v) {
+                    auto* pxa = static_cast<SocPXA*>(soc);
+                    const bool online = frondLab::Current().serialOnline;
+                    if (h4350) pxa->SetH4350SerialCableAttached(online && serial.Connected());
+                    if (x51v) {
+                        auto* board = pxa->AximX51vBoard();
+                        board->SetSerialCradle(online && (serial.Connected() || board->SerialActiveSyncAttached()));
+                    }
+                }
                 modem.Service();
                 printer.Service();
                 pcPrinter.Service();
                 usb.Service();
                 infrared.Service();
-                if (spitz) swivel.Observe(soc->SpitzSwivelled(), soc->GetTime());
+                if (zaurusClamshell) swivel.Observe(soc->SpitzSwivelled(), soc->GetTime());
                 inputTrace::note("cycle", true, "start");
                 if (handOffAtSliceEnd) handOff(headless);
                 if (zodiacSpeed) {
@@ -6174,6 +6495,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                         }
                     }
                 }
+                if (frondLab::Current().serialDelayMs) frondLab::Current().nowNs = soc->GetTime();
                 serial.Service();
                 modem.Service();
                 printer.Service();
@@ -6209,16 +6531,13 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 soc->SetStickHostTurns(followGuest ? int(commandContext.rotation) : int(sdlEventHandler.DrawnRotation()));
                 // The LED and vibrate motor: the app on Android, game controllers on the desktop.
                 {
-                    SoC::Attention current = soc->GuestAttention();
-                    // No rumble while an input replay is paused (or, on the desktop, the window is in the background).
-                    if (replayPaused) current.vibrate = false;
-                    current.ledColour &= ledColours;
+                    const auto current = notifications.guest(soc->GuestAttention(), replayPaused);
                     bool changed = false;
                     const SoC::Attention& shown = attention.Update(current, timestampUsec(), changed);
 #ifdef __ANDROID__
                     if (changed) frondGuestAttentionChanged(shown.ledColour, shown.vibrate, shown.led);
 #else
-                    const bool on = current.vibrate && !rumbleOff.load() && !sdlEventHandler.InBackground();
+                    const bool on = notifications.active(current.vibrate, !rumbleOff.load(), !sdlEventHandler.InBackground());
                     const bool controller = sdlEventHandler.Rumble(on, timestampUsec());
                     if (desktop) {
                         desktop->rumbleChanged(on && !controller);
@@ -6334,6 +6653,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             } catch (...) {
                 guestError = current_exception();
             }
+            commandContext.stopMotor();
             soc->SetHostInputPending(nullptr);
             if (auto* machine = dynamic_cast<NokiaGeosSoc*>(soc)) machine->CancelManagedRestore();
             // A save still writing finishes here, on this thread, before the core stops.
@@ -6372,6 +6692,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     link.DrainQueue();
                     notices |= link.TakeNotices(inBackground);
                 }
+                if (hasMicrophone) microphone.PumpCapture();
                 hostControllers.Service(timestampUsec());
                 appBackground = inBackground;
                 redraw = redraw || notices.redraw;
@@ -6398,7 +6719,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                         controlView.gamepad = display.gamepad;
                         controlView.jogLandscape = display.jogLandscape;
                     }
-                    if (revo || treo || treoStaged || deviceType == deviceTypePalmTreo600 || h4350 || siboDevice || mde || deviceType == deviceTypeHp360lx)
+                    if (revo || treo || treoStaged || deviceType == deviceTypePalmTreo600 || h4350 || siboDevice || mde || folds || deviceType == deviceTypeHp360lx)
                         controlView.keyboard = display.keyboard;
                     if (deviceType == deviceTypeNokiaN810 || n900) controlView.keyboard = display.keyboard;
                     if (hasSlider) setSliderView();
@@ -6447,8 +6768,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         guest.join();
         const bool ssdSaved = !sibo || sibo->Save();
         SDL_SetEventFilter(nullptr, nullptr);
-        microphone.SetDeviceThread({});
-        microphone.CloseOnDeviceThread();
+        microphone.Shutdown();
         if (hasMicrophone) soc->SetMicrophoneSource(nullptr);
         if (hasCamera) camera.detach();
         soc->SetPcmCapture(string());  // closes a pcm-capture file left open
@@ -6471,6 +6791,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         sdCardReset();
         frondSdCandidate::releaseUnused();
         sdCardStore(1).reset();
+        sdCardStore(2).reset();
+        frondSdCandidate::releaseUnused(2);
         frondSdCandidate::releaseUnused(1);
 
         if (renderError) rethrow_exception(renderError);
@@ -6585,7 +6907,8 @@ int zaurusMaintenanceMain(const std::vector<std::string>& args) {
         std::cerr << "Could not read the NAND image." << std::endl;
         return 1;
     }
-    if (nand.size() == spitzNandDbkSize || nand.size() == spitzLargeNandDbkSize) {
+    if (nand.size() == spitzNandDbkSize || nand.size() == spitzLargeNandDbkSize ||
+        nand.size() == spitzClamshell64DbkSize || nand.size() == spitzClamshell128DbkSize) {
         std::vector<uint8_t> raw;
         if (!spitzImportDbk(nand.data(), nand.size(), raw)) {
             std::cerr << "The NAND image is not a Zaurus NAND." << std::endl;
@@ -6667,7 +6990,7 @@ int main(int argc, char** argv) {
     if (argc >= 2 && std::string(argv[1]) == "--zaurus-maintenance")
         return zaurusMaintenanceMain(std::vector<std::string>(argv + 2, argv + argc));
 
-    argparse::ArgumentParser program("frond-core", "0.24.0");
+    argparse::ArgumentParser program("frond-core", "0.25.0");
 
     program.add_description("Frond handheld emulator");
 
@@ -6687,12 +7010,14 @@ int main(int argc, char** argv) {
     program.add_argument("--mde-screen").help("Device Emulator: screen size (240x320, 480x640...) for a new machine with an unrecognized image and --any-firmware");
     program.add_argument("--mde-bar").help("Device Emulator: Pocket PC button bar, phone, numbered or numbered-below");
     program.add_argument("--mde-edition").help("Device Emulator: pocketpc or smartphone keys for a new machine with an unrecognized image and --any-firmware");
+    program.add_argument("--nokia-language").help("Nokia Communicator language pack (.l18 or similar)").metavar("<file>");
+    program.add_argument("--nokia-user").help("Nokia Communicator user disk (.u18 or similar)").metavar("<file>");
     program.add_argument("--p900-rolf").help("Sony Ericsson P-series language pack (F11 opens or closes the flip)").metavar("<file>");
     program.add_argument("--p900-cdrive").help("Sony Ericsson P-series factory C: drive").metavar("<file>");
     program.add_argument("--nand", "-n").help("NAND rom file").metavar("<nand file>");
     program.add_argument("--spitz-prom").help("8 MiB CS0 dump for SL-C3000 PROM boot or sibling font resources").metavar("<prom file>");
     program.add_argument("--zaurus-factory-reset")
-        .help("Initialise home and factory disk folders on a cold boot of the SL-C1000, SL-C3100 or SL-C3200")
+        .help("Initialise the Zaurus home and factory disk folders on a cold boot where supported")
         .default_value(false).implicit_value(true);
     program.add_argument("--zaurus-update-mode")
         .help("Start a Zaurus with OK held, into Sharp's Maintenance Menu")
@@ -6700,10 +7025,14 @@ int main(int argc, char** argv) {
     program.add_argument("--microdrive").help("Internal Microdrive disk image (Zaurus or LifeDrive)").metavar("<disk image>");
     program.add_argument("--microdrive-writable").help("Let the device write to the Microdrive image").default_value(false).implicit_value(true);
 
+    program.add_argument("--a300-backpack").help("Attach the SL-A300 CF backpack on cold boot").default_value(false).implicit_value(true);
     program.add_argument("--cf").help("Raw image for the CompactFlash slot").metavar("<disk image>");
     program.add_argument("--psion-os").help("Series 5mx Pro OS file or netBook OS.IMG/nb_450uk.zip to copy onto CompactFlash")
         .metavar("<OS image>");
     program.add_argument("--cf-protected").help("Write-protect the CF card").default_value(false).implicit_value(true);
+    program.add_argument("--tosa-jacket-cf").help("Raw CF image for the SL-6000L jacket").metavar("<disk image>");
+    program.add_argument("--tosa-jacket-cf-protected").help("Write-protect the jacket CF card")
+        .default_value(false).implicit_value(true);
     program.add_argument("--mmc").help("Use a legacy MMC for the Zaurus --sd image on cold boot")
         .default_value(false).implicit_value(true);
 
@@ -6938,6 +7267,12 @@ int main(int argc, char** argv) {
             if (value != "open" && value != "closed") throw runtime_error("invalid --slider: " + value);
             return value == "open";
         });
+    program.add_argument("--fold")
+        .help("start a machine that folds shut open or closed; default: the session's position")
+        .action([](const string& value) {
+            if (value != "open" && value != "closed") throw runtime_error("invalid --fold: " + value);
+            return value == "open";
+        });
     program.add_argument("--hide-buttons")
         .help("start without the device's button bar art and keys")
         .default_value(false).implicit_value(true);
@@ -6989,7 +7324,7 @@ int main(int argc, char** argv) {
         });
 
     program.add_argument("--desktop-socket").help("private desktop control socket");
-    program.add_argument("--pc-link-cable").help("attach the P-series PC link cable")
+    program.add_argument("--pc-link-cable").help("attach the P-series or Nokia Communicator PC link cable")
         .default_value(false).implicit_value(true);
 
     program.add_argument("--test-palm-wifi")
@@ -7214,6 +7549,8 @@ int main(int argc, char** argv) {
     Options options = {.norOrSession = program.get("nor_or_session"),
                        .p900Rolf = program.present("--p900-rolf"),
                        .p900CDrive = program.present("--p900-cdrive"),
+                       .nokiaLanguage = program.present("--nokia-language"),
+                       .nokiaUser = program.present("--nokia-user"),
                        .nand = program.present("--nand"),
                        .sd = pcCard ? pcCard : program.present("--sd"),
                        .pcCard = bool(pcCard),
@@ -7232,6 +7569,7 @@ int main(int argc, char** argv) {
                        .smoothLcd = program.get<bool>("--smooth-lcd"),
                        .hideKeyboard = program.get<bool>("--hide-keyboard"),
                        .sliderOpen = program.present<bool>("--slider"),
+                       .foldOpen = program.present<bool>("--fold"),
                        .hideButtons = program.get<bool>("--hide-buttons"),
                        .gamepad = program.present<bool>("--gamepad"),
                        .hideJogControls = program.get<bool>("--hide-jog-controls"),
@@ -7338,6 +7676,9 @@ int main(int argc, char** argv) {
                        .compactFlash = program.present("--cf"),
                        .psionOs = program.present("--psion-os"),
                        .compactFlashProtected = program.get<bool>("--cf-protected"),
+                       .tosaJacketCf = program.present("--tosa-jacket-cf"),
+                       .tosaJacketCfProtected = program.get<bool>("--tosa-jacket-cf-protected"),
+                       .a300Backpack = program.get<bool>("--a300-backpack"),
                        .spitzMmc = program.get<bool>("--mmc"),
                        .spitzFactoryReset = program.get<bool>("--zaurus-factory-reset"),
                        .spitzUpdateMode = program.get<bool>("--zaurus-update-mode"),

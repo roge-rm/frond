@@ -3,6 +3,7 @@
 #include <optional>
 
 #include "sa1110_wince_machine.h"
+#include "zaurus_collie_board.h"
 
 namespace {
 constexpr unsigned infraredUart = 2, cableUart = 3;
@@ -21,19 +22,21 @@ class ByteTime {
 }
 
 struct JornadaLink::Ports {
-    Ports(Sa1110WinCeMachine& machine, bool jornada820)
-        : machine(machine), jornada820(jornada820), serial(*this), infrared(*this) {}
+    Ports(Sa1110WinCeMachine& machine, bool jornada820, bool collie)
+        : machine(machine), jornada820(jornada820),
+          collie(collie ? &static_cast<zaurus::CollieBoard&>(machine.board()) : nullptr), serial(*this), infrared(*this) {}
 
     Sa11x0& soc() const { return machine.peripherals(); }
     uint64_t now() const { return byteTime.value_or(machine.nanoseconds()); }
     uint64_t atByte(uint64_t remainingNs) const { return machine.nanoseconds() - remainingNs; }
     bool cablePowered() const {
-        return !soc().sleeping() && (jornada820 ? (soc().peripheralOutputs() & cablePower820) != 0
-                                                : soc().gpioLevel(cablePowerPin));
+        return !soc().sleeping() && (collie || (jornada820 ? (soc().peripheralOutputs() & cablePower820) != 0
+                                                           : soc().gpioLevel(cablePowerPin)));
     }
 
     Sa1110WinCeMachine& machine;
     const bool jornada820;
+    zaurus::CollieBoard* const collie;
     std::optional<uint64_t> byteTime;
 
     struct Serial final : HostUartPort {
@@ -80,7 +83,8 @@ struct JornadaLink::Ports {
         }
 
         bool WantsInput() const override {
-            return read && ReceiverEnabled() && !ports.soc().gpioLevel(rtsPin) && ports.soc().uartRxRoom(cableUart);
+            const bool rts = ports.collie ? ports.collie->serialRts() : !ports.soc().gpioLevel(rtsPin);
+            return read && ReceiverEnabled() && rts && ports.soc().uartRxRoom(cableUart);
         }
         bool ReceiverEnabled() const override {
             return ports.cablePowered() && ports.soc().uartRxEnabled(cableUart);
@@ -108,11 +112,14 @@ struct JornadaLink::Ports {
 
         void modemPins() {
             const auto asserted = ports.cablePowered() ? inputs : 0;
+            if (ports.collie) return ports.collie->setSerialInputs(asserted);
             ports.soc().setGpio(ctsPin, !(asserted & hostUartCts));
             // The stock driver reports DSR and DCD together from this input.
             ports.soc().setGpio(dcdPin, !(asserted & hostUartDcd));
         }
-        bool dtrLevel() const { return ports.cablePowered() && !ports.soc().gpioLevel(dtrPin); }
+        bool dtrLevel() const {
+            return ports.cablePowered() && (ports.collie ? ports.collie->serialDtr() : !ports.soc().gpioLevel(dtrPin));
+        }
         void observeReceiver() const {
             const bool on = ReceiverEnabled();
             if (receiverOn && !on) ++disables;
@@ -172,6 +179,7 @@ struct JornadaLink::Ports {
         bool PowerEnabled() override {
             const auto& soc = ports.soc();
             if (soc.sleeping() || !soc.ser2UartSelected()) return false;
+            if (ports.collie) return soc.uartSir() && ports.collie->infraredPowered();
             const bool externalMode = soc.peripheralOutputs() & infraredModePin;
             if (!externalMode) return soc.uartSir();
             if (!ports.jornada820 || soc.uartSir()) return false;
@@ -200,8 +208,8 @@ struct JornadaLink::Ports {
     } infrared;
 };
 
-JornadaLink::JornadaLink(Sa1110WinCeMachine& machine, bool jornada820)
-    : ports(std::make_unique<Ports>(machine, jornada820)) {}
+JornadaLink::JornadaLink(Sa1110WinCeMachine& machine, bool jornada820, bool collie)
+    : ports(std::make_unique<Ports>(machine, jornada820, collie)) {}
 
 JornadaLink::~JornadaLink() {
     ports->serial.release();

@@ -169,6 +169,23 @@ struct OpenDbInfo {
     uint16_t records{0};
 };
 
+// The most a Palm OS memory chunk holds before DLP 1.4. A handheld may stop answering after a longer request.
+constexpr uint32_t dlpLargestRequest = 65505;
+
+// Whether writing a database sends this entry. Deleted records stay behind, and so do empty resources, which Palm OS
+// refuses.
+bool WritesEntry(const PalmDb& db, const PalmRecord& entry);
+// The empty resources, as "code 1, tAIB 1000".
+std::string EmptyResources(const PalmDb& db);
+// Why a database can't be written whole. An empty record is refused by Palm OS, and without it the ones after it would
+// get other numbers. An entry repeats one when it has the same record ID, or resource type and ID.
+enum class WriteProblem { none, tooLarge, emptyRecord, repeated };
+// largestRecord is what the handheld says, for the data alone. largestRequest counts what goes around it too.
+WriteProblem FindWriteProblem(const PalmDb& db, uint32_t largestRecord, uint32_t largestRequest);
+// Whether none of a program's resources would go.
+bool OnlyEmptyResources(const PalmDb& db);
+std::string WriteProblemText(WriteProblem problem, const std::string& name);
+
 // The desktop's DLP calls. Each returns the handheld's error code, or a negative value when
 // the line failed (see LinkError()).
 class DlpClient {
@@ -179,6 +196,9 @@ class DlpClient {
     // One request and its answer.
     int Call(uint8_t function, const std::vector<DlpArg>& args, std::vector<DlpArg>& answer);
     const std::string& LinkError() const { return link.error; }
+    // For calls that take more than one message each way, as DlpVfs has.
+    PacketLink& Link() const { return link; }
+    int TimeoutMs() const { return timeoutMs; }
 
     int ReadSysInfo(SysInfo& info);
     int ReadUserInfo(UserInfo& info);

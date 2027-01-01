@@ -7,6 +7,10 @@
 #include <memory>
 #include <mutex>
 
+#if defined(__linux__) && !defined(__ANDROID__)
+#    include <sys/mman.h>
+#endif
+
 #include <boost/icl/interval_set.hpp>
 #include <fmt/format.h>
 #include <mcl/assert.hpp>
@@ -14,6 +18,7 @@
 #include <mcl/scope_exit.hpp>
 #include <mcl/stdint.hpp>
 
+#include "dynarmic/backend/frond_loop.h"
 #include "dynarmic/backend/x64/a32_emit_x64.h"
 #include "dynarmic/backend/x64/a32_jitstate.h"
 #include "dynarmic/backend/x64/block_of_code.h"
@@ -23,6 +28,7 @@
 #include "dynarmic/common/atomic.h"
 #include "dynarmic/common/frond_compile_thread.h"
 #include "dynarmic/common/x64_disassemble.h"
+#include "dynarmic/frontend/A32/a32_ir_emitter.h"
 #include "dynarmic/frontend/A32/translate/a32_translate.h"
 #include "dynarmic/interface/A32/a32.h"
 #include "dynarmic/ir/basic_block.h"
@@ -69,6 +75,11 @@ struct Jit::Impl {
             , polyfill_options(GenPolyfillOptions(block_of_code))
             , conf(std::move(conf))
             , jit_interface(jit) {
+#if defined(__linux__) && !defined(__ANDROID__) && defined(MADV_HUGEPAGE)
+        // The XScale JIT often jumps between blocks spread over many code pages.
+        if (this->conf.frond_fcse_mva && this->conf.frond_late_log && this->conf.frond_memory_runs)
+            madvise(const_cast<u8*>(block_of_code.getCode()), FrondCodeBuffer(this->conf), MADV_HUGEPAGE);
+#endif
         // Frond: the store thunk's and the store word masks' code is left out of the space the cache fills
         // (BlockOfCode::frond_logical_size).
         if (this->conf.frond_cost_hint || this->conf.frond_write_words) {
@@ -366,7 +377,8 @@ public:
             compile_thread->NoteHighWater();
             return;
         }
-        IR::Block ir_block = Translate(job.location, job.snapshot.get());
+        A32EmitX64::Arithmetic arithmetic;
+        IR::Block ir_block = Translate(job.location, job.snapshot.get(), arithmetic);
         if (job.snapshot->overflow) {
             job.status = CompileThread::Status::Overflow;
             return;
@@ -382,7 +394,7 @@ public:
             return;
         }
         block_of_code.EnsureMemoryCommitted(MINIMUM_REMAINING_CODESIZE);
-        job.result = emitter.EmitUnregistered(ir_block);
+        job.result = emitter.EmitUnregistered(ir_block, arithmetic);
         job.first_pc = job.result.first_pc;
         job.last_pc = job.result.last_pc;
         job.status = CompileThread::Status::Done;
@@ -493,14 +505,173 @@ private:
         };
     }
 
-    IR::Block Translate(IR::LocationDescriptor descriptor, A32::TranslateCallbacks* tcb) {
+    // Check the whole sequence through the translation callbacks. A background job records each
+    // word in its snapshot so the guest thread can check it again before installing the block.
+    static A32EmitX64::Arithmetic MatchArithmetic(u32 op, IR::Block& block, TranslateCallbacks* tcb,
+                                                  const UserConfig& conf) {
+        const LocationDescriptor start{block.Location()};
+        if (!conf.frond_late_log || !conf.frond_fcse_mva || conf.frond_late_fetch_lines ||
+            !conf.FrondDeadlineChecks() || !conf.enable_cycle_counting || conf.arch_version != ArchVersion::v5TE ||
+            start.SingleStepping() || start.FrondChecked() || start.TFlag() || start.EFlag() ||
+            block.GetCondition() != IR::Cond::AL || block.CycleCount() != 1 ||
+            LocationDescriptor{block.EndLocation()}.PC() != start.PC() + 4 ||
+            (start.PC() & 4095) > 4096 - 40 || tcb->GetTicksForConditionFailed() != 1)
+            return {};
+
+        const bool fixed_point = op == 0xe3520000;  // cmp r2, #0
+        if (!fixed_point && (op & 0xfff0fff0) != 0xe1500000) return {};  // cmp Rn, Rm
+        const unsigned length = fixed_point ? 10 : 8;
+        if (conf.max_unchecked_instructions && conf.max_unchecked_instructions < length) return {};
+
+        IR::Block probe{block.Location()};
+        IREmitter ir{probe, start, conf.arch_version};
+        auto fetch = [&](unsigned i, unsigned ticks) -> std::optional<u32> {
+            ir.current_location = start.AdvancePC(4 * i);
+            const u32 pc = ir.current_location.PC();
+            if (!tcb->PreCodeReadHook(false, pc, ir)) return {};
+            const auto word = tcb->MemoryReadCode(pc);
+            if (!word) return {};
+            tcb->PreCodeTranslationHook(false, pc, ir);
+            if (!probe.empty() || probe.HasTerminal()) return {};
+            if (i == 8 && *word == 0xe92d4ff0 && !ticks) ticks = 11;
+            if (i == 8 && *word == 0xe92d07f0 && !ticks) ticks = 9;
+            if (tcb->GetTicksForCode(false, pc, *word) != ticks) return {};
+            return word;
+        };
+        auto check = [&](unsigned i, u32 expected, unsigned ticks = 1) {
+            return fetch(i, ticks) == expected;
+        };
+        using Arithmetic = A32EmitX64::Arithmetic;
+        if (fixed_point) {
+            if (!check(1, 0x03e00004) || !check(2, 0x01a0f00e, 5)) return {};
+            const bool calls = conf.frond_fixed_point && conf.frond_memory_runs && !conf.frond_late_high_ticks && conf.page_table &&
+                               conf.page_table_write_protect_bit && conf.page_table_pointer_mask_bits == 1 &&
+                               !conf.absolute_offset_page_table && !conf.page_table_writes_via_callbacks &&
+                               !conf.fastmem_pointer && !conf.frond_instruction_line_guard;
+            const auto fits = [&](unsigned words) {
+                return calls && (start.PC() & 4095) <= 4096 - 4 * words &&
+                       (!conf.max_unchecked_instructions || conf.max_unchecked_instructions >= std::min(64u, words));
+            };
+            const auto fourth = fetch(3, 1);
+            if (fourth == 0xe0c1c190) {
+                // SMULL and signed overflow check. The shorter form stops before the shift and store.
+                if (!check(4, 0xe2433001) || !check(5, 0xe1b00351, 2) || !check(6, 0xe2833001) ||
+                    !check(7, 0x13700001) || !check(8, 0x13e00001) || !check(9, 0x11a0f00e, 5)) return {};
+                if (conf.frond_fixed_multiply && fits(16) && check(10, 0xe1a0c33c, 2) && check(11, 0xe2633020) && check(12, 0xe18cc311, 2) &&
+                    check(13, 0xe582c000) && check(14, 0xe3a00000) && check(15, 0xe1a0f00e, 5))
+                    return {Arithmetic::MultiplyCall};
+                return {Arithmetic::Multiply};
+            }
+            // Both division helpers check for a zero divisor before saving registers.
+            if (fourth != 0xe3510000 || !fits(70) || !check(4, 0x03e00002) || !check(5, 0x03e01000) ||
+                !check(6, 0x05821000) || !check(7, 0x01a0f00e, 5)) return {};
+            auto magnitude = [&](unsigned i, u32 input, u32 sign) {
+                return check(i, 0xe2100102 | (input << 16) | (sign << 12)) &&
+                       check(i + 1, 0x42600000 | (input << 16) | (input << 12));
+            };
+            auto msb = [&](unsigned i, u32 input, u32 index) {
+                return check(i, 0xe1b00000 | (index << 12) | input) &&
+                       check(i + 1, 0x116f0f10 | (index << 12) | input) &&
+                       check(i + 2, 0x1260001f | (index << 16) | (index << 12));
+            };
+            // Check the selected reciprocal branch, including the final sign, store and restore.
+            // The other branch never runs when the normalized mantissa passes the host guard.
+            const auto saved = fetch(8, 0);
+            if (saved == 0xe92d07f0) {
+                if (!(magnitude(9, 1, 4) && magnitude(11, 0, 5) && check(13, 0xe0254004) &&
+                    msb(14, 1, 5) && check(17, 0xe2656020) && check(18, 0xe1b07611, 2) && check(19, 0x5a00001b, 4) &&
+                    check(48, 0xe265c020) && check(49, 0xe1a06c11, 2) && check(50, 0xe0887696) &&
+                    check(51, 0xe0467008) && check(52, 0xe08a9897) && check(53, 0xe087700a) &&
+                    check(54, 0xe08c6898) && check(55, 0xe08a979c) && check(56, 0xe087700a) &&
+                    check(57, 0xe2777000) && check(58, 0x03e07000) && check(59, 0xe08a9097))) return {};
+                const auto scale = fetch(60, 1);
+                if (!scale || (*scale & ~31u) != 0xe255c000) return {};
+                const u32 fraction = *scale & 31;
+                if (check(61, 0x51a06c3a, 2) && check(62, 0x4265c000 | fraction) &&
+                    check(63, 0x41a06c1a, 2) && check(64, 0xe3540102) && check(65, 0x02666000) &&
+                    check(66, 0xe5826000) && check(67, 0xe3a00000) && check(68, 0xe8bd07f0, 9) &&
+                    check(69, 0xe1a0f00e, 5))
+                    return {Arithmetic::ReciprocalCall, 0, 0, 0, 0, fraction};
+                return {};
+            }
+            if (saved != 0xe92d4ff0 || !fits(115)) return {};
+            auto width = [&](unsigned i, u32 input, u32 index) {
+                return msb(i, input, index) && check(i + 3, 0xe1b09000 | input) &&
+                       check(i + 4, 0x12800001 | (index << 16) | (index << 12));
+            };
+            auto quotient = [&](unsigned i, u32 q) {
+                return check(i, 0xe1570009) && check(i + 1, 0x20477009) &&
+                       check(i + 2, 0x22800001 | (q << 16) | (q << 12)) && check(i + 3, 0xe3540000) &&
+                       check(i + 4, 0x12444001) && check(i + 5, 0x11a00080 | (q << 12) | q) &&
+                       check(i + 6, 0x11a090a9) && check(i + 7, 0x1afffff7, 4) && check(i + 8, 0xe0833000 | q);
+            };
+            // Shift into a double word, reject overflow and find the operand widths.
+            if (!magnitude(9, 0, 4) || !magnitude(11, 1, 5) || !check(13, 0xe024a005) ||
+                !check(14, 0xe1a0b002) || !check(15, 0xe1a02001) || !check(16, 0xe1a01310, 2) ||
+                !check(17, 0xe2633020) || !check(18, 0xe1a00330, 2) || !check(19, 0xe1a03080) ||
+                !check(20, 0xe1530002) || !check(21, 0xa3e00001) || !check(22, 0xa3e01000) ||
+                !check(23, 0xa58b1000) || !check(24, 0xa8bd8ff0, 16) || !check(25, 0xe3a03000) ||
+                !check(26, 0xe3a07000) || !width(27, 0, 4) || !width(32, 2, 5) || !check(37, 0xe3550020) ||
+                !check(38, 0x0a000000, 4) || !check(39, 0xe3a09001) || !check(40, 0xe3500000) ||
+                !check(41, 0xe3a06020) || !check(42, 0x1a000007, 4) || !width(43, 1, 4) ||
+                !check(48, 0xe1a09004) || !check(49, 0xe1a07001) || !check(50, 0xea00002d, 4)) return {};
+            // With a nonzero high word the first aligned dividend has bit 31 set and y does not.
+            if (check(51, 0xe1a07431, 2) && check(52, 0xe2644020) && check(53, 0xe1877410, 2) &&
+                check(54, 0xe1a01411, 2) && check(55, 0xe0466004) && check(56, 0xe1a03413, 2) &&
+                check(57, 0xe1570002) && check(58, 0x2a00000a, 4) && check(70, 0xe2654020) &&
+                check(71, 0xe1a09412, 2) && check(72, 0xe3a08000) && quotient(73, 8) &&
+                check(82, 0xe1a00007) && width(83, 7, 4) && check(88, 0xe0849006) &&
+                check(89, 0xe2667020) && check(90, 0xe1570004) && check(91, 0x3affffd6, 4) &&
+                check(92, 0xe1a07731, 2) && check(93, 0xe1877610, 2) && check(94, 0xe1570002) &&
+                check(95, 0xe1a03613, 2) && check(96, 0x3a00000c, 4) && check(97, 0xe3a06000) &&
+                check(98, 0xe0594005) && check(99, 0x3a000009, 4) && check(100, 0xe1a09412, 2) &&
+                quotient(101, 6) && check(110, 0xe35a0102) && check(111, 0x02633000) &&
+                check(112, 0xe58b3000) && check(113, 0xe3a00000) && check(114, 0xe8bd8ff0, 16))
+                return {Arithmetic::DivideCall};
+            return {};
+        }
+
+        // Unsigned long division. The remainder, divisor, quotient and bit count are distinct.
+        const u32 r = (op >> 16) & 15, d = op & 15;
+        if (r >= 13 || d >= 13 || r == d || !check(1, 0x20400000 | (r << 16) | (r << 12) | d)) return {};
+        const auto add = fetch(2, 1);
+        const u32 q = (add.value_or(~0u) >> 12) & 15;
+        if (q >= 13 || q == r || q == d || add != (0x22800001 | (q << 16) | (q << 12))) return {};
+        const auto cmp = fetch(3, 1);
+        const u32 n = (cmp.value_or(~0u) >> 16) & 15;
+        if (n >= 13 || n == r || n == d || n == q || cmp != (0xe3500000 | (n << 16)) ||
+            !check(4, 0x12400001 | (n << 16) | (n << 12)) || !check(5, 0x11a00080 | (q << 12) | q) ||
+            !check(6, 0x11a000a0 | (d << 12) | d) || !check(7, 0x1afffff7, 4))
+            return {};
+        return {Arithmetic::Divide, r, d, q, n};
+    }
+
+    IR::Block Translate(IR::LocationDescriptor descriptor, A32::TranslateCallbacks* tcb, A32EmitX64::Arithmetic& arithmetic) {
         A32::TranslationOptions options{conf.arch_version, conf.define_unpredictable_behaviour, conf.hook_hint_instructions, conf.psr_coprocessor, conf.max_unchecked_instructions, conf.coprocessor_unscaled_offsets, conf.psr_inline_interrupt_mask, conf.no_q_flag, conf.iwmmxt_multiply_accumulate};
         options.frond_deadline_checks = conf.FrondDeadlineChecks();
         options.psr_immediate_callback = conf.psr_immediate_callback;
         options.be32_word_invariant = conf.be32_word_invariant;
         options.frond_memory_runs = conf.frond_memory_runs;
+        options.frond_subcc = conf.frond_subcc;
         options.frond_fetch_lines = conf.frond_late_log && conf.frond_late_fetch_lines;
-        IR::Block ir_block = A32::Translate(A32::LocationDescriptor{descriptor}, tcb, options);
+        LoopTrace trace;
+        if (TraceLoop(conf, options, LocationDescriptor{descriptor})) options.loop_trace = &trace;
+        u32 head = 0;
+        if (conf.frond_late_log && conf.frond_fcse_mva) options.frond_plain_head = &head;
+        IR::Block ir_block = conf.frond_translate
+                ? conf.frond_translate(descriptor, conf.callbacks)
+                : A32::Translate(A32::LocationDescriptor{descriptor}, tcb, options);
+        if (head) arithmetic = MatchArithmetic(head, ir_block, tcb, conf);
+        if (trace.size) {
+            const auto loop = MatchLoop(trace, ir_block, tcb, conf);
+            using Op = A32EmitX64::Arithmetic;
+            if (loop.kind == IR::Block::FrondLoop::Countdown)
+                arithmetic = {Op::Countdown, 0, 0, 0, loop.count};
+            if (loop.kind == IR::Block::FrondLoop::Checksum)
+                arithmetic = {Op::Checksum, loop.src, loop.table, loop.sum, loop.count, 0, false, loop.index, loop.value};
+        }
+        // MOV ip, sp is a common ARM function entry. The recorder checks the whole path.
+        arithmetic.learn_call = conf.frond_learn_calls && head == 0xe1a0c00d && arithmetic.kind == A32EmitX64::Arithmetic::None;
         Optimization::PolyfillPass(ir_block, polyfill_options);
         if (conf.HasOptimization(OptimizationFlag::GetSetElimination)) {
             Optimization::A32GetSetElimination(ir_block, {.convert_nz_to_nzc = true, .memory_barriers = conf.check_halt_on_memory_access});
@@ -532,10 +703,11 @@ private:
             PerformRequestedCacheInvalidation(HaltReason::CacheInvalidation);
         }
 
-        IR::Block ir_block = Translate(descriptor, conf.callbacks);
+        A32EmitX64::Arithmetic arithmetic;
+        IR::Block ir_block = Translate(descriptor, conf.callbacks, arithmetic);
         std::lock_guard lock{code_mutex};
         block_of_code.EnsureMemoryCommitted(MINIMUM_REMAINING_CODESIZE);
-        const auto block_desc = emitter.Emit(ir_block);
+        const auto block_desc = emitter.Emit(ir_block, arithmetic);
         space_remaining.store(block_of_code.SpaceRemaining(), std::memory_order_release);
         return block_desc;
     }

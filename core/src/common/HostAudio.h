@@ -16,7 +16,7 @@ struct HostAudio {
         microphone = p->capabilities.microphone;
         // Several boards expose the jack as a board input outside the hardware mask.
         headphones = deviceProfileRuns5(*p, DeviceHardware5::headphones) ||
-                     deviceProfileHasPalmBoardInputs5(type) || deviceTypeIsZaurus5(type) ||
+                     deviceProfileHasPalmBoardInputs5(type) || deviceTypeIsZaurusNand5(type) ||
                      board == DeviceBoard5::pxa255H4350 || board == DeviceBoard5::pxa310Ipaq210 ||
                      board == DeviceBoard5::sa1110Jornada720;
         preferJack = p->cohort == DeviceCohort5::spitzNand;

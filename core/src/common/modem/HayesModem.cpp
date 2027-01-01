@@ -1,3 +1,4 @@
+#include "HardwareLab.h"
 #include "HayesModem.h"
 #include "FaxModem.h"
 
@@ -223,6 +224,11 @@ void HayesModem::Service(uint64_t now) {
             break;
         case State::Online:
         case State::OnlineCommand:
+            if (frondLab::Current().modemDrop) {
+                frondLab::Current().modemDrop = false;
+                EndCall(true);
+                break;
+            }
             line.Service(now);
             if (!line.Carrier(now)) {
                 EndCall(true);
@@ -505,7 +511,10 @@ void HayesModem::Dial(const std::string& text, uint64_t now) {
 
     const auto planned = options.dialPlan.find(digits);
     Result result = planned != options.dialPlan.end() ? planned->second : Result::Connect;
-    if (!line.Route(digits) && result == Result::Connect) result = Result::NoAnswer;
+    if (frondLab::Current().modemBusy && !dialStay && (!digits.empty() || options.dialWithoutNumber)) {
+        frondLab::Current().modemBusy = false;
+        result = Result::Busy;
+    } else if (!line.Route(digits) && result == Result::Connect) result = Result::NoAnswer;
     if (digits.empty() && !dialStay && !options.dialWithoutNumber) result = Result::NoCarrier;
     // X0 and X1 dial blind and can't tell busy from no answer; X2 and up hear the dial tone,
     // X3 and up the busy tone.

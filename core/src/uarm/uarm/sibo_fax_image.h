@@ -5,8 +5,8 @@
 #include <filesystem>
 #include <vector>
 
-#include "RawPrintFile.h"
-#include "storage/Io.h"
+#include "radio/MessagingCentre.h"
+#include "radio/MessagingFax.h"
 
 namespace sibo {
 namespace faxImage {
@@ -200,30 +200,13 @@ inline std::vector<uint8_t> makeTiff(const std::vector<uint8_t>& input, bool fin
 
 inline bool saveFaxPage(const std::filesystem::path& folder, const std::vector<uint8_t>& data, bool fine,
                         std::filesystem::path& saved) {
-    namespace fs = std::filesystem;
     saved.clear();
     if (data.empty() || data.size() > faxImage::maxBytes) return false;
     auto page = faxImage::scanPage(data, true);
     if (!page.rows) page = faxImage::scanPage(data, false);
     if (!page.rows) return false;
 
-    std::error_code ec;
-    fs::create_directories(folder, ec);
-    if (ec) return false;
-    fs::path temp;
-    constexpr char prefix[] = ".frond-fax-";
-    if (!frondStorage::createTemp(folder, prefix, temp)) return false;
-    const auto name = "fax-" + temp.filename().string().substr(sizeof(prefix) - 1) + ".tif";
-    frondStorage::removePath(temp);
-    const auto directory = fs::canonical(folder, ec);
-    if (ec) return false;
-    const auto target = directory / name;
-    const auto tiff = faxImage::makeTiff(data, fine, page);
-    RawPrintFile file(target.string());
-    if (RawPrintFile::Output(&file, tiff.data(), tiff.size()) != RawPrintJob::Publication::published)
-        return false;
-    saved = folder / name;
-    return true;
+    return frondRadio::MessagingCentre::Fax::Publish(folder, faxImage::makeTiff(data, fine, page), saved);
 }
 
 }  // namespace sibo

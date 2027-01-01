@@ -50,6 +50,7 @@ struct ArmCP15MMU {
     uint32_t cacheId;
 
     bool xscale, omap;
+    bool dropCodeWithTlb;
     bool arm920Bootstrap;
     bool arm926;
     uint32_t arm926Tcm[2];
@@ -903,7 +904,7 @@ static bool cp15prvCoprocRegXferFunc(struct ArmCpu* cpu, void* userData, bool tw
                     }
                     const bool cacheOn = (val & 0x00000004UL) != 0;
                     bool clearCostHints = true;
-#if defined(FROND_DYNARMIC) && (defined(__x86_64__) || defined(_M_X64))
+#ifdef FROND_DYNARMIC
                     // PXA270 hints survive writes that leave C, M, S and R unchanged.
                     if (cp15->xscale && cpuJitWmmx(cp15->cpu))
                         clearCostHints = (tmp & 0x00000301UL) || cacheOn != bool(cp15->mmu->dcOn);
@@ -1007,8 +1008,9 @@ static bool cp15prvCoprocRegXferFunc(struct ArmCpu* cpu, void* userData, bool tw
             } else if (CRm == 2 && op2 == 5) {
                 // dcacheAllocAddr(cp15->dc, val);
             } else if (CRm == 5 && op2 == 6) {  /* flush btb = nothing */
-            } else if (CRm == 0 && op2 == 4) {  /* idle = nothing */
-            } else if (cp15->cpuid == pxa310CpuId && !read && CRm == 14 && op2 == 1) {
+            } else if (CRm == 0 && op2 == 4) {
+                if (!read && cp15->cpuid == arm925tCpuId) cpuArm920BeginWait(cpu);
+            } else if ((cp15->cpuid == pxa310CpuId || cp15->cpuid == arm925tCpuId) && !read && CRm == 14 && op2 == 1) {
                 // Exact writes through to RAM and cpuCostCacheOp has invalidated the tracked line.
             } else if (CRm == 14 && op2 == 2) { /* clean and inval d-cache line */
             } else if (CRm == 10 && op2 == 0) { /* clean entire d-cache - omap can do this */
@@ -1018,8 +1020,9 @@ static bool cp15prvCoprocRegXferFunc(struct ArmCpu* cpu, void* userData, bool tw
             goto success;
 
         case 8:  // TLB ops
-            if (cp15->xscale) mmuTlbInvalidate(cp15->mmu);
+            if (cp15->xscale || cp15->dropCodeWithTlb) mmuTlbInvalidate(cp15->mmu);
             else mmuTlbFlush(cp15->mmu);
+            if (cp15->dropCodeWithTlb && op2 == 0 && (CRm == 5 || CRm == 7)) icacheInvalGuest(cp15->ic);
             // dcacheFlushPermInfo(cp15->dc);
             goto success;
 
@@ -1076,6 +1079,10 @@ static bool cp15prvCoprocRegXferFunc(struct ArmCpu* cpu, void* userData, bool tw
             break;
 
         case 15:
+            // PXA250 kernels bracket the 2 KiB mini-cache sweep with these writes.
+            // The XScale data-cache model has no mini-cache contents to clean.
+            if ((cp15->cpuid == 0x69052902 || cp15->cpuid == 0x69052922) && !read && CRm == 15 && op2 == 3 && (val == 0 || val == 8))
+                goto success;
             if (cp15->xscale && op2 == 0 && (CRm == 1 || (read && CRm == 0 && cp15->xscaleCparReadAlias))) {
                 if (read)
                     val = cpuGetCPAR(cp15->cpu);
@@ -1235,6 +1242,8 @@ void cp15MMUConfigureArm920Bootstrap(struct ArmCP15MMU* cp15) {
     mmuSetS(cp15->mmu, false);
     mmuSetR(cp15->mmu, false);
 }
+
+void cp15MMUDropCodeWithTlb(ArmCP15MMU* cp15) { cp15->dropCodeWithTlb = true; }
 
 void cp15MMUConfigureSa1100(ArmCP15MMU* cp15) {
     cp15->sa1100 = true;

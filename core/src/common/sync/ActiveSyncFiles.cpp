@@ -38,6 +38,9 @@ constexpr char markPrefix[] = ".frond-folder-";
 constexpr char markKey[] = "activesync-files-id";
 constexpr char beforeKey[] = "activesync-files-before";
 constexpr char partPrefix[] = ".frond-part-";
+// Everything in one folder but Frond's own marks, parts and recovery folder.
+constexpr size_t maxEntries = 1024;
+constexpr char ownPrefix[] = ".frond-";
 constexpr uint64_t maxFileSize = 16 * 1024 * 1024;
 constexpr uint64_t maxTransferSize = 128 * 1024 * 1024;
 
@@ -130,6 +133,7 @@ struct Listing {
     Files files;
     std::set<std::string> blocked;
     unsigned skipped{};
+    size_t entries{};  // counted against maxEntries
     std::set<std::string> marks, parts;  // handheld only
 };
 
@@ -138,6 +142,7 @@ bool GuestEntry(void* opaque, const uint16_t* name, size_t length, uint32_t attr
     // Ignore temporary files from incomplete copies.
     if (length && name[0] == '.') {
         const std::string hidden(name, name + length);
+        listing.entries += hidden.rfind(ownPrefix, 0) != 0;
         constexpr size_t start = sizeof(partPrefix) - 1;
         const bool digits = hidden.size() > start && hidden.find_first_not_of("0123456789", start) == std::string::npos;
         if (hidden.rfind(markPrefix, 0) == 0) listing.marks.insert(hidden);
@@ -145,6 +150,7 @@ bool GuestEntry(void* opaque, const uint16_t* name, size_t length, uint32_t attr
             listing.parts.insert(hidden);
         return true;
     }
+    ++listing.entries;
     if (std::any_of(name, name + length, [](uint16_t c) { return c < ' ' || c > '~'; })) {
         ++listing.skipped;
         return true;
@@ -161,10 +167,10 @@ bool GuestEntry(void* opaque, const uint16_t* name, size_t length, uint32_t attr
 
 Listing ReadHostDirectory(const fs::path& folder) {
     Listing listing;
-    size_t entries = 0;
     for (const auto& entry : fs::directory_iterator(folder)) {
-        if (++entries > 1024) throw std::runtime_error("Too many files in the profile Files folder.");
         const auto name = entry.path().filename().u8string();
+        if (name.rfind(ownPrefix, 0) != 0 && ++listing.entries > maxEntries)
+            throw std::runtime_error("Too many files in the profile Files folder.");
         if (!name.empty() && name.front() == '.') continue;
         const auto key = FileKey(name);
         if (!fs::is_regular_file(entry.symlink_status())) {
@@ -527,7 +533,34 @@ void SaveNoteLink(SyncProfile& profile, PimRecord& memo, const std::string& key,
 
 using NotePass = ActiveSyncNotes::Pass;
 
-NotePass ExportNotes(SyncProfile& profile, const fs::path& folder, bool syncNotes, const ActiveSyncNotes* apart) {
+// Refuses an exchange that would put more than maxEntries in either folder, before anything changes. Returns how many
+// more files fit in both. A file that's on one side only and was agreed on before is taken for a deletion.
+size_t CheckRoom(const Listing& host, const Listing& guest, SyncProfile& profile, const std::string& device,
+                 const char* baselineKey) {
+    if (guest.entries > maxEntries) throw std::runtime_error("Too many files in the Windows Mobile Frond Sync folder.");
+    const auto baseline = ReadBaseline(profile.DeviceValue(device, baselineKey));
+    const auto before = ReadBaseline(profile.DeviceValue(device, beforeKey));
+    const auto mark = profile.DeviceValue(device, markKey);
+    const bool known = !mark.empty() && guest.marks.count(mark);
+    size_t onHost = host.entries, onGuest = guest.entries;
+    for (const auto& [key, file] : guest.files) {
+        if (host.files.count(key) || host.blocked.count(key)) continue;
+        if (baseline.count(key) && (known || mark.empty())) --onGuest;
+        else ++onHost;
+    }
+    for (const auto& [key, file] : host.files) {
+        if (guest.files.count(key) || guest.blocked.count(key)) continue;
+        if (baseline.count(key) && known && !before.count(key)) --onHost;
+        else ++onGuest;
+    }
+    if (std::max(onHost, onGuest) > maxEntries)
+        throw std::runtime_error("The profile Files folder and the Windows Mobile Frond Sync folder have too many files together.");
+    // Deletions haven't happened yet, so they give no room.
+    return maxEntries - std::max({onHost, onGuest, host.entries, guest.entries});
+}
+
+// room is how many new files still fit.
+NotePass ExportNotes(SyncProfile& profile, const fs::path& folder, bool syncNotes, const ActiveSyncNotes* apart, size_t room) {
     NotePass result;
     std::string error;
     if (!profile.BeginPimChange(error)) throw std::runtime_error(error);
@@ -555,7 +588,12 @@ NotePass ExportNotes(SyncProfile& profile, const fs::path& folder, bool syncNote
                 if (const auto file = folderFiles.files.find(key); file != folderFiles.files.end()) {
                     if (ReadPwiNote(ReadHostFile(folder, file->second)) != text) continue;
                 } else {
+                    if (!room) {
+                        ++result.memosWithoutRoom;
+                        continue;
+                    }
                     WriteHostFile(folder, name, *data);
+                    --room;
                 }
                 SaveNoteLink(profile, memo, key, *text);
                 continue;
@@ -568,8 +606,14 @@ NotePass ExportNotes(SyncProfile& profile, const fs::path& folder, bool syncNote
             if (file == folderFiles.files.end()) {
                 // A stop after parking the old copy must not turn a memo edit into a file deletion.
                 if (text) {
-                    if (const auto data = WritePwiNote(*text)) WriteHostFile(folder, linked, *data);
-                    else {
+                    const auto data = WritePwiNote(*text);
+                    if (data && room) {
+                        WriteHostFile(folder, linked, *data);
+                        --room;
+                    } else if (data) {
+                        ++result.memosWithoutRoom;
+                        result.blocked.insert(linked);
+                    } else {
                         ++result.unwrittenMemos;
                         result.blocked.insert(linked);
                     }
@@ -682,7 +726,8 @@ void ImportNotes(SyncProfile& profile, const fs::path& folder, const std::set<st
 std::string NoteSummary(const NotePass& notes) {
     return (notes.conflicts.empty() ? "" : " Notes: " + std::to_string(notes.conflicts.size()) + " differed.") +
            (notes.fileOnly.empty() ? "" : " Notes kept as files: " + std::to_string(notes.fileOnly.size()) + ".") +
-           (notes.unwrittenMemos == 0 ? "" : " Memos with unsupported text: " + std::to_string(notes.unwrittenMemos) + ".");
+           (notes.unwrittenMemos == 0 ? "" : " Memos with unsupported text: " + std::to_string(notes.unwrittenMemos) + ".") +
+           (notes.memosWithoutRoom == 0 ? "" : " Memos left out, the folder is full: " + std::to_string(notes.memosWithoutRoom) + ".");
 }
 
 }  // namespace
@@ -702,8 +747,9 @@ void AddActiveSyncFile(const std::string& profileFolder, const std::string& name
     const auto key = FileKey(name);
     if (key.empty()) throw std::runtime_error("Choose a file with a Windows Mobile-compatible name.");
     const auto target = fs::u8path(folder);
-    if (ReadHostDirectory(target).files.count(key))
-        throw std::runtime_error("The profile already has a file with this name.");
+    const auto listing = ReadHostDirectory(target);
+    if (listing.files.count(key)) throw std::runtime_error("The profile already has a file with this name.");
+    if (listing.entries >= maxEntries) throw std::runtime_error("The profile Files folder is full.");
     const auto input = fs::u8path(source);
     if (!fs::is_regular_file(fs::symlink_status(input))) throw std::runtime_error("Couldn't open the selected file.");
     const auto size = fs::file_size(input);
@@ -737,11 +783,9 @@ std::string ExchangeActiveSyncFiles(FrondRapi* client, SyncProfile& profile, con
     const auto enabled = ActiveSyncFilesFolder(profileFolder);
     if (enabled.empty()) return {};
     const auto folder = fs::u8path(enabled);
-    auto notes = ExportNotes(profile, folder, syncNotes, apart);
     const Guest target{client, ChooseGuestFolder(client, profile, device)};
     if (!FrondRapiMakeDirectory(client, Wide(target.folder).data()))
         throw std::runtime_error("Couldn't create the Windows Mobile Frond Sync folder.");
-    const auto host = ReadHostDirectory(folder);
     Listing guest;
     if (!FrondRapiList(client, target.Path("*").data(), GuestEntry, &guest))
         throw std::runtime_error("Couldn't list the Windows Mobile Frond Sync folder.");
@@ -750,6 +794,9 @@ std::string ExchangeActiveSyncFiles(FrondRapi* client, SyncProfile& profile, con
     // knows plainBaselineKey and would take its files as deleted.
     const auto baselineKey = target.folder == std::string(plainDocuments) + guestFolderName ? plainBaselineKey
                                                                                              : "activesync-files-v2";
+    const size_t room = CheckRoom(ReadHostDirectory(folder), guest, profile, device, baselineKey);
+    auto notes = ExportNotes(profile, folder, syncNotes, apart, room);
+    const auto host = ReadHostDirectory(folder);
     constexpr char cursorKey[] = "activesync-files-cursor";
     if (std::string error; !profile.SetDeviceValue(device, folderKey, target.folder, &error)) throw std::runtime_error(error);
     // Copies that a stopped sync left half written.
@@ -764,7 +811,8 @@ std::string ExchangeActiveSyncFiles(FrondRapi* client, SyncProfile& profile, con
     std::vector<std::string> order(first, keys.end());
     order.insert(order.end(), keys.begin(), first);
     std::string deferred;
-    unsigned sent = 0, received = 0, conflicts = 0, removed = 0, waiting = 0;
+    unsigned sent = 0, received = 0, conflicts = 0, removed = 0, waiting = 0, full = 0;
+    size_t onHost = host.entries, onGuest = guest.entries;
     std::set<std::string> unsettled = guest.blocked;
     for (const auto& key : order) {
         if (!deferred.empty() || host.blocked.count(key) || guest.blocked.count(key) || notes.blocked.count(key) ||
@@ -810,6 +858,12 @@ std::string ExchangeActiveSyncFiles(FrondRapi* client, SyncProfile& profile, con
             unsettled.insert(key);
             continue;
         }
+        // New files can come before the deletions, and a deletion doesn't happen when the other side was edited.
+        if ((send && !hasRemote && onGuest >= maxEntries) || (!send && !hasLocal && onHost >= maxEntries)) {
+            ++full;
+            unsettled.insert(key);
+            continue;
+        }
         if (send && !state.Begin()) {
             ++waiting;
             unsettled.insert(key);
@@ -826,13 +880,13 @@ std::string ExchangeActiveSyncFiles(FrondRapi* client, SyncProfile& profile, con
         if (send) {
             if (hasRemote) ChangeGuestFile(target, remote->second, remoteData, hasLocal ? &localData : nullptr);
             else WriteGuestFile(target, local->second.name, localData);
-            if (hasLocal) ++sent;
-            else ++removed;
+            if (hasLocal) ++sent, onGuest += !hasRemote;
+            else ++removed, --onGuest;
         } else {
             if (hasLocal) ChangeHostFile(folder, local->second, localData, hasRemote ? &remoteData : nullptr);
             else WriteHostFile(folder, remote->second.name, remoteData);
-            if (hasRemote) ++received;
-            else ++removed;
+            if (hasRemote) ++received, onHost += !hasLocal;
+            else ++removed, --onHost;
         }
         state.Agree(key, send ? localHash : remoteHash);
         // A sync that stops later keeps what was agreed so far.
@@ -851,6 +905,7 @@ std::string ExchangeActiveSyncFiles(FrondRapi* client, SyncProfile& profile, con
            std::to_string(removed) + " removed." +
            (removed || sent || received ? " Replaced and removed files are kept in .frond-recovery." : "") +
            (waiting == 0 ? "" : " The handheld refused a new file. Changes not sent: " + std::to_string(waiting) + ".") +
+           (full == 0 ? "" : " The folder is full. Files not copied: " + std::to_string(full) + ".") +
            (deferred.empty() ? "" : " File exchange will continue on the next sync.") +
            NoteSummary(notes);
 }

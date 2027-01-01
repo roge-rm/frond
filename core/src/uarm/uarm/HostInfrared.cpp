@@ -1,4 +1,6 @@
 #include "HostInfrared.h"
+#include "HostLinkConditions.h"
+#include "../../common/HardwareLab.h"
 #include "soc_PXA.h"
 #include "pxa_UART.h"
 #include <deque>
@@ -71,6 +73,8 @@ struct HostInfrared::Impl {
         clockMark=t;
         return clock;
     }
+    HostLinkConditions conditions;
+    bool offline{};
     HostByteLink link;
     HostSerial::Config config;
     uint64_t dropped{},discarded{};
@@ -95,6 +99,20 @@ struct HostInfrared::Impl {
     }
     static uint_fast16_t Read(void* context) {
         auto& s=*static_cast<Impl*>(context);
+        const auto& lab=frondLab::Current();
+        if (!lab.irOnline || s.offline) return UART_CHAR_NONE;
+        if (lab.irDelayMs && (!Pending(context) || !s.conditions.Ready(s.soc->Time(),lab.irDelayMs)))
+            return UART_CHAR_NONE;
+        auto value=Receive(context);
+        s.conditions.waiting=false;
+        if (value!=UART_CHAR_NONE && HostLinkConditions::Lose(s.conditions.rx,lab.irLoss)) {
+            ++s.discarded;
+            return UART_CHAR_NONE;
+        }
+        return value;
+    }
+    static uint_fast16_t Receive(void* context) {
+        auto& s=*static_cast<Impl*>(context);
         uint8_t value;
         if(auto* peer=s.Linked()) return peer->Read(&value,1,s.Now())==1 ? value : UART_CHAR_NONE;
         if(s.printer) return s.printer->Read(&value,1,s.Now())==1 ? value : UART_CHAR_NONE;
@@ -102,6 +120,11 @@ struct HostInfrared::Impl {
     }
     static void Write(uint_fast16_t value,void* context) {
         auto& s=*static_cast<Impl*>(context);
+        const auto& lab=frondLab::Current();
+        if (!lab.irOnline || s.offline || HostLinkConditions::Lose(s.conditions.tx,lab.irLoss)) {
+            ++s.dropped;
+            return;
+        }
         if (value&~0xffu) { ++s.dropped; return; }
         // The UART paced this byte, so now is when its last bit went out.
         if (auto* peer=s.Linked()) { const uint8_t byte=uint8_t(value); peer->Write(&byte,1,s.Now()); return; }
@@ -118,6 +141,7 @@ struct HostInfrared::Impl {
     }
     static bool Pending(void* context) {
         auto& s=*static_cast<Impl*>(context);
+        if (!frondLab::Current().irOnline || s.offline) return false;
         if (auto* peer=s.Linked()) return peer->Available(s.Now())!=0;
         if (s.printer) return s.printer->Available(s.Now())!=0;
         return s.link.PendingReceive()!=0;
@@ -130,10 +154,11 @@ struct HostInfrared::Impl {
         // Socket bytes carry no baud or format. The receiver clocks queued bytes at its own rate.
         const bool stream=(kind==HostSerial::Kind::tcp || kind==HostSerial::Kind::unixSocket);
         const uint64_t tag=stream ? 0 : (uint64_t(state.baud)<<16)|state.format;
-        s.link.SetReceiveWindow(s.soc->PowerEnabled() && state.receive,tag);
+        s.link.SetReceiveWindow(!s.offline && frondLab::Current().irOnline && s.soc->PowerEnabled() && state.receive,tag);
     }
     static void Replaced(void* context) {
         auto& s=*static_cast<Impl*>(context);
+        s.conditions={};
         // The phone loses its link and call, as after a reset, sleep or load; the PC its link.
         if (auto* peer=s.Linked()) { peer->Drop(s.Now()); return; }
         // The printer throws away a job that was coming in.
@@ -289,6 +314,7 @@ std::string HostInfrared::PhoneStats() const {
     return stats;
 }
 void HostInfrared::Stop() {
+    impl->offline=false;impl->conditions={};
     if (impl->soc) impl->soc->SetHooks(nullptr);
     impl->phone.reset();impl->printer.reset();impl->sync.reset();
     impl->link.Close();impl->transmit.clear();impl->soc=nullptr;impl->config={};impl->restart=false;impl->error.clear();
@@ -296,6 +322,24 @@ void HostInfrared::Stop() {
 void HostInfrared::Service() {
     auto* soc=impl->soc;
     if (!soc || soc->HostIoPaused()) return;
+    if (!frondLab::Current().irOnline) {
+        if (!impl->offline) {
+            impl->offline=true;
+            impl->conditions={};
+            if (auto* peer=impl->Linked()) peer->Drop(impl->Now());
+            else if (impl->printer) impl->printer->Drop(impl->Now());
+            else {
+                impl->dropped+=impl->transmit.size();
+                impl->transmit.clear();
+                impl->link.SetReceiveWindow(false,0);
+                impl->link.Clear();
+            }
+        }
+        return;
+    }
+    impl->offline=false;
+    if (impl->conditions.waiting && (!soc->ReceiveEnabled() || !Impl::Pending(impl.get())))
+        impl->conditions.waiting=false;
     if (soc->Sleeping()) {
         if (!impl->Linked() && !impl->printer && impl->link.IsOpen()) Impl::Replaced(impl.get());
         return;

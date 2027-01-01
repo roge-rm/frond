@@ -1,4 +1,5 @@
 #pragma once
+#include "MachineControl.h"
 #include <optional>
 #include <QRect>
 #include <QRegularExpression>
@@ -14,6 +15,12 @@
 // Rules for the running bar and the Machine menu, kept free of widgets so tests can run them
 // alone. The same rows as the Android bar's menu.
 namespace runningRules {
+
+// Tosa goes straight from the CF slot to USB. The Spitz boards query the SD family first.
+inline bool queryZaurusUsbHost(frondFirmware::Device device, QStringView reply) {
+    if (frondFirmware::isTosa(device)) return reply == u"cf-state" || reply == u"cf-protection";
+    return deviceTypeIsSpitz5(int(device)) && reply == u"zaurus-sd-family";
+}
 
 inline QString newtonGuestReason(frondFirmware::Device device, bool diagnostics, QStringView action) {
     if (diagnostics)
@@ -68,7 +75,12 @@ struct Traits {
     bool builtInKeyboard{false}, cardNetwork{false};
     // The Zaurus's PC Link (not on Windows, where the host side isn't built).
     bool pcLink{false};
+    bool casioFiles{false};
     bool phone{false};
+    // Hold is the Treos' ringer switch.
+    bool silentSwitch{false};
+    // The phone's radio has a switch here. A P-series phone has its own, and starts with the radio off.
+    bool phonePower{false};
     // A Zaurus can start Sharp's update mode.
     bool updateMode{false};
 };
@@ -85,33 +97,38 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.listsPresentOnly = t.runs68k || frondFirmware::isPsion(device);
     t.keyboard = frondFirmware::runs(device, DeviceHardware5::infraredKeyboard);
     t.hasKeyboard = frondFirmware::has(device, DeviceHardware5::infraredKeyboard);
-    t.phone = profile.deviceType == deviceTypeTreo650;
+    t.phonePower = deviceTypeIsPxaTreo5(profile.deviceType) || profile.deviceType == deviceTypePalmTreo600;
+    t.phone = t.phonePower || frondFirmware::isRita(device);
+    t.silentSwitch = deviceHoldIsSilent5(profile.deviceType);
     t.builtInKeyboard = !t.hasKeyboard;
-    t.cardNetwork = frondFirmware::isZaurus(device);
+    t.cardNetwork = deviceTypeIsZaurus5(int(device));
     t.microphone = frondFirmware::runs(device, DeviceHardware5::microphone);
     t.hasMicrophone = frondFirmware::has(device, DeviceHardware5::microphone);
-    t.network = frondFirmware::runs(device, DeviceHardware5::network);
-    t.hasNetwork = profile.deviceType != deviceTypePalmTungstenW &&
+    t.network = !frondFirmware::folds(device) && frondFirmware::runs(device, DeviceHardware5::network);
+    t.hasNetwork = profile.deviceType != deviceTypePalmTungstenW && !frondFirmware::folds(device) &&
         frondFirmware::has(device, DeviceHardware5::network);
     t.sound = caps.sound;
     t.palmOs = frondFirmware::palmOs(device);
     t.guestServices = t.palmOs && frondFirmware::guestServices(device);
     t.cardInstall = frondFirmware::installsToCard(device);
-    t.hardReset = t.palmOs || frondFirmware::isRita(device) || frondFirmware::ceHardReset(device) || frondFirmware::isPsion(device) || frondFirmware::isMaemo(device) || deviceTypeIsNewton5(int(device));
-    t.saveCopy = !frondFirmware::isZaurus(device);
-    t.cardSlot = profile.frontend.sdSlot || profile.frontend.memoryStick ||
+    t.hardReset = device == frondFirmware::Device::automatic ||
+                  frondControl::MachineControl(int(device)).supports(frondControl::Action::HardReset);
+    t.saveCopy = !frondFirmware::hasInternalDisk(device);
+    t.cardSlot = profile.frontend.sdSlot || profile.frontend.memoryStick || frondFirmware::folds(device) ||
                  frondFirmware::isMaemo(device);
     t.powerKey = powerSupported;
-    t.gamepad = profile.frontend.clieGamepad;
+    const frondInput::HostInput input(profile);
+    t.gamepad = input.gamepad;
     t.controls = !controllerPalmKeys(profile).empty();
     t.voiceKey = frondFirmware::hasVoiceKey(device);
     t.rotate = !t.runs68k && !frondFirmware::isPsion(device) && !deviceTypeIsNewton5(int(device));
 #ifndef Q_OS_WIN
-    t.pcLink = frondFirmware::isZaurus(device);
+    t.casioFiles = profile.deviceType == deviceTypeCasioBe300;
+    t.pcLink = frondFirmware::zaurusPcLink(device) && (!frondFirmware::isTosa(device) || caps.usb);
 #endif
     t.pcLink = t.pcLink || frondFirmware::isNokiaGeos(device);
-    t.updateMode = frondFirmware::isZaurus(device);
-    t.keyboardChoice = deviceKeyboardChoice5(int(device));
+    t.updateMode = deviceTypeIsZaurus5(int(device));
+    t.keyboardChoice = input.keyboard;
     return t;
 }
 
@@ -126,6 +143,9 @@ inline bool internalFiles(frondFirmware::Device device) {
 inline bool palmBackups(frondFirmware::Device device) {
     return frondFirmware::palmOs(device) && frondFirmware::guestServices(device) && internalFiles(device);
 }
+
+// A Sony Ericsson phone installs, backs up and restores over its PC link.
+inline bool phoneLink(frondFirmware::Device device) { return frondFirmware::isRita(device); }
 
 enum class Id { Hold, Keyboard, Gamepad, Microphone, Network, Phone, SyncManager, Applications, Storage, Display, Connections, PcLink, Screenshot, TouchControls, HideBar, FullScreen,
                 Save, SaveCopy, Log, Reset, UpdateMode, HardReset, SaveStop };
@@ -180,7 +200,7 @@ inline std::vector<Row> rows(const Traits& t, const State& s) {
     const bool ready = s.ready;
     std::vector<Row> out;
     const auto hardware = frondFirmware::hardwareReason();
-    if (t.holdPresent) out.push_back({Id::Hold, t.phone ? QObject::tr("Silent") : QObject::tr("Hold"), s.hold.value_or(false), {},
+    if (t.holdPresent) out.push_back({Id::Hold, t.silentSwitch ? QObject::tr("Silent") : QObject::tr("Hold"), s.hold.value_or(false), {},
                                       ready && t.holdSupported && s.hold.has_value(), false, 0, t.holdSupported ? QString() : hardware});
     // The keyboard and beaming share the Palm's infrared port.
     if (t.hasKeyboard) out.push_back({Id::Keyboard, QObject::tr("Infrared keyboard"), s.keyboardAttached, {},
@@ -201,6 +221,7 @@ inline std::vector<Row> rows(const Traits& t, const State& s) {
     if (t.phone) out.push_back({Id::Phone, QObject::tr("Phone…"), std::nullopt,
         !s.phonePowered ? QString() : *s.phonePowered ? QObject::tr("On") : QObject::tr("Off"), ready, false, 1});
     out.push_back({Id::Connections, QObject::tr("Connections…"), std::nullopt, {}, true, false, 1});
+    if (t.casioFiles) out.push_back({Id::PcLink, QObject::tr("Files…"), std::nullopt, {}, ready, false, 1});
     if (t.pcLink) out.push_back({Id::PcLink, QObject::tr("PC Link…"), std::nullopt, s.pcLinkUse, ready && s.pcLinkUse.isEmpty(), false, 1});
     out.push_back({Id::Screenshot, QObject::tr("Screenshot"), std::nullopt, {}, ready, false, 1});
     out.push_back({Id::TouchControls, QObject::tr("Touch controls"), std::nullopt,
@@ -422,20 +443,19 @@ inline QString subtitle(const Traits& t, bool fastEngine, const QString& deviceN
 inline QString screenshotName(const QString& machine, const QString& stamp) {
     QString name = machine;
     for (auto c : QStringLiteral("\\/:*?\"<>|")) name.replace(c, '_');
+    name.replace(QRegularExpression(QStringLiteral("[.]{2,}")), "_");
     name = name.trimmed();
     if (name.isEmpty()) name = QStringLiteral("Palm");
-    return "Frond " + name + " " + stamp + ".png";
+    return QString::fromStdString(frondControl::MachineControl::screenshotName(name.toStdString(), stamp.toStdString()));
 }
 
 // One input replay line that saves the screen, the path quoted the way the core reads it.
 inline QString snapshotReplay(const QString& path) {
-    QString quoted = path;
-    quoted.replace('\\', "\\\\").replace('"', "\\\"");
-    return "0 snapshot \"" + quoted + "\"\n";
+    return QString::fromStdString(frondControl::MachineControl::snapshotReplay(path.toStdString()));
 }
-inline QString powerReplay(frondFirmware::Device device = frondFirmware::Device::automatic) {
-    const int holdMs = frondFirmware::isZaurus(device) ? 2750 : frondFirmware::isHp360lx(device) ? 250 : 80;
-    return QStringLiteral("0 key-down power\n%1 key-up power\n").arg(holdMs);
+inline QString powerReplay(frondFirmware::Device device = frondFirmware::Device::tx) {
+    const auto control = frondControl::MachineControl(int(device));
+    return QString::fromStdString(control.request(frondControl::Action::Power).argument);
 }
 
 // A RAM database as `db-list` gives it.

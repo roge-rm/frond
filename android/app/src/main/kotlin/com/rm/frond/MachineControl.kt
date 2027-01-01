@@ -7,7 +7,7 @@ internal object MachineControl {
     // Same order as frondControl::Action.
     enum class Action {
         Power, Reset, HardReset, HotSync, NetPadPower, Hold, Cradle, Flip, Case, Lid, BatteryDoor,
-        Remote, Slider, ZaurusLid, ZaurusDoor, Battery, Screenshot,
+        Remote, Slider, ZaurusLid, ZaurusDoor, Battery, Screenshot, BatteryLaunch, BatterySet,
     }
 
     enum class Result { Ready, Unsupported, Invalid }
@@ -15,6 +15,7 @@ internal object MachineControl {
     data class Command(val name: String, val argument: String, val destructive: Boolean)
     private external fun nativeRequest(id: String, action: Int, on: Boolean, value: String): String?
     external fun battery(mode: String, level: Int, charging: Boolean, host: Int, plugged: Boolean, canCharge: Boolean): String
+    external fun externalPowerLabel(id: String): Boolean
     external fun batteryFlags(reply: String): Int
     external fun screenshotName(name: String, stamp: String): String?
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "HardwareLab.h"
+#include "EmTRGModemSocket.h"
 #include "CardImage.h"
 #include "EmHandEraCFBus.h"
 #include "EmRegsEZPalmV.h"
@@ -58,15 +60,28 @@ class EmRegsEZTRGPro : public EmRegsEZPalmV {
     CFBusManager* CardBus() { return &cfBus; }
     void SetCardController(EmRegsCFMemCard* controller) { cfController = controller; }
 
+    void Initialize() override {
+        EmRegsEZPalmV::Initialize();
+        frondCF::Socket::lineChanged = [this](bool low) { UpdateIRQ3(low ? 0x40 : 0); };
+    }
+
+    void Dispose() override {
+        frondCF::Socket::lineChanged = {};
+        EmRegsEZPalmV::Dispose();
+    }
+
     uint8 GetPortInputValue(int port) override {
         const uint8 pins = EmRegsEZPalmV::GetPortInputValue(port);
-        if (port == 'D' && cfBus.bEnabled) return pins | 0x40;
+        auto* modem = frondCF::Socket::active;
+        if (port == 'D' && modem) return modem->Interrupt() ? pins & ~0x40 : pins | 0x40;
+        const bool present = (cfBus.bEnabled || modem) && frondLab::Current().cardOnline;
+        if (port == 'D' && present && frondLab::Current().cardPower) return pins | 0x40;
         // PB3 is active low when the card is present.
-        return port == 'B' ? (pins & ~0x08) | (cfBus.bEnabled ? 0 : 0x08) : pins;
+        return port == 'B' ? (pins & ~0x08) | (present ? 0 : 0x08) : pins;
     }
 
     bool SupportsImageInSlot(EmHAL::Slot slot, uint32 blocks) override {
-        return slot == EmHAL::Slot::sdcard && blocks >= 65536 && blocks <= 1048576;
+        return !frondCF::Socket::active && slot == EmHAL::Slot::sdcard && blocks >= 65536 && blocks <= 1048576;
     }
 
     void Mount(EmHAL::Slot slot, CardImage& image) override {

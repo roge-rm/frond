@@ -6,6 +6,8 @@
 #pragma once
 
 #include <array>
+#include <deque>
+#include <memory>
 #include <optional>
 #include <set>
 #include <tuple>
@@ -58,11 +60,43 @@ public:
     A32EmitX64(BlockOfCode& code, A32::UserConfig conf, A32::Jit* jit_interface);
     ~A32EmitX64() override;
 
+    struct Arithmetic {
+        enum Kind { None, Divide, Multiply, MultiplyCall, DivideCall, ReciprocalCall, Countdown, Checksum } kind = None;
+        u32 remainder = 0, divisor = 0, quotient = 0, count = 0;
+        u32 fraction = 0;
+        bool learn_call = false;
+        u32 index = 0, value = 0;
+        u32 Bytes() const {
+            switch (kind) {
+            case MultiplyCall: return 16 * 4;
+            case Countdown: return 8;
+            case Checksum: return 28;
+            case DivideCall: return 115 * 4;
+            case ReciprocalCall: return 70 * 4;
+            case Divide: return 8 * 4;
+            case Multiply: return 10 * 4;
+            default: return 0;
+            }
+        }
+    };
+
+    struct CallSite {
+        Arithmetic::Kind kind;
+        u32 fraction;
+        std::array<u16, 32> visits{};
+        // Allow the original blocks on each branch to compile, including after a cache clear.
+        bool Cold(unsigned path) {
+            if (visits[path] >= 1024) return false;
+            ++visits[path];
+            return true;
+        }
+    };
+
     /**
      * Emit host machine code for a basic block with intermediate representation `block`.
      * @note block is modified.
      */
-    BlockDescriptor Emit(IR::Block& block);
+    BlockDescriptor Emit(IR::Block& block, Arithmetic arithmetic);
 
     // Frond: Emit in two steps, for the compile thread. EmitUnregistered writes the code
     // (links to blocks there now included) but leaves it unreachable; Install registers it
@@ -74,7 +108,7 @@ public:
         u32 first_pc = 0, last_pc = 0;
         std::vector<std::pair<IR::LocationDescriptor, CodePtr>> frond_resumes;
     };
-    EmittedBlock EmitUnregistered(IR::Block& block);
+    EmittedBlock EmitUnregistered(IR::Block& block, Arithmetic arithmetic);
     BlockDescriptor Install(const EmittedBlock& emitted);
 
     void ClearCache() override;
@@ -88,10 +122,21 @@ protected:
     const A32::UserConfig conf;
     A32::Jit* jit_interface;
     BlockRangeInformation<u32> block_ranges;
+    // Generated blocks keep a stable address until the whole code cache is cleared.
+    std::deque<u8> arithmetic_warmups;
+    std::deque<CallSite> arithmetic_calls;
+#if defined(__linux__) && !defined(__ANDROID__)
+    struct LearnedSite;
+    std::vector<std::unique_ptr<LearnedSite>> learned_sites;
+    unsigned learned_count = 0;
+    void EmitLearnedCall(A32EmitContext& ctx);
+    void InvalidateLearnedCalls(const boost::icl::interval_set<u32>& ranges);
+#endif
 
     const void* line_miss = nullptr;
     const void* short_tail = nullptr;
     void EmitInstructionLineGuard(u32 pc);
+    void EmitArithmetic(A32EmitContext& ctx, Arithmetic arithmetic);
     void EmitCondPrelude(A32EmitContext& ctx);
 
     struct FastDispatchEntry {

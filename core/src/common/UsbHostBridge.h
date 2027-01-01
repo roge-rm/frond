@@ -89,6 +89,8 @@ class UsbHostBridge {
     };
     bool StartZaurusNetworkProbe(SocPXA* soc, std::string& error, uint16_t filesPort = 0,
                                  std::shared_ptr<ZaurusFilesEndpoint> files = {});
+    bool StartZaurusNetworkProbe(Backend backend, std::string& error, uint16_t filesPort = 0,
+                                 std::shared_ptr<ZaurusFilesEndpoint> files = {});
     void Stop();  // unplugs the cable and closes the endpoint
     // Like Stop, but the host endpoint (a PTY's path, a TCP port) stays open for a Start with
     // the same transport.
@@ -100,6 +102,7 @@ class UsbHostBridge {
     std::string Describe() const;  // off, or kind, endpoint, peer and USB state
     std::vector<std::string> TakeMessages();
     uint64_t RouteGeneration() const;  // changes when the endpoint is stopped or replaced
+    UsbBusHost* Host();
     const UsbBusHost* Host() const;  // nullptr when off
 
    private:

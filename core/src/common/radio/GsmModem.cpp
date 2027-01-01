@@ -33,13 +33,9 @@ static bool CircuitDataDial(std::string_view command) {
     return command.find_first_of("0123456789") != command.npos;
 }
 
-static bool MatchesNumber(std::string_view dial, std::string_view number) {
-    return dial == number || dial == number.substr(1) || dial == number.substr(2);
-}
-
 GsmModem::GsmModem(std::unique_ptr<frondNet::IpNetwork> network, std::unique_ptr<CellularLink> link,
                    Protocol protocol)
-    : network(std::move(network)), link(std::move(link)), protocol(protocol) {
+    : network(std::move(network)), calls(std::move(link)), protocol(protocol) {
     if (this->network)
         ppp = std::make_unique<frondModem::PppServer>(*this->network,
             frondModem::PppServer::Options{.loginPrompt = false});
@@ -53,7 +49,8 @@ void GsmModem::SetPower(bool enabled, uint64_t now) {
     if (powered == enabled) return;
     powered = enabled;
     // The guest enables its serial callback after releasing the baseband reset.
-    readyAt = enabled && (protocol == Protocol::broadcom || protocol == Protocol::wavecom)
+    readyAt = enabled && (protocol == Protocol::broadcom || protocol == Protocol::treo680 ||
+                          protocol == Protocol::wavecom)
                   ? now + 1'000'000'000 : 0;
     startup = Startup::None;
     circuitConnectAt = 0;
@@ -110,8 +107,7 @@ void GsmModem::RestoreLinks() {
         Text(statusChannel, "\r\nNO CARRIER\r\n");
     }
     ClearEscape();
-    voiceReceive.clear();
-    voiceTransmit.clear();
+    calls.ClearVoice();
     nextPeerPoll = nextMessagePoll = 0;
 }
 
@@ -172,7 +168,8 @@ void GsmModem::Service(uint64_t now) {
             case Startup::SimInserted:
                 Text(statusChannel, "\r\n*MRDY: 4\r\n");
                 // The handset can advance its SIM state on the all-commands-ready notice.
-                startup = Startup::EmergencyReady;
+                // The 680 treats emergency-only service as a registration denial.
+                startup = protocol == Protocol::treo680 ? Startup::AtReady : Startup::EmergencyReady;
                 nextStatusAt = now + 50'000'000;
                 break;
             case Startup::Registered:
@@ -555,7 +552,8 @@ void GsmModem::Result(unsigned channel, std::string_view extra) {
     std::string reply = "\r\n";
     if (!extra.empty()) {
         reply += extra;
-        reply += "\r\n";
+        // The 680 expects the final OK in a separate result block.
+        reply += protocol == Protocol::treo680 ? "\r\n\r\n" : "\r\n";
     }
     reply += "OK\r\n";
     Text(channel, reply);
@@ -916,6 +914,10 @@ void GsmModem::AtCommand(unsigned channel, std::string_view command, uint64_t no
         Result(channel, "*MSALS: 0");
     } else if (command == "*MSALS=0") {
         Result(channel);
+    } else if (protocol == Protocol::treo680 && command == "*MQSC?") {
+        Result(channel, simInserted ? "*MQSC: 1" : "*MQSC: 0");
+    } else if (protocol == Protocol::treo680 && command == "*MQPIN") {
+        Result(channel, "*MQPIN: 3,10,3,10");
     } else if (command == "*MSNU?") {
         Result(channel, "*MSNU: 1,\"" + std::string(LocalNumber()) + "\",145");
     } else if (command == "+CLIP?") {
@@ -949,6 +951,11 @@ void GsmModem::AtCommand(unsigned channel, std::string_view command, uint64_t no
         operatorFormat = command.back() - '0';
         Result(channel);
     } else if (command == "+COPS?") {
+        // The Treo 680 reads up to six digits for the network code and counts quotes against that limit.
+        if (registered && protocol == Protocol::treo680 && operatorFormat == 2) {
+            Result(channel, "+COPS: 0,2," + std::string(VirtualSim::operatorCode));
+            return;
+        }
         const auto name = operatorFormat == 2 ? VirtualSim::operatorCode : VirtualSim::operatorName;
         Result(channel, registered ? "+COPS: 0," + std::to_string(operatorFormat) + ",\"" +
             std::string(name) + "\"" : "+COPS: 0");
@@ -1028,23 +1035,12 @@ void GsmModem::AtCommand(unsigned channel, std::string_view command, uint64_t no
 
 bool GsmModem::SetMessagingRouter(std::shared_ptr<MessagingRouter> router, std::string_view number,
                                     MessagingCapabilities capabilities) {
-    if (!router) {
-        messaging.reset();
-        messagingNumber.clear();
-        messagingCapabilities = {};
-        return true;
-    }
-    auto canonical = MessagingRouter::CanonicalNumber(number);
-    if (canonical.empty() || !router->Configure(canonical, capabilities)) return false;
-    messaging = std::move(router);
-    messagingNumber = std::move(canonical);
-    messagingCapabilities = capabilities;
-    return true;
+    return messaging.Bind(std::move(router), number, capabilities);
 }
 
 std::string_view GsmModem::LocalNumber() const {
-    if (messaging) return messagingNumber;
-    return link ? link->Line() : VirtualSim::number;
+    if (messaging) return messaging.Number();
+    return calls.HasPeer() ? calls.Line() : VirtualSim::number;
 }
 
 std::string GsmModem::IncomingSmsHex(const std::vector<uint8_t>& pdu) const {
@@ -1096,14 +1092,7 @@ void GsmModem::SmsByte(unsigned channel, uint8_t byte, uint64_t now) {
     auto& text = lines[channel];
     if (byte == 0x1a) {
         const auto sms = MakeSmsDeliver(text, smsLength[channel], LocalNumber());
-        using RouteResult = MessagingRouter::Result;
-        auto route = RouteResult::UnknownNumber;
-        if (sms && messaging)
-            route = messagingCapabilities.sms ? messaging->Submit(sms->destination, MessageKind::Sms, sms->deliver)
-                                              : RouteResult::Unavailable;
-        if (route == RouteResult::Accepted ||
-            (route == RouteResult::UnknownNumber && sms && link && MatchesNumber(sms->destination, link->PeerLine()) &&
-             link->Send(CellularSignal::Sms, sms->deliver))) {
+        if (sms && messaging.SendSms(calls, sms->destination, sms->deliver)) {
             Result(channel, "+CMGS: " + std::to_string(messageReference++ & 0xff));
             // Give the submission reply time to drain before an immediate local echo.
             if (protocol == Protocol::tiPmux) nextPeerPoll = now + 250'000'000;
@@ -1123,23 +1112,23 @@ void GsmModem::SmsByte(unsigned channel, uint8_t byte, uint64_t now) {
 }
 
 bool GsmModem::PollPeer(uint64_t now) {
-    if (IoPaused() || (!link && !messaging) || now < nextPeerPoll) return false;
+    if (IoPaused() || (!calls.HasPeer() && !messaging) || now < nextPeerPoll) return false;
     nextPeerPoll = now + 10'000'000;
     bool notify = false;
     if (messaging && registered && multiplexed && open[0] && statusChannel && open[statusChannel] &&
         statusChannel != dataChannel && now >= nextMessagePoll) {
-        nextMessagePoll = now + messaging->PollInterval();
+        nextMessagePoll = now + messaging.PollInterval();
         for (unsigned i = 0; i < 32; ++i) {
-            auto delivery = messaging->Pending(messagingNumber);
+            auto delivery = messaging.Pending();
             if (!delivery || !CanAcceptSms(delivery->pdu) ||
-                !messaging->Acknowledge(messagingNumber, delivery->id)) break;
+                !messaging.Acknowledge(delivery->id)) break;
             // The guest thread owns the receive buffer between reserving and filling it.
             notify |= PollMessage({CellularSignal::Sms, std::move(delivery->pdu)}, now);
         }
     }
     CellularPacket packet;
-    for (unsigned i = 0; link && i < 32 && link->Receive(packet); ++i)
-        if (registered && (packet.signal != CellularSignal::Sms || !messaging || messagingCapabilities.sms))
+    for (unsigned i = 0; i < 32 && calls.Receive(packet); ++i)
+        if (registered && (packet.signal != CellularSignal::Sms || messaging.AcceptsSms()))
             notify |= PollMessage(packet, now);
     if ((call == Call::Incoming || call == Call::Outgoing) && callDeadline && now >= callDeadline) {
         EndCall(true);
@@ -1179,7 +1168,7 @@ bool GsmModem::PollMessage(const CellularPacket& packet, uint64_t now) {
         }
         case CellularSignal::Call:
             if (call != Call::Idle) {
-                link->Send(CellularSignal::HangUp);
+                calls.Reject();
                 return false;
             }
             call = Call::Incoming;
@@ -1203,11 +1192,7 @@ bool GsmModem::PollMessage(const CellularPacket& packet, uint64_t now) {
             Text(statusChannel, "\r\nNO CARRIER\r\n");
             return true;
         case CellularSignal::Voice:
-            if (call != Call::Active || packet.data.size() != voiceRate / 25) return false;
-            // Keep at most 100 ms of voice. A late packet should not hold up later samples.
-            while (voiceReceive.size() > voiceRate * 8 / 100) voiceReceive.pop_front();
-            for (size_t i = 0; i < packet.data.size(); i += 2)
-                voiceReceive.push_back(static_cast<int16_t>(packet.data[i] | (packet.data[i + 1] << 8)));
+            if (call == Call::Active) calls.AcceptVoice(packet.data);
             return false;
     }
     return false;
@@ -1217,13 +1202,13 @@ std::string GsmModem::DescribeCall() const {
     const bool deviceEmulator = protocol == Protocol::deviceEmulator;
     const int state = call == Call::Active ? 0 : call == Call::Outgoing ? (deviceEmulator ? 3 : 2) : 4;
     return "+CLCC: 1," + std::to_string(incomingCall) + "," + std::to_string(state) +
-           ",0,0,\"" + std::string(link->PeerLine()) + "\",145" + (deviceEmulator ? ",\"\",0" : "");
+           ",0,0,\"" + std::string(calls.PeerLine()) + "\",145" + (deviceEmulator ? ",\"\",0" : "");
 }
 
 void GsmModem::Ring(uint64_t now) {
     Text(statusChannel, protocol == Protocol::deviceEmulator ? "\r\n+CRING: VOICE\r\n" : "\r\nRING\r\n");
     if (callerIdEnabled) {
-        const auto clip = "\r\n+CLIP: \"" + std::string(link->PeerLine()) + "\",145";
+        const auto clip = "\r\n+CLIP: \"" + std::string(calls.PeerLine()) + "\",145";
         Text(statusChannel, clip + (protocol == Protocol::deviceEmulator ? ",,,,0\r\n" : "\r\n"));
     }
     nextRing = now + 3'000'000'000;
@@ -1239,7 +1224,7 @@ void GsmModem::CallStatus(unsigned state, std::string_view number) {
     // The modem includes the dialled number on setup and the cause on release.
     if (protocol == Protocol::deviceEmulator) {
         if (state == 8) return;
-        if (state == 6 && link) number = link->PeerLine();
+        if (state == 6 && calls.HasPeer()) number = calls.PeerLine();
         auto status = "\r\n*ECAV: 1," + std::to_string(state) + ",1";
         if (state == 0) status += ",08,016";
         if (!number.empty())
@@ -1270,33 +1255,22 @@ void GsmModem::EndCall(bool tellPeer) {
     incomingCall = false;
     callDeadline = 0;
     muted = false;
-    voiceTransmit.clear();
-    voiceReceive.clear();
+    calls.ClearVoice();
 }
 
 void GsmModem::DisconnectPeer() {
     if (!peerCall) return;
     peerCall = false;
-    link->Send(CellularSignal::HangUp);
+    calls.HangUp();
 }
 
 void GsmModem::SendVoice(int16_t sample) {
     if (IoPaused() || !VoiceActive()) return;
-    if (muted) sample = 0;
-    voiceTransmit.push_back(static_cast<uint8_t>(sample));
-    voiceTransmit.push_back(static_cast<uint8_t>(static_cast<uint16_t>(sample) >> 8));
-    // 20 ms of 8 kHz mono, low byte first.
-    if (voiceTransmit.size() == voiceRate / 25) {
-        link->Send(CellularSignal::Voice, voiceTransmit);
-        voiceTransmit.clear();
-    }
+    calls.SendVoice(muted ? 0 : sample);
 }
 
 int16_t GsmModem::ReceiveVoice() {
-    if (IoPaused() || voiceReceive.empty()) return 0;
-    const auto sample = voiceReceive.front();
-    voiceReceive.pop_front();
-    return sample;
+    return IoPaused() ? 0 : calls.ReceiveVoice();
 }
 
 bool GsmModem::CallCommand(unsigned channel, std::string_view command, uint64_t now) {
@@ -1317,7 +1291,7 @@ bool GsmModem::CallCommand(unsigned channel, std::string_view command, uint64_t 
         EndCall(true);
         Result(channel);
     } else if (command == "A" || (protocol == Protocol::deviceEmulator && command == "*EVA")) {
-        if (call == Call::Incoming && link->Send(CellularSignal::Answer)) {
+        if (call == Call::Incoming && calls.Answer()) {
             call = Call::Active;
             Result(channel);
             CallStatus(3);
@@ -1327,8 +1301,7 @@ bool GsmModem::CallCommand(unsigned channel, std::string_view command, uint64_t 
     } else if (StartsWith(command, "D") && command.size() > 1 && command.back() == ';') {
         command.remove_prefix(1);
         command.remove_suffix(1);
-        if (registered && call == Call::Idle && link && MatchesNumber(command, link->PeerLine()) &&
-            link->Send(CellularSignal::Call)) {
+        if (registered && call == Call::Idle && calls.Dial(command)) {
             call = Call::Outgoing;
             incomingCall = false;
             muted = false;

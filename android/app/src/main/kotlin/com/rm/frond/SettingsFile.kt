@@ -5,7 +5,7 @@ import org.json.JSONObject
 
 // The settings export file both apps read and write: JSON, "frondSettings" is the format version.
 //   { "frondSettings": 1,
-//     "app": { "resume", "allowUnsupportedRoms", "debugger", "debuggerPort", "debuggerNetwork", "touchControls",
+//     "app": { "resume", "autosaveMinutes", "allowUnsupportedRoms", "debugger", "debuggerPort", "debuggerNetwork", "touchControls",
 //              "desktop": {...}, "android": {...} },
 //     "machines": [ { "name", "device" (the device id), "settings": {shared keys},
 //                     "desktop": {...}, "android": {...} } ] }
@@ -21,6 +21,7 @@ object SettingsFile {
     class Parsed(val error: String?, val app: JSONObject = JSONObject(), val machines: List<JSONObject> = emptyList())
 
     fun appObject(settings: Settings): JSONObject = JSONObject()
+        .put("autosaveMinutes", settings.autosave.minutes)
         .put("resume", settings.resume).put("allowUnsupportedRoms", settings.allowUnsupportedRoms)
         .put("debugger", settings.debugger).put("debuggerPort", settings.debuggerPort)
         .put("debuggerNetwork", settings.debuggerNetwork).put("touchControls", settings.touchControls.arg)
@@ -31,6 +32,7 @@ object SettingsFile {
         val mine = file.optJSONObject("android") ?: JSONObject()
         val port = if (file.has("debuggerPort")) NetRelay.port(file.optInt("debuggerPort").toString()) else null
         return settings.copy(
+            autosave = Autosave.from(file.opt("autosaveMinutes"), settings.autosave),
             resume = file.optBoolean("resume", settings.resume),
             allowUnsupportedRoms = file.optBoolean("allowUnsupportedRoms", settings.allowUnsupportedRoms),
             debugger = file.optBoolean("debugger", settings.debugger),
@@ -182,6 +184,7 @@ object SettingsFile {
         "infrared" to "Infrared", "serial" to "Serial port", "bluetooth" to "Bluetooth", "usbPort" to "USB port",
         "wifiModule" to "Wi-Fi module", "psionModel" to "Model", "gamepad" to "Game controller", "controllerMap" to "Controls",
         "size" to "Screen size", "barMode" to "Top bar", "resume" to "Resume last machine on startup",
+        "autosaveMinutes" to "Autosave (minutes)",
         "allowUnsupportedRoms" to "Allow unsupported ROMs", "debugger" to "Debugger", "debuggerPort" to "Debugger port",
         "debuggerNetwork" to "Debugger on the network", "orientation" to "Orientation", "immersive" to "Hide system bars",
         "recordKey" to "Record key",

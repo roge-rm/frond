@@ -94,8 +94,8 @@ class SdCard(private val context: Context, private val link: ControlLink, privat
         if (!reply.ok) throw Failed(if (reply.code == "not-ready") "Open Date Book on the device, then try again." else reply.message, reply.code)
     }
 
-    fun eject() = run(command("eject"))
-    fun reinsert() = run(command("reinsert"))
+    fun eject() = if (compactFlash && device.id == "casio-be300") run("cf-card", "out") else run(command("eject"))
+    fun reinsert() = if (compactFlash && device.id == "casio-be300") run("cf-card", "in") else run(command("reinsert"))
     fun insertPalmWifi() = run("sd-wifi-insert")
     fun ejectPalmWifi() = run("sd-wifi-eject")
 

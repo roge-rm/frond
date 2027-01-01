@@ -23,6 +23,9 @@ bool IsUpdater(const std::string& inputPath);
 std::string MakeFlash(const uint8_t* data, size_t size, std::vector<uint8_t>& flash);
 std::string ImportUpdater(const std::string& inputPath, const std::string& outputPath);
 
+// The ROM the boot code unpacks from a flash image, as Palm OS sees it. Empty when the image has none.
+std::vector<uint8_t> RomImage(const uint8_t* flash, size_t size);
+
 }  // namespace treo600Firmware
 
 #endif

@@ -279,7 +279,7 @@ void DecodeCalendar(Reader& in, bool garnet, const std::string& prefix, PimRecor
 Bytes EncodeCalendar(const PimRecord& r, bool garnet, const std::string& prefix) {
     Bytes out, optional;
     Put(out, Clock(Field(r, "startTime")), 2);
-    Put(out, Clock(Field(r, "endTime")), 2);
+    Put(out, Clock(PimDayEnd(r)), 2);
     Put(out, Date(Field(r, "date")), 2);
     uint8_t flags = 0, reserved = 0;
     auto unknown = r.extras.find(prefix + "calendarFlags");
@@ -399,7 +399,92 @@ Bytes EncodeTasks(const PimRecord& r, bool garnet) {
     return out;
 }
 
+// What comes after a Garnet contact's fields: parts of a type, a size and that many bytes. A photo's has two bytes of
+// flags and a JPEG.
+constexpr char photoType[] = "Bd00";
+constexpr char photoKey[] = "palm-garnet.photo", garnetTail[] = "palm-garnet.tail";
+constexpr size_t mostPhoto = 48 * 1024;  // of base64, as AirSync has it
+
+struct Photo {
+    size_t at{0}, size{0};
+};
+std::optional<Photo> FindPhoto(const Bytes& tail) {
+    std::optional<Photo> found;
+    for (size_t at = 0; at < tail.size();) {
+        if (tail.size() - at < 6) return std::nullopt;
+        const size_t size = size_t(tail[at + 4]) << 8 | tail[at + 5];
+        if (tail.size() - at - 6 < size) return std::nullopt;
+        if (!found && std::equal(photoType, photoType + 4, tail.begin() + long(at)) && size > 4 && tail[at + 8] == 0xff && tail[at + 9] == 0xd8)
+            found = Photo{at, size + 6};
+        at += size + 6;
+    }
+    return found;
+}
+
+// Takes the photo out of the tail. The flags and its place in there are kept, so it goes back the same.
+void DecodePhoto(PimRecord& r) {
+    const auto tail = r.extras.find(garnetTail);
+    if (tail == r.extras.end()) return;
+    const auto photo = FindPhoto(tail->second);
+    if (!photo || photo->at > 0xffff) return;
+    const auto from = tail->second.begin() + long(photo->at);
+    const auto text = AirSyncBase64(Bytes(from + 8, from + long(photo->size)));
+    if (text.size() > mostPhoto) return;
+    r.extras[photoKey] = {from[6], from[7], uint8_t(photo->at >> 8), uint8_t(photo->at)};
+    r.fields["airsyncPicture"] = text;
+    tail->second.erase(from, from + long(photo->size));
+    if (tail->second.empty()) r.extras.erase(tail);
+}
+Bytes EncodePhoto(const PimRecord& r) {
+    const auto kept = r.extras.find(garnetTail);
+    Bytes tail = kept == r.extras.end() ? Bytes() : kept->second, jpeg;
+    const auto text = Field(r, "airsyncPicture");
+    // A photo still in there is the handheld's own.
+    if (text.empty() || FindPhoto(tail) || !AirSyncUnbase64(text, jpeg) || jpeg.size() < 3 || jpeg[0] != 0xff || jpeg[1] != 0xd8 || jpeg.size() + 2 > 0xffff) return tail;
+    const auto place = r.extras.find(photoKey);
+    const bool known = place != r.extras.end() && place->second.size() == 4;
+    Bytes part(photoType, photoType + 4);
+    Put(part, uint32_t(jpeg.size() + 2), 2);
+    Put(part, known ? unsigned(place->second[0]) << 8 | place->second[1] : 0, 2);
+    Append(part, jpeg);
+    const size_t at = known ? std::min(size_t(place->second[2]) << 8 | place->second[3], tail.size()) : 0;
+    tail.insert(tail.begin() + long(at), part.begin(), part.end());
+    return tail;
+}
+
 }  // namespace
+
+std::vector<std::string> PimMatchKeys(const PimRecord& r) {
+    const auto value = [&](const char* name) {
+        auto i = r.fields.find(name);
+        if (i == r.fields.end()) return std::string();
+        auto s = i->second;
+        const auto begin = s.find_first_not_of(" \t\r\n");
+        if (begin == s.npos) return std::string();
+        s = s.substr(begin, s.find_last_not_of(" \t\r\n") - begin + 1);
+        for (auto& ch : s)
+            if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
+        return s;
+    };
+    std::vector<std::string> keys;
+    if (r.kind == PimKind::contacts) {
+        const auto first = value("firstName"), last = value("lastName");
+        if (!first.empty() || !last.empty()) keys.push_back("name:" + first + "\n" + last);
+        else if (!value("company").empty()) keys.push_back("company:" + value("company"));
+        for (const char* field : {"phone1", "phone2", "phone3", "phone4", "phone5", "phone6", "phone7",
+                                  "email", "email1", "email2", "email3"}) {
+            const auto number = value(field);
+            if (number.size() >= 5) keys.push_back("address:" + number);
+        }
+    } else if (r.kind == PimKind::memos) {
+        const auto text = value("text");
+        if (!text.empty()) keys.push_back("memo:" + text.substr(0, text.find_first_of("\r\n")));
+    } else if (!value("summary").empty()) {
+        if (r.kind == PimKind::calendar) keys.push_back("event:" + value("date") + "\n" + value("summary"));
+        else keys.push_back("task:" + value("summary"));
+    }
+    return keys;
+}
 
 const char* PimKindName(PimKind kind) { return kinds.at(size_t(kind)); }
 const char* PimActionName(PimAction action) { return actions.at(size_t(action)); }
@@ -473,6 +558,7 @@ bool DecodePalmPim(PimKind kind, PalmPimFormat format, const Bytes& data, PimRec
             case PimKind::memos: r.fields["text"] = in.Text(); break;
         }
         if (in.pos < data.size()) r.extras[prefix + "tail"] = in.Take(data.size() - in.pos);
+        if (garnet && kind == PimKind::contacts) DecodePhoto(r);
         out = std::move(r);
         return true;
     } catch (const std::runtime_error& e) {
@@ -492,7 +578,13 @@ bool EncodePalmPim(const PimRecord& r, PalmPimFormat format, Bytes& out, std::st
             case PimKind::tasks: bytes = EncodeTasks(r, garnet); break;
             case PimKind::memos: PutText(bytes, Field(r, "text")); break;
         }
-        AppendExtra(bytes, r, prefix + "tail");
+        if (garnet && r.kind == PimKind::contacts) {
+            const auto tail = EncodePhoto(r);
+            if (bytes.size() + tail.size() > 0xf000 && !Field(r, "airsyncPicture").empty()) AppendExtra(bytes, r, prefix + "tail");
+            else Append(bytes, tail);
+        } else {
+            AppendExtra(bytes, r, prefix + "tail");
+        }
         if (bytes.size() > 0xf000) throw std::runtime_error("Palm record is too large for HotSync");
         out = std::move(bytes);
         return true;
@@ -502,7 +594,9 @@ bool EncodePalmPim(const PimRecord& r, PalmPimFormat format, Bytes& out, std::st
     }
 }
 
-void ApplyPalmPim(const PimRecord& decoded, PalmPimFormat format, PimRecord& record) {
+void ApplyPalmPim(const PimRecord& from, PalmPimFormat format, PimRecord& record, bool hadPhoto) {
+    const auto before = record;
+    auto decoded = from;
     const bool garnet = format == PalmPimFormat::garnet;
     const auto remove = [&](const auto& keys) {
         for (const auto& key : keys) record.fields.erase(key);
@@ -534,6 +628,20 @@ void ApplyPalmPim(const PimRecord& decoded, PalmPimFormat format, PimRecord& rec
             record.fields.erase("text");
             break;
     }
+    if (garnet && decoded.kind == PimKind::contacts) {
+        const auto theirs = Field(decoded, "airsyncPicture"), ours = Field(before, "airsyncPicture");
+        const auto old = before.extras.find(garnetTail);
+        const auto photo = old == before.extras.end() ? std::nullopt : FindPhoto(old->second);
+        if (theirs.empty()) {
+            if (hadPhoto && !HasPalmPhoto(decoded) && !photo) record.fields.erase("airsyncPicture");
+        } else if (photo && !ours.empty() && ours != theirs &&
+                   theirs == AirSyncBase64(Bytes(old->second.begin() + long(photo->at) + 8, old->second.begin() + long(photo->at + photo->size)))) {
+            // It didn't change there, and the profile's is another one.
+            decoded.extras[garnetTail] = EncodePhoto(decoded);
+            decoded.extras.erase(photoKey);
+            decoded.fields.erase("airsyncPicture");
+        }
+    }
     const auto& prefix = Prefix(format);
     for (auto it = record.extras.begin(); it != record.extras.end();) {
         if (it->first.compare(0, prefix.size(), prefix) == 0) it = record.extras.erase(it);
@@ -543,6 +651,169 @@ void ApplyPalmPim(const PimRecord& decoded, PalmPimFormat format, PimRecord& rec
     record.extras.insert(decoded.extras.begin(), decoded.extras.end());
     record.category = decoded.category;
     record.secret = decoded.secret;
+    if (decoded.kind == PimKind::calendar) KeepPimEnd(before, record);
+    if (decoded.kind == PimKind::tasks && Field(record, "dueDate").empty() && record.fields.count("dueTime")) record.fields["dueTime"] = "";
+}
+
+bool HasPalmPhoto(const PimRecord& decoded) {
+    const auto tail = decoded.extras.find(garnetTail);
+    return decoded.extras.count(photoKey) || (tail != decoded.extras.end() && FindPhoto(tail->second));
+}
+bool HasPalmPhoto(PimKind kind, PalmPimFormat format, const Bytes& data) {
+    PimRecord record;
+    std::string error;
+    return kind == PimKind::contacts && format == PalmPimFormat::garnet && DecodePalmPim(kind, format, data, record, error) && HasPalmPhoto(record);
+}
+PimRecord WithoutPalmPhoto(PimRecord record) {
+    if (record.kind == PimKind::contacts) record.fields.erase("airsyncPicture");
+    return record;
+}
+std::set<uint32_t> ReadPalmPhotos(const std::string& text) {
+    std::set<uint32_t> ids;
+    for (const char* at = text.c_str(); *at;) {
+        char* end = nullptr;
+        const auto id = std::strtoul(at, &end, 10);
+        if (end == at) break;
+        ids.insert(uint32_t(id));
+        at = *end ? end + 1 : end;
+    }
+    return ids;
+}
+std::string WritePalmPhotos(const std::set<uint32_t>& ids) {
+    std::string text;
+    for (const auto id : ids) text += (text.empty() ? "" : ",") + std::to_string(id);
+    return text;
+}
+
+std::optional<int64_t> PimDay(const std::string& date) {
+    if (date.size() != 10 || date[4] != '-' || date[7] != '-') return std::nullopt;
+    for (size_t i = 0; i < date.size(); ++i)
+        if (i != 4 && i != 7 && (date[i] < '0' || date[i] > '9')) return std::nullopt;
+    int64_t y = std::stoi(date.substr(0, 4));
+    const int m = std::stoi(date.substr(5, 2)), d = std::stoi(date.substr(8, 2));
+    if (m < 1 || m > 12 || d < 1 || d > 31) return std::nullopt;
+    y -= m <= 2;
+    const int64_t era = (y >= 0 ? y : y - 399) / 400, yoe = y - era * 400;
+    const int64_t doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    const int64_t day = era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468;
+    if (PimDate(day) != date) return std::nullopt;
+    return day;
+}
+
+std::string PimDate(int64_t day) {
+    day += 719468;
+    const int64_t era = (day >= 0 ? day : day - 146096) / 146097, doe = day - era * 146097;
+    const int64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    const int64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100), mp = (5 * doy + 2) / 153;
+    const int64_t d = doy - (153 * mp + 2) / 5 + 1, m = mp + (mp < 10 ? 3 : -9), y = yoe + era * 400 + (m <= 2);
+    if (y < 0 || y > 9999) return {};
+    auto text = std::to_string(100000000 + y * 10000 + m * 100 + d).substr(1);
+    return text.substr(0, 4) + "-" + text.substr(4, 2) + "-" + text.substr(6);
+}
+
+bool PimEndsLater(const PimRecord& r) {
+    if (Field(r, "startTime").empty() || Field(r, "endTime").empty()) return false;
+    const auto from = PimDay(Field(r, "date")), to = PimDay(Field(r, "endDate"));
+    return from && to && *to > *from;
+}
+std::string PimDayEnd(const PimRecord& r) { return PimEndsLater(r) ? "23:59" : Field(r, "endTime"); }
+
+namespace {
+// The day an event ends once its date changed.
+void MovePimEnd(const PimRecord& before, PimRecord& after) {
+    const auto end = PimDay(Field(before, "endDate")), from = PimDay(Field(before, "date")), to = PimDay(Field(after, "date"));
+    after.fields["endDate"] = end && from && to ? PimDate(*end - *from + *to) : std::string();
+}
+bool AllDay(const PimRecord& r) { return Field(r, "startTime").empty(); }
+}  // namespace
+
+void KeepPimEnd(const PimRecord& before, PimRecord& after) {
+    if (after.kind != PimKind::calendar || !before.fields.count("endDate")) return;
+    if (PimEndsLater(before) && !AllDay(after) && Field(after, "endTime") == "23:59") {
+        MovePimEnd(before, after);
+        after.fields["endTime"] = Field(before, "endTime");
+    } else if (AllDay(before) && AllDay(after) && !Field(before, "endDate").empty()) {
+        MovePimEnd(before, after);
+    } else {
+        after.fields["endDate"] = "";
+    }
+}
+
+void KeepEditedPim(const PimRecord& before, PimRecord& after) {
+    for (const char* field : {"busyStatus", "dueTime"})
+        if (before.fields.count(field) && !after.fields.count(field)) after.fields[field] = "";
+    if (after.kind != PimKind::calendar || !before.fields.count("endDate")) return;
+    const auto start = Field(after, "startTime"), end = Field(after, "endTime");
+    const bool later = PimEndsLater(before) && !start.empty() && !end.empty() && (end == Field(before, "endTime") || end < start);
+    if (later || (AllDay(before) && AllDay(after) && !Field(before, "endDate").empty())) MovePimEnd(before, after);
+    else after.fields["endDate"] = "";
+}
+
+PimRecord PimAsSaid(PimRecord item, const PimRecord& record) {
+    for (const char* field : {"busyStatus", "dueTime"})
+        if (!record.fields.count(field)) item.fields.erase(field);
+    if (!record.fields.count("endDate")) {
+        if (PimEndsLater(item)) item.fields["endTime"] = PimDayEnd(item);
+        item.fields.erase("endDate");
+    }
+    if (!record.extras.count(pimMovedKey)) item.extras.erase(pimMovedKey);
+    return item;
+}
+
+PimRecord PimBasics(PimRecord record) { return PimAsSaid(std::move(record), PimRecord()); }
+
+bool AddUnsaidPim(const PimRecord& item, PimRecord& record) {
+    bool added = false;
+    for (const char* field : {"busyStatus", "dueTime"})
+        if (const auto at = item.fields.find(field); at != item.fields.end() && !at->second.empty() && !record.fields.count(field))
+            record.fields[field] = at->second, added = true;
+    if (!record.fields.count("endDate") && PimEndsLater(item) && Field(record, "date") == Field(item, "date") &&
+        Field(record, "startTime") == Field(item, "startTime") && Field(record, "endTime") == "23:59") {
+        record.fields["endTime"] = Field(item, "endTime");
+        record.fields["endDate"] = Field(item, "endDate");
+        added = true;
+    }
+    if (const auto at = item.extras.find(pimMovedKey); at != item.extras.end() && !at->second.empty() &&
+                                                       !record.extras.count(pimMovedKey) && !Field(record, "repeatType").empty())
+        record.extras[pimMovedKey] = at->second, added = true;
+    return added;
+}
+
+std::string AirSyncBase64(const Bytes& data) {
+    static const char digits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    for (size_t i = 0; i < data.size(); i += 3) {
+        uint32_t n = uint32_t(data[i]) << 16;
+        if (i + 1 < data.size()) n |= uint32_t(data[i + 1]) << 8;
+        if (i + 2 < data.size()) n |= data[i + 2];
+        out += digits[n >> 18 & 63];
+        out += digits[n >> 12 & 63];
+        out += i + 1 < data.size() ? digits[n >> 6 & 63] : '=';
+        out += i + 2 < data.size() ? digits[n & 63] : '=';
+    }
+    return out;
+}
+
+bool AirSyncUnbase64(const std::string& text, Bytes& out) {
+    out.clear();
+    uint32_t bits = 0;
+    int count = 0;
+    for (const char c : text) {
+        int v;
+        if (c >= 'A' && c <= 'Z') v = c - 'A';
+        else if (c >= 'a' && c <= 'z') v = c - 'a' + 26;
+        else if (c >= '0' && c <= '9') v = c - '0' + 52;
+        else if (c == '+') v = 62;
+        else if (c == '/') v = 63;
+        else if (c == '=' || c == '\r' || c == '\n') continue;
+        else return false;
+        bits = bits << 6 | uint32_t(v);
+        if ((count += 6) >= 8) {
+            count -= 8;
+            out.push_back(uint8_t(bits >> count));
+        }
+    }
+    return true;
 }
 
 }  // namespace frondSync

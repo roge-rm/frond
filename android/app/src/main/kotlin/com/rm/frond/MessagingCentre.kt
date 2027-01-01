@@ -7,6 +7,8 @@ import java.io.File
 
 internal object MessagingNative {
     init { System.loadLibrary("frondcard") }
+    @JvmStatic external fun faxPages(folder: String): Array<String>
+    @JvmStatic external fun faxPage(folder: String, name: String): ByteArray?
     @JvmStatic external fun query(root: String, op: String, arg: String, text: ByteArray, flags: Int, bytes: ByteArray?): ByteArray?
 }
 
@@ -41,13 +43,13 @@ internal object MessagingCentre {
         // The transport advertises these separately. Sprint currently offers data only.
         val device = session.device ?: return@mapNotNull null
         val mde = device.deviceEmulator
-        if (!device.treo650 && !mde && !device.nokiaGeos) return@mapNotNull null
+        if (!device.treo650 && !device.nokiaGeos && !device.splitFirmware && !mde) return@mapNotNull null
         val settings = session.settings.deviceEmulatorSettings
         val image = if (mde) DeviceEmulator.lookup(settings.image)
             ?: session.file.takeIf { session.saved }?.let(Sessions::deviceEmulatorImage) else null
         val sms = if (mde) session.id == running || settings.radioEnabled(image?.cellular == true)
-            else device.nokiaGeos || session.id == running || TreoFirmware.forSession(context, session) == TreoFirmware.gsm
-        val mms = device.treo650 && sms
+            else device.nokiaGeos || device.splitFirmware || session.id == running || TreoFirmware.forSession(context, session) == TreoFirmware.gsm
+        val mms = !device.nokiaGeos && !mde && sms
         val number = document(context, "register", session.id,
             flags = (if (sms) 1 else 0) or (if (mms) 2 else 0)).optString("number")
         if (number.isEmpty() || (!sms && !mms && messages(context, number).isEmpty())) return@mapNotNull null

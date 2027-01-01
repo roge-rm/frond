@@ -68,6 +68,13 @@ def copy(destination, root=ROOT):
         if not target.is_file() or target.read_bytes() != header.read_bytes():
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(header.read_bytes())
+    # core/src/uarm/Makefile builds the AMR encoder from ../../../vendor/opencore-amr.
+    encoder = root / 'vendor' / 'opencore-amr'
+    for source in sorted(path for path in encoder.rglob('*') if path.is_file()):
+        target = destination.parent / 'vendor' / 'opencore-amr' / source.relative_to(encoder)
+        if not target.is_file() or target.read_bytes() != source.read_bytes():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(source.read_bytes())
     print(f'Copied core/ to {destination}')
 
 

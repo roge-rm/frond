@@ -36,9 +36,9 @@ class SdlEventHandler {
     bool WantsCapture() const { return capture.load(std::memory_order_relaxed); }
 
     DeviceKeyMask PressedButtons() const;
-    // Where the analogue stick is held, for drawing; centred when let go.
+    // Where the analogue stick is held, for drawing; centred when let go or when the view draws no stick.
     DeviceStick Stick() const {
-        auto view = stick;
+        auto view = deviceStickDrawn(*shownControls, controlView) ? stick : DeviceStick{};
         view.revoIcon = revoIcon;
         view.dial = dialTurn;
         return view;

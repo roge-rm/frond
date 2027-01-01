@@ -6,6 +6,40 @@
 #include <cstdint>
 #include <iterator>
 
+#include "omap2420_peripherals.h"
+
+class NokiaE90CoverInput {
+public:
+    static constexpr unsigned lidGpio = 97;
+    static constexpr std::array<unsigned, 7> rowGpios{28, 23, 69, 70, 27, 68, 58};
+    static constexpr std::array<unsigned, 5> columnGpios{117, 94, 115, 96, 95};
+
+    void setLidOpen(bool open) { lidOpen = open; }
+
+    bool setKey(unsigned row, unsigned column, bool pressed) {
+        if (row >= rowGpios.size() || column >= columnGpios.size()) return false;
+        held[row][column] = pressed;
+        return true;
+    }
+
+    void updateGpio(std::array<omap2420::Gpio, 4>& gpio) const {
+        gpio[lidGpio / 32].set(lidGpio % 32, lidOpen);
+        for (unsigned row = 0; row < rowGpios.size(); ++row) {
+            bool high = true;
+            for (unsigned column = 0; column < columnGpios.size(); ++column) {
+                const auto pin = columnGpios[column];
+                if (held[row][column] && !gpio[pin / 32].out(pin % 32)) high = false;
+            }
+            const auto pin = rowGpios[row];
+            gpio[pin / 32].set(pin % 32, high);
+        }
+    }
+
+private:
+    std::array<std::array<bool, columnGpios.size()>, rowGpios.size()> held{};
+    bool lidOpen = true;
+};
+
 class NokiaN810Keyboard {
 public:
     static constexpr unsigned address = 0x45;

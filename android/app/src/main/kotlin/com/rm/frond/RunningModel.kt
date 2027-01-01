@@ -3,6 +3,7 @@ package com.rm.frond
 import com.rm.frond.MachineControl.Action
 
 import android.net.Uri
+import com.rm.frond.MachineControl.Action
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -103,9 +104,13 @@ class RunningModel(
                 try {
                     val modemIn = device.geofox && saved.inserted &&
                         link?.request("geofox-modem-state", timeoutSeconds = 10)?.message?.startsWith("modem ") == true
+                    val casioBusy = device.id == "casio-be300" && saved.inserted &&
+                        listOf("cf-network", "cf-modem", "cf-camera").any { part ->
+                            link?.request(part, timeoutSeconds = 5)?.let { it.ok && it.message in listOf("off", "out") } != true
+                        }
                     val networkIn = (device.ipaq210 || device.clieNx73) && saved.inserted &&
                         link?.request(cfNetworkCommand, timeoutSeconds = 5)?.let { it.ok && it.message != "off" } == true
-                    s = c.restoreCompactFlash(s, if (modemIn || networkIn) saved.copy(inserted = false) else saved)
+                    s = c.restoreCompactFlash(s, if (modemIn || networkIn || casioBusy) saved.copy(inserted = false) else saved)
                 } catch (e: Exception) {
                     startPutInError = "Couldn't restore the removable CF card" to SdCard.message(e)
                     return SdCard.State.UNKNOWN
@@ -206,6 +211,14 @@ class RunningModel(
     // Cancel runs cancel.
     @Volatile private var linkCancel: (() -> Unit)? = null
 
+    fun beginAutosave(): Boolean {
+        if (busy != null || waitingForGdb) return false
+        busy = "Saving"
+        return true
+    }
+
+    fun finishAutosave() { busy = null }
+
     fun beginLinkJob(label: String, newtonDock: Boolean = false, cancel: () -> Unit): Boolean {
         if (busy != null) return false
         busy = label
@@ -289,10 +302,16 @@ class RunningModel(
         if (l === link && busy == null && reply.ok) waveLanState = reply.message
     }
 
+    fun cardChange(name: String, insert: Boolean) =
+        Peripherals.card(device.id, name, insert, psionPcModem.orEmpty(), netBookEthernet.orEmpty(),
+            waveLanState.orEmpty(), netPadGsmState.orEmpty(),
+            stateOf(0) == SdCard.State.INSERTED || stateOf(0) == SdCard.State.UNKNOWN)
+
     fun changeWaveLan(insert: Boolean) {
         if (!device.psionWaveLan) return
         device("Changing WaveLAN card", "Couldn't change the WaveLAN card", false) { l ->
-            val reply = l.request("wavelan-card", if (insert) "on" else "off", timeoutSeconds = 10)
+            val command = cardChange("wavelan", insert) ?: return@device "Card slot unavailable."
+            val reply = l.request(command, if (insert) "on" else "off", timeoutSeconds = 10)
             if (!reply.ok) return@device reply.message
             activity.runOnUiThread { waveLanState = reply.message }
             null
@@ -312,7 +331,8 @@ class RunningModel(
     fun changeNetPadGsm(insert: Boolean) {
         if (!device.netPad) return
         device("Changing the GSM/GPRS card", "Couldn't change the GSM/GPRS card", false) { l ->
-            val reply = l.request("netpad-gsm-card", if (insert) "on" else "off", timeoutSeconds = 10)
+            val command = cardChange("gsm", insert) ?: return@device "Card slot unavailable."
+            val reply = l.request(command, if (insert) "on" else "off", timeoutSeconds = 10)
             if (!reply.ok) return@device reply.message
             activity.runOnUiThread { netPadGsmState = reply.message }
             null
@@ -340,13 +360,15 @@ class RunningModel(
     }
 
     fun changePsionPcModem(insert: Boolean) = device("Changing PC Card", "Couldn't change the PC Card", false) { l ->
-        val reply = l.request("series7-modem", if (insert) "modem" else "off", timeoutSeconds = 10)
+        val command = cardChange("modem", insert) ?: return@device "Card slot unavailable."
+        val reply = l.request(command, if (insert) "modem" else "off", timeoutSeconds = 10)
         if (reply.ok) activity.runOnUiThread { psionPcModem = reply.message.substringBefore(' ') }
         if (reply.ok) null else reply.message
     }
 
     fun changeNetBookEthernet(insert: Boolean) = device("Changing PC Card", "Couldn't change the PC Card", false) { l ->
-        val reply = l.request("netbook-ethernet", if (insert) "ethernet" else "off", timeoutSeconds = 10)
+        val command = cardChange("ethernet", insert) ?: return@device "Card slot unavailable."
+        val reply = l.request(command, if (insert) "ethernet" else "off", timeoutSeconds = 10)
         if (reply.ok) activity.runOnUiThread { netBookEthernet = reply.message }
         if (reply.ok) null else reply.message
     }
@@ -594,7 +616,11 @@ class RunningModel(
 
     internal val springboardGps = if ((device.springboard || device.id == "nokia-n810" || device.rx5915) && link != null)
         SpringboardLocation(activity.applicationContext, activity.lifecycleScope, link,
-            if (device.rx5915) "gps-location" else if (device.id == "nokia-n810") "maemo-location" else "springboard-location") else null
+            when {
+                device.rx5915 -> LocationSource.Receiver.BuiltIn
+                device.id == "nokia-n810" -> LocationSource.Receiver.Serial
+                else -> LocationSource.Receiver.Springboard
+            }) else null
 
     private var maemoSwitches by mutableStateOf<Map<String, Boolean>>(emptyMap())
     fun maemoSwitch(command: String): Boolean? = maemoSwitches[command]
@@ -611,6 +637,11 @@ class RunningModel(
             activity.runOnUiThread { maemoSwitches = maemoSwitches + (command to (result.message == "on")) }
             null
         }
+    }
+
+    fun setSensor(command: String, reading: String) = device("Setting sensor", "Couldn't set the sensor", false) { l ->
+        val reply = l.request(command, reading, timeoutSeconds = 5)
+        if (reply.ok) null else reply.message
     }
 
     fun setMaemoFm(hz: Int, uri: Uri?) = device("Changing FM station", "Couldn't use the FM station", false) { l ->
@@ -793,11 +824,11 @@ class RunningModel(
 
     fun importNewtonCard(slot: Int, media: String, replace: Boolean, uri: Uri) =
         device("Importing image", "Couldn't import the PC Card image", false) { channel ->
-            newtonCardImage("Couldn't read the image.") { image ->
+            temporaryCardImage("newton-card-", "Couldn't read the image.") { image ->
                 val copied = activity.contentResolver.openInputStream(uri)?.use {
                     BoundedCardImage.copy(it, image, 4L shl 20)
                 } == true
-                if (!copied) return@newtonCardImage "Choose a raw PC Card image up to 4 MiB."
+                if (!copied) return@temporaryCardImage "Choose a raw PC Card image up to 4 MiB."
                 val mode = if (replace) "replace-unlocked" else "unlocked"
                 newtonCardRequest(channel, "insert", "$slot $media $mode ${image.path}")
             }
@@ -805,17 +836,17 @@ class RunningModel(
 
     fun exportNewtonCard(slot: Int, uri: Uri) =
         device("Exporting image", "Couldn't export the PC Card image", false) { channel ->
-            newtonCardImage("Couldn't write the image.") { image ->
-                newtonCardRequest(channel, "export", "$slot ${image.path}")?.let { return@newtonCardImage it }
+            temporaryCardImage("newton-card-", "Couldn't write the image.") { image ->
+                newtonCardRequest(channel, "export", "$slot ${image.path}")?.let { return@temporaryCardImage it }
                 val output = activity.contentResolver.openOutputStream(uri, "wt")
-                    ?: return@newtonCardImage "Couldn't open the chosen file."
+                    ?: return@temporaryCardImage "Couldn't open the chosen file."
                 output.use { out -> image.inputStream().use { it.copyTo(out) } }
                 null
             }
         }
 
-    private fun newtonCardImage(error: String, work: (File) -> String?): String? = try {
-        val image = File.createTempFile("newton-card-", ".img", activity.cacheDir)
+    private fun temporaryCardImage(prefix: String, error: String, work: (File) -> String?): String? = try {
+        val image = File.createTempFile(prefix, ".img", activity.cacheDir)
         try {
             work(image)
         } finally {
@@ -826,6 +857,64 @@ class RunningModel(
     } catch (_: SecurityException) {
         error
     }
+
+    var tosaJacketAttached by mutableStateOf<Boolean?>(null)
+        private set
+    var tosaJacketCard by mutableStateOf<String?>(null)
+        private set
+
+    private fun refreshTosaJacket(channel: ControlLink) {
+        val jacket = channel.request("tosa-jacket-state", timeoutSeconds = 5)
+        val card = channel.request("jacket-cf-state", timeoutSeconds = 5)
+        activity.runOnUiThread {
+            tosaJacketAttached = if (jacket.ok) jacket.message == "on" else null
+            tosaJacketCard = if (card.ok) card.message else null
+        }
+    }
+
+    fun readTosaJacket() {
+        if (!device.zaurusTosa || waitingForGdb) return
+        val channel = link ?: return
+        activity.lifecycleScope.launch(Dispatchers.IO) { refreshTosaJacket(channel) }
+    }
+
+    fun setTosaJacket(attached: Boolean) =
+        device("Changing jacket", "Couldn't change the expansion jacket", false) { channel ->
+            val reply = channel.request("tosa-jacket", if (attached) "on" else "off", timeoutSeconds = 10)
+            if (reply.ok) refreshTosaJacket(channel)
+            if (reply.ok) null else reply.message
+        }
+
+    fun changeTosaJacketCard(inserted: Boolean) =
+        device("Changing card", "Couldn't change the jacket card", false) { channel ->
+            val reply = channel.request(if (inserted) "jacket-cf-reinsert" else "jacket-cf-eject", timeoutSeconds = 30)
+            if (reply.ok) refreshTosaJacket(channel)
+            if (reply.ok) null else reply.message
+        }
+
+    fun importTosaJacketCard(uri: Uri) =
+        device("Copying image", "Couldn't insert the jacket card", false) { channel ->
+            temporaryCardImage("jacket-card-", "Couldn't read the image.") { image ->
+                val input = activity.contentResolver.openInputStream(uri)
+                    ?: return@temporaryCardImage "Couldn't open the chosen file."
+                input.use { ZaurusImages.copyImage(it, image, ZaurusImages.MAX_EXTERNAL_CF_BYTES) }
+                val reply = channel.request("jacket-cf-insert", image.path, timeoutSeconds = 120)
+                if (reply.ok) refreshTosaJacket(channel)
+                if (reply.ok) null else reply.message
+            }
+        }
+
+    fun exportTosaJacketCard(uri: Uri) =
+        device("Exporting image", "Couldn't export the jacket card", false) { channel ->
+            temporaryCardImage("jacket-card-", "Couldn't write the image.") { image ->
+                val reply = channel.request("jacket-cf-export", image.path, timeoutSeconds = 120)
+                if (!reply.ok) return@temporaryCardImage reply.message
+                val output = activity.contentResolver.openOutputStream(uri, "wt")
+                    ?: return@temporaryCardImage "Couldn't open the chosen file."
+                output.use { out -> image.inputStream().use { it.copyTo(out) } }
+                null
+            }
+        }
 
     fun createCompactFlash(mib: Int) {
         if (!device.separateCompactFlash || !selectSlot(1)) return
@@ -1098,18 +1187,33 @@ class RunningModel(
     var appsNote by mutableStateOf<String?>(null)
         private set
 
-    fun loadApps() {
+    var retrySleepingList = false
+        private set
+
+    fun loadApps(retry: Boolean = false) {
         val d = databases ?: return
         if (waitingForGdb) return
         activity.lifecycleScope.launch {
             var note: String? = null
+            retrySleepingList = false
+            var asleep = false
             apps = withContext(Dispatchers.IO) {
-                try { RunningSheets.applications(d.list()) } catch (e: Exception) {
-                    Log.w(FrondActivity.TAG, "application list: ${e.message}")
-                    if (e is PalmDatabases.Failed && e.code == "asleep") note = "The device is asleep"
+                try {
+                    if (retry && device.id == "palm-tx" && d.sleepingList("busy")) {
+                        asleep = true
+                        note = "The device is asleep"
+                        emptyList()
+                    } else d.applications()
+                } catch (e: Exception) {
+                    val code = (e as? PalmDatabases.Failed)?.code.orEmpty()
+                    Log.w(FrondActivity.TAG, "Application list failed: ${code.ifEmpty { "invalid" }}")
+                    if (e is PalmDatabases.Failed && device.id == "palm-tx") note = e.message
+                    asleep = d.sleepingList(code)
+                    if (asleep) note = "The device is asleep"
                     emptyList()
                 }
             }
+            retrySleepingList = asleep
             appsNote = note
         }
     }
@@ -1215,10 +1319,10 @@ class RunningModel(
         activity.runOnUiThread { activity.finish() }
     }
 
-    fun delete(name: String) = palm("Deleting", "Couldn't delete") { d ->
+    fun delete(app: PalmDatabases.Info) = palm("Deleting", "Couldn't delete") { d ->
         try {
-            d.deleteApplication(name)
-            activity.runOnUiThread { note = "$name deleted" }
+            d.remove(app)
+            activity.runOnUiThread { note = "${app.name} deleted" }
         } finally {
             activity.runOnUiThread { loadApps() }
         }
@@ -1261,6 +1365,12 @@ class RunningModel(
             if (error != null) alert = failTitle to error
             else if (back) activity.finish()
         }
+    }
+
+    private fun ControlLink.control(action: Action, on: Boolean = false, value: String = "", timeout: Long = 5): ControlLink.Reply {
+        val cmd = MachineControl.request(device, action, on, value)
+            ?: return ControlLink.Reply(false, "unsupported", "This control is unavailable.")
+        return request(cmd.name, cmd.argument, timeoutSeconds = timeout)
     }
 
     private fun send(l: ControlLink, command: String): String? {
@@ -1307,7 +1417,7 @@ class RunningModel(
     fun changeHold(on: Boolean) {
         if (!device.holdSupported || hold == null) return
         device("Changing Hold", "Couldn't change Hold", false) { l ->
-            val changed = l.request("hold", if (on) "on" else "off", timeoutSeconds = 30)
+            val changed = l.control(Action.Hold, on, timeout = 30)
             val current = l.request("hold-state", timeoutSeconds = 30)
             val actual = if (current.ok) when (current.message) { "on" -> true; "off" -> false; else -> null } else null
             activity.runOnUiThread { hold = actual }
@@ -1465,17 +1575,20 @@ class RunningModel(
     var microphone by mutableStateOf("off")
         private set
     private val microphoneOwner = FrondActivity.running
+    private var microphoneRevision = 0L
 
     fun readMicrophone() {
         if (!device.microphone) return
+        val revision = ++microphoneRevision
         activity.lifecycleScope.launch {
             val state = withContext(Dispatchers.IO) { link?.request("microphone-state", timeoutSeconds = 10) }
-            if (state?.ok == true && microphone != "pending") microphone = state.message
+            if (state?.ok == true && revision == microphoneRevision && microphone != "pending") microphone = state.message
         }
     }
 
     fun changeMicrophone(on: Boolean) {
         if (!device.microphone || FrondActivity.running !== microphoneOwner) return
+        microphoneRevision++
         microphoneOwner?.microphoneOnReturn(on)
         val id = sessionId ?: return
         try { Sessions.updateSettings(activity.applicationContext, id) { it.copy(microphone = on) } }
@@ -1489,7 +1602,9 @@ class RunningModel(
 
     // The core's microphone state as it changed, unless a request of ours is waiting.
     fun acceptMicrophone(state: String) {
-        if (device.microphone && microphone != "pending") microphone = state
+        if (!device.microphone) return
+        microphoneRevision++
+        microphone = HostAudio.captureEvent(microphone, state)
     }
 
     // The request has gone to the core: reads what it says now.
@@ -1507,7 +1622,7 @@ class RunningModel(
 
     // The camera's source as the app chose it, and the core's camera-state.
     private var springboardCameraFitted by mutableStateOf(false)
-    val cameraAvailable: Boolean get() = device.camera || springboardCameraFitted
+    val cameraAvailable: Boolean get() = (device.camera && (device.id != "casio-be300" || casioCamera == "in")) || springboardCameraFitted
 
     var camera by mutableStateOf(CameraFrames.Choice.PATTERN)
         private set
@@ -1515,6 +1630,7 @@ class RunningModel(
         private set
 
     fun readCamera() {
+        if (device.id == "casio-be300") readCasioCards()
         if (!device.camera && !device.springboard) return
         activity.lifecycleScope.launch {
             val state = withContext(Dispatchers.IO) { link?.request("camera-state", timeoutSeconds = 10) }
@@ -1545,9 +1661,9 @@ class RunningModel(
     fun cameraDenied() = cameraFailed("Permission denied")
 
     fun attachKeyboard(on: Boolean) {
-        if (!device.infraredKeyboard) return
+        val command = Peripherals.keyboard(device, true, on, settings.infrared != InfraredChoice.OFF) ?: return
         device(if (on) "Attaching" else "Detaching", if (on) "Couldn't attach the keyboard" else "Couldn't detach the keyboard", false) { l ->
-            val reply = l.request("keyboard-attach", if (on) "on" else "off", timeoutSeconds = 30)
+            val reply = l.request(command, if (on) "on" else "off", timeoutSeconds = 30)
             if (reply.ok) activity.runOnUiThread { keyboard = reply.message == "attached" }
             // Without Palm's driver the keys go nowhere, so say so once the keyboard is in.
             if (reply.ok && reply.message == "attached") {
@@ -1715,6 +1831,8 @@ class RunningModel(
 
     // The machine's serial setting, applied to the core and any external link.
     fun changeSerial(choice: String) {
+        if (Peripherals.port(device, Device.SERIAL, faxFitted) == null) return
+        if (choice == InfraredChoice.KEYBOARD && Peripherals.keyboard(device, false, true, false) == null) return
         if (choice == InfraredChoice.LOCAL_TALK) {
             if (!device.runs(Device.LOCAL_TALK)) return
             if (Links.needsPermission(activity.applicationContext)) {
@@ -1765,13 +1883,13 @@ class RunningModel(
         private set
 
     fun acceptUsbCable(state: String) {
-        if (device.zaurus) zaurusUsbCable = ZaurusUsbMode.fromState(state)
+        if (device.zaurusPcLink) zaurusUsbCable = ZaurusUsbMode.fromState(state)
         else if (device.usbNetwork) usbCable = state.startsWith("on")
     }
 
     fun loadUsbCable() {
         val l = link ?: return
-        if ((!device.usbNetwork && !device.zaurus) || waitingForGdb) return
+        if ((!device.usbNetwork && !device.zaurusPcLink) || waitingForGdb) return
         activity.lifecycleScope.launch {
             val reply = withContext(Dispatchers.IO) { runCatching { l.request("usb-state", timeoutSeconds = 5) }.getOrNull() }
             if (reply != null && reply.ok) acceptUsbCable(reply.message)
@@ -1779,7 +1897,7 @@ class RunningModel(
     }
 
     fun changeZaurusUsbCable(mode: ZaurusUsbMode) {
-        if (!device.zaurus || mode == zaurusUsbCable) return
+        if (!device.zaurusPcLink || mode == zaurusUsbCable) return
         device("Changing USB cable", "Couldn't change the USB cable", false) { l ->
             val choice = mode.arg
             val command = ConnectionRoute.mode(device, Device.USB, choice) ?: return@device "USB is unavailable."
@@ -1927,7 +2045,7 @@ class RunningModel(
 
     fun readZaurusUpdateMode() {
         val l = link ?: return
-        if (!device.zaurus || waitingForGdb || busy != null) return
+        if (!device.zaurus || device.zaurusTosa || waitingForGdb || busy != null) return
         activity.lifecycleScope.launch {
             val reply = withContext(Dispatchers.IO) { l.request("zaurus-update-state", timeoutSeconds = 5) }
             zaurusUpdateMode = if (reply.ok) reply.message == "available" else null
@@ -1952,7 +2070,7 @@ class RunningModel(
 
     fun readZaurusSdFamily() {
         val l = link ?: return
-        if (!device.zaurus || waitingForGdb) return
+        if (!device.zaurus || device.zaurusTosa || waitingForGdb) return
         activity.lifecycleScope.launch {
             showZaurusSdFamily(withContext(Dispatchers.IO) { l.request("zaurus-sd-family", timeoutSeconds = 5) })
         }
@@ -1964,6 +2082,56 @@ class RunningModel(
         if (reply.ok) null else reply.message
     }
 
+    private var casioCamera by mutableStateOf<String?>(null)
+    private var casioModem by mutableStateOf<String?>(null)
+    private var casioRequest = 0
+
+    fun casioCommand(name: String, insert: Boolean): String? {
+        val state = stateOf(1)
+        return Peripherals.card(device.id, name, insert, casioModem.orEmpty(), cfNetworkCard.orEmpty(),
+            "", "", state == SdCard.State.INSERTED, casioCamera.orEmpty(), state != SdCard.State.UNKNOWN)
+    }
+
+    private fun readCasioCards() {
+        val l = link ?: return
+        if (waitingForGdb) return
+        val request = ++casioRequest
+        activity.lifecycleScope.launch {
+            val states = withContext(Dispatchers.IO) {
+                listOf("cf-network", "cf-modem", "cf-camera").map { command ->
+                    l.request(command, timeoutSeconds = 5).takeIf { it.ok }?.message?.substringBefore(' ')
+                }
+            }
+            if (request != casioRequest) return@launch
+            cfNetworkCard = states[0]
+            casioModem = states[1]
+            casioCamera = states[2]
+            if (casioCamera == "out") cameraFromCore("unavailable")
+        }
+    }
+
+    fun changeCasioCard(name: String, insert: Boolean) {
+        val command = casioCommand(name, insert) ?: return
+        val mode = if (name == "ethernet") (if (insert) "ne2000" else "off")
+            else if (insert) "in" else "out"
+        ++casioRequest
+        device("Changing CF card", "Couldn't change the CF card", false) { l ->
+            val reply = l.request(command, mode, timeoutSeconds = 30)
+            activity.runOnUiThread {
+                when (name) {
+                    "modem" -> casioModem = reply.takeIf { it.ok }?.message
+                    "camera" -> {
+                        casioCamera = reply.takeIf { it.ok }?.message
+                        if (casioCamera == "out") cameraFromCore("unavailable")
+                    }
+                    "ethernet" -> cfNetworkCard = reply.takeIf { it.ok }?.message
+                }
+                readCasioCards()
+            }
+            if (reply.ok) null else reply.message
+        }
+    }
+
     var cfNetworkCard by mutableStateOf<String?>(null)
         private set
     private val cfNetworkCommand get() = when {
@@ -1973,6 +2141,7 @@ class RunningModel(
     }
 
     fun readCfNetworkCard() {
+        if (device.id == "casio-be300") return readCasioCards()
         val l = link ?: return
         if (!device.cfNetwork || waitingForGdb) return
         activity.lifecycleScope.launch {
@@ -1997,27 +2166,30 @@ class RunningModel(
     fun openPcLink(pauseAudio: Boolean, soundEnabled: () -> Boolean, profileFiles: File? = null,
                    onVisibilityChanged: () -> Unit) {
         val l = link ?: return
-        if (!(device.zaurus || device.rita && profileFiles != null) || pcLink != null || busy != null || waiting() ||
-            device.zaurus && !ZaurusUsbMode.portFree(zaurusUsbCable, zaurusUsbDriveAttached)) return
+        val driveAttached = if (!device.zaurusUsbHost || device.zaurusTosa) false else zaurusUsbDriveAttached
+        val casio = device.id == "casio-be300"
+        if (!(casio || device.zaurusPcLink || device.rita && profileFiles != null) || pcLink != null || busy != null || waiting() ||
+            device.zaurusPcLink && !ZaurusUsbMode.portFree(zaurusUsbCable, driveAttached)) return
         val browser = ZaurusPcLink(activity, l, pauseAudio, soundEnabled, onClose = {
             pcLink = null
             onVisibilityChanged()
-        }, notify = { note = it }, profileFiles = profileFiles)
+        }, notify = { note = it }, profileFiles = profileFiles, casio = casio)
         pcLink = browser
         onVisibilityChanged()
         browser.refresh()
     }
 
-    var zaurusUsbDriveAttached by mutableStateOf<Boolean?>(null)
+    var zaurusUsbDriveAttached by mutableStateOf<Boolean?>(if (device.zaurus && !device.zaurusUsbHost) false else null)
         private set
 
     var ipaqUsbDock by mutableStateOf<String?>(null)
         private set
-    private val usbHostCommand get() = when {
-        device.ipaq210 || device.jornada820 -> "ipaq-usb-host"
-        device.nokiaN8x0 -> "maemo-usb-host"
-        else -> "zaurus-usb-host"
+    private fun usbChange(choice: String): String? {
+        val current = if (device.zaurus) zaurusUsbDriveAttached?.let { if (it) "drive" else "off" }
+                      else ipaqUsbDock?.substringBefore(' ')
+        return Peripherals.usbHost(device, choice, current, zaurusUsbCable != ZaurusUsbMode.OFF)
     }
+
     private var ipaqPrintFile by mutableStateOf<File?>(null)
     val ipaqPrintReady get() = ipaqPrintFile != null ||
         (ipaqUsbDock?.substringAfter(" bytes=", "0")?.toLongOrNull() ?: 0) > 0
@@ -2040,13 +2212,16 @@ class RunningModel(
 
     fun readUsbHost() {
         val l = link ?: return
-        if ((!device.zaurus && !device.ipaq210 && !device.nokiaN8x0 && !device.jornada820) || waitingForGdb) return
+        if (waitingForGdb) return
+        val usbHostCommand = Peripherals.usbHost(device) ?: return
         activity.lifecycleScope.launch {
             showUsbHost(withContext(Dispatchers.IO) { l.request(usbHostCommand, timeoutSeconds = 5) })
         }
     }
 
     fun changeIpaqUsbDock(choice: String) {
+        if (choice == "drive") return
+        val usbHostCommand = usbChange(choice) ?: return
         val port = if (device.nokiaN8x0 || device.jornada820) "USB host" else "USB dock"
         device("Changing $port", "Couldn't change the $port", false) { l ->
             val reply = l.request(usbHostCommand, choice, timeoutSeconds = 5)
@@ -2134,6 +2309,8 @@ class RunningModel(
                 usbCopyInput = null
                 if (!copied) return@withContext fail("Couldn't copy the image into the available space.")
                 withContext(Dispatchers.Main.immediate) { canCancelFiles = false }
+                val usbHostCommand = withContext(Dispatchers.Main.immediate) { usbChange("drive") }
+                    ?: return@withContext fail("USB host unavailable.")
                 if (cancelled()) null else l.request(usbHostCommand, image.absolutePath, timeoutSeconds = 15)
             } catch (_: java.io.IOException) {
                 if (cancelled()) null else fail("Couldn't read that disk image.")
@@ -2147,6 +2324,7 @@ class RunningModel(
         }
 
     fun ejectUsbDrive() = device("Ejecting USB flash drive", "Couldn't eject the USB flash drive", false) { l ->
+        val usbHostCommand = usbChange("off") ?: return@device "USB host unavailable."
         val reply = l.request(usbHostCommand, "off", timeoutSeconds = 5)
         activity.runOnUiThread { showUsbHost(reply) }
         if (reply.ok) null else reply.message
@@ -2157,7 +2335,7 @@ class RunningModel(
 
     fun readZaurusRemote() {
         val l = link ?: return
-        if (!device.zaurus || waitingForGdb || busy != null) return
+        if (!device.hostInput.remote || waitingForGdb || busy != null) return
         zaurusRemoteAttached = null
         activity.lifecycleScope.launch {
             val reply = withContext(Dispatchers.IO) { l.request("zaurus-remote-state", timeoutSeconds = 5) }
@@ -2197,12 +2375,12 @@ class RunningModel(
 
     fun tapZaurusRemote(key: String) =
         device("Pressing remote button", "Couldn't use the remote", false) { l ->
-            val pressed = l.request("zaurus-remote-key", "$key down", timeoutSeconds = 5)
+            val pressed = l.control(Action.Remote, true, key)
             val released: ControlLink.Reply
             try {
                 if (pressed.ok) Thread.sleep(400)
             } finally {
-                released = l.request("zaurus-remote-key", "$key up", timeoutSeconds = 5)
+                released = l.control(Action.Remote, false, key)
             }
             when {
                 !pressed.ok -> pressed.message
@@ -2254,13 +2432,12 @@ class RunningModel(
     var treoLid by mutableStateOf<String?>(null)
         private set
 
-    private fun lidCommand() = if (device.nokiaGeos) "geos-lid" else "treo-lid"
 
     fun readTreoLid() {
         val l = link ?: return
         if (!device.runs(Device.LID) || waitingForGdb) return
         activity.lifecycleScope.launch {
-            val reply = withContext(Dispatchers.IO) { l.request(lidCommand(), timeoutSeconds = 5) }
+            val reply = withContext(Dispatchers.IO) { l.request(device.lidCommand, timeoutSeconds = 5) }
             if (reply.ok && link === l) treoLid = reply.message
         }
     }
@@ -2281,13 +2458,13 @@ class RunningModel(
     }
 
     fun changePsionCase(open: Boolean) = device("Moving case", "Couldn't move the case", false) { l ->
-        val reply = l.request("psion-case", if (open) "open" else "closed", timeoutSeconds = 5)
+        val reply = l.control(Action.Case, open)
         if (reply.ok) activity.runOnUiThread { psionCase = reply.message }
         if (reply.ok) null else reply.message
     }
 
     fun pressNetPadPower() = device("Pressing On/Off", "Couldn't press On/Off", false) { l ->
-        val reply = l.request("psion-power", timeoutSeconds = 5)
+        val reply = l.control(Action.NetPadPower)
         if (reply.ok) null else reply.message
     }
 
@@ -2313,7 +2490,7 @@ class RunningModel(
     }
 
     fun changeH4350BatteryDoor(open: Boolean) = device("Moving battery door", "Couldn't move the battery door", false) { l ->
-        val reply = l.request("ipaq-battery-door", if (open) "open" else "closed", timeoutSeconds = 5)
+        val reply = l.control(Action.BatteryDoor, open)
         activity.runOnUiThread { showH4350BatteryDoor(reply) }
         if (reply.ok) null else reply.message
     }
@@ -2334,20 +2511,20 @@ class RunningModel(
 
     fun readZaurusHardware() {
         val l = link ?: return
-        if (!device.zaurus || waitingForGdb) return
+        if (!device.zaurus || device.zaurusTosa || waitingForGdb) return
         activity.lifecycleScope.launch {
             showZaurusHardware(withContext(Dispatchers.IO) { l.request("zaurus-hardware", timeoutSeconds = 5) })
         }
     }
 
     fun changeZaurusLid(mode: String) = device("Moving lid", "Couldn't move the lid", false) { l ->
-        val reply = l.request("zaurus-lid", mode, timeoutSeconds = 5)
+        val reply = l.control(Action.ZaurusLid, value = mode)
         activity.runOnUiThread { showZaurusHardware(reply) }
         if (reply.ok) null else reply.message
     }
 
     fun changeZaurusDoor(locked: Boolean) = device("Moving battery switch", "Couldn't move the battery switch", false) { l ->
-        val reply = l.request("zaurus-battery-door", if (locked) "locked" else "unlocked", timeoutSeconds = 5)
+        val reply = l.control(Action.ZaurusDoor, locked)
         activity.runOnUiThread { showZaurusHardware(reply) }
         if (reply.ok) null else reply.message
     }
@@ -2377,7 +2554,7 @@ class RunningModel(
     fun changeCradle(attached: Boolean) {
         if (!device.zodiac || cradleAttached == null) return
         device("Changing cradle", "Couldn't change the cradle", false) { l ->
-            val changed = l.request("cradle", if (attached) "attached" else "detached", timeoutSeconds = 30)
+            val changed = l.control(Action.Cradle, attached, timeout = 30)
             val current = l.request("cradle-setting", timeoutSeconds = 5)
             activity.runOnUiThread { cradleAttached = cradleSetting(current) }
             if (!changed.ok) changed.message else if (!current.ok) current.message else null
@@ -2385,7 +2562,10 @@ class RunningModel(
     }
 
     // Presses the cradle's HotSync button and goes back to the Palm.
-    fun hotSync() = device("Starting HotSync", "Couldn't start HotSync", true) { send(it, "hotsync") }
+    fun hotSync() = device("Starting HotSync", "Couldn't start HotSync", true) { link ->
+        val reply = link.control(Action.HotSync, timeout = 30)
+        if (reply.ok) null else reply.message
+    }
 
     // Saves the running session first when requested.
     fun hardReset(saveFirst: Boolean) = device(if (saveFirst) "Saving" else "Resetting", "Couldn't hard reset", true) { l ->
@@ -2824,12 +3004,20 @@ class RunningModel(
         }
     }
 
-    // A Psion's C: drive over the serial PLP link: Files…, Install, Back up and Restore.
-    val psion: PsionFiles? = if (device.epoc && device.serialPort && link != null) PsionFiles(activity, link, object : PsionFiles.Jobs {
+    private fun linkJobs() = object : PsionFiles.Jobs {
         override fun beginLinkJob(label: String, cancel: () -> Unit) = this@RunningModel.beginLinkJob(label, cancel = cancel)
         override fun relabelLinkJob(label: String) { if (linkCancel != null) busy = label }
         override fun endLinkJob() = this@RunningModel.endLinkJob()
-    }) {} else null
+    }
+
+    // A Sony Ericsson phone's Install, Back up and Restore over its PC link.
+    val phoneJobs: PhoneJobs? = if (device.rita && link != null) PhoneJobs(activity, link, linkJobs()) else null
+
+    // A question from the phone's installer, from an install or a sync.
+    fun phoneQuestion(event: String) { if (busy != null) phoneJobs?.ask(event) }
+
+    // A Psion's C: drive over the serial PLP link: Files…, Install, Back up and Restore.
+    val psion: PsionFiles? = if (device.epoc && device.serialPort && link != null) PsionFiles(activity, link, linkJobs()) {} else null
 
     fun openPsion() {
         val p = psion ?: return

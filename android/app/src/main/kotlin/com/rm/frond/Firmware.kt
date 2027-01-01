@@ -13,16 +13,14 @@ object Firmware {
     fun folder(context: Context, device: Device) = File(File(context.filesDir, "firmware"), device.id)
     fun primaryFirmware(context: Context, device: Device) =
         when {
-            device.rita -> RitaFirmware.active(folder(context, device))?.core ?: File(folder(context, device), "core.bin")
+            device.splitFirmware -> RitaFirmware.active(folder(context, device), device.nokiaS80)?.core ?: File(folder(context, device), "core.bin")
             device.treo650 -> TreoFirmware.pair(context).first
-            device.ipaq210 -> File(folder(context, device), IPAQ210_IMAGE.name)
-            device.clieSplit -> File(folder(context, device), "firmware.zip")
             device.deviceEmulator -> {
                 val directory = folder(context, device)
                 DeviceEmulator.installed(directory).firstOrNull()?.let { File(directory, "${it.id}.bin") }
                     ?: File(directory, "nor.bin")
             }
-            else -> File(folder(context, device), if (device.singleNand) "boot-nand.bin" else "nor.bin")
+            else -> File(folder(context, device), FirmwareStore.primary(device.id))
         }
     fun nand(context: Context, device: Device) = if (device.treo650) TreoFirmware.pair(context).second else File(folder(context, device), "nand.bin")
     // Present when the machine was added with "Allow unsupported ROMs" on and the ROM needed it (an rx1950 gets it whenever
@@ -30,7 +28,7 @@ object Firmware {
     fun anyFirmwareMarker(context: Context, device: Device) = File(folder(context, device), "any-firmware")
     fun storedAnyFirmware(context: Context, device: Device): Boolean = when {
         device.treo650 -> TreoFirmware.current(context) == TreoFirmware.other
-        device.rita -> RitaFirmware.active(folder(context, device))?.any == true
+        device.splitFirmware -> RitaFirmware.active(folder(context, device), device.nokiaS80)?.any == true
         else -> anyFirmwareMarker(context, device).isFile
     }
 
@@ -48,7 +46,7 @@ object Firmware {
     // here by size, and the core checks their CRC-32 at start.
     fun ready(context: Context, device: Device): Boolean =
         if (device.treo650) TreoFirmware.ready(context)
-        else if (device.rita) RitaFirmware.active(folder(context, device))?.complete == true
+        else if (device.splitFirmware) RitaFirmware.active(folder(context, device), device.nokiaS80)?.complete == true
         else if (device.deviceEmulator) DeviceEmulator.installed(folder(context, device)).isNotEmpty()
         else ready(device, primaryFirmware(context, device), nand(context, device), storedAnyFirmware(context, device))
 
@@ -59,7 +57,8 @@ object Firmware {
         // The import and native runner both hash the iPAQ update. Checking readiness just reads the header.
         if (device.ipaq210) return ipaq210Update(primary)
         if (device.clieSplit) return clieHheZip(primary)
-        if (device.aximX51v) return x51vStoredImage(primary)
+        if (device.palmUpdater) return PalmUpdater.stored(primary)
+        if (device.aximX51v) return x51vStoredImage(primary, anyFirmware)
         // Checked whole at import and by the core at start.
         if (device.rx5915) return Rx5915FirmwareNative.accepted(primary.path, false)
         if (device.jornada) {
@@ -72,7 +71,7 @@ object Firmware {
             }
         }
         val nand = secondary.takeIf { !device.singleNand && it.isFile }
-        return primary.isFile && (!device.hasSecondaryNand || !device.nandRequired || nand != null) &&
+        return primary.isFile && (!FirmwareStore.required(device.id) || nand != null) &&
             check(device, primary, nand, unsupported = Unsupported(anyFirmware), stored = true) == null
     }
 
@@ -119,13 +118,17 @@ object Firmware {
     private const val X51V_OTHER = "This Axim X51v image needs Allow unsupported ROMs in Settings."
 
     // Import and native start validate the image. Readiness only reads the stored header.
-    private fun x51vStoredImage(file: File): Boolean =
-        (file.length() == X51V_DISK_BYTES && startsWith(file, X51V_DISK_MAGIC, 512)) ||
-            (file.length() in 4..X51V_MAX_IMAGE_BYTES && startsWith(file, ZIP_MAGIC))
+    private fun x51vStoredImage(file: File, anyFirmware: Boolean): Boolean {
+        val size = file.length()
+        if (size !in 4..X51V_MAX_IMAGE_BYTES) return false
+        if (startsWith(file, ZIP_MAGIC)) return true
+        return (size == X51V_DISK_BYTES || (anyFirmware && size < X51V_DISK_BYTES)) &&
+            startsWith(file, X51V_DISK_MAGIC, 512) && X51vFirmwareNative.isCandidate(file.path)
+    }
 
     private fun x51vStatus(file: File): X51vFirmwareNative.Status = when {
         file.length() in 4..X51V_MAX_IMAGE_BYTES &&
-            (file.length() >= (32L shl 20) || startsWith(file, ZIP_MAGIC)) ->
+            (file.length() >= (32L shl 20) || startsWith(file, ZIP_MAGIC) || startsWith(file, X51V_DISK_MAGIC, 512)) ->
             X51vFirmwareNative.inspect(file)
         else -> X51vFirmwareNative.Status.UNRELATED
     }
@@ -445,8 +448,62 @@ object Firmware {
         }
     }
 
+    internal fun a300Stock(nor: File): Boolean {
+        if (nor.length() != a300UpdaterBytes && nor.length() != 16L * 1024 * 1024) return false
+        return try {
+            RandomAccessFile(nor, "r").use { image ->
+                if (image.readInt() != 0xfe0300ea.toInt()) return false
+                image.seek(0x60024)
+                if (image.readInt() != 0x18286f01) return false
+                image.seek(0x160000)
+                if (image.readInt() != 0x453dcd28) return false
+                image.seek(0)
+                val digest = MessageDigest.getInstance("SHA-256")
+                val buffer = ByteArray(32 * 1024)
+                var remaining = a300UpdaterBytes
+                while (remaining > 0) {
+                    val length = minOf(remaining, buffer.size.toLong()).toInt()
+                    image.readFully(buffer, 0, length)
+                    digest.update(buffer, 0, length)
+                    remaining -= length
+                }
+                while (image.filePointer < image.length()) {
+                    val length = minOf(image.length() - image.filePointer, buffer.size.toLong()).toInt()
+                    image.readFully(buffer, 0, length)
+                    if ((0 until length).any { buffer[it] != 0xff.toByte() }) return false
+                }
+                digest.digest().toHexString() in a300UpdaterHashes
+            }
+        } catch (_: IOException) {
+            false
+        }
+    }
+
+    private const val COLLIE_CHOOSE = "Choose a complete 16 MiB Sharp SL-5500 NOR image."
+    private const val COLLIE_UNAVAILABLE = "The Sharp Zaurus SL-5500 isn't available yet."
+    private const val COLLIE_WRONG_DEVICE = "This firmware is for the Sharp Zaurus SL-5500."
+
+    private fun collieImage(file: File): Boolean =
+        file.length() == (16L shl 20) && ZaurusImages.collieNor(file.path)
+
+    private val treoArchives = listOf(
+        "palm-treo680" to KnownFile("Treo680_2_11_ATT_SDupdater.zip", 19243365L, "fc295cd2f8ad48a705731daa54276f7a4b91a7ca80c959ee08a7f1085b23de6f"),
+        "palm-treo680" to KnownFile("Treo680_2_12_ROW_SDupdater.zip", 23895615L, "5551f3672b5ba0df8e4bd7a7f2e8d1f08fdb452d77d336cdd7201f67a75cd1ed"),
+        "palm-treo700p" to KnownFile("SprintTreo700pSDUpdate.zip", 17692276L, "1c51bd293b8b5e0ecb5f5c9ad66b8ef7faa32543fddfa25d9881b8660452a280"),
+        "palm-treo755p" to KnownFile("Treo755p_1_07_SPNT_SDupdater.zip", 18859886L, "801bc93aca64896d463652a6b020452e7f6b02c13804dfc9001cc7b0d944948c"),
+        "palm-centro" to KnownFile("Palm-CentroCDMA.split_.zip", 15647246L, "b1534375edbffbb5fa7ea834ae12042617e9f4aaad482262dbd594cc995bea25"),
+        "palm-centro" to KnownFile("Palm-CentroGSM.split_.zip", 15991642L, "c67e0202cd7d86b18231c8ac35555487d16ec1a0e3b3d9bfc4c54acb87c749fa"),
+    )
+    private fun treoArchive(file: File) = treoArchives.firstOrNull { matches(file, it.second) }?.first
+
     fun detect(nor: File): Device? {
+        if (nor.length() == 16384L && FirmwareStore.be300(nor.path, "")) return Device.byId("casio-be300")
+        treoArchive(nor)?.let { return Device.byId(it) }
+        PalmUpdater.inspect(nor)?.let { return Device.byId(it.id) }
+        if (collieImage(nor)) return Device.byId(Device.COLLIE_ID)
+        if (a300Stock(nor)) return Device.byId(Device.A300_ID)
         P900FirmwareNative.detect(nor.path)?.let { return Device.byId(it) }
+        P900FirmwareNative.detectNokia(nor.path)?.let { return Device.byId(it) }
         NewtonFirmwareNative.device(nor)?.let { return it }
         communicatorDevice(nor)?.let { return it }
         magicCapDevice(nor)?.let { return it }
@@ -912,13 +969,15 @@ object Firmware {
     // A Z22 NAND of another size is taken with the unsupported setting on, up to twice the chip.
     internal fun pickLimit(device: Device?, anyFirmware: Boolean = false) =
         when {
-            device?.rita == true -> RitaFirmware.LIMIT
+            device?.splitFirmware == true -> RitaFirmware.limit(device)
             device?.nokiaN8x0 == true -> NOKIA_N8X0_NAND_BYTES
             device?.nokia770 == true -> NOKIA_770_NAND_BYTES
             device?.ipaq210 == true -> IPAQ210_IMAGE.bytes
             device?.aximX51v == true -> X51V_MAX_IMAGE_BYTES
             device?.rx5915 == true -> RX5915_MAX_IMAGE_BYTES
+            device?.collie == true -> device.norSize
             device?.clieSplit == true -> CLIE_HHE_MAX_ARCHIVE
+            device?.palmUpdater == true -> PalmUpdater.MAX_BYTES
             device?.rx1950 == true -> RX1950_NBF_MAX
             device == null -> maxOf(DeviceEmulator.MAX_IMAGE_BYTES, NOKIA_N8X0_NAND_BYTES)
             device.deviceEmulator -> DeviceEmulator.MAX_IMAGE_BYTES
@@ -927,16 +986,18 @@ object Firmware {
         }
     // The message for a picked file over pickLimit: the rx1950's NOR is CEBL.nbf, other devices can't be told.
     internal fun tooBig(device: Device?, anyFirmware: Boolean = false) =
-        if (device?.rita == true) "Couldn't read the core firmware image."
+        if (device?.splitFirmware == true) "Couldn't read the core firmware image."
         else if (device?.nokiaN900 == true) NOKIA_N900_CHOOSE
         else if (device?.nokiaN8x0 == true) NOKIA_N8X0_CHOOSE
         else if (device?.nokia770 == true) NOKIA_770_CHOOSE
         else if (device?.ipaq210 == true) IPAQ210_CHOOSE
         else if (device?.aximX51v == true) X51V_CHOOSE
         else if (device?.rx5915 == true) RX5915_CHOOSE
+        else if (device?.collie == true) COLLIE_CHOOSE
         else if (device?.jornada720 == true) JornadaFirmwareNative.CHOOSE_720
         else if (device?.jornada820 == true) JornadaFirmwareNative.CHOOSE_820
         else if (device?.clieSplit == true) CLIE_HHE_CHOOSE
+        else if (device?.palmUpdater == true) PalmUpdater.choose(device)
         else if (device?.rx1950 == true && anyFirmware) RX1950_ANY_SIZE
         else if (device?.rx1950 == true) "The NOR image must be CEBL.nbf from HP's WM5 ROM 1.01.00 ENG."
         else if (device?.h4350 == true) H4350_DOC_REQUIRED
@@ -968,12 +1029,31 @@ object Firmware {
                     }
                 }
             }
+            if (treoArchive(to) != null) return null
+            if (PalmUpdater.inspect(to) != null) {
+                val error = PalmUpdater.rejection(to, device)
+                if (error != null) to.delete()
+                return error
+            }
+            if (device?.palmUpdater == true) return null
+            val collie = collieImage(to)
+            if (collie || device?.collie == true) {
+                val error = when {
+                    !collie -> COLLIE_CHOOSE
+                    device != null && !device.collie -> COLLIE_WRONG_DEVICE
+                    Device.byId(Device.COLLIE_ID) == null -> COLLIE_UNAVAILABLE
+                    else -> null
+                }
+                if (error != null) to.delete()
+                return error
+            }
             Rx5915FirmwareNative.rejection(to.path, device?.rx5915 == true, device == null)?.let {
                 to.delete()
                 return it
             }
-            if (device?.rita == true) return null
-            if (device == null && P900FirmwareNative.detect(to.path) != null) return null
+            if (device?.splitFirmware == true) return null
+            if (device == null && (P900FirmwareNative.detect(to.path) != null ||
+                    P900FirmwareNative.detectNokia(to.path) != null)) return null
             NewtonFirmwareNative.error(to, device?.os == "newton-os", anyFirmware)?.let {
                 to.delete()
                 return it
@@ -982,6 +1062,11 @@ object Firmware {
                 if (device == null || device.id == it.id) return null
                 to.delete()
                 return "This Newton firmware is for a different model."
+            }
+            if (a300Stock(to)) {
+                if (device == null || device.a300) return null
+                to.delete()
+                return "This firmware is for the Sharp Zaurus SL-A300."
             }
             val jornada = JornadaFirmwareNative.inspect(to)
             if (jornada != JornadaFirmwareNative.Status.UNRELATED) {
@@ -1084,6 +1169,33 @@ object Firmware {
     // Returns a message to show, or null when the files are fine. nand is null when none was chosen.
     fun check(device: Device, nor: File, nand: File?, anyFirmware: Boolean = false,
               unsupported: Unsupported? = null, stored: Boolean = false): String? {
+        if (device.id == "casio-be300") {
+            if (nand == null || !FirmwareStore.be300(nor.path, nand.path))
+                return "Choose the BE-300 boot ROM and Windows CE 3.0 NAND image."
+            return null
+        }
+        if (device.centro || device.treoSdUpdater) return when {
+            treoArchive(nor) != device.id -> "Choose the ${device.firmwareLabel} for ${device.label}."
+            device.centro && nand?.let { treoArchive(it) } != "palm-treo680" -> "Choose the Treo 680 SD updater ZIP for the Centro loaders."
+            !device.centro && nand != null -> "Choose only the SD updater ZIP."
+            else -> null
+        }
+        if (device.palmUpdater || PalmUpdater.inspect(nor) != null) return PalmUpdater.check(device, nor, nand, unsupported)
+        val collie = (device.collie || !stored) && collieImage(nor)
+        if (device.collie || collie) return when {
+            !collie -> COLLIE_CHOOSE
+            !device.collie -> COLLIE_WRONG_DEVICE
+            Device.byId(Device.COLLIE_ID) == null -> COLLIE_UNAVAILABLE
+            nand != null -> "The Sharp Zaurus SL-5500 takes one firmware image."
+            else -> null
+        }
+        val a300Image = (device.a300 || !stored) && a300Stock(nor)
+        if (device.a300 || a300Image) return when {
+            !device.a300 -> "This firmware is for the Sharp Zaurus SL-A300."
+            !a300Image -> "Choose the stock SL-A300 all.nb0 for Sharp 1.10, 1.20 or 1.50."
+            nand != null -> "The Sharp Zaurus SL-A300 takes one NOR image."
+            else -> null
+        }
         if (device.os == "newton-os") {
             val allowOther = anyFirmware || unsupported?.allowed == true
             NewtonFirmwareNative.error(nor, true, allowOther)?.let { return it }
@@ -1322,17 +1434,7 @@ object Firmware {
         for (device in Device.shown) recover(listOf(primaryFirmware(context, device), nand(context, device)))
     }
 
-    internal fun recover(targets: List<File>) {
-        val olds = targets.map { File(it.path + ".old") }.filter { it.isFile }
-        if (olds.isEmpty()) return
-        if (targets.all { t -> !File(t.path + ".old").isFile || t.exists() }) {
-            olds.forEach { it.delete() }
-            return
-        }
-        // A target with no .old yet is still the old file (the stop came during the first renames).
-        olds.forEach { File(it.path.removeSuffix(".old")).delete() }
-        olds.forEach { it.renameTo(File(it.path.removeSuffix(".old"))) }
-    }
+    internal fun recover(targets: List<File>) = FirmwareStore.recover(targets.map { it.path }.toTypedArray())
 
     // Held by import and recover so one can't run in the middle of the other.
     private val lock = Any()
@@ -1360,7 +1462,8 @@ object Firmware {
         val anyFirmware = setting && device.rx1950
         val folder = folder(context, device)
         folder.mkdirs()
-        recover(listOf(primaryFirmware(context, device), nand(context, device)))
+        if (!recover(listOf(primaryFirmware(context, device), nand(context, device))))
+            return "Couldn't restore the previous firmware."
         val newNor = File(primaryFirmware(context, device).path + ".new")
         val newNand = File(folder, "nand.bin.new")
         try {
@@ -1371,37 +1474,9 @@ object Firmware {
             if (!keepNor && !copyFile(pickedNor, newNor)) return "Couldn't read the ${device.firmwareLabel}."
             if (nandUri != null && !copy(context, nandUri, newNand)) return "Couldn't read the NAND image."
             check(device, if (keepNor) primaryFirmware(context, device) else newNor, if (nandUri != null) newNand else null, anyFirmware, unsupported)?.let { return it }
-            // The old pair moves to *.old first, so a failed rename puts it back and never leaves
-            // a NOR from one pair with the NAND from the other.
-            val pairs = listOfNotNull(if (keepNor) null else newNor to primaryFirmware(context, device), if (nandUri != null) newNand to nand(context, device) else null)
-            // A device whose NAND is optional loses the old one when the new firmware has none.
-            val dropped = if (nandUri == null && !device.nandRequired) nand(context, device).takeIf { it.exists() } else null
-            // The marker goes first, so a failed write stops the import before any file changes.
-            val marker = anyFirmwareMarker(context, device)
-            val hadMarker = marker.exists()
-            fun setMarker(on: Boolean) = if (on) (marker.exists() || runCatching { marker.createNewFile() }.getOrDefault(false)) else (marker.delete() || !marker.exists())
-            if (!setMarker(if (device.rx1950) anyFirmware else unsupported.used)) { setMarker(hadMarker); return "Couldn't save the firmware." }
-            val moved = mutableListOf<File>()
-            val placed = mutableListOf<File>()
-            fun undo(): String {
-                placed.forEach { it.delete() }
-                moved.forEach { File(it.path + ".old").renameTo(it) }
-                setMarker(hadMarker)
+            val marker = if (device.rx1950) anyFirmware else unsupported.used
+            if (!FirmwareStore.install(device.id, folder.path, keepNor, nandUri != null, marker))
                 return "Couldn't save the firmware."
-            }
-            for (target in pairs.map { it.second } + listOfNotNull(dropped)) {
-                val old = File(target.path + ".old")
-                old.delete()
-                if (target.exists()) {
-                    if (!target.renameTo(old)) return undo()
-                    moved += target
-                }
-            }
-            for ((from, target) in pairs) {
-                if (!from.renameTo(target)) return undo()
-                placed += target
-            }
-            (pairs.map { it.second } + listOfNotNull(dropped)).forEach { File(it.path + ".old").delete() }
             pickedNor.delete()
             return null
         } finally {

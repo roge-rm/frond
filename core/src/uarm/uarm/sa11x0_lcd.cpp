@@ -16,16 +16,32 @@ uint16_t rgb444(uint16_t pixel) {
 }
 
 uint64_t Sa11x0::Lcd::frameNs(uint32_t hz) const {
-    const uint32_t horizontal = control[1], vertical = control[2];
+    const uint32_t horizontal = control[1];
     const bool active = control[0] & 0x80, mono = control[0] & 2;
     const unsigned pixelsPerClock = active ? 1 : mono ? (!dual() && (control[0] & (1 << 9)) ? 8 : 4) : 8;
     const unsigned subpixels = mono || active ? 1 : 3;
     const unsigned line = width() * subpixels / pixelsPerClock + ((horizontal >> 10) & 63) + 1 +
                           ((horizontal >> 16) & 255) + 1 + (horizontal >> 24) + 1;
-    const unsigned lines = panelHeight() + ((vertical >> 10) & 63) + 1 +
-                           ((vertical >> 16) & 255) + (vertical >> 24);
-    const uint64_t cycles = uint64_t(line) * lines * 2 * ((control[3] & 255) + 2);
+    const uint64_t cycles = uint64_t(line) * linesPerFrame() * 2 * ((control[3] & 255) + 2);
     return (cycles * billion + hz - 1) / hz;
+}
+
+uint64_t Sa11x0::nsToLcdLine() const {
+    if (!lcdEnabled() || !lcd.frameLeft) return UINT64_MAX;
+    const auto frame = lcd.frameNs(cpuHz());
+    const auto elapsed = frame - std::min(lcd.frameLeft, frame);
+    const auto lines = lcd.linesPerFrame();
+    const auto line = elapsed * lines / frame;
+    return ((line + 1) * frame + lines - 1) / lines - elapsed;
+}
+
+uint64_t Sa11x0::nsSinceLcdLine() const {
+    if (!lcdEnabled() || !lcd.frameLeft) return UINT64_MAX;
+    const auto frame = lcd.frameNs(cpuHz());
+    const auto elapsed = frame - std::min(lcd.frameLeft, frame);
+    const auto lines = lcd.linesPerFrame();
+    const auto line = elapsed * lines / frame;
+    return elapsed - (line * frame + lines - 1) / lines;
 }
 
 void Sa11x0::Lcd::advance(uint64_t ns, uint32_t hz) {

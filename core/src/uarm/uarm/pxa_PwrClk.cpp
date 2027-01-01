@@ -64,7 +64,7 @@ struct PxaPwrClk {
     uint32_t PMCR, PSSR, PSPR, PWER, PRER, PFER, PEDR, PCFR, PGSR[4], RCSR, PMFW;
     // power mgr 270 only
     uint32_t PSTR, PVCR, PUCR, PKWR, PKSR, PCMD[32];
-    bool turbo, isPXA270;
+    bool turbo, isPXA270, hasCycleCounter;
     uint64_t coreHz;  // the core clock CCCR and CLKCFG gave at the last CLKCFG write, reset, wake or load
     uint32_t cccrActive;  // the CCCR the cost clocks and coreHz came from; a CCCR write waits for CLKCFG
     uint32_t clkcfgBits;  // CLKCFG HT (bit 2) and B (bit 3) from the last write, PXA27x only
@@ -137,12 +137,12 @@ static bool pxaPwrClkPrvCoproc14regXferFunc(struct ArmCpu *cpu, void *userData, 
 
     if (!read) val = cpuGetRegExternal(cpu, Rx);
 
-    // PXA27x XSC2 PMNC and CCNT, Intel XScale Core Developer's Manual §8.3.
-    if (pc->isPXA270 && CRm == 1 && !op1 && !op2 && !two && CRn <= 1) {
+    // XSC1 and XSC2 PMNC and CCNT, Intel XScale Core Developer's Manual §8.2–8.3.
+    if (pc->hasCycleCounter && CRm == unsigned(pc->isPXA270) && !op1 && !op2 && !two && CRn <= 1) {
         auto& pmu = pc->pmu;
         pmu.Sync(cpu);
         if (CRn == 0) {
-            if (read) val = pmuId | pmu.control;
+            if (read) val = (pc->isPXA270 ? pmuId : 0) | pmu.control;
             else {
                 if ((val & pmuResetClock) || ((val ^ pmu.control) & pmuDivideClock))
                     pmu.dividerPhase = 0;
@@ -435,7 +435,7 @@ static bool pxaPwrClkPrvPowerMgrMemAccessF(void *userData, uint32_t pa, uint_fas
 }
 
 struct PxaPwrClk *pxaPwrClkInit(struct ArmCpu *cpu, struct ArmMem *physMem, class SoC *soc,
-                                bool isPXA270) {
+                                bool isPXA270, bool xscale1CycleCounter) {
     struct PxaPwrClk *pc = (struct PxaPwrClk *)malloc(sizeof(*pc));
     pc->coreHz = 0;
     struct ArmCoprocessor cp14 = {
@@ -459,6 +459,7 @@ struct PxaPwrClk *pxaPwrClkInit(struct ArmCpu *cpu, struct ArmMem *physMem, clas
 
     pc->cpu = cpu;
     pc->isPXA270 = isPXA270;
+    pc->hasCycleCounter = isPXA270 || xscale1CycleCounter;
     pc->soc = soc;
 
     pxaPwrClkReset(pc);
@@ -561,7 +562,7 @@ static void pxaPwrClkResetPmu(PxaPwrClk* pc) {
 }
 
 void pxaPwrClkFinishSleep(PxaPwrClk* pc) {
-    if (pc->isPXA270) pxaPwrClkResetPmu(pc);
+    if (pc->hasCycleCounter) pxaPwrClkResetPmu(pc);
     // Table 3-2: retain wake configuration/status, scratchpad, RTC and clocks.
     memset(pc->PGSR, 0, sizeof(pc->PGSR));
     if (!pxaPwrClkRetainPowerI2c(pc)) {
@@ -591,7 +592,7 @@ void pxaPwrClkSetClockConfig(PxaPwrClk* pc, uint32_t value) {
 }
 
 void pxaPwrClkReset(struct PxaPwrClk *pc) {
-    if (pc->isPXA270) pxaPwrClkResetPmu(pc);
+    if (pc->hasCycleCounter) pxaPwrClkResetPmu(pc);
     pc->sleeping = pc->wakePending = false;
     pc->clkcfgBits = 0;
     // PXA25x: almost the default (we use mult 32 not 27). PXA27x: L 16, 2N 3, the 208 MHz run
@@ -631,9 +632,9 @@ void pxaPwrClkSave(struct PxaPwrClk *pc, T &savestate) {
 
     SaveChunkHelper helper(*chunk);
     pc->DoSaveLoad(helper, version);
-    if (pc->isPXA270) {
+    if (pc->hasCycleCounter) {
         auto counter = savestate.GetChunk(ChunkType::pxa27xPmuCycleCounter, 0);
-        if (!counter) ERR("unable to allocate PXA27x PMU cycle counter chunk");
+        if (!counter) ERR("unable to allocate PXA PMU cycle counter chunk");
         SaveChunkHelper pmuHelper(*counter);
         pc->pmu.Sync(pc->cpu);
         pc->pmu.DoSaveLoad(pmuHelper);
@@ -658,10 +659,12 @@ void pxaPwrClkLoad(struct PxaPwrClk *pc, T &loader) {
     pc->DoSaveLoad(helper, version);
     if (version < 4) pc->cccrActive = pc->CCCR;  // before v4 the CCCR in effect is the one saved
     if (pc->wakePending && !pc->sleeping) loader.NotifyError();
-    if (pc->isPXA270) {
+    if (pc->hasCycleCounter) {
         pxaPwrClkResetPmu(pc);
-        if (loader.HasChunk(ChunkType::pxa27xPmuCycleCounter)) {
-            auto counter = loader.GetChunkOrFail(ChunkType::pxa27xPmuCycleCounter, 0, "PXA27x PMU cycle counter");
+        const auto type = !pc->isPXA270 && loader.HasChunk(ChunkType::pxa25xPmuCycleCounter)
+                              ? ChunkType::pxa25xPmuCycleCounter : ChunkType::pxa27xPmuCycleCounter;
+        if (loader.HasChunk(type)) {
+            auto counter = loader.GetChunkOrFail(type, 0, "PXA PMU cycle counter");
             if (!counter) return;
             LoadChunkHelper pmuHelper(*counter);
             pc->pmu.DoSaveLoad(pmuHelper);

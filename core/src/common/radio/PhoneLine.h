@@ -9,12 +9,7 @@
 #include <string_view>
 #include <vector>
 
-#if __has_include("radio/MessagingCentre.h")
 #include "radio/MessagingCentre.h"
-#else
-#include "CellularLink.h"
-#include "MessagingRouter.h"
-#endif
 
 namespace frondRadio {
 
@@ -32,25 +27,14 @@ public:
 
     void SetLink(std::unique_ptr<CellularLink> value) {
         HangUp();
-#if __has_include("radio/MessagingCentre.h")
         link = MessagingCentre::Calls(std::move(value));
-#else
-        link = std::move(value);
-#endif
     }
     bool SetMessaging(std::shared_ptr<MessagingRouter> router, std::string_view number,
                       MessagingCapabilities capabilities);
-#if __has_include("radio/MessagingCentre.h")
     bool Linked() const { return link.HasPeer(); }
     bool Connected() const { return Linked() || messaging; }
     std::string_view Number() const { return messaging ? messaging.Number() : link.Line(); }
     std::string_view PeerNumber() const { return link.PeerLine(); }
-#else
-    bool Linked() const { return bool(link); }
-    bool Connected() const { return link || messaging; }
-    std::string_view Number() const;
-    std::string_view PeerNumber() const { return link ? link->PeerLine() : std::string_view{}; }
-#endif
 
     // An SMS-SUBMIT with its service centre in front, as SmsPdu has it.
     MessagingRouter::Result SendSms(const std::vector<uint8_t>& submit);
@@ -60,6 +44,7 @@ public:
     void RejectSms();
     void ClearMessages() {
         inbox.clear();
+        pendingReceipt.reset();
         RestartSms();
     }
     // Restart polling on the guest's new clock and offer any pending message again.
@@ -105,11 +90,16 @@ public:
             pdu.resize(size);
             if (size) helper.DoBuffer(pdu.data(), size);
         }
-        // A message the guest was given and hasn't answered.
-        bool fromRouter = routed.has_value();
-        uint64_t id = routed.value_or(0);
-        helper.DoBool(offered).DoBool(fromRouter).Do64(id);
-        routed = fromRouter ? std::optional<uint64_t>(id) : std::nullopt;
+        // Keep the old fields for saved machines. Row IDs belong to the live mailbox.
+        bool peerOffer = offered && !routed;
+        bool fromRouter = false;
+        uint64_t id = 0;
+        helper.DoBool(peerOffer).DoBool(fromRouter).Do64(id);
+        if constexpr (Helper::loading) {
+            RestartSms();
+            pendingReceipt.reset();
+            offered = peerOffer && !fromRouter && !inbox.empty();
+        }
         return true;
     }
 
@@ -117,15 +107,8 @@ private:
     void End();
     static constexpr size_t maxInbox = 32, maxPdu = 176;
     static constexpr uint64_t ringTime = 30'000'000'000;
-#if __has_include("radio/MessagingCentre.h")
     MessagingCentre::Calls link;
     MessagingCentre::Radio messaging;
-#else
-    std::unique_ptr<CellularLink> link;
-    std::shared_ptr<MessagingRouter> messaging;
-    std::string number;
-    MessagingCapabilities capabilities;
-#endif
     std::deque<std::vector<uint8_t>> inbox;
     std::optional<uint64_t> routed;  // The router message the guest was last given.
     std::optional<uint64_t> pendingReceipt;  // A failed acknowledgement on this connection.
@@ -135,10 +118,6 @@ private:
     bool incoming = false, muted = false, held = false;
     std::array<uint16_t, 2> toneHertz{}, tonePhase{};
     uint64_t deadline = 0;
-#if !__has_include("radio/MessagingCentre.h")
-    std::vector<uint8_t> transmit;
-    std::deque<int16_t> receive;
-#endif
 };
 
 }

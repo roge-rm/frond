@@ -119,6 +119,10 @@ def outputs(profiles):
             kotlin += (f'    {json.dumps(device)} to Firmware.KnownFile({json.dumps(file["name"])}, '
                        f'{file["bytes"]}L, {json.dumps(file["sha256"])}),\n')
         kotlin += ')\n'
+    a300 = profiles['a300_firmware']
+    hashes = ', '.join(json.dumps(digest) for digest in a300['sha256'])
+    kotlin += f'\ninternal const val a300UpdaterBytes = {a300["bytes"]}L\n'
+    kotlin += f'internal val a300UpdaterHashes = setOf({hashes})\n'
     return {
         ROOT / 'tools/device-profiles.json': json.dumps(profiles, ensure_ascii=False, indent=2) + '\n',
         ROOT / 'android/app/src/main/kotlin/com/rm/frond/DeviceInventory.kt': kotlin,

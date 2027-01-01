@@ -7,7 +7,8 @@
 #include "savestate/SavestateProbe.h"
 
 struct Omap3430SnapshotCodec {
-    static constexpr uint32_t version = 1;
+    static constexpr uint32_t version = 3;
+    static constexpr uint32_t nandMemoryVersion = 1;
     static constexpr uint32_t maxBoardBytes = 72u << 20;
 
     template <class A, class T>
@@ -318,7 +319,10 @@ struct Omap3430SnapshotCodec {
     // The reader would take this board back. Writing leaves the board as it was.
     static bool restorable(const Omap3430::Impl& b) {
         StateCheck check;
-        board(check, const_cast<Omap3430::Impl&>(b));
+        auto& live = const_cast<Omap3430::Impl&>(b);
+        board(check, live);
+        value(check, live.flash->bootLoadPending);
+        value(check, live.flash->pendingErase);
         return check.ok();
     }
 
@@ -328,9 +332,11 @@ struct Omap3430SnapshotCodec {
         std::vector<uint8_t> bytes;
         StateWriter writer(bytes);
         board(writer, b);
+        value(writer, b.flash->bootLoadPending);
+        value(writer, b.flash->pendingErase);
         if (bytes.size() > maxBoardBytes) { state.NotifyError(); return; }
         auto* boardChunk = state.GetChunk(ChunkType::omap3430, version);
-        auto* memoryChunk = state.GetChunk(ChunkType::omap3430Memory, version);
+        auto* memoryChunk = state.GetChunk(ChunkType::omap3430Memory, nandMemoryVersion);
         if (!boardChunk || !memoryChunk) { state.NotifyError(); return; }
         SaveChunkHelper boardState(*boardChunk), memoryState(*memoryChunk);
         boardState.Do32(bytes.size()).DoBuffer(bytes.data(), bytes.size());
@@ -343,8 +349,8 @@ struct Omap3430SnapshotCodec {
     static void load(Omap3430::Impl& b, SavestateLoader<ChunkType>& loader) {
         uint32_t boardVersion = 0, memoryVersion = 0;
         auto* boardChunk = loader.GetChunkOrFail(ChunkType::omap3430, version, "N900 board", boardVersion);
-        auto* memoryChunk = loader.GetChunkOrFail(ChunkType::omap3430Memory, version, "N900 memory", memoryVersion);
-        if (!boardChunk || !memoryChunk || boardVersion != version || memoryVersion != version) {
+        auto* memoryChunk = loader.GetChunkOrFail(ChunkType::omap3430Memory, nandMemoryVersion, "N900 memory", memoryVersion);
+        if (!boardChunk || !memoryChunk || boardVersion < 1 || memoryVersion != nandMemoryVersion) {
             loader.NotifyError();
             return;
         }
@@ -354,6 +360,12 @@ struct Omap3430SnapshotCodec {
         boardChunk->GetBuffer(bytes.data(), bytes.size());
         StateReader reader(bytes.data(), bytes.size());
         board(reader, b);
+        b.flash->bootLoadPending = false;
+        if (boardVersion >= 2) value(reader, b.flash->bootLoadPending);
+        b.flash->pendingErase.fill(OmapOneNand::blocks);
+        if (boardVersion >= 3) value(reader, b.flash->pendingErase);
+        for (auto queued : b.flash->pendingErase)
+            if (queued > OmapOneNand::blocks) { loader.NotifyError(); return; }
         if (!reader.complete() || !boardChunk->IsAtEnd()) {
             std::fprintf(stderr, "Nokia N900 board state: %s\n", reader.detail() ? reader.detail() : "invalid length");
             loader.NotifyError();

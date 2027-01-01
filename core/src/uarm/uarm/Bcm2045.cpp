@@ -51,7 +51,7 @@ std::string Bcm2045::State() const {
     if (path.empty()) return "off";
     if (!failure.empty()) return "disconnected: " + failure;
     if (!powered) return "configured; radio off";
-    if (blocked) return "configured; turn Bluetooth off and on in Windows Mobile";
+    if (blocked) return palm ? "configured; turn Bluetooth off and on" : "configured; turn Bluetooth off and on in Windows Mobile";
     return backend.Connected() ? "connected" : "configured";
 }
 
@@ -94,7 +94,8 @@ void Bcm2045::Poll(bool power, uint64_t now) {
                      !uart || pxaUartHostReceiveReady(uart));
     if (!backend.Connected()) {
         ResetLink();
-        failure = "controller disconnected; turn Bluetooth off and on in Windows Mobile";
+        failure = palm ? "controller disconnected; turn Bluetooth off and on"
+                       : "controller disconnected; turn Bluetooth off and on in Windows Mobile";
         blocked = true;
     }
 }
@@ -137,7 +138,8 @@ void Bcm2045::Reply(uint16_t opcode, const uint8_t* params, size_t size) {
     // Leave room for the two raw bytes after the minidriver completion.
     if (replies.size() + 6 + size > maxReplies - 2) {
         ResetLink();
-        failure = "radio reply queue full; turn Bluetooth off and on in Windows Mobile";
+        failure = palm ? "radio reply queue full; turn Bluetooth off and on"
+                       : "radio reply queue full; turn Bluetooth off and on in Windows Mobile";
         blocked = true;
         return;
     }
@@ -194,7 +196,8 @@ void Bcm2045::ProcessFrame() {
             case 0xfc27: Complete(opcode, length == 10 ? success : invalidParameters); return; // Sleep mode
             case 0xfc41: Complete(opcode, length == 8 ? success : invalidParameters); return; // Wi-Fi coexistence
         }
-        if ((opcode & 0xfc00) == 0xfc00) {
+        // Palm sends Write_BD_ADDR to the provider after patching the controller.
+        if ((opcode & 0xfc00) == 0xfc00 && !(palm && opcode == 0xfc01 && length == 6)) {
             Complete(opcode, unknownCommand);
             return;
         }
@@ -203,7 +206,8 @@ void Bcm2045::ProcessFrame() {
     if (!EnsureController()) return;
     if (!backend.Write(frame.data(), frame.size())) {
         ResetLink();
-        failure = "controller send failed; turn Bluetooth off and on in Windows Mobile";
+        failure = palm ? "controller send failed; turn Bluetooth off and on"
+                       : "controller send failed; turn Bluetooth off and on in Windows Mobile";
         blocked = true;
     }
 }

@@ -13,7 +13,7 @@
 // the head (the load) to the branch back, wherever they sit.
 
 enum class PollLoopKind : uint8_t {
-    e2NandReady, e2NandBusy, txNandReady, zaurusI2sTx, treo700pNandReady, treo700pNandBusy, spitzVsyncLow, spitzVsyncHigh
+    e2NandReady, e2NandBusy, txNandReady, zaurusI2sTx, corgiI2sTx, treo700pNandReady, treo700pNandBusy, spitzVsyncLow, spitzVsyncHigh
 };
 
 struct PollLoop {
@@ -48,6 +48,9 @@ constexpr uint32_t kPollLoopTxNandReady[] = {0xe5910000, 0xe3100a40, 0x0afffffc}
 // transmit FIFO (SASR0 TNF, bit 0) before each sample: ldr r3, [r2, #12]; tst r3, #1; beq head.
 // About a tenth of the boot's guest cycles. SASR0 changes only at the I2S scheduler task.
 constexpr uint32_t kPollLoopZaurusI2sTx[] = {0xe592300c, 0xe3130001, 0x0afffffc};
+// The Corgi driver reloads the SASR0 base from a RAM literal on each pass.
+constexpr uint32_t kPollLoopCorgiI2sTx[] = {0xe59f207c, 0xe592300c, 0xe3130001, 0x0afffffb};
+constexpr uint32_t kCorgiI2sLiteralOffset = 8 + (kPollLoopCorgiI2sTx[0] & 0xfff);
 
 // Treo 700p and 755p NAND driver at 20221eec and 20221eb4, the E2's two waits on GPIO 36 (GPLR1 bit 4).
 constexpr uint32_t kPollLoopTreo700pNandReady[] = {0xe5910000, 0xe3100010, 0x0afffffc};
@@ -59,6 +62,7 @@ constexpr PollLoop kPollLoops[] = {
     {PollLoopKind::e2NandBusy, kPollLoopE2NandBusy, 6, 1, 2, 0x8000, true, 0, 500, 0, CpuDelayProfile::e2},
     {PollLoopKind::txNandReady, kPollLoopTxNandReady, 3, 0, 1, 0x40000, false, kNoCounter, 0, 0, CpuDelayProfile::tx},
     {PollLoopKind::zaurusI2sTx, kPollLoopZaurusI2sTx, 3, 3, 2, 1, false, kNoCounter, 0, 0, CpuDelayProfile::zaurus, 12},
+    {PollLoopKind::corgiI2sTx, kPollLoopCorgiI2sTx, 4, 3, 2, 1, false, kNoCounter, 0, 0, CpuDelayProfile::zaurus, 12},
     {PollLoopKind::treo700pNandReady, kPollLoopTreo700pNandReady, 3, 0, 1, 0x10, false, kNoCounter, 0, 0, CpuDelayProfile::treo650},
     {PollLoopKind::treo700pNandBusy, kPollLoopTreo700pNandBusy, 6, 1, 2, 0x10, true, 0, 500, 0, CpuDelayProfile::treo650},
 };
@@ -114,6 +118,7 @@ inline uint32_t pollAfter(const PollLoop &l, uint32_t v, uint32_t passes, uint32
             r[l.value] = v;
             return 0x40000000u | (flags & 0x10000000u);
         case PollLoopKind::zaurusI2sTx:
+        case PollLoopKind::corgiI2sTx:
         case PollLoopKind::treo700pNandReady:
             // tst with an unrotated immediate: Z from the clear bit, C and V kept.
             r[l.value] = v;

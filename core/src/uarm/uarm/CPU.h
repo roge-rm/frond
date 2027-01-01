@@ -21,6 +21,7 @@ constexpr bool cpuModelIsStrongArm(ArmCpuModel model) {
 
 constexpr uint32_t arm610CpuId = 0x41560610;
 constexpr uint32_t arm7100CpuId = 0x41047100;
+constexpr uint32_t arm925tCpuId = 0x54029252;
 constexpr uint32_t sa110CpuId = 0x4401a100;
 constexpr uint32_t sa1100CpuId = 0x4401a11b;
 constexpr uint32_t sa1110CpuId = 0x6901b118;
@@ -175,10 +176,12 @@ void cpuDropPrefetch(ArmCpu*);
 bool cpuArm920PeekStep(ArmCpu*, uint32_t va, uint32_t* word, uint8_t** note, uint8_t* bit);
 // cpuArm920RunExact's progress, for the machine's callbacks during the run: instructions finished, their clocks, and
 // the running instruction's pc, word and CPSR flags (cpu->flags) before it ran. After the run they're the last one's.
-// A callback sets stopAfter to end the run after the running instruction.
+// A callback sets stopAfter to end the run after the running instruction. cpuArm926RunTimedFast keeps in stretch the
+// clocks where an Exact run would start: at its last fetch outside the page memo, or after its last MSR CPSR.
 struct ArmExactRun {
     uint32_t count, accBefore, pc, instr, flags;
     bool stopAfter;
+    uint32_t stretch;
 };
 // Whether cpuArm920RunExact may run the ARM word instr. note is the slot's note bytes (cpuArm920PeekStep), bit its bit;
 // note[2] & bit set means yes without asking again while the slot holds the word.
@@ -433,6 +436,7 @@ constexpr uint32_t cpuLateMaxBudget = (1u << 21) - 1;
 // Counters since late charges started, for benchmark-replay; settles first. False when off.
 struct CpuLateStats {
     uint64_t accesses, inlineRecords, guestRecords, charges, settles, exitSettles, slices, debt, unknownPages, skipped;
+    uint64_t learnedCalls, learnedPrefixes, learnedAccesses;
 };
 bool cpuLateStats(struct ArmCpu *cpu, struct CpuLateStats *out);
 // Empties the hint (a TLB flush, the page table cleared or the control register's C bit changed).
@@ -556,6 +560,11 @@ uint64_t cpuCoreCycles(const ArmCpu* cpu);
 // Take one unmasked interrupt at this boundary, without fetching or executing an instruction.
 bool cpuProcessPendingInterrupts(struct ArmCpu* cpu);
 void cpuArm920EnableWait(ArmCpu*);
+// Fetched code goes with each whole instruction TLB flush. The fetch cache here holds far more than a real
+// one, so a program that reuses an unloaded one's addresses would find its old code.
+void cpuDropCodeWithTlb(ArmCpu*);
+// The guest runs EPOC, not Palm OS: LDR R12, [R9] and LDR PC, [R12] are plain loads to the JIT.
+void cpuSetEpocKernel(ArmCpu*);
 bool cpuArm920BeginWait(ArmCpu*);
 bool cpuArm920Waiting(const ArmCpu*);
 void cpuArm920EndWait(ArmCpu*);

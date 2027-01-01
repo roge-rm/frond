@@ -37,7 +37,7 @@ enum class ScreenSize(val label: String, private val mode: String, private val s
     }
 }
 
-// PROGRAM follows the Zodiac's display orientation or the Zaurus's swivel switch. On other devices it follows the phone.
+// PROGRAM follows the Zodiac's display orientation, the Zaurus's swivel switch or a folding machine's lid. On other devices it follows the phone.
 enum class Orientation(val label: String, val request: Int) {
     PROGRAM("Follow the program", ActivityInfo.SCREEN_ORIENTATION_FULL_USER),
     PHONE("Follow the phone", ActivityInfo.SCREEN_ORIENTATION_FULL_USER),
@@ -53,6 +53,16 @@ enum class Orientation(val label: String, val request: Int) {
             2, 4 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             else -> null
         }
+    }
+}
+
+enum class Autosave(val minutes: Int, val label: String) {
+    OFF(0, "Off"), ONE(1, "Every minute"), FIVE(5, "Every 5 minutes"),
+    TEN(10, "Every 10 minutes"), THIRTY(30, "Every 30 minutes");
+
+    companion object {
+        fun from(value: Any?, fallback: Autosave = OFF): Autosave =
+            entries.firstOrNull { it.minutes.toDouble() == (value as? Number)?.toDouble() } ?: fallback
     }
 }
 
@@ -74,10 +84,13 @@ data class Settings(
     val resume: Boolean = false,
     // A ROM the detection doesn't recognize can be added once a device is chosen (Firmware.Unsupported).
     val allowUnsupportedRoms: Boolean = false,
+    val palmClipboard: Boolean = false,
+    val autosave: Autosave = Autosave.OFF,
 ) {
     // HomeActivity passes these to FrondActivity, which runs in its own process.
     fun putInto(intent: Intent): Intent = intent
         .putExtra(EXTRA_SIZE, size.name)
+        .putExtra(AUTOSAVE, autosave.minutes)
         .putExtra(EXTRA_SMOOTHING, smoothing)
         .putExtra(EXTRA_ORIENTATION, orientation.name)
         .putExtra(EXTRA_SOUND, sound)
@@ -104,7 +117,9 @@ data class Settings(
         private const val EXTRA_DEBUGGER_NETWORK = "debuggerNetwork"
         private const val LINK_NETWORK = "linkNetwork"
         private const val RESUME = "resume"
+        private const val AUTOSAVE = "autosaveMinutes"
         private const val ALLOW_UNSUPPORTED_ROMS = "allowUnsupportedRoms"
+        private const val PALM_CLIPBOARD = "palmClipboard"
 
         // Reads the file again when the other process wrote it: Home and the emulator run in their own
         // processes and both change Sound.
@@ -123,7 +138,9 @@ data class Settings(
                 debuggerNetwork = p.getBoolean(EXTRA_DEBUGGER_NETWORK, false),
                 linkNetwork = linkNetwork(p, context.filesDir),
                 resume = p.getBoolean(RESUME, false),
+                autosave = Autosave.from(p.getInt(AUTOSAVE, 0)),
                 allowUnsupportedRoms = p.getBoolean(ALLOW_UNSUPPORTED_ROMS, false),
+                palmClipboard = p.getBoolean(PALM_CLIPBOARD, false),
             )
         }
 
@@ -172,7 +189,9 @@ data class Settings(
                 .putBoolean(EXTRA_DEBUGGER_NETWORK, settings.debuggerNetwork)
                 .putBoolean(LINK_NETWORK, settings.linkNetwork)
                 .putBoolean(RESUME, settings.resume)
+                .putInt(AUTOSAVE, settings.autosave.minutes)
                 .putBoolean(ALLOW_UNSUPPORTED_ROMS, settings.allowUnsupportedRoms)
+                .putBoolean(PALM_CLIPBOARD, settings.palmClipboard)
                 .apply()
         }
 
@@ -192,7 +211,9 @@ data class Settings(
                 debuggerNetwork = extras.getBoolean(EXTRA_DEBUGGER_NETWORK, saved.debuggerNetwork),
                 linkNetwork = saved.linkNetwork,
                 resume = saved.resume,
+                autosave = Autosave.from(extras.getInt(AUTOSAVE, saved.autosave.minutes)),
                 allowUnsupportedRoms = saved.allowUnsupportedRoms,
+                palmClipboard = saved.palmClipboard,
             )
         }
 

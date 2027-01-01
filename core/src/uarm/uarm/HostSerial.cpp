@@ -32,6 +32,8 @@
 #endif
 #ifndef FROND_BYTE_LINK_ONLY
 #include "pxa_UART.h"
+#include "HostLinkConditions.h"
+#include "../../common/HardwareLab.h"
 #endif
 #include "../../common/sync/SyncManager.h"
 #include "../../common/sync/SyncStream.h"
@@ -385,6 +387,7 @@ static_assert(hostUartCts == PXA_UART_CTS && hostUartDsr == PXA_UART_DSR && host
 namespace {
 class PxaHostUartPort final : public HostUartPort {
    public:
+    void Overrun() { pxaUartReceiveOverrun(uart); }
     explicit PxaHostUartPort(PxaUart* uart) : uart(uart) {}
     bool Attach(Read read, Write write, Active active, Detached detached, void* context) override {
         return pxaUartAttachExternal(uart, read, write, active, nullptr, detached, context);
@@ -408,7 +411,9 @@ class PxaHostUartPort final : public HostUartPort {
 struct HostSerial::Impl {
     Config config;
     HostUartPort* uart{nullptr};
-    std::unique_ptr<HostUartPort> pxaPort;
+    std::unique_ptr<PxaHostUartPort> pxaPort;
+    HostLinkConditions conditions;
+    bool offline{};
     SerialHostRoute route{};
     bool restart{}, window{};
     std::string error;
@@ -432,6 +437,9 @@ struct HostSerial::Impl {
         // The peer honours RTS, like a host port with hardware flow control.
         if (!s.rxSize.load(std::memory_order_relaxed) || !self.uart->WantsInput())
             return UART_CHAR_NONE;
+        auto& lab = frondLab::Current();
+        if (!lab.serialOnline || self.offline || !self.conditions.Ready(lab.nowNs, lab.serialDelayMs))
+            return UART_CHAR_NONE;
         uint8_t byte;
         size_t left;
         {
@@ -443,12 +451,29 @@ struct HostSerial::Impl {
             ++self.consumed;
         }
         if (left == queueBytes / 2) s.Wake();
+        self.conditions.waiting = false;
+        if (lab.serialOverrun && self.pxaPort) {
+            lab.serialOverrun = false;
+            self.pxaPort->Overrun();
+            ++s.rxDiscarded;
+            return UART_CHAR_NONE;
+        }
+        if (HostLinkConditions::Lose(self.conditions.rx, lab.serialLoss)) {
+            ++s.rxDiscarded;
+            return UART_CHAR_NONE;
+        }
         return byte;
     }
     static void Write(uint_fast16_t chr, void* context) {
-        auto* shared = static_cast<Impl*>(context)->shared.get();
+        auto& self = *static_cast<Impl*>(context);
+        auto* shared = self.shared.get();
         if (!shared) return;
         auto& s = *shared;
+        const auto& lab = frondLab::Current();
+        if (!lab.serialOnline || self.offline || HostLinkConditions::Lose(self.conditions.tx, lab.serialLoss)) {
+            ++s.txDropped;
+            return;
+        }
         bool wasEmpty = false;
         if (s.connected) {
             std::lock_guard lock(s.mutex);
@@ -504,6 +529,7 @@ struct HostSerial::Impl {
         if (self.shared) self.DropQueues();
     }
     void DropQueues() {
+        conditions = {};
         DropReceived(SIZE_MAX);
         std::lock_guard lock(shared->mutex);
         shared->ClearTx();
@@ -715,6 +741,8 @@ bool HostSerial::Start(HostUartPort* uart, const Config& config, std::string& er
     impl->restart=false;impl->window=false;
     impl->lastInputs = -1;
     impl->ctsOpen = true;
+    impl->conditions = {};
+    impl->offline = false;
     impl->consumed = impl->receivedAtService = 0;
     impl->worker = startWorker(shared, config.kind, fd, false);
     return true;
@@ -758,6 +786,11 @@ void HostSerial::Service() {
         impl->disableCount = impl->uart->DisableCount();
         impl->receivedAtService = s->received;
     }
+    const auto& lab = frondLab::Current();
+    if (!lab.serialOnline || impl->offline) {
+        impl->DropQueues();
+        impl->offline = !lab.serialOnline;
+    }
     // A closed port has no receiver: bytes from the host are lost, as on a wire.
     // After a close and reopen since the last call, drop the bytes that were
     // already waiting then; later ones may have come after the reopen.
@@ -782,7 +815,9 @@ void HostSerial::Service() {
         if (const auto physical = s->ttyInputs.load(); physical >= 0) lines = physical;
     }
 #endif
-    if (!impl->ctsOpen) lines &= ~hostUartCts;
+    if (!s->rxSize || !lab.serialDelayMs || !impl->uart->ReceiverEnabled()) impl->conditions.waiting = false;
+    if (!impl->ctsOpen || !lab.serialCts) lines &= ~hostUartCts;
+    if (impl->offline) lines = 0;
     const int inputs = s->connected ? lines : 0;
     if (inputs != impl->lastInputs && impl->uart->SetInputs(uint8_t(inputs)))
         impl->lastInputs = inputs;

@@ -86,9 +86,13 @@ private fun SettingsList(model: HomeModel) {
             Choice("Touch controls", s.touchControls, TouchControls.entries, { it.label }) { v ->
                 model.update(s.copy(touchControls = v))
             }
-            Header("Startup", Modifier.padding(top = 16.dp))
+            Header("Machines", Modifier.padding(top = 16.dp))
+            Choice("Autosave", s.autosave, com.rm.frond.Autosave.entries, { it.label }) { v ->
+                model.update(s.copy(autosave = v))
+            }
             SwitchRow("Resume last machine on startup", s.resume) { v -> model.update(s.copy(resume = v)) }
             SwitchRow("Allow unsupported ROMs", s.allowUnsupportedRoms) { v -> model.update(s.copy(allowUnsupportedRoms = v)) }
+            SwitchRow("Share clipboard text with 68k Palms", s.palmClipboard) { v -> model.update(s.copy(palmClipboard = v)) }
             Header("Controller", Modifier.padding(top = 16.dp))
             val machines = model.controllerMachines
             if (machines.isEmpty()) EmptyNote("Add a machine to set its controls.")

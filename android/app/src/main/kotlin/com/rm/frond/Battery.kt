@@ -27,7 +27,10 @@ data class HostBattery(val percent: Int = 100, val charging: Boolean = true)
 data class BatteryInfo(val known: Boolean = false, val supported: Boolean = false, val chargingSupported: Boolean = true) {
     companion object {
         // "unavailable" means no battery setting at all; a trailing " no-charging" means it can't charge.
-        fun parse(reply: String) = BatteryInfo(true, reply != "unavailable", !reply.endsWith(" no-charging"))
+        fun parse(reply: String): BatteryInfo {
+            val flags = MachineControl.batteryFlags(reply)
+            return BatteryInfo(true, flags and 1 != 0, flags and 2 != 0)
+        }
     }
 }
 
@@ -36,12 +39,7 @@ object BatteryText {
     // "max [charging|battery]", "level N [...]" or "host N [...]". Host mode takes the phone's level and charging
     // state. Where the machine can't charge it always says battery.
     fun spec(mode: BatteryMode, level: Int, charging: Boolean, host: HostBattery, chargingSupported: Boolean = true): String {
-        fun word(on: Boolean) = if (on && chargingSupported) "charging" else "battery"
-        return when (mode) {
-            BatteryMode.HOST -> "host ${host.percent.coerceIn(0, 100)} ${word(host.charging)}"
-            BatteryMode.LEVEL -> "level ${level.coerceIn(0, 100)} ${word(charging)}"
-            BatteryMode.MAX -> "max ${word(charging)}"
-        }
+        return MachineControl.battery(mode.arg, level, charging, host.percent, host.charging, chargingSupported)
     }
 
     // The ACTION_BATTERY_CHANGED extras as a host state. A missing level or scale reads as full; plugged (any
@@ -72,6 +70,7 @@ object BatteryText {
 class BatteryControl(
     private val context: Context,
     private val link: ControlLink,
+    private val device: Device,
     private val settings: () -> MachineSettings?,
 ) {
     var info by mutableStateOf(BatteryInfo())
@@ -115,7 +114,8 @@ class BatteryControl(
 
     // Asks until the core answers; the rows stay greyed meanwhile.
     private fun askState() {
-        val reply = link.request("battery-state", timeoutSeconds = 30)
+        val query = MachineControl.request(device, MachineControl.Action.Battery) ?: return
+        val reply = link.request(query.name, timeoutSeconds = 30)
         if (!reply.ok) {
             Log.w(TAG, "battery-state: ${reply.code} ${reply.message}")
             if (reply.code != "closed") post(RETRY_MILLIS) { askState() }
@@ -149,11 +149,12 @@ class BatteryControl(
         val saved = wanted
         val spec = BatteryText.spec(saved.batteryMode, saved.batteryLevel, saved.batteryCharging, host, info.chargingSupported)
         if (spec == sent) return
-        var reply = link.request("battery", spec, timeoutSeconds = 10)
+        val command = MachineControl.request(device, MachineControl.Action.BatterySet, value = spec) ?: return
+        var reply = link.request(command.name, command.argument, timeoutSeconds = 10)
         if (!reply.ok && !stopped) {
             // The core can be busy for a moment; one more try.
             Thread.sleep(500)
-            reply = link.request("battery", spec, timeoutSeconds = 10)
+            reply = link.request(command.name, command.argument, timeoutSeconds = 10)
         }
         if (reply.ok) sent = spec else Log.w(TAG, "battery: ${reply.code} ${reply.message}")
     }

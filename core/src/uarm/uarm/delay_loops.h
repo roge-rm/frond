@@ -10,7 +10,7 @@
 // and compares it or its elapsed ticks with a target. The TG50's also checks a low bound (r4).
 // Matched by these instructions, from the head (the load) to the branch back.
 
-enum class DelayLoopKind : uint8_t { e2, tg50, zire72, zire31, treoIpl, treoTpl, treoDal, h4350Oem, h4350Driver, x51vOem, x51vOal, tungstenC, t3Sync, t3Delay, t3Driver, t3Long, t5Dal, lifeDriveDal };
+enum class DelayLoopKind : uint8_t { e2, tg50, zire72, zire31, treoIpl, treoTpl, treoDal, h4350Oem, h4350Driver, x51vOem, x51vOal, tungstenC, t3Sync, t3Delay, t3Driver, t3Long, t5Dal, lifeDriveDal, treo680Dal, corgiCountdown };
 constexpr uint8_t kNoLow = 0xff;
 
 struct DelayLoop {
@@ -70,6 +70,9 @@ constexpr uint32_t kDelayLoopT5Dal[] = {0xe5951010, 0xe0411004, 0xe1510000, 0x9a
 constexpr uint32_t kDelayLoopLifeDriveDal[] = {0xe1a00000, 0xe59f0000, 0xe5906010, 0xe0460007,
                                                0xe1500004, 0x9a000000, 0xea000000, 0xeafffff7};
 
+// Corgi Linux udelay at c01c0cac: subs r0, r0, #1; bhi head.
+constexpr uint32_t kDelayLoopCorgiCountdown[] = {0xe2500001, 0x8afffffd};
+
 constexpr DelayLoop kDelayLoops[] = {
     {DelayLoopKind::e2, true, kDelayLoopE2, 3, 1, 2, 0, kNoLow, kNoLow, kNoLow, false, CpuDelayProfile::e2},
     {DelayLoopKind::tg50, false, kDelayLoopTg50, 5, 1, 6, 0, 4, 2},
@@ -88,7 +91,10 @@ constexpr DelayLoop kDelayLoops[] = {
     {DelayLoopKind::t3Driver, false, kDelayLoopT3Driver, 4, 2, 3, 0, kNoLow, kNoLow, 1, false, CpuDelayProfile::tungstenT3},
     {DelayLoopKind::t3Long, false, kDelayLoopT3Long, 4, 1, 2, kNoLow, kNoLow, kNoLow, 0, true, CpuDelayProfile::tungstenT3, 16, kNoLow, 0x9000},
     {DelayLoopKind::t5Dal, false, kDelayLoopT5Dal, 4, 1, 5, 0, kNoLow, kNoLow, 4, false, CpuDelayProfile::t5},
+    {DelayLoopKind::treo680Dal, false, kDelayLoopT5Dal, 4, 1, 5, 0, kNoLow, kNoLow, 4, false, CpuDelayProfile::treo680},
     {DelayLoopKind::lifeDriveDal, false, kDelayLoopLifeDriveDal, 8, 6, 0, 4, kNoLow, kNoLow, 7, false, CpuDelayProfile::t5, 16, 0, 0, 2, 1, 6},
+    {DelayLoopKind::corgiCountdown, false, kDelayLoopCorgiCountdown, 2, 0, kNoLow, kNoLow, kNoLow, kNoLow,
+     kNoLow, false, CpuDelayProfile::zaurus},
 };
 
 // What a pass that stays in the loop costs, and in *load what it costs up to the end of its OSCR load. on: the cost model's

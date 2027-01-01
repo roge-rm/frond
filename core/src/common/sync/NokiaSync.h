@@ -1,0 +1,20 @@
+#pragma once
+
+#include "NokiaObex.h"
+#include "SyncMl.h"
+
+namespace frondSync {
+
+inline const std::vector<SyncMlStore>& NokiaSyncStores() {
+    static const std::vector<SyncMlStore> stores{
+        {"./Contacts", {PimKind::contacts}, "text/x-vcard", "2.1"},
+        {"./Calendar", {PimKind::calendar, PimKind::tasks}, "text/x-vcalendar", "1.0"}
+    };
+    return stores;
+}
+
+SyncMlResult SyncNokiaPhone(NokiaObex& link, SyncProfile& profile, const std::string& key,
+                           const std::string& scope, SyncMlServer::Progress progress = {},
+                           std::function<void(const std::string&)> trace = {});
+
+}

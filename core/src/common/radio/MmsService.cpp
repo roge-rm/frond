@@ -16,11 +16,11 @@ using Input = std::string_view;
 // OMA MMS Encapsulation field and message codes, including the WSP short-integer bit.
 constexpr uint8_t contentLocation = 0x83, contentType = 0x84, date = 0x85;
 constexpr uint8_t expiry = 0x88, from = 0x89, messageClass = 0x8a, messageId = 0x8b;
-constexpr uint8_t type = 0x8c, versionField = 0x8d, messageSize = 0x8e, status = 0x92;
-constexpr uint8_t subjectField = 0x96, to = 0x97, transactionField = 0x98;
+constexpr uint8_t type = 0x8c, versionField = 0x8d, messageSize = 0x8e, responseStatus = 0x92;
+constexpr uint8_t deliveryStatus = 0x95, subjectField = 0x96, to = 0x97, transactionField = 0x98;
 constexpr uint8_t sendRequest = 0x80, sendConfirmation = 0x81, notification = 0x82;
 constexpr uint8_t notificationResponse = 0x83, retrieval = 0x84, acknowledge = 0x85;
-constexpr uint8_t mms10 = 0x90, ok = 0x80, rejected = 0x84;
+constexpr uint8_t mms10 = 0x90, ok = 0x80, retrieved = 0x81, rejected = 0x84;
 
 void Text(Bytes& out, std::string_view text) {
     out.insert(out.end(), text.begin(), text.end());
@@ -159,7 +159,7 @@ Bytes JpegPart(const Bytes& multipart) {
 Bytes Confirmation(std::string_view transaction, uint8_t version, std::string_view id) {
     Bytes result{type, sendConfirmation};
     Header(result, transactionField, transaction);
-    result.insert(result.end(), {versionField, version, status, id.empty() ? rejected : ok});
+    result.insert(result.end(), {versionField, version, responseStatus, id.empty() ? rejected : ok});
     if (!id.empty()) Header(result, messageId, id);
     return result;
 }
@@ -259,15 +259,16 @@ bool MmsService::SendJpeg(std::string_view sender, std::string_view receiver, st
 MmsService::Response MmsService::Post(std::string_view sender, const Bytes& request) {
     if (request.size() < 2 || request.size() > maxMessageBytes ||
         request[0] != type) return {400, {}};
-    if (request[1] == notificationResponse) return {200, {}};
+    const bool notice = request[1] == notificationResponse;
     const bool acknowledgement = request[1] == acknowledge;
-    if (!acknowledgement && request[1] != sendRequest) return {400, {}};
+    if (!notice && !acknowledgement && request[1] != sendRequest) return {400, {}};
     Input input(reinterpret_cast<const char*>(request.data() + 2), request.size() - 2);
     std::string transaction, recipient, subject;
-    uint8_t version = mms10;
+    uint8_t version = mms10, disposition = 0;
     uint8_t header;
     while (Take(input, header)) {
         if (header == contentType) {
+            if (notice) return {200, {}};
             if (acknowledgement) return {400, {}};
             if (transaction.empty() || recipient.empty()) break;
             const auto id = Queue(Phone(sender), Phone(recipient), transaction, subject, version,
@@ -278,12 +279,19 @@ MmsService::Response MmsService::Post(std::string_view sender, const Bytes& requ
         const bool valid = header >= 0x80 && Value(input, value) &&
             (header != transactionField || (transaction.empty() && ReadText(value, transaction))) &&
             (header != versionField || (Take(value, version) && version >= 0x90 && version <= 0x93)) &&
+            (header != deliveryStatus || !notice ||
+             (!disposition && value.size() == 1 && Take(value, disposition) && disposition >= 0x80)) &&
             (header != to || (recipient.empty() && EncodedString(value, recipient))) &&
             (header != subjectField || EncodedString(value, subject));
         if (!valid) {
+            if (notice) return {200, {}};
             if (acknowledgement) return {400, {}};
             break;
         }
+    }
+    if (notice) {
+        if (!transaction.empty() && disposition == retrieved) MarkRetrieved(sender, transaction);
+        return {200, {}};
     }
     if (transaction.empty()) return {400, {}};
     if (acknowledgement) {

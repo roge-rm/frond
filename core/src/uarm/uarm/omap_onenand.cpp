@@ -21,9 +21,29 @@ constexpr uint16_t regStartBlock = 0xf24c, regProtection = 0xf24e;
 constexpr uint16_t load = 0x00, loadSpare = 0x13, program = 0x80, programSpare = 0x1a, erase = 0x94;
 constexpr uint16_t lock = 0x2a, lockTight = 0x2c, unlock = 0x23, unlockAll = 0x27;
 constexpr uint16_t accessOtp = 0x65, nandReset = 0xf0, hotReset = 0xf3, readIdentification = 0x90;
+constexpr uint16_t bootLoad = 0xe0;
 
 constexpr unsigned sectorBytes = 512, sectorSpare = 16, sectorsPerPage = OmapOneNand::pageBytes / sectorBytes;
 constexpr uint32_t bootSpareBase = 0x10000, dataMainBase = 0x00400, dataSpareBase = 0x10020;
+
+// Twelve pairs of column and row parity bits per 512-byte sector.
+void mainEcc(const uint8_t* data, uint8_t* dest) {
+    unsigned indexParity = 0;
+    uint8_t columns = 0;
+    for (unsigned i = 0; i < sectorBytes; ++i) {
+        columns ^= data[i];
+        if (__builtin_parity(data[i])) indexParity ^= i << 3;
+    }
+    for (unsigned bit = 0; bit < 8; ++bit)
+        if (columns & (1u << bit)) indexParity ^= bit;
+    const unsigned parity = __builtin_parity(columns);
+    unsigned ecc = 0xffffff;
+    for (unsigned i = 0; i < 12; ++i) {
+        const unsigned odd = (indexParity >> i) & 1;
+        ecc ^= ((odd << 1) | (odd ^ parity)) << (2 * i);
+    }
+    for (unsigned i = 0; i < 3; ++i) dest[i] = ecc >> (8 * i);
+}
 
 bool within(uint32_t offset, unsigned size, uint32_t base, unsigned length) {
     return offset >= base && size <= length && offset - base <= length - size;
@@ -57,7 +77,8 @@ void OmapOneNand::init(uint8_t* raw) {
 OmapOneNand::~OmapOneNand() { nandDestroy(nand); }
 
 void OmapOneNand::reset(bool powerOn) {
-    readId = otpMode = false;
+    pendingErase.fill(blocks);
+    readId = otpMode = bootLoadPending = false;
     status = lastCommand = startBuffer = startBlock = sysConfig2 = 0;
     addresses.fill(0);
     if (powerOn) {
@@ -100,7 +121,7 @@ uint16_t OmapOneNand::readWord(uint32_t word) const {
         case 0xf001: return device;
         case 0xf002: return 0;
         case 0xf003: return pageBytes;
-        case 0xf004: return bootMainBytes;
+        case 0xf004: return bootMainBytes / 2;
         case 0xf005: return 0x0201;
         case regStartBuffer: return startBuffer;
         case regCommand: return lastCommand;
@@ -158,15 +179,29 @@ bool OmapOneNand::readRegisters(uint32_t offset, unsigned size, void* value) con
 bool OmapOneNand::access(uint32_t offset, uint_fast8_t size, bool write, void* value) {
     if (size == 0 || offset >= windowBytes || size > windowBytes - offset) return false;
     auto* bytes = static_cast<uint8_t*>(value);
-    if (write && offset == 0 && size == 2) {
-        const uint16_t word = readHalfword(bytes);
-        if (word == readIdentification) {
-            readId = true;
+    const bool bootWord = size == 2 && !(offset & 1) &&
+        (offset < bootMainBytes || within(offset, size, bootSpareBase, bootSpare.size()));
+    if (write) {
+        const bool finishBootLoad = bootLoadPending && bootWord && readHalfword(bytes) == 0;
+        bootLoadPending = bootWord && readHalfword(bytes) == bootLoad;
+        if (finishBootLoad) {
+            loadBootPage();
             return true;
         }
-        if (word == nandReset) {
-            command(hotReset);
+        if (bootLoadPending) {
+            readId = false;
             return true;
+        }
+        if (offset == 0 && size == 2) {
+            const uint16_t word = readHalfword(bytes);
+            if (word == readIdentification) {
+                readId = true;
+                return true;
+            }
+            if (word == nandReset) {
+                command(hotReset);
+                return true;
+            }
         }
     }
     if (!write && readId && offset < 6 && size <= 6 - offset) {
@@ -229,11 +264,29 @@ bool OmapOneNand::transferPage(bool writing, bool spareOnly) {
     if (writing) {
         if (!spareOnly) std::copy_n(main, count * sectorBytes, flashMain);
         std::copy_n(spare, count * sectorSpare, flashSpare);
+        if (!spareOnly && !(sysConfig1 & 0x200))
+            for (unsigned i = 0; i < count; ++i)
+                mainEcc(flashMain + i * sectorBytes, flashSpare + i * sectorSpare + 8);
         return nandProgramRawPage(nand, page, transfer.data());
     }
     if (!spareOnly) std::copy_n(flashMain, count * sectorBytes, main);
     std::copy_n(flashSpare, count * sectorSpare, spare);
     return true;
+}
+
+void OmapOneNand::loadBootPage() {
+    constexpr unsigned pageMask = (pagesPerBlock - 1) << 2;
+    const unsigned pageInBlock = (addresses[7] & pageMask) >> 2;
+    interrupt = irqMaster | irqRead;
+    status = 0;
+    if (otpMode || !nandReadRawPage(nand, block() * pagesPerBlock + pageInBlock, transfer.data())) {
+        status = error;
+        return;
+    }
+
+    std::copy_n(transfer.data(), pageBytes, mainWindow.data() + dataMainBase);
+    std::copy_n(transfer.data() + pageBytes, spareBytes, dataSpare[0].data());
+    addresses[7] = (addresses[7] & ~pageMask) | (((pageInBlock + 1) << 2) & pageMask);
 }
 
 void OmapOneNand::command(uint16_t value) {
@@ -252,13 +305,45 @@ void OmapOneNand::command(uint16_t value) {
             interrupt |= irqWrite;
             ok = transferPage(true, value == programSpare);
             break;
+        case 0x95: {
+            interrupt |= irqErase;
+            auto next = std::find(pendingErase.begin(), pendingErase.end(), blocks);
+            if (otpMode || protection[block()] != Protection::unlocked) {
+                status |= lockError;
+                ok = false;
+            } else if (next == pendingErase.end()) {
+                ok = false;
+            } else {
+                *next = block();
+                status |= 0x8000;
+            }
+            break;
+        }
         case erase:
             interrupt |= irqErase;
             if (otpMode || protection[block()] != Protection::unlocked) {
                 status |= lockError;
                 ok = false;
             } else {
-                ok = nandEraseRawBlock(nand, block() * pagesPerBlock);
+                for (auto queued : pendingErase) {
+                    if (queued == blocks) break;
+                    if (protection[queued] != Protection::unlocked) {
+                        status |= lockError;
+                        ok = false;
+                    } else if (!nandEraseRawBlock(nand, queued * pagesPerBlock)) {
+                        ok = false;
+                    }
+                }
+                pendingErase.fill(blocks);
+                if (!nandEraseRawBlock(nand, block() * pagesPerBlock)) ok = false;
+            }
+            break;
+        case 0x71:
+            interrupt |= irqRead;
+            ok = !otpMode;
+            for (unsigned i = 0; ok && i < pagesPerBlock; ++i) {
+                ok = nandReadRawPage(nand, block() * pagesPerBlock + i, transfer.data()) &&
+                     std::all_of(transfer.begin(), transfer.end(), [](uint8_t x) { return x == 0xff; });
             }
             break;
         case lock: ok = setProtection(Protection::locked); break;
@@ -270,6 +355,7 @@ void OmapOneNand::command(uint16_t value) {
             break;
         case accessOtp: otpMode = block() == 0; ok = otpMode; break;
         case nandReset:
+            pendingErase.fill(blocks);
             otpMode = false;
             interrupt |= irqReset;
             break;

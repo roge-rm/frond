@@ -28,8 +28,6 @@ struct PocketOutlookCounts : AirSyncCounts {
     std::optional<std::set<std::string>> files;
 };
 
-// The kinds this can sync out of these.
-std::vector<PimKind> PocketOutlookKinds(const std::vector<PimKind>& kinds);
 // Contacts, Tasks, Calendar, Notes: how the log and the profile call it.
 const char* PocketOutlookName(PimKind kind);
 // The handheld's store isn't known to be the one from the last sync, as after a reset, a new partnership or an
@@ -40,21 +38,6 @@ bool PocketOutlookStartAgain(SyncProfile& profile, const std::string& deviceKey,
 // Asks for the lists of these kinds. A connection does that only once, and can then sync each of them in turn. Throws
 // std::runtime_error.
 void PocketOutlookSubscribe(RraClient& handheld, const std::vector<PimKind>& kinds);
-// Throws std::runtime_error when the handheld doesn't have this kind, or doesn't say what it has of it. The connection
-// is still good for the others.
-void PocketOutlookOffered(RraClient& handheld, PimKind kind);
-// One sync of this kind, only with a partnership of our own. After an error the connection is no good any more, and
-// the other kinds need another. Throws std::runtime_error. Each record is stored before the handheld hears of it, so
-// the next sync goes on wherever this one stops. RraRefused means the handheld refused a record for the first time
-// and closed the connection, with everything before that done. Without deletes nothing is deleted on either side.
-// The calendar needs the handheld's TIME_ZONE_INFORMATION in base64. When that's another than the last time, the times
-// in the profile move with the handheld's.
-// Memos go against the notes of the handheld's Notes program. A note with more than typed text is never written or deleted,
-// and one with no text, such as a recording, isn't looked at. The profile's own memos only go to a handheld that memos
-// were chosen for (SyncProfile::PimActionChosen), or as sendMemos says. A handheld without Notes syncs nothing.
-PocketOutlookCounts SyncPocketOutlookRecords(RraClient& handheld, SyncProfile& profile, const std::string& deviceKey, PimKind kind,
-                                             bool deletes = true, const std::string& zone = {}, std::optional<bool> sendMemos = {});
-
 // The memos that sync with this handheld's notes as above, or did or will, and the names in small letters of the ones
 // that are in Frond Sync. The files there leave them alone (ActiveSyncFiles.h). Throws std::runtime_error.
 struct PocketOutlookNotes {

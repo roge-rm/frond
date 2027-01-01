@@ -107,6 +107,7 @@ struct CameraSource;
 // microphone input does the same to the camera.
 void deviceSetCameraSource(Device *, const CameraSource *);
 bool deviceHasCamera(Device *);
+bool deviceCameraNeedsFullRate(const Device *);
 // GPIO7 is high on the charger or with the USB data cable attached.
 void deviceSetZire31UsbCable(Device*, bool attached);
 bool deviceZire31UsbCableAttached(const Device*);
@@ -117,7 +118,10 @@ void deviceDisarmInput(Device *);
 void deviceAudioSleepReset(Device *);
 void deviceAudioAdvance(Device *, uint64_t ns);
 void devicePcmPeriodic(struct Device *dev);
+// Codec periods until one can change something the guest or DMA sees, 1 when the codec doesn't say.
+uint32_t devicePcmQuietPeriods(struct Device *dev);
 void deviceTouch(struct Device *dev, int x, int y);
+struct WM9712L* deviceTosaCodec(struct Device* dev);
 
 bool deviceTaskRequired(struct Device *dev, uint32_t tier);
 
@@ -144,6 +148,7 @@ struct SpitzPowerState;
 bool deviceSetSpitzPower(Device*, const BatteryPower&, bool locked);
 bool deviceSetSpitzBatteryDoorLocked(Device*, bool locked);
 bool deviceGetSpitzPower(const Device*, SpitzPowerState&);
+void deviceSetCorgiHeadphones(Device*, bool in);
 void deviceSetCodecHeadphones(Device*, bool in);
 void deviceSetNxHeadphones(Device*, bool in);
 // The Tungsten C and T3 cradle: GPIO4 low and the USB ID on the codec's ADC.
@@ -192,8 +197,9 @@ std::function<void()> deviceCaptureInput(struct Device *dev);
 
 // Optional virtual H4 controller, native Unix socket. No host adapter ownership.
 class Treo650BootBoard;
-namespace frondRadio { class GsmModem; }
+namespace frondRadio { class GsmModem; class CdmaModem; }
 void deviceAttachTreoRadio(Device*, frondRadio::GsmModem*);
+void deviceAttachTreoRadio(Device*, frondRadio::CdmaModem*);
 class H4350Board;
 class X51vBoard;
 void deviceAttachH4350Bluetooth(Device*, H4350Board&, PxaUart*, GetEmuTime);

@@ -1,4 +1,5 @@
 #include "soc_TungstenT.h"
+#include "radio/GsmModem.h"
 
 #include <algorithm>
 #include <chrono>
@@ -12,10 +13,11 @@
 #include "device_configuration.h"
 #include "patch_dispatch.h"
 #include "syscall_dispatch.h"
+#include "treo600_import.h"
 
 namespace {
 constexpr uint64_t nsPerSecond = 1000000000;
-constexpr unsigned minimumPenMs = 20, minimumKeyMs = 28;
+constexpr unsigned minimumPenMs = 20, minimumKeyMs = 28, optionMs = 60, optionLateMs = 240;
 
 // Indexed by column, then row. Unpopulated slots stay open.
 using KeyMatrix = std::array<KeyId, 15>;
@@ -59,6 +61,22 @@ KeyTable keysFor(DeviceType5 device) {
         case deviceTypePalmZire71: return {zire71Keys.data(), 5, 3};
         case deviceTypePalmTreo600: return {treo600Keys.data(), 8, 6};
         default: return {sliderKeys.data(), 5, 3};
+    }
+}
+
+// Offsets in the NOR of the DAL's doze and of the Thumb address in the idle loop it returns to. The T2's NOR has an
+// unused copy of the DAL at its start.
+struct IdleSites { uint32_t doze, idleReturn; };
+IdleSites idleSitesFor(DeviceType5 device) {
+    switch (device) {
+        case deviceTypeTungstenT: return {0x1a9f0, 0x9495};
+        case deviceTypeTungstenT2: return {0x1fe470, 0x1ed0c1};
+        case deviceTypePalmTungstenE: return {0xa77cc, 0x8136d};
+        case deviceTypePalmZire21: return {0xa2a6c, 0x80bc1};
+        case deviceTypePalmZire71: return {0xa6b64, 0x8137d};
+        // In the ROM its flash unpacks to.
+        case deviceTypePalmTreo600: return {0x952ac, 0x66509};
+        default: return {};
     }
 }
 
@@ -148,7 +166,7 @@ struct SocTungstenT::InfraredPort final : HostInfraredPort {
 
     uint64_t Time() override { return soc.GetTime(); }
     bool SetHooks(const SerialHostHooks* next) override {
-        if (next && (soc.Halted() || soc.serialCheckpoints)) return false;
+        if (next && (soc.Halted() || soc.serialCheckpoints || soc.irKeyboard.Attached() || soc.irKeyboard.Pending())) return false;
         hooks = next ? *next : SerialHostHooks{};
         soc.machine->setSerialHooks(true, next ? &hooks : nullptr);
         return true;
@@ -159,7 +177,7 @@ struct SocTungstenT::InfraredPort final : HostInfraredPort {
     void Kick() override { soc.machine->kickSerial(); }
     bool HostIoPaused() override { return soc.Halted() || soc.serialCheckpoints; }
     bool Sleeping() override { return soc.PowerSleeping(); }
-    bool KeyboardAttached() override { return false; }
+    bool KeyboardAttached() override { return soc.irKeyboard.Attached(); }
 };
 
 // Palm OS runs the NOR from flashVirtualBase once the MMU is on. The NOR past the image is blank.
@@ -170,7 +188,8 @@ SocTungstenT::SocTungstenT(const uint8_t* nor, DeviceType5 device)
     machine = NewMachine();
     ramSize = deviceProfile5(device)->minRam;
     displayConfiguration = deviceConfigurationDisplayConfigForDevice(GetDeviceType(), GetDisplayMode());
-    if (!paceDiscoverZodiac(&paceSites, flashVirtualBase, firmware.data(), norBytes)) paceSites = {};
+    if (board.treo600) unpackedRom = treo600Firmware::RomImage(nor, norBytes);
+    if (!paceDiscoverZodiac(&paceSites, flashVirtualBase, Rom().data(), board.treo600 ? unpackedRom.size() : norBytes)) paceSites = {};
     AttachMachine();
     syscallDispatch = initSyscallDispatch(this);
 }
@@ -202,6 +221,28 @@ void SocTungstenT::AttachMachine(bool checkpoint) {
     machine->setMicrophoneSource(&microphone);
     machine->setMicrophoneFenced(microphoneFences != 0);
     machine->setCameraSource(&camera, microphoneFences != 0);
+    machine->setHeadphones(headphones);
+    machine->setBattery(battery.Percent(), battery.ExternalPower());
+}
+
+bool SocTungstenT::SetHeadphones(bool in) {
+    if (!board.jack) return false;
+    headphones = in;
+    machine->setHeadphones(in);
+    return true;
+}
+
+bool SocTungstenT::SetHoldSwitch(bool on) {
+    if (!board.treo600) return false;
+    machine->setSilent(on);
+    return true;
+}
+
+bool SocTungstenT::SetBattery(const BatteryPower& value) {
+    if (!board.battery) return false;
+    battery = value;
+    machine->setBattery(battery.Percent(), battery.ExternalPower());
+    return true;
 }
 
 void SocTungstenT::SetMicrophoneSource(const AudioInputSource* source) {
@@ -241,12 +282,13 @@ std::function<void()> SocTungstenT::CapturePeripheralInput() {
     std::shared_ptr<SocTungstenT> fence(this, [lifetime](SocTungstenT* soc) {
         if (!lifetime.expired()) soc->FenceMicrophone(false);
     });
-    return [fence, lifetime, previous, edges = keyNextEdge, pen = nextPen, input = nextInput, frame = nextFrame,
+    return [fence, lifetime, previous, edges = keyNextEdge, option = optionSettled, pen = nextPen, input = nextInput, frame = nextFrame,
             remainder = cycleRemainder, lcd = lcdOn] {
         if (lifetime.expired()) return;
         auto& soc = *fence;
         soc.microphoneDisarmPending = previous;
         soc.keyNextEdge = edges;
+        soc.optionSettled = option;
         soc.nextPen = pen;
         soc.nextInput = input;
         soc.nextFrame = frame;
@@ -264,6 +306,31 @@ HostUartPort* SocTungstenT::SerialHostPort() {
 HostInfraredPort* SocTungstenT::InfraredHostPort() {
     if (!infraredPort) infraredPort = std::make_unique<InfraredPort>(*this);
     return infraredPort.get();
+}
+
+void SocTungstenT::AttachKeyboard(bool value) {
+    if (!deviceProfileRuns5(*deviceProfile5(device), DeviceHardware5::infraredKeyboard)) return;
+    if (value && infraredPort && infraredPort->hooks.context) return;
+    irKeyboard.Attach(value);
+}
+
+bool SocTungstenT::KeyboardKey(uint8_t code, bool down) {
+    // A press only reaches a listening receiver; a release always goes, so no key stays held.
+    return (!down || machine->serialMode(true).receive) && irKeyboard.Key(code, down);
+}
+
+// Runs on the 1 ms input poll. A packet is handed over whole, at the keyboard's own pace.
+void SocTungstenT::ServiceKeyboard() {
+    if (!irKeyboard.Pending() || !machine->infraredKeyboardReady()) return;
+    const uint64_t now = GetTime();
+    uint8_t packet[6]{};
+    for (unsigned i = 0; i < 6; ++i) {
+        // 11 bits a byte at 9600 baud.
+        const auto byte = irKeyboard.Read(now + i * 1145834);
+        if (byte > 0xff) return;
+        packet[i] = uint8_t(byte);
+    }
+    machine->receiveInfraredKeyboard(packet);
 }
 
 void SocTungstenT::BeginSerialCheckpoint() {
@@ -366,6 +433,7 @@ std::string SocTungstenT::StopText() const {
 
 void SocTungstenT::SetKey(KeyId key, bool down) {
     if (key == keyInvalid) return;
+    if (key == keyIdHold && board.treo600) return machine->setSilent(down);
     const auto table = keysFor(device);
     const unsigned count = table.rows * table.columns;
     const unsigned slot = std::find(table.keys, table.keys + count, key) - table.keys;
@@ -392,14 +460,25 @@ void SocTungstenT::PumpInput(uint64_t now) {
             keyEventQueue->Pop();
             continue;
         }
-        if (keyNextEdge[event.key] > now) break;
+        // The Treo 600's ROM takes longer to see Option for A and Z, the & and * keys.
+        const bool late = event.key == treoKey(10) || event.key == treoKey(21);
+        const uint64_t settled = optionSettled && late ? optionSettled + (optionLateMs - optionMs) * inputPeriod : optionSettled;
+        if (keyNextEdge[event.key] > now || (event.keyDown && settled > now)) break;
         const auto next = keyEventQueue->Pop();
         if (next.key == jammedKey) continue;
         if (next.key == keyIdPower) {
             powerPopped = true;
             powerPoppedAt = GetTime();
         }
-        keyNextEdge[next.key] = now + minimumKeyMs * inputPeriod;
+        // The Treo 600's driver only counts Option for a key that goes down after it, so that key
+        // waits and is then held for as long.
+        const bool option = board.treo600 && next.keyDown && next.key == treoKey(20);
+        const bool waited = optionSettled && next.keyDown;
+        // Keep the wake key down through the first half second, even if the DSP is still awake.
+        const bool wake = next.keyDown && board.tungstenT && !machine->lcdEnabled();
+        const unsigned holdMs = wake ? 500 : (option || waited ? optionMs : minimumKeyMs);
+        keyNextEdge[next.key] = now + holdMs * inputPeriod;
+        if (next.keyDown) optionSettled = option ? keyNextEdge[next.key] : 0;
         SetKey(next.key, next.keyDown);
     }
     if (!penEventQueue->GetSize() || now < nextPen) return;
@@ -416,6 +495,7 @@ void SocTungstenT::ReleaseInput() {
     for (unsigned slot = 0; slot < table.rows * table.columns; ++slot) SetKey(table.keys[slot], false);
     machine->setPen(0, 0, false);
     keyNextEdge.fill(0);
+    optionSettled = 0;
     jammedKey = keyInvalid;
     nextPen = nextInput = nextFrame = cycleRemainder = 0;
     redraw = true;
@@ -433,6 +513,7 @@ uint64_t SocTungstenT::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
         if (now >= nextInput) {
             PumpInput(now);
             nextInput = now + CoreHz() / 1000;
+            ServiceKeyboard();
         }
         const uint64_t end = std::min({before + wanted, nextInput, ServiceUsb(now)});
         machine->runUntil(end);
@@ -452,6 +533,7 @@ uint32_t* SocTungstenT::GetPendingFrame(uint32_t& first, uint32_t& last) {
     const auto now = machine->cycles();
     if (!redraw && now < nextFrame) return nullptr;
     nextFrame = now + CoreHz() / 120;
+    if (machine->sameFrame(lastFrame) && !redraw) return nullptr;
     lcdOn = machine->readFrame(rgb565.data());
     if (!lcdOn) rgb565.fill(0);
     const unsigned side = board.screen;
@@ -494,6 +576,33 @@ void SocTungstenT::OnSdEject() {
     machine->setSdCard(false);
 }
 
+bool SocTungstenT::SetTreoMessaging(std::shared_ptr<frondRadio::MessagingRouter> router,
+                                    std::shared_ptr<frondRadio::MmsService> mms, std::string_view number,
+                                    frondRadio::MessagingCapabilities capabilities) {
+    return machine->SetTreoMessaging(std::move(router), std::move(mms), number, capabilities);
+}
+
+std::string SocTungstenT::PhoneState() const {
+    auto* modem = machine->phone();
+    if (!modem) return "unavailable";
+    return std::string(modem->Powered() ? "on" : "off") + (modem->SimInserted() ? " in " : " out ") +
+           std::to_string(modem->Signal());
+}
+
+bool SocTungstenT::SetPhonePower(bool on) {
+    if (!machine->phone()) return false;
+    if (machine->phone()->Powered() != on) JamKey(keyIdPower, 2600);
+    return true;
+}
+
+bool SocTungstenT::SetPhoneSim(bool in) { return machine->phone() && machine->phone()->SetSim(in); }
+
+bool SocTungstenT::SetPhoneSignal(unsigned signal) {
+    if (!machine->phone() || signal > 31) return false;
+    machine->phone()->SetSignal(signal);
+    return true;
+}
+
 void SocTungstenT::Reset() {
     auto reset = NewMachine();
     std::memcpy(reset->sdram(), machine->sdram(), ramSize);
@@ -501,10 +610,13 @@ void SocTungstenT::Reset() {
     reset->setWarmReset();
     reset->preserveRtcFrom(*machine);
     reset->setSliderOpen(machine->sliderOpen());
+    reset->setSilent(machine->silent());
+    reset->preservePhoneFrom(*machine, false, true);
     reset->preserveBluetoothFrom(*machine, false);
     if (fast) reset->enableFast();
     DisarmMicrophone();
     machine = std::move(reset);
+    irKeyboard.Reset();
     AttachMachine();
     if (cardInserted) OnSdInsert();
     machine->setSdWriteProtect(sdProtected);
@@ -524,7 +636,14 @@ void SocTungstenT::HardReset() {
 
 bool SocTungstenT::Save() {
     if (Halted() || syscallDispatchInProgress(syscallDispatch)) return false;
-    return savestate->Save(*machine);
+    // The keyboard is only saved while it's in use, so other sessions stay as they were.
+    struct {
+        Omap1510& machine;
+        IrKeyboard& keyboard;
+        void Save(Savestate<ChunkType>& state) { machine.Save(state); if (!keyboard.Idle()) keyboard.Save(state); }
+        void Save(SavestateProbe<ChunkType>& state) { machine.Save(state); if (!keyboard.Idle()) keyboard.Save(state); }
+    } state{*machine, irKeyboard};
+    return savestate->Save(state);
 }
 
 bool SocTungstenT::Load(size_t size, void* data) {
@@ -532,13 +651,21 @@ bool SocTungstenT::Load(size_t size, void* data) {
     auto restored = NewMachine();
     std::memcpy(restored->sdram(), machine->sdram(), ramSize);
     SavestateLoader<ChunkType> loader;
-    if (!loader.Load(data, size, *restored)) return false;
+    IrKeyboard keyboard;
+    struct {
+        Omap1510& machine;
+        IrKeyboard& keyboard;
+        void Load(SavestateLoader<ChunkType>& state) { machine.Load(state); keyboard.Load(state); }
+    } state{*restored, keyboard};
+    if (!loader.Load(data, size, state)) return false;
     if (fast) restored->enableFast();
     const bool checkpoint = RestoringCheckpoint();
+    restored->preservePhoneFrom(*machine, checkpoint, false);
     restored->preserveBluetoothFrom(*machine, checkpoint);
     if (checkpoint) restored->preserveSerialPeerFrom(*machine);
     else DisarmMicrophone();
     machine = std::move(restored);
+    irKeyboard = keyboard;
     AttachMachine(checkpoint);
     cardInserted = machine->sdInserted();
     std::strncpy(cardId, machine->sdIdentity(), sizeof(cardId) - 1);
@@ -562,7 +689,7 @@ bool SocTungstenT::PrepareM68kSupport() {
     const uint32_t first = paceSites.entry, last = paceSites.calloutSyscall + 4;
     std::vector<uint8_t> code(last - first);
     paceMapped = cpuInspectRead(cpu, first, code.data(), uint32_t(code.size())) &&
-                 !std::memcmp(code.data(), firmware.data() + (first - flashVirtualBase), code.size());
+                 !std::memcmp(code.data(), Rom().data() + (first - flashVirtualBase), code.size());
     return paceMapped;
 }
 
@@ -627,6 +754,7 @@ bool SocTungstenT::RunToStop(const uint32_t* stops, unsigned count, bool leave, 
         if (now >= nextInput) {
             PumpInput(now);
             nextInput = now + CoreHz() / 1000;
+            ServiceKeyboard();
             ServiceUsb(now);
         }
         machine->step();
@@ -639,19 +767,17 @@ bool SocTungstenT::RunToStop(const uint32_t* stops, unsigned count, bool leave, 
 // waiting with no timeout gets a nilEvent. EvtWakeup returns to the doze's caller. At most half a second of guest
 // time; false with nothing changed if the code differs or the guest doesn't idle.
 bool SocTungstenT::WakeIdle() {
-    // The DAL that runs: at the start of the T's NOR, further in on the T2 (its NOR has an unused copy at the start).
     // The doze writes IDLECT1, opens IRQs once and returns to the idle loop.
     constexpr uint32_t dozeSize = 0x60;
-    if (!deviceTypeIsTungstenSlider5(device)) return false;
-    const bool t2 = device == deviceTypeTungstenT2;
-    const uint32_t dalBase = flashVirtualBase + (t2 ? 0x1e4080 : 0x480);
-    const uint32_t doze = dalBase + (t2 ? 0x1a3f0 : 0x1a570), idleReturn = dalBase + (t2 ? 0x9034 : 0x9008) + 13;
-    if (guestCall || !paceMapped || Halted() || PowerSleeping() || doze - flashVirtualBase + dozeSize > firmware.size() ||
+    const auto idle = idleSitesFor(device);
+    if (!idle.doze) return false;
+    const uint32_t doze = flashVirtualBase + idle.doze, idleReturn = flashVirtualBase + idle.idleReturn;
+    if (guestCall || !paceMapped || Halted() || PowerSleeping() || doze - flashVirtualBase + dozeSize > Rom().size() ||
         syscallDispatchInProgress(syscallDispatch))
         return false;
     uint8_t code[dozeSize];
     if (!cpuInspectRead(cpu, doze, code, dozeSize) ||
-        std::memcmp(code, firmware.data() + (doze - flashVirtualBase), dozeSize))
+        std::memcmp(code, Rom().data() + (doze - flashVirtualBase), dozeSize))
         return false;
     const uint64_t end = machine->cycles() + CoreHz() / 2;
     bool leave = false;
@@ -662,12 +788,17 @@ bool SocTungstenT::WakeIdle() {
             leave = true;
             continue;
         }
-        // The EvtWakeup entry (an ARM branch) from the Boot table r9 points at, only while it is still the ROM's.
-        uint32_t boot = 0, hook = 0, words[1]{};
+        // The EvtWakeup entry (an ARM branch, or the later ROMs' veneer to Thumb) from the Boot table r9 points at,
+        // only while it is still the ROM's.
+        uint32_t boot = 0, hook = 0, words[3]{};
+        const auto entry = [&] {
+            return (words[0] & 0xff000000) == 0xea000000 ||
+                   (words[0] == 0xe59fc004 && words[1] == 0xe08cc00f && words[2] == 0xe12fff1c);
+        };
         if (!cpuInspectRead(cpu, r[9] - 8, &boot, 4) || !cpuInspectRead(cpu, boot + 0x2e8, &hook, 4) || (hook & 3) ||
-            hook < flashVirtualBase || hook - flashVirtualBase + sizeof(words) > firmware.size() ||
-            !cpuInspectRead(cpu, hook, words, sizeof(words)) || (words[0] & 0xff000000) != 0xea000000 ||
-            std::memcmp(words, firmware.data() + (hook - flashVirtualBase), sizeof(words)))
+            hook < flashVirtualBase || hook - flashVirtualBase + sizeof(words) > Rom().size() ||
+            !cpuInspectRead(cpu, hook, words, sizeof(words)) || !entry() ||
+            std::memcmp(words, Rom().data() + (hook - flashVirtualBase), sizeof(words)))
             return false;
         cpuSetReg(cpu, 15, hook);
         return true;

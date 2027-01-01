@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "CPU.h"
+#include "device/ReplacementGuard.h"
 #include "Defer.h"
 #include "app_launcher.h"
 #include "db_installer.h"
@@ -72,7 +73,7 @@ class NativeDatabase {
         return error == dmErrDatabaseOpen ? DeleteDbResult::open : DeleteDbResult::failed;
     }
 
-    int Install(const uint8_t* bytes, size_t length) {
+    int Install(const uint8_t* bytes, size_t length, frondDevice::ReplacementGuard* guard = nullptr) {
         if (!bytes || length < 78 || length > maxDatabaseBytes) return DB_INSTALL_RESULT_ERR_CORRUPT;
         size_t offset = 0;
         bool callbackFailed = false, deleteFailed = false, running = false;
@@ -96,8 +97,11 @@ class NativeDatabase {
             auto* r = nativeRegisters(cpu);
             if (++callbacks > maxCallbacks) { deleteFailed = true; r[0] = 0; return; }
             const uint32_t database = r[2];
+            // The native callback supplies a local id on internal card zero.
+            if (guard && !guard->Permit(0, database)) { deleteFailed = true; r[0] = 0; return; }
             if (database && database == current) { running = true; r[0] = 0; return; }
             const bool okay = call(0x8148, {database, 0, 0, 0}) == 0;
+            if (guard && okay) guard->deleted = true;
             deleteFailed |= !okay;
             nativeRegisters(cpu)[0] = okay;
         });

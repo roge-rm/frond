@@ -11,9 +11,11 @@ namespace {
     // SDICCON
     constexpr uint32_t cmdStart = 1u << 8, cmdWaitRsp = 1u << 9;
     // SDICSTA
-    constexpr uint32_t cstaRspFin = 1u << 9, cstaTimeout = 1u << 10, cstaSent = 1u << 11, cstaCrc = 1u << 12;
+    constexpr uint32_t cstaOn = 1u << 8, cstaRspFin = 1u << 9, cstaTimeout = 1u << 10, cstaSent = 1u << 11,
+                       cstaCrc = 1u << 12;
     // SDIDCON
-    constexpr uint32_t dconDmaEn = 1u << 15, dconBusyAfterCmd = 1u << 18, dconRxAfterCmd = 1u << 19, dconTxAfterRsp = 1u << 20;
+    constexpr uint32_t dconDmaEn = 1u << 15, dconWide = 1u << 16, dconBusyAfterCmd = 1u << 18, dconRxAfterCmd = 1u << 19,
+                       dconTxAfterRsp = 1u << 20;
     // A change in these (re)starts a transfer: BACMD, RACMD, TARSP, DTST, DatMode and BlkNum.
     constexpr uint32_t dconStartBits = 0x1c7fff;
     // SDIDSTA
@@ -23,6 +25,54 @@ namespace {
     constexpr uint32_t fstaRfHalf = 1u << 7, fstaRfFull = 1u << 8, fstaRfLast = 1u << 9, fstaTfEmpty = 1u << 10,
                        fstaTfHalf = 1u << 11, fstaRfDet = 1u << 12, fstaTfDet = 1u << 13;
     constexpr uint32_t fifoBytes = 64;
+    // Card clocks (SD physical layer): a command, the controller's wait for a response, a block's start and end bits
+    // with its CRC, and the gap and CRC status after a written one. ASSUMPTION "SD response gap": 8 clocks between
+    // a command and its response, where a card may take 2 to 64, and between a response and written data.
+    constexpr uint32_t commandClocks = 48, timeoutClocks = 64, gapClocks = 8, frameClocks = 18, crcStatusClocks = 7;
+    // The slowest card clock a guest can set, in Hz: a 12 MHz crystal, the PLL, HCLK and PCLK at their lowest and
+    // SDIPRE 255.
+    constexpr uint64_t slowestHz = 90;
+}
+
+bool S3cSdi::transferFits() const {
+    if (!active) return step == stepNone || step == stepBusyCheck;
+    if (((regs[sdidcon] >> 12) & 3) < 2 || (!blocksLeft && step != stepProgram)) return false;
+    if (step == stepSend || step == stepProgram) return !receiving() && blockSize && position == blockSize;
+    return position < blockSize && (step == stepNone || (step == stepReceive && receiving()));
+}
+
+bool S3cSdi::timesFit(uint64_t savedNs) const {
+    auto within = [&](uint64_t ns, uint64_t most) { return ns <= savedNs || ns - savedNs <= most; };
+    auto slowest = [](uint64_t n) { return (n * 1000000000 + slowestHz - 1) / slowestHz; };
+    constexpr uint64_t program = S3cSdCardTiming::pageProgramNs;
+    if (lineFree > savedNs || !within(busyUntil, program)) return false;
+    // The longest command has a 136-bit response.
+    if (commandDue != UINT64_MAX && !within(commandDue, slowest(commandClocks + gapClocks + 136))) return false;
+    if (step == stepNone) return true;
+    if (step == stepProgram || step == stepBusyCheck) return within(dataDue, program);
+    // A block waits for the card's last programming first.
+    return within(dataDue, program + S3cSdCardTiming::pageReadNs +
+                               slowest(gapClocks + uint64_t(blockSize) * 8 + frameClocks + crcStatusClocks));
+}
+
+// Guest time n card clocks take.
+uint64_t S3cSdi::clocks(uint64_t n) const {
+    const uint64_t hz = std::max<uint64_t>(1, busHz / ((regs[sdipre] & 0xff) + 1));
+    return (n * 1000000000 + hz - 1) / hz;
+}
+
+uint64_t S3cSdi::blockClocks() const { return blockSize * 8 / (regs[sdidcon] & dconWide ? 4 : 1) + frameClocks; }
+
+void S3cSdi::stopData() {
+    dataDue = UINT64_MAX;
+    step = stepNone;
+    polls = 0;
+}
+
+void S3cSdi::wait(uint8_t what, uint64_t ns) {
+    step = what;
+    dataDue = ns;
+    polls = 0;
 }
 
 void S3cSdi::reset() {
@@ -34,17 +84,20 @@ void S3cSdi::reset() {
 }
 
 void S3cSdi::cardRemoved() {
-    if (!active && !armed) return;
+    busyUntil = 0;
+    // A command under way gets no response now, unless it wanted none.
+    if (commandFlags & cstaRspFin) commandFlags = cstaSent | cstaTimeout;
+    if (!active && !armed && step == stepNone) return;
     // The card stopped answering: the data never comes or goes.
     active = armed = loaded = false;
+    stopData();
     regs[sdidsta] = (regs[sdidsta] & ~(dstaRxOn | dstaTxOn)) | dstaTimeout;
 }
 
 bool S3cSdi::receiving() const { return ((regs[sdidcon] >> 12) & 3) == 2; }
 
 uint32_t S3cSdi::available() const {
-    if (!active) return 0;
-    if (receiving()) return loaded ? std::min(fifoBytes, blockSize - position) : 0;
+    if (!active || position >= blockSize || (receiving() ? !loaded : step != stepNone)) return 0;
     return std::min(fifoBytes, blockSize - position);
 }
 
@@ -61,7 +114,8 @@ uint32_t S3cSdi::fifoStatus() const {
         if (n >= unit) v |= fstaRfDet;
         return v;
     }
-    // The transmit FIFO drains to the card at once, so it's empty with room for what's left of the block.
+    // The transmit FIFO is empty with room for what's left of the block, or full while the block goes to the card.
+    if (!n) return fifoBytes;
     return fstaTfEmpty | fstaTfHalf | (n >= unit ? fstaTfDet : 0);
 }
 
@@ -84,13 +138,73 @@ bool S3cSdi::dmaWants(unsigned bytes) const {
 
 void S3cSdi::finish() {
     active = armed = loaded = false;
+    stopData();
     position = 0;
     regs[sdidsta] = (regs[sdidsta] & ~(dstaRxOn | dstaTxOn)) | dstaFin;
 }
 
-void S3cSdi::loadBlock() {
-    position = 0;
+// The next block to read: after the last one on the line, once the card has it ready. A register's bytes (blocks under
+// 512) aren't in its flash.
+void S3cSdi::receiveBlock() {
+    uint64_t due = std::max(lineFree, busyUntil) + clocks(blockClocks());
+    if (blockSize >= 512) {
+        if (!pageBlock) due += S3cSdCardTiming::pageReadNs;
+        pageBlock = (pageBlock + blockSize / 512) % S3cSdCardTiming::pageBlocks;
+    }
     loaded = false;
+    position = 0;
+    wait(stepReceive, std::max(now, due));
+}
+
+void S3cSdi::sendBlock() {
+    wait(stepSend, std::max({now, lineFree, busyUntil}) + clocks(gapClocks + blockClocks() + crcStatusClocks));
+}
+
+void S3cSdi::advance() {
+    if (commandDue <= dataDue) {
+        if (commandDue == UINT64_MAX) return;
+        now = commandDue;
+        finishCommand();
+        return;
+    }
+    now = dataDue;
+    const uint8_t what = step;
+    stopData();
+    if (what == stepReceive) {
+        lineFree = now;
+        loadBlock();
+        return;
+    }
+    if (what == stepSend) {
+        lineFree = now;
+        if (!card || !card->writeBlock(block, blockSize)) {
+            ++cardErrors;
+            active = false;
+            regs[sdidsta] = (regs[sdidsta] & ~dstaTxOn) | dstaCrcSta;
+            return;
+        }
+        ++blocksWritten;
+        --blocksLeft;
+        // The card programs each page it has all of, and what it has of the last one.
+        pageBlock += std::max(1u, blockSize / 512);
+        if (!blocksLeft || pageBlock >= S3cSdCardTiming::pageBlocks) {
+            pageBlock = 0;
+            busyUntil = now + S3cSdCardTiming::pageProgramNs;
+            wait(stepProgram, busyUntil);
+            return;
+        }
+    }
+    if (what == stepBusyCheck) {
+        // ASSUMPTION "SDI busy finish sets DatFin": the driver waits for DatFin after CMD12 and CMD38 and then clears
+        // BusyFin.
+        regs[sdidsta] |= dstaBusyFin | dstaFin;
+        return;
+    }
+    position = 0;
+    if (!blocksLeft) finish();
+}
+
+void S3cSdi::loadBlock() {
     if (card && card->readBlock(block, blockSize)) {
         loaded = true;
         ++blocksRead;
@@ -106,12 +220,11 @@ void S3cSdi::start() {
     const uint32_t dcon = regs[sdidcon], mode = (dcon >> 12) & 3;
     blocksLeft = dcon & 0xfff;
     blockSize = regs[sdibsize] & 0xfff;
-    position = 0;
+    position = pageBlock = 0;
     loaded = false;
+    stopData();
     if (mode == 1) {
-        // Busy check: the card is never busy. ASSUMPTION "SDI busy finish sets DatFin": the driver waits for
-        // DatFin after CMD12 and CMD38 and then clears BusyFin.
-        regs[sdidsta] |= dstaBusyFin | dstaFin;
+        wait(stepBusyCheck, std::max(now, busyUntil));
         return;
     }
     if (!blocksLeft || !blockSize) {
@@ -119,9 +232,10 @@ void S3cSdi::start() {
         return;
     }
     active = true;
+    lineFree = now;
     if (mode == 2) {
         regs[sdidsta] |= dstaRxOn;
-        loadBlock();
+        receiveBlock();
     } else {
         regs[sdidsta] |= dstaTxOn;
     }
@@ -131,12 +245,12 @@ uint32_t S3cSdi::pop(unsigned bytes) {
     uint32_t value = 0;
     const bool typeB = regs[sdicon] & conByteOrder;
     for (unsigned i = 0; i < bytes; ++i) {
-        if (!active || !receiving() || !loaded) break;
+        if (!active || !receiving() || !loaded || position >= blockSize) break;
         const uint32_t b = block[position++];
         // Type A puts the first byte in bits 7:0, type B in the access's top byte.
         value |= typeB ? b << (8 * (bytes - 1 - i)) : b << (8 * i);
         if (position < blockSize) continue;
-        if (--blocksLeft) loadBlock();
+        if (--blocksLeft) receiveBlock();
         else finish();
     }
     return value;
@@ -145,19 +259,9 @@ uint32_t S3cSdi::pop(unsigned bytes) {
 void S3cSdi::push(unsigned bytes, uint32_t value) {
     const bool typeB = regs[sdicon] & conByteOrder;
     for (unsigned i = 0; i < bytes; ++i) {
-        if (!active || receiving()) break;
+        if (!active || receiving() || step != stepNone || position >= blockSize) break;
         block[position++] = uint8_t(typeB ? value >> (8 * (bytes - 1 - i)) : value >> (8 * i));
-        if (position < blockSize) continue;
-        position = 0;
-        if (card && card->writeBlock(block, blockSize)) {
-            ++blocksWritten;
-        } else {
-            ++cardErrors;
-            active = false;
-            regs[sdidsta] = (regs[sdidsta] & ~dstaTxOn) | dstaCrcSta;
-            break;
-        }
-        if (!--blocksLeft) finish();
+        if (position >= blockSize) sendBlock();
     }
 }
 
@@ -173,12 +277,16 @@ void S3cSdi::command(uint32_t value) {
     uint8_t reply[17] = {};
     bool busy = false;
     const unsigned bits = card ? card->command(uint8_t(value & 0x3f), regs[sdicarg], reply, busy) : 0;
-    regs[sdicsta] = (regs[sdicsta] & ~0x1ffu) | cstaSent;
-    const bool wantsResponse = value & cmdWaitRsp;
-    if (wantsResponse) {
+    // The card has the command and the registers its response from here on, and SDICSTA says so when it ends.
+    regs[sdicsta] = (regs[sdicsta] & ~0x1ffu) | cstaOn;
+    commandFlags = cstaSent;
+    uint64_t length = commandClocks;
+    if (value & cmdWaitRsp) {
         if (!bits) {
-            regs[sdicsta] |= cstaTimeout;
+            commandFlags |= cstaTimeout;
+            length += timeoutClocks;
         } else {
+            length += gapClocks + bits;
             auto word = [&](unsigned at) {
                 return uint32_t(reply[at]) << 24 | uint32_t(reply[at + 1]) << 16 | uint32_t(reply[at + 2]) << 8 | reply[at + 3];
             };
@@ -192,11 +300,18 @@ void S3cSdi::command(uint32_t value) {
                 regs[sdirsp2] = regs[sdirsp3] = 0;
             }
             // RspIndex: the response's command index, 0x3f for a long one.
-            regs[sdicsta] |= cstaRspFin | (bits == 136 ? 0x3fu : reply[0] & 0x3fu);
+            commandFlags |= cstaRspFin | (bits == 136 ? 0x3fu : reply[0] & 0x3fu);
         }
     }
-    // A transfer waiting on the command starts now; it needs the response first when it waits for one.
-    if (armed && (!wantsResponse || bits)) start();
+    commandDue = now + clocks(length);
+}
+
+void S3cSdi::finishCommand() {
+    commandDue = UINT64_MAX;
+    regs[sdicsta] = (regs[sdicsta] & ~cstaOn) | commandFlags;
+    // A transfer waiting on the command starts now, unless the response didn't come.
+    if (armed && !(commandFlags & cstaTimeout)) start();
+    commandFlags = 0;
 }
 
 S3cAccess S3cSdi::read(uint32_t offset, unsigned size, uint32_t& value) {
@@ -220,6 +335,7 @@ S3cAccess S3cSdi::write(uint32_t offset, uint32_t value, unsigned size) {
     }
     if (offset & 3 || offset > 0x40) return S3cAccess::unknown;
     if (size != 4) return S3cAccess::unsupported;
+    polls = 0;
     const unsigned r = offset / 4;
     switch (r) {
         case sdicon:
@@ -228,6 +344,9 @@ S3cAccess S3cSdi::write(uint32_t offset, uint32_t value, unsigned size) {
                 for (unsigned i = sdiccon; i <= sdidsta; ++i) regs[i] = 0;
                 regs[sdidtimer] = 0x10000;
                 active = armed = loaded = false;
+                commandDue = UINT64_MAX;
+                commandFlags = 0;
+                stopData();
                 value &= ~conReset;
             }
             regs[r] = value;
@@ -241,7 +360,7 @@ S3cAccess S3cSdi::write(uint32_t offset, uint32_t value, unsigned size) {
         case sdirsp0: case sdirsp1: case sdirsp2: case sdirsp3: case sdidcnt:
             break;  // read only
         case sdifsta:
-            break;  // FRST and the FIFO fail bits: the FIFO never holds data between accesses
+            break;  // FRST and the FIFO fail bits: the FIFO never fails, and a new transfer empties it
         case sdiccon:
             command(value);
             break;
@@ -256,6 +375,7 @@ S3cAccess S3cSdi::write(uint32_t offset, uint32_t value, unsigned size) {
             const bool dmaOn = !(old & dconDmaEn) && (value & dconDmaEn);
             if (!((old ^ value) & dconStartBits) && !dmaOn && !(idle && old == value)) break;
             active = armed = loaded = false;
+            stopData();
             regs[sdidsta] &= ~(dstaRxOn | dstaTxOn);
             const uint32_t mode = (value >> 12) & 3;
             if (!mode) break;

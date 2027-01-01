@@ -1,5 +1,6 @@
 #include "PalmDb.h"
 
+#include <algorithm>
 #include <cstring>
 
 namespace frondSync {
@@ -167,12 +168,14 @@ bool PalmDb::Read(const uint8_t* data, size_t size, PalmDb& db, std::string& err
         error = "Not a PDB or PRC file: an info block is past the end.";
         return false;
     }
+    // In a list that's in order, an entry at the same offset as the one after it is empty.
+    const bool ordered = std::is_sorted(offsets.begin(), offsets.end());
     for (size_t i = 0; i < count; ++i) {
         if (offsets[i] > size) {
             error = "Not a PDB or PRC file: a record is past the end.";
             return false;
         }
-        // Equal offsets are empty records; the next larger offset ends this one.
+        if (ordered && i + 1 < count && offsets[i + 1] == offsets[i]) continue;
         const uint32_t end = next(offsets[i]);
         db.records[i].data.assign(data + offsets[i], data + end);
     }

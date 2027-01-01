@@ -34,6 +34,7 @@ void vsdReset(struct VSD *vsd, uint32_t nSec);
 void vsdSetInitializationPolls(VSD* vsd, uint8_t polls);
 void vsdEnableSwitchStatus(VSD* vsd);
 void vsdSetWriteProtect(struct VSD *vsd, bool on);
+void vsdSetNoLock(struct VSD *vsd, bool on);  // A card without the password lock commands.
 void vsdSetLegacyMmc(VSD* vsd, bool enabled);
 bool vsdLegacyMmc(const VSD* vsd);
 // A rejected write reports WP_VIOLATION in R1 and has no data phase.

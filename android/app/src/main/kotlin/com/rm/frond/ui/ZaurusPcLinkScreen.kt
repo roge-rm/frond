@@ -91,7 +91,7 @@ internal fun ZaurusPcLinkScreen(model: RunningModel) {
         modifier = Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures {} },
         topBar = {
             TopAppBar(
-                title = { Text(if (pcLink.phone) "Phone files" else "PC Link") },
+                title = { Text(if (pcLink.casio) "Files" else if (pcLink.phone) "Phone files" else "PC Link") },
                 navigationIcon = {
                     if (pcLink.folder.isNotEmpty()) IconButton(pcLink::back, enabled = pcLink.idle) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Parent folder")
@@ -143,13 +143,13 @@ private fun PcLinkEntry(entry: ZaurusPcLink.Entry, pcLink: ZaurusPcLink, delete:
         leadingContent = if (entry.directory) {
             { Icon(painterResource(R.drawable.ic_folder), contentDescription = null) }
         } else null,
-        trailingContent = if (entry.directory && !pcLink.canChange) null else {
+        trailingContent = if (entry.directory && (pcLink.casio || !pcLink.canChange)) null else {
             {
                 Row {
                     if (!entry.directory) TextButton({ pcLink.receive(entry.name) }, enabled = pcLink.idle) {
                         Text("Save…")
                     }
-                    if (pcLink.canChange) TextButton(delete) { Text("Delete…") }
+                    if (pcLink.canChange && !(pcLink.casio && entry.directory)) TextButton(delete) { Text("Delete…") }
                 }
             }
         },

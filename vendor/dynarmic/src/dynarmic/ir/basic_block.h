@@ -147,6 +147,13 @@ public:
     std::vector<std::pair<u32, size_t>> frond_cycles_before;
     /// Frond: the PC of the guest instruction being translated, stamped on each instruction added.
     u32 frond_pc = 0;
+    /// Frond: the ARM64 backend saw a plain MOV ip, sp at this ARM entry.
+    bool frond_learn_call = false;
+    struct FrondLoop {
+        enum Kind { None, Countdown, Checksum } kind = None;
+        u32 count = 0, src = 0, table = 0, sum = 0, index = 0, value = 0;
+    };
+    FrondLoop frond_loop;
     size_t FrondCyclesBefore(u32 pc) const {
         for (const auto& [at, cycles] : frond_cycles_before)
             if (at == pc) return cycles;

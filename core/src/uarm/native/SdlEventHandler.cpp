@@ -1,9 +1,14 @@
 #include "SdlEventHandler.h"
 #include "JornadaKeyboardMapping.h"
+#include "zaurus_collie_keys.h"
+#include "TosaKeyboardMapping.h"
+#include "NokiaS80KeyboardMapping.h"
 #include "NokiaN8x0Soc.h"
 #include "DeviceEmulatorKeys.h"
 
 #include <SDL.h>
+#include "HostInput.h"
+#include "SdlInput.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -77,7 +82,7 @@ namespace {
         }
     }
 
-    KeyId zaurusKeyboardKey(SDL_Scancode scan) {
+    KeyId zaurusKeyboardKey(SDL_Scancode scan, DeviceType5 device) {
         constexpr std::string_view letters[] = {
             "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m",
             "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z"
@@ -118,7 +123,38 @@ namespace {
             default: return keyInvalid;
         }
         const int index = zaurusKeyIndex(name);
-        return index < 0 ? keyInvalid : zaurusArtKey(zaurusArt().keys[index]);
+        return index < 0 ? keyInvalid : zaurusArtKey(zaurusArt().keys[index], device);
+    }
+
+    KeyId collieHostKey(SDL_Scancode scan) {
+        if (scan >= SDL_SCANCODE_A && scan <= SDL_SCANCODE_Z)
+            return zaurus::collieLetterKey('a' + scan - SDL_SCANCODE_A);
+        switch (scan) {
+            case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: return zaurus::collieKeyReturn;
+            case SDL_SCANCODE_ESCAPE: return keyIdBack;
+            case SDL_SCANCODE_BACKSPACE: return zaurus::collieKeyBackspace;
+            case SDL_SCANCODE_TAB: return zaurus::collieKeyTab;
+            case SDL_SCANCODE_SPACE: return zaurus::collieKeySpace;
+            case SDL_SCANCODE_COMMA: return zaurus::collieKeyComma;
+            case SDL_SCANCODE_PERIOD: return zaurus::collieKeyPeriod;
+            case SDL_SCANCODE_APOSTROPHE: return zaurus::collieKeyApostrophe;
+            case SDL_SCANCODE_SLASH: return zaurus::collieKeySlash;
+            case SDL_SCANCODE_LSHIFT: return zaurus::collieKeyShift;
+            case SDL_SCANCODE_RSHIFT: return zaurus::collieKeyRightShift;
+            case SDL_SCANCODE_LALT: case SDL_SCANCODE_RALT: return zaurus::collieKeyFn;
+            case SDL_SCANCODE_F1: return keyIdHard1;
+            case SDL_SCANCODE_F2: return keyIdHard2;
+            case SDL_SCANCODE_F3: return keyIdHard4;
+            case SDL_SCANCODE_F4: case SDL_SCANCODE_APPLICATION: return keyIdHard3;
+            case SDL_SCANCODE_F6: case SDL_SCANCODE_HOME: return keyIdHome;
+            case SDL_SCANCODE_F10: return keyIdPower;
+            case SDL_SCANCODE_UP: return keyIdUp;
+            case SDL_SCANCODE_DOWN: return keyIdDown;
+            case SDL_SCANCODE_LEFT: return keyIdLeft;
+            case SDL_SCANCODE_RIGHT: return keyIdRight;
+            case SDL_SCANCODE_INSERT: return zaurus::collieKeyOk;
+            default: return keyInvalid;
+        }
     }
 
     KeyId zaurusControllerKey(const SDL_Keysym& key) {
@@ -144,8 +180,11 @@ namespace {
     }
 
     // Enter is Select, or on a device with an analogue stick (the Zodiac, which has no Select) the stick's press.
+    // F6 is Home, or the LifeDrive's rotate button, as its Home is F1.
     KeyId hostKey(SDL_Keycode keysym, const DeviceControlProfile& controls) {
         const KeyId key = mapKey(keysym);
+        if (key == keyIdHome && controls.style == DeviceControlStyle::lifeDrive) return keyIdCameraRotate;
+        if (key == keyIdVoice && controls.style == DeviceControlStyle::zire71) return keyIdCapture;
         return key == keyIdSelect && hasStick(controls) ? keyIdStickPress : key;
     }
 
@@ -220,6 +259,8 @@ bool SdlEventHandler::ReplayKey(KeyId key, bool down) {
     if (key != keyIdPower) {
         if (deviceTypeIsSibo5(soc->GetDeviceType())) {
             if (siboKeyIndex(key, soc->GetDeviceType()) < 0) return false;
+        } else if (deviceArt(soc->GetDeviceType()) == DeviceArt::collie) {
+            if (!zaurus::collieScan(key)) return false;
         } else if (deviceTypeIsJornada5(soc->GetDeviceType())) {
             const bool is820 = soc->GetDeviceType() == deviceTypeHpJornada820;
             if ((!is820 || (key != jornada820PointerLeft && key != jornada820PointerRight)) &&
@@ -291,7 +332,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                 break;
 
             case SDL_MOUSEBUTTONDOWN:
-                if (event.button.which == SDL_TOUCH_MOUSEID) break;
+                if (frondInput::Pointer(event).duplicate) break;
                 if (soc->GetDeviceType() == deviceTypeHpJornada820 && RouteJornada820Button(event.button, true)) break;
                 if (Geofox() && event.button.button == SDL_BUTTON_RIGHT) {
                     MapPointer(event.button.x, event.button.y);
@@ -348,7 +389,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                 break;
 
             case SDL_MOUSEBUTTONUP:
-                if (event.button.which == SDL_TOUCH_MOUSEID) break;
+                if (frondInput::Pointer(event).duplicate) break;
                 if (soc->GetDeviceType() == deviceTypeHpJornada820 && RouteJornada820Button(event.button, false)) break;
                 if (Geofox() && event.button.button == SDL_BUTTON_RIGHT) {
                     if (pointerMenu) {
@@ -386,7 +427,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                 break;
 
             case SDL_MOUSEMOTION:
-                if (event.motion.which == SDL_TOUCH_MOUSEID) break;
+                if (frondInput::Pointer(event).duplicate) break;
                 if (soc->GetDeviceType() == deviceTypeHpJornada820 && !pointerKey && !padPointer) {
                     soc->PointerMoveBy(event.motion.xrel, event.motion.yrel);
                     break;
@@ -422,6 +463,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
 
             case SDL_KEYDOWN: {
                 const bool hp360lx = soc->GetDeviceType() == deviceTypeHp360lx;
+                const bool collie = deviceArt(soc->GetDeviceType()) == DeviceArt::collie;
                 const bool jornada820 = soc->GetDeviceType() == deviceTypeHpJornada820;
                 const bool jornada = jornada820 || jornada720Keyboard(soc->GetDeviceType());
                 const bool sibo = deviceTypeIsSibo5(soc->GetDeviceType());
@@ -429,6 +471,11 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                 const auto* profile = deviceProfile5(soc->GetDeviceType());
                 const bool e3g = profile && profile->board == DeviceBoard5::intelE3g;
                 const bool geos = e3g || (profile && profile->board == DeviceBoard5::elanSc400);
+                const bool nokiaS80 = deviceTypeIsNokiaS80v25(soc->GetDeviceType());
+                if (!shortcutSink && controlView.fold && event.key.keysym.scancode == SDL_SCANCODE_F11) {
+                    if (!event.key.repeat) soc->SetFoldOpen(!controlView.fold->open);
+                    break;
+                }
                 if (!shortcutSink && (geos || (profile && profile->board == DeviceBoard5::rita)) &&
                     event.key.keysym.scancode == SDL_SCANCODE_F11) {
                     if (!event.key.repeat) {
@@ -449,8 +496,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                 if (shortcutSink && !(sibo && event.key.keysym.scancode == SDL_SCANCODE_F11)) {
                     if (const auto name = shortcutName(event.key.keysym.sym, event.key.keysym.mod, soc->KeyboardAttached(),
                                                        controlView.zaurus.has_value() || controlView.deviceEmulator.has_value() || revo || hp360lx || sibo ||
-                                                       h4350 || jornada || geos ||
-                                                       deviceTypeIsClieUx5(soc->GetDeviceType()))) {
+                                                       h4350 || jornada || geos || collie || nokiaS80 || deviceTypeIsClieUx5(soc->GetDeviceType()))) {
                         if (!event.key.repeat) shortcutSink(*name);
                         break;
                     }
@@ -492,7 +538,8 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                     ? tungstenCHostKey(event.key.keysym) : TungstenCHostKey{};
                 KeyId modifier = keyInvalid;
                 if (!builtIn) {
-                    if (controlView.zaurus) builtIn = zaurusKeyboardKey(scan);
+                    if (soc->GetDeviceType() == deviceTypeTosa) builtIn = tosaKeyboardKey(scan);
+                    else if (controlView.zaurus) builtIn = zaurusKeyboardKey(scan, soc->GetDeviceType());
                     else if (soc->GetDeviceType() == deviceTypePsionNetPad) builtIn = netPadHostKey(scan);
                     else if (revo) {
                         const bool recorder = controlView.revo && revoHasRecorder(*controlView.revo);
@@ -502,7 +549,9 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                     else if (sibo) builtIn = siboHostKey(scan, soc->GetDeviceType(),
                                                         controlView.sibo == SiboVariant::workaboutLaser);
                     else if (hp360lx) builtIn = hp360lxHostKey(event.key.keysym);
+                    else if (nokiaS80) builtIn = nokiaS80HostKey(scan, !controlView.fold || controlView.fold->open);
                     else if (jornada) builtIn = jornadaHostKey(scan, jornada820);
+                    else if (collie) builtIn = collieHostKey(scan);
                     else if (controlView.deviceEmulator) builtIn = FallbackKey(event.key.keysym);
                     else if (h4350) {
                         builtIn = h4350HostKey(event.key.keysym);
@@ -516,6 +565,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                     } else if (treo.key) {
                         builtIn = treo.key;
                         if (treo.option) modifier = treoKey(20);
+                        else if (treo.shift) modifier = treoKey(30);
                     }
                     else builtIn = builtInKeyboardKey(*inputControls, scan);
                 }
@@ -534,7 +584,10 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                     break;
                 }
                 const KeyId key = FallbackKey(event.key.keysym);
-                if (key >= keyIdFunction && !(revo && key >= keyIdKeyboard) && !hasKey((*inputControls), key)) break;
+                // The LifeDrive's voice and rotate buttons are on its side, so they aren't drawn.
+                const bool side = (key == keyIdCameraRotate || key == keyIdVoice) &&
+                                  inputControls->style == DeviceControlStyle::lifeDrive;
+                if (key >= keyIdFunction && !side && !(revo && key >= keyIdKeyboard) && !hasKey((*inputControls), key)) break;
                 if (stickKeyBit(key) && hasStick(*inputControls)) {
                     stickKeys |= stickKeyBit(key);
                     UpdateStick();
@@ -684,7 +737,7 @@ bool SdlEventHandler::RouteIpaqUsbInput(const SDL_Event& event) {
         !(event.key.keysym.mod & KMOD_RESERVED)) {
         const auto scan = event.key.keysym.scancode;
         // SDL scancodes for the boot keyboard's supported keys are the USB HID usages.
-        if (scan < 4 || (scan > 0x65 && (scan < 0xe0 || scan > 0xe7))) return false;
+        if (!frondInput::HostInput::bootKeyboard(scan)) return false;
         if (!event.key.repeat) dock.KeyboardKey(uint8_t(scan), event.type == SDL_KEYDOWN);
         return true;
     }
@@ -692,13 +745,13 @@ bool SdlEventHandler::RouteIpaqUsbInput(const SDL_Event& event) {
         usbMouseButtons = 0;
         return false;
     }
-    if (event.type == SDL_MOUSEMOTION && event.motion.which != SDL_TOUCH_MOUSEID) {
+    if (event.type == SDL_MOUSEMOTION && !frondInput::Pointer(event).duplicate) {
         dock.Mouse(usbMouseButtons, std::clamp(event.motion.xrel, -127, 127),
                    std::clamp(event.motion.yrel, -127, 127));
         return true;
     }
     if ((event.type != SDL_MOUSEBUTTONDOWN && event.type != SDL_MOUSEBUTTONUP) ||
-        event.button.which == SDL_TOUCH_MOUSEID) return false;
+        frondInput::Pointer(event).duplicate) return false;
     const uint8_t bit = event.button.button == SDL_BUTTON_LEFT ? 1
         : event.button.button == SDL_BUTTON_RIGHT ? 2
         : event.button.button == SDL_BUTTON_MIDDLE ? 4 : 0;
@@ -723,6 +776,10 @@ void SdlEventHandler::SetView(DeviceControlView controlView, float scale) {
     if (controlView.deviceEmulator) {
         width = controlView.deviceEmulator->screenWidth;
         height = controlView.deviceEmulator->screenHeight;
+    }
+    if (controlView.fold) {
+        width = controlView.fold->width;
+        height = controlView.fold->height;
     }
     if (followsDevice) {
         shownControls = &deviceControls(soc->GetDeviceType(), controlView);
@@ -880,7 +937,7 @@ KeyId SdlEventHandler::ControlAt(int x, int y, KeyId* also) const {
     }
     if (controlView.zaurus && !controlView.bare) {
         const int index = zaurusKeyAt(zaurusDeviceLayout(ScreenWidth(), ScreenHeight(), *controlView.zaurus, scale), x, y);
-        return index < 0 ? keyInvalid : zaurusArtKey(zaurusArt().keys[index]);
+        return index < 0 ? keyInvalid : zaurusArtKey(zaurusArt().keys[index], soc->GetDeviceType());
     }
     if (controlView.revo && !controlView.bare) {
         const int index = revoKeyAt(revoDeviceLayout(controlView.keyboard, scale, *controlView.revo), x, y);
@@ -1001,10 +1058,11 @@ bool SdlEventHandler::SliderGripAt(int x, int y) const {
     const auto panel = ScreenRect();
     int top = panel.y + panel.h, height = 18;
     if (shownControls->sliderHeight) {
-        // The Zire 71's lip under the keys, and the base below it once it's out.
+        // The Zire 71's lip under the keys, and the base below it round the shutter once it's out.
         const int strip = deviceControlsHeight(*shownControls, ScreenWidth(), controlView);
         if (controlView.sliderOpen) height += shownControls->sliderHeight;
         top += (strip - height) * scale;
+        if (ControlAt(x, y)) return false;
     }
     return std::abs(x - (panel.x + panel.w / 2)) < 48 * scale &&
            y >= top && y < top + height * scale;
@@ -1350,7 +1408,6 @@ void SdlEventHandler::UpdateStick() {
     if (now == stick) return;
     stick = now;
     soc->AnalogStick(stick.x, stick.y);
-    redrawRequested = true;
 }
 bool SdlEventHandler::Rumble(bool on, uint64_t nowUsec) {
     controllers->SetRumble(on);

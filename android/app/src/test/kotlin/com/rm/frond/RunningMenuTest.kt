@@ -17,10 +17,25 @@ class RunningMenuTest {
         assertEquals("Silent", rows.first { it.id == RunningMenu.Id.HOLD }.label)
         assertFalse(rows.first { it.id == RunningMenu.Id.KEYBOARD }.enabled)
         assertTrue(treo.sdWriteProtection)
+        for (id in listOf("palm-treo680", "palm-treo700p", "palm-treo755p", "palm-centro")) {
+            val menu = rows(Device.byId(id)!!, RunningMenu.State(phonePowered = true))
+            assertEquals("On", menu.first { it.id == RunningMenu.Id.PHONE }.value)
+        }
+        val treo600 = rows(Device.byId("palm-treo-600")!!, RunningMenu.State(phonePowered = false))
+        assertEquals("Silent", treo600.first { it.id == RunningMenu.Id.HOLD }.label)
+        assertEquals("Off", treo600.first { it.id == RunningMenu.Id.PHONE }.value)
+        assertFalse(treo600.any { it.id == RunningMenu.Id.KEYBOARD })
         assertEquals(RunningSheets.Sheet.CONNECTIONS, RunningSheets.menuSheet(RunningMenu.Id.PHONE))
         assertEquals(PhoneRadio(false, false, 17), PhoneRadio.parse("off out 17"))
         assertEquals(PhoneRadio(true, null, 0), PhoneRadio.parse("on - 0"))
         assertNull(PhoneRadio.parse("on in 32"))
+    }
+    @Test fun pSeriesPhoneControls() {
+        for (id in listOf("sonyericsson-p800", "sonyericsson-p900", "sonyericsson-p910")) {
+            val phone = checkNotNull(Device.byId(id)) { id }
+            assertTrue(phone.phoneRadio && !phone.phoneRadioSwitch)
+            assertEquals("Off", rows(phone, RunningMenu.State(phonePowered = false)).first { it.id == RunningMenu.Id.PHONE }.value)
+        }
     }
     private fun ids(device: Device) = rows(device).map { it.id }
 
@@ -31,17 +46,25 @@ class RunningMenuTest {
         )
         for (device in Device.entries) {
             assertEquals(device.id, fixed, ids(device).filter { it in fixed })
-            assertEquals(device.id, device.zaurus, RunningMenu.Id.PC_LINK in ids(device))
+            assertEquals(device.id, device.group == "Sharp" || device.id == "casio-be300", RunningMenu.Id.PC_LINK in ids(device))
         }
     }
 
+    @Test fun casioFiles() {
+        val device = Device.entries.first { it.id == "casio-be300" }
+        val files = rows(device).single { it.id == RunningMenu.Id.PC_LINK }
+        assertEquals("Files…", files.label)
+        assertTrue(files.enabled)
+        assertFalse(rows(device, RunningMenu.State(busy = true)).single { it.id == RunningMenu.Id.PC_LINK }.enabled)
+    }
+
     @Test fun updateModeIsAZaurusRowGreyedWithoutIt() {
-        for (d in Device.entries.filter { !it.zaurus }) assertFalse(d.id, RunningMenu.Id.UPDATE_MODE in ids(d))
-        for (d in Device.entries.filter { it.zaurus }) {
+        for (d in Device.entries.filter { !it.zaurus || it.zaurusTosa }) assertFalse(d.id, RunningMenu.Id.UPDATE_MODE in ids(d))
+        for (d in Device.entries.filter { it.zaurus && !it.zaurusTosa }) {
             fun row(s: RunningMenu.State) = rows(d, s).first { it.id == RunningMenu.Id.UPDATE_MODE }
             assertFalse(d.id, row(RunningMenu.State()).enabled)
             assertFalse(d.id, row(RunningMenu.State(zaurusUpdateMode = false)).enabled)
-            assertTrue(d.id, row(RunningMenu.State(zaurusUpdateMode = true)).enabled)
+            assertEquals(d.id, !d.zaurusPoodle, row(RunningMenu.State(zaurusUpdateMode = true)).enabled)
             assertFalse(d.id, row(RunningMenu.State(zaurusUpdateMode = true, busy = true)).enabled)
         }
     }
@@ -57,6 +80,20 @@ class RunningMenuTest {
         assertFalse(row(free.copy(zaurusUsbDriveAttached = true)).enabled)
         for (mode in ZaurusUsbMode.entries.filter { it != ZaurusUsbMode.OFF })
             assertFalse(row(free.copy(zaurusUsbCable = mode)).enabled)
+    }
+
+    @Test fun tosaPcLinkCanOpenWithAnExternalUsbDrive() {
+        val device = Device.byId(Device.ZAURUS_TOSA_ID)!!
+        val state = RunningMenu.State(zaurusUsbCable = ZaurusUsbMode.OFF, zaurusUsbDriveAttached = true)
+        val pcLink = rows(device, state).first { it.id == RunningMenu.Id.PC_LINK }
+        assertTrue(pcLink.enabled)
+        assertNull(pcLink.value)
+        assertTrue(RunningMenu.Id.NETWORK in ids(device))
+    }
+
+    @Test fun tosaOffersHardReset() {
+        val device = Device.byId(Device.ZAURUS_TOSA_ID)!!
+        assertTrue(rows(device, RunningMenu.State()).first { it.id == RunningMenu.Id.HARD_RESET }.enabled)
     }
 
     // The rx1950 (Windows CE) has its own hard reset, a clean boot, so the row is there and on.
@@ -80,13 +117,14 @@ class RunningMenuTest {
         assertTrue(RunningMenu.Id.SYNC_MANAGER in ids(revo))
     }
 
-    @Test fun pSeriesOffersCableFilesInSyncManager() {
+    @Test fun pSeriesSyncsAndOffersCableFilesInSyncManager() {
         for (model in listOf("p800", "p900", "p910")) {
             val phone = Device.byId("sonyericsson-$model")!!
             assertEquals(SyncProtocol.PC_LINK, SyncProtocol.forDevice(phone))
             assertEquals("symbian", SyncProtocol.deviceKind(SyncProtocol.forDevice(phone)))
             assertTrue(RunningMenu.Id.SYNC_MANAGER in ids(phone))
-            assertFalse(SyncProtocol.startsFromBar(phone))
+            assertTrue(SyncProtocol.startsFromBar(phone))
+            assertEquals("phone-sync", SyncProtocol.forDevice(phone)?.startCommand)
             assertFalse(RunningMenu.Id.PC_LINK in ids(phone))
         }
     }
@@ -146,11 +184,13 @@ class RunningMenuTest {
 
     // Hardware a device doesn't have isn't listed; what it has and Frond runs works, with no note.
     @Test fun absentHardwareIsHidden() {
+        // These machines configure mobile data in the guest.
+        val guestNetwork = setOf("palm-tungsten-w", "nokia-9300", "nokia-9300i", "nokia-9500")
         for (device in Device.entries) {
             val byId = rows(device, RunningMenu.State(keyboard = false, network = NetworkMode.DISABLED)).associateBy { it.id }
             assertEquals(device.id, device.has(Device.INFRARED_KEYBOARD), RunningMenu.Id.KEYBOARD in byId)
             assertEquals(device.id, device.has(Device.MICROPHONE), RunningMenu.Id.MICROPHONE in byId)
-            assertEquals(device.id, device.has(Device.NETWORK) && device.id != "palm-tungsten-w", RunningMenu.Id.NETWORK in byId)
+            assertEquals(device.id, device.has(Device.NETWORK) && device.id !in guestNetwork, RunningMenu.Id.NETWORK in byId)
             for (id in listOf(RunningMenu.Id.KEYBOARD, RunningMenu.Id.MICROPHONE, RunningMenu.Id.NETWORK))
                 byId[id]?.let { assertEquals(device.id, it.enabled, it.note == null) }
         }
@@ -186,12 +226,15 @@ class RunningMenuTest {
     }
 
     @Test fun zaurusHasNoInfraredKeyboardOrNetworkRow() {
-        val zaurus = Device.entries.filter { it.zaurus }
-        assertEquals(4, zaurus.size)
+        val zaurus = Device.entries.filter { it.zaurus && !it.zaurusTosa }
+        assertEquals(9, zaurus.size)
         for (device in zaurus) {
             val ids = rows(device, RunningMenu.State()).map { it.id }
             assertFalse(device.id, RunningMenu.Id.KEYBOARD in ids || RunningMenu.Id.NETWORK in ids)
-            assertTrue(device.id, device.serialAbsent && device.usb && device.network && !device.has(Device.NETWORK))
+            assertTrue(device.id, device.usb && !device.has(Device.NETWORK))
+            val spitz = !device.zaurusCorgi && !device.zaurusPoodle
+            assertEquals(device.id, spitz, device.serialAbsent)
+            assertEquals(device.id, spitz, device.network)
         }
     }
 
@@ -230,6 +273,8 @@ class RunningMenuTest {
     @Test fun screenshotNamesAreFileSafe() {
         assertEquals("Frond Palm TX 20261107-133000.png", RunningMenu.screenshotName("Palm TX", "20261107-133000"))
         assertEquals("Frond a_b 1.png", RunningMenu.screenshotName("a/b", "1"))
+        assertEquals("Frond Dan's Palm_ 1.png", RunningMenu.screenshotName("Dan's Palm..", "1"))
+        assertEquals("Frond a_b.c 1.png", RunningMenu.screenshotName("a...b.c", "1"))
         assertEquals("Frond Palm 1.png", RunningMenu.screenshotName(" ", "1"))
     }
 }

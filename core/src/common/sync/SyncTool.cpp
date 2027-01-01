@@ -101,10 +101,12 @@ int main(int argc, char** argv) {
         if (!info) return Fail("There is no profile called " + args[1] + ".");
         return library.RenameProfile(info->id, args[2], error) ? 0 : Fail(error);
     }
-    if (command == "delete" && args.size() == 2) {
+    // Changes that wait for a decision are only dropped, or left behind, when that's asked for.
+    const bool anyway = args.size() > 2 && args.back() == "--anyway";
+    if (command == "delete" && args.size() == (anyway ? 3 : 2)) {
         const auto info = library.FindProfile(args[1]);
         if (!info) return Fail("There is no profile called " + args[1] + ".");
-        return library.DeleteProfile(info->id, error) ? 0 : Fail(error);
+        return library.DeleteProfile(info->id, error, anyway) ? 0 : Fail(error);
     }
     if (command == "devices" && args.size() == 1) {
         for (const auto& a : library.Assignments()) {
@@ -116,12 +118,12 @@ int main(int argc, char** argv) {
         }
         return 0;
     }
-    if (command == "assign" && args.size() == 3) {
+    if (command == "assign" && args.size() == (anyway ? 4 : 3)) {
         const auto info = library.FindProfile(args[2]);
         if (!info) return Fail("There is no profile called " + args[2] + ".");
-        return library.Assign(args[1], info->id, error) ? 0 : Fail(error);
+        return library.Assign(args[1], info->id, error, {}, anyway) ? 0 : Fail(error);
     }
-    if (command == "unassign" && args.size() == 2) return library.Unassign(args[1], error) ? 0 : Fail(error);
+    if (command == "unassign" && args.size() == (anyway ? 3 : 2)) return library.Unassign(args[1], error, anyway) ? 0 : Fail(error);
     if (command == "install" && args.size() >= 3) {
         std::string device;
         std::vector<std::string> files;
@@ -140,7 +142,7 @@ int main(int argc, char** argv) {
                 std::cerr << path << ": can't be read" << std::endl, ++failed;
                 continue;
             }
-            if (!profile.QueueInstall(device, name, file, item, error, IsCabFileName(name) ? "cab" : "ram")) {
+            if (!profile.QueueInstall(device, name, file, item, error, InstallTarget(name))) {
                 std::cerr << path << ": " << error << std::endl, ++failed;
                 continue;
             }

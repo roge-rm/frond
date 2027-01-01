@@ -66,14 +66,16 @@ LinkTarget WriteMemoryLinkTarget(size_t bitsize) {
     UNREACHABLE();
 }
 
-LinkTarget WrappedReadMemoryLinkTarget(size_t bitsize) {
+LinkTarget WrappedReadMemoryLinkTarget(EmitContext& ctx, size_t bitsize) {
+    // Frond: called once the whole block is allocated, for its deferred code.
+    const bool gpr = ctx.conf.frond_page_guard_config && !ctx.reg_alloc.UsedFprs();
     switch (bitsize) {
     case 8:
-        return LinkTarget::WrappedReadMemory8;
+        return gpr ? LinkTarget::FrondWrappedReadMemory8Gpr : LinkTarget::WrappedReadMemory8;
     case 16:
-        return LinkTarget::WrappedReadMemory16;
+        return gpr ? LinkTarget::FrondWrappedReadMemory16Gpr : LinkTarget::WrappedReadMemory16;
     case 32:
-        return LinkTarget::WrappedReadMemory32;
+        return gpr ? LinkTarget::FrondWrappedReadMemory32Gpr : LinkTarget::WrappedReadMemory32;
     case 64:
         return LinkTarget::WrappedReadMemory64;
     case 128:
@@ -82,14 +84,16 @@ LinkTarget WrappedReadMemoryLinkTarget(size_t bitsize) {
     UNREACHABLE();
 }
 
-LinkTarget WrappedWriteMemoryLinkTarget(size_t bitsize) {
+LinkTarget WrappedWriteMemoryLinkTarget(EmitContext& ctx, size_t bitsize) {
+    // Frond: called once the whole block is allocated, for its deferred code.
+    const bool gpr = ctx.conf.frond_page_guard_config && !ctx.reg_alloc.UsedFprs();
     switch (bitsize) {
     case 8:
-        return LinkTarget::WrappedWriteMemory8;
+        return gpr ? LinkTarget::FrondWrappedWriteMemory8Gpr : LinkTarget::WrappedWriteMemory8;
     case 16:
-        return LinkTarget::WrappedWriteMemory16;
+        return gpr ? LinkTarget::FrondWrappedWriteMemory16Gpr : LinkTarget::WrappedWriteMemory16;
     case 32:
-        return LinkTarget::WrappedWriteMemory32;
+        return gpr ? LinkTarget::FrondWrappedWriteMemory32Gpr : LinkTarget::WrappedWriteMemory32;
     case 64:
         return LinkTarget::WrappedWriteMemory64;
     case 128:
@@ -171,6 +175,18 @@ void FrondCyclesNow(oaknut::CodeGenerator& code, EmitContext& ctx, u32 through, 
     }
 }
 
+// Zero-extends a read callback's result in X0, which can have anything above bitsize.
+template<size_t bitsize>
+void ZeroExtendReadResult(oaknut::CodeGenerator& code) {
+    if constexpr (bitsize == 8) {
+        code.UXTB(W0, W0);
+    } else if constexpr (bitsize == 16) {
+        code.UXTH(W0, W0);
+    } else if constexpr (bitsize == 32) {
+        code.MOV(W0, W0);
+    }
+}
+
 template<size_t bitsize>
 void CallbackOnlyEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
@@ -182,6 +198,7 @@ void CallbackOnlyEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, I
 
     FrondCyclesNow(code, ctx, through, true, apc);
     EmitRelocation(code, ctx, ReadMemoryLinkTarget(bitsize));
+    ZeroExtendReadResult<bitsize>(code);
     FrondCyclesNow(code, ctx, through, false);
     oaknut::Label end;
     ctx.conf.emit_check_memory_abort(code, ctx, inst, end);
@@ -207,6 +224,7 @@ void CallbackOnlyEmitExclusiveReadMemory(oaknut::CodeGenerator& code, EmitContex
     code.MOV(Wscratch0, 1);
     code.STRB(Wscratch0, Xstate, ctx.conf.state_exclusive_state_offset);
     EmitRelocation(code, ctx, ExclusiveReadMemoryLinkTarget(bitsize));
+    ZeroExtendReadResult<bitsize>(code);
     if (ordered) {
         code.DMB(oaknut::BarrierOp::ISH);
     }
@@ -377,25 +395,18 @@ void EmitMemoryAccessChecks(oaknut::CodeGenerator& code, EmitContext& ctx, oaknu
             code.ORR(out, pid, Xaddr.toW());
         };
         if (mva) key_into(Wscratch2, Wscratch2);
-        code.LDR(Xscratch1, Xstate, offsetof(A32JitState, frond_cost_hint));
-        code.LDR(Wscratch0, Xscratch1, 3072 * 4);
+        code.LDR(Wscratch0, X23, 3072 * 4);
         code.CMP(Xticks, Xscratch0);
-        if (mva) {
+        {
             const SharedLabel check = GenSharedLabel(), resume = GenSharedLabel();
             code.B(LE, *check);
             code.l(*resume);
             ctx.deferred_emits.emplace_back([&code, check, resume, fallback] {
                 code.l(*check);
-                code.LDR(Wscratch0, Xscratch1, 12296);
+                code.LDR(Wscratch0, X23, 12296);
                 code.CBZ(Wscratch0, *fallback);
                 code.B(*resume);
             });
-        } else {
-            oaknut::Label left;
-            code.B(GT, left);
-            code.LDR(Wscratch0, Xscratch1, 12296);
-            code.CBZ(Wscratch0, *fallback);
-            code.l(left);
         }
         if constexpr (write) {
             // A store: a dirty half (store) or a write buffer entry it joins (join, joinStart[i] at or after
@@ -425,48 +436,43 @@ void EmitMemoryAccessChecks(oaknut::CodeGenerator& code, EmitContext& ctx, oaknu
             }
             code.UBFX(Wscratch0, Xaddr.toW(), 4, 11);
             code.ADD(Wscratch0, Wscratch0, 1024);
-            code.LDR(Wscratch0, Xscratch1, Xscratch0, LSL, 2);
+            code.LDR(Wscratch0, X23, Xscratch0, LSL, 2);
             code.EOR(Wscratch0, Wscratch0, Wkey);
             code.CMP(Wscratch0, 15);
             const auto through = ctx.frond_through;
             const auto join = [&code, Xaddr, Wkey, through, miss, fallback] {
                 code.UBFX(Wscratch0, Xaddr.toW(), 4, 11);
                 code.ADD(Wscratch0, Wscratch0, 12320 / 4);
-                code.LDR(Wscratch0, Xscratch1, Xscratch0, LSL, 2);
+                code.LDR(Wscratch0, X23, Xscratch0, LSL, 2);
                 code.EOR(Wscratch0, Wscratch0, Wkey);
                 code.CMP(Wscratch0, 15);
                 code.B(HI, *miss);
                 code.UBFX(Wscratch0, Xaddr.toW(), 4, 11);
                 code.ADD(Wscratch0, Wscratch0, 20512 / 8);
-                code.LDR(Xscratch0, Xscratch1, Xscratch0, LSL, 3);
+                code.LDR(Xscratch0, X23, Xscratch0, LSL, 3);
                 code.ADD(Xscratch0, Xscratch0, Xticks);
-                code.LDR(Xscratch2, Xscratch1, 12288);
+                code.LDR(Xscratch2, X23, 12288);
                 code.SUB(Xscratch0, Xscratch0, Xscratch2);
                 // The store's clock counts this block's cycles through its instruction, as the interpreter's does.
                 if (through) {
                     code.MOV(Xscratch2, through);
                     code.SUB(Xscratch0, Xscratch0, Xscratch2);
                 }
-                code.LDR(Xscratch2, Xscratch1, 12304);
+                code.LDR(Xscratch2, X23, 12304);
                 code.CMP(Xscratch0, Xscratch2);
                 code.B(LT, *miss);
-                code.LDR(Xscratch2, Xscratch1, 12312);
+                code.LDR(Xscratch2, X23, 12312);
                 code.CMP(Xticks, Xscratch2);
                 code.B(GT, *fallback);
             };
-            if (mva) {
-                const SharedLabel check = GenSharedLabel();
-                code.B(HI, *check);
-                ctx.deferred_emits.emplace_back([&code, check, hit, join, key_into] {
-                    code.l(*check);
-                    join();
-                    key_into(Wscratch2, Wscratch2);
-                    code.B(*hit);
-                });
-            } else {
-                code.B(LS, *hit);
+            const SharedLabel check = GenSharedLabel();
+            code.B(HI, *check);
+            ctx.deferred_emits.emplace_back([&code, check, hit, join, key_into, mva] {
+                code.l(*check);
                 join();
-            }
+                if (mva) key_into(Wscratch2, Wscratch2);
+                code.B(*hit);
+            });
             code.l(*hit);
         } else {
             // With the lite cost model a load whose entry misses goes to the load thunk (EmitFrondLoadThunk)
@@ -492,7 +498,7 @@ void EmitMemoryAccessChecks(oaknut::CodeGenerator& code, EmitContext& ctx, oaknu
                 });
             }
             code.UBFX(Wscratch0, Xaddr.toW(), 5, 10);
-            code.LDR(Wscratch0, Xscratch1, Xscratch0, LSL, 2);
+            code.LDR(Wscratch0, X23, Xscratch0, LSL, 2);
             code.EOR(Wscratch0, Wscratch0, Wkey);
             code.CMP(Wscratch0, 31);
             code.B(HI, *miss);
@@ -812,7 +818,7 @@ void InlinePageTableEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx
         code.l(*fallback);
         FrondCyclesNow(code, ctx, through, true, apc);
         code.MOV(Xscratch0, Xaddr);
-        EmitRelocation(code, ctx, WrappedReadMemoryLinkTarget(bitsize));
+        EmitRelocation(code, ctx, WrappedReadMemoryLinkTarget(ctx, bitsize));
         if (ordered) {
             code.DMB(oaknut::BarrierOp::ISH);
         }
@@ -868,7 +874,7 @@ void InlinePageTableEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ct
         if (ordered) {
             code.DMB(oaknut::BarrierOp::ISH);
         }
-        EmitRelocation(code, ctx, WrappedWriteMemoryLinkTarget(bitsize));
+        EmitRelocation(code, ctx, WrappedWriteMemoryLinkTarget(ctx, bitsize));
         if (ordered) {
             code.DMB(oaknut::BarrierOp::ISH);
         }
@@ -958,7 +964,7 @@ void FastmemEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::In
         code.l(*fallback);
         FrondCyclesNow(code, ctx, through, true, apc);
         code.MOV(Xscratch0, Xaddr);
-        EmitRelocation(code, ctx, WrappedReadMemoryLinkTarget(bitsize));
+        EmitRelocation(code, ctx, WrappedReadMemoryLinkTarget(ctx, bitsize));
         if (ordered) {
             code.DMB(oaknut::BarrierOp::ISH);
         }
@@ -1024,7 +1030,7 @@ void FastmemEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::I
         if (ordered) {
             code.DMB(oaknut::BarrierOp::ISH);
         }
-        EmitRelocation(code, ctx, WrappedWriteMemoryLinkTarget(bitsize));
+        EmitRelocation(code, ctx, WrappedWriteMemoryLinkTarget(ctx, bitsize));
         if (ordered) {
             code.DMB(oaknut::BarrierOp::ISH);
         }
@@ -1071,15 +1077,14 @@ void EmitExclusiveWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR:
 }
 
 // Frond: LDM and STM runs (A32::UserConfig::frond_memory_runs), split page tables only. The run's bias is the
-// host address of its first word less that word's address, or 0 when its words go to the callbacks: misaligned,
-// crossing a page, unmapped or write protected for a store, or with the cost hint or fastmem in effect.
+// host address of its first word less that word's address. A zero bias takes the per-word path.
 void EmitFrondMemoryRun(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
     const u32 bytes = args[1].GetImmediateU32();
     const bool write = args[2].GetImmediateU1();
-    const bool hint = ctx.conf.frond_cost_hint && ctx.conf.frond_cost_hint_entries && ctx.conf.frond_cost_hint_on && *ctx.conf.frond_cost_hint_on && ctx.conf.enable_cycle_counting;
+    const bool hint = FrondHintOn(ctx);
     const bool on = ctx.conf.frond_memory_runs && ctx.conf.frond_split_page_tables && !ctx.conf.frond_split_write_table &&
-                    !ctx.conf.fastmem_pointer && ctx.conf.page_table_pointer != 0 && !hint && bytes != 0 && bytes <= page_size;
+                    !ctx.conf.fastmem_pointer && ctx.conf.page_table_pointer != 0 && !hint && bytes >= 8 && bytes <= 64;
     auto Xbias = ctx.reg_alloc.WriteX(inst);
     const auto* config = ctx.conf.frond_page_guard_config;
     if (config && config->frond_arm926_write_lines) {
@@ -1137,12 +1142,32 @@ void EmitFrondMemoryRun(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst*
         code.UBFX(Xscratch0, Xaddr->toX(), page_bits, index_bits);
         code.LDR(Xbias, table, Xscratch0, LSL, 3);
     }
+    // One record for all the words on this page. The top byte gives the length in bytes.
+    if (FrondLateOn(ctx)) {
+        if (ctx.conf.frond_fcse_pid_offset) {
+            code.ORR(Wscratch1, Wscratch1, Xaddr->toW());
+        } else {
+            code.CBZ(Xbias, none);
+            code.MOV(Wscratch1, Xaddr->toW());
+        }
+        const u32 through = static_cast<u32>(ctx.block.FrondCyclesThrough(inst->frond_pc));
+        const u32 flags = (bytes << 24) | (1u << 21) | (write ? 1u << 22 : 0);
+        const size_t slot = *ctx.conf.frond_late_log_offset;
+        code.LDR(Xscratch2, Xstate, slot);
+        code.MOV(Wscratch0, flags - through);
+        code.ADD(Wscratch0, Wscratch0, Xticks.toW());
+        code.ORR(Xscratch0, Xscratch1, Xscratch0, LSL, 32);
+        code.STR(Xscratch0, Xscratch2, POST_INDEXED, 8);
+        code.STR(Xscratch2, Xstate, slot);
+    }
     code.B(end);
     code.l(none);
     code.MOV(Xbias, XZR);
     code.l(end);
 }
 
+// With late charges, retry each word of a refused run through its usual page and permission checks.
+// A transfer across pages or into a partly writable page can still use direct memory.
 void EmitFrondReadRun32(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
     auto Xaddr = ctx.reg_alloc.ReadX(args[1]);
@@ -1157,7 +1182,18 @@ void EmitFrondReadRun32(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst*
     const u32 through = FrondNoteThrough(ctx, inst);
     const u64 apc = FrondAccessPcOf(ctx, inst);
     ctx.frond_through = 0;
-    code.CBZ(Xbias, *fallback);
+    if (FrondLateOn(ctx)) {
+        oaknut::Label direct;
+        code.CBNZ(Xbias, direct);
+        const auto [base, offset] = InlinePageTableEmitVAddrLookup<32, false>(code, ctx, *Xaddr, fallback);
+        EmitMemoryLdr<32>(code, Wvalue->index(), base, offset, ordered);
+        EmitFrondLateLog<32, false>(code, ctx, offset, through);
+        code.B(*end);
+        code.l(direct);
+    } else {
+        code.CBZ(Xbias, *fallback);
+    }
+
     if (ordered) {
         code.ADD(Xscratch0, Xbias, Xaddr->toW(), oaknut::AddSubExt::UXTW);
         code.LDAR(Wvalue, Xscratch0);
@@ -1169,7 +1205,7 @@ void EmitFrondReadRun32(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst*
         code.l(*fallback);
         FrondCyclesNow(code, ctx, through, true, apc);
         code.MOV(Xscratch0, Xaddr);
-        EmitRelocation(code, ctx, WrappedReadMemoryLinkTarget(32));
+        EmitRelocation(code, ctx, WrappedReadMemoryLinkTarget(ctx, 32));
         if (ordered) {
             code.DMB(oaknut::BarrierOp::ISH);
         }
@@ -1195,7 +1231,18 @@ void EmitFrondWriteRun32(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst
     const u32 through = FrondNoteThrough(ctx, inst);
     const u64 apc = FrondAccessPcOf(ctx, inst);
     ctx.frond_through = 0;
-    code.CBZ(Xbias, *fallback);
+    if (FrondLateOn(ctx)) {
+        oaknut::Label direct;
+        code.CBNZ(Xbias, direct);
+        const auto [base, offset] = InlinePageTableEmitVAddrLookup<32, true>(code, ctx, *Xaddr, fallback);
+        EmitMemoryStr<32>(code, Wvalue->index(), base, offset, false);
+        EmitFrondLateLog<32, true>(code, ctx, offset, through);
+        code.B(*end);
+        code.l(direct);
+    } else {
+        code.CBZ(Xbias, *fallback);
+    }
+
     code.STR(Wvalue, Xbias, Xaddr->toW(), oaknut::IndexExt::UXTW);
 
     ctx.deferred_emits.emplace_back([&code, &ctx, inst, Xaddr = *Xaddr, Wvalue = *Wvalue, fallback, end, through, apc] {
@@ -1203,7 +1250,7 @@ void EmitFrondWriteRun32(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst
         FrondCyclesNow(code, ctx, through, true, apc);
         code.MOV(Xscratch0, Xaddr);
         code.MOV(Xscratch1, Wvalue.toX());
-        EmitRelocation(code, ctx, WrappedWriteMemoryLinkTarget(32));
+        EmitRelocation(code, ctx, WrappedWriteMemoryLinkTarget(ctx, 32));
         FrondCyclesNow(code, ctx, through, false);
         ctx.conf.emit_check_memory_abort(code, ctx, inst, *end);
         code.B(*end);

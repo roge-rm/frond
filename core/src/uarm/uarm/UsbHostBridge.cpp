@@ -9,6 +9,7 @@
 #include "soc_PalmZ22.h"
 #include "soc_TungstenT.h"
 #include "net/ActiveSyncSerial.h"
+#include "../native/HelenSoc.h"
 #include "net/DesktopLink.h"
 #include "sync/ActiveSync.h"
 #include <cstdio>
@@ -28,7 +29,7 @@ static UsbHostBridge::Backend PxaBackend(SocPXA* soc, UsbBusHost::Mode mode) {
     return {
         [soc, mode] {
             return UsbBusHost::ByteLink(mode) || mode == UsbBusHost::Mode::drive ? soc->GetUsbPort()
-                                                                                 : UsbDevicePort(soc->GetUsbController());
+                                                                                 : soc->GetUsbProbePort();
         },
         [soc](bool attached) { soc->SetUsbTestCable(attached); },
         [soc] { return soc->UsbTestCableAttached(); },
@@ -37,7 +38,8 @@ static UsbHostBridge::Backend PxaBackend(SocPXA* soc, UsbBusHost::Mode mode) {
         [soc] { return soc->GetTime(); },
         [soc] { soc->KickUsbHost(); },
         [soc](const UsbHostHooks* hooks) { soc->SetUsbHostHooks(hooks); },
-        [soc] { return !soc->GamepadAttached() && !soc->SpitzUsbDriveAttached(); },
+        [soc] { return !soc->GamepadAttached() &&
+                       (soc->GetDeviceType() == deviceTypeTosa || !soc->SpitzUsbDriveAttached()); },
         {}, {}, {}, {},
         mode
     };
@@ -83,11 +85,12 @@ bool UsbHostBridge::StartDrive(SoC* soc, const Config& config, std::string& erro
 }
 
 bool UsbHostBridge::StartZaurusProbe(SocPXA* soc, bool readStorage, std::string& error) {
-    if (!soc || !deviceTypeIsZaurus5(soc->GetDeviceType())) {
-        error = "USB enumeration probe needs a Zaurus.";
+    if (!soc || (!deviceTypeIsZaurusNand5(soc->GetDeviceType()) &&
+                 (soc->GetDeviceType() != deviceTypeA300 || readStorage))) {
+        error = "This Zaurus probe is unavailable on the selected device.";
         return false;
     }
-    if (soc->SpitzUsbDriveAttached()) {
+    if (soc->GetDeviceType() != deviceTypeTosa && soc->SpitzUsbDriveAttached()) {
         error = "Eject the virtual USB drive first.";
         return false;
     }
@@ -97,20 +100,26 @@ bool UsbHostBridge::StartZaurusProbe(SocPXA* soc, bool readStorage, std::string&
 
 bool UsbHostBridge::StartZaurusNetworkProbe(SocPXA* soc, std::string& error, uint16_t filesPort,
                                            std::shared_ptr<ZaurusFilesEndpoint> files) {
-    if (!soc || !deviceTypeIsZaurus5(soc->GetDeviceType())) {
+    if (!soc || (!deviceTypeIsZaurusNand5(soc->GetDeviceType()) && soc->GetDeviceType() != deviceTypeA300)) {
         error = "USB network probe needs a Zaurus.";
         return false;
     }
-    if (soc->SpitzUsbDriveAttached()) {
+    if (soc->GetDeviceType() != deviceTypeTosa && soc->SpitzUsbDriveAttached()) {
         error = "Eject the virtual USB drive first.";
         return false;
     }
+    return StartZaurusNetworkProbe(PxaBackend(soc, UsbBusHost::Mode::zaurusNetwork), error, filesPort,
+                                   std::move(files));
+}
+
+bool UsbHostBridge::StartZaurusNetworkProbe(Backend backend, std::string& error, uint16_t filesPort,
+                                           std::shared_ptr<ZaurusFilesEndpoint> files) {
     struct Desktop {
         uint32_t generation{0};
         std::unique_ptr<frondNet::DesktopLink> link;
     };
     auto desktop = std::make_shared<Desktop>();
-    auto backend = PxaBackend(soc, UsbBusHost::Mode::zaurusNetwork);
+    backend.mode = UsbBusHost::Mode::zaurusNetwork;
     backend.ethernetPoll = [desktop, files](uint64_t now, const uint8_t*, uint32_t generation) {
         if (!desktop->link || desktop->generation != generation) {
             if (files) files->status = 0;
@@ -156,6 +165,20 @@ bool UsbHostBridge::StartZaurusNetworkProbe(SocPXA* soc, std::string& error, uin
 
 bool UsbHostBridge::Start(SoC* soc, const Config& config, std::string& error) {
     if (auto* pxa = dynamic_cast<SocPXA*>(soc)) return Start(pxa, config, error);
+    if (auto* helen = dynamic_cast<HelenSoc*>(soc)) {
+        Backend backend{};
+        backend.port = [helen] { return helen->GetUsbPort(); };
+        backend.cable = [helen](bool on) { helen->SetUsbCable(on); };
+        backend.attached = [helen] { return helen->UsbCableAttached(); };
+        backend.defaultCable = [] { return false; };
+        backend.paused = [helen] { return helen->Halted(); };
+        backend.time = [helen] { return helen->GetTime(); };
+        backend.kick = [] {};
+        backend.hooks = [helen](const UsbHostHooks* hooks) { helen->SetUsbHostHooks(hooks); };
+        if (config.kind != HostSerial::Kind::off) backend.mode = UsbBusHost::Mode::enumerationOnly;
+        return Start(std::move(backend), config, error);
+    }
+
     if (auto* rx = dynamic_cast<SocS3C2442*>(soc)) {
         // The S3C2442's USB device controller on the rx1950 and rx5915.
         Backend backend{
@@ -303,7 +326,7 @@ bool UsbHostBridge::Start(SoC* soc, const Config& config, std::string& error) {
 }
 bool UsbHostBridge::NetworkLink(SoC* soc) {
     return (soc && soc->GetDeviceType() == deviceTypeAximX51v) ||
-           dynamic_cast<SocS3C2442*>(soc) || dynamic_cast<SocIpaq210*>(soc);
+           dynamic_cast<SocS3C2442*>(soc) || dynamic_cast<SocIpaq210*>(soc) || dynamic_cast<HelenSoc*>(soc);
 }
 bool UsbHostBridge::StartCable(SoC* soc, std::string& error) {
     if (!NetworkLink(soc)) {

@@ -9,7 +9,8 @@ rapi_buffer.* and rapi_internal.h are from lib/rapi/support and lib/rapi.
 file_calls.c contains functions from file_access2.c, file_management2.c
 and misc2.c under lib/rapi/backend_ops_2. The remaining upstream headers
 are from lib/rapi and lib/utils. Frond compiles them with a small context
-and socket adapter over the emulated transport. No SynCE programs are built.
+and socket adapter over the emulated transport. The calls in file_calls.c drop
+the error word of a reply that ends before its result. No SynCE programs are built.
 
 The RAPI 1 calls in ../../SynceRapi.c are Frond's own code. Their command numbers
 and layout follow lib/rapi/backend_ops_1 and rapi_context_call in

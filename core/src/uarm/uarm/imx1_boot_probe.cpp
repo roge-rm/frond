@@ -1462,6 +1462,23 @@ struct Probe {
         respan();
         return true;
     }
+    // Consecutive ring words after leanWrite checked the view. Leave wraps and short spans to individual stores.
+    static bool hleRing(void* context, uint32_t pa, const twgfxhle::Write* words, unsigned count,
+                        uint32_t ran, uint32_t left, uint32_t* cost) {
+        auto& p = *static_cast<Probe*>(context);
+        const uint32_t at = (pa - leanCs5.ringWrap) & leanCs5.ringMask;
+        const uint64_t charge = uint64_t(leanCs5.cost) * count;
+        if (!leanCs5.ringUsable || (pa & 3) || pa < leanCs5.ringLow ||
+            pa + 4 * (count - 1) - leanCs5.ringLow >= leanCs5.ringSpan ||
+            at + count * 4 - 1 > leanCs5.ringMask || p.failed || quietCycles <= ran || left < charge)
+            return false;
+        p.graphicsMemory->writeRing(leanCs5.ringBank, leanCs5.ringOffset + at, words, count);
+        leanCs5.waitClocks += uint64_t(leanCs5.clocks) * count;
+        leanCs5.waitCost += charge;
+        leanCs5Writes += count;
+        *cost = uint32_t(charge);
+        return true;
+    }
     // A chip store of the TwGfx HLE (zodiac_twgfx_hle.h): the lean path's answer with the store's pc taken from the
     // access pc slot, else (full) access's with pc as the instruction's, as jitSlot2Access takes it.
     static bool hleWrite(void* context, uint32_t pa, uint32_t value, uint32_t pc, uint32_t ran, uint32_t left,
@@ -4243,6 +4260,7 @@ bool imx1MachineSetFastEngine(Imx1Machine* machine, bool fast) {
     twgfxhle::hook.countOnly = twgfxMode == twgfxhle::Mode::count;
     twgfxhle::hook.pages = 0;  // checked again at the first call: this machine's ROM may differ
     twgfxhle::hook.write = Probe::hleWrite;
+    twgfxhle::hook.ring = Probe::hleRing;
     p->fastJit = fast && p->fastBlocks && p->options.bootstrapPeripherals && cpuArm920SetJit(p->cpu, true);
     if (!p->fastJit) cpuArm920SetJit(p->cpu, false);
     // Fast keeps no cache contents: dirty data goes to memory first.
