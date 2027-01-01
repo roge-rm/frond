@@ -29,6 +29,8 @@ class WifiAuthenticator {
     Bytes TakeFrame();
     bool Install(bool group, const uint8_t* key, size_t length);
     bool Allow(bool group);
+    bool OpenData(Bytes& frame, uint64_t& last) const;
+    bool SealData(Bytes& frame, bool group, uint64_t pn) const;
     uint64_t Drops() const { return dropped; }
     Bytes Save() const;
     bool Load(const Bytes&);
@@ -48,6 +50,7 @@ class WifiAuthenticator {
     Phase phase{Phase::idle};
     bool rsn{};
     uint8_t index{1}, retries{};
+    uint64_t rekeyRevision{};
     uint64_t sequence{}, replay{}, timer{}, micWindow{}, blocked{}, dropped{};
     unsigned dropMessage{}, dropPercent{}, fraction{};
     Bytes pmk, nonce, ptk, gtk, previous, pairKey, groupKey, association, outgoing;

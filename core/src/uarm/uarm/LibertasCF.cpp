@@ -25,7 +25,7 @@ LibertasCF::LibertasCF(ArmMem* memory, PxaGpio* pins, Reschedule scheduler, GetE
     for (auto pin : {wiring.power1, wiring.power2, wiring.reset}) pxaGpioSetNotif(gpio, pin, Power, this);
     Reset();
     irqDirty = false;
-    if (wiring.helper) network->AttachWifi(this, [this] { DropLink(); });
+    network->AttachWifi(this, [this] { DropLink(); });
 }
 void LibertasCF::Reset() {
     mask = 0x1f;
@@ -61,6 +61,7 @@ void LibertasCF::Tick() {
     }
 }
 void LibertasCF::UpdateIrq() {
+    libertas::Lab().Trace("Libertas CF interrupt", cause & ~mask & 0x1f);
     pxaGpioSetState(gpio, wiring.irq, !(enabled && power1 && power2 && !reset && (cause & ~mask & 0x1f)));
 }
 void LibertasCF::Power(void* context, uint32_t pin, bool, bool value) {
@@ -111,16 +112,18 @@ void LibertasCF::Command() {
     }
     command.resize(declared);
     const auto id = le16(command, 0);
-    if (trace && id != 0x5e) {
+    if (trace && id != 0x5e && id != 0x13) {
         fprintf(stderr, "WIFI CMD %04x length %zu seq %u\n", id, command.size(), le16(command, 4));
         for (size_t i = 0; i < std::min<size_t>(command.size(), 96); ++i)
             fprintf(stderr, "%02x%s", command[i], i % 16 == 15 ? "\n" : " ");
         fprintf(stderr, "\n");
     }
     response = libertas::Reply(command, network->GetMode() == NetworkSimulation::wireless, associated, false,
-                               !wiring.helper, wiring.helper ? &network->wifi : nullptr);
-    if ((id == 0x12 || id == 0x50) && associated && !router)
+                               !wiring.helper, &network->wifi);
+    if ((id == 0x12 || id == 0x50) && associated && !router) {
         router = std::make_unique<frondNet::WifiRouter>();
+        router->Wireless();
+    }
     if (id == 0x24 || id == 0x26) {
         if (!network->Frozen()) router.reset();
         rx.clear();
@@ -159,7 +162,10 @@ void LibertasCF::Send() {
             length <= tx.size() - offset) {
             // Normal restore discards host sockets but retains association and
             // the transmit FIFO. A guest can finish that FIFO before Poll runs.
-            if (!router) router = std::make_unique<frondNet::WifiRouter>();
+            if (!router) {
+                router = std::make_unique<frondNet::WifiRouter>();
+                router->Wireless();
+            }
             if (dropData) dropData = false;
             else if (network->wifi.Send(tx.data() + offset, length))
                 router->Input(tx.data() + offset, length, clock.getTimeF(clock.userdata));
@@ -195,10 +201,13 @@ void LibertasCF::Poll() {
     if (joinReply || network->Frozen() || !associated ||
         network->GetMode() != NetworkSimulation::wireless)
         return;
-    if (!router) router = std::make_unique<frondNet::WifiRouter>();
+    if (!router) {
+        router = std::make_unique<frondNet::WifiRouter>();
+        router->Wireless();
+    }
     if (network->wifi.Protected() && rx.size() < 64) {
         const auto frame = network->wifi.Next();
-        if (!frame.empty()) rx.push_back(libertas::ReceiveFrame(frame));
+        if (!frame.empty()) rx.push_back(libertas::ReceiveFrame(frame, wiring.helper ? 4 : libertas::noise8305));
     }
     router->Poll(clock.getTimeF(clock.userdata));
     std::vector<uint8_t> bytes;

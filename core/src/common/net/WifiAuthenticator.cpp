@@ -1,4 +1,5 @@
 #include "WifiAuthenticator.h"
+#include "WifiLab.h"
 
 #include <utility>
 
@@ -8,7 +9,7 @@ namespace frondNet {
 namespace {
 using namespace wifi;
 using Mode = WifiAuthenticator::Mode;
-constexpr uint64_t second = 1000000, interval = 3600 * second;
+constexpr uint64_t second = 1000000, maxInterval = 86400 * second;
 constexpr size_t header = 14, fixed = 99;
 constexpr unsigned pairwise = 8, install = 64, ack = 128, mic = 256, secure = 512, encrypted = 4096;
 
@@ -232,7 +233,8 @@ bool WifiAuthenticator::Receive(const uint8_t* frame, size_t length) {
         phase = Phase::ready;
         previous.clear();
         outgoing.clear();
-        timer = interval;
+        timer = WifiLab::Current().rekeySeconds * second;
+        rekeyRevision = WifiLab::Current().rekeyRevision;
     }
     return true;
 }
@@ -257,6 +259,10 @@ void WifiAuthenticator::MicFailure() {
 }
 
 void WifiAuthenticator::Advance(uint64_t elapsed) {
+    if (phase == Phase::ready && rekeyRevision != WifiLab::Current().rekeyRevision) {
+        timer = WifiLab::Current().rekeySeconds * second;
+        rekeyRevision = WifiLab::Current().rekeyRevision;
+    }
     blocked -= std::min(blocked, elapsed);
     micWindow -= std::min(micWindow, elapsed);
     while (timer && elapsed >= timer) {
@@ -346,7 +352,7 @@ bool WifiAuthenticator::Load(const Bytes& in) {
         pos += n;
     }
     bool active = next.phase != Phase::idle && next.phase != Phase::failed;
-    if (pos != in.size() || (next.timer != 0) != active || next.timer > interval ||
+    if (pos != in.size() || (next.phase != Phase::ready && (next.timer != 0) != active) || next.timer > maxInterval ||
         next.micWindow > 60 * second || next.blocked > 60 * second) return false;
     if (active && (mode == Mode::open || (next.rsn ? mode == Mode::wpa : mode == Mode::wpa2) ||
                    !Matches(next.association, next.rsn, mode == Mode::mixed) ||

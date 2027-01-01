@@ -250,9 +250,16 @@ namespace {
             cout << "Wi-Fi security unavailable on this machine." << endl;
             return;
         }
-        if (args.size() > 1 || (!args.empty() && !soc.networkSimulation.SetWifiSecurity(args.front())))
+        if (args.size() > 1 || (!args.empty() && !setWifiSecurity(soc, args.front())))
             return env.PrintUsage();
-        cout << "wifi-security: " << soc.networkSimulation.GetWifiSecurity() << endl;
+        cout << "wifi-security: " << frondNet::WifiLab::Current().mode << endl;
+    }
+
+    void CmdWifiLab(vector<string> args, cli::CommandEnvironment& env, void* context) {
+        auto& soc = *static_cast<commands::Context*>(context)->soc;
+        if (!supportsWifiSecurity(soc.GetDeviceType()) || args.size() != 1 ||
+            !frondNet::WifiLab::Current().Set(args.front())) return env.PrintUsage();
+        cout << "wifi-lab: " << args.front() << endl;
     }
 
     void CmdWifiFault(vector<string> args, cli::CommandEnvironment& env, void* context) {
@@ -1152,13 +1159,15 @@ namespace {
           .usage = "input-replay <file>",
           .description = "Load pen/key/snapshot events relative to now.",
           .cmd = CmdInputReplay},
-         {.name = "wifi-security", .usage = "wifi-security [open|wpa|wpa2|mixed]",
+         {.name = "wifi-security", .usage = "wifi-security [open|wep|wpa|wpa2|mixed]",
           .description = "Show or set Virtual Wi-Fi security.", .cmd = CmdWifiSecurity},
          {.name = "wifi-security-state", .usage = "wifi-security-state",
           .description = "Show Virtual Wi-Fi security.", .cmd = [](vector<string> args, cli::CommandEnvironment& env, void* context) {
               if (!args.empty()) return env.PrintUsage();
               CmdWifiSecurity({}, env, context);
           }},
+         {.name = "wifi-lab", .usage = "wifi-lab signal|loss|online|ap|sleep|trace|rekey|latency|kbps=NUMBER",
+          .description = "Change a simulated Wi-Fi condition.", .cmd = CmdWifiLab},
          {.name = "wifi-fault", .usage = "wifi-fault rekey|command|tx-done|data",
           .description = "Rekey or drop the next T|X command reply, transmit interrupt or data frame.", .cmd = CmdWifiFault},
          {.name = "network-mode", .usage = "network-mode [disabled|wireless]",

@@ -11,6 +11,27 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 class MachineSettingsTest {
+    @Test fun wifiSecurityFollowsTheRadio() {
+        for (id in listOf("palm-tx", "palm-lifedrive", "hp-ipaq-210", "hp-ipaq-rx5915", "hp-ipaq-rx1950",
+            "hp-ipaq-h4350", "dell-axim-x51v", "nokia-770", "nokia-n800", "nokia-n810", "nokia-n900",
+            "nokia-9300i", "nokia-9500", "sony-clie-th55", "sony-clie-vz90", "sony-clie-tj37")) {
+            assertEquals(id, WifiSecurity.entries, Device.byId(id)!!.wifiSecurityModes)
+        }
+        for (id in listOf("palm-tungsten-c", "palm-zire-72", "palm-e2", "sony-clie-ux50", "sony-clie-nx73v",
+            "sony-clie-nx80v", Device.ZAURUS_ID, Device.ZAURUS_TOSA_ID, "psion-netbook", "psion-netpad",
+            "alphasmart-dana", "alphasmart-dana-wireless")) {
+            assertEquals(id, listOf(WifiSecurity.OPEN, WifiSecurity.WEP), Device.byId(id)!!.wifiSecurityModes)
+        }
+        for (id in listOf("palm-tungsten-t3", "nokia-9300", "sony-clie-ux40", "sony-clie-nx70v", "sony-clie-tj35")) {
+            assertTrue(id, Device.byId(id)!!.wifiSecurityModes.isEmpty())
+        }
+        for (device in Device.entries) {
+            val ids = RunningMenu.rows(device, RunningMenu.State()).map { it.id }
+            assertEquals(device.id, device.wifiSecurityModes.isNotEmpty() && device.networkModes.isEmpty(),
+                RunningMenu.Id.WIFI_SECURITY in ids)
+        }
+    }
+
     @Test fun wifiSecuritySettingsAndLaunch() {
         assertFalse(MachineSettings().json().has("wifiSecurity"))
         assertEquals(WifiSecurity.OPEN, MachineSettings.from(MachineSettings().json().put("wifiSecurity", "unknown")).wifiSecurity)
@@ -27,8 +48,15 @@ class MachineSettingsTest {
                 assertEquals(args, mode.arguments(device))
             }
             val zire = Device.byId("palm-zire-72")!!
-            assertTrue(mode.arguments(zire).isEmpty())
-            assertEquals(WifiSecurity.OPEN, saved.forDevice(zire).wifiSecurity)
+            val wepOnly = if (mode == WifiSecurity.WEP) mode else WifiSecurity.OPEN
+            assertEquals(wepOnly, saved.forDevice(zire).wifiSecurity)
+            assertEquals(if (mode == WifiSecurity.WEP) listOf("--wifi-security", "wep") else emptyList(), mode.arguments(zire))
+            val noWifi = Device.byId("nokia-9300")!!
+            assertEquals(WifiSecurity.OPEN, saved.forDevice(noWifi).wifiSecurity)
+            assertTrue(mode.arguments(noWifi).isEmpty())
+            val nokia = Device.byId("nokia-9300i")!!
+            assertTrue(nokia.separateWifiSecurity)
+            assertEquals(mode, saved.forDevice(nokia).wifiSecurity)
         }
     }
 

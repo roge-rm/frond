@@ -2,9 +2,21 @@
 
 #include <string_view>
 #include "SoC.h"
+#include "net/WifiModels.h"
+#include "net/WifiLab.h"
 
 inline bool supportsWifiSecurity(DeviceType5 device) {
-    return device == deviceTypeTX || device == deviceTypeIpaq210 || device == deviceTypeRx5915;
+    return frondNet::WifiModels::Wep(device);
+}
+
+inline bool setWifiSecurity(SoC& soc, const std::string& mode) {
+    const auto device = soc.GetDeviceType();
+    if (!supportsWifiSecurity(device)) return false;
+    if (mode != "open" && mode != "wep" &&
+        (!frondNet::WifiModels::Wpa(device) || (mode != "wpa" && mode != "wpa2" && mode != "mixed")))
+        return false;
+    frondNet::WifiLab::Current().Mode(mode);
+    return !frondNet::WifiModels::Libertas(device) || soc.networkSimulation.SetWifiSecurity(mode);
 }
 
 enum class WifiTestResult { applied, unavailable, argument };

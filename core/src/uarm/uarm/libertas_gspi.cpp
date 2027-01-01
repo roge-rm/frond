@@ -138,8 +138,8 @@ void LibertasGspi::download() {
 }
 
 namespace {
-// ASSUMPTION "Wi-Fi signal": strong and steady, -40 dBm: the signal over the noise in dB and the noise in -dBm.
-constexpr uint8_t signalOverNoise = 50, noise = 90;
+constexpr uint8_t noise = 90;
+uint8_t signalOverNoise() { return std::max(0, noise + libertas::Lab().signal); }
 
 // Firmware 5 takes and gives scans in fixed fields where later ones have TLVs, with the signal strengths, the records'
 // size and their count in front of the records.
@@ -162,7 +162,7 @@ std::vector<uint8_t> scan(const std::vector<uint8_t>& command, bool network, boo
     const auto reply = libertas::Reply(later, network, associated, false, false, security);
     std::vector<uint8_t> out(reply.begin(), reply.begin() + 8);
     out.resize(records);
-    out[strengths] = uint8_t(signalOverNoise - noise);
+    out[strengths] = uint8_t(libertas::Lab().signal);
     if ((out[recordCount] = reply[10])) {
         // One record, without the strength that follows its address there.
         out.insert(out.end(), reply.begin() + header, reply.end());
@@ -180,7 +180,7 @@ std::vector<uint8_t> scan(const std::vector<uint8_t>& command, bool network, boo
 std::vector<uint8_t> receiveFrame(const uint8_t* frame, size_t size) {
     std::vector<uint8_t> packet(16, 0);
     packet[0] = 1;  // Good.
-    packet[2] = signalOverNoise;
+    packet[2] = signalOverNoise();
     packet[6] = noise;
     libertas::put16(packet, 4, uint16_t(size));
     libertas::put16(packet, 8, uint16_t(packet.size()));
@@ -208,7 +208,7 @@ void LibertasGspi::tick(uint64_t now) {
     chip.running.clear();
     const auto size = unsigned(command.size());
     const unsigned id = le16(command, 0);
-    if (trace && id != 0x5e) {
+    if (trace && id != 0x5e && id != 0x13) {
         std::fprintf(stderr, "WIFI command %04x, %u bytes:", id, size);
         for (unsigned i = 8; i < std::min(size, 72u); ++i) std::fprintf(stderr, " %02x", command[i]);
         std::fprintf(stderr, "\n");
@@ -225,7 +225,7 @@ void LibertasGspi::tick(uint64_t now) {
     // RSSI: this moment's and the average.
     if (id == 0x1f && size >= 16) {
         for (unsigned at : {8, 12}) {
-            libertas::put16(chip.reply, at, signalOverNoise);
+            libertas::put16(chip.reply, at, signalOverNoise());
             libertas::put16(chip.reply, at + 2, noise);
         }
     }

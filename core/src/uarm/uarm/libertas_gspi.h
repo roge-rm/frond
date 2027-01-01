@@ -112,7 +112,10 @@ class LibertasGspi final : public S3cSpiDevice {
     };
 
     uint16_t& reg(unsigned address) { return chip.registers[address / 2]; }
-    void raise(uint16_t bits) { reg(hostStatus) |= bits; }
+    void raise(uint16_t bits) {
+        reg(hostStatus) |= bits;
+        libertas::Lab().Trace("Libertas G-SPI interrupt", bits);
+    }
     uint8_t readByte(uint32_t at);
     void writeHalf(uint16_t value);
     void hostDone(uint16_t cause);

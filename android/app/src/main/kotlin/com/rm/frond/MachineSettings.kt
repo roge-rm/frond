@@ -285,7 +285,7 @@ data class MachineSettings(
         bluetooth = if (device.has(Device.BLUETOOTH) && (!device.rita || device.bluetooth && bluetooth != BluetoothChoice.PHONE))
             bluetooth else BluetoothChoice.OFF,
         microphone = microphone && device.has(Device.MICROPHONE),
-        wifiSecurity = if (device.secureWifi) wifiSecurity else WifiSecurity.OPEN,
+        wifiSecurity = if (wifiSecurity in device.wifiSecurityModes) wifiSecurity else WifiSecurity.OPEN,
         network = if (network in device.networkModes) network else NetworkMode.DISABLED,
     )
 

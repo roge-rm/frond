@@ -1243,7 +1243,7 @@ The T|X, Tungsten C and CLIÉ TJ37 have built-in Wi-Fi. On desktop and Android, 
 
 Tungsten E3 with the CloudPilot E3 v2 ROM uses the same card. Prepare its driver files with `python3 tools/prepare-e3-wifi.py WiFi_Installer1.2.prc e3-wifi-driver`. Install all the numbered PRCs from that folder, then soft reset Palm OS. Insert the card and join Frond as on the E2.
 
-On the T|X, HP iPAQ 210 and rx5915, choose **Virtual Wi-Fi (Frond)** in Network, then **Wi-Fi security** for Open (the default), WPA, WPA2 or both. For WPA or WPA2, enter `FrondWifi` on the handheld.
+Choose **Wi-Fi security** under **Virtual Wi-Fi (Frond)** or directly on machines that manage Wi-Fi themselves. Open is the default. For WEP use the ASCII key `Frond`, for WPA or WPA2 the password `FrondWifi`. The handheld's software may support fewer choices than the access point.
 
 The 68k Palms connect over PPP on their serial port, see [68k Palm serial and PPP](#68k-palm-serial-and-ppp). Choose a mode before opening a network app:
 

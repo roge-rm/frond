@@ -36,6 +36,7 @@ struct Cx3110x {
         }
         if (router) return true;
         auto network = std::make_unique<frondNet::WifiRouter>();
+        network->Wireless();
         if (!network->Valid()) return false;
         router = std::move(network);
         routerPoll = clockNs;
@@ -196,7 +197,7 @@ struct Cx3110x {
         scanDone = UINT64_MAX;
     }
 
-    bool listening() const { return running && router && channel == WifiAccessPoint::apChannel; }
+    bool listening() const { return running && router && channel == WifiAccessPoint::channelNumber(); }
 
     static uint16_t load16(const uint8_t* data) { return data[0] | (data[1] << 8); }
 
@@ -284,7 +285,10 @@ struct Cx3110x {
 
     void queue(std::vector<uint8_t> packet) {
         if (packets.size() >= maxPackets) return;
-        if (packets.empty()) interrupts |= update | softwareUpdate;
+        if (packets.empty()) {
+            interrupts |= update | softwareUpdate;
+            frondNet::WifiLab::Current().Trace("CX3110x IRQ", update | softwareUpdate);
+        }
         if (packet.size() & 1) packet.push_back(0);
         packets.push_back(std::move(packet));
     }
@@ -299,7 +303,7 @@ struct Cx3110x {
         store16(packet, 2, size + 4);
         store16(packet, 4, 2407 + 5 * band);
         packet[7] = 0;
-        packet[8] = 88;
+        packet[8] = 128 + frondNet::WifiLab::Current().signal;
         const auto tsf = now / 1000;
         for (unsigned i = 0; i < 4; ++i) packet[12 + i] = tsf >> (8 * i);
         std::copy_n(bytes, size, packet.begin() + rxHeader);
@@ -313,12 +317,13 @@ struct Cx3110x {
         const auto bodySize = load16(bytes + 2);
         const auto type = load16(bytes + 8);
         static const bool trace = std::getenv("FROND_MAEMO_RADIO_LOG") != nullptr;
-        if (trace) {
+        if (trace && frondNet::WifiLab::Current().mode == "open") {
             std::fprintf(stderr, "CX3110x LMAC flags=%04x type=%u size=%zu body=%u", flags, type, size, bodySize);
             for (size_t i = 0; i < std::min<size_t>(size, 52); ++i) std::fprintf(stderr, " %02x", bytes[i]);
             std::fputc('\n', stderr);
         }
         if (flags & controlPacket) {
+            frondNet::WifiLab::Current().Trace("CX3110x command",type);
             if (type == 1 && size >= 38) {
                 const auto frequency = load16(bytes + 36);
                 const auto mode = load16(bytes + 12);

@@ -3094,7 +3094,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
                 if (send("network-state")) return;
             }
         }
-        if (command == "wifi-security" && frondFirmware::wifiModes.contains(message)) {
+        if (command == "wifi-security" && frondFirmware::wifiSecurityModes(runningDevice).contains(message)) {
             runningPreferences.wifiSecurity = message;
             savePeripherals();
             refresh();
@@ -4111,8 +4111,13 @@ void MainWindow::refresh() {
     state.beamOff = irda->currentData() == "off";
     state.microphone = microphoneArmed ? "on" : microphoneState->text().isEmpty() ? "off" : "off " + microphoneState->text();
     state.network = network->currentData().toString();
-    if (state.network == "wireless" && frondFirmware::secureWifi(currentDevice()))
-        state.wifiSecurity = runningPreferences.wifiSecurity;
+    if (frondFirmware::secureWifi(currentDevice())) {
+        state.separateWifiSecurity = networkModes.isEmpty();
+        if (state.separateWifiSecurity || state.network == "wireless") {
+            state.wifiSecurityModes = frondFirmware::wifiSecurityModes(currentDevice());
+            state.wifiSecurity = runningPreferences.wifiSecurity;
+        }
+    }
     state.pcLinkUse = deviceTypeIsSpitz5(int(runningDevice)) && zaurusUsbDriveAttached ? tr("USB flash drive inserted")
                     : zaurusUsbCableAttached ? tr("USB cable connected") : QString();
     const bool runningPoodle = deviceTypeIsPoodle5(int(runningDevice));

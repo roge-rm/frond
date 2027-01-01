@@ -5,7 +5,7 @@ import com.rm.frond.RunningSheets.ZaurusUsbMode
 // The rows of the running bar's menu for a device, and their states. Hardware the device doesn't have isn't listed;
 // a row that can't be used says why in its note.
 object RunningMenu {
-    enum class Id { HOLD, ROTATE_BUTTON, KEYBOARD, GAMEPAD, MICROPHONE, NETWORK, PHONE, SYNC_MANAGER, DISPLAY, CONNECTIONS, PC_LINK, SCREENSHOT, TOUCH_CONTROLS, HIDE_BAR, SAVE_COPY, LOG, RESET, UPDATE_MODE, HARD_RESET }
+    enum class Id { HOLD, ROTATE_BUTTON, KEYBOARD, GAMEPAD, MICROPHONE, NETWORK, WIFI_SECURITY, PHONE, SYNC_MANAGER, DISPLAY, CONNECTIONS, PC_LINK, SCREENSHOT, TOUCH_CONTROLS, HIDE_BAR, SAVE_COPY, LOG, RESET, UPDATE_MODE, HARD_RESET }
 
     // value is the state shown at the row's end; group sets where the dividers go.
     data class Row(
@@ -53,6 +53,7 @@ object RunningMenu {
         // The Tungsten W connects through its stock Network Preferences.
         if (device.id != "palm-tungsten-w" && !device.nokiaS80 && device.has(Device.NETWORK)) rows += Row(Id.NETWORK, "Network", s.network?.label,
             enabled = device.networkSupported && s.network != null, note = device.reasonFor(Device.NETWORK))
+        if (device.separateWifiSecurity) rows += Row(Id.WIFI_SECURITY, "Wi-Fi security", enabled = !s.busy)
         if (SyncProtocol.forDevice(device) != null) rows += Row(Id.SYNC_MANAGER, "Sync Manager…", group = 1)
         rows += Row(Id.DISPLAY, "Settings…", group = 1)
         if (device.phoneRadio) rows += Row(Id.PHONE, "Phone…", onOff(s.phonePowered), enabled = !s.busy, group = 1)

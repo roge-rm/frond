@@ -21,6 +21,7 @@
 #include <vector>
 #include "clie_hhe_import.h"
 #include "device_profile5.h"
+#include "net/WifiModels.h"
 #include "Firmware.h"
 #include "a300_firmware.h"
 #include "ZipfileWalker.h"
@@ -376,10 +377,18 @@ inline bool splitFirmware(Device device) { return isRita(device) || folds(device
 // The Network modes a device offers, as the core's network-mode names: none when it has no emulated network,
 // Disabled and Virtual Wi-Fi when it is Wi-Fi only (the Palm modes do nothing there), else all of them.
 inline bool secureWifi(Device device) {
-    return (device == Device::tx || isIpaq210(device) || isRx5915(device)) && runs(device, DeviceHardware5::network);
+    return frondNet::WifiModels::Wep(int(device));
 }
-inline const QStringList wifiModes{"open", "wpa", "wpa2", "mixed"};
+inline const QStringList wifiModes{"open", "wep", "wpa", "wpa2", "mixed"};
+inline QStringList wifiSecurityModes(Device device) {
+    if (!secureWifi(device)) return {};
+    return frondNet::WifiModels::Wpa(int(device)) ? wifiModes : QStringList{"open", "wep"};
+}
+inline QString wifiPasswordText(const QString& mode) {
+    return mode == "wep" ? QStringLiteral("ASCII key: Frond") : QStringLiteral("Password: FrondWifi");
+}
 inline QString wifiLabel(const QString& mode) {
+    if (mode == "wep") return QStringLiteral("WEP");
     if (mode == "wpa") return QStringLiteral("WPA (TKIP)");
     if (mode == "wpa2") return QStringLiteral("WPA2 (CCMP)");
     if (mode == "mixed") return QStringLiteral("WPA + WPA2");

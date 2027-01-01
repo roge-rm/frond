@@ -533,7 +533,10 @@ void SocS3C2442::ConnectMachine() {
     };
     machine->wifiEthernetOut = [s = this](const uint8_t* frame, size_t size) {
         if (s->networkSimulation.Frozen()) return;
-        if (!s->router) s->router = std::make_unique<frondNet::WifiRouter>();
+        if (!s->router) {
+            s->router = std::make_unique<frondNet::WifiRouter>();
+            s->router->Wireless();
+        }
         s->router->Input(frame, size, s->machine->nanoseconds());
         // A new router is polled from the next poll step.
         s->ScheduleHost(nextPoll(s->machine->nanoseconds()));

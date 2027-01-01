@@ -280,7 +280,7 @@ inline bool dropAbsentPeripherals(frondFirmware::Device device, Preferences* pre
     if (prefs->serial == QLatin1String("keyboard") && !frondFirmware::runs(device, DeviceHardware5::serialKeyboard))
         prefs->serial = off, changed = true;
     if (prefs->microphone && !frondFirmware::has(device, DeviceHardware5::microphone)) prefs->microphone = false, changed = true;
-    if (prefs->wifiSecurity != "open" && !frondFirmware::secureWifi(device))
+    if (prefs->wifiSecurity != "open" && !frondFirmware::wifiSecurityModes(device).contains(prefs->wifiSecurity))
         prefs->wifiSecurity = QStringLiteral("open"), changed = true;
     // A mode the device doesn't offer is disabled.
     if (prefs->network != "disabled" && !frondFirmware::networkModes(device).contains(prefs->network))
@@ -288,7 +288,7 @@ inline bool dropAbsentPeripherals(frondFirmware::Device device, Preferences* pre
     return changed;
 }
 inline QStringList wifiArguments(frondFirmware::Device device, const Preferences& prefs) {
-    if (!frondFirmware::secureWifi(device) || prefs.wifiSecurity == "open" || !frondFirmware::wifiModes.contains(prefs.wifiSecurity)) return {};
+    if (prefs.wifiSecurity == "open" || !frondFirmware::wifiSecurityModes(device).contains(prefs.wifiSecurity)) return {};
     return {"--wifi-security", prefs.wifiSecurity};
 }
 // The core's arguments for the Music output setting: none for FM, or for a choice with nothing picked.

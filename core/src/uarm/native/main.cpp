@@ -3277,6 +3277,9 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         frondNative::slotCards().cfProtected = false;
         frondNative::slotCards().jacketCfProtected = false;
         Options options = requested;
+        auto& lab = frondNet::WifiLab::Current();
+        lab.Reset();
+        if (options.wifiSecurity) lab.mode = *options.wifiSecurity;
         if (!options.cardSwap && (options.cardIdentity || options.cardProtected)) {
             cerr << "--card-identity and --card-protected go with --card-swap" << endl;
             return false;
@@ -4779,7 +4782,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return false;
         }
         if (supportsWifiSecurity(soc->GetDeviceType())) {
-            if (!soc->networkSimulation.SetWifiSecurity(options.wifiSecurity.value_or("open"))) {
+            if (!setWifiSecurity(*soc, options.wifiSecurity.value_or("open"))) {
                 cerr << "Unknown Wi-Fi security mode." << endl;
                 return false;
             }
@@ -6565,7 +6568,7 @@ int main(int argc, char** argv) {
 
     program.add_argument("nor_or_session").help("Firmware image or saved session").required();
 
-    program.add_argument("--wifi-security").help("Virtual Wi-Fi security (open, wpa, wpa2 or mixed)");
+    program.add_argument("--wifi-security").help("Virtual Wi-Fi security (open, wep, wpa, wpa2 or mixed)");
     program.add_argument("--mde-network").help("Device Emulator: Off, CS8900 or NE2000 network adapter");
     program.add_argument("--mde-folder").help("Device Emulator: Host folder shared as a Storage Card");
     program.add_argument("--mde-com1").help("Device Emulator: COM1 endpoint");

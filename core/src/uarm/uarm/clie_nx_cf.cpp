@@ -40,7 +40,7 @@ ClieNxCf::ClieNxCf(ArmMem* mem, PxaGpio* gpio, SoC& soc, Reschedule reschedule)
     wifi.setTxSink([this](const HheWifiCf::Frame& frame) {
         if (this->soc.networkSimulation.Frozen()) return;
         if (hostDropPending) DropHost();
-        if (!router) router = std::make_unique<frondNet::WifiRouter>();
+        if (!router) { router = std::make_unique<frondNet::WifiRouter>(); router->Wireless(); }
         router->Input(frame.data(), frame.size(), this->soc.GetTime());
         pollAt = this->soc.GetTime();
         ++sent;

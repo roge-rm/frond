@@ -31,11 +31,11 @@ inline bool FixedScanMatches(const std::vector<uint8_t>& command) {
     for (unsigned i = 0; i < 6; ++i) {
         anyZero &= command[11 + i] == 0;
         anyBroadcast &= command[11 + i] == 255;
-        ours &= command[11 + i] == (i == 5 ? 0x65 : mac[i]);
+        ours &= command[11 + i] == (i == 5 ? Bssid() : mac[i]);
     }
     const uint8_t ssid[32] = {'F', 'r', 'o', 'n', 'd'};
     const bool named = command[17] != 0;
-    for (unsigned i = 0; i < 14; ++i) channel |= command[52 + i] == 6;
+    for (unsigned i = 0; i < 14; ++i) channel |= command[52 + i] == Lab().channel;
     return (anyZero || anyBroadcast || ours) && channel && (!named || !std::memcmp(command.data() + 17, ssid, 32));
 }
 
@@ -83,6 +83,8 @@ inline std::vector<uint8_t> Reply(const std::vector<uint8_t>& command, bool wire
                                   bool& associated, bool sd8686 = false, bool fixedScan = false,
                                   Security* security = nullptr) {
     const auto id = le16(command, 0);
+    Lab().Trace("Libertas command", id);
+    wireless = wireless && Lab().online && !Lab().sleep;
     std::vector<uint8_t> response = command;
     put16(response, 0, id | 0x8000);
     put16(response, 6, 0);
@@ -113,7 +115,7 @@ inline std::vector<uint8_t> Reply(const std::vector<uint8_t>& command, bool wire
             }
             if (!anyZero && !anyBroadcast) {
                 for (unsigned i = 0; i < 6; ++i)
-                    matches &= command[9 + i] == (i == 5 ? 0x65 : mac[i]);
+                    matches &= command[9 + i] == (i == 5 ? Bssid() : mac[i]);
             }
             for (size_t at = 15; at + 4 <= command.size();) {
                 const auto type = le16(command, at), length = le16(command, at + 2);
@@ -126,7 +128,7 @@ inline std::vector<uint8_t> Reply(const std::vector<uint8_t>& command, bool wire
                     matches &= length == 5 && !std::memcmp(command.data() + at, "Frond", 5);
                 if (type == 0x101 && length) {
                     bool channel = false;
-                    for (size_t i = 0; i + 7 <= length; i += 7) channel |= command[at + i + 1] == 6;
+                    for (size_t i = 0; i + 7 <= length; i += 7) channel |= command[at + i + 1] == Lab().channel;
                     matches &= channel && length % 7 == 0;
                 }
                 at += length;
@@ -134,12 +136,12 @@ inline std::vector<uint8_t> Reply(const std::vector<uint8_t>& command, bool wire
         }
         std::vector<uint8_t> desc(21, 0);
         std::copy(mac, mac + 6, desc.begin() + 2);
-        desc[7] = 0x65;
-        desc[8] = 35;
+        desc[7] = Bssid();
+        desc[8] = Lab().signal == -40 ? 35 : -Lab().signal;
         put16(desc, 17, 100);
         put16(desc, 19, 1);
         const uint8_t ies[] = {0, 5,    'F',  'r',  'o',  'n', 'd', 1,
-                               4, 0x82, 0x84, 0x8b, 0x96, 3,   1,   6};
+                               4, 0x82, 0x84, 0x8b, 0x96, 3,   1,   Lab().channel};
         desc.insert(desc.end(), ies, ies + sizeof(ies));
         if (security && security->Protected()) {
             put16(desc, 19, 0x11);
@@ -154,7 +156,7 @@ inline std::vector<uint8_t> Reply(const std::vector<uint8_t>& command, bool wire
             put16(response, 0, 0x8006);
             put16(response, 6, 0);
             response.resize(33);
-            response[14] = 35;
+            response[14] = Lab().signal == -40 ? 35 : -Lab().signal;
             put16(response, 30, matches ? desc.size() : 0);
             response[32] = matches ? 1 : 0;
             if (matches) response.insert(response.end(), desc.begin(), desc.end());
@@ -170,6 +172,14 @@ inline std::vector<uint8_t> Reply(const std::vector<uint8_t>& command, bool wire
             const uint8_t tsf[] = {0x13, 0x01, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0};
             response.insert(response.end(), tsf, tsf + sizeof(tsf));
         }
+    } else if (security && security->Wep() && id == 0x13) {
+        // SET_WEP supplies four types and four 16-byte slots. This AP uses WEP40 at index zero.
+        const auto action = le16(command, 8);
+        if (action == 4) security->WepKey(false);
+        else if (action == 2 && command.size() == 80 && le16(command, 10) < 4)
+            security->WepKey(!le16(command, 10) && command[12] == 1 &&
+                             std::equal(Lab().wepKey.begin(), Lab().wepKey.end(), command.begin() + 16));
+        else put16(response, 6, 1);
     } else if (security && security->Protected() && id == 0x2f) {
         if (le16(command, 8) == 1) security->Enable(le16(command, 10) != 0);
     } else if (security && security->Protected() && id == 0x5e) {
@@ -192,7 +202,7 @@ inline std::vector<uint8_t> Reply(const std::vector<uint8_t>& command, bool wire
         }
         if (fixedScan) put16(response, 14, 0);  // no IEs from the access point
     } else if (id == 0x1d && fixedScan && le16(command, 8) == 0) {
-        put16(response, 10, 6);  // the channel in use
+        put16(response, 10, Lab().channel);  // the channel in use
     }
     if (id == 0x24 || id == 0x26) {
         if (security) security->Disconnect();
@@ -209,7 +219,7 @@ constexpr uint8_t noise8305 = 14;
 inline std::vector<uint8_t> ReceiveFrame(const std::vector<uint8_t>& frame, uint8_t noise = 4) {
     std::vector<uint8_t> packet(20, 0);
     put16(packet, 0, 1);
-    packet[2] = 50;
+    packet[2] = std::max(0, 90 + Lab().signal);
     packet[6] = noise;
     put16(packet, 4, frame.size() + 8);
     put16(packet, 8, packet.size());

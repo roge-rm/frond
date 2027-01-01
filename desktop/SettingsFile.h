@@ -147,7 +147,7 @@ inline frondSessions::Preferences applyMachine(frondSessions::Preferences p, con
     boolean("barShown", p.barShown); boolean("showMips", p.showMips); boolean("rumble", p.rumble);
     boolean("directStick", p.directStick); boolean("hostGpu3d", p.hostGpu3d); boolean("headphonesIn", p.headphonesIn);
     boolean("webPages", p.webPages); boolean("webBlockLocal", p.webBlockLocal);
-    oneOf("wifiSecurity", {"open", "wpa", "wpa2", "mixed"}, p.wifiSecurity);
+    oneOf("wifiSecurity", {"open", "wep", "wpa", "wpa2", "mixed"}, p.wifiSecurity);
     oneOf("network", {"disabled", "wireless", "internet", "connected", "timeout", "disconnected"}, p.network);
     boolean("batteryCharging", p.batteryCharging); boolean("wifiModule", p.wifiModule); boolean("workaboutNicd", p.workaboutNicd);
     oneOf("sienaLanguage", {"", "us", "swedish", "spanish"}, p.sienaLanguage);

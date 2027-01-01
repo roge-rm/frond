@@ -495,7 +495,7 @@ fun MachineSettingsScreen(model: HomeModel) {
                 if (rows.engine && draft.device.zodiac) MachineDirectStickRow(draft.settings, false) { model.changeMachineSettings(it) }
                 if (rows.engine && draft.device.aximX51v) MachineHostGpu3dRow(draft.settings, false) { model.changeMachineSettings(it) }
                 if (draft.device.infrared || draft.device.serialPort || draft.device.bluetooth || draft.device.clieHhe || draft.device.rita ||
-                    draft.device.networkModes.isNotEmpty() || draft.device.webPages)
+                    draft.device.networkModes.isNotEmpty() || draft.device.separateWifiSecurity || draft.device.webPages)
                     Header("Connections", Modifier.padding(top = 16.dp))
                 if (syncId != null) TextButton(onClick = { syncOpen = true }) { Text("Sync settings") }
                 else if (editing && syncDevice.emateDiagnostics) UnavailableRow("Sync settings", syncDevice.newtonDockReason)
@@ -564,11 +564,12 @@ fun MachineSettingsScreen(model: HomeModel) {
                     Choice("Network", draft.settings.network.takeIf { it in modes } ?: NetworkMode.DISABLED, modes, { it.label }) {
                         model.changeMachineSettings(draft.settings.copy(network = it))
                     }
-                    if (draft.device.secureWifi && draft.settings.network == NetworkMode.WIRELESS) {
-                        val security = draft.settings.wifiSecurity
-                        Choice(security.title, security, WifiSecurity.entries, { it.label }) {
-                            model.changeMachineSettings(draft.settings.copy(wifiSecurity = it))
-                        }
+                }
+                val securityModes = draft.device.wifiSecurityModes
+                if (securityModes.isNotEmpty() && (draft.device.separateWifiSecurity || draft.settings.network == NetworkMode.WIRELESS)) {
+                    val security = draft.settings.wifiSecurity.takeIf { it in securityModes } ?: WifiSecurity.OPEN
+                    Choice(security.title, security, securityModes, { it.label }) {
+                        model.changeMachineSettings(draft.settings.copy(wifiSecurity = it))
                     }
                 }
                 if (draft.device.webPages) MachineWebPagesRows(draft.settings, false) { model.changeMachineSettings(it) }
