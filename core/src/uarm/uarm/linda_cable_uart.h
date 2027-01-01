@@ -28,6 +28,7 @@ class LindaCableUart final : public HostUartPort {
     HostUartMode Mode() const override;
 
    private:
+    friend class LindaMachine;
     uint64_t characterClocks() const;
     void armReceive(uint64_t from);
 

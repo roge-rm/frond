@@ -20,6 +20,7 @@ class LindaDspDiagnostic {
     bool takeRingFiq();
 
    private:
+    friend class LindaMachine;
     enum class CodecPhase { idle, reset, initialId, ready, finalId };
     void advanceCodec(uint64_t clocks);
     void startCodecRead(CodecPhase phase, uint64_t clocks);

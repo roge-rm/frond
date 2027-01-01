@@ -28,9 +28,10 @@ class LindaInfrared final : public HostInfraredPort {
     bool KeyboardAttached() override { return false; }
 
    private:
+    friend class LindaMachine;
     bool enabled() const { return powered && divisor && (control & 1); }
     void update();
-    const uint64_t& clocks;
+    std::reference_wrapper<const uint64_t> clocks;
     std::function<void(unsigned, bool)> interrupt;
     SerialHostHooks peer{};
     std::deque<uint8_t> received;

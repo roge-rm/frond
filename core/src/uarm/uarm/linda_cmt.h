@@ -39,6 +39,7 @@ class LindaCmt {
     bool copyCoverFrame(CoverFrame& output) const;
 
    private:
+    friend class LindaMachine;
     void writeCcont(uint8_t data, uint64_t clocks);
     void writeCoverCommand(uint8_t command);
     void writeCoverData(uint8_t data);

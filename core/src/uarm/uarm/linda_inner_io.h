@@ -26,6 +26,7 @@ class LindaInnerIo {
     bool copyFrame(const uint8_t* ram, size_t size, Frame& output) const;
 
    private:
+    friend class LindaMachine;
     void updateKeyInterrupts();
     uint16_t activeRows() const;
 

@@ -30,6 +30,7 @@ bool LindaMmc::mount(bool locked) {
     if (!inserted) return false;
     unmount();
     card = inserted;
+    writeProtected = locked;
     epoch = sdCardEpoch();
     // Stock moves on to CMD2 after the first valid voltage request.
     vsdSetInitializationPolls(card, 0);

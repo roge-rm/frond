@@ -27,6 +27,7 @@ public:
     uint64_t nextEvent() const { return completion; }
 
 private:
+    friend class LindaMachine;
     enum class Operation { none, copyToBuffer, compare, programErase, eraseBlock };
 
     void schedule(Operation operation, uint32_t microseconds, uint64_t now);

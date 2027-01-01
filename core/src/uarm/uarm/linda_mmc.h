@@ -28,6 +28,7 @@ class LindaMmc {
     bool transferDma(bool write, uint8_t& byte);
 
    private:
+    friend class LindaMachine;
     void resetCard();
     void startCommand(uint32_t value);
     void finishCommand();
@@ -40,6 +41,7 @@ class LindaMmc {
     const uint32_t cpuHz;
     Interrupt interrupt;
     VSD* card = nullptr;
+    bool writeProtected = false;
     uint64_t epoch = 0, clocks = 0, commandAt = UINT64_MAX, wordAt = UINT64_MAX;
     uint64_t powerOffAt = UINT64_MAX;
     uint32_t control = 0, status = 0, number = 0, argument = 0;

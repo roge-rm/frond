@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "audio_input.h"
@@ -31,6 +32,10 @@ class LindaMachine {
     LindaMachine& operator=(const LindaMachine&) = delete;
 
     bool init();
+    bool restart();
+    bool saveState(std::vector<uint8_t>& out, std::string& error);
+    // Mount the saved card first. Loading replaces the CPU, so attach clients afterwards.
+    bool loadState(const std::vector<uint8_t>& in, std::string& error);
     // Includes the phone's permanent memory journal, which can change after boot.
     const std::vector<uint8_t>& norImage() const;
     bool storageReady() const;
@@ -65,6 +70,8 @@ class LindaMachine {
     bool copyCoverFrame(LindaCmt::CoverFrame& output) const;
 
     bool mountMmc(bool locked);
+    bool mmcInserted() const;
+    void protectMmc(bool locked);
     void unmountMmc();
     void setMmcDoorOpen(bool open);
     HostUartPort& cablePort();
@@ -72,6 +79,7 @@ class LindaMachine {
 
    private:
     struct Hardware;
+    void replaceHardware(std::unique_ptr<Hardware> next);
     std::unique_ptr<Hardware> hardware;
 };
 

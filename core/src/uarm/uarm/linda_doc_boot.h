@@ -17,6 +17,7 @@ public:
     bool WriteByte(uint32_t offset, uint8_t data);
 
 private:
+    friend class LindaMachine;
     std::array<uint8_t, 0x400> ipl;
     std::optional<uint8_t> pendingControl;
     uint8_t mode = 0;
@@ -32,6 +33,7 @@ public:
     bool WriteByte(uint32_t offset, uint8_t data, NAND* nand);
 
 private:
+    friend class LindaMachine;
     bool selected() const;
     bool writeNand(NAND* nand, uint8_t data) const;
     uint8_t readNand(NAND* nand) const;
