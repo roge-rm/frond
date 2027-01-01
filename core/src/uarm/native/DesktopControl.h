@@ -73,6 +73,7 @@
 #include "RunningPalmApplications.h"
 #include "GuestFiles.h"
 #include "net/MRouterFileSession.h"
+#include "sync/NokiaBusLink.h"
 #include "sync/PhoneBackup.h"
 #include "sync/PhoneSync.h"
 #include "HelenSoc.h"
@@ -736,7 +737,7 @@ class DesktopControl {
             return ok;
         }
     };
-    Reply nokiaPcJob(commands::Context& ctx, HelenSoc& helen, const std::string& id, frondSync::NokiaObex::Service service) {
+    Reply nokiaPcJob(commands::Context& ctx, HelenSoc& helen, const std::string& id, frondSync::NokiaService service) {
         if (!ctx.usb) return {false, "unsupported", "The 9300 USB host is unavailable."};
         auto& usb = *ctx.usb;
         const bool attached = !usb.Host();
@@ -757,7 +758,7 @@ class DesktopControl {
             }
         } cable{usb, helen, attached, fine};
         auto next = std::chrono::steady_clock::time_point{};
-        frondSync::NokiaObex link(*usb.Host(), [&] { return helen.GetUsbPort(); }, [&](bool quick) {
+        frondSync::NokiaBusLink cableLink(*usb.Host(), [&] { return helen.GetUsbPort(); }, [&](bool quick) {
             GuestFiles::CheckCancel([&] { return cancelFiles(id); });
             const auto now = std::chrono::steady_clock::now();
             if (now >= next) {
@@ -768,12 +769,13 @@ class DesktopControl {
             if (helen.Halted()) throw std::runtime_error("The 9300 stopped during the PC link.");
             helen.Run(helen.CoreHz() / (quick ? 100000 : 200), 0);
         }, service);
-        if (service == frondSync::NokiaObex::Service::sync) {
+        frondSync::ObexClient link(cableLink, frondSync::NokiaBusLink::guestTimed);
+        if (service == frondSync::NokiaService::sync) {
             const auto message = frondSync::PhoneSync::RunNokia(link);
             fine = link.Reusable();
             return {true, "synced", message};
         }
-        link.Connect();
+        link.Connect(frondSync::obexFilesTarget);
         const auto list = link.Get("x-obex/folder-listing");
         link.Disconnect();
         fine = true;
@@ -782,7 +784,7 @@ class DesktopControl {
 
     Reply phoneJob(commands::Context& ctx, const std::string& command, const std::string& argument, const std::string& id) {
         if (auto* helen = dynamic_cast<HelenSoc*>(ctx.soc); helen && command == "phone-sync")
-            return nokiaPcJob(ctx, *helen, id, frondSync::NokiaObex::Service::sync);
+            return nokiaPcJob(ctx, *helen, id, frondSync::NokiaService::sync);
         auto* rita = dynamic_cast<RitaSoc*>(ctx.soc);
         if (!rita) return {false, "unsupported", "This device has no mRouter PC link."};
         const auto device = rita->GetDeviceType();
@@ -2174,7 +2176,7 @@ class DesktopControl {
         if (command == "nokia-pc-files") {
             if (!path.empty()) return {false, "argument", "This command takes no argument."};
             if (auto* helen = dynamic_cast<HelenSoc*>(ctx.soc))
-                return nokiaPcJob(ctx, *helen, job, frondSync::NokiaObex::Service::files);
+                return nokiaPcJob(ctx, *helen, job, frondSync::NokiaService::files);
             return {false, "unsupported", "This device has no Nokia PC Suite link."};
         }
         if (command.rfind("pc-files-", 0) == 0) return pcFiles(ctx, command, path, job);

@@ -207,6 +207,7 @@ data class Device internal constructor(
     val threeFax: Boolean get() = id == "psion-3a"
     val acornSpell: Boolean get() = id == "acorn-pocket-book"
     val asic1Sibo: Boolean get() = id == "psion-3" || id == "acorn-pocket-book"
+    val pocketBook2: Boolean get() = id == "acorn-pocket-book-2"
     val siena: Boolean get() = id == "psion-siena"
     val workaboutLaserOption: Boolean get() = id == "psion-workabout"
     val workabout: Boolean get() = workaboutLaserOption || id == "psion-workabout-mx"

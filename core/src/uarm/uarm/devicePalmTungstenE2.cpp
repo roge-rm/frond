@@ -1210,7 +1210,7 @@ static void treoMatrixKey(PxaKpc* kpc, DeviceType5 type, uint32_t key, bool down
 
 void deviceKey(struct Device *dev, uint32_t key, bool down) {
     if (auto* locomo = dev->poodleLocomo) {
-        const auto position = zaurus::collieKeyPosition(static_cast<KeyId>(key));
+        const auto position = zaurus::poodleKeyPosition(static_cast<KeyId>(key));
         if (position.valid) {
             locomo->setKey(position.row, position.column, down);
             pxaGpioSetState(dev->gpio, poodleIrq, !locomo->irq());

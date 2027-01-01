@@ -354,7 +354,7 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
     description = "Builds the storage library's JNI for the host, for unit tests"
     dependsOn(prepareCore)
     val printJni = File(projectDir, "src/main/cpp/PrintWprtJni.cpp")
-    val printing = File(repoRoot, "print")
+    val printing = File(repoRoot, "shared/print")
     inputs.file(printJni)
     inputs.dir(printing)
     val jni = File(projectDir, "src/main/cpp/CardStorageJni.cpp")

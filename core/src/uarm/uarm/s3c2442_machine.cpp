@@ -130,8 +130,6 @@ std::unique_ptr<S3c2442Machine> S3c2442Machine::create(const S3c2442Options& opt
     }
     std::unique_ptr<S3c2442Machine> m(new S3c2442Machine(options));
     m->mem = memInit();
-    // uARM has no teardown for the bus, RAM regions or CPU, which live as long as the process, as with the
-    // other machines; the destructor gives back the SDRAM, the only large part.
     MemoryBuffer& buffer = m->ramMemory;
     if (!memoryBufferAllocate(&buffer, options.ramBytes)) {
         error = "SDRAM could not be allocated";
@@ -153,14 +151,16 @@ std::unique_ptr<S3c2442Machine> S3c2442Machine::create(const S3c2442Options& opt
         error = "the SFR space could not be mapped";
         return nullptr;
     }
-    auto* patches = initPatchDispatch();
-    m->cpuCore = cpuInit(0, m->mem, ARM_MEMORY_SYSTEM_MMU, false, false, -1, 0, 0, patches, new PacePatch{},
-                         createSystemState(), ArmCpuModel::arm920t);
+    m->patches = initPatchDispatch();
+    m->pacePatch = std::make_unique<PacePatch>();
+    m->systemState = createSystemState();
+    m->cpuCore = cpuInit(0, m->mem, ARM_MEMORY_SYSTEM_MMU, false, false, -1, 0, 0, m->patches, m->pacePatch.get(),
+                         m->systemState, ArmCpuModel::arm920t);
     if (!m->cpuCore) {
         error = "the ARM920T could not be made";
         return nullptr;
     }
-    patchDispatchSetCpu(patches, m->cpuCore);
+    patchDispatchSetCpu(m->patches, m->cpuCore);
     if (options.s3c2410) mmuSetArm920Z22BootCompatibility(cpuGetMMU(m->cpuCore), true);
     // Fast keys code and table watches by the first copy of the SDRAM (leanPage folds the copies onto one buffer).
     if (!options.deviceEmulator)
@@ -262,8 +262,13 @@ S3c2442Machine::S3c2442Machine(const S3c2442Options& options)
 }
 
 S3c2442Machine::~S3c2442Machine() {
-    cpuDropJit(cpuCore);
-    // The CPU's RAM regions point into this buffer.
+    // About 36 MB with its caches' host tables.
+    cpuArm920Destroy(cpuCore);
+    destroyPatchDispatch(patches);
+    std::free(systemState);
+    for (ArmRam* each : ram) std::free(each);
+    std::free(mem);
+    // The RAM regions pointed into this buffer.
     if (ramMemory.buffer) memoryBufferRelease(&ramMemory);
 }
 

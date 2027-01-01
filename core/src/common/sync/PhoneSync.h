@@ -45,7 +45,7 @@ class PhoneSync {
         });
     }
 
-    static std::string RunNokia(NokiaObex& link) {
+    static std::string RunNokia(ObexClient& link) {
         PhoneSync job;
         return job.Job([&] {
             std::vector<std::string> wanted;

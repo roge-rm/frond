@@ -38,11 +38,21 @@ struct SyncMlResult {
     std::map<PimKind, PimSyncCounts> counts;
     unsigned phoneOnly{0};  // phone items the profile can't hold, left on the phone
     unsigned pcOnly{0};     // profile records the phone can't hold
-    unsigned refused{0};    // changes the phone turned down
+    unsigned refused{0};    // changes refused or missing an answer or mapping
+    // The phone can confirm a write before a whole store commits or an Add gets its mapping.
+    bool deviceChanged{false};
+    std::map<PimKind, unsigned> unconfirmed{};
+    struct Detail {
+        unsigned unsupported{0}, refused{0};
+        bool confirmed{false};  // a change on the phone, even if the profile rolls back
+        bool finished{false};   // this kind's store committed
+    };
+    std::map<PimKind, Detail> details{};
 };
 
 class SyncMlServer {
    public:
+    // Incoming items have total 0. A positive total precedes a reply carrying writes.
     using Progress = std::function<void(const std::string& store, int done, int total)>;
     // scope keeps this phone's links and anchors apart from other devices'.
     SyncMlServer(SyncProfile& profile, std::string deviceKey, std::string scope, std::vector<SyncMlStore> stores,
@@ -51,6 +61,8 @@ class SyncMlServer {
     SyncJudge* decisions{nullptr};  // optional answers for possible matches, borrowed during Handle
     // The reply to one message. Throws std::runtime_error, with the session's changes dropped.
     std::string Handle(const std::string& request);
+    // Call when a reply has gone out, so a cut before the next request leaves a count by kind.
+    void ReplySent();
     // Whether a store's session has ended and its changes are in the profile.
     bool Finished(const std::string& store) const;
     const SyncMlResult& Result() const { return result; }

@@ -18,7 +18,7 @@
 #include <QTemporaryDir>
 #include "FirmwareInput.h"
 #include "treo650_import.h"
-#include "../zodiac-rom/ZodiacRom.h"
+#include "../shared/zodiac-rom/ZodiacRom.h"
 #include "treo600_import.h"
 #include "tungsten_import.h"
 

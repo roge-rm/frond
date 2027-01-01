@@ -1,6 +1,6 @@
 package com.rm.frond
 
-// The link/ library through libfrondlink.so (cpp/LinkJni.cpp), the same C++ the desktop hub uses. Handles
+// The shared/link/ library through libfrondlink.so (cpp/LinkJni.cpp), the same C++ the desktop hub uses. Handles
 // are native pointers; each is used from the link engine's thread only and freed once. Times are ms on a
 // monotonic clock.
 object LinkNative {

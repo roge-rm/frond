@@ -31,6 +31,7 @@ unsigned mipsCacheLoop(MipsCpu& c, const uint8_t* instructions, unsigned limit,
     if (count) {
         last = start + 12;
         t.cycles += count;
+        t.word = {};
         t.load = t.previousLoad = 0;
         t.store = t.pair = false;
         t.pairPc = start + 16;

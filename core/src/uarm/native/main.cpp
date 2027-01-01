@@ -432,17 +432,17 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         });
     }
 
-    DeviceType5 zaurusNandDevice(NAND* chip) {
+    // The model Sharp's parameter block names.
+    SpitzNandModel zaurusNandModel(NAND* chip) {
         const size_t size = nandRawBytes(chip);
         const size_t pageBytes = nandPageBytes(chip);
         const size_t prefix = spitzNandBootPrefixSize(size);
-        if (!prefix || !pageBytes) return deviceTypeInvalid;
+        if (!prefix || !pageBytes) return SpitzNandModel::unknown;
         vector<uint8_t> bytes((prefix + pageBytes - 1) / pageBytes * pageBytes);
         for (size_t i = 0; i < bytes.size(); i += pageBytes)
-            if (!nandReadRawPage(chip, i / pageBytes, bytes.data() + i)) return deviceTypeInvalid;
+            if (!nandReadRawPage(chip, i / pageBytes, bytes.data() + i)) return SpitzNandModel::unknown;
         SpitzNandInfo info;
-        return spitzReadNandInfoFromPrefix(bytes.data(), prefix, size, info)
-            ? spitzNandDevice(info.model) : deviceTypeInvalid;
+        return spitzReadNandInfoFromPrefix(bytes.data(), prefix, size, info) ? info.model : SpitzNandModel::unknown;
     }
 
     DeviceType5 clieDevice(clieHheFirmware::Model model) {
@@ -4697,7 +4697,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 return false;
             }
             if (sessionDevice != deviceTypeInvalid && zaurus && deviceType != deviceTypeSpitz) {
-                const auto nandDevice = zaurusNandDevice(chip);
+                const auto nandDevice = spitzNandDevice(zaurusNandModel(chip));
                 if (nandDevice != deviceTypeInvalid && nandDevice != deviceType) {
                     cerr << "session NAND does not match its Zaurus device profile" << endl;
                     return false;
@@ -5117,6 +5117,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         DeviceControlView controlView = deviceTypeIsClieTg5(deviceType)
             ? deviceControlView(display.keyboard, display.jog) : DeviceControlView{};
         controlView.treoSprint = treoVariant == treo650Firmware::Variant::Sprint112;
+        controlView.zaurus5600 = deviceType == deviceTypeZaurusB500 && soc->GetNand() &&
+                                 zaurusNandModel(soc->GetNand()) == SpitzNandModel::sl5600;
         if (zaurusClamshell) controlView.zaurus = spitzSwivelled ? ZaurusStyle::view : ZaurusStyle::clamshell;
         if (revo) controlView.revo = revoVariant(deviceType, *static_cast<SocRevo*>(soc));
         if (deviceArt(deviceType) == DeviceArt::sibo)

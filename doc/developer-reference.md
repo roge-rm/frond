@@ -571,6 +571,14 @@ The BE-300 supports list, get, put, put-replace and file deletion. Folder creati
 | --- | --- | --- |
 | `pc-files-close` | None | Release the BE-300 dock and return `closed`. |
 
+The C++ Device Access API also synchronises Contacts, Calendar and Tasks through Casio PC Connect. Open the byte link with `frondDevice::OpenCasio`. Use `Access::readWrite` to sync in either direction. A read-only session can preview. Preview requires an existing library and profile with current database versions. These operations are separate from the desktop file commands.
+
+Give `SyncRequest::deviceKey` a stable value unique to the pairing. Set `root` to the sync library and `profile` to an existing profile name, or leave them empty for the current library and assigned profile. An unassigned device uses Default if that profile exists. Set rules for the kinds to receive, send or skip. Use ordinary synchronisation. Whole-profile overwrites are unsupported.
+
+Call `PreviewSync`, show the changes and pass the plan token in `expected` to `Sync` with the same rules. A stale token returns `changed`. Reopen the connection and preview again after `uncertain`. A write may have reached the Casio even when its reply was lost.
+
+The adapter reads the Casio time zone for appointments. Recurring records, private contacts, standalone notes and mail aren't supported. An unreadable record stops the sync so it can't be mistaken for a deletion. Use an off rule to skip its kind. A record that can't be sent is left for a later sync. Check the receipts.
+
 ### Nokia 9300
 
 Pass the stock `.c01` file with `--device nokia-9300` for 05.22, or `--device nokia-9300i` or `--device nokia-9500` with the model’s own 06.27 set. Supply the matching flash files with `--nokia-language FILE` and `--nokia-user FILE`. Saved machines include the firmware.
@@ -1093,7 +1101,7 @@ Use `faxLimit` for a portable `cards/fax-XXXXXX.tif` path. For the Nokia 9000, 9
 
 ## Printing API
 
-Use `frondPrint::Printers` in `print/Printing.h` with the machine’s USB printer, infrared printer, Printer via PC and serial printer capabilities. `available` lists the choices, `command` gives the control socket name and `poll` checks the current selection. Serial and Printer via PC may still have output after disconnecting.
+Use `frondPrint::Printers` in `shared/print/Printing.h` with the machine’s USB printer, infrared printer, Printer via PC and serial printer capabilities. `available` lists the choices, `command` gives the control socket name and `poll` checks the current selection. Serial and Printer via PC may still have output after disconnecting.
 
 - Call `ready` with the attachment, completed byte count and idle time in milliseconds. Collect after three seconds of quiet. Keep incoming infrared bytes separate until the job finishes.
 - Append each saved job to the held bytes under the spool lock or on the desktop UI thread. Call `Ledger::received` with the new total and keep the returned state’s version with the preview.
