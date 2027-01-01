@@ -13,7 +13,7 @@
 #include <set>
 #include <sstream>
 
-#include "../../../../installer-shims/PalmConduitProtocol.h"
+#include "../../../../desktop/installer-shims/PalmConduitProtocol.h"
 #include "PalmConduitProcess.h"
 #include "PalmConduitStorage.h"
 #ifdef _WIN32

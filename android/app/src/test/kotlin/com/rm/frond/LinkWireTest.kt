@@ -16,7 +16,7 @@ class LinkWireTest {
     private fun bytes(vararg v: Int) = ByteArray(v.size) { v[it].toByte() }
 
     @Test fun enumsFollowLinkLibraryOrder() {
-        // link/wire.h FirstFrame, link/link.h LinkState and LinkError, link/pairing.h PairResult, link/mux.h ChannelEvent::Kind.
+        // shared/link/wire.h FirstFrame, shared/link/link.h LinkState and LinkError, shared/link/pairing.h PairResult, shared/link/mux.h ChannelEvent::Kind.
         assertEquals(listOf("NEED_MORE", "NOISE", "PAIR", "BAD_VERSION", "GARBAGE"), LinkWire.FirstFrame.entries.map { it.name })
         assertEquals(listOf("HANDSHAKE", "HELLO", "UP", "DOWN"), LinkWire.LinkState.entries.map { it.name })
         assertEquals(6, LinkWire.LinkError.KEY_CHANGED.ordinal)
