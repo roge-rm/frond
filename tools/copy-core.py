@@ -55,10 +55,10 @@ def copy(destination, root=ROOT):
         if gone.is_file() or gone.is_symlink():
             gone.unlink()
     stamp.write_text(''.join(name + '\n' for name in files))
-    # core/src/common/sync includes ../../../../installer-shims/PalmConduitProtocol.h, so it goes
+    # core/src/common/sync includes ../../../../desktop/installer-shims/PalmConduitProtocol.h, so it goes
     # next to the copy as it sits next to core/.
-    shim = root / 'installer-shims' / 'PalmConduitProtocol.h'
-    target = destination.parent / 'installer-shims' / shim.name
+    shim = root / 'desktop' / 'installer-shims' / 'PalmConduitProtocol.h'
+    target = destination.parent / 'desktop' / 'installer-shims' / shim.name
     if shim.is_file() and (not target.is_file() or target.read_bytes() != shim.read_bytes()):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(shim.read_bytes())

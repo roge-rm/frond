@@ -284,8 +284,8 @@ if(FROND_JIT_DIFFERENTIAL AND TARGET dynarmic)
     target_compile_definitions(device-emulator-boot PRIVATE SDL_MAIN_HANDLED)
     target_compile_options(device-emulator-boot PRIVATE -O2 -g)
     target_link_libraries(device-emulator-boot PRIVATE frondcore SDL2 log z)
-    add_executable(rx1950-boot "${FROND_DEV}/tools/rx1950-boot.cpp" "${FROND_REPO}/zodiac-rom/ZodiacRom.cpp")
-    target_include_directories(rx1950-boot PRIVATE "${FROND_DEV}/tools" "${FROND_REPO}/zodiac-rom")
+    add_executable(rx1950-boot "${FROND_DEV}/tools/rx1950-boot.cpp" "${FROND_REPO}/shared/zodiac-rom/ZodiacRom.cpp")
+    target_include_directories(rx1950-boot PRIVATE "${FROND_DEV}/tools" "${FROND_REPO}/shared/zodiac-rom")
     target_compile_options(rx1950-boot PRIVATE -O2 -g)
     target_link_libraries(rx1950-boot PRIVATE frondcore log z)
     add_executable(clie-boot-probe "${FROND_DEV}/tools/clie-boot-probe.cpp")
@@ -378,11 +378,11 @@ endif()
 # The card tool (native/CardTool.h) and the storage library (common/storage) for the app's home
 # process as libfrondcard.so: the core's card file code and the JNI entries, without SDL, so it
 # loads outside the :emulator process. Unit tests load a host build of CardStorageJni.cpp and ZaurusCfJni.cpp.
-# ZodiacRomJni.cpp and firmware/ZodiacRom.cpp make the Zodiac ROM from Tapwave's update (zlib from the NDK).
+# ZodiacRomJni.cpp and shared/zodiac-rom/ZodiacRom.cpp make the Zodiac ROM from Tapwave's update (zlib from the NDK).
 # ZaurusCfJni.cpp builds the Zaurus internal CF from a Sharp HDD1 archive.
-set(ZODIAC_ROM "${FROND_REPO}/zodiac-rom")
+set(ZODIAC_ROM "${FROND_REPO}/shared/zodiac-rom")
 add_library(frondcard SHARED PrintWprtJni.cpp CardToolJni.cpp HandspringRomJni.cpp ClieHheFirmwareJni.cpp H4350FirmwareJni.cpp X51vFirmwareJni.cpp NewtonFirmwareJni.cpp MagicCapFirmwareJni.cpp JornadaFirmwareJni.cpp P900FirmwareJni.cpp Rx5915FirmwareJni.cpp CardStorageJni.cpp ZaurusCfJni.cpp ZodiacRomJni.cpp TungstenRomJni.cpp TreoMessagingJni.cpp DeviceEmulatorJni.cpp "${ZODIAC_ROM}/ZodiacRom.cpp")
-target_include_directories(frondcard PRIVATE "${FROND_REPO}/print" "${COMMON}/sync/vendor/arduinojson" "${UARM}/native" "${UARM}/uarm" "${ZODIAC_ROM}")
+target_include_directories(frondcard PRIVATE "${FROND_REPO}/shared/print" "${COMMON}/sync/vendor/arduinojson" "${UARM}/native" "${UARM}/uarm" "${ZODIAC_ROM}")
 target_compile_options(frondcard PRIVATE -O2 -g -Wno-unused-parameter)
 target_link_libraries(frondcard PRIVATE frondcore log z)
 
@@ -391,9 +391,9 @@ add_library(frondsync SHARED SyncJni.cpp PalmNetMailJni.cpp)
 target_include_directories(frondsync PRIVATE "${COMMON}/sync/vendor/arduinojson")
 target_link_libraries(frondsync PRIVATE frondcommon)
 
-# The link library (link/: pairing, Noise KK, records, mux) for Connections as libfrondlink.so,
+# The link library (shared/link/: pairing, Noise KK, records, mux) for Connections as libfrondlink.so,
 # loaded by LinkNative.kt in the home and emulator processes. Same sources as the desktop's.
-set(LINK "${FROND_REPO}/link")
+set(LINK "${FROND_REPO}/shared/link")
 add_library(frondlink SHARED LinkJni.cpp
     "${LINK}/crypto.cpp" "${LINK}/noise.cpp" "${LINK}/wire.cpp" "${LINK}/pairing.cpp"
     "${LINK}/messages.cpp" "${LINK}/mux.cpp" "${LINK}/link.cpp" "${LINK}/monocypher/monocypher.c")
@@ -416,7 +416,7 @@ endif()
 # The desktop front end (what out/frond runs) with the readline CLI swapped for a
 # stub. Its main() is renamed so android_main.cpp can set up the process first.
 add_library(main SHARED android_main.cpp CliNone.cpp ZodiacMidiJni.cpp ShareDocumentsJni.cpp ${front_end})
-target_include_directories(main PRIVATE "${UARM}/native" "${network}/include" "${FROND_REPO}/print")
+target_include_directories(main PRIVATE "${UARM}/native" "${network}/include" "${FROND_REPO}/shared/print")
 if(TARGET dynarmic)
     target_include_directories(main PRIVATE "${FROND_DYNARMIC}/src")
 endif()

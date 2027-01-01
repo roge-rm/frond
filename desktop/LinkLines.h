@@ -6,7 +6,7 @@
 #include <QString>
 #include <optional>
 #include <QPair>
-#include "../link/bytes.h"
+#include "../shared/link/bytes.h"
 
 namespace frondLink {
 

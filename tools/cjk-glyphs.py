@@ -15,10 +15,10 @@ from PIL import Image, ImageDraw, ImageFont
 # Each set: its array name, the face's index and name in the .ttc, what it's for, and every
 # character it holds, in code point order. A new character goes in its set's string.
 SETS = [
-    ('cjkGlyphsJapanese', 0, 'Noto Sans CJK JP', 'Zaurus keyboard legends',
-     sorted(set('カナひら全半前候補変換、。あアｱ「」¥記号漢字音訓'))),
-    ('cjkGlyphsTraditionalChinese', 3, 'Noto Sans CJK TC', 'Psion Revo 618c icon names',
-     sorted(set('系統連絡人日程電子郵件電話時間計算器筆記本其它功能'))),
+    ('cjkGlyphsJapanese', 0, 'Noto Sans CJK JP', 'Zaurus and Cassiopeia A-51 keyboard legends',
+     sorted(set('カナひら全半前候補変換無英数、。あアｱ「」¥記号漢字音訓文スペー'))),
+    ('cjkGlyphsTraditionalChinese', 3, 'Noto Sans CJK TC', 'Psion Revo 618c icon names and Acer s11 silkscreen',
+     sorted(set('系統連絡人日程電子郵件電話時間計算器筆記本其它功能中文手寫全注字典'))),
 ]
 GRID = 64
 OVERSAMPLE = 4

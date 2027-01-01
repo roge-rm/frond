@@ -1101,7 +1101,7 @@ Use `faxLimit` for a portable `cards/fax-XXXXXX.tif` path. For the Nokia 9000, 9
 
 ## Printing API
 
-Use `frondPrint::Printers` in `print/Printing.h` with the machine’s USB printer, infrared printer, Printer via PC and serial printer capabilities. `available` lists the choices, `command` gives the control socket name and `poll` checks the current selection. Serial and Printer via PC may still have output after disconnecting.
+Use `frondPrint::Printers` in `shared/print/Printing.h` with the machine’s USB printer, infrared printer, Printer via PC and serial printer capabilities. `available` lists the choices, `command` gives the control socket name and `poll` checks the current selection. Serial and Printer via PC may still have output after disconnecting.
 
 - Call `ready` with the attachment, completed byte count and idle time in milliseconds. Collect after three seconds of quiet. Keep incoming infrared bytes separate until the job finishes.
 - Append each saved job to the held bytes under the spool lock or on the desktop UI thread. Call `Ledger::received` with the new total and keep the returned state’s version with the preview.
