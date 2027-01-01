@@ -428,9 +428,7 @@ object Sessions {
         val document = ExportDocument(context.contentResolver, to)
         return document.guard {
             try {
-                withStaging(context.cacheDir) { staged ->
-                    pack(context, s) { staged.outputStream() } ?: run { document.copy(staged); null }
-                }
+                document.attempt(context.cacheDir) { out -> pack(context, s) { out } }
             } catch (e: IOException) {
                 "Couldn't export the session."
             } catch (e: SecurityException) {
@@ -519,9 +517,9 @@ object Sessions {
             if (!reply.ok) throw IOException(reply.message)
             // The copy carries the machine's slot.json, as an export does.
             forPath(context, session)?.folder?.let { if (!Cards.stageSlot(it, copy)) throw IOException("slot") }
-            document.stage(context.cacheDir) { zipPackable(copy, it) }
+            document.write(context.cacheDir) { zipPackable(copy, it) }
             return null
-        } catch (e: ExportDamaged) {
+        } catch (e: ExportMessage) {
             throw e
         } catch (e: Exception) {
             return "Couldn't save the copy."

@@ -143,11 +143,12 @@ class CardsModel(private val activity: HomeActivity, private val home: HomeModel
                 // Only an empty document is written in place; one with content waits for the whole image.
                 val direct = if (row.card.kind == "ms" || document.hadContent) null else openRegular(to, "wt")
                 if (direct != null) {
+                    document.claim()
                     return@guard direct.use { Cards.exportCardImageFd(sessions, row.card.id, it.fd, cancelled, progress) }
                 }
                 if (document.hadContent && row.card.kind != "ms") {
                     val free = Cards.freeSpace(app.cacheDir)
-                    if (free >= 0 && free < row.card.bytes + Cards.SPARE_BYTES) return@guard "Choose a new file for the image."
+                    if (free >= 0 && free < row.card.bytes + Cards.SPARE_BYTES) return@guard NO_EXPORT_SPACE
                 }
                 // The card tool writes a classic stick as a .frondms only when the file is named so.
                 val temp = File(app.cacheDir, if (row.card.kind == "ms") "card-export.frondms" else "card-export.img")

@@ -96,7 +96,7 @@ class PsionFiles(
                     message = task()
                     null
                 } catch (e: Exception) {
-                    if (e !is ExportDamaged && (stopped || (e as? Failed)?.code == "cancelled")) {
+                    if (e !is ExportMessage && (stopped || (e as? Failed)?.code == "cancelled")) {
                         message = "Cancelled"
                         null
                     } else failure(e)
@@ -317,7 +317,7 @@ class PsionFiles(
         }
 
         private fun failure(e: Exception) = when (e) {
-            is Failed, is ExportDamaged -> e.message ?: "Couldn't read or write the file."
+            is Failed, is ExportMessage -> e.message ?: "Couldn't read or write the file."
             is IOException -> e.message ?: "Couldn't read or write the file."
             else -> "Couldn't read or write the file."
         }

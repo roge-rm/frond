@@ -61,7 +61,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.rm.frond.ExportDamaged
+import com.rm.frond.ExportMessage
 import com.rm.frond.CardChoice
 import com.rm.frond.CardChoices
 import com.rm.frond.Cards
@@ -119,7 +119,7 @@ fun HomeScreen(model: HomeModel) {
     fun fail(text: String) { model.alert = "Settings" to text }
     fun writeJob(done: String, work: () -> Unit) {
         scope.launch {
-            val error = withContext(Dispatchers.IO) { try { work(); null } catch (e: ExportDamaged) { e.message!! } catch (e: Exception) { "Couldn't write the settings." } }
+            val error = withContext(Dispatchers.IO) { try { work(); null } catch (e: ExportMessage) { e.message!! } catch (e: Exception) { "Couldn't write the settings." } }
             if (error != null) fail(error) else model.notice = done
         }
     }

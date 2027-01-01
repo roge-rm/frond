@@ -140,7 +140,7 @@ class InternalFiles(
             val document = ExportDocument(host.contentResolver, to)
             document.cleanup {
                 d.exported(name) { zip ->
-                    document.stage(host.cacheDir) { o -> zip.inputStream().use { unzip(it) { _ -> NoClose(o) } } }
+                    document.write(host.cacheDir) { o -> zip.inputStream().use { unzip(it) { _ -> NoClose(o) } } }
                 }
             }
             "${entry.name} exported"
@@ -167,7 +167,7 @@ class InternalFiles(
 
     companion object {
         private fun failure(e: Exception) = when (e) {
-            is PalmDatabases.Failed, is ExportDamaged -> e.message ?: "Couldn't read or write the file."
+            is PalmDatabases.Failed, is ExportMessage -> e.message ?: "Couldn't read or write the file."
             is IOException -> e.message ?: "Couldn't read or write the file."
             else -> "Couldn't read or write the file."
         }

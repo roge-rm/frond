@@ -248,7 +248,7 @@ class CardImageFiles private constructor(private val app: Context, private val s
             val document = ExportDocument(app.contentResolver, to)
             document.guard {
                 try {
-                    document.stage(app.cacheDir) { o -> fat { it.read(it.find(SdCard.joined(at, entry.name)) ?: throw IOException("Not on the card."), o) } }
+                    document.write(app.cacheDir, expected = entry.size) { o -> fat { it.read(it.find(SdCard.joined(at, entry.name)) ?: throw IOException("Not on the card."), o) } }
                     ui { note = "${entry.name} exported" }
                     null
                 } catch (e: IOException) {

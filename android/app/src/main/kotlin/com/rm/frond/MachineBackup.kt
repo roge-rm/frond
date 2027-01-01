@@ -19,37 +19,54 @@ internal object MachineBackup {
     private const val MAX_SETTINGS = 1 shl 20
     private const val MAX_PACK = 256L shl 30
 
+    // A machine to back up. One that isn't saved is left out and named afterwards.
+    internal class Item(val name: String, val saved: Boolean, val write: (Int, ZipOutputStream) -> Unit)
+
     fun save(context: Context, uri: Uri, progress: (Long, Long) -> Unit): String? {
-        var created = false
-        var complete = false
-        try {
-            val all = Sessions.list(context)
-            val saved = all.filter { it.saved && !it.old }
-            if (saved.isEmpty()) return "There are no saved machines to back up."
-            if (saved.size > MAX_COUNT) return "A backup can contain up to $MAX_COUNT machines."
-            // CreateDocument gives us a new file. Never truncate or delete a populated document.
-            val size = context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize }
-            if (size != null && size > 0) return "Choose a new file for the backup."
-            val stream = context.contentResolver.openOutputStream(uri, "wt") ?: return "Couldn't open the backup."
-            created = size == 0L
-            write(stream, saved.size) { index, zip ->
-                val s = saved[index]
-                val settings = SettingsTransfer.machineText(context, s) ?: throw IOException("Couldn't read settings for ${s.name}.")
-                add(zip, index, s.name, settings) { out ->
-                    Sessions.pack(context, s, bulk = true) { out }?.let { throw IOException("${s.name}: $it") }
+        // Made first, to note what the document already holds.
+        val document = ExportDocument(context.contentResolver, uri)
+        return save(document, context.cacheDir, progress) {
+            Sessions.list(context).map { s ->
+                Item(s.name, s.saved && !s.old) { index, zip ->
+                    val settings = SettingsTransfer.machineText(context, s) ?: throw IOException("Couldn't read settings for ${s.name}.")
+                    add(zip, index, s.name, settings) { out ->
+                        Sessions.pack(context, s, bulk = true) { out }?.let { throw IOException("${s.name}: $it") }
+                    }
                 }
-                progress(index + 1L, saved.size.toLong())
             }
-            complete = true
-            val skipped = all - saved.toSet()
-            return if (skipped.isEmpty()) null else
-                "Backed up ${saved.size}. Skipped unsaved or older machines: " + skipped.take(10).joinToString { it.name } +
-                    if (skipped.size > 10) " and ${skipped.size - 10} more." else "."
-        } catch (e: Exception) {
-            return "Backup failed. " + (e.message ?: "Couldn't write the file.")
-        } finally {
-            if (created && !complete) runCatching { android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri) }
         }
+    }
+
+    internal fun save(document: ExportDocument, cacheDir: File, progress: (Long, Long) -> Unit, list: () -> List<Item>): String? {
+        var note: String? = null
+        val error = document.guard {
+            try {
+                val all = list()
+                val saved = all.filter { it.saved }
+                if (saved.isEmpty()) return@guard "There are no saved machines to back up."
+                if (saved.size > MAX_COUNT) return@guard "A backup can contain up to $MAX_COUNT machines."
+                // Never replace a file that's known to hold something.
+                if ((document.size ?: 0) > 0) return@guard "Choose a new file for the backup."
+                document.write(cacheDir, "Couldn't open the backup.") { stream ->
+                    write(stream, saved.size) { index, zip ->
+                        saved[index].write(index, zip)
+                        progress(index + 1L, saved.size.toLong())
+                    }
+                }
+                val skipped = all - saved.toSet()
+                if (skipped.isNotEmpty()) note =
+                    "Backed up ${saved.size}. Skipped unsaved or older machines: " + skipped.take(10).joinToString { it.name } +
+                        if (skipped.size > 10) " and ${skipped.size - 10} more." else "."
+                null
+            } catch (e: ExportMessage) {
+                throw e
+            } catch (e: ExportUnopened) {
+                e.message
+            } catch (e: Exception) {
+                "Backup failed. " + (e.message ?: "Couldn't write the file.")
+            }
+        }
+        return error ?: note
     }
 
     fun restore(context: Context, uri: Uri, progress: (Long, Long) -> Unit): String? {

@@ -16,7 +16,7 @@ object FrondBench {
         val document = ExportDocument(context.contentResolver, to)
         return document.guard {
             try {
-                document.stage(context.cacheDir) { o -> open(context).use { it.copyTo(o) } }
+                document.write(context.cacheDir) { o -> open(context).use { it.copyTo(o) } }
                 null
             } catch (_: java.io.IOException) {
                 "Couldn't save the file."

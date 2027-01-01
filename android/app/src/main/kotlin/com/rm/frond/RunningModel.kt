@@ -1186,7 +1186,7 @@ class RunningModel(
                     work(d)
                     null
                 } catch (e: Exception) {
-                    if (e is PalmDatabases.Failed || e is ExportUnopened || e is ExportDamaged) e.message
+                    if (e is PalmDatabases.Failed || e is ExportUnopened || e is ExportMessage) e.message
                 else "Couldn't read or write the file."
                 }
             }
@@ -1380,7 +1380,7 @@ class RunningModel(
             try {
                 val reply = l.request("export-portable", File(temp, "portable").also { temp.mkdirs() }.path, timeoutSeconds = 600)
                 if (!reply.ok) return@guard reply.message
-                document.stage(activity.cacheDir, "Couldn't write the file.") { out ->
+                document.write(activity.cacheDir, "Couldn't write the file.") { out ->
                     java.util.zip.ZipOutputStream(out).use { zip ->
                         for (f in File(temp, "portable").walkTopDown().filter { it.isFile }) {
                             zip.putNextEntry(java.util.zip.ZipEntry(f.relativeTo(File(temp, "portable")).path))

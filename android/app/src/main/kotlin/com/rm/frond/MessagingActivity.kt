@@ -292,10 +292,10 @@ class MessagingActivity : ComponentActivity() {
                         try {
                             val bytes = MessagingCentre.faxPage(applicationContext, id, name)
                                 ?: return@guard "Couldn't save the fax."
-                            document.stage(cacheDir) { it.write(bytes) }
+                            document.write(cacheDir) { it.write(bytes) }
                             null
                         } catch (e: Exception) {
-                            if (e is ExportDamaged) throw e
+                            if (e is ExportMessage) throw e
                             "Couldn't save the fax."
                         }
                     }

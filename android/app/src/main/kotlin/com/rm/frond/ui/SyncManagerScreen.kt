@@ -469,7 +469,7 @@ internal fun SyncManagerScreen(
                     val records = call("records", "profile" to profile, "kind" to kind.wire).rows()
                         .filter { !arg.has("id") || it.getLong("id") == arg.getLong("id") }
                     val data = SyncFiles.write(arg.getString("extension"), kind, records)
-                    document.stage(context.cacheDir, "Couldn't write the records.") { it.write(data.toByteArray()) }
+                    document.write(context.cacheDir, "Couldn't write the records.") { it.write(data.toByteArray()) }
                 }
             }
         }) { notice = "File saved" }

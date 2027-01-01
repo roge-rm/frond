@@ -79,7 +79,7 @@ private fun SettingsList(model: HomeModel) {
                 document.guard {
                     try {
                         context.assets.open("clipboard/FrondClipboard.exe").use { input ->
-                            document.stage(context.cacheDir) { input.copyTo(it) }
+                            document.write(context.cacheDir) { input.copyTo(it) }
                         }
                         null
                     } catch (_: java.io.IOException) {

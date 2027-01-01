@@ -225,9 +225,11 @@ class SdCard(private val context: Context, private val link: ControlLink, privat
         document.cleanup { exportImage(document) }
     }
 
-    private fun copyOut(document: ExportDocument, file: File) {
+    private fun copyOut(document: ExportDocument, file: File) = cardErrors { document.copy(file) { cancelled } }
+
+    private fun cardErrors(work: () -> Unit) {
         try {
-            document.copy(file) { cancelled }
+            work()
         } catch (e: ExportCancelled) {
             throw Failed("File transfer cancelled.", "cancelled")
         } catch (e: ExportUnopened) {
@@ -470,9 +472,8 @@ class SdCard(private val context: Context, private val link: ControlLink, privat
     fun exportFile(entry: FatImage.Entry, to: Uri) {
         val document = ExportDocument(context.contentResolver, to)
         document.cleanup {
-            withStaging(context.cacheDir) { staged ->
-                staged.outputStream().use { o -> read { it.read(entry, o) } }
-                copyOut(document, staged)
+            cardErrors {
+                document.write(context.cacheDir, expected = entry.size, cancelled = { cancelled }) { o -> read { it.read(entry, o) } }
             }
         }
     }

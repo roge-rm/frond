@@ -33,7 +33,7 @@ object SettingsTransfer {
         val document = ExportDocument(context.contentResolver, uri)
         document.cleanup {
             val bytes = text().toByteArray(Charsets.UTF_8)
-            document.stage(context.cacheDir, "can't write") { it.write(bytes) }
+            document.write(context.cacheDir, "can't write") { it.write(bytes) }
         }
     }
 

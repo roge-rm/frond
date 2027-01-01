@@ -601,7 +601,10 @@ class HomeActivity : ComponentActivity() {
         // Cards: stale copies go and existing machines' cards move in. Machines running elsewhere wait.
         if (savedInstanceState == null) {
             val app = applicationContext
-            Thread({ Cards.startUp(Sessions.folder(app)) }, "FrondCards").start()
+            Thread({
+                sweepExports(app.cacheDir)
+                Cards.startUp(Sessions.folder(app))
+            }, "FrondCards").start()
         }
         if (savedInstanceState == null && intent?.action == Intent.ACTION_MAIN && !HomeWork.resumeHandled) {
             HomeWork.resumeHandled = true
