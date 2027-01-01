@@ -649,6 +649,12 @@ class MipsRunner {
                         pa += 4;
                         continue;
                     }
+                    if (const unsigned k = dataRefill(c, ram, pa, left - count, budget, start, last)) {
+                        count += k;
+                        if (k == 1 || count == left || (c.pc & 3) || !batchPage(c.pc & ~1023u) ||
+                            !mappedCode(c, c.pc, pa)) break;
+                        continue;
+                    }
 #endif
                     if (!(c.cp0.reg[12] & 2)) break;
                     if (!refillBlocks) refillBlocks.reset(new RefillBlock[64]);
@@ -660,10 +666,64 @@ class MipsRunner {
                     if (!k || returned || count == left || !(c.pc & 1023)) break;
                     pa += 4 * k;
                 }
-            } else if (!batchPage(c.pc & ~1023u) || !mappedCode(c, c.pc, pa)) break;
+            } else if (!batchPage(c.pc & ~1023u)) break;
+            else if (!mappedCode(c, c.pc, pa)) {
+#if defined(FROND_MIPS_DISPATCH) && (defined(__GNUC__) || defined(__clang__))
+                if (!refills(c, c.pc)) break;
+                last = c.pc;
+                batchFault = c.stepSystem();
+                const unsigned k = walkRefill(c, ram, left - count, budget, start, last);
+                count += k;
+                if (k == 1 || count == left || !batchPage(c.pc & ~1023u) || !mappedCode(c, c.pc, pa)) break;
+#else
+                break;
+#endif
+            }
         }
         return count;
     }
+
+#if defined(FROND_MIPS_DISPATCH) && (defined(__GNUC__) || defined(__clang__))
+    // True when an access in a grant goes to the stock TLB refill handler. No IRQ can be due
+    // until the board moves, so the handler and its return can stay in the batch.
+    bool refills(MipsCpu& c, unsigned va) {
+        return c.bus.costs && batchRefills && refillWalk.tmp && dispatchEnabled && quickDispatch(c) &&
+               (va >> 31 ? va >> 30 == 3 && c.kernel() : true) && !(c.cp0.reg[12] & 0x400006) &&
+               !c.extended() && !(va & 3) && batchPage(0x80000000u) && c.probe(va) < 0;
+    }
+
+    // Finish a TLB miss. Returns the instructions run, one when the handler has to wait.
+    unsigned walkRefill(MipsCpu& c, MipsBus::FlatRam ram, unsigned left, unsigned budget, uint64_t start,
+                        uint32_t& last) {
+        retryPc = 1;
+        const uint64_t used = c.cost.cycles - start;
+        if (c.pc != 0x80000000u || left <= DispatchRefill::length ||
+            used + DispatchRefill::most(c.bus.costs) > budget || !dispatchRefill(c, ram, 0, last)) return 1;
+        batchFault = MipsCpu::Ok;
+        return 1 + DispatchRefill::length;
+    }
+
+    [[gnu::noinline]] unsigned dataRefill(MipsCpu& c, MipsBus::FlatRam ram, unsigned pa, unsigned left,
+                                          unsigned budget, uint64_t start, uint32_t& last) {
+        if (!c.bus.costs || uint64_t(pa) + 4 > ram.size) return 0;
+        unsigned op;
+        memcpy(&op, ram.base + pa, 4);
+        const unsigned m = op >> 26;
+        if (m < 32 || m > 46 || m == 39 || m == 44 || m == 45) return 0;
+        const unsigned va = unsigned(c.r[op >> 21 & 31]) + int16_t(op);
+        const unsigned bytes = m == 34 || m == 38 || m == 42 || m == 46 ? 1 : 1u << std::min(2u, m & 3);
+        if ((va & (bytes - 1)) || !refills(c, va & ~3u)) return 0;
+        last = c.pc;
+        c.refill = c.uncached = false;
+        c.cop = 0;
+        c.timed = true;
+        c.faultAddress = int32_t(last);
+        ++c.cost.cycles;
+        scalarFetch(c, last, pa);
+        batchFault = c.finishSystem(c.decodedStep(op, 4, op, mips16::Normal));
+        return walkRefill(c, ram, left, budget, start, last);
+    }
+#endif
 
     bool mappedCode(MipsCpu& c, uint32_t va, uint32_t& pa) {
         if (mapped(c, va, pa, 4, false)) return true;
@@ -714,8 +774,10 @@ class MipsRunner {
     }
 
    public:
+    bool batchRefills = true;  // Take TLB misses and their stock handler within a grant.
     uint64_t pollLaps{}, readyLaps{}, dmaLaps{};
    private:
+    MipsCpu::Fault batchFault{};  // From the last instruction of a grant
     // Skip whole laps of the stock drawing poll while the board stays busy.
     unsigned graphicsPoll(MipsCpu& c, unsigned left, uint64_t deadline, uint32_t& last) {
         auto& t = c.cost;
@@ -994,7 +1056,11 @@ class MipsRunner {
                     if (scalar) n = 0;
                     else
 #endif
+                    {
+                        batchFault = MipsCpu::Ok;
                         n = runBudget(c, ram, pa, limit - done, pc);
+                        fault = batchFault;
+                    }
                 } else if (direct) n = runPage<true>(c, ram, pa, limit - done, pc);
                 else if (fast && c.config.core == 4130) n = runPage<false>(c, ram, pa, limit - done, pc);
                 else n = runLine(c, pa, limit - done, pc, fault);
