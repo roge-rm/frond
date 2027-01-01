@@ -82,8 +82,17 @@ GARBAGE ?= 								\
 	$(DEPDIR_NATIVE) 					\
 	$(GARBAGE_EXTRA)
 
+ifneq ($(EXE_SUFFIX),)
+# Windows limits the length of a command, so the objects go through a file. MSYS2 doesn't convert
+# the paths inside it, so /c/... becomes C:/... here.
+$(BINARY_NATIVE): $(OBJECTS_NATIVE)
+	$(file >$@.rsp,$^)
+	sed -i -E 's#(^| )/([a-zA-Z])/#\1\2:/#g' $@.rsp
+	$(LD_NATIVE) -o $@ "@$$(cygpath -m $@.rsp)" $(LDFLAGS_NATIVE) $(LDFLAGS_NATIVE_EXTRA)
+else
 $(BINARY_NATIVE): $(OBJECTS_NATIVE)
 	$(LD_NATIVE) -o $@ $^ $(LDFLAGS_NATIVE) $(LDFLAGS_NATIVE_EXTRA)
+endif
 
 $(LIBRARY_NATIVE): $(OBJECTS_NATIVE)
 	$(AR_NATIVE) cru $@ $^

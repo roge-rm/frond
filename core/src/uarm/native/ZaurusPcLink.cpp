@@ -16,7 +16,7 @@
 #include "JornadaSoc.h"
 #include "jornada_usb_backend.h"
 #include "UsbHostBridge.h"
-#include "ZaurusPcLinkFiles.h"
+#include "device/ZaurusPcLinkFiles.h"
 #include "soc_PXA.h"
 #include "storage/Io.h"
 #include "sync/vendor/arduinojson/ArduinoJson.h"

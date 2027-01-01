@@ -177,7 +177,7 @@ data class Device internal constructor(
     val infraredPrinter: Boolean get() = infrared && infraredPrinterGreyed == null
     val infraredPrinterGreyed: String? get() =
         when {
-            rita -> HARDWARE_REASON
+            rita || linda -> HARDWARE_REASON
             os == "newton-os" && id != "apple-emate300" -> "Infrared printing is unavailable on this Newton."
             else -> null
         }
@@ -207,6 +207,7 @@ data class Device internal constructor(
     val threeFax: Boolean get() = id == "psion-3a"
     val acornSpell: Boolean get() = id == "acorn-pocket-book"
     val asic1Sibo: Boolean get() = id == "psion-3" || id == "acorn-pocket-book"
+    val pocketBook2: Boolean get() = id == "acorn-pocket-book-2"
     val siena: Boolean get() = id == "psion-siena"
     val workaboutLaserOption: Boolean get() = id == "psion-workabout"
     val workabout: Boolean get() = workaboutLaserOption || id == "psion-workabout-mx"
@@ -321,6 +322,7 @@ data class Device internal constructor(
     val firmwareLabel: String get() = when {
         id == "casio-be300" -> "Boot ROM"
         a300 -> "NOR image (all.nb0)"
+        linda -> "Packed NOR image"
         splitFirmware -> "Core firmware image"
         os == "newton-os" -> "Newton ROM or MAME ZIP"
         clieSplit -> "Split ROM ZIP"
@@ -351,11 +353,12 @@ data class Device internal constructor(
     // ARM devices use the preview on qualified firmware, otherwise the queue limits only. The core refuses
     // both on the machines left out here.
     val lowLatencyAudio: Boolean get() = hostAudio.lowLatency
+    val linda: Boolean get() = cohort == "linda-nor"
     val nokiaE90: Boolean get() = cohort == "nokia-e90-flash"
     val nokiaS80: Boolean get() = cohort == "nokia-s80-flash"
     // Folds shut to a portrait cover screen, which the core's fold command opens and closes.
-    val folds: Boolean get() = nokiaS80 || nokiaE90
-    val splitFirmware: Boolean get() = rita || folds
+    val folds: Boolean get() = nokiaS80 || linda || nokiaE90
+    val splitFirmware: Boolean get() = rita || nokiaS80 || nokiaE90
     val symbianMessaging: Boolean get() = rita || nokiaS80
     val lidCommand: String get() = if (folds) "fold" else "treo-lid"
     // The core says which way round its screen is.
@@ -374,7 +377,7 @@ data class Device internal constructor(
     // analogue stick and triggers that a controller drives through the core's own mapping.
     val zodiac: Boolean get() = cohort == "zodiac-nor"
     // The cores take --gdb on the PXA devices and the 68k ones.
-    val gdbServer: Boolean get() = (!clieSplit || clieNx) && !zodiac && !rx1950 && !rx5915 && !ipaq210 && !nandBoot && !epoc && !sibo && !hp360lx && !deviceEmulator && !maemo && !jornada && !collie
+    val gdbServer: Boolean get() = !nokiaE90 && !linda && (!clieSplit || clieNx) && !zodiac && !rx1950 && !rx5915 && !ipaq210 && !nandBoot && !epoc && !sibo && !hp360lx && !deviceEmulator && !maemo && !jornada && !collie
     // The HP iPAQ rx1950 (Windows Mobile 5): HP's CEBL.nbf as the NOR and CEOS.nbf as the NAND.
     val deviceEmulator: Boolean get() = id == DeviceEmulator.ID
     val rx1950: Boolean get() = id == RX1950_ID

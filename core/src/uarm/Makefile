@@ -153,6 +153,8 @@ SOURCE_CXX =		 					\
 	uarm/rita_board.cpp \
 	uarm/p900_machine.cpp \
 	uarm/helen_doc_image.cpp uarm/nokia_cmt.cpp uarm/nokia_isi.cpp uarm/nokia_xbus.cpp uarm/nokia_dsp.cpp uarm/nokia_tone.cpp \
+	uarm/linda_machine.cpp uarm/linda_inner_io.cpp uarm/linda_cmt.cpp uarm/linda_mmc.cpp uarm/linda_cable_uart.cpp \
+	uarm/linda_infrared.cpp uarm/linda_dsp_diag.cpp uarm/linda_doc_boot.cpp uarm/linda_dataflash.cpp \
 	uarm/helen_machine.cpp \
 	uarm/windermere_machine.cpp			\
 	uarm/newton_machine.cpp \
@@ -334,7 +336,6 @@ SOURCE_CXX_NATIVE =						\
 	native/InputReplay.cpp				\
 	native/WindowId.cpp				\
 	native/ZaurusPcLink.cpp			\
-	native/ZaurusPcLinkFiles.cpp		\
 	native/main.cpp
 
 # The infrared phone's and Wi-Fi's slirp side (common/net), ahead of libcommon.a.

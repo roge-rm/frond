@@ -101,26 +101,26 @@ WINDOWS_SHIM_OUT ?= out/installer-shims
 .PHONY: installer-shims
 installer-shims:
 	mkdir -p "$(WINDOWS_SHIM_OUT)"
-	$(WINDOWS_SHIM_WINDRES) -I installer-shims -i installer-shims/as-invoker.rc -o "$(WINDOWS_SHIM_OUT)/as-invoker.o"
+	$(WINDOWS_SHIM_WINDRES) -I desktop/installer-shims -i desktop/installer-shims/as-invoker.rc -o "$(WINDOWS_SHIM_OUT)/as-invoker.o"
 	$(WINDOWS_SHIM_CXX) -std=c++17 -O2 -static -shared -Wl,--kill-at \
-		installer-shims/InstAide.cpp -o "$(WINDOWS_SHIM_OUT)/InstAide.dll"
+		desktop/installer-shims/InstAide.cpp -o "$(WINDOWS_SHIM_OUT)/InstAide.dll"
 	$(WINDOWS_SHIM_CXX) -std=c++17 -O2 -static -shared -Wl,--kill-at \
-		installer-shims/CondMgr.cpp -o "$(WINDOWS_SHIM_OUT)/CondMgr.dll"
+		desktop/installer-shims/CondMgr.cpp -o "$(WINDOWS_SHIM_OUT)/CondMgr.dll"
 	$(WINDOWS_SHIM_CXX) -std=c++17 -O2 -static -shared -Wl,--kill-at \
-		installer-shims/HsApi.cpp -o "$(WINDOWS_SHIM_OUT)/HSAPI.dll"
-	$(WINDOWS_SHIM_WINDRES) -i installer-shims/hotsync-version.rc -o "$(WINDOWS_SHIM_OUT)/hotsync-version.o"
-	$(WINDOWS_SHIM_CXX) -std=c++17 -O2 -static -municode installer-shims/HotSync.cpp \
+		desktop/installer-shims/HsApi.cpp -o "$(WINDOWS_SHIM_OUT)/HSAPI.dll"
+	$(WINDOWS_SHIM_WINDRES) -i desktop/installer-shims/hotsync-version.rc -o "$(WINDOWS_SHIM_OUT)/hotsync-version.o"
+	$(WINDOWS_SHIM_CXX) -std=c++17 -O2 -static -municode desktop/installer-shims/HotSync.cpp \
 		"$(WINDOWS_SHIM_OUT)/hotsync-version.o" "$(WINDOWS_SHIM_OUT)/as-invoker.o" -o "$(WINDOWS_SHIM_OUT)/HotSync.exe"
 	if $(WINDOWS_SHIM_CXX) -dumpmachine | grep -q '^i686-'; then \
-		$(WINDOWS_SHIM_CXX) -std=c++17 -O2 -static -shared installer-shims/Sync20.cpp installer-shims/Sync20.def -o "$(WINDOWS_SHIM_OUT)/Sync20.dll" && \
-		$(WINDOWS_SHIM_CXX) -std=c++17 -O2 -static -shared installer-shims/HsLog20.cpp installer-shims/HsLog20.def -o "$(WINDOWS_SHIM_OUT)/HsLog20.dll" && \
-		$(WINDOWS_SHIM_CXX) -std=c++17 -O2 -static -municode installer-shims/PalmConduitHost.cpp "$(WINDOWS_SHIM_OUT)/as-invoker.o" -o "$(WINDOWS_SHIM_OUT)/PalmConduitHost.exe"; \
+		$(WINDOWS_SHIM_CXX) -std=c++17 -O2 -static -shared desktop/installer-shims/Sync20.cpp desktop/installer-shims/Sync20.def -o "$(WINDOWS_SHIM_OUT)/Sync20.dll" && \
+		$(WINDOWS_SHIM_CXX) -std=c++17 -O2 -static -shared desktop/installer-shims/HsLog20.cpp desktop/installer-shims/HsLog20.def -o "$(WINDOWS_SHIM_OUT)/HsLog20.dll" && \
+		$(WINDOWS_SHIM_CXX) -std=c++17 -O2 -static -municode desktop/installer-shims/PalmConduitHost.cpp "$(WINDOWS_SHIM_OUT)/as-invoker.o" -o "$(WINDOWS_SHIM_OUT)/PalmConduitHost.exe"; \
 	fi
 	$(WINDOWS_SHIM_CXX) -std=c++17 -O2 -static -municode \
-		installer-shims/InstallApp.cpp "$(WINDOWS_SHIM_OUT)/as-invoker.o" -o "$(WINDOWS_SHIM_OUT)/Instapp.exe"
+		desktop/installer-shims/InstallApp.cpp "$(WINDOWS_SHIM_OUT)/as-invoker.o" -o "$(WINDOWS_SHIM_OUT)/Instapp.exe"
 	cp "$(WINDOWS_SHIM_OUT)/Instapp.exe" "$(WINDOWS_SHIM_OUT)/CEAppMgr.exe"
 	$(WINDOWS_SHIM_CXX) -std=c++17 -O2 -static -municode \
-		installer-shims/RunInstaller.cpp "$(WINDOWS_SHIM_OUT)/as-invoker.o" -ladvapi32 -o "$(WINDOWS_SHIM_OUT)/RunInstaller.exe"
+		desktop/installer-shims/RunInstaller.cpp "$(WINDOWS_SHIM_OUT)/as-invoker.o" -ladvapi32 -o "$(WINDOWS_SHIM_OUT)/RunInstaller.exe"
 	rm "$(WINDOWS_SHIM_OUT)/as-invoker.o" "$(WINDOWS_SHIM_OUT)/hotsync-version.o"
 
 # The sync manager's profiles, install queue and backups from the command line.
@@ -287,6 +287,16 @@ FRONDBENCH_CE_DIR := $(OBJ_ROOT)/frondbench-ce
 FRONDBENCH_CE_SRC := tools/frondbench-ce
 FRONDBENCH_CE_SOURCES := $(addprefix $(FRONDBENCH_CE_SRC)/,main.c run.c util.c info.c processor.c memory.c system.c screen.c storage.c)
 FRONDBENCH_CE_TOOL = LD_LIBRARY_PATH=$(CEGCC)/compat PATH=$(CEGCC)/bin:$$PATH arm-mingw32ce-
+# Copy the helper to the emulated iPAQ h4350, Axim X51v or iPAQ 210 and open it for each transfer.
+.PHONY: ce-clipboard
+ce-clipboard: $(OBJ_ROOT)/FrondClipboard.exe
+$(OBJ_ROOT)/FrondClipboard.exe: tools/ce-clipboard.c $(FRONDBENCH_CE_SRC)/fixdate.py
+	mkdir -p $(dir $@)
+	$(FRONDBENCH_CE_TOOL)gcc -std=gnu99 -O2 -marm -march=armv4 -Wall -Wextra -D_WIN32_WCE=0x0420 -DUNICODE -D_UNICODE \
+		-nostartfiles -nostdlib -Wl,-e,entry -Wl,--subsystem,wince:4.20 $(CE_CLIP_TEST) $< -lgcc -lcoredll -o $@
+	$(FRONDBENCH_CE_TOOL)strip $@
+	python3 $(FRONDBENCH_CE_SRC)/fixdate.py $@
+
 .PHONY: frondbench-ce
 frondbench-ce: $(FRONDBENCH_CE_DIR)/FrondBench.exe
 $(FRONDBENCH_CE_DIR)/FrondBench.exe: $(FRONDBENCH_CE_SOURCES) $(wildcard $(FRONDBENCH_CE_SRC)/*.h) \
@@ -370,20 +380,20 @@ BLUETOOTH_PROVIDER ?= build/bluetooth-provider
 bluetooth-opp-peer: prepare $(COMMON_LIB) $(COMMON_NET_LIB) $(BLUETOOTH_PROVIDER)/emulator/btvirt
 	python3 tools/build-bluetooth-opp-peer.py --source $(BLUETOOTH_PROVIDER) --common $(CORE_OBJ)/common
 
-# Link protocol library (link/): pairing, Noise KK, records and the channel mux. Monocypher is
-# vendored unchanged in link/monocypher/ and built as C.
-LINK_SOURCES := link/crypto.cpp link/noise.cpp link/wire.cpp link/pairing.cpp link/messages.cpp link/mux.cpp link/link.cpp
+# Link protocol library (shared/link/): pairing, Noise KK, records and the channel mux. Monocypher is
+# vendored unchanged in shared/link/monocypher/ and built as C.
+LINK_SOURCES := shared/link/crypto.cpp shared/link/noise.cpp shared/link/wire.cpp shared/link/pairing.cpp shared/link/messages.cpp shared/link/mux.cpp shared/link/link.cpp
 LINK_CXXFLAGS := -std=c++17 -O1 -g -Wall -Wextra -Werror
 
-$(OBJ_ROOT)/link/monocypher.o: link/monocypher/monocypher.c link/monocypher/monocypher.h
+$(OBJ_ROOT)/link/monocypher.o: shared/link/monocypher/monocypher.c shared/link/monocypher/monocypher.h
 	mkdir -p $(OBJ_ROOT)/link
 	$(CC) -std=c99 -O2 -g -c $< -o $@
 
-$(OBJ_ROOT)/link/libfrondlink.a: $(LINK_SOURCES) $(wildcard link/*.h) $(OBJ_ROOT)/link/monocypher.o
+$(OBJ_ROOT)/link/libfrondlink.a: $(LINK_SOURCES) $(wildcard shared/link/*.h) $(OBJ_ROOT)/link/monocypher.o
 	mkdir -p $(OBJ_ROOT)/link
 	for f in $(LINK_SOURCES); do $(CXX) $(LINK_CXXFLAGS) -c $$f -o $(OBJ_ROOT)/link/$$(basename $$f .cpp).o || exit 1; done
 	rm -f $@
-	ar rcs $@ $(patsubst link/%.cpp,$(OBJ_ROOT)/link/%.o,$(LINK_SOURCES)) $(OBJ_ROOT)/link/monocypher.o
+	ar rcs $@ $(patsubst shared/link/%.cpp,$(OBJ_ROOT)/link/%.o,$(LINK_SOURCES)) $(OBJ_ROOT)/link/monocypher.o
 
 # The PTY shim for frond-plp.py.
 ifeq ($(HOST_OS),linux)

@@ -2,6 +2,7 @@
 #include "JornadaKeyboardMapping.h"
 #include "zaurus_collie_keys.h"
 #include "TosaKeyboardMapping.h"
+#include "LindaKeyboardMapping.h"
 #include "NokiaE90KeyboardMapping.h"
 #include "NokiaS80KeyboardMapping.h"
 #include "NokiaN8x0Soc.h"
@@ -25,6 +26,12 @@
 #include "soc_Revo.h"
 
 namespace {
+    // The SL-5500 and SL-B500 share one key matrix.
+    bool CollieKeys(DeviceType5 deviceType) {
+        const auto art = deviceArt(deviceType);
+        return art == DeviceArt::collie || art == DeviceArt::zaurusB500;
+    }
+
     enum KeyId mapKey(SDL_Keycode keysym) {
         switch (keysym) {
             case SDLK_F1:
@@ -260,7 +267,7 @@ bool SdlEventHandler::ReplayKey(KeyId key, bool down) {
     if (key != keyIdPower) {
         if (deviceTypeIsSibo5(soc->GetDeviceType())) {
             if (siboKeyIndex(key, soc->GetDeviceType()) < 0) return false;
-        } else if (deviceArt(soc->GetDeviceType()) == DeviceArt::collie) {
+        } else if (CollieKeys(soc->GetDeviceType())) {
             if (!zaurus::collieScan(key)) return false;
         } else if (deviceTypeIsJornada5(soc->GetDeviceType())) {
             const bool is820 = soc->GetDeviceType() == deviceTypeHpJornada820;
@@ -464,12 +471,13 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
 
             case SDL_KEYDOWN: {
                 const bool hp360lx = soc->GetDeviceType() == deviceTypeHp360lx;
-                const bool collie = deviceArt(soc->GetDeviceType()) == DeviceArt::collie;
+                const bool collie = CollieKeys(soc->GetDeviceType());
                 const bool jornada820 = soc->GetDeviceType() == deviceTypeHpJornada820;
                 const bool jornada = jornada820 || jornada720Keyboard(soc->GetDeviceType());
                 const bool sibo = deviceTypeIsSibo5(soc->GetDeviceType());
                 const bool h4350 = soc->GetDeviceType() == deviceTypeH4350;
                 const auto* profile = deviceProfile5(soc->GetDeviceType());
+                const bool linda = deviceTypeIsLinda5(soc->GetDeviceType());
                 const bool nokiaS80 = deviceTypeIsNokiaS80v25(soc->GetDeviceType());
                 const bool nokiaE90 = soc->GetDeviceType() == deviceTypeNokiaE90;
                 if (!shortcutSink && controlView.fold && event.key.keysym.scancode == SDL_SCANCODE_F11) {
@@ -496,7 +504,7 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                 if (shortcutSink && !(sibo && event.key.keysym.scancode == SDL_SCANCODE_F11)) {
                     if (const auto name = shortcutName(event.key.keysym.sym, event.key.keysym.mod, soc->KeyboardAttached(),
                                                        controlView.zaurus.has_value() || controlView.deviceEmulator.has_value() || revo || hp360lx || sibo ||
-                                                       h4350 || jornada || collie || nokiaS80 || nokiaE90 || deviceTypeIsClieUx5(soc->GetDeviceType()))) {
+                                                       h4350 || jornada || collie || linda || nokiaS80 || nokiaE90 || deviceTypeIsClieUx5(soc->GetDeviceType()))) {
                         if (!event.key.repeat) shortcutSink(*name);
                         break;
                     }
@@ -539,8 +547,10 @@ void SdlEventHandler::HandleEvent(const SDL_Event& polled) {
                         builtIn = revoHostKey(scan, recorder, osaris, Geofox(), deviceTypeIsPsionThera5(soc->GetDeviceType()));
                     }
                     else if (sibo) builtIn = siboHostKey(scan, soc->GetDeviceType(),
-                                                        controlView.sibo == SiboVariant::workaboutLaser);
+                                                        controlView.sibo == SiboVariant::workaboutLaser,
+                                                        event.key.keysym.mod & KMOD_SHIFT);
                     else if (hp360lx) builtIn = hp360lxHostKey(event.key.keysym);
+                    else if (linda) builtIn = lindaHostKey(scan, !controlView.fold || controlView.fold->open);
                     else if (nokiaS80) builtIn = nokiaS80HostKey(scan, !controlView.fold || controlView.fold->open);
                     else if (nokiaE90) builtIn = nokiaE90HostKey(scan, !controlView.fold || controlView.fold->open);
                     else if (jornada) builtIn = jornadaHostKey(scan, jornada820);

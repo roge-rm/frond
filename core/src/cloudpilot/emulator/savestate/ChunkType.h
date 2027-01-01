@@ -59,7 +59,8 @@ enum class ChunkType : uint32 {
     redwoodSensor = 0x330,
     tungstenWRadio = 0x340,
     p168Audio = 0x350,
-    p168AudioBus = 0x351
+    p168AudioBus = 0x351,
+    cfModem = 0x360
 };
 
 #endif  // _CHUNK_TYPE_H_

@@ -105,7 +105,7 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.microphone = frondFirmware::runs(device, DeviceHardware5::microphone);
     t.hasMicrophone = frondFirmware::has(device, DeviceHardware5::microphone);
     t.network = !frondFirmware::folds(device) && frondFirmware::runs(device, DeviceHardware5::network);
-    t.hasNetwork = profile.deviceType != deviceTypePalmTungstenW && !deviceTypeIsNokiaS80v25(profile.deviceType) &&
+    t.hasNetwork = profile.deviceType != deviceTypePalmTungstenW && !deviceTypeIsNokiaS80v25(profile.deviceType) && !frondFirmware::isLinda(device) &&
         frondFirmware::has(device, DeviceHardware5::network);
     t.sound = caps.sound;
     t.palmOs = frondFirmware::palmOs(device);
@@ -115,13 +115,14 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
                   frondControl::MachineControl(int(device)).supports(frondControl::Action::HardReset);
     t.saveCopy = !frondFirmware::hasInternalDisk(device);
     t.cardSlot = profile.frontend.sdSlot || profile.frontend.memoryStick || deviceTypeIsNokiaS80v25(profile.deviceType) ||
+                 frondFirmware::isLinda(device) ||
                  frondFirmware::isMaemo(device);
     t.powerKey = powerSupported;
     const frondInput::HostInput input(profile);
     t.gamepad = input.gamepad;
     t.controls = !controllerPalmKeys(profile).empty();
     t.voiceKey = frondFirmware::hasVoiceKey(device);
-    t.rotate = !t.runs68k && !frondFirmware::isPsion(device) && !deviceTypeIsNewton5(int(device));
+    t.rotate = !t.runs68k && !frondFirmware::isLinda(device) && !frondFirmware::isPsion(device) && !deviceTypeIsNewton5(int(device));
 #ifndef Q_OS_WIN
     t.casioFiles = profile.deviceType == deviceTypeCasioBe300;
     t.pcLink = frondFirmware::zaurusPcLink(device) && (!frondFirmware::isTosa(device) || caps.usb);
@@ -136,11 +137,15 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
 inline bool internalFiles(frondFirmware::Device device) {
     return !frondFirmware::isHp360lx(device) && !frondFirmware::isIpaq210(device) && !frondFirmware::isRx5915(device) &&
            !frondFirmware::isZaurus(device) &&
-           !frondFirmware::isNokiaN8x0(device) &&
+           !frondFirmware::isNokiaN8x0(device) && !frondFirmware::isLinda(device) &&
            (!frondFirmware::isPsion(device) || frondFirmware::psionLink(device));
 }
 inline bool palmBackups(frondFirmware::Device device) {
     return frondFirmware::palmOs(device) && frondFirmware::guestServices(device) && internalFiles(device);
+}
+
+inline bool symbianMessaging(frondFirmware::Device device) {
+    return frondFirmware::isRita(device) || deviceTypeIsNokiaS80v25(int(device));
 }
 
 // A Sony Ericsson phone installs, backs up and restores over its PC link.

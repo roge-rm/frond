@@ -165,15 +165,8 @@ class NokiaE90Soc final : public SoC {
         held = std::move(saved.held);
         keyEventQueue->Clear();
         for (const auto& event : saved.events) keyEventQueue->Push(event);
-        // The host's keys are up when a machine opens, so what is held or about to be is let go.
-        std::vector<KeyId> down;
-        for (const auto key : held)
-            if (!jamEnd || key != jamKey) down.push_back(key);
-        for (const auto& event : saved.events) {
-            down.erase(std::remove(down.begin(), down.end(), event.key), down.end());
-            if (event.keyDown && Known(event.key)) down.push_back(event.key);
-        }
-        for (const auto key : down) keyEventQueue->Push(KeyEvent::KeyUp(key));
+        // Release held keys after the saved events, without filling the queue with key-ups.
+        resumeEvents = saved.events.size();
         runInstructions = pastInstructions + board.instructions();
         shown = board.displayFrames() - 1;
         pending = false;
@@ -354,6 +347,7 @@ class NokiaE90Soc final : public SoC {
         cpu = board.cpu();
         jamEnd = keyRelease = 0;
         held.clear();
+        resumeEvents.reset();
         pending = false;
         framebufferDirty = true;
         Phone().setBattery(battery, board.cycles());
@@ -389,13 +383,23 @@ class NokiaE90Soc final : public SoC {
             jamEnd = 0;
         }
         // The controller holds 16 changes, which the guest reads within a few milliseconds.
-        while (keyEventQueue->GetSize()) {
-            const auto event = keyEventQueue->Peek();
+        while (resumeEvents || keyEventQueue->GetSize()) {
+            const bool releasing = resumeEvents && (!*resumeEvents || !keyEventQueue->GetSize());
+            if (releasing && (held.empty() || (held.size() == 1 && jamEnd && held.front() == jamKey))) {
+                resumeEvents.reset();
+                continue;
+            }
+            const auto event = releasing
+                ? KeyEvent::KeyUp(jamEnd && held.front() == jamKey ? held.back() : held.front())
+                : keyEventQueue->Peek();
             const auto number = NokiaE90Keys::number(event.key);
             const bool scanned = number >= NokiaE90Keys::matrix && number != NokiaE90Keys::none;
             if (number < NokiaE90Keys::matrix && !board.e90InnerKeyRoom()) break;
             if (now < keyRelease && (scanned || !event.keyDown)) break;
-            keyEventQueue->Pop();
+            if (!releasing) {
+                keyEventQueue->Pop();
+                if (resumeEvents) --*resumeEvents;
+            }
             if (event.key == keyIdLid) {
                 if (event.keyDown) SetFoldOpen(!board.e90LidOpen());
                 continue;
@@ -407,6 +411,7 @@ class NokiaE90Soc final : public SoC {
     }
 
     std::vector<uint8_t> firmware, phoneMemory;
+    std::optional<size_t> resumeEvents;
     std::vector<KeyId> held;  // Keys the guest has seen go down and not up.
     Omap2420 board;
     std::array<uint32_t, width * height> pixels{};

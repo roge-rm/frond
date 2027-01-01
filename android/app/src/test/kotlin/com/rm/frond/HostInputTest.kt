@@ -89,7 +89,7 @@ class HostInputTest {
                 "newton-mp130", "newton-j1", "apple-emate300", "newton-mp2000",
                 "newton-mp2100", "sharp-zaurus-sl-a300", "sharp-zaurus-sl-b500", "psion-series7",
                 "psion-netbook", "psion-netpad", "sonyericsson-p900", "sonyericsson-p800",
-                "sonyericsson-p910", "nokia-9300", "nokia-9300i", "nokia-9500", "nokia-e90",
+                "sonyericsson-p910", "nokia-9210", "nokia-9210i", "nokia-9300", "nokia-9300i", "nokia-9500", "nokia-e90",
                 "sharp-zaurus-sl-5500", "newton-notepad", "newton-lindy",
             ).forEach { put(it, "") }
             listOf(
@@ -168,7 +168,7 @@ class HostInputTest {
             assertEquals(d.id, d.zaurus && !d.zaurusTosa, input.remote)
             val targets = (layouts[d.id] ?: d.buttonsText).split('|').mapNotNull { PalmButton.byId(it) }
             assertEquals(d.id, targets, PalmButton.listed(d))
-            if (d.splitFirmware) {
+            if (d.rita || d.folds) {
                 phones += d.id
                 assertEquals(d.id, emptyList<PalmButton>(), targets)
             }
@@ -181,6 +181,6 @@ class HostInputTest {
                 assertEquals(d.id, if (expected != null) saved else "", map.encode())
             }
         }
-        assertEquals(7, phones.size)
+        assertEquals(9, phones.size)
     }
 }

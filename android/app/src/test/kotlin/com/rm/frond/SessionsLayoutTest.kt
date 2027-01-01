@@ -151,6 +151,23 @@ class SessionsLayoutTest {
         ), SiboKeys.forText("?=*[’"))
     }
 
+    @Test fun pocketBook2SwapsTheApostropheAndCaret() {
+        assertTrue(Device.byId("acorn-pocket-book-2")!!.pocketBook2 && !Device.byId("psion-3a")!!.pocketBook2)
+        val apostrophe = PalmKeys.Key(android.view.KeyEvent.KEYCODE_6, shift = true)
+        val caret = PalmKeys.Key(android.view.KeyEvent.KEYCODE_5, fn = true)
+        assertEquals(listOf(apostrophe, apostrophe, caret), SiboKeys.forText("'’^", pocketBook2 = true))
+        assertEquals(listOf(caret, caret, apostrophe), SiboKeys.forText("'’^"))
+    }
+
+    @Test fun sienaTypesItsApostropheQuestionAndSlashKeys() {
+        assertEquals(listOf(
+            PalmKeys.Key(android.view.KeyEvent.KEYCODE_APOSTROPHE),
+            PalmKeys.Key(android.view.KeyEvent.KEYCODE_APOSTROPHE),
+            PalmKeys.Key(android.view.KeyEvent.KEYCODE_APOSTROPHE, shift = true),
+            PalmKeys.Key(android.view.KeyEvent.KEYCODE_SLASH),
+        ), SiboKeys.forSienaText("'’?/"))
+    }
+
     @Test fun saveCopyGivesThe68kCoreAFile() {
         val copy = tmp.newFolder("copy")
         assertEquals(copy.path, copySavePath(copy, runs68k = false))

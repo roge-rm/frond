@@ -69,7 +69,7 @@ class DeviceTest {
         assertTrue(device.coreDefaultsFast && device.folds && device.turnsScreen && device.splitFirmware)
         assertEquals("fold", device.lidCommand)
         assertTrue(device.runs(Device.LID) && device.runs("built-in-keyboard"))
-        assertFalse(device.hardResetWorks || device.cardSupported || device.symbianMessaging || device.usb || device.bluetooth)
+        assertFalse(device.gdbServer || device.hardResetWorks || device.cardSupported || device.symbianMessaging || device.usb || device.bluetooth)
         assertNull(SyncProtocol.forDevice(device))
     }
 

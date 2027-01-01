@@ -19,34 +19,65 @@ struct MipsBus {
     virtual const uint8_t* direct(uint32_t, unsigned) const { return nullptr; }
     // Zero-based RAM with no bus side effects, stable for one quiet CPU batch.
     // zeroWait covers cache refills and writebacks, including evicted lines outside RAM.
+    // Any stall in costs comes on top.
     struct FlatRam { uint8_t* base; unsigned size; bool zeroWait; };
     virtual FlatRam flatRam() { return {}; }
     virtual ~MipsBus() = default;
     enum Access { Fetch, Read, Write };
     // Additional PClock cycles for an uncached transfer, refill or writeback.
     virtual unsigned waitCycles(Access, uint32_t, unsigned) { return 0; }
-#if FROND_BE300_NAND_TIMING
-#if !FROND_BE300_READS
-#error "NAND probes need the Fast read timing runner"
-#endif
-    bool timeNand{};
-    virtual uint64_t nandPollClocks(uint32_t) const { return 0; }
-#endif
-#if FROND_BE300_POLL
-    // Remaining PClocks for which an uncached word read returns 1.
+    // Extra PClocks of a board with slower RAM and I/O, null for none. Fixed during
+    // a run, MipsRunner sizes its batches from these. RAM starts at address zero.
+    struct Costs {
+        unsigned ramSize, ports, portSize;
+        unsigned fetchLine, dataLine;  // 32-byte instruction and 16-byte data refills.
+        unsigned writeback;  // One dirty 16-byte line.
+        unsigned ramRead, ramWord;  // Uncached RAM read, then each further bus word.
+        unsigned portRead, portWord, portWrite;  // Uncached I/O. A write costs the same per word.
+        unsigned tlbRefill;  // Each exception to the TLB refill vector.
+        unsigned multiply;  // Clocks between MULT or MULTU and its MFLO.
+        unsigned ramWrite{};  // First word of an uncached RAM store.
+
+        unsigned pageChange{}, pageReplace{};  // Dependent mapped word loads.
+        unsigned indexInvalidate{};  // CACHE index operation, before any dirty writeback.
+        unsigned exceptionEntry{};  // General vector, outside a nested exception.
+        bool directJumps{}, subwordOverlap{};
+        unsigned redirect(uint32_t pc, uint32_t target) const {
+            // Keep the taken penalty including redirection within DispatchStalls::branch.
+            return directJumps && ((pc >> 30 == 2) != (target >> 30 == 2)) ? 3 : 0;
+        }
+        unsigned pageLimit() const { return pageReplace > pageChange ? pageReplace : pageChange; }
+
+        // Approximate overlap on dirty evictions from byte and halfword stores.
+        // Estimate one bus clock per extra store needed to fill a word.
+        unsigned eviction(Access kind, unsigned bytes) const {
+            if (!subwordOverlap || kind != Write) return writeback;
+            const unsigned overlap = (bytes == 1 ? 3 : bytes == 2 ? 1 : 0) * ramWord;
+            return writeback > overlap ? writeback - overlap : 0;
+        }
+        unsigned refill(Access kind, uint32_t pa, unsigned bytes, uint32_t config) const {
+            if (uint64_t(pa) + bytes > ramSize) return 0;
+            if (kind != Fetch) return dataLine + (bytes - 16) / 2;
+            // Without streaming the CPU waits for the whole line.
+            return fetchLine + (config >> 31 ? (bytes - 4) / 2 : 0);
+        }
+        bool port(uint32_t pa, unsigned bytes) const {
+            return pa >= ports && uint64_t(pa) + bytes <= uint64_t(ports) + portSize;
+        }
+        unsigned read(uint32_t pa, unsigned bytes) const {
+            unsigned extra = ((pa & 3) + bytes - 1) / 4;
+            if (uint64_t(pa) + bytes <= ramSize) return ramRead + extra * ramWord;
+            return port(pa, bytes) ? portRead + extra * portWord : 0;
+        }
+        unsigned write(uint32_t pa, unsigned bytes) const {
+            if (ramWrite && uint64_t(pa) + bytes <= ramSize)
+                return ramWrite + ((pa & 3) + bytes - 1) / 4 * ramWord;
+            return port(pa, bytes) ? portWrite * (((pa & 3) + bytes + 3) / 4) : 0;
+        }
+    };
+    const Costs* costs{};
+    // PClocks for which an uncached word read keeps returning its busy value.
     virtual uint64_t pollClocks(uint32_t) const { return 0; }
-#endif
-#if FROND_BE300_READS
-#if !FROND_BE300_SDRAM
-#error "BE-300 read timing needs the SDRAM runner"
-#endif
-    // Fast uncached reads. A dispatched word or smaller takes at most 22 extra PClocks.
-    virtual unsigned readStall(uint32_t, unsigned) const { return 0; }
-#endif
-#if FROND_BE300_SDRAM
-    using FillCost = unsigned (*)(const MipsBus&, Access, uint32_t, unsigned, uint32_t);
-    virtual FillCost fillCost() const { return nullptr; }
-#endif
     // Little endian, physical addresses. Partial stores write only the selected bytes.
     virtual bool read(uint32_t address, unsigned bytes, uint64_t& value) = 0;
     virtual bool write(uint32_t address, unsigned bytes, uint64_t value) = 0;
@@ -163,9 +194,6 @@ class MipsCpu {
     Fault control(uint32_t op, uint32_t& next);
     void pending();
     MipsBus& bus;
-#if FROND_BE300_SDRAM
-    MipsBus::FillCost fillCost{};
-#endif
     bool linked{};
     uint32_t reservation{};
     Fault execute(uint32_t op, uint32_t& next);

@@ -300,6 +300,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
                                  : deviceTypeIsNewton5(int(selected)) ? tr("Newton ROM or MAME ZIP")
                                  : frondFirmware::runs68k(selected) || frondFirmware::isPsion(selected) ||
                                    frondFirmware::isHp360lx(selected) ? tr("ROM image")
+                                 : frondFirmware::isLinda(selected) ? tr("Packed NOR image")
                                  : selected == Device::automatic ? tr("Firmware image") : tr("NOR image"));
         const bool rx1950 = frondFirmware::profile(selected).board == DeviceBoard5::s3c2442Rx1950;
         nandLabel->setText(zaurus ? tr("NAND backup") :
@@ -1575,7 +1576,10 @@ void updateCliePendingRows(QWidget* parent, Device device) {
                                {Part::callAudio, QT_TRANSLATE_NOOP("CliePeripherals", "Call audio")}});
     update("nokiaPendingDisplay", {}, frondFirmware::folds(device) &&
            !frondFirmware::runs(device, Part::backlight) ? QStringList{QObject::tr("Backlight")} : QStringList{});
-    const auto more = frondFirmware::isClieHhe(device)
+    const auto more = int(device) == deviceTypeNokiaE90
+        ? QStringList{QObject::tr("microSD"), QObject::tr("Calls and messages"), QObject::tr("Sync"),
+                      QObject::tr("Wi-Fi"), QObject::tr("Internal GPS receiver")}
+        : frondFirmware::isClieHhe(device)
         ? QStringList{QCoreApplication::translate("CliePeripherals", "USB Data Import")}
         : deviceTypeIsClieNx5(DeviceType5(int(device))) && !frondFirmware::hasCompactFlash(device)
         ? QStringList{QCoreApplication::translate("CliePeripherals", "CompactFlash")} : QStringList{};
@@ -1604,12 +1608,10 @@ void fillJogPlacementBox(QComboBox* box, Device device) {
 QSize deviceWindowSize(Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly, bool portrait, bool closed) {
     const auto& display = frondFirmware::profile(device).frontend;
     if (frondFirmware::folds(device)) {
-        if (int(device) == deviceTypeNokiaE90) {
-            const auto fit = nokiaE90WindowFit(!closed, keyboard, screenOnly);
-            return {fit.width, fit.height};
-        }
-        const auto fit = int(device) == deviceTypeNokia9500 ? nokia9500WindowFit(!closed, keyboard, screenOnly)
-                                                            : nokia9300WindowFit(!closed, keyboard, screenOnly);
+        const auto fit = frondFirmware::isLinda(device) ? nokia9210WindowFit(!closed, keyboard, screenOnly)
+                       : int(device) == deviceTypeNokiaE90 ? nokiaE90WindowFit(!closed, keyboard, screenOnly)
+                       : int(device) == deviceTypeNokia9500 ? nokia9500WindowFit(!closed, keyboard, screenOnly)
+                                                           : nokia9300WindowFit(!closed, keyboard, screenOnly);
         // The small cover screen is drawn at twice its pixel size at 1×.
         return QSize(fit.width, fit.height) * (closed ? 2 : 1);
     }
@@ -1985,7 +1987,7 @@ void MachineSettings::setDevice(Device device) {
     webPages->setVisible(hasWebPages);
     webBlockLocal->setVisible(hasWebPages);
     peripherals->setVisible(hasInfrared || hasSerial || hasBluetooth || hasNetwork || hasWebPages || peripherals->findChild<QPushButton*>("machineSyncSettings") ||
-                            (known && frondFirmware::isClieHhe(device)));
+                            (known && (frondFirmware::isClieHhe(device) || int(device) == deviceTypeNokiaE90)));
     {
         const QSignalBlocker blocked(bluetooth);
         frondLink::showEndpointChoice(bluetooth, "phone", !frondFirmware::isRita(device));
@@ -2213,6 +2215,31 @@ SettingsDialog::SettingsDialog(QWidget* parent) : QDialog(parent) {
     palmClipboard = new QCheckBox(tr("Share clipboard text with 68k Palms"), this);
     palmClipboard->setObjectName("palmClipboard");
     layout->addWidget(palmClipboard);
+    txClipboard = new QCheckBox(tr("Share clipboard text with the Palm T|X"), this);
+    txClipboard->setObjectName("txClipboard");
+    layout->addWidget(txClipboard);
+    h4350Clipboard = new QCheckBox(tr("Allow all iPAQ h4350 apps to share clipboard text while focused"), this);
+    h4350Clipboard->setObjectName("h4350Clipboard");
+    layout->addWidget(h4350Clipboard);
+    aximX51vClipboard = new QCheckBox(tr("Allow all Dell Axim X51v apps to share clipboard text while focused"), this);
+    aximX51vClipboard->setObjectName("aximX51vClipboard");
+    layout->addWidget(aximX51vClipboard);
+    ipaq210Clipboard = new QCheckBox(tr("Allow all iPAQ 210 apps to share clipboard text while focused"), this);
+    ipaq210Clipboard->setObjectName("ipaq210Clipboard");
+    layout->addWidget(ipaq210Clipboard);
+    auto* saveHelper = new QPushButton(tr("Save FrondClipboard.exe…"), this);
+    saveHelper->setObjectName("saveClipboardHelper");
+    connect(saveHelper, &QPushButton::clicked, this, [this] {
+        const auto path = QFileDialog::getSaveFileName(this, tr("Save FrondClipboard.exe"),
+                                                       QDir::home().filePath("FrondClipboard.exe"), tr("Programs (*.exe)"));
+        if (path.isEmpty()) return;
+        QFile helper(":/clipboard/FrondClipboard.exe");
+        QSaveFile out(path);
+        if (!helper.open(QIODevice::ReadOnly) || !out.open(QIODevice::WriteOnly) ||
+            out.write(helper.readAll()) != helper.size() || !out.commit())
+            QMessageBox::critical(this, tr("Frond"), tr("Couldn't save FrondClipboard.exe."));
+    });
+    layout->addWidget(saveHelper);
     auto* touchRow = new QHBoxLayout;
     auto* touchLabel = new QLabel(tr("Touch controls"), this);
     touchControls = new QComboBox(this);

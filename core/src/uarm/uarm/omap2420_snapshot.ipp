@@ -57,8 +57,9 @@ struct Omap2420SnapshotCodec {
 #endif
             return active;
         };
+        if (cpuArm1136FetchPending(b.core.get())) return false;
         if (b.e90 && (b.e90->wifi.radio.router || b.e90->bluetooth.backend.Connected() ||
-                      !b.e90->bluetooth.path.empty() || cpuArm1136FetchPending(b.core.get()))) return false;
+                      !b.e90->bluetooth.path.empty())) return false;
         return b.flash && nandControllerCanRestore(b.flash->nand) &&
             !b.wifi.router && !b.bluetooth.backend.Connected() && b.bluetooth.path.empty() &&
             !b.serial.read && !b.usb.cable && !b.usb.notify && !b.usb.host.packet && !b.gps.enabled() && !b.fmSource.readStereo &&

@@ -11,10 +11,11 @@
 namespace zaurusPcLink {
 namespace {
 
+using frondDevice::ErrorCode;
 using Bytes = std::vector<uint8_t>;
 
 // SMB1 (MS-CIFS) over the NetBIOS session service (RFC 1002).
-constexpr uint8_t smbClose = 0x04, smbDelete = 0x06, smbRename = 0x07,
+constexpr uint8_t smbCreateDirectory = 0x00, smbDeleteDirectory = 0x01, smbClose = 0x04, smbDelete = 0x06, smbRename = 0x07,
                   smbReadAndX = 0x2e, smbWriteAndX = 0x2f, smbTransaction2 = 0x32,
                   smbNegotiate = 0x72, smbSessionSetup = 0x73, smbTreeConnect = 0x75,
                   smbNtCreateAndX = 0xa2;
@@ -25,7 +26,7 @@ constexpr size_t headerSize = 32;
 constexpr uint16_t ioSize = 8192;
 constexpr std::string_view disk = "Internal_Disk";
 
-[[noreturn]] void InvalidReply() { throw std::runtime_error("Invalid reply from Zaurus PC Link."); }
+[[noreturn]] void InvalidReply() { throw Failure(ErrorCode::badData, "Invalid reply from Zaurus PC Link."); }
 
 struct View {
     const uint8_t* bytes;
@@ -74,7 +75,7 @@ std::string CodePage(std::string_view value, bool fromGuest) {
         return std::string(value);
     std::string encoded(4 * value.size(), '\0');
     auto converter = iconv_open(fromGuest ? "UTF-8" : "CP932", fromGuest ? "CP932" : "UTF-8");
-    if (converter == (iconv_t)-1) throw std::runtime_error("Couldn't open the Zaurus filename encoding.");
+    if (converter == (iconv_t)-1) throw Failure(ErrorCode::refused, "Couldn't open the Zaurus filename encoding.");
     // iconv advances the pointer but leaves the source bytes alone.
     char* input = const_cast<char*>(value.data());
     char* output = encoded.data();
@@ -82,7 +83,7 @@ std::string CodePage(std::string_view value, bool fromGuest) {
     const size_t result = iconv(converter, &input, &inputLeft, &output, &outputLeft);
     iconv_close(converter);
     if (result == size_t(-1) || inputLeft)
-        throw std::runtime_error("The Zaurus can't use this file name.");
+        throw Failure(ErrorCode::refused, "The Zaurus can't use this file name.");
     encoded.resize(encoded.size() - outputLeft);
     return encoded;
 }
@@ -100,6 +101,7 @@ std::string_view AvailableVolume(RemovableVolumes cards, std::string_view name) 
         return std::equal(name.begin(), name.end(), canonical.begin(), canonical.end(),
                           [&](unsigned char a, unsigned char b) { return fold(a) == fold(b); });
     };
+    if (cards.internalDisk && matches(disk)) return disk;
     if (cards.mainMemory && matches("Main_Memory")) return "Main_Memory";
     if (cards.sd && matches("SD_Card")) return "SD_Card";
     if (cards.cf && matches("CF_Card")) return "CF_Card";
@@ -113,21 +115,21 @@ std::string DiskPath(std::string_view relative, bool directory, std::optional<Re
         if (relative.empty() && directory) return path;
         const auto slash = relative.find('/');
         if (AvailableVolume(*cards, relative.substr(0, slash)).empty() || (!directory && slash == std::string_view::npos))
-            throw std::runtime_error(cards->mainMemory ? "Choose Main Memory or an inserted card."
+            throw Failure(ErrorCode::refused, cards->mainMemory ? "Choose Main Memory or an inserted card."
                                                        : "Choose an inserted SD or CF card.");
     } else {
         path = "\\" + std::string(disk);
         if (relative.empty() && directory) return path;
     }
-    if (relative.size() > 1024) throw std::runtime_error("The Zaurus path is too long.");
+    if (relative.size() > 1024) throw Failure(ErrorCode::refused, "The Zaurus path is too long.");
     for (;;) {
         const auto slash = relative.find('/');
         const auto part = relative.substr(0, slash);
-        if (!ValidName(part)) throw std::runtime_error("The Zaurus can't use this file name.");
+        if (!ValidName(part)) throw Failure(ErrorCode::refused, "The Zaurus can't use this file name.");
         auto encoded = CodePage(part, false);
         // CP932 can encode a yen sign as the path separator.
-        if (!ValidName(CodePage(encoded, true))) throw std::runtime_error("The Zaurus can't use this file name.");
-        if (encoded.size() > 255) throw std::runtime_error("The Zaurus file name is too long.");
+        if (CodePage(encoded, true) != part) throw Failure(ErrorCode::refused, "The Zaurus can't use this file name.");
+        if (encoded.size() > 255) throw Failure(ErrorCode::refused, "The Zaurus file name is too long.");
         path += '\\';
         path += encoded;
         if (slash == std::string_view::npos) return path;
@@ -150,10 +152,10 @@ struct Frame {
     Bytes bytes;
 };
 
-class SmbError : public std::runtime_error {
+class SmbError : public Failure {
    public:
     SmbError(uint8_t command, uint32_t status, bool nt)
-        : std::runtime_error(Describe(command, status, nt)), status(status), nt(nt) {}
+        : Failure(Describe(command, status, nt)), status(status), nt(nt) {}
 
     bool EmptySearch() const {
         return nt ? status == 0x80000006 || status == 0xc000000f
@@ -161,22 +163,22 @@ class SmbError : public std::runtime_error {
     }
 
    private:
-    static std::string Describe(uint8_t command, uint32_t status, bool nt) {
+    static Failure Describe(uint8_t command, uint32_t status, bool nt) {
         const auto dosClass = status & 255;
         const auto dosCode = status >> 16;
         if (nt ? status == 0xc0000035 : dosClass == 1 && (dosCode == 80 || dosCode == 183))
-            return "A file with this name already exists on the Zaurus.";
+            return {ErrorCode::alreadyExists, "A file with this name already exists on the Zaurus."};
         if (nt ? status == 0xc000007f : (dosClass == 3 && dosCode == 39) || (dosClass == 1 && dosCode == 112))
-            return "The Zaurus disk is full.";
+            return {ErrorCode::noSpace, "The Zaurus disk is full."};
         if (nt ? status == 0xc0000043 : dosClass == 1 && dosCode == 32)
-            return "The Zaurus file is in use.";
+            return {ErrorCode::busy, "The Zaurus file is in use."};
         if (nt ? status == 0xc0000022 : dosClass == 1 && dosCode == 5)
-            return "The Zaurus denied access to the file or folder.";
+            return {ErrorCode::refused, "The Zaurus denied access to the file or folder."};
         if (nt ? status == 0xc0000034 || status == 0xc000003a : dosClass == 1 && (dosCode == 2 || dosCode == 3))
-            return "The Zaurus file or folder could not be found.";
+            return {ErrorCode::notFound, "The Zaurus file or folder could not be found."};
         char detail[64];
         std::snprintf(detail, sizeof(detail), "Zaurus PC Link error %02x/%08x.", unsigned(command), unsigned(status));
-        return detail;
+        return {ErrorCode::failed, detail};
     }
 
     uint32_t status;
@@ -214,7 +216,8 @@ struct Transaction {
 }  // namespace
 
 struct Client::Impl {
-    Impl(Stream& stream, std::optional<RemovableVolumes> cards) : stream(stream), cards(cards) {
+    Impl(Stream& stream, std::optional<RemovableVolumes> cards, bool readOnly)
+        : stream(stream), cards(cards), readOnly(readOnly) {
         Bytes names;
         PutNetbiosName(names, "ZAURUS", 0x20);
         PutNetbiosName(names, "FROND", 0);
@@ -264,7 +267,7 @@ struct Client::Impl {
         tid = Exchange(smbTreeConnect, words, data).Header().U16(24);
     }
 
-    std::vector<Entry> List(const std::string& remote) {
+    std::vector<Entry> List(const std::string& remote, Listing policy) {
         const auto path = DiskPath(remote, true, cards);
         const auto rootCards = remote.empty() ? cards : std::nullopt;
         std::vector<Entry> entries;
@@ -292,7 +295,10 @@ struct Client::Impl {
             try {
                 reply = Transact(first ? 1 : 2, parameters);
             } catch (const SmbError& error) {
-                if (error.EmptySearch()) return entries;
+                if (error.EmptySearch()) {
+                    if (first) return entries;
+                    throw Failure(ErrorCode::incomplete, "The Zaurus stopped listing the folder.");
+                }
                 throw;
             }
             auto response = ViewOf(reply.parameters);
@@ -304,44 +310,86 @@ struct Client::Impl {
             const auto count = response.U16(0);
             const bool end = response.U16(2) != 0;
             if (count > 256 || (!count && !end)) InvalidReply();
-            ReadEntries(entries, ViewOf(reply.data), count, rootCards);
+            ReadEntries(entries, ViewOf(reply.data), count, rootCards, policy);
             if (end) return entries;
         }
-        throw std::runtime_error("The Zaurus folder has too many files to list.");
+        throw Failure(ErrorCode::incomplete, "The Zaurus folder has too many files to list.");
     }
 
-    void Send(const std::string& remote, FILE* source) {
+    void MakeFolder(const std::string& remote) {
+        Bytes data{4};
+        PutString(data, DiskPath(remote, false, cards));
+        Publish(smbCreateDirectory, {}, data);
+    }
+
+    void Remove(const std::string& remote, bool folder) {
+        Bytes words, data{4};
+        if (!folder) Put16(words, searchAttributes);
+        PutString(data, DiskPath(remote, false, cards));
+        Publish(folder ? smbDeleteDirectory : smbDelete, words, data);
+    }
+
+    void Rename(const std::string& from, const std::string& to) {
+        if (cards && from.substr(0, from.find('/')) != to.substr(0, to.find('/')))
+            throw Failure(ErrorCode::refused, "Choose a destination on the same volume.");
+        RenameFile(DiskPath(from, false, cards), DiskPath(to, false, cards));
+    }
+
+    bool publishing{false};
+
+    void Send(const std::string& remote, const frondDevice::Source& source) {
         const auto path = DiskPath(remote, false, cards);
         char suffix[24];
         std::snprintf(suffix, sizeof(suffix), ".frond-%08x%08x", unsigned(std::random_device{}()), unsigned(std::random_device{}()));
         const auto slash = remote.rfind('/');
-        const auto staged =
-            DiskPath(slash == std::string::npos ? suffix : remote.substr(0, slash + 1) + suffix, false, cards);
-        const auto file = Open(staged, true);
+        const auto temporary = remote.substr(0, slash + 1) + suffix;
+        const auto staged = DiskPath(temporary, false, cards);
+        const auto leftover = [&] {
+            Failure failure(ErrorCode::incomplete, "A temporary upload may remain on the Zaurus.");
+            failure.temporary = temporary;
+            return failure;
+        };
+        RequireWrite();
+        stream.CheckCancelled();
+        OpenFile file{};
+        try {
+            file = Open(staged, true);
+        } catch (const SmbError&) {
+            throw;
+        } catch (...) {
+            // Without the create reply we don't know whether this name belongs to us.
+            throw leftover();
+        }
         bool open = true;
         try {
             WriteFile(file.id, source);
             Close(file.id);
             open = false;
 
-            Bytes attributes;
-            Put16(attributes, searchAttributes);
-            Bytes fromTo{4};
-            PutString(fromTo, staged);
-            fromTo.push_back(4);
-            PutString(fromTo, path);
-            Exchange(smbRename, attributes, fromTo);
+            RenameFile(staged, path);
         } catch (...) {
+            if (publishing) throw;
             if (open) {
                 try { Close(file.id, false); } catch (...) {}
             }
-            try { Delete(staged); } catch (...) {}
+            try { Delete(staged); } catch (...) { throw leftover(); }
             throw;
         }
     }
 
-    void Receive(const std::string& remote, FILE* target) {
+    void Receive(const std::string& remote, const frondDevice::Sink& target) {
         const auto file = Open(DiskPath(remote, false, cards), false);
+        try {
+            ReadFile(file, target);
+        } catch (...) {
+            try { Close(file.id, false); } catch (...) {}
+            throw;
+        }
+        Close(file.id);
+    }
+
+   private:
+    void ReadFile(const OpenFile& file, const frondDevice::Sink& target) {
         for (uint64_t position = 0; position < file.size;) {
             const uint16_t capacity = uint16_t(std::min<uint64_t>(TransferSize(), file.size - position));
             Bytes words = AndX();
@@ -357,16 +405,41 @@ struct Client::Impl {
             const auto read = reply.Words();
             const auto count = read.U16(10);
             if (!count || count > capacity || read.U16(14))
-                throw std::runtime_error("The Zaurus file changed while it was being copied.");
+                throw Failure(ErrorCode::incomplete, "The Zaurus file changed while it was being copied.");
             const auto data = reply.DataAt(read.U16(12), count);
-            if (std::fwrite(data.bytes, 1, count, target) != count)
-                throw std::runtime_error("Couldn't write the received file.");
+            if (!target(data.bytes, count))
+                throw Failure(ErrorCode::cancelled, "The download was cancelled.");
             position += count;
         }
-        Close(file.id);
     }
 
-   private:
+    void RequireWrite() const {
+        if (readOnly) throw Failure(ErrorCode::refused, "The Zaurus session is read-only.");
+    }
+
+    void Publish(uint8_t command, const Bytes& words, const Bytes& data) {
+        stream.CheckCancelled();
+        RequireWrite();
+        publishing = true;
+        try {
+            const auto response = Exchange(command, words, data, false);
+            if (response.Words().size || response.Header().U16(33)) InvalidReply();
+        } catch (const SmbError&) {
+            publishing = false;
+            throw;
+        }
+        publishing = false;
+    }
+
+    void RenameFile(const std::string& from, const std::string& to) {
+        Bytes attributes, data{4};
+        Put16(attributes, searchAttributes);
+        PutString(data, from);
+        data.push_back(4);
+        PutString(data, to);
+        Publish(smbRename, attributes, data);
+    }
+
     void SendFrame(uint8_t type, const Bytes& bytes) {
         const auto size = bytes.size();
         Bytes frame{type, uint8_t(size >> 16), uint8_t(size >> 8), uint8_t(size)};
@@ -442,9 +515,12 @@ struct Client::Impl {
 
         Transaction transaction;
         auto reply = Exchange(smbTransaction2, words, data);
+        const auto expectedParameters = reply.Words().U16(0);
+        const auto expectedData = reply.Words().U16(2);
         for (;;) {
             const auto response = reply.Words();
             const size_t parameterTotal = response.U16(0), dataTotal = response.U16(2);
+            if (parameterTotal != expectedParameters || dataTotal != expectedData) InvalidReply();
             if (parameterTotal > 10 || dataTotal > maxBuffer - 128) InvalidReply();
             const size_t parameterCount = response.U16(6), dataCount = response.U16(12);
             if (!parameterCount && !dataCount) InvalidReply();
@@ -466,7 +542,7 @@ struct Client::Impl {
     }
 
     static void ReadEntries(std::vector<Entry>& entries, View data, uint16_t count,
-                            std::optional<RemovableVolumes> rootCards) {
+                            std::optional<RemovableVolumes> rootCards, Listing policy) {
         constexpr size_t nameOffset = 64;
         for (uint16_t i = 0; i < count; ++i) {
             const size_t next = data.U32(0), nameLength = data.U32(60);
@@ -478,9 +554,11 @@ struct Client::Impl {
                 const auto card = AvailableVolume(*rootCards, utf8);
                 utf8 = directory ? card : std::string_view{};
             }
+            if (policy == Listing::complete && !rootCards && utf8 != "." && utf8 != ".." && !ValidName(utf8))
+                throw Failure(ErrorCode::incomplete, "The Zaurus returned an unusable file name.");
             if (ValidName(utf8)) {
-                if (entries.size() == 65536) throw std::runtime_error("The Zaurus folder has too many files to list.");
-                entries.push_back({std::move(utf8), directory});
+                if (entries.size() == 65536) throw Failure(ErrorCode::incomplete, "The Zaurus folder has too many files to list.");
+                entries.push_back({std::move(utf8), directory, data.U64(40)});
             }
             if (i + 1 < count) {
                 if (next < nameOffset + nameLength || next >= data.size) InvalidReply();
@@ -490,6 +568,7 @@ struct Client::Impl {
     }
 
     OpenFile Open(const std::string& path, bool create) {
+        if (create) RequireWrite();
         // Samba 2.0 also needs the specific data rights when opening an NT1 file.
         constexpr uint32_t readAccess = 0x80000081, writeAccess = 0x40000082;
         Bytes words = AndX();
@@ -521,6 +600,7 @@ struct Client::Impl {
     }
 
     void Delete(const std::string& path) {
+        RequireWrite();
         Bytes words, data{4};
         Put16(words, searchAttributes);
         PutString(data, path);
@@ -534,10 +614,17 @@ struct Client::Impl {
 
     uint16_t TransferSize() const { return std::min<uint16_t>(bufferSize - 128, ioSize); }
 
-    void WriteFile(uint16_t fileId, FILE* source) {
+    void WriteFile(uint16_t fileId, const frondDevice::Source& source) {
+        RequireWrite();
         std::array<uint8_t, ioSize> buffer{};
         uint64_t position = 0;
-        while (const auto count = std::fread(buffer.data(), 1, TransferSize(), source)) {
+        for (;;) {
+            stream.CheckCancelled();
+            const auto read = source(buffer.data(), TransferSize());
+            if (read < 0) throw Failure(ErrorCode::cancelled, "The upload was cancelled.");
+            if (!read) return;
+            if (read > TransferSize()) throw Failure(ErrorCode::badData, "The file source returned too many bytes.");
+            const auto count = size_t(read);
             size_t sent = 0;
             while (sent < count) {
                 const uint16_t remaining = uint16_t(count - sent);
@@ -563,23 +650,47 @@ struct Client::Impl {
                 position += written;
             }
         }
-        if (std::ferror(source)) throw std::runtime_error("Couldn't read the file to send.");
     }
 
     Stream& stream;
     std::optional<RemovableVolumes> cards;
+    const bool readOnly;
     uint16_t bufferSize = maxBuffer;
     uint16_t uid = 0, tid = 0, mid = 0;
     uint32_t capabilities = 0;
 };
 
-Client::Client(Stream& stream, std::optional<RemovableVolumes> cards)
-    : impl(std::make_unique<Impl>(stream, cards)) {}
+bool RemovableVolumes::Contains(const std::string& id) const {
+    return !id.empty() && AvailableVolume(*this, id) == id;
+}
+
+Client::Client(Stream& stream, std::optional<RemovableVolumes> cards, bool readOnly)
+    : impl(std::make_unique<Impl>(stream, cards, readOnly)) {}
 Client::~Client() = default;
 
-std::vector<Entry> Client::List(const std::string& remote) { return impl->List(remote); }
-void Client::Send(const std::string& remote, FILE* source) { impl->Send(remote, source); }
-void Client::Receive(const std::string& remote, FILE* target) { impl->Receive(remote, target); }
+std::vector<Entry> Client::List(const std::string& remote, Listing policy) { return impl->List(remote, policy); }
+void Client::MakeFolder(const std::string& remote) { impl->MakeFolder(remote); }
+void Client::Remove(const std::string& remote, bool folder) { impl->Remove(remote, folder); }
+void Client::Rename(const std::string& from, const std::string& to) { impl->Rename(from, to); }
+bool Client::Publishing() const { return impl->publishing; }
+void Client::Send(const std::string& remote, const frondDevice::Source& source) { impl->Send(remote, source); }
+void Client::Receive(const std::string& remote, const frondDevice::Sink& target) { impl->Receive(remote, target); }
+
+void Client::Send(const std::string& remote, FILE* source) {
+    Send(remote, [source](uint8_t* data, size_t size) {
+        const auto count = std::fread(data, 1, size, source);
+        if (std::ferror(source)) throw std::runtime_error("Couldn't read the file to send.");
+        return long(count);
+    });
+}
+
+void Client::Receive(const std::string& remote, FILE* target) {
+    Receive(remote, [target](const uint8_t* data, size_t size) {
+        if (std::fwrite(data, 1, size, target) != size)
+            throw std::runtime_error("Couldn't write the received file.");
+        return true;
+    });
+}
 
 }  // namespace zaurusPcLink
 

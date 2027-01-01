@@ -559,6 +559,7 @@ private fun StorageRows(model: RunningModel, actions: RunningBarActions) {
     LaunchedEffect(Unit) {
         model.readCard()
         model.readGeofoxModem()
+        model.readCfModem()
         model.readHpCards()
         model.readZaurusSdFamily()
         model.readCfNetworkCard()
@@ -1130,6 +1131,20 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
         }
         return
     }
+    val cfModemSlot = n == RunningSheets.cfModemSlot(device)
+    if (cfModemSlot && model.cfModem != "off") {
+        Header("CompactFlash", Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
+        if (model.cfModem == "modem") {
+            SheetAction("Eject CompactFlash modem", R.drawable.ic_card_ejected, enabled = model.busy == null) {
+                model.changeCfModem(false)
+            }
+        } else {
+            SheetAction("Refresh CompactFlash", icon = Icons.Default.Refresh, enabled = model.busy == null) {
+                model.readCfModem()
+            }
+        }
+        return
+    }
     if (cf && device.geofox && model.geofoxModem == "modem") {
         Header(heading, Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
         SheetAction("Eject PC Card modem", R.drawable.ic_card_ejected, enabled = model.busy == null) {
@@ -1286,6 +1301,11 @@ private fun CardSlotRows(model: RunningModel, n: Int) {
             SheetAction("Insert ${cfWifiCard(device)}", R.drawable.ic_card_in, enabled = model.busy == null) {
                 model.changeCfNetworkCard("wifi")
             }
+        }
+    }
+    if (cfModemSlot && RunningSheets.canInsertCfModem(state, model.cfModem)) {
+        SheetAction("Insert CompactFlash modem", R.drawable.ic_card_in, enabled = model.busy == null) {
+            model.changeCfModem(true)
         }
     }
     if (cf && device.geofox) {
@@ -1775,6 +1795,7 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
     choosing?.let { LinkChoiceDialog(it, model) { choosing = null } }
     if (device.nokiaE90) {
         UnavailableRow("Calls and messages")
+        UnavailableRow("Sync")
         UnavailableRow("Wi-Fi")
         UnavailableRow("Internal GPS receiver")
     }

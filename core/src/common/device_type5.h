@@ -177,9 +177,15 @@ enum DeviceType5 {
     deviceTypeNokia9500 = 173,
     deviceTypeNokia9300i = 174,
     deviceTypeCasioBe300 = 187,
+    deviceTypeNokia9210 = 188,
+    deviceTypeNokia9210i = 189,
     deviceTypeNokiaE90 = 192,
     deviceTypeInvalid = -1
 };
+
+inline constexpr bool deviceTypeIsLinda5(int deviceType) {
+    return deviceType == deviceTypeNokia9210 || deviceType == deviceTypeNokia9210i;
+}
 
 inline constexpr bool deviceTypeIsNewton5(int deviceType) {
     return deviceType >= deviceTypeNewtonNotepad && deviceType <= deviceTypeNewtonMp2100;
@@ -192,7 +198,7 @@ inline constexpr bool deviceTypeIsNokiaS80v25(int deviceType) {
 
 // The Communicators Frond runs that fold shut over an inner screen and keyboard, with a phone outside.
 inline constexpr bool deviceTypeIsNokiaCommunicator5(int deviceType) {
-    return deviceTypeIsNokiaS80v25(deviceType) || deviceType == deviceTypeNokiaE90;
+    return deviceTypeIsLinda5(deviceType) || deviceTypeIsNokiaS80v25(deviceType) || deviceType == deviceTypeNokiaE90;
 }
 
 inline constexpr bool deviceTypeIsN8x05(int deviceType) {

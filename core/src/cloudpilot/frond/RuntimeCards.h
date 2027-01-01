@@ -2,6 +2,7 @@
 #include "PosixCompat.h"
 #include <chrono>
 #include "ExternalStorage.h"
+#include "../emulator/hardware/handera/EmTRGModemSocket.h"
 #include "device_profile5.h"
 #include "MsBackend.h"
 #include "../../uarm/uarm/SessionIo.h"
@@ -106,6 +107,9 @@ class RuntimeCards {
         const auto file=std::filesystem::path(inputPath).lexically_normal();
         const auto path=file.string();
         auto fail = [&](const std::string& why) -> std::shared_ptr<Card> { error=why; return {}; };
+        // Stage has already locked the incoming card. The live modem belongs to the outgoing session.
+        const bool replacingModem = next && frondCF::Socket::active && protocol == "pc-card" &&
+                                    n == unsigned(deviceType == deviceTypeHandEra330);
         if (!next) {
             next = std::make_shared<Card>();
             if (!LockCard(*next, file, error)) return {};
@@ -119,7 +123,7 @@ class RuntimeCards {
         std::vector<uint32_t> table;
         if (frondMachine::readSdHeader(path, info, &table) != frondMachine::SiblingStatus::ok ||
             !ValidGeometry(deviceType, n ? 2 : 0, protocol, info.payloadBytes) ||
-            !EmHAL::SupportsImageInSlot(slot(n), uint32_t(info.payloadBytes / 512)) ||
+            (!replacingModem && !EmHAL::SupportsImageInSlot(slot(n), uint32_t(info.payloadBytes / 512))) ||
             frondMachine::checkSdPayload(path, info, table) != frondMachine::SiblingStatus::ok)
             return fail("error: invalid card file or geometry for this slot");
         FileCardOptions options;
@@ -508,6 +512,8 @@ class RuntimeCards {
         if (op == "state" && argument.empty())
             return !card ? "none" : (gExternalStorage.IsMounted(slot(n)) ? "inserted " : "ejected ") +
                 card->key + (card->protectedCard ? " protected" : " writable") + (card->failed ? " io-error" : "") + (card->protocol==CardImage::Protocol::mmc?" mmc":"");
+        if (frondCF::Socket::active && n == unsigned(deviceType == deviceTypeHandEra330))
+            return "error: eject the CompactFlash modem first";
         if (op == "attach" || (op == "insert" && !argument.empty())) {
             if (card) return "error: take out the current card first";
             std::istringstream words(argument);

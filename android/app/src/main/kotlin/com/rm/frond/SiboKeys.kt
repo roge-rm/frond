@@ -2,7 +2,7 @@ package com.rm.frond
 
 import android.view.KeyEvent
 
-// Series 3a and Pocket Book II key legends. Alt holds the Psion or Acorn key.
+// What the keys type on a Series 3a, and for the machines that differ. Alt holds the Psion or Acorn key.
 internal object SiboKeys {
     private val symbols = buildMap<Char, PalmKeys.Key> {
         ")!\"£$%^&?(".forEachIndexed { digit, c ->
@@ -31,13 +31,20 @@ internal object SiboKeys {
         '(' to PalmKeys.Key(KeyEvent.KEYCODE_9, shift = true),
     )
 
+    // The Pocket Book II has ' over 6 and ^ on Acorn+5, the other way round from the 3a.
+    private val pocketBook2Symbols = symbols + mapOf(
+        '^' to PalmKeys.Key(KeyEvent.KEYCODE_5, fn = true),
+    ) + "'‘’".associateWith { PalmKeys.Key(KeyEvent.KEYCODE_6, shift = true) }
+
     private val sienaSymbols = buildMap<Char, PalmKeys.Key> {
         fun pair(plain: Char, shifted: Char, code: Int) {
             put(plain, PalmKeys.Key(code))
             put(shifted, PalmKeys.Key(code, shift = true))
         }
         pair(';', ':', KeyEvent.KEYCODE_SEMICOLON)
-        pair('/', '?', KeyEvent.KEYCODE_SLASH)
+        pair('\'', '?', KeyEvent.KEYCODE_APOSTROPHE)
+        put('/', PalmKeys.Key(KeyEvent.KEYCODE_SLASH))
+        for (c in "‘’") put(c, getValue('\''))
         pair('-', '_', KeyEvent.KEYCODE_MINUS)
         pair('=', '%', KeyEvent.KEYCODE_EQUALS)
         pair(',', '<', KeyEvent.KEYCODE_COMMA)
@@ -80,10 +87,10 @@ internal object SiboKeys {
         else sienaSymbols[it]
     }
 
-    fun forText(text: CharSequence, asic1: Boolean = false): List<PalmKeys.Key> = text.mapNotNull {
-        when (it) {
-            in 'a'..'z', in 'A'..'Z', in '0'..'9' -> PalmKeys.forChar(it)
-            else -> (if (asic1) asic1Symbols else symbols)[it]
+    fun forText(text: CharSequence, asic1: Boolean = false, pocketBook2: Boolean = false): List<PalmKeys.Key> {
+        val table = if (asic1) asic1Symbols else if (pocketBook2) pocketBook2Symbols else symbols
+        return text.mapNotNull {
+            if (it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9') PalmKeys.forChar(it) else table[it]
         }
     }
 }

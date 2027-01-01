@@ -18,7 +18,7 @@
 #include <QTemporaryDir>
 #include "FirmwareInput.h"
 #include "treo650_import.h"
-#include "../zodiac-rom/ZodiacRom.h"
+#include "../shared/zodiac-rom/ZodiacRom.h"
 #include "treo600_import.h"
 #include "tungsten_import.h"
 
@@ -179,7 +179,7 @@ using frondImages::RitaSet;
 
 inline RitaSet::Family ritaFamily(Device device) {
     return int(device) == deviceTypeNokiaE90 ? RitaSet::Family::E90
-         : folds(device) ? RitaSet::Family::S80 : RitaSet::Family::PSeries;
+         : deviceTypeIsNokiaS80v25(int(device)) ? RitaSet::Family::S80 : RitaSet::Family::PSeries;
 }
 
 inline bool syncRitaFile(QFileDevice& file) {
@@ -239,7 +239,7 @@ inline QString readRitaSet(Device device, const QStringList& files, bool any, Ri
         result = {{images[order[0]], images[order[1]], images[order[2]]}, false};
         return {};
     }
-    if (folds(device)) {
+    if (deviceTypeIsNokiaS80v25(int(device))) {
         nokiaS80Image::Firmware firmware;
         using Model = nokiaS80Image::Model;
         const auto model = int(device) == deviceTypeNokia9500 ? Model::nokia9500

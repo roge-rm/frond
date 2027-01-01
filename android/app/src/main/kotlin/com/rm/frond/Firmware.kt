@@ -496,7 +496,30 @@ object Firmware {
     )
     private fun treoArchive(file: File) = treoArchives.firstOrNull { matches(file, it.second) }?.first
 
+    // Match Nokia9210Firmware.h without loading the whole image to check readiness.
+    private fun lindaModel(image: File): String? {
+        val size = image.length()
+        val id = when (size) {
+            12L shl 20 -> "nokia-9210"
+            16L shl 20 -> "nokia-9210i"
+            else -> return null
+        }
+        return try {
+            RandomAccessFile(image, "r").use { file ->
+                file.seek(3)
+                if (file.read() != 0xea) return null
+                file.seek(size - 0x30000)
+                val marker = ByteArray(6)
+                file.readFully(marker)
+                id.takeIf { marker.contentEquals("\u0000MPPV ".toByteArray()) }
+            }
+        } catch (_: IOException) {
+            null
+        }
+    }
+
     fun detect(nor: File): Device? {
+        lindaModel(nor)?.let { return Device.byId(it) }
         if (nor.length() == 16384L && FirmwareStore.be300(nor.path, "")) return Device.byId("casio-be300")
         treoArchive(nor)?.let { return Device.byId(it) }
         PalmUpdater.inspect(nor)?.let { return Device.byId(it.id) }
@@ -968,6 +991,7 @@ object Firmware {
     // A Z22 NAND of another size is taken with the unsupported setting on, up to twice the chip.
     internal fun pickLimit(device: Device?, anyFirmware: Boolean = false) =
         when {
+            device?.linda == true -> device.norSize
             device?.splitFirmware == true -> RitaFirmware.limit(device)
             device?.nokiaN8x0 == true -> NOKIA_N8X0_NAND_BYTES
             device?.nokia770 == true -> NOKIA_770_NAND_BYTES
@@ -985,7 +1009,8 @@ object Firmware {
         }
     // The message for a picked file over pickLimit: the rx1950's NOR is CEBL.nbf, other devices can't be told.
     internal fun tooBig(device: Device?, anyFirmware: Boolean = false) =
-        if (device?.splitFirmware == true) "Couldn't read the core firmware image."
+        if (device?.linda == true) "Choose the packed NOR image for ${device.label}."
+        else if (device?.splitFirmware == true) "Couldn't read the core firmware image."
         else if (device?.nokiaN900 == true) NOKIA_N900_CHOOSE
         else if (device?.nokiaN8x0 == true) NOKIA_N8X0_CHOOSE
         else if (device?.nokia770 == true) NOKIA_770_CHOOSE
@@ -1028,6 +1053,7 @@ object Firmware {
                     }
                 }
             }
+            if (device?.linda == true || lindaModel(to) != null) return null
             if (treoArchive(to) != null) return null
             if (PalmUpdater.inspect(to) != null) {
                 val error = PalmUpdater.rejection(to, device)
@@ -1150,6 +1176,12 @@ object Firmware {
     // Returns a message to show, or null when the files are fine. nand is null when none was chosen.
     fun check(device: Device, nor: File, nand: File?, anyFirmware: Boolean = false,
               unsupported: Unsupported? = null, stored: Boolean = false): String? {
+        val linda = lindaModel(nor)
+        if (device.linda || linda != null) return when {
+            !device.linda -> "This firmware is for a Nokia 9210 or 9210i."
+            linda != device.id || nand != null -> "Choose only the packed NOR image for ${device.label}."
+            else -> null
+        }
         if (device.id == "casio-be300") {
             if (nand == null || !FirmwareStore.be300(nor.path, nand.path))
                 return "Choose the BE-300 boot ROM and Windows CE 3.0 NAND image."

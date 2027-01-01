@@ -81,7 +81,7 @@ val dynarmicSource: File = File(repoRoot, "vendor/dynarmic")
 val boostInclude = providers.gradleProperty("frond.boostInclude").getOrElse("/usr/include")
 
 // The licence notices shown by About: the repo's licences/ folder plus the GPL text from LICENSE.
-// The committed FrondBench.prc goes in the same assets folder, for Install and Save.
+// Bundle the guest programs for Install and Save.
 val licencesAssets = layout.buildDirectory.dir("generated/licences-assets/assets")
 // libraries.tsv says which libraries are built in, for packaging/library-sources.py.
 val libraryList = layout.buildDirectory.file("generated/library-list/libraries.tsv")
@@ -97,6 +97,7 @@ val copyLicences = tasks.register<Sync>("copyLicences") {
     from(File(repoRoot, "licences")) { into("licences") }
     from(File(repoRoot, "LICENSE")) { into("licences"); rename { "GPL-3.0.txt" } }
     from(File(repoRoot, "tools/frondbench/FrondBench.prc")) { into("frondbench") }
+    from(File(repoRoot, "tools/FrondClipboard.exe")) { into("clipboard") }
     into(licencesAssets)
 }
 val checkLicences = tasks.register<Exec>("checkLicences") {
@@ -354,7 +355,7 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
     description = "Builds the storage library's JNI for the host, for unit tests"
     dependsOn(prepareCore)
     val printJni = File(projectDir, "src/main/cpp/PrintWprtJni.cpp")
-    val printing = File(repoRoot, "print")
+    val printing = File(repoRoot, "shared/print")
     inputs.file(printJni)
     inputs.dir(printing)
     val jni = File(projectDir, "src/main/cpp/CardStorageJni.cpp")

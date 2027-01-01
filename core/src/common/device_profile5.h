@@ -29,7 +29,8 @@ enum class DisplayMode {
     mode_240x400 = 21, mode_480x800 = 22, mode_800x480 = 23, mode_480x854 = 24, mode_640x480 = 25, mode_208x320 = 26, mode_336x240 = 27, mode_640x200 = 28, mode_800x352 = 29
 };
 
-enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand, hplxRom, treoDiskOnChip, siboRom, deviceEmulator, h4350DiskOnChip, ipaq210Nand, tungstenTNor, clieHhe, clieTj, sz68k, aximX51vDiskOnChip, nokia770Nand, nokiaN8x0OneNand, nokiaN900OneNand, magiccapRom, jornada720Rom, jornada820Rom, p900Flash, p800Flash, p910Flash, newtonRom, tungstenCNor, tungstenT3Nor, tungstenT5DiskOnChip, lifeDriveNor, palmOmap31xNor, treo700pNor, treo680DiskOnChip, centroMdoc, rx5915Mdoc, collieRom, a300Nor, nokiaS80Flash, be300Nand, nokiaE90Flash };
+enum class DeviceCohort5 { txNand, e2Nand, patchedE2, paravirtual, zire72Nor, tg50Nor, reserved, ez68k, vz68k, zodiacNor, rx1950Nand, spitzNand, epoc, zire31Nor, z22Nand, hplxRom, treoDiskOnChip, siboRom, deviceEmulator, h4350DiskOnChip, ipaq210Nand, tungstenTNor, clieHhe, clieTj, sz68k, aximX51vDiskOnChip, nokia770Nand, nokiaN8x0OneNand, nokiaN900OneNand, magiccapRom, jornada720Rom, jornada820Rom, p900Flash, p800Flash, p910Flash, newtonRom, tungstenCNor, tungstenT3Nor, tungstenT5DiskOnChip, lifeDriveNor, palmOmap31xNor, treo700pNor, treo680DiskOnChip, centroMdoc, rx5915Mdoc, collieRom, a300Nor, nokiaS80Flash, be300Nand, lindaNor, nokiaE90Flash };
+
 enum class DeviceSupport5 { txDesktop, e2Desktop, zire72Desktop, inheritedUnverified, staged, reserved, experimentalDesktop, deviceEmulatorDesktop, desktop };
 // How a device is told from its firmware: the card header's company and HAL IDs, the NOR size, or a
 // big-endian 68k card header, an EPOC ROM image, a NAND boot header or an HP LX Windows CE ROM.
@@ -40,7 +41,8 @@ enum class DeviceDetect5 { cardHeader, norSize, none, romHeader68k, epocRom, nan
 enum class DeviceBoard5 { pxa255E2, pxa270Tx, pxa270Zire72, paravirtual, none, pxa250SonyTG50, ez328, vz328, imx1Zodiac,
                           s3c2442Rx1950, pxa270Spitz, windermereRevo, pxa255Zire31, s3c2410Z22, sh7707HpLx, eigerSeries5, eigerOsaris, eigerGeofox,
                           pxa270Treo650, siboAsic9, s3c2410DeviceEmulator, pxa255H4350, pxa310Ipaq210, sa1100Series7,
-                          sa1110NetPad, omap1510TungstenT, sonyHhe, sz328, pxa270AximX51v, omap1710Nokia770, omap2420NokiaN8x0, omap3430NokiaN900, magiccapSony, magiccapEnvoy, sa1110Jornada720, sa1100Jornada820, rita, newtonA, newtonB, voyager, imx1ClieTj, pxa255TungstenC, pxa263TungstenT3, pxa270PalmDoc, pxa270LifeDrive, pxa270Treo700p, pxa270Treo680, pxa270Centro, s3c2442Rx5915, pxa25xCorgi, sa1110Collie, pxa255Tosa, pxa210A300, pxa25xPoodle, omap1510Helen, vr4131Be300, omap2420NokiaE90 };
+                          sa1110NetPad, omap1510TungstenT, sonyHhe, sz328, pxa270AximX51v, omap1710Nokia770, omap2420NokiaN8x0, omap3430NokiaN900, magiccapSony, magiccapEnvoy, sa1110Jornada720, sa1100Jornada820, rita, newtonA, newtonB, voyager, imx1ClieTj, pxa255TungstenC, pxa263TungstenT3, pxa270PalmDoc, pxa270LifeDrive, pxa270Treo700p, pxa270Treo680, pxa270Centro, s3c2442Rx5915, pxa25xCorgi, sa1110Collie, pxa255Tosa, pxa210A300, pxa25xPoodle, omap1510Helen, vr4131Be300, linda, omap2420NokiaE90 };
+
 // Which button bar and silkscreen art a device gets (native/DeviceControls.h draws them).
 enum class DeviceArt { none, tx, e2, zire72, m515, iiix, tg50, zodiac, hpIpaq210, hpIpaqRx1950, hpIpaqH4350,
                        m125, iiie, iiixe, v, vx, m100, m105, m500, c500, iiic, m505, m130, m520, t415, iii,
@@ -67,7 +69,9 @@ enum class DeviceArt { none, tx, e2, zire72, m515, iiix, tg50, zodiac, hpIpaq210
                        nokia9000, nokia9000Closed, nokia9110, nokia9110Closed, nokia9210, nokia9210Closed,
                        nokia9300, nokia9300i, nokia9300Closed, nokia9500, nokia9500Closed, nokiaE90, nokiaE90Closed,
                        jornada820, newtonMp2x00, collie, tosa, a300, nokia6600, nokia7610, nokia3650, nokia7650,
-                                nokia6630, nokia6680, nokiaN70, nokiaN72, nokiaN90, nokiaE61, nokiaN90Closed };
+                                nokia6630, nokia6680, nokiaN70, nokiaN72, nokiaN90, nokiaE61, nokiaN90Closed,
+                                nokiaN93, nokiaN93Twist, nokiaN95, nokiaN95Black, nokiaN95Media, nokiaN95BlackMedia, nokiaN93Closed, zaurusB500,
+                                zaurus5600 };
 // Settings and peripherals a device supports; the desktop and core gate on these.
 // backgroundPanel: the device menu keeps the machine running without drawing and fences its audio.
 // modem: a Hayes modem for the serial port, snap-on on the Palms and on the serial cable on the Psions (the core's
@@ -312,7 +316,7 @@ constexpr DeviceProfile5 clieSzProfile5(DeviceType5 type, const char* name, cons
             8u << 20, 0, 16u << 20, 16u << 20, mode, 1u << int(mode), false,
             DeviceNorLayout5::any, 0, 0, false, 0, 0,
             {true, redwood ? "clie-redwood" : "classic-hires", 320, redwood ? 480 : 320,
-             redwood ? 0 : 120, redwood ? 266 : type == deviceTypeClieSJ33 ? 88 : 86, "Date Book|Address|To Do|Memo Pad",
+             redwood ? 0 : 120, redwood ? 358 : type == deviceTypeClieSJ33 ? 88 : 86, "Date Book|Address|To Do|Memo Pad",
              "up|down|app1|app2|app3|app4|power|jog-up|jog-down|jog-press|back",
              -1, -1, -1, -1, false, false, type == deviceTypeClieNR70V, "", redwood ? "clie-redwood" : "classic-hires",
              DeviceStorageSlot5::memoryStick, 0, true, true, 38, true},
@@ -369,7 +373,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {true, true, true, true, true, true, true, true, false, false, false, true},
      16u << 20, 2112u * 64 * 1024, 32u << 20, 32u << 20, DisplayMode::mode_320x480, 1u << 6, true,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048u << 20,
-     {true, "tx", 320, 480, 0, 100, "Home|Calendar|Contacts|Web",
+     {true, "tx", 320, 480, 0, 86, "Home|Calendar|Contacts|Web",
       "up|down|left|right|centre|app1|app2|app3|app4|menu|power", -1, -1, 54, 466, true, true, false,
       "85b048a692aa317763a7077ea72da6cb", "wallpaper"},
      0, 0, 312000000, 2500},
@@ -381,7 +385,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      tungstenT5Firmware::iplBytes, tungstenT5Firmware::flashBytes, 32u << 20, 32u << 20,
      DisplayMode::mode_320x480, 1u << 6, true,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048u << 20,
-     {true, "tungsten-t5", 320, 480, 0, 112, "Home|Calendar|Contacts|Files",
+     {true, "tungsten-t5", 320, 480, 0, 86, "Home|Calendar|Contacts|Files",
       "up|down|left|right|centre|app1|app2|app3|app4|menu|power", -1, -1, 88, 466, true, true, false,
       "", "wallpaper", DeviceStorageSlot5::sd},
      0, 0, 416000000},
@@ -424,7 +428,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, true, false, true, false, true, false, true},
      0x3d0000, 0, 32u << 20, 32u << 20, DisplayMode::mode_320x320, 1u << 5, false,
      DeviceNorLayout5::smallAndBigCards, 0, 0x20000, false, 32u << 20, 1024ull << 20,
-     {true, "tungsten-e", 320, 320, 120, 100, "Calendar|Contacts|Tasks|Note Pad",
+     {true, "tungsten-e", 320, 320, 120, 86, "Calendar|Contacts|Tasks|Note Pad",
       "app1|app2|app3|app4|up|down|left|right|centre|power", 26, 356, 26, 412,
       false, true, false, "", "tungsten-e"},
      0, 0, 126000000},
@@ -465,7 +469,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      DeviceArt::e2, {false, true, true, true, true, true, true, true, false, false, false, true},
      8u << 20, 34603008, 16u << 20, 32u << 20, DisplayMode::mode_320x320, 1u << 5, false,
      DeviceNorLayout5::headerOffset, 0x20000, 0, true, 512, 1024u << 20,
-     {true, "e2", 320, 320, 120, 96, "Calendar|Contacts|Tasks|Note Pad",
+     {true, "e2", 320, 320, 120, 86, "Calendar|Contacts|Tasks|Note Pad",
       "up|down|left|right|centre|app1|app2|app3|app4|home|menu|power", 27, 351, 27, 405, false, true, false,
       "2a9faf69b43ba590cfb9ba78e4eef11c", "wallpaper-upper"},
      0, 0, 200000000},
@@ -477,7 +481,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, true, true, true, true, true, false, true, false, false, false, false},
      8u << 20, 34603008, 16u << 20, 32u << 20, DisplayMode::mode_320x480, 1u << 6, false,
      DeviceNorLayout5::headerOffset, 0x20000, 0, true, 512, 1024u << 20,
-     {true, "e3", 320, 480, 0, 96, "Calendar|Contacts|Tasks|Note Pad",
+     {true, "e3", 320, 480, 0, 86, "Calendar|Contacts|Tasks|Note Pad",
       "up|down|left|right|centre|app1|app2|app3|app4|home|menu", 20, 466, 88, 466, false, true, false, "a79f98bddd50c61e7eb89eee46eb81bd", "e3-stock"},
      0, 0, 200000000},
     {deviceTypePV, "repalm", "rePalm paravirtualized", DeviceGroup5::none, 0, DeviceCohort5::paravirtual,
@@ -1007,7 +1011,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, true, false, true, false, true, false, false, true, true, false, false, false, 1, true},
      0, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
-     {true, "iiix", 160, 160, 60, 59, "Date Book|Address|To Do List|Note Pad",
+     {true, "iiix", 160, 160, 60, 50, "Date Book|Address|To Do List|Note Pad",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, true, false, "", "iiix"},
      0, 0, 33161216},
     // IBM WorkPad c500: an m500 sold by IBM. Its ROM has the m500's HAL ID, so it is picked by choosing the device.
@@ -1016,7 +1020,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, true, false, true, false, true, false, false, true, true, false, false, false, 1, true},
      0, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
-     {true, "iiix", 160, 160, 60, 59, "Date Book|Address|To Do List|Note Pad",
+     {true, "iiix", 160, 160, 60, 50, "Date Book|Address|To Do List|Note Pad",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, true, false, "", "iiix"},
      0, 0, 33161216},
     // Palm IIIc: the EZ board with 8 MiB of RAM and a colour STN panel on Epson's SED1375 controller, picked by
@@ -1035,7 +1039,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, true, false, true, false, true, false, false, true, true, false, false, false, 1, true},
      0, 0, 8u << 20, 8u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
-     {true, "iiix", 160, 160, 60, 59, "Date Book|Address|To Do List|Note Pad",
+     {true, "iiix", 160, 160, 60, 50, "Date Book|Address|To Do List|Note Pad",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, true, false, "", "iiix"},
      0, 0, 33161216},
     // Palm m515: the m505 with a brighter colour TFT and 16 MiB of RAM.
@@ -1044,7 +1048,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, true, false, true, false, true, false, false, true, true, false, false, false, 1, true},
      0, 0, 16u << 20, 16u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
-     {true, "iiix", 160, 160, 60, 59, "Date Book|Address|To Do List|Note Pad",
+     {true, "iiix", 160, 160, 60, 50, "Date Book|Address|To Do List|Note Pad",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, true, false, "", "iiix"},
      0, 0, 33161216},
     // Palm m130: the m125's keys with a colour STN panel on a MediaQ MQ1100, 8 MiB of RAM and an SD/MMC slot.
@@ -1062,7 +1066,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, true, false, true, false, true, false, false, true, true, false, false, false, 1, true},
      0, 0, 16u << 20, 16u << 20, DisplayMode::mode_320x320, 1u << 5, false,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2048ull << 20,
-     {true, "iiix-hires", 320, 320, 120, 118, "Date Book|Address|To Do List|Note Pad",
+     {true, "iiix-hires", 320, 320, 120, 100, "Date Book|Address|To Do List|Note Pad",
       "up|down|app1|app2|app3|app4", -1, -1, -1, -1, false, true, false, "", "iiix-hires"},
      0, 0, 33161216},
     // Dana uses its built-in keyboard and two independent SD/MMC slots. Its IR phone needs a new Modem via
@@ -1095,7 +1099,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      {false, false, true, true, false, true, false, true, false, false, false, true, false, false, false, 3, true},
      0, 0, 8u << 20, 8u << 20, DisplayMode::mode_320x320, 1u << 5, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "iiix-hires", 320, 320, 128, 94, "Date Book|Address|To Do|Memo Pad",
+     {true, "iiix-hires", 320, 320, 128, 86, "Date Book|Address|To Do|Memo Pad",
       "up|down|app1|app2|app3|app4|jog-up|jog-down|jog-press|back", -1, -1, -1, -1, false, false, false, "", "iiix-hires",
       DeviceStorageSlot5::memoryStick, 0, false, false, 38, true},
      4 | 8 | 16 | 32 | 64 | 128, 0, 33161216},
@@ -1174,7 +1178,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
       .infrared = true, .bluetooth = false, .sound = true, .microphone = true, .irPhone = true, .ledColours = 1},
      3u << 20, 0, 16u << 20, 16u << 20, DisplayMode::mode_160x160, 1u << 1, false,
      DeviceNorLayout5::any, 0, 0, false, 0, 0,
-     {true, "classic", 160, 160, 70, 50, "Date Book|Address|To Do List|Memo Pad",
+     {true, "classic", 160, 160, 70, 58, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power|voice", -1, -1, -1, -1, false, false, false, "", "iii",
       DeviceStorageSlot5::memoryStick, 0, false, false, 0, true},
      4 | 8 | 16 | 32 | 64 | 128, 0, 33161216},
@@ -1196,7 +1200,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
       .infrared = true, .bluetooth = false, .sound = true, .microphone = true, .irPhone = true},
      0x1f8000, 0, 8u << 20, 8u << 20, DisplayMode::mode_240x320, 1u << 4, false,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2ull << 30,
-     {true, "handera-330", 240, 320, 0, 82, "Date Book|Address|To Do List|Memo Pad",
+     {true, "handera-330", 240, 320, 0, 92, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power|jog-up|jog-down|jog-press|back",
       -1, -1, -1, -1, false, true, false, "", "handera-330", DeviceStorageSlot5::sd, 0, false, false, 38, true},
      0, 0, 33161216},
@@ -1207,7 +1211,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
       .infrared = false, .bluetooth = false, .sound = true, .microphone = true},
      8u << 20, 0, 16u << 20, 16u << 20, DisplayMode::mode_240x320, 1u << 4, false,
      DeviceNorLayout5::any, 0, 0, false, 32u << 20, 2ull << 30,
-     {true, "legend-p168", 240, 320, 0, 80, "Date Book|Address|To Do List|Memo Pad",
+     {true, "legend-p168", 240, 320, 0, 84, "Date Book|Address|To Do List|Memo Pad",
       "up|down|app1|app2|app3|app4|power|jog-up|jog-down|jog-press",
       -1, -1, -1, -1, false, true, false, "", "legend-p168", DeviceStorageSlot5::sd, 0, true, true, 38, true},
      0, 0, 66292851},
@@ -1440,7 +1444,7 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
      0, 0, 416000000},
     {deviceTypeZaurusB500, "sharp-zaurus-sl-b500", "Sharp Zaurus SL-B500", DeviceGroup5::sharp, 200212,
      DeviceCohort5::spitzNand, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
-     DeviceBoard5::pxa25xPoodle, DeviceArt::collie,
+     DeviceBoard5::pxa25xPoodle, DeviceArt::zaurusB500,
      {.network = false, .keyboard = true, .serial = true, .usb = true, .fastAudio = false,
       .infrared = true, .bluetooth = false, .sound = true, .microphone = true},
      8u << 20, 528u * 32 * 4096, 32u << 20, 32u << 20, DisplayMode::mode_240x320,
@@ -1641,6 +1645,22 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
       .buttons = "app1|app2|app3|app4|up|down|left|right|centre|power|voice",
       .sdSlot = true, .launcher = "x51v", .holdPresent = true, .holdSupported = true},
      0, 0, 624000000, 750},
+    {deviceTypeNokia9210, "nokia-9210", "Nokia 9210", DeviceGroup5::nokia, 200106,
+     DeviceCohort5::lindaNor, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
+     DeviceBoard5::linda, DeviceArt::nokia9210,
+     {.network = false, .keyboard = false, .serial = true, .usb = false, .fastAudio = false, .infrared = true, .bluetooth = false, .sound = true, .microphone = true},
+     12u << 20, 0, 8u << 20, 8u << 20, DisplayMode::mode_640x200, 1u << int(DisplayMode::mode_640x200), false,
+     DeviceNorLayout5::any, 0, 0, false, 4u * 512, 1ull << 30,
+     {.available = true, .setup = "nokia-9210", .width = 640, .height = 200, .launcher = "nokia-9210", .storageSlot = DeviceStorageSlot5::mmc},
+     0, 0, 52000000},
+    {deviceTypeNokia9210i, "nokia-9210i", "Nokia 9210i", DeviceGroup5::nokia, 200200,
+     DeviceCohort5::lindaNor, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
+     DeviceBoard5::linda, DeviceArt::nokia9210,
+     {.network = false, .keyboard = false, .serial = true, .usb = false, .fastAudio = false, .infrared = true, .bluetooth = false, .sound = true, .microphone = true},
+     16u << 20, 0, 8u << 20, 8u << 20, DisplayMode::mode_640x200, 1u << int(DisplayMode::mode_640x200), false,
+     DeviceNorLayout5::any, 0, 0, false, 4u * 512, 1ull << 30,
+     {.available = true, .setup = "nokia-9210i", .width = 640, .height = 200, .launcher = "nokia-9210i", .storageSlot = DeviceStorageSlot5::mmc},
+     0, 0, 52000000},
     {deviceTypeSonyEricssonP900, "sonyericsson-p900", "Sony Ericsson P900", DeviceGroup5::sonyEricsson, 200310,
      DeviceCohort5::p900Flash, DeviceSupport5::staged, DeviceDetect5::p900Flash, 0, 0,
      DeviceBoard5::rita, DeviceArt::p900,
@@ -2570,7 +2590,7 @@ inline bool deviceProfileRunnerEligible5(int32_t deviceType) {
            profile->board != DeviceBoard5::omap2420NokiaN8x0 && profile->board != DeviceBoard5::omap3430NokiaN900 &&
            profile->board != DeviceBoard5::magiccapSony && profile->board != DeviceBoard5::magiccapEnvoy &&
            profile->board != DeviceBoard5::rita && profile->board != DeviceBoard5::omap1510Helen &&
-           profile->board != DeviceBoard5::omap2420NokiaE90;
+           profile->board != DeviceBoard5::linda && profile->board != DeviceBoard5::omap2420NokiaE90;
 }
 
 // The OS a device runs, from its board. Palm OS guest services (installing, the application list, hard reset)
@@ -2580,7 +2600,7 @@ inline DeviceOs5 deviceProfileOs5(const DeviceProfile5& profile) {
     if (deviceTypeIsNewton5(profile.deviceType)) return DeviceOs5::newtonOs;
     if (profile.cohort == DeviceCohort5::magiccapRom) return DeviceOs5::magiccap;
     if (profile.board == DeviceBoard5::rita || profile.board == DeviceBoard5::omap1510Helen ||
-        profile.board == DeviceBoard5::omap2420NokiaE90) return DeviceOs5::symbian;
+        profile.board == DeviceBoard5::linda || profile.board == DeviceBoard5::omap2420NokiaE90) return DeviceOs5::symbian;
     if (profile.board == DeviceBoard5::pxa210A300 || profile.board == DeviceBoard5::sa1110Collie || deviceTypeIsZaurusNand5(profile.deviceType) || profile.board == DeviceBoard5::omap1710Nokia770 ||
         profile.board == DeviceBoard5::omap2420NokiaN8x0 || profile.board == DeviceBoard5::omap3430NokiaN900)
         return DeviceOs5::linuxOs;
@@ -2730,6 +2750,12 @@ inline constexpr const char* h4350UsbReason5 = deviceHardwareReason5;
 
 // What Frond runs, from the capabilities.
 inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
+    if (p.board == DeviceBoard5::linda)
+        return uint64_t(DeviceHardware5::speaker) | uint64_t(DeviceHardware5::microphone) |
+               uint64_t(DeviceHardware5::display) | uint64_t(DeviceHardware5::buttons) |
+               uint64_t(DeviceHardware5::builtInKeyboard) | uint64_t(DeviceHardware5::lid) |
+               uint64_t(DeviceHardware5::serial) | uint64_t(DeviceHardware5::infrared) |
+               uint64_t(DeviceHardware5::rtc) | uint64_t(DeviceHardware5::internalMedia);
     const auto& caps = p.capabilities;
     if (p.deviceType == deviceTypeCasioBe300)
         return uint64_t(DeviceHardware5::display) | uint64_t(DeviceHardware5::touch) |
@@ -2851,6 +2877,7 @@ inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
            bit(x51v || deviceTypeIsClieNx73Board5(p.deviceType) || p.deviceType == deviceTypeIpaq210 || p.deviceType == deviceTypeClieVZ90 ||
                p.deviceType == deviceTypeTrgPro || p.deviceType == deviceTypeZaurusCollie || p.deviceType == deviceTypeHandEra330 || p.deviceType == deviceTypeTosa,
                DeviceHardware5::compactFlash) |
+           bit(p.deviceType == deviceTypeTrgPro || p.deviceType == deviceTypeHandEra330, DeviceHardware5::compactFlashModem) |
            bit(p.deviceType == deviceTypeIpaq210 || p.deviceType == deviceTypeTosa || deviceTypeIsN8x05(p.deviceType),
                DeviceHardware5::usbHost) |
            bit(nx || deviceTypeIsNokiaS80v25(p.deviceType) || deviceTypeIsTreoPhone5(p.deviceType), DeviceHardware5::lid) |
@@ -2939,6 +2966,8 @@ inline const char* deviceProfileCloudpilotId5(int32_t deviceType) {
 // Palm III, the Pilots, the Visors except the Edge, the Treos and the other 68k Palms don't. Devices run
 // by the other cores take it.
 inline bool deviceProfileChargingEmulated5(const DeviceProfile5& p) {
+    if (p.board == DeviceBoard5::linda) return false;
+
     if (p.deviceType == deviceTypeCasioBe300) return false;
     if (deviceTypeIsNewton5(p.deviceType)) return false;
     if (!deviceProfileCloudpilotId5(p.deviceType)) return true;
@@ -2956,6 +2985,11 @@ inline bool deviceProfileChargingEmulated5(const DeviceProfile5& p) {
     }
 }
 inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
+    if (p.board == DeviceBoard5::linda)
+        return uint64_t(DeviceHardware5::headphones) | uint64_t(DeviceHardware5::battery) |
+               uint64_t(DeviceHardware5::backlight) | uint64_t(DeviceHardware5::callAudio) |
+               uint64_t(DeviceHardware5::modem) | uint64_t(DeviceHardware5::network);
+
     if (p.deviceType == deviceTypeZaurusCollie)
         return (uint64_t(DeviceHardware5::usb) | uint64_t(DeviceHardware5::serial) |
                 uint64_t(DeviceHardware5::infrared) | uint64_t(DeviceHardware5::wiredRemote) |
@@ -3075,7 +3109,6 @@ inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
         pending |= uint64_t(DeviceHardware5::usb) | uint64_t(DeviceHardware5::headphones) |
                    uint64_t(DeviceHardware5::infrared);
     if (p.deviceType == deviceTypeHandEra330) pending |= uint64_t(DeviceHardware5::network);
-    if (p.deviceType == deviceTypeTrgPro || p.deviceType == deviceTypeHandEra330) pending |= uint64_t(DeviceHardware5::compactFlashModem);
     if (p.cohort == DeviceCohort5::clieHhe)
         pending |= uint64_t(DeviceHardware5::atrac) | uint64_t(DeviceHardware5::smaf);
     if (p.cohort == DeviceCohort5::clieTj)
@@ -3154,7 +3187,7 @@ inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
 }
 
 inline bool deviceProfileInfraredPrinter5(const DeviceProfile5& p) {
-    return p.capabilities.infrared && p.board != DeviceBoard5::rita &&
+    return p.capabilities.infrared && p.board != DeviceBoard5::rita && p.board != DeviceBoard5::linda &&
            (!deviceTypeIsNewton5(p.deviceType) || p.deviceType == deviceTypeEmate300);
 }
 
@@ -3246,7 +3279,7 @@ inline bool deviceProfileCardRule5(const DeviceProfile5& p, DeviceCardSlot5 slot
         else {
             rule = {p.sdMin, p.sdMax, nullptr, 0, true};
             rule.legacyCsdWide = p.board == DeviceBoard5::omap1510Helen;
-            rule.legacyCsdFull = deviceTypeIsMaemo5(p.deviceType) || rule.legacyCsdWide;
+            rule.legacyCsdFull = deviceTypeIsMaemo5(p.deviceType) || rule.legacyCsdWide || deviceTypeIsLinda5(p.deviceType);
         }
     } else if (info.kind == DeviceStorageSlot5::sd && deviceProfileLinkedCards5(p) && family == DeviceCardFamily5::legacyMmc) {
         rule = {danaMmcSizes5[0], danaMmcSizes5[3], danaMmcSizes5, 4};
