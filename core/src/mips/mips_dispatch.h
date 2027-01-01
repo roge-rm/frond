@@ -14,7 +14,9 @@ struct DispatchBlock {
         int32_t imm;
     };
     uint64_t checked;
-    unsigned before;
+    static constexpr unsigned unset = 0x3ffff;
+    unsigned before : 18;  // The hazards the prefixes start from
+    unsigned stalls : 11, stallKey : 3;  // Most clocks for the block, with board costs
     uint8_t length, span;
 #if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
     bool firstBranch : 1, quickHandlers : 1, extended : 1, traceHandlers : 1, traceReady : 1;
@@ -91,7 +93,7 @@ struct DispatchBlock {
         backEdges = 0;
         loop.reset();
 #endif
-        before = ~0u;
+        before = unset;
         memoryMask = 0;
         taken = nullptr;
         unsigned limit = std::min(capacity, (1024 - (pc & 1023)) / 4);
@@ -143,7 +145,7 @@ struct DispatchBlock {
     // issue clocks. Preserve every prefix for a short grant or memory fault.
     template<bool quick = false>
     [[gnu::noinline]] void timing(unsigned key, unsigned pc) {
-        const bool prepared = before != ~0u;
+        const bool prepared = before != unset;
         before = key;
         TraceCost::Issue issue(key, pc);
         for (unsigned i = 0; i < length; ++i) {
@@ -166,6 +168,43 @@ struct DispatchBlock {
             }
             prefix[i] = next;
         }
+    }
+};
+
+// Most clocks a fetch line, a memory operation and a branch can add to the issue clocks.
+struct DispatchStalls {
+    static constexpr unsigned branch = 4;
+    unsigned fetch, memory, shift, key;
+    explicit DispatchStalls(const MipsCpu& c) {
+        const unsigned config = c.cp0.reg[16];
+        shift = config & 32 ? 5 : 4;
+        key = 1 | (config & 32) >> 4 | (config >> 31) << 2;
+        auto x = c.bus.costs;
+        fetch = x ? x->fetchLine + (config >> 31 ? 14 : 0) : 0;
+        memory = x ? std::max({x->dataLine + 8 + x->writeback, x->ramRead, x->portRead, x->portWrite}) : 0;
+    }
+    void whole(DispatchBlock& block, unsigned pc) const {
+        unsigned sum = 6 * block.length;
+        for (unsigned i = 0; i < block.length; ++i) sum += before(block, pc, i) + after(block, i);
+        block.stalls = sum;
+        block.stallKey = key;
+    }
+    unsigned before(const DispatchBlock&, unsigned pc, unsigned i) const {
+        const unsigned at = pc + 4 * i;
+        return !i || !(at & ((1u << shift) - 1)) ? fetch : 0;
+    }
+    unsigned after(const DispatchBlock& block, unsigned i) const {
+        const unsigned m = block.words[i] >> 26;
+        return block.memoryMask >> i & 1 ? memory : m < 8 || (m >= 20 && m <= 23) ? branch : 0;
+    }
+    // Instructions sure to start with no more than spare clocks used. The first always can.
+    [[gnu::noinline]] unsigned clip(DispatchBlock& block, unsigned pc, unsigned n, unsigned spare) const {
+        unsigned sum = 0;
+        for (unsigned i = 0; i + 1 < n; ++i) {
+            sum += before(block, pc, i) + after(block, i);
+            if ((block.prefix[i] >> 17) + sum > spare) return i + 1;
+        }
+        return n;
     }
 };
 
@@ -466,13 +505,13 @@ DispatchSlot* dispatchTable(unsigned physical) {
     return dispatchPages.get() + index * 256;
 }
 
-// With board costs, room allows for a stall on every instruction. Up to left
-// instructions can run in budget PClocks once the real stalls are known.
-template<bool tracing = false, bool playback = false, bool quick = false>
+// With board costs, each block that starts within budget PClocks runs up to the last
+// instruction sure to start within them. Room then only bounds the loop shortcuts.
+template<bool tracing = false, bool playback = false, bool quick = false, bool costed = false>
 [[gnu::noinline]] unsigned dispatchPage(MipsCpu& c, MipsBus::FlatRam ram, unsigned& pa,
                                        unsigned room, uint32_t& last, bool& fallback, unsigned& start,
-                                       unsigned left = 0, unsigned budget = 0) {
-    const auto initial = c.cost.cycles;
+                                       unsigned budget = 0) {
+    const auto finish = c.cost.cycles + budget;
     // Index by the primary opcode or SPECIAL function + 64. The fused
     // operations occupy unused entries starting at 48.
     static void* const labels[] = {
@@ -516,6 +555,18 @@ template<bool tracing = false, bool playback = false, bool quick = false>
     mem.begin();
 #endif
     r[0] = 0;
+    const unsigned left = room;
+    const DispatchStalls stalls(c);
+    // Count one worst case for each instruction of a loop shortcut.
+    auto reserve = [&]() __attribute__((always_inline)) {
+        if constexpr (costed) {
+            const auto now = t.cycles + clocks;
+            room = now > finish ? count :
+                count + std::min(left - count, unsigned(finish - now) / (6 + stalls.fetch + stalls.memory));
+        }
+    };
+    // Spent clocks are checked before the next block.
+    auto spent = [&]() __attribute__((always_inline)) { return count == (costed ? left : room); };
 
     // Replay and ordinary dispatch share page changes and loop shortcuts.
     auto advance = [&](unsigned next, DispatchSlot* linked) __attribute__((always_inline)) {
@@ -523,8 +574,9 @@ template<bool tracing = false, bool playback = false, bool quick = false>
 #ifdef FROND_MIPS_DISPATCH_LOOP
             if constexpr (quick && !tagless) {
                 if (r[6] == 2 && next == unsigned(r[31]) && (last & 31) == 28) {
+                    reserve();
                     repeatPort(mem, start, room, count, clocks, state, pairPc, last);
-                    if (count == room) return false;
+                    if (spent()) return false;
                 }
             }
 #endif
@@ -551,11 +603,11 @@ template<bool tracing = false, bool playback = false, bool quick = false>
                 dynRecorder->finish(*this);
         }
 #endif
-        if (int32_t(last - next) >= 72 && dispatchLoop(c, ram, pa, mem, room, count, clocks, last, state, pairPc)) {
+        if (int32_t(last - next) >= 72 && (reserve(), true) && dispatchLoop(c, ram, pa, mem, room, count, clocks, last, state, pairPc)) {
 #if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
             if constexpr (tracing) dynRecorder->finish(*this);
 #endif
-            if (count == room || (c.pc ^ start) >= 1024) return false;
+            if (spent() || (c.pc ^ start) >= 1024) return false;
             next = c.pc;
             linked = nullptr;
             mem.recent = ~0u;
@@ -563,11 +615,12 @@ template<bool tracing = false, bool playback = false, bool quick = false>
 #endif
         if (last - next == 20 || last - next == 44) {
             unsigned line;
+            reserve();
             if (copyLoop(c, ram, pa, code, room, count, clocks, last, state, pairPc, line)) {
 #if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)
                 if constexpr (tracing) dynRecorder->finish(*this);
 #endif
-                if (count == room || (c.pc ^ start) >= 1024) return false;
+                if (spent() || (c.pc ^ start) >= 1024) return false;
                 next = c.pc;
                 linked = nullptr;
                 mem.recent = ~0u;
@@ -640,9 +693,12 @@ template<bool tracing = false, bool playback = false, bool quick = false>
                 for (unsigned j = 0; j < block->length; ++j)
                     block->ops[j].handler = labels[block->ops[j].kind];
             }
+            if constexpr (costed) {
+                if (changed || block->stallKey != stalls.key) stalls.whole(*block, pc);
+            }
             block->checked = dispatchEpoch;
         }
-        unsigned n = std::min<unsigned>(room - count, block->length);
+        unsigned n = std::min<unsigned>((costed ? left : room) - count, block->length);
         if (!n) {
             // Only split branches and CACHE can make more progress in runPage.
             fallback = block->firstBranch || block->words[0] >> 26 == 47;
@@ -654,6 +710,19 @@ template<bool tracing = false, bool playback = false, bool quick = false>
             if (block->firstBranch) break;
             n = 1;
             next = c.target;
+        }
+        // The prior ALU destination only matters if the first op can pair.
+        unsigned key = pc == pairPc && (state & 65536) ? state : state & 0x7ff;
+        if constexpr (costed) {
+            const auto now = t.cycles + clocks;
+            if (now + block->stalls > finish) [[unlikely]] {
+                if (now > finish) break;
+                if (block->before != key) block->timing<quick>(key, pc);
+                if (n > 1) {
+                    n = stalls.clip(*block, pc, n, finish - now);
+                    next = pc + 4 * n;
+                }
+            }
         }
         DispatchSlot* linked = nullptr;
         bool slot = false;
@@ -851,8 +920,6 @@ template<bool tracing = false, bool playback = false, bool quick = false>
             slot = delay == i;
         }
 
-        // The prior ALU destination only matters if the first op can pair.
-        unsigned key = pc == pairPc && (state & 65536) ? state : state & 0x7ff;
         if (block->before != key) block->timing<quick>(key, pc);
         auto prefix = block->prefix[n - 1];
         state = prefix & 0x1ffff;
@@ -888,14 +955,7 @@ template<bool tracing = false, bool playback = false, bool quick = false>
         count += n;
         dispatchGroups += n > 1;
         if (incomplete || slot || (next & 3)) break;
-        // Recover the unused stall clocks near the end of the room, early enough
-        // for one trip of the longest loop shortcut.
-        if (room < left && room - count < 40) {
-            unsigned used = unsigned(t.cycles - initial) + clocks;
-            if (used > budget) break;
-            room = count + std::min(left - count, std::max(1u, (budget - used) / opClocks(c)));
-        }
-        if (count == room) break;
+        if (spent()) break;
         if (!advance(next, linked)) break;
     }
 #if defined(FROND_DYNARMIC) && defined(FROND_MIPS_DYNARMIC_TRACE)

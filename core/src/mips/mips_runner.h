@@ -606,10 +606,11 @@ class MipsRunner {
                 } else
 #endif
                 if (costs) {
-                    const unsigned l = left - count, b = budget - unsigned(elapsed);
+                    available = left - count;
+                    const unsigned spare = budget - unsigned(elapsed);
                     n = quickDispatch(c)
-                        ? dispatchPage<false, false, true>(c, ram, pa, available, last, fallback, pc, l, b)
-                        : dispatchPage(c, ram, pa, available, last, fallback, pc, l, b);
+                        ? dispatchPage<false, false, true, true>(c, ram, pa, available, last, fallback, pc, spare)
+                        : dispatchPage<false, false, false, true>(c, ram, pa, available, last, fallback, pc, spare);
                 } else if (quickDispatch(c)) {
                     // Only a taken branch after a load can take four clocks. It
                     // clears both load hazards, so its slot costs at most one.
@@ -637,6 +638,7 @@ class MipsRunner {
 #endif
             count += n;
             if (count == left || (c.pc & 3)) break;
+            if (costs && c.cost.cycles - start > budget) break;
             if ((pc ^ c.pc) < 1024) {
                 pa = (pa & ~1023u) | (c.pc & 1023);
                 if (n < room) {
@@ -651,7 +653,9 @@ class MipsRunner {
                     if (!(c.cp0.reg[12] & 2)) break;
                     if (!refillBlocks) refillBlocks.reset(new RefillBlock[64]);
                     bool returned = false;
-                    unsigned k = runRefill(c, ram, pa, room - n, last, returned);
+                    unsigned space = room - n;
+                    if (costs) space = std::min(space, std::max(1u, (budget - unsigned(c.cost.cycles - start)) / most));
+                    unsigned k = runRefill(c, ram, pa, space, last, returned);
                     count += k;
                     if (!k || returned || count == left || !(c.pc & 1023)) break;
                     pa += 4 * k;
