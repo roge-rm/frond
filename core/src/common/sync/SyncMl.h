@@ -13,15 +13,20 @@
 // The phone's Last anchor has to be the one its last finished session here ended with. Otherwise
 // it is told to send everything: links stay for items that are still the same ones, items
 // that say the same are linked, and nothing is deleted from the profile for being absent.
+//
+// With separateStores an item that's missing from a full list never deletes anything. Its record waits, as one the
+// phone deleted does without allowProfileDeletes. What waits is kept in the profile, so it outlasts the anchor.
 
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
+#include "PimRules.h"
 #include "PimSync.h"
 #include "SyncStore.h"
 
@@ -43,6 +48,26 @@ struct SyncMlRefusal : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
+// Something left as it is on both sides until the caller chooses, or a later sync settles it.
+struct SyncMlWaiting {
+    enum class Why {
+        match,     // an unlinked phone item that looks like an unlinked record
+        deleted,   // the phone deleted it
+        edited,    // the phone deleted it, and the record was changed in the profile
+        archived,  // the phone only took it off itself, as an archive or soft delete
+        missing,   // not in a full list, which doesn't say that it was deleted
+        unsure,    // a new record that may be on the phone already, from an add it didn't answer
+    };
+    Why why{Why::match};
+    std::string store;
+    // For this phone, store and both sides as they are now. A choice made for an older version doesn't fit any more.
+    // allowed has the choices: handheld takes the phone's side and computer the profile's. So for one that's gone from
+    // the phone handheld deletes the record and computer sends it to the phone again. Private records are blanked.
+    SyncChange change;
+    uint32_t phoneId{0};
+    std::string phoneRevision;  // changes with what the phone's copy says. The record has its own revision
+};
+
 struct SyncMlResult {
     std::map<PimKind, PimSyncCounts> counts;
     unsigned phoneOnly{0};  // phone items the profile can't hold, left on the phone
@@ -53,13 +78,19 @@ struct SyncMlResult {
     std::map<PimKind, unsigned> unconfirmed{};
     struct Detail {
         unsigned unsupported{0}, refused{0};
-        unsigned deferred{0};   // possible matches waiting for an answer
+        unsigned deferred{0};   // waiting for an answer, see waiting
+        unsigned skipped{0};    // deletions on the phone that the profile didn't take, also in waiting
         bool confirmed{false};  // a change on the phone, even if the profile rolls back
         bool finished{false};   // this kind's store committed
     };
     std::map<PimKind, Detail> details{};
     // With separateStores, those that weren't synced and why. Their anchor, links and records are as they were.
     std::map<std::string, std::string> left{};
+    // With separateStores, from the stores that finished: what waits, and the ids of the choices that were used.
+    std::vector<SyncMlWaiting> waiting{};
+    std::set<std::string> used{};
+    // The stores that are compared in full next time, and why. Also set when a sync broke off.
+    std::map<std::string, std::string> compareAll{};
 };
 
 class SyncMlServer {
@@ -75,6 +106,14 @@ class SyncMlServer {
     // where otherwise the sync stops. Throws SyncMlRefusal if none is left, or if another phone used this scope before.
     // Set before the first Handle.
     bool separateStores{false};
+    // With separateStores: whether a deletion on the phone deletes the record, if nobody changed it since. Off, it waits
+    // and is reported. A record with changes waits either way.
+    bool allowProfileDeletes{false};
+    // With separateStores, answers to what waited after an earlier sync, by change id. Those that don't fit what's there
+    // now do nothing and aren't in the result's used.
+    std::map<std::string, SyncDecision> choices;
+    // Drops a session that didn't finish, as when the link broke.
+    void Stop();
     // The reply to one message. Throws std::runtime_error, with the session's changes dropped.
     std::string Handle(const std::string& request);
     // Call when a reply has gone out, so a cut before the next request leaves a count by kind.

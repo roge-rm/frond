@@ -61,6 +61,8 @@ PhoneStores ChoosePhoneStores(const PhoneIdentity& phone, bool allowWrites) {
             auto use = format;
             use.name = s.asked.empty() ? s.name : s.asked;
             if (s.present != Known::yes) continue;
+            // Two syncs of one store would share its anchor, and each would miss the other's items.
+            if (std::any_of(out.use.begin(), out.use.end(), [&](const SyncMlStore& u) { return u.name == use.name; })) continue;
             if (s.formats == Known::unknown && KnownSeries80(phone)) {
                 if (Bare(s.asked) != Bare(format.name)) continue;
                 use.receiveOnly = !allowWrites;
@@ -77,7 +79,12 @@ PhoneStores ChoosePhoneStores(const PhoneIdentity& phone, bool allowWrites) {
     }
     for (const auto& s : phone.can.storeList) {
         const auto& name = s.asked.empty() ? s.name : s.asked;
-        if (std::any_of(out.use.begin(), out.use.end(), [&](const SyncMlStore& u) { return u.name == name; })) continue;
+        if (const auto used = std::find_if(out.use.begin(), out.use.end(), [&](const SyncMlStore& u) { return u.name == name; });
+            used != out.use.end()) {
+            for (const auto& f : NokiaSyncStores())
+                if (f.type != used->type && Has(s.sends, f)) out.left[name] = "Only its contacts are synced, as it also has other items.";
+            continue;
+        }
         const bool readable = std::any_of(NokiaSyncStores().begin(), NokiaSyncStores().end(),
                                           [&](const SyncMlStore& f) { return Has(s.sends, f); });
         out.left[name] = s.present == Known::no        ? "The phone doesn't have it."
@@ -92,7 +99,7 @@ PhoneStores ChoosePhoneStores(const PhoneIdentity& phone, bool allowWrites) {
 }
 
 SyncMlResult SyncPhoneStores(ObexClient& link, SyncProfile& profile, const std::string& key, const std::string& scope,
-                             const std::string& computer, const std::vector<SyncMlStore>& all, bool separateStores,
+                             const std::string& computer, const std::vector<SyncMlStore>& all, const PhoneSyncOptions& options,
                              SyncMlServer::Progress progress, std::function<void(const std::string&)> trace,
                              SyncMlResult* partial) {
     if (partial) *partial = {};
@@ -112,7 +119,9 @@ SyncMlResult SyncPhoneStores(ObexClient& link, SyncProfile& profile, const std::
     }
     alert += "<Final/></SyncBody></SyncML>";
     SyncMlServer sync(profile, key, scope, stores, std::move(progress));
-    sync.separateStores = separateStores;
+    sync.separateStores = options.separateStores;
+    sync.allowProfileDeletes = options.allowProfileDeletes;
+    sync.choices = options.choices;
     try {
         link.Connect(obexSyncMlTarget);
         link.Put(type, EncodeSyncMlWbxml(alert));
@@ -132,6 +141,7 @@ SyncMlResult SyncPhoneStores(ObexClient& link, SyncProfile& profile, const std::
         }
         throw std::runtime_error("The phone did not finish its SyncML session.");
     } catch (...) {
+        sync.Stop();
         if (partial) *partial = sync.Result();
         throw;
     }

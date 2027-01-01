@@ -21,7 +21,7 @@ std::string PhonePairingKey(const PhoneIdentity& phone, PhoneId id);
 
 struct PhoneStores {
     std::vector<SyncMlStore> use;
-    std::map<std::string, std::string> left;  // the phone's other stores, and why they can't be used
+    std::map<std::string, std::string> left;  // stores that can't be used, or only in part, and why
 };
 
 // The stores to sync, from what the phone said in DiscoverStoresByStartingSync. Each has to be there, send its items,
@@ -31,15 +31,23 @@ struct PhoneStores {
 // If two stores have the same format, the one that was asked for by name is used. If that doesn't settle it neither is,
 // so remove one from storeList to choose.
 //
+// A store that has both formats is only used for contacts, and left says so too. Its other items stay on the phone.
+//
 // A 9300, 9300i or 9500 that has already synced doesn't repeat its formats. Frond knows them, so maker and model are
 // enough there. For other phones keep the PhoneIdentity of the first discovery.
 PhoneStores ChoosePhoneStores(const PhoneIdentity& phone, bool allowWrites = false);
 
+// As in SyncMlServer.
+struct PhoneSyncOptions {
+    bool separateStores{false}, allowProfileDeletes{false};
+    std::map<std::string, SyncDecision> choices{};
+};
+
 // Connects, syncs the stores the profile doesn't skip and disconnects. Stores have to be in the profile's use for this
-// phone only, see PhonePairingKey. computer is the name used for the discovery. separateStores is as in SyncMlServer.
+// phone only, see PhonePairingKey. computer is the name used for the discovery.
 // partial, if set, also has the phone's answers so far when this throws.
 SyncMlResult SyncPhoneStores(ObexClient& link, SyncProfile& profile, const std::string& key, const std::string& scope,
-                             const std::string& computer, const std::vector<SyncMlStore>& stores, bool separateStores,
+                             const std::string& computer, const std::vector<SyncMlStore>& stores, const PhoneSyncOptions& options,
                              SyncMlServer::Progress progress = {}, std::function<void(const std::string&)> trace = {},
                              SyncMlResult* partial = nullptr);
 

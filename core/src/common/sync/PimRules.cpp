@@ -26,6 +26,12 @@ void Blank(std::optional<PimRecord>& r) {
 }
 }  // namespace
 
+void RedactSyncChange(SyncChange& change) {
+    if ((!change.computer || !change.computer->secret) && (!change.device || !change.device->secret)) return;
+    Blank(change.computer);
+    Blank(change.device);
+}
+
 bool PossiblePimMatch(const PimRecord& local, const PimRecord& device) {
     if (local.kind != device.kind) return false;
     const auto keys = PimMatchKeys(local);
@@ -201,8 +207,7 @@ SyncDecision SyncJudge::Ask(SyncChange change, SyncDecision usual) {
             for (auto d : {SyncDecision::handheld, SyncDecision::computer})
                 change.allowed.erase(std::remove(change.allowed.begin(), change.allowed.end(), d), change.allowed.end());
         }
-        Blank(change.computer);
-        Blank(change.device);
+        RedactSyncChange(change);
     }
     SyncDecision d = Choose(change, usual);
     if (!change.Allows(d)) d = SyncDecision::defer;

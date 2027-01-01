@@ -173,7 +173,7 @@ Result<JobReport> Session::Sync(const SyncRequest& request, const JobControl& co
 
 // What's wrong with a request itself, before anything is read.
 Error Session::CheckSync(const SyncRequest& request, bool preview) const {
-    if (!preview && !request.decisions.empty() && !request.expected)
+    if (!preview && !request.decisions.empty() && !request.expected && !choicesAlone)
         return Refused({}, "Decisions made on a preview need that preview's token.");
     std::map<std::string, std::vector<PimKind>> stores;
     for (const auto& p : capabilities.pim)

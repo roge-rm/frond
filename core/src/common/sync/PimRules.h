@@ -54,6 +54,8 @@ struct SyncChange {
     bool possibleMatch{false};  // no link yet, so neither side wins without an answer
     bool Allows(SyncDecision decision) const;
 };
+// Leaves a private record's id, revision and flags.
+void RedactSyncChange(SyncChange& change);
 bool PossiblePimMatch(const PimRecord& local, const PimRecord& device);
 SyncChange PossibleChange(const PimRecord& local, const PimRecord& device, uint32_t id);
 const char* SyncWhyName(SyncChange::Why why);
@@ -90,6 +92,8 @@ struct SyncReceipt {
     // Not done: waiting for a decision, written with no answer, kept back as private, against the direction or delete
     // rule, and nothing the device can hold.
     unsigned deferred{0}, unconfirmed{0}, privates{0}, skipped{0}, unsupported{0};
+    // Why the next sync compares everything on both sides, empty if it doesn't. Only phone syncs say so.
+    std::string compareAll{};
     std::vector<Touched> touched{};
 };
 

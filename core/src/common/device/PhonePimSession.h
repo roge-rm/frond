@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+
 #include "DeviceSession.h"
 #include "../sync/PhoneStores.h"
 
@@ -7,11 +9,15 @@ namespace frondDevice {
 
 struct PhonePimSetup {
     std::string computer{"PC Suite"};  // the name used for the discovery
-    // Receive only unless this is set: the phone's changes and deletions come into the profile, and no item or delete
-    // ever goes to the phone, whatever it asks for. Set it only once the user has agreed to have this phone changed.
-    // Then the sync goes both ways in the stores that take items, see Can().pim. Changes that waited in the profile
-    // are sent too, deletions included.
+    // Receive only unless this is set: the phone's changes come into the profile, and no item or delete ever goes to the
+    // phone, whatever it asks for. Set it only once the user has agreed to have this phone changed. Then the sync goes
+    // both ways in the stores that take items, see Can().pim. Changes that waited in the profile are sent too, deletions
+    // included.
     bool allowWrites{false};
+    // Whether a deletion on the phone deletes the profile's record, if nobody changed it since. Apart from allowWrites.
+    // Off, the record stays, the deletion is in Waiting() and the receipt's skipped, and it's asked about on every sync
+    // until this is on or there's a choice for it. Turning it on takes the deletions that wait, in the next sync.
+    bool allowProfileDeletes{false};
 };
 
 // Contacts, calendar and tasks of a phone that offers SyncML over OBEX, on a link the caller supplies.
@@ -22,8 +28,8 @@ struct PhonePimSetup {
 // refused. That can't tell phones apart that give themselves the same address, like IMEI:000000000000000.
 //
 // Each Sync is a whole SyncML session, which the phone shows and takes note of also when it's receive only. There is no
-// preview, as the phone sends its changes right away. PreviewSync, rules and decisions are refused, so are overwrites
-// in the profile's PimAction. Set within in the request, as the caller holds the profile's lock.
+// preview, as the phone sends its changes right away. PreviewSync and rules are refused, so are overwrites in the
+// profile's PimAction. Set within in the request, as the caller holds the profile's lock.
 //
 // What a Sync answers:
 // - A store the phone refuses or doesn't send whole keeps its anchor, links and records. The others are synced, and
@@ -32,7 +38,16 @@ struct PhonePimSetup {
 // - If the link breaks, everything stays as it was in the profile. It's disconnected if nothing was written to the
 //   phone, incomplete if the phone confirmed some writes and uncertain if it didn't answer for some. The next sync
 //   sorts that out.
-// - A possible match that waits for an answer is in the receipt's deferred.
+// - Waiting() has what was left as it is on both sides: possible matches, records whose item was deleted on the phone or
+//   is missing there, and new records that may be on the phone already. None of them is deleted, doubled or sent to the
+//   phone by itself. Deletions that weren't taken count as skipped in the receipt, the others as deferred. They come up
+//   again on each sync until they're settled.
+// - If the next sync compares everything, the receipt's compareAll says why. An item that's missing then is never taken
+//   as deleted.
+//
+// To settle one, put its change's id with one of the allowed decisions in the next request's decisions. No expected is
+// needed. The id only fits this phone, its store and both sides as they were, so an older choice does nothing and is in
+// UnusedChoices(). If nothing was saved all of them are, and can be given again.
 //
 // The job keeps the profile locked and the link alive. A link that polls calls Checkpoint before each bounded step.
 // Without that, Cancel waits for the phone's next message. A sync that has begun to write always finishes first.
@@ -41,6 +56,7 @@ class PhonePimSession : public Session {
     PhonePimSession(frondSync::ObexClient& link, frondSync::SyncProfile& profile, const frondSync::Assignment& job,
                     const frondSync::PhoneIdentity& phone, const PhonePimSetup& setup = {})
         : PhonePimSession(link, profile, job, frondSync::ChoosePhoneStores(phone, setup.allowWrites), setup.computer, true) {
+        allowProfileDeletes = setup.allowProfileDeletes;
         info.maker = phone.maker;
         info.model = phone.model;
         info.osVersion = phone.software;
@@ -49,6 +65,11 @@ class PhonePimSession : public Session {
 
     // The phone's stores that weren't used, by name, and why. Includes those the last Sync left out.
     const std::map<std::string, std::string>& Left() const { return left; }
+
+    // From the last Sync, empty if nothing was saved. A store that was left out isn't in it, what waits there is still kept.
+    const std::vector<frondSync::SyncMlWaiting>& Waiting() const { return waiting; }
+    // The ids in the last request's decisions that didn't fit what was there.
+    const std::vector<std::string>& UnusedChoices() const { return unused; }
 
     void Checkpoint() const {
         if (!writing && Cancelled()) throw std::runtime_error("Sync cancelled.");
@@ -64,6 +85,7 @@ class PhonePimSession : public Session {
             SetUnusable();
             return;
         }
+        choicesAlone = separate;
         for (const auto& store : this->stores.use)
             for (auto kind : store.kinds) capabilities.pim.push_back({kind, !store.receiveOnly, true, false, store.name});
     }
@@ -75,6 +97,9 @@ class PhonePimSession : public Session {
     const bool separate;
     const frondSync::PhoneStores stores;
     std::map<std::string, std::string> left;
+    std::vector<frondSync::SyncMlWaiting> waiting;
+    std::vector<std::string> unused;
+    bool allowProfileDeletes{false};
     bool writing{false};  // owner thread only, through the last phone acknowledgement
 
     void DoWake() override {}  // The link's own pump looks at Cancelled.
@@ -82,8 +107,12 @@ class PhonePimSession : public Session {
 
     Result<JobReport> DoSync(const SyncRequest& r, const JobControl& control) override {
         using namespace frondSync;
+        waiting.clear();
+        unused.clear();
+        if (separate)
+            for (const auto& choice : r.decisions) unused.push_back(choice.first);
         if (!r.within || r.deviceKey != key || !r.profile.empty() || !r.root.empty() ||
-            !r.rules.empty() || !r.decisions.empty() || r.expected || r.previewAll ||
+            !r.rules.empty() || (!separate && !r.decisions.empty()) || r.expected || r.previewAll ||
             r.askAllRemovals || r.linkIdentical || r.trustMarks || control.deadlineMs ||
             control.decide || control.decideMatch || control.decideRemovals)
             return {{ErrorCode::unsupported, {}, 0, true, "Use the phone's assigned sync settings."}};
@@ -119,7 +148,8 @@ class PhonePimSession : public Session {
             ~Reset() { flag = false; }
         } reset{writing};
         try {
-            result = SyncPhoneStores(link, profile, key, scope, computer, stores.use, separate, [&](const std::string& store, int, int total) {
+            result = SyncPhoneStores(link, profile, key, scope, computer, stores.use, {separate, allowProfileDeletes, r.decisions},
+                                     [&](const std::string& store, int, int total) {
                 if (control.progress) control.progress({total ? Progress::Stage::writing : Progress::Stage::reading, store});
                 Checkpoint();
                 if (total) writing = true;
@@ -139,7 +169,11 @@ class PhonePimSession : public Session {
             else if (!writing && Cancelled()) code = ErrorCode::cancelled;
             failure = {code, {}, 0, !result.deviceChanged && result.unconfirmed.empty(), e.what()};
         }
-        left.insert(result.left.begin(), result.left.end());
+        if (failure.ok()) {
+            waiting = std::move(result.waiting);
+            unused.erase(std::remove_if(unused.begin(), unused.end(), [&](const auto& id) { return result.used.count(id); }), unused.end());
+        }
+        for (const auto& [store, why] : result.left) left[store] = why;
         report.changed = result.deviceChanged || !result.unconfirmed.empty();
         if (!failure.ok() && report.changed) report.rollback = JobReport::Rollback::notPossible;
         for (auto& receipt : report.receipts) {
@@ -154,6 +188,11 @@ class PhonePimSession : public Session {
             const auto& detail = result.details[receipt.kind];
             receipt.unsupported = detail.unsupported;
             receipt.deferred = detail.deferred;
+            receipt.skipped = detail.skipped;
+            for (const auto& store : stores.use)
+                if (const auto why = result.compareAll.find(store.name);
+                    why != result.compareAll.end() && std::count(store.kinds.begin(), store.kinds.end(), receipt.kind))
+                    receipt.compareAll = why->second;
             if (receipt.unconfirmed || detail.refused || detail.unsupported || detail.deferred)
                 receipt.state = SyncReceipt::State::partly;
             else if ((!failure.ok() || !result.left.empty()) && !detail.finished)
@@ -164,6 +203,10 @@ class PhonePimSession : public Session {
                          std::to_string(result.pcOnly) + " profile items skipped, " +
                          std::to_string(result.refused) + " writes refused or missing confirmation or mapping.";
         if (!result.left.empty()) report.message += Reasons(result.left);
+        if (separate)
+            for (const auto& [store, why] : result.compareAll)
+                report.message += " " + store + ": " + why + " The next sync compares everything.";
+        if (!unused.empty()) report.message += " " + std::to_string(unused.size()) + " choices didn't fit any more.";
         if (result.refused || !result.unconfirmed.empty())
             return {{ErrorCode::incomplete, {}, 0, false, report.message}, std::move(report)};
         if (!result.left.empty()) return {{ErrorCode::incomplete, {}, 0, true, report.message}, std::move(report)};
