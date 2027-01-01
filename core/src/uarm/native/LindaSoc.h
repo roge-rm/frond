@@ -159,7 +159,6 @@ class LindaSoc final : public SoC {
     void OnSdInsert() override {
         cardInserted = machine.mountMmc(cardProtected);
         if (cardInserted) {
-            machine.setMmcDoorOpen(false);
             std::strncpy(cardId, sdCardGetId(), sizeof(cardId) - 1);
         }
     }
@@ -167,7 +166,6 @@ class LindaSoc final : public SoC {
         if (!machine.mmcInserted()) OnSdInsert();
     }
     void OnSdEject() override {
-        machine.setMmcDoorOpen(true);
         machine.unmountMmc();
     }
 

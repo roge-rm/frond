@@ -227,7 +227,12 @@ bool LindaMachine::Hardware::init() {
     if (is9210i && !mobileDoc) {
         if (!memoryBufferAllocate(&docPage, MEMORY_BUFFER_GRANULARITY)) return false;
         if (docRaw.empty()) docRaw.assign(LindaMachine::diskOnChipImageSize(), 0xff);
-        docNand = nandInit(docRaw.data(), &docPage, {[](void*, uint32_t) {}, nullptr},
+        // End the CPU batch when NAND becomes busy. idleClocks steps it until ready.
+        const Reschedule scheduleNand{[](void* context, uint32_t) {
+            auto* cpu = static_cast<Hardware*>(context)->processor;
+            if (cpu && cpuCyclesInProgress(cpu)) cpuSetSlowPath(cpu, SLOW_PATH_REASON_RESCHEDULE);
+        }, this};
+        docNand = nandInit(docRaw.data(), &docPage, scheduleNand,
                            docRaw.size(), &millenniumNandSpecs, nullptr, nullptr);
         if (!docNand) return false;
     }
@@ -339,8 +344,6 @@ bool LindaMachine::Hardware::accessDoc(void* opaque, uint32_t address, uint_fast
                                       bool write, void* data) {
     if (size != 1 && size != 2 && size != 4) return false;
     auto& hw = *static_cast<Hardware*>(opaque);
-    if (write && hw.processor && cpuCyclesInProgress(hw.processor))
-        cpuSetSlowPath(hw.processor, SLOW_PATH_REASON_RESCHEDULE);
     const unsigned offset = address & 0x3fff;
     if (hw.mobileDoc) {
         if (size != 1) return false;
@@ -356,8 +359,8 @@ bool LindaMachine::Hardware::accessDoc(void* opaque, uint32_t address, uint_fast
         if (hw.docMillennium.WriteByte(offset, uint8_t(unpack(data, size)), hw.docNand))
             return true;
     } else if (const auto value = hw.docMillennium.ReadByte(offset, hw.docNand)) {
-        if (!nandIsReady(hw.docNand) && hw.processor) cpuSetSlowPath(hw.processor, SLOW_PATH_REASON_RESCHEDULE);
-        pack(data, size, *value);
+        if (size == 1) *static_cast<uint8_t*>(data) = *value;
+        else pack(data, size, *value);
         return true;
     }
     if (offset < 0x2000) {
@@ -808,7 +811,12 @@ LindaMachine::LindaMachine(std::vector<uint8_t> nor, Model model, Engine engine,
     : hardware(std::make_unique<Hardware>(std::move(nor), model, engine, docBoot)) {}
 LindaMachine::~LindaMachine() = default;
 
-bool LindaMachine::init() { return hardware->init(); }
+bool LindaMachine::init() {
+    if (!hardware->init()) return false;
+    // With the door closed, EpBus tries to mount even an empty slot.
+    setMmcDoorOpen(!mmcInserted());
+    return true;
+}
 
 void LindaMachine::replaceHardware(std::unique_ptr<Hardware> next) {
     auto& old = *hardware;
@@ -916,14 +924,14 @@ bool LindaMachine::setKey(KeyId key, bool pressed) {
         if (toggle) setLidClosed(!lidClosed());
         return true;
     }
-    // In communicatorKey order. Apostrophe and Minus have no confirmed matrix cell.
+    // In communicatorKey order. Ekdata maps Shift+Period to apostrophe and Shift+Plus to minus.
     static constexpr uint8_t codes[] = {
         0xb4, 0xb5, 0xb6, 0xb7, 0xb8, 0xb9, 0xba, 0xbb,
         0x04, '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', 0x01,
         0x02, 'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P', 0x03,
-        0x1a, 'A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', 0,
+        0x1a, 'A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', 0x3a,
         0x12, 'Z', 'X', 'C', 'V', 'B', 'N', 'M', 0x79, 0x7a,
-        0x16, 0x18, 0, 0x7b, 0x2b, 0x05, 0x94, 0x10, 0x0e, 0x0f, 0x11,
+        0x16, 0x18, 0x9f, 0x7b, 0x2b, 0x05, 0x94, 0x10, 0x0e, 0x0f, 0x11,
         0xa4, 0xa5, 0xa6, 0xa7,
     };
     const unsigned index = unsigned(key) - unsigned(keyIdGeofoxKeyboard);
@@ -962,7 +970,11 @@ bool LindaMachine::copyCoverFrame(LindaCmt::CoverFrame& output) const {
     return hardware->cmt.copyCoverFrame(output);
 }
 
-bool LindaMachine::mountMmc(bool locked) { return hardware->mmc.mount(locked); }
+bool LindaMachine::mountMmc(bool locked) {
+    if (!hardware->mmc.mount(locked)) return false;
+    setMmcDoorOpen(false);
+    return true;
+}
 bool LindaMachine::mmcInserted() const {
     return hardware->mmc.card && hardware->mmc.epoch == sdCardEpoch();
 }
@@ -971,7 +983,10 @@ void LindaMachine::protectMmc(bool locked) {
     hardware->mmc.writeProtected = locked;
     vsdSetWriteProtect(hardware->mmc.card, locked);
 }
-void LindaMachine::unmountMmc() { hardware->mmc.unmount(); }
+void LindaMachine::unmountMmc() {
+    setMmcDoorOpen(true);
+    hardware->mmc.unmount();
+}
 void LindaMachine::setMmcDoorOpen(bool open) { hardware->mmc.setDoorOpen(open); }
 HostUartPort& LindaMachine::cablePort() { return *hardware->cable; }
 HostInfraredPort& LindaMachine::infraredPort() { return *hardware->infrared; }

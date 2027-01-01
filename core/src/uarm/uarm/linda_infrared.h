@@ -39,6 +39,7 @@ class LindaInfrared final : public HostInfraredPort {
     uint32_t divisor = 0, control = 0;
     uint8_t transmit = 0;
     bool powered = false, listening = false;
+    bool transmitToPeer = false;
 };
 
 #endif

@@ -18,10 +18,8 @@ uint64_t LindaInfrared::Time() {
 
 bool LindaInfrared::SetHooks(const SerialHostHooks* hooks) {
     if (hooks && (peer.read || !hooks->read || !hooks->write || !hooks->pending)) return false;
-    if (!hooks) {
-        txAt = UINT64_MAX;
-        interrupt(irTx, enabled() && !listening);
-    }
+    // A new peer missed the start bit. The UART still finishes the character on time.
+    transmitToPeer = false;
     peer = hooks ? *hooks : SerialHostHooks{};
     rxAt = UINT64_MAX;
     Kick();
@@ -64,12 +62,12 @@ void LindaInfrared::Kick() {
 }
 
 void LindaInfrared::advance() {
-    if (clocks >= txAt) {
+    if (txAt != UINT64_MAX && clocks >= txAt) {
         txAt = UINT64_MAX;
-        if (peer.write) peer.write(transmit, peer.context);
+        if (transmitToPeer && peer.write) peer.write(transmit, peer.context);
         interrupt(irTx, enabled() && !listening);
     }
-    if (clocks >= rxAt) {
+    if (rxAt != UINT64_MAX && clocks >= rxAt) {
         rxAt = UINT64_MAX;
         const auto value = peer.read(peer.context);
         if (value != hostUartNone) {
@@ -106,6 +104,7 @@ void LindaInfrared::write(unsigned offset, uint32_t value, uint32_t mask) {
         case 0xc010:
             if (enabled() && !listening && txAt == UINT64_MAX && (mask & 0xff)) {
                 transmit = uint8_t(value);
+                transmitToPeer = peer.write != nullptr;
                 txAt = clocks + 40ull * divisor;
                 interrupt(irTx, false);
             }

@@ -49,6 +49,7 @@ inline KeyId lindaHostKey(SDL_Scancode scan, bool open) {
         case SDL_SCANCODE_RETURN:
         case SDL_SCANCODE_KP_ENTER: return keyboard(31);
         case SDL_SCANCODE_CAPSLOCK: return keyboard(32);
+        case SDL_SCANCODE_SEMICOLON: return keyboard(42);
         case SDL_SCANCODE_LSHIFT:
         case SDL_SCANCODE_RSHIFT: return keyboard(43);
         case SDL_SCANCODE_COMMA: return keyboard(51);
@@ -56,6 +57,8 @@ inline KeyId lindaHostKey(SDL_Scancode scan, bool open) {
         case SDL_SCANCODE_LCTRL:
         case SDL_SCANCODE_RCTRL: return keyboard(53);
         case SDL_SCANCODE_RALT: return keyboard(54);
+        case SDL_SCANCODE_F9:
+        case SDL_SCANCODE_HELP: return keyboard(55);
         case SDL_SCANCODE_SLASH:
         case SDL_SCANCODE_KP_DIVIDE: return keyboard(56);
         case SDL_SCANCODE_EQUALS:

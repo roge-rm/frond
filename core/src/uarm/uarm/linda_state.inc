@@ -23,7 +23,7 @@ template <class A>
 void LindaMachine::Hardware::archive(A& a, bool cardSwapped) {
     bool upgraded = is9210i, mobile = mobileDoc;
     a.FixedBool(upgraded).FixedBool(mobile);
-    a.Do64(clocks).Do64(nextTimer).DoBool(halted).DoBool(irq).DoBool(fiq);
+    a.Do64(clocks).Require(clocks != UINT64_MAX, "clock").Do64(nextTimer).DoBool(halted).DoBool(irq).DoBool(fiq);
     a.DoBuffer(nor.data(), nor.size()).DoBuffer(dram.buffer, dram.size).DoBuffer(sram.buffer, 0x1000);
     for (auto& bank : banks)
         a.DoEnum(bank.mode, 6).Do32(bank.eraseAddress).Do16(bank.readConfiguration).Do8(bank.status);
