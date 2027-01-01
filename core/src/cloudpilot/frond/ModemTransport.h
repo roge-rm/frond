@@ -308,15 +308,19 @@ class ModemTransport68k : public EmTransportSerial {
     // Moves bytes between a HotSync call and the HotSync link. Bytes on the link outside a call
     // are dropped, and a TCP or Unix peer (or a PTY's reader) leaving during the call ends it.
     void PumpHotSync() {
-        auto& pipe = engine->hotsync;
+        PumpHotSync(engine->hotsync, syncLink, engine->syncPeerSeen);
+    }
+
+   public:
+    static void PumpHotSync(frondModem::PipeLine& pipe, HostLink68k& syncLink, bool& peerSeen) {
         pipe.SetReachable(syncLink.GetKind() != HostLink68k::Kind::off);
-        if (!pipe.InCall() || !engine->line.HotSyncCall()) {
-            if (engine->syncPeerSeen && syncLink.GetKind() == HostLink68k::Kind::syncManager) {
+        if (!pipe.InCall()) {
+            if (peerSeen && syncLink.GetKind() == HostLink68k::Kind::syncManager) {
                 // A new call starts with a fresh HotSync stream, including after an interrupted sync.
                 std::string error;
                 syncLink.Open(HostLink68k::Kind::syncManager, 0, error);
             }
-            engine->syncPeerSeen = false;
+            peerSeen = false;
             syncLink.DropReceived();
             return;
         }
@@ -331,10 +335,11 @@ class ModemTransport68k : public EmTransportSerial {
             pipe.PutIn(buffer, n);
         }
         const bool connected = syncLink.Connected();
-        if (connected) engine->syncPeerSeen = true;
-        else if (engine->syncPeerSeen) pipe.PeerGone();
+        if (connected) peerSeen = true;
+        else if (peerSeen) pipe.PeerGone();
     }
 
+   private:
     HostTransport68k host;
     HostLink68k& syncLink;
     const unsigned lineSpeed;

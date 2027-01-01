@@ -197,11 +197,13 @@ void EmRegsVZHandEra330::DoSaveLoad(T& helper) {
 void EmRegsVZHandEra330::Initialize(void) {
     EmRegsVZ::Initialize();
     frondCF::Socket::lineChanged = [this](bool low) { UpdateIRQ3(low ? PortD_CF_IRQ : 0); };
+    frondCF::Socket::detectChanged = [this] { PortMgr.pendingIRQ2 = true; };
     EmHAL::AddCycleConsumer(PwmCycle, this);
 }
 
 void EmRegsVZHandEra330::Dispose(void) {
     EmHAL::RemoveCycleConsumer(PwmCycle, this);
+    frondCF::Socket::detectChanged = {};
     frondCF::Socket::lineChanged = {};
     EmRegsVZ::Dispose();
 }
