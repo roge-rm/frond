@@ -560,6 +560,8 @@ std::string SyncMlServer::Handle(const std::string& request) {
                 const auto write = s.commands.find({int(message), int(number)});
                 if (write == s.commands.end()) continue;
                 auto& w = s.writes[write->second];
+                // A pending status still needs a final answer. Keep the first final status.
+                if (w.answered || code < 200 || code == 202) continue;
                 w.answered = true;
                 w.accepted = (code >= 200 && code < 300) || (w.command[0] == 'D' && (code == 404 || code == 410));
             } else {
