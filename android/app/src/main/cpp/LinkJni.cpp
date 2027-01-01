@@ -1,4 +1,4 @@
-// libfrondlink.so: the link/ library (pairing, Noise KK, records, mux) for LinkNative.kt. No sockets;
+// libfrondlink.so: the shared/link/ library (pairing, Noise KK, records, mux) for LinkNative.kt. No sockets;
 // Kotlin owns them and feeds bytes and the clock. Handles are pointers as jlong. A handle is used
 // from one thread at a time (the link engine's), which Kotlin keeps to.
 #include <jni.h>

@@ -1,4 +1,4 @@
-// The Zodiac ROM from Tapwave's update (zodiac-rom/ZodiacRom.h) for the app.
+// The Zodiac ROM from Tapwave's update (shared/zodiac-rom/ZodiacRom.h) for the app.
 #include <jni.h>
 
 #include <cstdio>

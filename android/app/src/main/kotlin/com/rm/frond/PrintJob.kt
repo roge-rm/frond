@@ -1,7 +1,7 @@
 package com.rm.frond
 
 // The Dana's USB printer in the app: the core's status line, when a job counts as received, and the
-// Generic (6.0) text renderer (the same rules as print/PrintText.h).
+// Generic (6.0) text renderer (the same rules as shared/print/PrintText.h).
 object PrintJob {
     // What the core's usb-port-state says: "off", "printer STATUS" or "wifi powered|unpowered link=up|down ip=ADDRESS ...".
     data class Port(val valid: Boolean = false, val port: String = "", val powered: Boolean = false, val linkUp: Boolean = false, val ip: String = "")
