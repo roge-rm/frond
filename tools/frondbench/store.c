@@ -332,9 +332,16 @@ void cleanCards(void)
         }
 }
 
-static IN_CARDS Boolean w_deletebig(void *c, UInt32 n)
+/* Before every test that writes over or deletes files, as the card can have been changed for another one. Not timed. */
+static IN_CARDS Boolean w_own(void *c, UInt32 n)
 {
     (void)n;
+    return ownFolder(((Files *)c)->volume);
+}
+
+static IN_CARDS Boolean w_deletebig(void *c, UInt32 n)
+{
+    if (!w_own(c, n)) return false;
     VFSFileDelete(((Files *)c)->volume, bigPath);
     return true;
 }
@@ -392,14 +399,14 @@ static IN_CARDS Boolean w_deletesmall(void *c, UInt32 n)
 
 static IN_CARDS Boolean w_clearsmall(void *c, UInt32 n)
 {
+    if (!w_own(c, n)) return false;
     w_deletesmall(c, n);
     return true;
 }
 
 static IN_CARDS Boolean w_makesmall(void *c, UInt32 n)
 {
-    w_clearsmall(c, n);
-    return w_createsmall(c, n);
+    return w_clearsmall(c, n) && w_createsmall(c, n);
 }
 
 static IN_CARDS const Char *cardTest(const Card *card, const Char *what)
@@ -411,12 +418,12 @@ static IN_CARDS const Char *cardTest(const Card *card, const Char *what)
 
 static Boolean cardOver;         /* no more tests on this card */
 
-/* The card is there and has time left. */
+/* The card is there with the folder made on it, and has time left. */
 static IN_CARDS Boolean usable(const Card *card, UInt32 began)
 {
     UInt32 usedBytes, total;
     if (stopped || cardOver) return false;
-    if (VFSVolumeSize(card->volume, &usedBytes, &total)) {
+    if (VFSVolumeSize(card->volume, &usedBytes, &total) || !ownFolder(card->volume)) {
         skip(cardTest(card, "rest"), 1, "the card is gone");
         cardOver = true;
         return false;
@@ -459,10 +466,10 @@ static IN_CARDS void runCard(const Card *card, UInt8 *buffer, UInt32 most)
         testFixed(cardTest(card, name), "byte", f.bytes, prepare, work, &f, "file=256K"); \
     }
     BIG("write.32k", w_deletebig, w_writebig, BIG_PIECE)
-    BIG("rewrite.32k", 0, w_rewrite, BIG_PIECE)
+    BIG("rewrite.32k", w_own, w_rewrite, BIG_PIECE)
     BIG("read.32k", 0, w_readbig, BIG_PIECE)
     BIG("write.4k", w_deletebig, w_writebig, PIECE)
-    BIG("rewrite.4k", 0, w_rewrite, PIECE)
+    BIG("rewrite.4k", w_own, w_rewrite, PIECE)
     BIG("read.4k", 0, w_readbig, PIECE)
     if (most < BIG_PIECE) skip(cardTest(card, "read.32k"), 1, "not enough free memory");
 #define SMALL(name, prepare, work) \
