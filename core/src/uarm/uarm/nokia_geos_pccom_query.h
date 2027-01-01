@@ -1,6 +1,7 @@
 #pragma once
 
 #include "nokia_geos_board.h"
+#include "nokia_geos_contacts.h"
 #include "nokia_geos_pccom.h"
 
 #include <algorithm>
@@ -25,8 +26,11 @@ class PcComQuery {
 public:
     enum class Result { pending, complete, failed };
 
-    explicit PcComQuery(std::string pattern = {}, bool download = false)
-        : pattern(std::move(pattern)), download(download) {}
+    enum class Session { monitor, suite, contacts };
+
+    explicit PcComQuery(std::string pattern = {}, bool download = false, Session session = Session::monitor)
+        : pattern(session == Session::contacts ? "CONTACTS.TXT" : std::move(pattern)),
+          download(download), session(session) {}
 
     static bool validPattern(std::string_view path) {
         return !path.empty() && path.size() <= 120 &&
@@ -76,17 +80,30 @@ public:
             outbound.insert(outbound.end(), wake.begin(), wake.end());
             stage = Stage::startup;
             deadline = now + timeout;
-        } else if (stage == Stage::startEcho) {
+        } else if (stage == Stage::startEcho && !awaitingAck) {
             sendFrame("\x1b" "EBon!");
             stage = Stage::echo;
         } else if (stage == Stage::requestOperation && !awaitingAck) {
-            if (download) {
+            if (session == Session::contacts) {
+                sendFrame("\x1b" "AKon!");
+                stage = Stage::enableAck;
+            } else if (download) {
                 sendFrame("\x1b" "XF\x04" + pattern + '\0');
                 stage = Stage::fetching;
             } else {
                 sendFrame(pattern.empty() ? "\x1b" "AD" : "\x1b" "LM" + pattern + "!");
                 stage = Stage::listing;
             }
+        } else if (stage == Stage::requestContacts && !awaitingAck) {
+            std::string command = "\x1bRE**__MAGIC_SYNC::exportContacts:C:\\NSERVER\\CONTACTS.TXT\n";
+            command.push_back(0);
+            sendFrame(command);
+            stage = Stage::waitExportAck;
+        } else if (stage == Stage::disableAck && !awaitingAck) {
+            sendFrame("\x1b" "AKoff!");
+            stage = Stage::waitPrompt;
+        } else if (stage == Stage::drain && outbound.empty() && !awaitingAck && board.cableReceiveEmpty()) {
+            stage = Stage::closeEcho;
         } else if (stage == Stage::closeEcho && !awaitingAck) {
             sendFrame("\x1b" "EBoff!");
             stage = Stage::closing;
@@ -104,7 +121,7 @@ public:
 private:
     enum class Stage {
         waitUart, nul, pulse, startup, startEcho, echo, requestOperation, listing, fetching, closeEcho, closing,
-        complete, failed
+        enableAck, requestContacts, waitExportAck, disableAck, waitPrompt, exporting, drain, complete, failed
     };
     enum class Frame { idle, data, crc, ackCrc };
     enum class FilePart { start, name, size, data, end, result };
@@ -125,6 +142,8 @@ private:
     std::deque<uint8_t> outbound;
     std::string pattern, payload, reply, listing;
     bool download, progress = false;
+    const Session session;
+    bool receivedFile = false;
     FilePart filePart = FilePart::start;
     std::string receivedName;
     unsigned sizeBytes = 0;
@@ -215,7 +234,7 @@ private:
                     } else if (awaitingAck && packetSequence == sendSequence) {
                         awaitingAck = false;
                         sendSequence ^= 1;
-                        if (stage == Stage::startup && finalReply) stage = Stage::startEcho;
+                        if (stage == Stage::startup && finalReply && session == Session::monitor) stage = Stage::startEcho;
                         else if (stage == Stage::closing) stage = Stage::complete;
                     }
                 }
@@ -280,7 +299,10 @@ private:
                     if (contentsBuffer.size() == fileSize) filePart = FilePart::end;
                     break;
                 case FilePart::end:
-                    if (byte == 0x80) filePart = FilePart::result;
+                    if (byte == 0x80 && session == Session::contacts) {
+                        receivedFile = true;
+                        stage = Stage::exporting;
+                    } else if (byte == 0x80) filePart = FilePart::result;
                     else stage = Stage::failed;
                     break;
                 case FilePart::result:
@@ -296,15 +318,49 @@ private:
             acceptFile();
             return;
         }
-        if (stage == Stage::startup) {
-            const auto response = passive.startupReply(payload, finalReply);
+        if (stage == Stage::startup || stage == Stage::exporting) {
+            size_t uploadAt = payload.npos;
+            const auto response = passive.startupReply(payload, finalReply, stage == Stage::exporting ? &uploadAt : nullptr);
+            if (uploadAt != payload.npos) {
+                if (receivedFile || !passive.expectedContacts() || !response.empty()) {
+                    stage = Stage::failed;
+                    return;
+                }
+                filePart = FilePart::name;
+                stage = Stage::fetching;
+                payload.erase(0, uploadAt);
+                acceptFile();
+                return;
+            }
             if (!response.empty()) {
                 if (awaitingAck) stage = Stage::failed;
                 else sendFrame(response);
             }
+            if (stage == Stage::startup && session != Session::monitor && finalReply && passive.suiteReady())
+                stage = Stage::startEcho;
+            if (stage == Stage::exporting && passive.exportReady()) {
+                const auto records = receivedFile && !contentsBuffer.empty()
+                    ? parseContactExport({reinterpret_cast<const char*>(contentsBuffer.data()), contentsBuffer.size()})
+                    : std::nullopt;
+                stage = records && records->size() == passive.expectedContacts() ? Stage::drain : Stage::failed;
+            }
+            progress = !payload.empty();
             return;
         }
-        if (stage != Stage::echo && stage != Stage::listing) return;
+        if (stage == Stage::enableAck || stage == Stage::waitExportAck) {
+            if (payload.size() > packetLimit - reply.size()) { stage = Stage::failed; return; }
+            reply += payload;
+            if (reply.find("\x1b" "NAK") != reply.npos) {
+                stage = Stage::failed;
+                return;
+            }
+            if (reply.size() >= 4 && reply.compare(reply.size() - 4, 4, "\x1b" "ACK") == 0) {
+                stage = stage == Stage::enableAck ? Stage::requestContacts : Stage::disableAck;
+                reply.clear();
+            }
+            return;
+        }
+        if (stage != Stage::echo && stage != Stage::listing && stage != Stage::waitPrompt) return;
         if (payload.size() > listingLimit - reply.size()) {
             stage = Stage::failed;
             return;
@@ -312,7 +368,9 @@ private:
         progress = !payload.empty();
         reply += payload;
         if (!hasDirectoryPrompt(reply)) return;
-        if (stage == Stage::echo) {
+        if (stage == Stage::waitPrompt) {
+            stage = Stage::exporting;
+        } else if (stage == Stage::echo) {
             if (reply.find("Echoback = on") == std::string::npos) stage = Stage::failed;
             else stage = Stage::requestOperation;
         } else {

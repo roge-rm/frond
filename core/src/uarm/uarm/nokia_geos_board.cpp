@@ -326,6 +326,7 @@ void Board::receivePhoneByte(uint8_t byte) {
         resetCircuitData();
     }
     if (phone.eciReceived() != eci) {
+        phone.answerPhoneIdentity();
         if (voiceLine.Connected()) phone.answerVirtualSimQuery(sim, coverBook);
         const auto count = phone.lastEciFieldCount();
         if (phone.lastEciStartsClockAlert()) {

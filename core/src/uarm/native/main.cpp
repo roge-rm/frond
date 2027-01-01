@@ -3730,8 +3730,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << option << " requires a Nokia GEOS Communicator" << endl;
             return false;
         }
-        if (options.pcComContacts && !isNokiaE3g(deviceType)) {
-            cerr << "--pccom-contacts requires a Nokia 9000 or 9000i" << endl;
+        if (options.pcComContacts && !geos) {
+            cerr << "--pccom-contacts requires a Nokia GEOS Communicator" << endl;
             return false;
         }
         if (options.pcComInfrared && (!isNokiaE3g(deviceType) || !options.pcComFiles ||
@@ -4823,7 +4823,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 cerr << "Could not attach the Nokia 9110 PCCom backup" << endl;
                 return false;
             }
-            if (options.pcComContacts && !machine->AttachPcComContacts(*options.pcComContacts)) {
+            if (options.pcComContacts && isNokiaE3g(deviceType) && !machine->AttachPcComContacts(*options.pcComContacts)) {
                 cerr << "Could not attach the Nokia Contacts export" << endl;
                 return false;
             }
@@ -5422,6 +5422,11 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 SiboVariant::workaboutLaser : siboVariant(deviceType);
         if (mde) controlView.deviceEmulator = mdeSoc->Skin();
         auto* const geosSoc = geos ? static_cast<NokiaGeosSoc*>(soc) : nullptr;
+        if (options.pcComContacts && !isNokiaE3g(deviceType) &&
+            !geosSoc->OpenPcComQuery({}, *options.pcComContacts, true)) {
+            cerr << "Could not start the Nokia Contacts export" << endl;
+            return false;
+        }
         if ((options.pcComListDrives || options.pcComList || options.pcComGet) &&
             !geosSoc->OpenPcComQuery(options.pcComGet ? options.pcComGet->front() : options.pcComList.value_or(""),
                                     options.pcComGet ? options.pcComGet->back() : "")) {
@@ -7487,7 +7492,7 @@ int main(int argc, char** argv) {
         .help("save one completed Nokia 9110 cable backup to a new ZIP file")
         .metavar("<zip>");
     program.add_argument("--pccom-contacts")
-        .help("save a stock Nokia 9000 or 9000i cable Contacts export to a new text file")
+        .help("save a stock Nokia Communicator cable Contacts export to a new text file")
         .metavar("<file>");
     program.add_argument("--pccom-restore")
         .help("offer one Frond Nokia 9110 backup ZIP to the stock cable restore app")

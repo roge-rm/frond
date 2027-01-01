@@ -238,6 +238,17 @@ public:
         return sendEci(8001, fields.data(), fields.size());
     }
 
+    // CSERV asks for the phone identity before it opens a cable session, even without a SIM.
+    void answerPhoneIdentity() {
+        if (wire != Wire::Fbus || eciId != 1010 || lastEciFieldCount()) return;
+        // A synthetic IMEI for the stock cable greeting. It is not a machine identifier.
+        std::array<uint8_t, 17> fields{};
+        fields[0] = 1;
+        fields[1] = 15;
+        std::fill(fields.begin() + 2, fields.end(), '0');
+        sendEci(1011, fields.data(), fields.size());
+    }
+
     void answerVirtualSimQuery(Sim& sim, const std::vector<std::string>& book = {}) {
         sim.answer(wire == Wire::Fbus, eciId, lastEciFields(), lastEciFieldCount(),
                    [&](unsigned id, const std::vector<uint8_t>& fields) {

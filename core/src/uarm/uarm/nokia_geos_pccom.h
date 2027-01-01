@@ -65,6 +65,9 @@ public:
     const auto& sharedFiles() const { return files; }
     const auto& sharedDirectories() const { return directories; }
     bool pcSuiteOpen() const { return suiteOpen; }
+    bool suiteReady() const { return suiteOpen && !ack && input == Input::idle; }
+    bool exportReady() const { return suiteReady() && suiteExported; }
+    unsigned expectedContacts() const { return contactCount; }
     bool backupComplete() const { return backupCompleted; }
     bool backupReplyDrained() const { return backupCompleted && output.empty(); }
     const std::string& exportedContactsPath() const { return contactsPath; }
@@ -75,10 +78,18 @@ public:
     void setRobustDownloads(bool enabled) { robustDownloads = enabled; }
 
     // Startup commands may span several robust frames. EBoff hands control to the PC.
-    std::string startupReply(std::string_view payload, bool& finalReply) {
+    std::string startupReply(std::string_view payload, bool& finalReply, size_t* uploadAt = nullptr) {
+        if (uploadAt) *uploadAt = payload.npos;
         if (payload == "\x1b" "RK") return {};
-        for (const uint8_t byte : payload) {
-            if (input == Input::argument && command == tag('E', 'B') &&
+        for (size_t i = 0; i < payload.size(); ++i) {
+            const uint8_t byte = payload[i];
+            // In robust mode the name and length can follow XF in the same frame.
+            if (uploadAt && input == Input::transferType && byte == 1) {
+                input = Input::idle;
+                *uploadAt = i + 1;
+                break;
+            }
+            if (!finalReply && input == Input::argument && command == tag('E', 'B') &&
                 argument == "off" && byte == '!') {
                 input = Input::idle;
                 argument.clear();
@@ -119,7 +130,8 @@ private:
         receiveEndLow, receiveEndHigh
     };
 
-    bool suiteOpen = false;
+    bool suiteOpen = false, suiteExported = false;
+    unsigned contactCount = 0;
     bool writable;
     const bool contactExport;
     std::string contactsPath;
@@ -176,7 +188,8 @@ private:
     }
 
     void reset() {
-        suiteOpen = false;
+        suiteOpen = suiteExported = false;
+        contactCount = 0;
         if (restoreStarted && sending) restoreFailed = true;
         output.clear();
         argument.clear();
@@ -460,8 +473,22 @@ private:
 
     void dispatch() {
         if (command == tag('R', 'E')) {
-            if (isSuiteOpen(argument)) suiteOpen = true;
-            else if (argument == "*PCCOM001*[SYNC_CLOSING]") suiteOpen = false;
+            constexpr std::string_view count = "*PCCOM001*[NUM_OF_TOTAL_CONTACTS:";
+            if (isSuiteOpen(argument) || argument == "*PCCOM001*[SYNC_CLOSING]") {
+                suiteOpen = isSuiteOpen(argument);
+                suiteExported = false;
+                contactCount = 0;
+            } else if (suiteOpen && argument.compare(0, count.size(), count) == 0) {
+                contactCount = 0;
+                if (argument.back() == ']') {
+                    const char* end = argument.data() + argument.size() - 1;
+                    unsigned value = 0;
+                    const auto field = std::from_chars(argument.data() + count.size(), end, value);
+                    if (field.ec == std::errc{} && field.ptr == end) contactCount = value;
+                }
+            } else if (suiteOpen && argument == "*PCCOM001*[READY_TO_RECIEVE:OKAY]") {
+                suiteExported = true;
+            }
         }
         input = Input::idle;
         const auto arg = upper(argument);

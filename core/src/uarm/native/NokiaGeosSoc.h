@@ -274,9 +274,12 @@ public:
         const bool open = pccom ? pccom->pcSuiteOpen() : pccomQuery->pcSuiteOpen();
         return open ? "suite-open" : "attached";
     }
-    bool OpenPcComQuery(std::string pattern, std::filesystem::path destination) {
+    bool OpenPcComQuery(std::string pattern, std::filesystem::path destination, bool contacts = false) {
         if (pccom || pccomQuery) return false;
-        auto query = std::make_unique<frond::nokiaGeos::PcComQuery>(std::move(pattern), !destination.empty());
+        using Query = frond::nokiaGeos::PcComQuery;
+        const auto session = contacts ? Query::Session::contacts :
+                             isNokiaE3g(type) ? Query::Session::monitor : Query::Session::suite;
+        auto query = std::make_unique<Query>(std::move(pattern), !destination.empty(), session);
         if (!query->attach(board)) return false;
         pccomQuery = std::move(query);
         pccomDownload = std::move(destination);
