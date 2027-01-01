@@ -7,6 +7,14 @@
 
 struct ArmMem;
 
+// The status both E90 panels answer command 0x09 with. The driver sets a panel up again when it reads back
+// anything but what it wrote.
+constexpr uint32_t nokiaE90PanelStatus(bool awake, bool on, uint8_t format, uint8_t gamma, uint8_t access) {
+    const uint32_t curve = gamma == 2 ? 1 : gamma == 4 ? 2 : gamma == 8 ? 3 : 0;
+    return (awake ? 1u << 31 | 1u << 17 : 0) | uint32_t(access & 0xfc) << 23 | uint32_t(format & 0x70) << 16 |
+           1u << 16 | (on ? 1u << 10 : 0) | curve << 6;
+}
+
 class Omap2420Display {
    public:
     static constexpr unsigned width = 800;
@@ -102,6 +110,9 @@ class Omap2420Display {
     uint8_t panelCommand = 0;
     unsigned panelReadIndex = 0;
     uint8_t panelFormat = 0x70;
+    // Only the E90's driver reads these back, in the panel status.
+    uint8_t panelGamma = 1;
+    uint8_t panelAccess = 0;
 };
 
 #endif

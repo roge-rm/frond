@@ -16,6 +16,8 @@ class NokiaE90CoverPanel {
         return static_cast<NokiaE90CoverPanel*>(context)->exchange(cycle, uint8_t(value));
     }
 
+    bool visible() const { return awake && on; }
+
    private:
     uint16_t exchange(Omap2420Display::RfbiCycle cycle, uint8_t value) {
         using Cycle = Omap2420Display::RfbiCycle;
@@ -23,7 +25,7 @@ class NokiaE90CoverPanel {
             command = value;
             index = 0;
             switch (command) {
-                case 0x01: awake = on = tearing = false; format = 0x70; break;
+                case 0x01: awake = on = tearing = false; format = 0x70; gamma = 1; access = 0; break;
                 case 0x10: awake = false; break;
                 case 0x11: awake = true; break;
                 case 0x28: on = false; break;
@@ -34,6 +36,8 @@ class NokiaE90CoverPanel {
             return 0;
         }
         if (cycle != Cycle::read) {
+            if (command == 0x26) gamma = value;
+            if (command == 0x36) access = value;
             if (command == 0x3a) format = value;
             return 0;
         }
@@ -41,8 +45,7 @@ class NokiaE90CoverPanel {
         const unsigned at = index++;
         if (command == 0x04) return at >= 1 && at <= 3 ? (id >> (8 * (3 - at))) & 0xff : 0;
         if (command == 0x09) {
-            const uint32_t status = (uint32_t(format & 0x70) << 16) | (awake ? 1u << 17 : 0) |
-                                    (on ? 1u << 10 : 0) | (tearing ? 1u << 9 : 0);
+            const uint32_t status = nokiaE90PanelStatus(awake, on, format, gamma, access) | (tearing ? 1u << 9 : 0);
             return at >= 1 && at <= 4 ? (status >> (8 * (4 - at))) & 0xff : 0;
         }
         return 0;
@@ -50,6 +53,8 @@ class NokiaE90CoverPanel {
 
     uint8_t command = 0;
     uint8_t format = 0x70;
+    uint8_t gamma = 1;
+    uint8_t access = 0;
     unsigned index = 0;
     bool awake = false;
     bool on = false;

@@ -337,7 +337,7 @@ struct Omap2420SnapshotCodec {
 };
 
 bool Omap2420::canSaveLive() const {
-    return Omap2420SnapshotCodec::safe(*impl) && Omap2420SnapshotCodec::restorable(*impl);
+    return !impl->e90 && Omap2420SnapshotCodec::safe(*impl) && Omap2420SnapshotCodec::restorable(*impl);
 }
 void Omap2420::saveLive(Savestate<ChunkType>& state) { Omap2420SnapshotCodec::save(*impl, state); }
 void Omap2420::saveLive(SavestateProbe<ChunkType>& state) { Omap2420SnapshotCodec::save(*impl, state); }

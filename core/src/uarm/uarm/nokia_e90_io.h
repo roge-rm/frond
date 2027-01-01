@@ -10,6 +10,7 @@
 
 #include "HostUartPort.h"
 #include "ir/Sir.h"
+#include "machine_state_archive.h"
 #include "mem.h"
 #include "nokia_e90_cover_panel.h"
 #include "nokia_e90_tone.h"
@@ -35,10 +36,12 @@ class NokiaE90Io {
         display.attachCover();
         display.connectRfbiCs1(NokiaE90CoverPanel::cycle, &coverPanel);
         phone.enablePacketData();
+        phone.setSeries60();
         // A made-up, locally administered address. The phone side keeps it and WLAN starts with it.
         phone.setWlanAddress({0x02, 0x46, 0x72, 0x45, 0x39, 0x30});
         phone.setSender(sendPacket, this);
         i2c.attachE90Keyboard(&keyboard);
+        i2c.power().startE90CardPins(gpio, cardSwitchHigh);
         refresh();
     }
 
@@ -48,12 +51,27 @@ class NokiaE90Io {
         cover.setLidOpen(open);
         refresh();
     }
+    bool lidOpen() const { return cover.lidOpen(); }
+
+    // For a restart: what the phone side remembers, the lid and the card stay.
+    void keepFrom(NokiaE90Io& last, uint64_t now) {
+        last.phone.restart(now);
+        std::vector<uint8_t> memory;
+        StateWriter writer(memory);
+        last.phone.archive(writer);
+        StateReader reader(memory.data(), memory.size());
+        phone.archive(reader);
+        cover.setLidOpen(last.cover.lidOpen());
+        setCard(last.card, last.cardSwitchHigh);
+    }
 
     bool setCoverKey(unsigned row, unsigned column, bool pressed) {
         if (!cover.setKey(row, column, pressed)) return false;
         refresh();
         return true;
     }
+
+    bool innerKeyRoom() const { return keyboard.inReset || keyboard.count < keyboard.bytes.size() / 2; }
 
     bool setInnerKey(unsigned number, bool pressed) {
         if (number >= 0x70 || keyboard.inReset || keyboard.count == keyboard.bytes.size()) return false;
@@ -62,15 +80,21 @@ class NokiaE90Io {
         return true;
     }
 
-    // The caller owns the card until it is detached.
+    // The caller owns the card until it is detached. The switch is high with a card in, which is when the guest
+    // powers the slot.
     void setCard(VSD* next, bool switchHigh) {
         if (next != card) mmc.power(false);
         card = next;
         cardSwitchHigh = switchHigh;
+        if (!cycle) i2c.power().startE90CardPins(gpio, cardSwitchHigh);
         mmc.selectCard(card, i2c.power().slotPowered(0));
         refresh();
     }
 
+    NokiaIsi& phoneSide() { return phone; }
+    Omap1710Mmc& cardHost() { return mmc; }
+
+    // The guest asks the phone side for the time as it starts.
     void setClock(uint32_t secondsSince2000, uint64_t now) { phone.setClock(secondsSince2000, now); }
 
     void setModemPower(bool on, uint64_t now) {
@@ -79,6 +103,7 @@ class NokiaE90Io {
     }
 
     const Omap2420Display& screen() const { return display; }
+    bool coverVisible() const { return coverPanel.visible(); }
     Omap2420Display& innerPanel() { return display; }
     omap2420::Interrupts& interrupts() { return intc; }
     void setFlashIrq(bool high) {
@@ -90,7 +115,7 @@ class NokiaE90Io {
     bool fiq() const { return !claimed[1] && intc.signal(1); }
     uint64_t deadline() const {
         return std::min({phone.radioDeadline(), display.deadline(), ssi.deadline(), wifi.deadline(), uart.deadline(), bluetooth.deadline(),
-                         tone.deadline()});
+                         tone.deadline(), keyboard.ready() && keyLineAt > cycle ? keyLineAt : UINT64_MAX});
     }
 
     void advance(uint64_t now) {
@@ -228,7 +253,10 @@ class NokiaE90Io {
         const bool resetting = keyboard.inReset;
         keyboard.setReset(gpio[0].output & ~gpio[0].oe & 2);
         if (resetting && !keyboard.inReset) keyboard.push(0xf1);
-        gpio[1].set(35 - 32, keyboard.ready());
+        // The guest waits for the line to rise for each byte, so it drops for 2 ms once one is read.
+        if (keyboard.count < keysWaiting) keyLineAt = cycle + Omap2420::cpuHz / 500;
+        keysWaiting = keyboard.count;
+        gpio[1].set(35 - 32, keyboard.ready() && cycle >= keyLineAt);
         gpio[1].set(62 - 32, ssi.cawake());
         i2c.power().updateE90CardPins(gpio, cardSwitchHigh);
         mmc.power(i2c.power().slotPowered(0));
@@ -299,6 +327,8 @@ class NokiaE90Io {
     std::array<omap2420::Gpio, 4> gpio{};
     NokiaE90CoverInput cover;
     HelenKeyboard keyboard{HelenKeyboard::LidSignal::gpio};
+    uint64_t keyLineAt = 0;
+    unsigned keysWaiting = 0;
     Omap2420I2c i2c{true};
     Omap2420Display display{Omap2420Display::Panel::e90Inner};
     NokiaE90CoverPanel coverPanel;
@@ -318,7 +348,7 @@ class NokiaE90Io {
     omap3430::Ssi ssi;
     Omap1710Mmc mmc;
     VSD* card = nullptr;
-    bool cardSwitchHigh = true;
+    bool cardSwitchHigh = false;
 };
 
 #endif

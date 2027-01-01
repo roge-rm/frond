@@ -460,6 +460,8 @@ void Omap2420Display::resetPanel() {
     panelCommand = 0;
     panelReadIndex = 0;
     panelFormat = 0x70;
+    panelGamma = 1;
+    panelAccess = 0;
 }
 
 void Omap2420Display::selectPanel(bool selected) {
@@ -482,7 +484,7 @@ uint32_t Omap2420Display::exchangePanel(uint32_t tx, unsigned bits, bool read) {
         if (read && (panelCommand == 0x04 || panelCommand == 0x09)) {
             const unsigned bytes = panelCommand == 0x04 ? 4 : 5, index = panelReadIndex++;
             const uint64_t reply = panelCommand == 0x04 ? 0x450146 :
-                (uint32_t(panelFormat & 0x70) << 16) | (panelAwake ? 1u << 17 : 0) | (panelOn ? 1u << 10 : 0);
+                nokiaE90PanelStatus(panelAwake, panelOn, panelFormat, panelGamma, panelAccess);
             return index < bytes ? ((reply << 7) >> (8 * (bytes - 1 - index))) & 0xff : 0;
         }
     }
@@ -491,6 +493,8 @@ uint32_t Omap2420Display::exchangePanel(uint32_t tx, unsigned bits, bool read) {
         if (bits != 9) return 0;
         if (tx & 0x100) {
             if (panelCommand == 0x3a) panelFormat = tx;
+            if (panelCommand == 0x26) panelGamma = tx;
+            if (panelCommand == 0x36) panelAccess = tx;
             return 0;
         }
         panelCommand = tx;

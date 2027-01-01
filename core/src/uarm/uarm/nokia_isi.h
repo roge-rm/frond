@@ -8,6 +8,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -35,6 +36,9 @@ class NokiaIsi {
     void setSender(Send callback, void* context);
     // The phone's own clock, in seconds since the start of 2000. Without one it says its time isn't set.
     void setClock(uint32_t seconds, uint64_t now) { clockSet = seconds - now / clockHz; }
+    std::optional<uint32_t> clockAt(uint64_t now) const {
+        return clockSet ? std::optional<uint32_t>(*clockSet + now / clockHz) : std::nullopt;
+    }
 
     // With the VirtualSim or with no SIM. Set it before the computer starts.
     void setSim(bool inserted) { sim = inserted; }
@@ -48,6 +52,9 @@ class NokiaIsi {
     uint64_t radioDeadline() const;
     void pollRadio(uint64_t now, bool canSendData = true);
     void enablePacketData() { packetDataEnabled = true; }
+    // The E90's S60 reads the clock reply's kind of time, and its battery changes go to every object that has
+    // asked about the battery.
+    void setSeries60() { series60 = true; }
     bool hasPacketPipe() const { return dataPipe.has_value(); }
     bool hasCircuitPipe() const { return circuitStage != CircuitStage::closed; }
     void setMms(std::shared_ptr<frondRadio::MmsService> service, std::string number);
@@ -158,6 +165,8 @@ class NokiaIsi {
     void audio(const Request& request);
     void sound(const Request& request);
     BatteryPower battery;
+    bool series60 = false;
+    std::set<uint8_t> energyObjects;
     void energy(const Request& request);
     void information(const Request& request);
 
