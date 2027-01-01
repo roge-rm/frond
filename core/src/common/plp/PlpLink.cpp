@@ -5,7 +5,7 @@
 namespace frondPlp {
 
 namespace {
-constexpr uint8_t syn = 0x16, dle = 0x10, stx = 0x02, etx = 0x03, eot = 0x04;
+constexpr uint8_t dle = 0x10, stx = 0x02, etx = 0x03, eot = 0x04;
 constexpr uint8_t typeAck = 0x00, typeDisconnect = 0x10, typeConnect = 0x20, typeData = 0x30;
 
 // The link header: type and sequence, extended past 7.
@@ -28,8 +28,17 @@ uint16_t Crc16(const uint8_t* data, size_t size, uint16_t crc) {
     return crc;
 }
 
-void EncodeFrame(const Bytes& payload, bool epoc, Bytes& out) {
-    out.push_back(syn);
+void EncodeFrame(const Bytes& payload, bool epoc, Bytes& out, Peer peer) {
+    // Nokia quotes flow control bytes across the whole frame, including the CRC.
+    const auto emit = [&](uint8_t byte) {
+        if (peer == Peer::nokia9210 && (byte == 0x11 || byte == 0x13 || byte == 0x19)) {
+            out.push_back(0x19);
+            if (byte == 0x11) byte = 0x20;
+            if (byte == 0x13) byte = 0x21;
+        }
+        out.push_back(byte);
+    };
+    out.push_back(static_cast<uint8_t>(peer));
     out.push_back(dle);
     out.push_back(stx);
     for (uint8_t b : payload) {
@@ -40,17 +49,28 @@ void EncodeFrame(const Bytes& payload, bool epoc, Bytes& out) {
             out.push_back(dle);
             out.push_back(eot);
         } else {
-            out.push_back(b);
+            emit(b);
         }
     }
     out.push_back(dle);
     out.push_back(etx);
     uint16_t crc = Crc16(payload.data(), payload.size());
-    out.push_back(uint8_t(crc >> 8));
-    out.push_back(uint8_t(crc));
+    emit(uint8_t(crc >> 8));
+    emit(uint8_t(crc));
 }
 
 bool FrameDecoder::Feed(uint8_t b) {
+    if (syn == static_cast<uint8_t>(Peer::nokia9210)) {
+        if (escaped) {
+            escaped = false;
+            if (b == 0x23 || b == 0x24) return false;  // Link control
+            if (b == 0x20) b = 0x11;
+            if (b == 0x21) b = 0x13;
+        } else if (b == 0x19) {
+            escaped = true;
+            return false;
+        }
+    }
     switch (state) {
         case State::hunt:
             if (b == syn) state = State::dle;
@@ -144,7 +164,7 @@ void Link::Down() {
 void Link::Frame(const Bytes& payload) {
     if (trace) trace(false, payload);
     Bytes out;
-    EncodeFrame(payload, true, out);
+    EncodeFrame(payload, true, out, options.peer);
     wire.insert(wire.end(), out.begin(), out.end());
     counters.framesOut++;
 }

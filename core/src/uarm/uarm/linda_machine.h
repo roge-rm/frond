@@ -1,16 +1,20 @@
 #ifndef FROND_LINDA_MACHINE_H
 #define FROND_LINDA_MACHINE_H
 
+#include <array>
+#include <functional>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <vector>
 
+#include "audio_input.h"
 #include "linda_cmt.h"
 #include "linda_cover_io.h"
 #include "linda_inner_io.h"
 
 struct ArmCpu;
+struct AudioQueue;
 class HostUartPort;
 class HostInfraredPort;
 
@@ -27,15 +31,29 @@ class LindaMachine {
     LindaMachine& operator=(const LindaMachine&) = delete;
 
     bool init();
+    // Includes the phone's permanent memory journal, which can change after boot.
+    const std::vector<uint8_t>& norImage() const;
+    bool storageReady() const;
     bool loadDataFlash(const std::vector<uint8_t>& raw);
     const std::vector<uint8_t>* dataFlashImage() const;
     static std::size_t diskOnChipImageSize();
     bool loadDiskOnChip(std::vector<uint8_t> raw);
     const std::vector<uint8_t>& diskOnChipImage() const;
     uint32_t run(uint32_t limit, uint32_t stopPc);
+    using Trace = void (*)(ArmCpu*, uint64_t, void*);
+    uint32_t runWithTrace(uint32_t limit, uint32_t stopPc, Trace trace, void* context);
     ArmCpu* cpu() const;
     uint64_t elapsed() const;
     bool dspDiagnosticChecksum(uint32_t& value) const;
+    // Signed 8 kHz mono, delivered on the emulation thread every 20 ms during playback.
+    using PcmBlock = std::array<int16_t, 160>;
+    using Playback = std::function<void(const PcmBlock&)>;
+    void setPlayback(Playback output);
+    void setAudioQueue(AudioQueue* queue);
+    void setMicrophoneSource(const AudioInputSource* source);
+    void setMicrophoneFenced(bool fenced);
+    AudioInputDemand microphoneDemand() const;
+    bool setKey(KeyId key, bool pressed);
     bool setInnerScanCode(uint8_t code, bool pressed);
     bool copyInnerFrame(LindaInnerIo::Frame& output) const;
     void setPowerInputs(LindaCmt::PowerInputs inputs);
@@ -44,6 +62,7 @@ class LindaMachine {
     bool lidClosed() const;
     const lindaCover::Ram& coverRam() const;
     bool coverDisplayEnabled() const;
+    bool copyCoverFrame(LindaCmt::CoverFrame& output) const;
 
     bool mountMmc(bool locked);
     void unmountMmc();

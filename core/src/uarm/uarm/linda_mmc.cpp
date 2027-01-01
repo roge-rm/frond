@@ -153,6 +153,8 @@ void LindaMmc::finishCommand() {
     }
     if (!(control & 0x30) || vsdWriteRejected(opcode, reply.data())) return;
     if (opcode != 17 && opcode != 18 && opcode != 24 && opcode != 25) return;
+    // The card has started the transfer even if the controller rejects its length.
+    status |= dataBusy;
     activeLength = blockLength;
     if (!activeLength || activeLength > block.size()) {
         finishData(dataTimeout);
@@ -161,7 +163,6 @@ void LindaMmc::finishCommand() {
     multi = opcode == 18 || opcode == 25;
     writing = opcode == 24 || opcode == 25;
     cursor = 0;
-    status |= dataBusy;
     wordAt = afterBits(8);
 }
 

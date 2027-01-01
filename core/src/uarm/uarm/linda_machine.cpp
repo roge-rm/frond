@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "CPU.h"
+#include "i2s_resampler.h"
 #include "linda_cable_uart.h"
 #include "linda_infrared.h"
 #include "linda_cmt.h"
@@ -37,6 +38,8 @@ constexpr uint32_t docAlias = 0x02400000;
 constexpr uint32_t coreHz = 52'000'000;
 constexpr uint32_t timerHz = 13'000'000;
 constexpr uint32_t rtcHz = 32768;
+constexpr uint32_t pcmBase = 0x0081124c;
+constexpr uint32_t pcmEnd = pcmBase + 320;
 constexpr uint32_t spiRxFifo = 0x0080b008;
 constexpr uint32_t spiTxFifo = 0x0080b004;
 constexpr uint32_t spiRxRequest = 0x100;
@@ -114,7 +117,8 @@ struct LindaMachine::Hardware {
 
     bool init();
     uint32_t idleClocks(uint32_t budget) const;
-    uint32_t run(uint32_t limit, uint32_t stopPc);
+    template <bool tracing>
+    uint32_t run(uint32_t limit, uint32_t stopPc, Trace trace, void* context);
     static bool accessNor(void* opaque, uint32_t address, uint_fast8_t size, bool write, void* data);
     static bool accessDoc(void* opaque, uint32_t address, uint_fast8_t size, bool write, void* data);
     static bool accessRegisters(void* opaque, uint32_t address, uint_fast8_t size, bool write, void* data);
@@ -124,6 +128,7 @@ struct LindaMachine::Hardware {
     void timerWrite(unsigned index, unsigned offset, uint32_t value);
     void updateTimers();
     void updateDma();
+    void updatePcmDma();
     void setInterrupt(unsigned source, bool asserted);
 
     LindaCmt cmt;
@@ -139,6 +144,7 @@ struct LindaMachine::Hardware {
     NAND* docNand = nullptr;
     LindaInnerIo inner;
     lindaCover::Lid lid;
+    bool lidPressed = false;
     LindaMmc mmc;
     uint64_t clocks = 0;
     LindaInfrared infrared;
@@ -160,6 +166,15 @@ struct LindaMachine::Hardware {
     PatchDispatch* patches = nullptr;
     SystemState* state = nullptr;
     uint64_t nextTimer = noEvent;
+    Playback playback;
+    AudioQueue* audioQueue = nullptr;
+    AudioInputSource microphone{};
+    bool microphoneFenced = false;
+    uint64_t nextCapture = noEvent;
+    PcmBlock pcm{};
+    std::array<uint32_t, 4> pcmCursor{};
+    uint64_t nextPlayback = noEvent;
+    uint64_t nextPcmDma = noEvent;
     uint64_t nextSpiDma = noEvent;
     bool halted = false;
     bool irq = false;
@@ -168,6 +183,7 @@ struct LindaMachine::Hardware {
 };
 
 LindaMachine::Hardware::~Hardware() {
+    if (microphone.disarm) microphone.disarm(microphone.context);
     if (processor) cpuArm920Destroy(processor);
     if (patches) destroyPatchDispatch(patches);
     std::free(state);
@@ -420,6 +436,54 @@ void LindaMachine::Hardware::updateTimers() {
     }
 }
 
+void LindaMachine::Hardware::updatePcmDma() {
+    nextPcmDma = noEvent;
+    for (unsigned channel = 0; channel < 4; ++channel) {
+        auto* regs = &asicRegisters[(0x9000 + 0x40 * channel) / 4];
+        if (regs[0x08 / 4] != 1) continue;
+        auto& source = regs[0x14 / 4];
+        auto& target = regs[0x20 / 4];
+        auto& remaining = regs[0x2c / 4];
+        auto& cursor = pcmCursor[channel];
+        if (target != cursor) cursor = 0;
+        const bool play = target >= pcmBase && target < pcmEnd;
+        const auto dsp = play ? target : source;
+        if (dsp < pcmBase || dsp >= pcmEnd) continue;
+        const auto ram = play ? source : target;
+
+        // The driver splits at RAM page boundaries and counts words minus one.
+        // Use one clock per word until the bus timing is known.
+        uint32_t word = 0;
+        const auto shared = asicBase + (dsp - 0x00800000);
+        const bool moved = !((ram | dsp) & 3) && ram < dram.size &&
+                           remaining < (pcmEnd - dsp) / 4 && remaining < (dram.size - ram) / 4 &&
+                           memAccess(mem, play ? dramBase + ram : shared, 4, false, &word) &&
+                           memAccess(mem, play ? shared : dramBase + ram, 4, true, &word);
+        if (moved) {
+            if (play && (target == pcmBase || target == cursor)) cursor = target + 4;
+            source += 4;
+            target += 4;
+            if (remaining) {
+                --remaining;
+                nextPcmDma = clocks + 1;
+                continue;
+            }
+        }
+        if (!moved) cursor = 0;
+        if (cursor == pcmEnd) {
+            cursor = 0;
+            // The guest can reuse the shared buffer after the mailbox interrupt.
+            const auto* bytes = sram.buffer + (pcmBase & 0xfff);
+            for (unsigned i = 0; i < pcm.size(); ++i)
+                pcm[i] = int16_t(bytes[2 * i] | (bytes[2 * i + 1] << 8));
+            nextPlayback = clocks + coreHz / 50;
+        }
+        regs[0x08 / 4] = 0;
+        regs[0x10 / 4] = moved ? 1 : 2;
+        setInterrupt(5 + channel, true);
+    }
+}
+
 void LindaMachine::Hardware::updateDma() {
     mmc.advance(clocks);
     const bool spiReady = dataFlash && clocks >= nextSpiDma;
@@ -524,11 +588,23 @@ void LindaMachine::Hardware::registerWrite(uint32_t address, uint32_t value, uin
     }
 
     const uint32_t offset = address - asicBase;
-    if (offset == 0x10000 && (value & 4)) dspDiagnostic.signalMailbox(clocks);
+    if (offset == 0x10000 && (value & 4)) {
+        dspDiagnostic.signalMailbox(clocks);
+        // Recorder selects 0x34 in the DSP mode word and clears it on Pause.
+        if (cmt.dspRunning() && sram.buffer[0xe0] == 1 && !sram.buffer[0xe1]) {
+            if (sram.buffer[0xba] != 0x34) nextCapture = noEvent;
+            else if (nextCapture == noEvent) nextCapture = clocks + coreHz / 50;
+        }
+    }
     if (offset >= LindaCmt::firstRegister && offset <= LindaCmt::lastRegister) {
         cmt.write(offset - LindaCmt::firstRegister, value, mask, clocks);
-        if (offset == LindaCmt::firstRegister + 8)
+        if (offset == LindaCmt::firstRegister + 8) {
             dspDiagnostic.setRunning(cmt.dspRunning(), sram.buffer, clocks);
+            if (!cmt.dspRunning()) {
+                nextCapture = nextPlayback = noEvent;
+                pcmCursor.fill(0);
+            }
+        }
         if (offset == LindaCmt::firstRegister + 0x20 && (value & 2))
             dspDiagnostic.signalRing(clocks);
         return;
@@ -569,6 +645,11 @@ void LindaMachine::Hardware::registerWrite(uint32_t address, uint32_t value, uin
     if (offset >= 0x9000 && offset < 0x9100) {
         const unsigned channel = (offset - 0x9000) / 0x40;
         if ((offset & 0x3f) == 0x10) setInterrupt(5 + channel, false);
+        if ((offset & 0x3f) == 8 && (mask & 1)) {
+            // A page split reprograms an idle channel. Cancelling a live transfer drops the prefix.
+            if (asicRegisters[offset / 4] & 1) pcmCursor[channel] = 0;
+            if (value & 1) nextPcmDma = clocks + 1;
+        }
         if ((offset & 0x3f) == 8 && (mask & value & 2)) {
             const uint32_t selection = asicRegisters[(0x4004 + 8 * channel) / 4];
             if (dataFlash && (selection == spiRxRequest || selection == spiTxRequest))
@@ -608,16 +689,15 @@ void LindaMachine::Hardware::registerWrite(uint32_t address, uint32_t value, uin
 uint32_t LindaMachine::Hardware::idleClocks(uint32_t budget) const {
     if (dspDiagnostic.active() || (docNand && !nandIsReady(docNand))) return 1;
 
-    // The phone subsystem can raise a compare interrupt on any 32 kHz tick.
-    const auto phase = (clocks % coreHz) * rtcHz % coreHz;
-    const auto nextTick = clocks + (coreHz - phase + rtcHz - 1) / rtcHz;
-    const auto next = std::min({nextTick, nextTimer, inner.nextFrameClock(), mmc.nextEvent(),
-                                nextSpiDma, infrared.nextEvent(), cable.nextEvent(),
+    const auto next = std::min({cmt.nextEvent(), nextTimer, inner.nextFrameClock(), mmc.nextEvent(),
+                                nextCapture, nextPlayback, nextPcmDma, nextSpiDma,
+                                infrared.nextEvent(), cable.nextEvent(),
                                 dataFlash ? dataFlash->nextEvent() : noEvent});
     return next <= clocks ? 1 : uint32_t(std::min<uint64_t>(budget, next - clocks));
 }
 
-uint32_t LindaMachine::Hardware::run(uint32_t limit, uint32_t stopPc) {
+template <bool tracing>
+uint32_t LindaMachine::Hardware::run(uint32_t limit, uint32_t stopPc, Trace trace, void* context) {
     if (!processor) return 0;
     uint32_t steps = 0;
     while (steps < limit && cpuGetRegisters(processor)[15] != stopPc) {
@@ -626,6 +706,39 @@ uint32_t LindaMachine::Hardware::run(uint32_t limit, uint32_t stopPc) {
         if (clocks >= inner.nextFrameClock()) inner.advance(clocks);
         if (clocks >= mmc.nextEvent()) mmc.advance(clocks);
         if (dataFlash && clocks >= dataFlash->nextEvent()) dataFlash->advance(clocks);
+        if (clocks >= nextCapture) {
+            nextCapture = clocks + coreHz / 50;
+            // Capture and playback share one block and mailbox. Drop a missed capture period.
+            if (nextPlayback == noEvent && nextPcmDma == noEvent &&
+                !sram.buffer[0xde] && !sram.buffer[0xdf] &&
+                std::all_of(pcmCursor.begin(), pcmCursor.end(), [](uint32_t pos) { return !pos; })) {
+                auto* bytes = sram.buffer + (pcmBase & 0xfff);
+                for (unsigned i = 0; i < pcm.size(); ++i) {
+                    const uint16_t sample = microphone.pull && !microphoneFenced
+                        ? microphone.pull(microphone.context, AudioInputRoute::internalMic, 8000, 1) : 0;
+                    bytes[2 * i] = uint8_t(sample);
+                    bytes[2 * i + 1] = uint8_t(sample >> 8);
+                }
+                sram.buffer[0xde] = 1;
+                cmt.dspMailboxReady();
+            }
+        }
+        if (clocks >= nextPlayback) {
+            nextPlayback = noEvent;
+            if (audioQueue) {
+                // Each complete block spans exactly 882 host frames.
+                I2sResampler resampler;
+                resampler.SetRate(576000, 72);
+                audioQueueMark(audioQueue, uint64_t(__uint128_t(clocks - coreHz / 50) * 1000000000 / coreHz));
+                for (auto sample : pcm) resampler.Push(audioQueue, sample, sample);
+            }
+            if (playback) playback(pcm);
+            // Enos consumes one block on DSP mailbox event 2.
+            sram.buffer[0xde] = 2;
+            sram.buffer[0xdf] = 0;
+            cmt.dspMailboxReady();
+        }
+        if (clocks >= nextPcmDma) updatePcmDma();
         if (clocks >= nextSpiDma || mmc.dmaReady(true) || mmc.dmaReady(false)) updateDma();
         if (clocks >= infrared.nextEvent()) infrared.advance();
         if (clocks >= cable.nextEvent() || cable.ReceiverEnabled()) cable.advance(clocks);
@@ -648,6 +761,7 @@ uint32_t LindaMachine::Hardware::run(uint32_t limit, uint32_t stopPc) {
             continue;
         }
         halted = false;
+        if constexpr (tracing) trace(processor, clocks, context);
         clocks += cpuCycleAnyKind(processor, 1);
         ++steps;
     }
@@ -659,6 +773,11 @@ LindaMachine::LindaMachine(std::vector<uint8_t> nor, Model model, Engine engine,
 LindaMachine::~LindaMachine() = default;
 
 bool LindaMachine::init() { return hardware->init(); }
+const std::vector<uint8_t>& LindaMachine::norImage() const { return hardware->nor; }
+bool LindaMachine::storageReady() const {
+    if (hardware->dataFlash) return hardware->dataFlash->ready();
+    return hardware->docNand && nandIsReady(hardware->docNand);
+}
 bool LindaMachine::loadDataFlash(const std::vector<uint8_t>& raw) {
     return !hardware->processor && hardware->dataFlash && hardware->dataFlash->loadRaw(raw);
 }
@@ -680,7 +799,12 @@ bool LindaMachine::loadDiskOnChip(std::vector<uint8_t> raw) {
     return true;
 }
 const std::vector<uint8_t>& LindaMachine::diskOnChipImage() const { return hardware->docRaw; }
-uint32_t LindaMachine::run(uint32_t limit, uint32_t stopPc) { return hardware->run(limit, stopPc); }
+uint32_t LindaMachine::run(uint32_t limit, uint32_t stopPc) {
+    return hardware->run<false>(limit, stopPc, nullptr, nullptr);
+}
+uint32_t LindaMachine::runWithTrace(uint32_t limit, uint32_t stopPc, Trace trace, void* context) {
+    return trace ? hardware->run<true>(limit, stopPc, trace, context) : run(limit, stopPc);
+}
 ArmCpu* LindaMachine::cpu() const { return hardware->processor; }
 uint64_t LindaMachine::elapsed() const { return hardware->clocks; }
 
@@ -689,6 +813,46 @@ bool LindaMachine::dspDiagnosticChecksum(uint32_t& value) const {
     value = hardware->dspDiagnostic.checksum();
     return true;
 }
+void LindaMachine::setMicrophoneSource(const AudioInputSource* source) {
+    auto& input = hardware->microphone;
+    if (input.disarm) input.disarm(input.context);
+    input = source ? *source : AudioInputSource{};
+}
+
+void LindaMachine::setMicrophoneFenced(bool fenced) { hardware->microphoneFenced = fenced; }
+
+AudioInputDemand LindaMachine::microphoneDemand() const {
+    return {hardware->nextCapture != noEvent, hardware->microphoneFenced,
+            AudioInputRoute::internalMic, 8000, 1};
+}
+
+void LindaMachine::setAudioQueue(AudioQueue* queue) { hardware->audioQueue = queue; }
+
+void LindaMachine::setPlayback(Playback output) { hardware->playback = std::move(output); }
+
+bool LindaMachine::setKey(KeyId key, bool pressed) {
+    if (key == keyIdLid) {
+        const bool toggle = pressed && !hardware->lidPressed;
+        hardware->lidPressed = pressed;
+        if (toggle) setLidClosed(!lidClosed());
+        return true;
+    }
+    // In communicatorKey order. Apostrophe and Minus have no confirmed matrix cell.
+    static constexpr uint8_t codes[] = {
+        0xb4, 0xb5, 0xb6, 0xb7, 0xb8, 0xb9, 0xba, 0xbb,
+        0x04, '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', 0x01,
+        0x02, 'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P', 0x03,
+        0x1a, 'A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', 0,
+        0x12, 'Z', 'X', 'C', 'V', 'B', 'N', 'M', 0x79, 0x7a,
+        0x16, 0x18, 0, 0x7b, 0x2b, 0x05, 0x94, 0x10, 0x0e, 0x0f, 0x11,
+        0xa4, 0xa5, 0xa6, 0xa7,
+    };
+    const unsigned index = unsigned(key) - unsigned(keyIdGeofoxKeyboard);
+    if (index < std::size(codes))
+        return (!pressed || !lidClosed()) && setInnerScanCode(codes[index], pressed);
+    return (!pressed || lidClosed()) && setCoverKey(key, pressed);
+}
+
 bool LindaMachine::setInnerScanCode(uint8_t code, bool pressed) {
     return hardware->inner.setScanCode(code, pressed);
 }
@@ -703,13 +867,21 @@ bool LindaMachine::setCoverKey(KeyId key, bool pressed) {
     return lindaCover::matrixCell(key, cell) && hardware->inner.setKey(cell.column, cell.row, pressed);
 }
 void LindaMachine::setLidClosed(bool closed) {
+    if (closed == lidClosed()) return;
+    // The host may discard the old controls before sending their key-up events.
+    for (unsigned column = 0; column < 10; ++column)
+        for (unsigned row = 0; row < 10; ++row)
+            hardware->inner.setKey(column, row, false);
     hardware->lid.setClosed(closed, [this](unsigned source, bool active) {
         hardware->setInterrupt(source, active);
     });
 }
 bool LindaMachine::lidClosed() const { return hardware->lid.isClosed(); }
 const lindaCover::Ram& LindaMachine::coverRam() const { return hardware->cmt.coverRam(); }
-bool LindaMachine::coverDisplayEnabled() const { return hardware->cmt.coverNormal(); }
+bool LindaMachine::coverDisplayEnabled() const { return hardware->cmt.coverEnabled(); }
+bool LindaMachine::copyCoverFrame(LindaCmt::CoverFrame& output) const {
+    return hardware->cmt.copyCoverFrame(output);
+}
 
 bool LindaMachine::mountMmc(bool locked) { return hardware->mmc.mount(locked); }
 void LindaMachine::unmountMmc() { hardware->mmc.unmount(); }

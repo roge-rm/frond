@@ -10,10 +10,10 @@ uint64_t ticks(uint64_t clocks, uint64_t hz) {
     return clocks / coreHz * hz + (clocks % coreHz) * hz / coreHz;
 }
 
-bool crossedCompare(uint64_t previous, uint64_t now, uint16_t compare) {
+uint32_t ticksToCompare(uint64_t previous, uint16_t compare) {
     // The compare repeats when the free-running 16-bit counter wraps.
     const auto distance = uint16_t(compare - uint16_t(previous));
-    return now - previous >= (distance != 0 ? uint32_t(distance) : 0x10000);
+    return distance ? distance : 0x10000;
 }
 }  // namespace
 
@@ -26,9 +26,22 @@ void LindaCmt::advance(uint64_t clocks) {
     const auto now = ticks(clocks, slowClockHz);
     const auto nosCompare = uint16_t(registers[0x18 / 4] << 8 | registers[0x1c / 4]);
     const auto progCompare = uint16_t(registers[0x48 / 4] << 8 | registers[0x4c / 4]);
-    if (crossedCompare(previous, now, nosCompare)) registers[0x20 / 4] |= 0x20;
-    if (crossedCompare(previous / 2, now / 2, progCompare)) registers[0x20 / 4] |= 0x10;
+    if (now - previous >= ticksToCompare(previous, nosCompare)) registers[0x20 / 4] |= 0x20;
+    if (now / 2 - previous / 2 >= ticksToCompare(previous / 2, progCompare)) registers[0x20 / 4] |= 0x10;
     lastCompareClocks = clocks;
+}
+
+uint64_t LindaCmt::nextEvent() const {
+    const auto now = ticks(lastCompareClocks, slowClockHz);
+    const auto nosCompare = uint16_t(registers[0x18 / 4] << 8 | registers[0x1c / 4]);
+    const auto progCompare = uint16_t(registers[0x48 / 4] << 8 | registers[0x4c / 4]);
+    // The programmable counter advances on even ticks of the NOS counter.
+    const auto nos = now + ticksToCompare(now, nosCompare);
+    const auto prog = 2 * (now / 2 + ticksToCompare(now / 2, progCompare));
+    const auto next = std::min(nos, prog);
+    const auto deadline = next / slowClockHz * coreHz +
+                          (next % slowClockHz * coreHz + slowClockHz - 1) / slowClockHz;
+    return serialResetExpires ? std::min(deadline, serialResetExpires) : deadline;
 }
 
 uint32_t LindaCmt::read(uint32_t offset, uint64_t clocks) {
@@ -124,7 +137,7 @@ void LindaCmt::writeCoverCommand(uint8_t command) {
         displayFunction = command & 7;
     } else if (!(displayFunction & 1)) {
         if ((command & 0xf8) == 0x08)
-            displayControl = command & 7;
+            displayControl = command & 5;
         else if (command & 0x80)
             displayX = (command & 0x7f) % coverWidth;
         else if ((command & 0xf8) == 0x40)
@@ -143,4 +156,18 @@ void LindaCmt::writeCoverData(uint8_t data) {
         displayX = 0;
         displayBank = (displayBank + 1) % (coverHeight / 8);
     }
+}
+
+bool LindaCmt::copyCoverFrame(CoverFrame& output) const {
+    if (!coverEnabled()) return false;
+    // Each LCD bank holds eight rows, with the top pixel in bit zero.
+    for (unsigned y = 0; y < coverHeight; ++y) {
+        for (unsigned x = 0; x < coverWidth; ++x) {
+            const auto bits = displayRam[y / 8 * coverWidth + x];
+            const bool pixel = (bits >> (y % 8)) & 1;
+            const bool dark = displayControl == 1 || (pixel != (displayControl == 5));
+            output[y * coverWidth + x] = dark ? 0 : 0xffff;
+        }
+    }
+    return true;
 }

@@ -24,6 +24,7 @@ class LindaCmt {
     uint32_t read(uint32_t offset, uint64_t clocks);
     void write(uint32_t offset, uint32_t value, uint32_t mask, uint64_t clocks);
     void advance(uint64_t clocks);
+    uint64_t nextEvent() const;
     void dspMailboxReady() { registers[0x24 / 4] |= 0x10; }
     void dspRingReady() { registers[0x20 / 4] |= 2; }
     bool dspRunning() const { return (registers[0x08 / 4] & 1) != 0; }
@@ -32,7 +33,10 @@ class LindaCmt {
     }
     bool fiq() const { return (registers[0x20 / 4] & ~registers[0x28 / 4]) != 0; }
     const auto& coverRam() const { return displayRam; }
-    bool coverNormal() const { return displayControl == 4; }
+    using CoverFrame = std::array<uint16_t, coverWidth * coverHeight>;
+    bool coverEnabled() const { return !(displayFunction & 4) && displayControl != 0; }
+    bool coverNormal() const { return coverEnabled() && displayControl == 4; }
+    bool copyCoverFrame(CoverFrame& output) const;
 
    private:
     void writeCcont(uint8_t data, uint64_t clocks);

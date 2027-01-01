@@ -48,6 +48,7 @@ void LindaCableUart::write(unsigned offset, uint32_t value, uint32_t mask) {
         case 0xc050:
             if (!wasEnabled || !(mask & 0xff) || txAt != UINT64_MAX) return;
             transmit = uint8_t(value);
+            transmitToPeer = writePeer != nullptr;
             txAt = clocks + characterClocks();
             interrupt(artTx, false);
             return;
@@ -69,7 +70,7 @@ void LindaCableUart::advance(uint64_t now) {
     if (txAt <= now && txAt != UINT64_MAX) {
         txAt = UINT64_MAX;
         interrupt(artTx, true);
-        if (writePeer) writePeer(transmit, peer);
+        if (transmitToPeer && writePeer) writePeer(transmit, peer);
     }
     while (rxAt <= now && rxAt != UINT64_MAX) {
         const uint64_t previous = rxAt;
@@ -105,6 +106,8 @@ void LindaCableUart::Detach() {
     const auto callback = detachedPeer;
     void* context = peer;
     readPeer = nullptr;
+    // Finish the character on the UART, but a new peer missed its start bit.
+    transmitToPeer = false;
     writePeer = nullptr;
     peerPending = nullptr;
     detachedPeer = nullptr;

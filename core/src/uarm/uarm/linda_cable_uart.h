@@ -39,6 +39,7 @@ class LindaCableUart final : public HostUartPort {
     void* peer = nullptr;
     std::deque<uint8_t> receive;
     uint32_t divisor = 0, control = 0, trigger = 0, modem = 0, disabled = 0;
+    bool transmitToPeer = false;
     uint8_t inputs = 0, transmit = 0;
     uint64_t clocks = 0, rxAt = UINT64_MAX, txAt = UINT64_MAX;
 };
