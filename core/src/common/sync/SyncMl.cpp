@@ -64,7 +64,7 @@ struct SyncMlServer::Session {
     std::map<std::string, Store> stores;
     size_t incoming{0};
     std::vector<Write> writes;
-    size_t sent{0};
+    size_t sent{0}, delivered{0};
     std::map<std::pair<int, int>, size_t> commands;  // our message and command numbers to a write
     std::map<std::pair<int, int>, std::string> alerts;  // and to the database an Alert was for
     bool merged{false}, opened{false}, ended{false};
@@ -105,6 +105,10 @@ struct SyncMlServer::Session {
         Check(profile.DeletePimRecord(r.id, r.revision, error), error);
         ++result.counts[r.kind].deleted;
     }
+    void PhoneOnly(PimKind kind) {
+        ++result.phoneOnly;
+        ++result.details[kind].unsupported;
+    }
     void DeleteGuest(Store& s, PimKind kind, uint32_t phoneId) {
         Write w;
         w.store = &s;
@@ -118,6 +122,7 @@ struct SyncMlServer::Session {
         VItemWrite item;
         if (!WriteVItem(r, current, item) && !(overwrite && !current.empty() && WriteVItem(r, "", item))) {
             ++result.pcOnly;
+            ++result.details[r.kind].unsupported;
             return;
         }
         PimRecord had, has;
@@ -126,6 +131,7 @@ struct SyncMlServer::Session {
             return Link(s, phoneId, r, current);
         if (maxMessage && EscapeXml(item.send).size() + 4096 > maxMessage) {
             ++result.pcOnly;
+            ++result.details[r.kind].unsupported;
             return;
         }
         Write w;
@@ -198,7 +204,7 @@ struct SyncMlServer::Session {
             const auto state = ReadVItem(text, guest);
             if (state == VItem::unreadable) {
                 matched.insert(local.id);
-                ++result.phoneOnly;
+                PhoneOnly(local.kind);
                 continue;
             }
             if (guest.kind != local.kind) {
@@ -219,7 +225,7 @@ struct SyncMlServer::Session {
                 if (gone) DeleteGuest(s, local.kind, id);
                 else Push(s, local, id, text, true);
             } else if (state == VItem::deviceOnly) {
-                ++result.phoneOnly;
+                PhoneOnly(local.kind);
                 if (gone && text != link.guestHash) Unlink(s, id);
                 else if (gone) DeleteGuest(s, local.kind, id);
                 else Check(profile.SavePimLink(s.scope, {id, local.id, link.revision, text}, error), error);
@@ -269,7 +275,11 @@ struct SyncMlServer::Session {
             PimRecord guest;
             const auto state = ReadVItem(text, guest);
             if (state == VItem::unreadable) {
-                ++result.phoneOnly;
+                // Without an item type, charge the first enabled kind of this store.
+                const auto enabled = std::find_if(s.actions.begin(), s.actions.end(),
+                                                  [](const auto& a) { return a.second != PimAction::skip; });
+                if (enabled == s.actions.end()) ++result.phoneOnly;
+                else PhoneOnly(enabled->first);
                 continue;
             }
             const auto act = action(guest.kind);
@@ -284,7 +294,7 @@ struct SyncMlServer::Session {
                 }
             }
             if (act == PimAction::desktopOverwrites) DeleteGuest(s, guest.kind, id);
-            else if (state == VItem::deviceOnly) ++result.phoneOnly;
+            else if (state == VItem::deviceOnly) PhoneOnly(guest.kind);
             else if (act == PimAction::synchronize) unmatched.emplace(id, std::move(guest));
             else SaveIncoming(s, id, guest, text, PimRecord{}, nullptr);
         }
@@ -353,6 +363,7 @@ struct SyncMlServer::Session {
                 // A change without an answer, or an item without its ID, is found again by a full sync.
                 if (!w.answered || remove || w.accepted || w.recovery) w.store->forceSlow = true;
                 ++result.refused;
+                ++result.details[w.kind].refused;
             } else if (remove) {
                 Unlink(*w.store, w.phoneId);
                 ++counts.deleted;
@@ -396,7 +407,15 @@ bool SyncMlServer::Wanted(SyncProfile& profile, const std::string& deviceKey, co
 
 bool SyncMlServer::Finished(const std::string& store) const { return finished.count(store) != 0; }
 
+void SyncMlServer::ReplySent() {
+    if (!session) return;
+    while (session->delivered < session->sent)
+        ++result.unconfirmed[session->writes[session->delivered++].kind];
+}
+
 std::string SyncMlServer::Handle(const std::string& request) {
+    // A request after a reply also covers transports that only call Handle.
+    ReplySent();
     try {
         SyncMlNode root;
         std::string error;
@@ -562,6 +581,11 @@ std::string SyncMlServer::Handle(const std::string& request) {
                 auto& w = s.writes[write->second];
                 // A pending status still needs a final answer. Keep the first final status.
                 if (w.answered || code < 200 || code == 202) continue;
+                if (!--result.unconfirmed.at(w.kind)) result.unconfirmed.erase(w.kind);
+                if (code < 300) {
+                    result.deviceChanged = true;
+                    result.details[w.kind].confirmed = true;
+                }
                 w.answered = true;
                 w.accepted = (code >= 200 && code < 300) || (w.command[0] == 'D' && (code == 404 || code == 410));
             } else {
@@ -624,7 +648,15 @@ std::string SyncMlServer::Handle(const std::string& request) {
                       Element("MsgID", std::to_string(reply)) + Location("Target", phone) + Location("Source", me) +
                       "</SyncHdr><SyncBody>" + statuses + content + (done ? "<Final/>" : "") + "</SyncBody></SyncML>";
         if (ended) {
-            for (const auto& [name, store] : s.stores) finished[name] = true;
+            for (const auto& [name, store] : s.stores) {
+                finished[name] = true;
+                for (const auto& [kind, action] : store.actions)
+                    if (action != PimAction::skip) result.details[kind].finished = true;
+            }
+            for (const auto& [kind, detail] : s.result.details) {
+                result.details[kind].unsupported += detail.unsupported;
+                result.details[kind].refused += detail.refused;
+            }
             for (const auto& [kind, counts] : s.result.counts) {
                 auto& total = result.counts[kind];
                 total.downloaded += counts.downloaded;
@@ -637,7 +669,8 @@ std::string SyncMlServer::Handle(const std::string& request) {
             result.refused += s.result.refused;
             // Kept for a repeat of the last message.
             s.writes.clear();
-            s.sent = 0;
+            s.delivered = s.sent = 0;
+            s.commands.clear();
             s.stores.clear();
             s.merged = false;
             s.ended = true;
