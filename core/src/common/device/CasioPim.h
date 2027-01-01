@@ -164,7 +164,7 @@ class Organiser {
         bool began = false;
         try {
             poll();
-            open();
+            open(preview);
             judge.planOnly = preview;
             judge.wait = [&](bool) { poll(); return true; };
             std::vector<Part> parts;
@@ -229,7 +229,7 @@ class Organiser {
     }
 
    private:
-    void open() {
+    void open(bool preview) {
         if (request.deviceKey.empty() || request.deviceKey.find('\0') != std::string::npos)
             throw Error{ErrorCode::refused, {}, 0, true, "Give each Casio a stable device key."};
         for (const auto& [kind, rule] : request.rules)
@@ -237,16 +237,18 @@ class Organiser {
                 rule.direction != SyncDirection::off) throw Error{ErrorCode::unsupported};
         key = MachineDeviceKey(request.deviceKey);
         std::string error;
-        require(library.Open(request.root.empty() ? SyncManager::Get().Root() : request.root, error), error);
+        const auto root = request.root.empty() ? SyncManager::Get().Root() : request.root;
+        require(preview ? library.OpenExisting(root, error) : library.Open(root, error), error);
         auto a = library.FindAssignment(key);
         auto chosen = request.profile.empty() && a ? library.FindProfile(a->profileId)
             : library.FindProfile(request.profile.empty() ? "Default" : request.profile);
         if (!chosen) throw Error{ErrorCode::notFound, {}, 0, true, "Choose an existing sync profile."};
         info = *chosen;
-        if (!request.within && !lock.Acquire(library.Root(), info.id, error)) throw Error{ErrorCode::busy};
+        if (!preview && !request.within && !lock.Acquire(library.Root(), info.id, error)) throw Error{ErrorCode::busy};
         auto current = library.FindProfile(info.id);
         if (!current || current->folder != info.folder) throw Error{ErrorCode::changed};
-        require(profile.Open(library.ProfilePath(info), error), error);
+        const auto path = library.ProfilePath(info);
+        require(preview ? profile.OpenExisting(path, error) : profile.Open(path, error), error);
     }
 
     std::string scope(PimKind kind) const {

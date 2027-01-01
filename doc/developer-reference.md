@@ -571,7 +571,7 @@ The BE-300 supports list, get, put, put-replace and file deletion. Folder creati
 | --- | --- | --- |
 | `pc-files-close` | None | Release the BE-300 dock and return `closed`. |
 
-The C++ Device Access API also synchronises Contacts, Calendar and Tasks through Casio PC Connect. Open the byte link with `frondDevice::OpenCasio`. Use `Access::readWrite` to sync in either direction. A read-only session can preview. These operations are separate from the desktop file commands.
+The C++ Device Access API also synchronises Contacts, Calendar and Tasks through Casio PC Connect. Open the byte link with `frondDevice::OpenCasio`. Use `Access::readWrite` to sync in either direction. A read-only session can preview. Preview requires an existing library and profile with current database versions. These operations are separate from the desktop file commands.
 
 Give `SyncRequest::deviceKey` a stable value unique to the pairing. Set `root` to the sync library and `profile` to an existing profile name, or leave them empty for the current library and assigned profile. An unassigned device uses Default if that profile exists. Set rules for the kinds to receive, send or skip. Use ordinary synchronisation. Whole-profile overwrites are unsupported.
 
