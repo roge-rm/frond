@@ -300,6 +300,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
                                  : deviceTypeIsNewton5(int(selected)) ? tr("Newton ROM or MAME ZIP")
                                  : frondFirmware::runs68k(selected) || frondFirmware::isPsion(selected) ||
                                    frondFirmware::isHp360lx(selected) ? tr("ROM image")
+                                 : frondFirmware::isLinda(selected) ? tr("Packed NOR image")
                                  : selected == Device::automatic ? tr("Firmware image") : tr("NOR image"));
         const bool rx1950 = frondFirmware::profile(selected).board == DeviceBoard5::s3c2442Rx1950;
         nandLabel->setText(zaurus ? tr("NAND backup") :
@@ -1604,8 +1605,9 @@ void fillJogPlacementBox(QComboBox* box, Device device) {
 QSize deviceWindowSize(Device device, bool keyboard, frondSessions::JogControls jog, bool screenOnly, bool portrait, bool closed) {
     const auto& display = frondFirmware::profile(device).frontend;
     if (frondFirmware::folds(device)) {
-        const auto fit = int(device) == deviceTypeNokia9500 ? nokia9500WindowFit(!closed, keyboard, screenOnly)
-                                                            : nokia9300WindowFit(!closed, keyboard, screenOnly);
+        const auto fit = frondFirmware::isLinda(device) ? nokia9210WindowFit(!closed, keyboard, screenOnly)
+                       : int(device) == deviceTypeNokia9500 ? nokia9500WindowFit(!closed, keyboard, screenOnly)
+                                                           : nokia9300WindowFit(!closed, keyboard, screenOnly);
         // The small cover screen is drawn at twice its pixel size at 1×.
         return QSize(fit.width, fit.height) * (closed ? 2 : 1);
     }

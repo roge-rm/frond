@@ -1083,7 +1083,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
         // A Memory Stick Pro exports as a raw image; ask the core which kind is in the slot.
         if (memoryStick()) { msExportPending = true; send("ms-type"); return; }
         const bool pcCard = deviceTypeIsPsionThera5(int(runningDevice));
-        const bool mmc = frondFirmware::isNetPad(runningDevice);
+        const bool mmc = deviceProfileStorageSlot5(frondFirmware::profile(runningDevice)) == DeviceStorageSlot5::mmc;
         const auto file = outputFile(tr("Export image"), pcCard || mmc ? tr("Disk images (*.img)") : tr("SD images (*.img)"),
                                      pcCard ? "PC Card.img" : mmc ? "MMC.img" : "SD card.img");
         if (!file.isEmpty()) send(cardCommand("export", 0), file);
@@ -3885,7 +3885,8 @@ void MainWindow::refresh() {
     const bool supported = storageSupported();
     const bool second = secondSlot();
     storageHeading->setText(n810 ? tr("miniSD") : second ? tr("Card 1") : memoryStick ? tr("Memory Stick")
-                            : netPad ? tr("MMC") : pcCard ? tr("PC Card") : tr("SD card"));
+                            : deviceProfileStorageSlot5(frondFirmware::profile(currentDevice())) == DeviceStorageSlot5::mmc
+                                ? tr("MMC") : pcCard ? tr("PC Card") : tr("SD card"));
     panels->setTitle(1, tr("Storage"));
     internalButton->setEnabled(enabled && !internalFiles);
     auto traits = runningRules::traitsFor(currentDevice(), powerSupported);
@@ -8603,7 +8604,7 @@ QString MainWindow::runningCardName(int n) const {
     frondCards::Card card;
     if (!slot.card.isEmpty() && frondCards::readCard(frondCards::entryDir(frondCards::libraryFor(sessionFolder()), slot.card), &card))
         return card.name;
-    if (frondFirmware::isNetPad(runningDevice)) return tr("MMC");
+    if (deviceProfileStorageSlot5(frondFirmware::profile(runningDevice)) == DeviceStorageSlot5::mmc) return tr("MMC");
     if (deviceTypeIsPsionThera5(int(runningDevice))) return tr("PC Card");
     const auto file = frondCards::cardFileIn(dir, n);
     return frondCards::kindName(file.isEmpty() ? (memoryStick() && !n ? QStringLiteral("ms") : QStringLiteral("sd")) : frondCards::kindOfFile(file));

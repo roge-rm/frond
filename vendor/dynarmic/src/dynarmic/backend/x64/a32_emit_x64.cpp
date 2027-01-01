@@ -425,7 +425,8 @@ struct ArithmeticMemory {
         // can already be waiting for the high word to become nonzero.
         const u32 flags = (run << 24) | (1u << 21) | (store ? 1u << 22 : 0);
         const u64 record = Key(va) | (u64(flags + static_cast<u32>(ticks) - through) << 32);
-        std::atomic_ref<u64>(*reinterpret_cast<u64*>(state.frond_late_log)).store(record, std::memory_order_release);
+        // The NDK's libc++ has no std::atomic_ref.
+        __atomic_store_n(reinterpret_cast<u64*>(state.frond_late_log), record, __ATOMIC_RELEASE);
         state.frond_late_log += sizeof(record);
     }
 };
