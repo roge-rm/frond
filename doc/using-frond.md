@@ -209,9 +209,11 @@ These models run in `frond-68k` with the Exact engine. Both apps offer these mod
 
 For USB HotSync on the CLIÉ S300 and Acer s11, choose Frond's **HotSync** button to prepare the USB link. In Palm OS, set up a USB profile in **Connection** preferences, select it in the **HotSync** app and tap the HotSync icon.
 
-The S360 wired remote, the T6xx infrared remote and the TRGpro’s optional CompactFlash modem are unavailable. The SL10 runs on AAA cells.
+The S360 wired remote and the T6xx infrared remote are unavailable. The SL10 runs on AAA cells.
 
-The HandEra 330 has independent SD and CompactFlash slots. Use **Storage** to pick the slot. HandEra VoicePad records from the microphone. CompactFlash modem and Ethernet cards are unavailable.
+On the TRGpro and HandEra 330, remove CompactFlash storage before inserting the CompactFlash modem. For Modem HotSync, dial 4687962. Loading a save ends the call.
+
+The HandEra 330 has independent SD and CompactFlash slots. Use **Storage** to pick the slot. HandEra VoicePad records from the microphone. CompactFlash Ethernet is unavailable.
 
 The Legend P168 plays MP3 files from `/PALM/AUDIOPLY` on the card. In **Voice Memo**, tap **Internal** to switch to SD before recording. The recordings are WAV files under `/PALM/VOICEMEM`. The internal music store is empty. USB, infrared and headphone switching are unavailable.
 
@@ -847,7 +849,8 @@ On Linux the window shows the running machine's controls instead of the list, an
 - **Save** (Ctrl+S) saves the machine. **Save a copy…** writes a separate snapshot and leaves the machine as it is.
 - **Save and stop** saves and goes back to the list. Closing the window saves too, and the next launch resumes the last machine if **Resume last machine on startup** is on (File → Settings…). On Android, leaving the machine saves it.
 - In Frond's **Settings**, set **Autosave** to every 1, 5, 10 or 30 minutes. It starts off. Each save updates the current machine. Frond skips a turn while busy, for example during sync. On Android the timer runs in the foreground. If an autosave fails, Frond tells you and stops the timer for that session. Save manually before closing.
-- **Share clipboard text with 68k Palms** is off by default. Turn it on in Frond's **Settings** before starting a machine. While its window has focus, apps on that Palm can read and replace your computer's or phone's clipboard text. Use this only with apps you trust. Sharing is limited to text that fits the Western Palm character set and 1,000 Palm bytes. Frond keeps this choice on the host when you export settings.
+- **Share clipboard text with 68k Palms** and **Share clipboard text with the Palm T|X** are separate and off by default. The T|X setting covers Copy, Cut and Paste in standard text fields on the stock ROM. Turn sharing on in Frond's **Settings** before starting a machine. While its window has focus, apps on that Palm can read and replace your computer's or phone's clipboard text. Use this only with apps you trust. Sharing is limited to text that fits the Western Palm character set and 1,000 Palm bytes. Frond keeps this choice on the host when you export settings.
+- In Settings choose **Save FrondClipboard.exe…**, copy it to the iPAQ h4350, Dell Axim X51v or iPAQ 210 and turn on sharing for that model before starting it. Sharing is off by default and lets any guest app access clipboard text while focused. Open the helper for each transfer and choose **Yes** to send text to the host or **No** to bring it into the guest.
 - **Emulator log** shows the core's messages. It has a Copy button.
 - **Force stop…** shows up if the emulator stops answering (Linux only). It stops without saving.
 - **Rotate** turns the view, and the button bar stays under the screen.
