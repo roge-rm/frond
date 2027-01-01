@@ -264,8 +264,7 @@ data class Device internal constructor(
     val networkSupported: Boolean get() = runs(NETWORK)
     // Blazer 2 on these Treos reaches web pages through Frond's SPIN proxy (the Web pages setting).
     val webPages: Boolean get() = id == "treo-180" || id == "treo-180g" || id == "treo-270" || id == "treo-300"
-    // The Network modes this device offers, none without an emulated network.
-    val wifiSecurityModes: List<WifiSecurity> get() = when {
+    internal val radioSecurityModes: List<WifiSecurity> get() = when {
         id == "palm-tx" || lifeDrive || ipaq210 || rx5915 || rx1950 || h4350 || aximX51v || maemo ||
             id == "nokia-9500" || id == "nokia-9300i" || id == "sony-clie-th55" || id == "sony-clie-vz90" ||
             id == "sony-clie-tj37" -> WifiSecurity.entries
@@ -273,6 +272,8 @@ data class Device internal constructor(
             netBook || netPad || usbWifi || builtInWifi -> listOf(WifiSecurity.OPEN, WifiSecurity.WEP)
         else -> emptyList()
     }
+    // Enable each mode only after the stock driver joins and transfers data.
+    val wifiSecurityModes: List<WifiSecurity> get() = emptyList()
     val separateWifiSecurity: Boolean get() = wifiSecurityModes.isNotEmpty() && networkModes.isEmpty()
     val networkModes: List<NetworkMode> get() = if (networkSupported && id != "palm-tungsten-w" && !nokiaS80) NetworkMode.offered(networkWifiOnly) else emptyList()
     val networkWifiOnly: Boolean get() = wifiOnlyNetwork || (palmWifiCard && !network)

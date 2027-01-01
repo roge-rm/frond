@@ -2095,6 +2095,7 @@ MainWindow::MainWindow(const QString& core, const QString& core68k)
     connect(runningBar, &RunningBar::pressed, this, &MainWindow::barPressed);
     connect(runningBar, &RunningBar::recordHeld, this, [this](bool down) { voiceWanted = down; sendVoiceKey(); });
     connect(runningBar, &RunningBar::wifiSecurityChosen, this, [this](const QString& mode) {
+        if (!frondFirmware::wifiSecurityModes(runningDevice).contains(mode)) return;
         if (!send("wifi-security", mode)) notify(tr("Wait a moment and try again."));
     });
     connect(runningBar, &RunningBar::networkChosen, this, [this](const QString& mode) {

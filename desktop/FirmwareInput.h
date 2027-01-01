@@ -21,7 +21,6 @@
 #include <vector>
 #include "clie_hhe_import.h"
 #include "device_profile5.h"
-#include "net/WifiModels.h"
 #include "Firmware.h"
 #include "a300_firmware.h"
 #include "ZipfileWalker.h"
@@ -376,13 +375,13 @@ inline bool folds(Device device) { return device != Device::automatic && deviceT
 inline bool splitFirmware(Device device) { return isRita(device) || folds(device); }
 // The Network modes a device offers, as the core's network-mode names: none when it has no emulated network,
 // Disabled and Virtual Wi-Fi when it is Wi-Fi only (the Palm modes do nothing there), else all of them.
-inline bool secureWifi(Device device) {
-    return frondNet::WifiModels::Wep(int(device));
-}
 inline const QStringList wifiModes{"open", "wep", "wpa", "wpa2", "mixed"};
-inline QStringList wifiSecurityModes(Device device) {
-    if (!secureWifi(device)) return {};
-    return frondNet::WifiModels::Wpa(int(device)) ? wifiModes : QStringList{"open", "wep"};
+inline QStringList wifiSecurityModes(Device) {
+    // Enable each mode only after the stock driver joins and transfers data.
+    return {};
+}
+inline bool secureWifi(Device device) {
+    return !wifiSecurityModes(device).isEmpty();
 }
 inline QString wifiPasswordText(const QString& mode) {
     return mode == "wep" ? QStringLiteral("ASCII key: Frond") : QStringLiteral("Password: FrondWifi");
