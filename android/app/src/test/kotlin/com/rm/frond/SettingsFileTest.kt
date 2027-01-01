@@ -73,6 +73,31 @@ class SettingsFileTest {
 
     @Test
     fun clipboardConsentStaysLocal() {
+        val tx = Settings(txClipboard = true)
+        val classic = Settings(palmClipboard = true)
+        val hp = Settings(h4350Clipboard = true)
+        val dell = Settings(aximX51vClipboard = true)
+        val hp210 = Settings(ipaq210Clipboard = true)
+        for (device in Device.entries) {
+            assertNull(Settings().clipboardArgument(device))
+            assertEquals(device.id, if (device.id == "palm-tx") "--clipboard" else null, tx.clipboardArgument(device))
+            assertEquals(device.id, if (device.runs68k) "--clipboard" else null, classic.clipboardArgument(device))
+            assertEquals(device.id, if (device.id == "hp-ipaq-h4350") "--ce-clipboard" else null, hp.clipboardArgument(device))
+            assertEquals(device.id, if (device.id == "dell-axim-x51v") "--ce-clipboard" else null, dell.clipboardArgument(device))
+            assertEquals(device.id, if (device.id == "hp-ipaq-210") "--ce-clipboard" else null, hp210.clipboardArgument(device))
+        }
+        assertFalse(SettingsFile.applyApp(Settings(), JSONObject().put("h4350Clipboard", true)).h4350Clipboard)
+        assertFalse(SettingsFile.applyApp(Settings(), JSONObject().put("aximX51vClipboard", true)).aximX51vClipboard)
+        assertFalse(SettingsFile.applyApp(Settings(), JSONObject().put("ipaq210Clipboard", true)).ipaq210Clipboard)
+        assertTrue(SettingsFile.applyApp(hp, JSONObject().put("h4350Clipboard", false)).h4350Clipboard)
+        assertTrue(SettingsFile.applyApp(dell, JSONObject().put("aximX51vClipboard", false)).aximX51vClipboard)
+        assertTrue(SettingsFile.applyApp(hp210, JSONObject().put("ipaq210Clipboard", false)).ipaq210Clipboard)
+        assertFalse(SettingsFile.appObject(hp).has("h4350Clipboard"))
+        assertFalse(SettingsFile.appObject(dell).has("aximX51vClipboard"))
+        assertFalse(SettingsFile.appObject(hp210).has("ipaq210Clipboard"))
+        assertFalse(SettingsFile.applyApp(Settings(), JSONObject().put("txClipboard", true)).txClipboard)
+        assertTrue(SettingsFile.applyApp(tx, JSONObject().put("txClipboard", false)).txClipboard)
+        assertFalse(SettingsFile.appObject(tx).has("txClipboard"))
         assertFalse(SettingsFile.applyApp(Settings(), JSONObject().put("palmClipboard", true)).palmClipboard)
         assertFalse(SettingsFile.appObject(Settings(palmClipboard = true)).has("palmClipboard"))
     }

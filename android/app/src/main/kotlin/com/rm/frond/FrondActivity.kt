@@ -629,7 +629,7 @@ open class FrondActivity : SDLActivity() {
         if (launchDevice().aximX51v) arguments += machineSettings.hostGpu3dArguments()
         if (launchDevice().webPages) arguments += machineSettings.webPagesArguments(machineFolder())
         arguments += listOf("--window-background", BACKGROUND_HEX)
-        if (device.runs68k && settings.palmClipboard) arguments += "--clipboard"
+        settings.clipboardArgument(device)?.let { arguments += it }
         // The core turns the Zodiac's view with its OS only when the app turns with it too.
         if (launchDevice().zodiac && !followsProgram()) arguments += listOf("--view-turn", "window")
         arguments += machineSettings.audioArguments(launchDevice().lowLatencyAudio, audioPeriod()) { fastAudioQualified() }

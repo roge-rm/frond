@@ -93,6 +93,10 @@ private fun SettingsList(model: HomeModel) {
             SwitchRow("Resume last machine on startup", s.resume) { v -> model.update(s.copy(resume = v)) }
             SwitchRow("Allow unsupported ROMs", s.allowUnsupportedRoms) { v -> model.update(s.copy(allowUnsupportedRoms = v)) }
             SwitchRow("Share clipboard text with 68k Palms", s.palmClipboard) { v -> model.update(s.copy(palmClipboard = v)) }
+            SwitchRow("Share clipboard text with the Palm T|X", s.txClipboard) { v -> model.update(s.copy(txClipboard = v)) }
+            SwitchRow("Allow all iPAQ h4350 apps to share clipboard text while focused", s.h4350Clipboard) { v -> model.update(s.copy(h4350Clipboard = v)) }
+            SwitchRow("Allow all Dell Axim X51v apps to share clipboard text while focused", s.aximX51vClipboard) { v -> model.update(s.copy(aximX51vClipboard = v)) }
+            SwitchRow("Allow all iPAQ 210 apps to share clipboard text while focused", s.ipaq210Clipboard) { v -> model.update(s.copy(ipaq210Clipboard = v)) }
             Header("Controller", Modifier.padding(top = 16.dp))
             val machines = model.controllerMachines
             if (machines.isEmpty()) EmptyNote("Add a machine to set its controls.")

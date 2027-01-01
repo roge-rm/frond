@@ -287,6 +287,16 @@ FRONDBENCH_CE_DIR := $(OBJ_ROOT)/frondbench-ce
 FRONDBENCH_CE_SRC := tools/frondbench-ce
 FRONDBENCH_CE_SOURCES := $(addprefix $(FRONDBENCH_CE_SRC)/,main.c run.c util.c info.c processor.c memory.c system.c screen.c storage.c)
 FRONDBENCH_CE_TOOL = LD_LIBRARY_PATH=$(CEGCC)/compat PATH=$(CEGCC)/bin:$$PATH arm-mingw32ce-
+# Optional guest program. Copy it to the emulated h4350 and open it for each transfer.
+.PHONY: ce-clipboard
+ce-clipboard: $(OBJ_ROOT)/FrondClipboard.exe
+$(OBJ_ROOT)/FrondClipboard.exe: tools/ce-clipboard.c $(FRONDBENCH_CE_SRC)/fixdate.py
+	mkdir -p $(dir $@)
+	$(FRONDBENCH_CE_TOOL)gcc -std=gnu99 -O2 -marm -march=armv4 -Wall -Wextra -D_WIN32_WCE=0x0420 -DUNICODE -D_UNICODE \
+		-nostartfiles -nostdlib -Wl,-e,entry -Wl,--subsystem,wince:4.20 $(CE_CLIP_TEST) $< -lgcc -lcoredll -o $@
+	$(FRONDBENCH_CE_TOOL)strip $@
+	python3 $(FRONDBENCH_CE_SRC)/fixdate.py $@
+
 .PHONY: frondbench-ce
 frondbench-ce: $(FRONDBENCH_CE_DIR)/FrondBench.exe
 $(FRONDBENCH_CE_DIR)/FrondBench.exe: $(FRONDBENCH_CE_SOURCES) $(wildcard $(FRONDBENCH_CE_SRC)/*.h) \
