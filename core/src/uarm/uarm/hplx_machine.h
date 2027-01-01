@@ -31,6 +31,8 @@ class Machine {
         return observing ? observedStep(budgetTicks, batchClocks) : plainStep(budgetTicks, batchClocks);
     }
     void flushClocks() { chip.flushClocks(); }
+    // For a debugger: each step runs one instruction, with the same results and timing as the block runner.
+    void setDebugStep(bool on) { debugStep = on; }
     uint64_t batchedClockSteps() const { return deferredSteps; }
     uint64_t clockBatches() const { return deferredBatches; }
     bool fastEngine() const { return fastOn; }
@@ -85,6 +87,9 @@ class Machine {
     std::string_view debugOutput() const { return debug; }
 
     bool readPhysical(uint32_t address, unsigned size, uint32_t& value) const;
+    // A debugger's RAM write, outside guest time. Fails for anything but RAM.
+    bool writeRam(uint32_t address, uint8_t value) { return readMap.write(address, 1, value); }
+    bool isRam(uint32_t address) const { return readMap.writableAt(address, 1); }
     bool displayActive() const;
     bool backlightOn() const;
     static uint32_t panelPixel(uint8_t grey, bool backlight);
@@ -152,6 +157,7 @@ class Machine {
     bool fastOn{};
     bool singleStep{};  // Test-only single-instruction Exact
     bool runnerOn{};    // Decoded block runner, in Fast and Exact
+    bool debugStep{};
     uint64_t retiredCount{};
     uint64_t jitInstructions{};
     uint64_t shortInstructions{};

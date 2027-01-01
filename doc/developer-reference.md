@@ -111,6 +111,7 @@ The core is in `core/` (based on CloudpilotEmu) and Dynarmic is in `vendor/dynar
 | `--fast-audio`, `--experimental-fast-audio` | Preview one qualified TX, E2, E3 or Zire 72 stereo stream before the firmware audio queue. The E3 and E2 de-NVFS image use the HAL path with an ARM stream-start verifier and no Thumb queue hooks. |
 | `--low-latency-queue` | The `--fast-audio` queue limits without the preview, on any device and firmware: low startup thresholds, and the 120 Hz slice and pending caps of 6 and 4 host periods (3072/2048 frames at the default 512) while non-silent frames were queued in the last 100 ms. The frontends pass it for Low-latency audio on ARM devices with sound when the firmware is not qualified for the preview, including modified E3 images, the TG50 and the rx1950. |
 | `--gdb PORT` | Wait for GDB on 127.0.0.1:PORT before running, see [GDB and PACE monitor](#gdb-and-pace-monitor). |
+| `--fault-history LIST`, `--fault-history-file FILE` | HP 360LX: write the last instructions to the terminal or FILE each time the guest takes one of these faults, see [SH-3 on the HP 360LX](#sh-3-on-the-hp-360lx). |
 | `--serial off\|pty\|tcp:PORT\|unix:PATH` | Connect the serial port to a host PTY, a loopback TCP listener or a Unix socket, see [Connections](#connections) (one client at a time). The Psions also take `modem`, `printer` (raw serial) and `plp-printer` (Printer via PC). |
 | `--usb off\|pty\|tcp:PORT\|unix:PATH` | Same for the USB HotSync port, through a built-in USB host. |
 | `--usb drive:tcp:PORT\|drive:unix:PATH` | On the Tungsten T5 and LifeDrive, serves the disks of drive mode to an NBD client on `127.0.0.1:PORT` or the Unix socket. Turn on Drive Mode in the Palm first. Exports are named by LUN, `0` for the internal disk. An export goes away when Drive Mode is turned off or the disk is taken out, connect again after that. |
@@ -880,6 +881,42 @@ Monitor commands:
 | `monitor attribution` | Foreground app metadata at the TX native UI wait. Names and creators are hex. |
 
 Breakpoints and snapshots aren't saved in sessions. On Android, Settings > Debugger > gdb server binds to loopback by default. Turn on **Allow gdb over the network** in the same settings before starting the machine to connect from another computer.
+
+### SH-3 on the HP 360LX
+
+`--gdb PORT` works the same way on the HP 360LX. `gdb-multiarch` picks `sh3` by itself when it connects; with another GDB use `set architecture sh3`. Use `set endian little` first.
+
+```gdb
+set endian little
+target remote 127.0.0.1:3333
+break *0x12008
+watch *(int*)0x10010
+monitor asid 12008 2
+monitor faults illegal,address
+continue
+monitor history 50
+```
+
+- Registers are r0 to r15, PC, PR, GBR, VBR, MACH, MACL, SR, SSR, SPC and both banks of r0 to r7. `info registers` leaves some out, so use `p/x $sr` or `info all-registers`.
+- Up to 64 breakpoints and 16 watchpoints of up to 4096 bytes. Breakpoints never change guest memory. A watchpoint stops after the access, and only sees the CPU, not DMA.
+- Memory goes through the TLB as it is at the stop. A page that isn't in it gives an error, even if Windows CE would map it on the next access. ROM and the chip's I/O registers can't be written, and I/O registers outside the CPU can't be read.
+- Windows CE 2.0 maps the running process at 0, so the same address is another program's code after a switch. Limit a stop to one address space with `monitor asid`.
+- A breakpoint in a delay slot works, and a step from the branch stops in the slot. Changing the PC in a slot drops the branch. If an interrupt or exception comes during a step, it stops at the handler.
+- Time doesn't pass in the guest while it's stopped, and it takes the same cycles with or without the debugger. With a breakpoint, watchpoint, fault stop or history on, both engines run one instruction at a time, which is slower.
+- There's no debugger on the Windows build.
+
+| Command | Meaning |
+| --- | --- |
+| `monitor asid [ASID\|any]` | Show the current address space, or limit every stop to one (hex). |
+| `monitor asid ADDR ASID\|any` | Limit the breakpoint or watchpoint at this address. |
+| `monitor faults [LIST\|off]` | Show or choose the faults to stop on: `address`, `fetch-address`, `illegal`, `tlb-miss`, `protection`, `first-write`, `trap`, `unresolved-miss`. Off to start with. |
+| `monitor history [COUNT]` | The last instructions with cycle, PC, ASID, SR and opcode, up to 1024. |
+| `monitor history on\|off\|clear` | Record all the time. Otherwise only while running one instruction at a time. |
+| `monitor cycles` | Emulated cycles and instructions so far. |
+
+Windows CE takes `tlb-miss` and `fetch-address` in normal running. `unresolved-miss` is a miss CE hands to its exception code, which is a bad pointer or a page it still has to load. It stops in the kernel, and the message gives the instruction and address that missed.
+
+`--fault-history illegal,address` writes up to 1024 instructions for each of the first 32 such faults, with or without GDB.
 
 ## 68k Palms (frond-68k)
 

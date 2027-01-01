@@ -136,6 +136,7 @@ SOURCE_CXX =		 					\
 	uarm/soc_HpLx.cpp \
 	uarm/hplx_machine.cpp \
 	uarm/hplx_tools.cpp \
+	uarm/hplx_debugger.cpp \
 	uarm/sh7707_bsc.cpp \
 	uarm/sh7707_cpg.cpp \
 	uarm/sh7707_dmac.cpp \
@@ -342,7 +343,7 @@ SOURCE_CXX_NATIVE =						\
 # The infrared phone's and Wi-Fi's slirp side (common/net), ahead of libcommon.a.
 SOURCE_CXX_MIPS = ../mips/vr41xx_units.cpp ../mips/MipsCpu.cpp ../mips/mips_cost.cpp ../mips/mips_cp0.cpp ../mips/mips_disasm.cpp
 MIPS_OBJECTS = $(SOURCE_CXX_MIPS:../mips/%.cpp=$(BUILDDIR_NATIVE)/mips/%.o)
-SOURCE_CXX_SH3 = ../sh3/sh3_cpu.cpp ../sh3/sh3_mmu.cpp
+SOURCE_CXX_SH3 = ../sh3/sh3_cpu.cpp ../sh3/sh3_mmu.cpp ../sh3/sh3_debug.cpp ../sh3/sh3_disasm.cpp
 SH3_OBJECTS = $(SOURCE_CXX_SH3:../sh3/%.cpp=$(BUILDDIR_NATIVE)/sh3/%.o)
 SOURCE_CXX_V30 = ../v30/v30_blocks.cpp ../v30/v30_cpu.cpp ../v30/v30_execute.cpp ../v30/v30_extended.cpp
 V30_OBJECTS = $(SOURCE_CXX_V30:../v30/%.cpp=$(BUILDDIR_NATIVE)/v30/%.o)

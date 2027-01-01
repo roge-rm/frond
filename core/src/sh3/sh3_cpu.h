@@ -44,6 +44,8 @@ class Cpu {
     void reset(uint32_t pc = 0xa0000000, bool powerOn = true);
     const Registers& registers() const { return state; }
     void setRegisters(const Registers& registers);
+    // A debugger's change between steps: sleep and the pipeline stay, and so does a delay slot unless the PC moves.
+    void debugRegisters(const Registers& registers);
     Mmu& mmu() { return memory; }
     const Mmu& mmu() const { return memory; }
 
@@ -74,6 +76,7 @@ class Cpu {
     unsigned pipelineCycles() const { return fastCycles ? fastCycles : pipeline.cycles(); }
     uint16_t lastEvent() const { return lastEventCode; }
     bool inDelaySlot() const { return delay.active; }
+    uint32_t delayTarget() const { return delay.target; }
     bool sleeping() const { return powerDown; }
     void enterSleep() {
         powerDown = true;

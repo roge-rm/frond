@@ -17,6 +17,7 @@ SOURCE_CXX = 						\
 	CardVolume.cpp 					\
 	CPCrc.cpp 						\
 	guest_tools/Profiler.cpp \
+	debug/Debugger.cpp					\
 	RndisHost.cpp					\
 	UsbDrive.cpp					\
 	GunzipContext.cpp 				\
