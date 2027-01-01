@@ -66,14 +66,16 @@ LinkTarget WriteMemoryLinkTarget(size_t bitsize) {
     UNREACHABLE();
 }
 
-LinkTarget WrappedReadMemoryLinkTarget(size_t bitsize) {
+LinkTarget WrappedReadMemoryLinkTarget(EmitContext& ctx, size_t bitsize) {
+    // Frond: called once the whole block is allocated, for its deferred code.
+    const bool gpr = ctx.conf.frond_page_guard_config && !ctx.reg_alloc.UsedFprs();
     switch (bitsize) {
     case 8:
-        return LinkTarget::WrappedReadMemory8;
+        return gpr ? LinkTarget::FrondWrappedReadMemory8Gpr : LinkTarget::WrappedReadMemory8;
     case 16:
-        return LinkTarget::WrappedReadMemory16;
+        return gpr ? LinkTarget::FrondWrappedReadMemory16Gpr : LinkTarget::WrappedReadMemory16;
     case 32:
-        return LinkTarget::WrappedReadMemory32;
+        return gpr ? LinkTarget::FrondWrappedReadMemory32Gpr : LinkTarget::WrappedReadMemory32;
     case 64:
         return LinkTarget::WrappedReadMemory64;
     case 128:
@@ -82,14 +84,16 @@ LinkTarget WrappedReadMemoryLinkTarget(size_t bitsize) {
     UNREACHABLE();
 }
 
-LinkTarget WrappedWriteMemoryLinkTarget(size_t bitsize) {
+LinkTarget WrappedWriteMemoryLinkTarget(EmitContext& ctx, size_t bitsize) {
+    // Frond: called once the whole block is allocated, for its deferred code.
+    const bool gpr = ctx.conf.frond_page_guard_config && !ctx.reg_alloc.UsedFprs();
     switch (bitsize) {
     case 8:
-        return LinkTarget::WrappedWriteMemory8;
+        return gpr ? LinkTarget::FrondWrappedWriteMemory8Gpr : LinkTarget::WrappedWriteMemory8;
     case 16:
-        return LinkTarget::WrappedWriteMemory16;
+        return gpr ? LinkTarget::FrondWrappedWriteMemory16Gpr : LinkTarget::WrappedWriteMemory16;
     case 32:
-        return LinkTarget::WrappedWriteMemory32;
+        return gpr ? LinkTarget::FrondWrappedWriteMemory32Gpr : LinkTarget::WrappedWriteMemory32;
     case 64:
         return LinkTarget::WrappedWriteMemory64;
     case 128:
@@ -171,6 +175,18 @@ void FrondCyclesNow(oaknut::CodeGenerator& code, EmitContext& ctx, u32 through, 
     }
 }
 
+// Zero-extends a read callback's result in X0, which can have anything above bitsize.
+template<size_t bitsize>
+void ZeroExtendReadResult(oaknut::CodeGenerator& code) {
+    if constexpr (bitsize == 8) {
+        code.UXTB(W0, W0);
+    } else if constexpr (bitsize == 16) {
+        code.UXTH(W0, W0);
+    } else if constexpr (bitsize == 32) {
+        code.MOV(W0, W0);
+    }
+}
+
 template<size_t bitsize>
 void CallbackOnlyEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
@@ -182,6 +198,7 @@ void CallbackOnlyEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, I
 
     FrondCyclesNow(code, ctx, through, true, apc);
     EmitRelocation(code, ctx, ReadMemoryLinkTarget(bitsize));
+    ZeroExtendReadResult<bitsize>(code);
     FrondCyclesNow(code, ctx, through, false);
     oaknut::Label end;
     ctx.conf.emit_check_memory_abort(code, ctx, inst, end);
@@ -207,6 +224,7 @@ void CallbackOnlyEmitExclusiveReadMemory(oaknut::CodeGenerator& code, EmitContex
     code.MOV(Wscratch0, 1);
     code.STRB(Wscratch0, Xstate, ctx.conf.state_exclusive_state_offset);
     EmitRelocation(code, ctx, ExclusiveReadMemoryLinkTarget(bitsize));
+    ZeroExtendReadResult<bitsize>(code);
     if (ordered) {
         code.DMB(oaknut::BarrierOp::ISH);
     }
@@ -800,7 +818,7 @@ void InlinePageTableEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx
         code.l(*fallback);
         FrondCyclesNow(code, ctx, through, true, apc);
         code.MOV(Xscratch0, Xaddr);
-        EmitRelocation(code, ctx, WrappedReadMemoryLinkTarget(bitsize));
+        EmitRelocation(code, ctx, WrappedReadMemoryLinkTarget(ctx, bitsize));
         if (ordered) {
             code.DMB(oaknut::BarrierOp::ISH);
         }
@@ -856,7 +874,7 @@ void InlinePageTableEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ct
         if (ordered) {
             code.DMB(oaknut::BarrierOp::ISH);
         }
-        EmitRelocation(code, ctx, WrappedWriteMemoryLinkTarget(bitsize));
+        EmitRelocation(code, ctx, WrappedWriteMemoryLinkTarget(ctx, bitsize));
         if (ordered) {
             code.DMB(oaknut::BarrierOp::ISH);
         }
@@ -946,7 +964,7 @@ void FastmemEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::In
         code.l(*fallback);
         FrondCyclesNow(code, ctx, through, true, apc);
         code.MOV(Xscratch0, Xaddr);
-        EmitRelocation(code, ctx, WrappedReadMemoryLinkTarget(bitsize));
+        EmitRelocation(code, ctx, WrappedReadMemoryLinkTarget(ctx, bitsize));
         if (ordered) {
             code.DMB(oaknut::BarrierOp::ISH);
         }
@@ -1012,7 +1030,7 @@ void FastmemEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::I
         if (ordered) {
             code.DMB(oaknut::BarrierOp::ISH);
         }
-        EmitRelocation(code, ctx, WrappedWriteMemoryLinkTarget(bitsize));
+        EmitRelocation(code, ctx, WrappedWriteMemoryLinkTarget(ctx, bitsize));
         if (ordered) {
             code.DMB(oaknut::BarrierOp::ISH);
         }
@@ -1187,7 +1205,7 @@ void EmitFrondReadRun32(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst*
         code.l(*fallback);
         FrondCyclesNow(code, ctx, through, true, apc);
         code.MOV(Xscratch0, Xaddr);
-        EmitRelocation(code, ctx, WrappedReadMemoryLinkTarget(32));
+        EmitRelocation(code, ctx, WrappedReadMemoryLinkTarget(ctx, 32));
         if (ordered) {
             code.DMB(oaknut::BarrierOp::ISH);
         }
@@ -1232,7 +1250,7 @@ void EmitFrondWriteRun32(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst
         FrondCyclesNow(code, ctx, through, true, apc);
         code.MOV(Xscratch0, Xaddr);
         code.MOV(Xscratch1, Wvalue.toX());
-        EmitRelocation(code, ctx, WrappedWriteMemoryLinkTarget(32));
+        EmitRelocation(code, ctx, WrappedWriteMemoryLinkTarget(ctx, 32));
         FrondCyclesNow(code, ctx, through, false);
         ctx.conf.emit_check_memory_abort(code, ctx, inst, *end);
         code.B(*end);

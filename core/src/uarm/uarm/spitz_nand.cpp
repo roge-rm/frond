@@ -1,5 +1,6 @@
 #include "spitz_nand.h"
 
+#include <array>
 #include <cstring>
 
 #include "mem.h"
@@ -17,6 +18,16 @@ namespace {
     constexpr uint8_t ready = 0x20;
     constexpr uint8_t statusCommand = 0x70;
     constexpr uint8_t resetCommand = 0xff;
+
+    // The line parity bits a byte of odd parity flips, by its place in the ECC step: bit 2n where bit n of the place
+    // is clear, bit 2n + 1 where it is set.
+    constexpr auto eccLineBits = [] {
+        std::array<uint16_t, 256> bits{};
+        for (unsigned place = 0; place < bits.size(); ++place)
+            for (unsigned bit = 0; bit < 8; ++bit)
+                bits[place] |= 1u << (2 * bit + ((place >> bit) & 1));
+        return bits;
+    }();
 }
 
 struct SpitzNand {
@@ -41,9 +52,9 @@ struct SpitzNand {
 
     void AddEccByte(uint8_t value) {
         eccColumns ^= value;
-        if (__builtin_parity(value))
-            for (unsigned bit = 0; bit < 8; ++bit)
-                eccLines ^= 1u << (2 * bit + ((eccCount >> bit) & 1));
+        // Without a branch on the parity, which the host can't predict.
+        const unsigned nibbles = value ^ value >> 4;
+        eccLines ^= eccLineBits[eccCount] & -(0x6996u >> (nibbles & 15) & 1);
         ++eccCount;  // A 256-byte ECC step wraps the counter to zero.
     }
 

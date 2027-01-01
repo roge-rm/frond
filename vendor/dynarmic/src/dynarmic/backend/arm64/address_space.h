@@ -100,9 +100,11 @@ protected:
     // the code but leaves it unreachable; Install registers it and links the blocks that
     // jump to it.
     EmittedBlockInfo EmitUnregistered(IR::Block ir_block);
-    void Install(IR::LocationDescriptor location, const EmittedBlockInfo& block_info);
+    void Install(IR::LocationDescriptor location, EmittedBlockInfo&& emitted);
     void Link(EmittedBlockInfo& block);
-    void LinkBlockLinks(const CodePtr entry_point, const CodePtr target_ptr, const std::vector<BlockRelocation>& block_relocations_list);
+    // Returns whether any instruction changed.
+    bool LinkBlockLinks(const CodePtr entry_point, const CodePtr target_ptr, const std::vector<BlockRelocation>& block_relocations_list);
+    void InvalidateLinks(const CodePtr entry_point, const std::vector<BlockRelocation>& block_relocations_list);
     void RelinkForDescriptor(IR::LocationDescriptor target_descriptor, CodePtr target_ptr);
     void AddFrondResumes(const EmittedBlockInfo& block_info);
     void DropFrondResumes(const EmittedBlockInfo& block_info);
@@ -129,7 +131,7 @@ protected:
     tsl::robin_map<IR::LocationDescriptor, CodePtr, IR::BlockKeyHash> block_entries;
     std::map<CodePtr, IR::LocationDescriptor> reverse_block_entries;
     tsl::robin_map<CodePtr, EmittedBlockInfo> block_infos;
-    tsl::robin_map<IR::LocationDescriptor, tsl::robin_set<CodePtr>> block_references;
+    tsl::robin_map<IR::LocationDescriptor, tsl::robin_set<CodePtr>, IR::BlockKeyHash> block_references{0, IR::BlockKeyHash{true}};
 
     ExceptionHandler exception_handler;
     FastmemManager fastmem_manager;
@@ -161,6 +163,13 @@ protected:
         void* wrapped_read_memory_32;
         void* wrapped_read_memory_64;
         void* wrapped_read_memory_128;
+        // Frond: for blocks that keep nothing in FP registers.
+        void* frond_wrapped_read_memory_8_gpr = nullptr;
+        void* frond_wrapped_read_memory_16_gpr = nullptr;
+        void* frond_wrapped_read_memory_32_gpr = nullptr;
+        void* frond_wrapped_write_memory_8_gpr = nullptr;
+        void* frond_wrapped_write_memory_16_gpr = nullptr;
+        void* frond_wrapped_write_memory_32_gpr = nullptr;
         void* exclusive_read_memory_8;
         void* exclusive_read_memory_16;
         void* exclusive_read_memory_32;

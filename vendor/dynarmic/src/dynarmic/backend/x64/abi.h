@@ -129,4 +129,8 @@ void ABI_PopCallerSaveRegistersAndAdjustStack(BlockOfCode& code, size_t frame_si
 void ABI_PushCallerSaveRegistersAndAdjustStackExcept(BlockOfCode& code, HostLoc exception);
 void ABI_PopCallerSaveRegistersAndAdjustStackExcept(BlockOfCode& code, HostLoc exception);
 
+// Frond: the general registers only.
+void ABI_PushCallerSaveGprsAndAdjustStackExcept(BlockOfCode& code, HostLoc exception);
+void ABI_PopCallerSaveGprsAndAdjustStackExcept(BlockOfCode& code, HostLoc exception);
+
 }  // namespace Dynarmic::Backend::X64
