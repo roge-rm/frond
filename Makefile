@@ -318,6 +318,38 @@ $(FRONDBENCH_LINUX_DIR)/frondbench: $(FRONDBENCH_LINUX_SOURCES) $(wildcard $(FRO
 	python3 $(FRONDBENCH_LINUX_SRC)/make-ipk.py $@ $(FRONDBENCH_LINUX_VERSION) \
 		$(FRONDBENCH_LINUX_DIR)/frondbench_$(FRONDBENCH_LINUX_VERSION)_arm.ipk
 
+# The same for MIPS (Windows CE 3.0) and SH-3 (Windows CE 2.0). GCC has no SH-3 here, so the assembler checks that nothing newer is used.
+FRONDBENCH_CE_SH3 := $(FRONDBENCH_CE_DIR)/sh3/FrondBench.exe
+FRONDBENCH_CE_MIPS := $(FRONDBENCH_CE_DIR)/mips/FrondBench.exe
+FRONDBENCH_CE_PARTS := $(basename $(notdir $(FRONDBENCH_CE_SOURCES))) runtime imports
+$(FRONDBENCH_CE_SH3): CE_TOOL := sh4-linux-gnu-
+$(FRONDBENCH_CE_SH3): CE_FLAGS := -DSHx -m4-nofpu -ml -mdiv=call-div1
+$(FRONDBENCH_CE_SH3): CE_AS := --isa=sh3 -little
+$(FRONDBENCH_CE_SH3): CE_LD := -m shlelf_linux
+$(FRONDBENCH_CE_SH3): CE_VERSION := 2.0
+$(FRONDBENCH_CE_SH3): CE_PARTS := $(FRONDBENCH_CE_PARTS) cpu-sh3 runtime-sh3
+$(FRONDBENCH_CE_MIPS): CE_TOOL := mipsel-linux-gnu-
+$(FRONDBENCH_CE_MIPS): CE_FLAGS := -DMIPS -EL -mips3 -mabi=32 -msoft-float -mno-abicalls -G0
+$(FRONDBENCH_CE_MIPS): CE_AS := -EL -mips3 -mabi=32 -msoft-float
+$(FRONDBENCH_CE_MIPS): CE_LD := -m elf32ltsmip -z max-page-size=4096
+$(FRONDBENCH_CE_MIPS): CE_VERSION := 3.0
+$(FRONDBENCH_CE_MIPS): CE_PARTS := $(FRONDBENCH_CE_PARTS) cpu-mips
+.PHONY: frondbench-ce-sh3 frondbench-ce-mips
+frondbench-ce-sh3: $(FRONDBENCH_CE_SH3)
+frondbench-ce-mips: $(FRONDBENCH_CE_MIPS)
+$(FRONDBENCH_CE_SH3) $(FRONDBENCH_CE_MIPS): $(FRONDBENCH_CE_SOURCES) $(wildcard $(addprefix $(FRONDBENCH_CE_SRC)/,*.h *.S)) \
+		$(addprefix $(FRONDBENCH_CE_SRC)/,runtime.c link.ld pack.py)
+	mkdir -p $(@D)
+	set -e; for part in $(CE_PARTS); do source=$(FRONDBENCH_CE_SRC)/$$part.S; [ -f $$source ] || source=$(FRONDBENCH_CE_SRC)/$$part.c; \
+		$(CE_TOOL)gcc $(CE_FLAGS) -O2 -Wall -Wextra -Wno-attributes -Wno-cast-function-type -fno-strict-aliasing -ffreestanding -fshort-wchar -fno-pic \
+			-fno-stack-protector -fno-tree-loop-distribute-patterns -nostdinc \
+			-isystem $$($(CE_TOOL)gcc -print-file-name=include) -isystem $(CEGCC)/arm-mingw32ce/include \
+			'-D__declspec(x)=' -D__stdcall= -D__cdecl= -D_WIN32_WCE=0x0420 -DUNICODE -D_UNICODE -S $$([ $${source##*.} = c ] || echo -E) \
+			$$source -o $(@D)/$$part.s; \
+		$(CE_TOOL)as $(CE_AS) $(@D)/$$part.s -o $(@D)/$$part.o; done
+	$(CE_TOOL)ld $(CE_LD) --no-warn-rwx-segments -T $(FRONDBENCH_CE_SRC)/link.ld $(addprefix $(@D)/,$(addsuffix .o,$(CE_PARTS))) -o $(@D)/FrondBench.elf
+	python3 $(FRONDBENCH_CE_SRC)/pack.py $(@D)/FrondBench.elf $@ $(CE_VERSION)
+
 # Dynarmic for the Fast engine. FROND_JIT=1 or 0 picks the engine at run time over --engine.
 # Its source, with Frond's changes, is in vendor/dynarmic. Ninja runs every time so edits there
 # are rebuilt; the stamp only moves when libdynarmic.a changed. A build folder configured from
