@@ -85,6 +85,9 @@ namespace {
     uint32_t gOpenRow[4] = {~0u, ~0u, ~0u, ~0u};
     uint32_t gLcdBank = ~0u;
 
+    // Extra clocks of a page miss with CAS latency 2 (VZ manual table 19-16, numbers 11 and 15).
+    uint32_t SlowRow() { return gSdram.casLatency2 ? 2 : 0; }
+
     uint32_t SdramBank(uint32_t address) {
         return (gSdram.bankHigh == 0xff ? 0 : ((address >> gSdram.bankHigh) & 1) << 1) |
                (gSdram.bankLow == 0xff ? 0 : (address >> gSdram.bankLow) & 1);
@@ -142,7 +145,8 @@ EmBusSteal EmVzBusSteal(const EmVzBusRegisters& r) {
                                                  r.lcdClockControl, r.lcdPanningOffset);
         uint32_t first, next;
         if (r.lcdInDram && r.dramEnabled && r.sdram) {
-            first = 4 + ((r.sdramControl >> 1) & 1);
+            // CAS latency 2 adds a clock each to precharge, activate and the read (table 19-16).
+            first = (r.sdramControl & 2) ? 7 : 4;
             next = 1;
         } else if (r.lcdInDram && r.dramEnabled) {
             first = 4 + ((r.dramControl >> 5) & 1);
@@ -215,7 +219,7 @@ namespace EmSdram {
         const uint32_t readHit = gSdram.szCas ? gSdram.szCas : 1 + gSdram.casLatency2;
         const uint32_t hit = write ? 0 : readHit;
         const uint32_t miss = gSdram.szCas ? hit + gSdram.szActivateClocks :
-                                           (write ? 1 : readHit + 2);
+                                           (write ? 1 : readHit + 2) + SlowRow();
         if (!gSdram.continuousPage) return words * miss;
         const uint32_t bank = SdramBank(address);
         const uint32_t row = address >> gSdram.pageShift;
@@ -228,9 +232,9 @@ namespace EmSdram {
 
     uint32_t ReadFirst(uint32_t writeWait, uint32_t words) {
         const uint32_t hit = gSdram.szCas ? gSdram.szCas : 1 + gSdram.casLatency2;
-        const uint32_t miss = hit + (gSdram.szCas ? gSdram.szActivateClocks : 2);
-        // Without continuous page mode every access is a miss, a write one clock.
-        if (!gSdram.continuousPage) return words * (miss + 1);
+        const uint32_t miss = hit + (gSdram.szCas ? gSdram.szActivateClocks : 2 + SlowRow());
+        // Without continuous page mode every access is a miss, the write too.
+        if (!gSdram.continuousPage) return words * (miss + 1 + SlowRow());
         return (writeWait ? miss : hit) + (words - 1) * hit;
     }
 

@@ -73,7 +73,9 @@ EmBusSteal EmVzBusSteal(const EmVzBusRegisters& r);
 
 // MC68VZ328 SDRAM page state for CPU accesses (VZ manual 7.3.3 and figures 19-15 to 19-19, CAS
 // latency 1): a read waits 1 clock on a page hit and 3 on a miss, a write 0 and 1. CAS latency
-// 2 adds a clock to reads. Without continuous page mode every access is a miss.
+// 2 adds a clock to reads, and to a miss one clock each for precharge to active and active to
+// read or write (table 19-16, numbers 11 and 15). Without continuous page mode every access is a
+// miss.
 struct EmSdramTiming {
     bool continuousPage{false};
     bool casLatency2{false};
