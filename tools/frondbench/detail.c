@@ -20,7 +20,8 @@ static UInt16 testsDone;
 static UInt32 startTicks, startSeconds, partTicks, partSeconds;
 static Char stamp[16];           /* 20261231-131041, when the run started */
 static Char fileName[64];
-static UInt16 fileVolume;
+static UInt16 fileVolume;       /* the card with the results file, 0 until there is one */
+static UInt32 saved;             /* how much of the results is in it */
 
 /* ---- text ---- */
 
@@ -394,6 +395,8 @@ static void runInfo(void)
     StrPrintF(stamp, "%d%s%d%s%d-", d.year, d.month < 10 ? "0" : "", d.month, d.day < 10 ? "0" : "", d.day);
     StrPrintF(stamp + StrLen(stamp), "%s%d%s%d%s%d", d.hour < 10 ? "0" : "", d.hour, d.minute < 10 ? "0" : "", d.minute,
               d.second < 10 ? "0" : "", d.second);
+    StrPrintF(text, "%s-%lx", stamp, TimGetTicks());
+    info("run.id", text);
     info("cpu.family", family());
     StrPrintF(text, "%lx", processor);
     info("cpu.type", text);
@@ -430,24 +433,54 @@ static Boolean freeName(UInt16 volume)
     return false;
 }
 
-/* The results so far, over the file from the last time. Never touches another file. */
+/* Adds the results from `saved` on where the file is at, and closes it. */
+static Boolean writeRest(FileRef file)
+{
+    UInt32 done = 0;
+    Err error = VFSFileWrite(file, used - saved, results + saved, &done);
+    saved += done;
+    return VFSFileClose(file) == errNone && !error && saved == used;
+}
+
+/* Opens the results file when it has what this run has saved so far and nothing else, as a card put in later can have one
+   of the same name. Leaves it at its end. */
+static Boolean openOwn(UInt16 volume, FileRef *file)
+{
+    Char b[128];
+    UInt32 at, done, size = 0;
+    if (VFSFileOpen(volume, fileName, vfsModeReadWrite, file)) return false;
+    if (saved && !VFSFileSize(*file, &size) && size == saved) {
+        for (at = 0; at < saved; at += done) {
+            done = 0;
+            VFSFileRead(*file, sizeof b, b, &done);
+            if (!done || done > saved - at || MemCmp(b, results + at, done)) break;
+        }
+        if (at == saved) return true;
+    }
+    VFSFileClose(*file);
+    return false;
+}
+
+/* Adds the new results to the file from the last time, or starts one with a new name. Never touches another file. */
 static Boolean saveOnCard(void)
 {
+    FileRef file;
     Int16 i;
+    if (fileVolume) return openOwn(fileVolume, &file) && writeRest(file);
     for (i = 0; i < cardCount; i++) {
-        FileRef file;
-        UInt32 done = 0;
-        Err error;
-        if (fileVolume && fileVolume != cards[i].volume) continue;
-        if (!fileVolume && !freeName(cards[i].volume)) continue;
-        error = VFSFileOpen(cards[i].volume, fileName, vfsModeWrite | vfsModeCreate | vfsModeTruncate, &file);
-        if (error) continue;
-        error = VFSFileWrite(file, used, results, &done);
-        if (VFSFileClose(file) == errNone && !error && done == used) {
-            fileVolume = cards[i].volume;
+        UInt16 volume = cards[i].volume;
+        if (!freeName(volume) || VFSFileCreate(volume, fileName)) continue;
+        saved = 0;
+        if (VFSFileOpen(volume, fileName, vfsModeWrite, &file)) continue;
+        if (writeRest(file)) {
+            fileVolume = volume;
             return true;
         }
-        VFSFileDelete(cards[i].volume, fileName);
+        /* Full. Takes away the part that was just made. */
+        if (openOwn(volume, &file)) {
+            VFSFileClose(file);
+            VFSFileDelete(volume, fileName);
+        }
     }
     return false;
 }
