@@ -10,7 +10,7 @@ namespace frondDevice {
 // and the OBEX link alive. The USB pump calls Checkpoint before each bounded step.
 class SymbianPimSession final : public Session {
    public:
-    SymbianPimSession(frondSync::NokiaObex& link, frondSync::SyncProfile& profile, const frondSync::Assignment& job)
+    SymbianPimSession(frondSync::ObexClient& link, frondSync::SyncProfile& profile, const frondSync::Assignment& job)
         : Session(Access::readWrite), link(link), profile(profile), key(job.deviceKey), scope(key + "/" + job.generation) {
         if (!link.Reusable() || !profile.IsOpen() || job.kind != "symbian" || key.empty() || job.generation.empty()) {
             SetUnusable();
@@ -29,7 +29,7 @@ class SymbianPimSession final : public Session {
     }
 
    private:
-    frondSync::NokiaObex& link;
+    frondSync::ObexClient& link;
     frondSync::SyncProfile& profile;
     const std::string key, scope;
 
