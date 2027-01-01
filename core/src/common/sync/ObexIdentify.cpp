@@ -5,6 +5,8 @@
 namespace frondSync {
 namespace {
 
+constexpr size_t maxServices = 64;
+
 // The OBEX capability object, an XML document. Whatever can't be read is left out.
 void ReadCapability(const ObexClient::Packet& bytes, PhoneIdentity& phone) {
     std::string xml(bytes.begin(), bytes.end()), error;
@@ -27,7 +29,8 @@ void ReadCapability(const ObexClient::Packet& bytes, PhoneIdentity& phone) {
         if (service.name != "Service") continue;
         auto id = service.Text("UUID");
         if (id.empty()) continue;
-        if (std::find(phone.services.begin(), phone.services.end(), id) == phone.services.end()) phone.services.push_back(id);
+        auto& list = phone.services;
+        if (list.size() < maxServices && std::find(list.begin(), list.end(), id) == list.end()) list.push_back(id);
         for (auto& c : id)
             if (c >= 'a' && c <= 'z') c -= 32;
         if (id == obexSyncMlTarget) phone.can.sync = Known::yes;
@@ -37,26 +40,26 @@ void ReadCapability(const ObexClient::Packet& bytes, PhoneIdentity& phone) {
 
 }  // namespace
 
-bool IdentifyObex(ObexClient& client, std::string_view target, PhoneIdentity& phone) {
-    Known* known = target == obexSyncMlTarget ? &phone.can.sync : target == obexFilesTarget ? &phone.can.files : nullptr;
+Known IdentifyObex(ObexClient& client, std::string_view target, PhoneIdentity& phone) {
     try {
         client.Connect(target);
     } catch (const ObexRefusal& e) {
+        client.Finish();
         // Not found, not acceptable and not implemented. Others, like unauthorized or busy, can change.
-        const bool absent = e.status == 0xc4 || e.status == 0xc6 || e.status == 0xd1;
-        if (absent && known && *known == Known::unknown) *known = Known::no;
-        return false;
+        return e.status == 0xc4 || e.status == 0xc6 || e.status == 0xd1 ? Known::no : Known::unknown;
     }
     // A service that doesn't know about targets accepts any, and then doesn't name it.
-    if (known && client.TargetNamed()) *known = Known::yes;
-    if (target == obexFilesTarget && client.TargetNamed()) {
+    const bool named = client.TargetNamed();
+    if (named && target == obexSyncMlTarget) phone.can.sync = Known::yes;
+    if (named && target == obexFilesTarget) {
+        phone.can.files = Known::yes;
         try {
             ReadCapability(client.Get("x-obex/capability"), phone);
         } catch (const ObexRefusal&) {
         }
     }
     client.Finish();
-    return true;
+    return named ? Known::yes : Known::unknown;
 }
 
 }  // namespace frondSync

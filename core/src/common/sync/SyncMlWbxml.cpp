@@ -66,42 +66,56 @@ WbxmlNode EncodeNode(const SyncMlNode& node, bool deviceInfo = false) {
     return result;
 }
 
-void DecodeDevInf(const WbxmlNode& node, std::string& xml) {
+// The XML so far. A short document can repeat its string table into a very long one.
+class Output {
+   public:
+    std::string xml;
+    unsigned devInfs{0};  // how many more to try
+
+    void Add(std::string_view text) {
+        if (text.size() > maxBytes - xml.size()) throw std::runtime_error("The device sent too much sync data.");
+        xml += text;
+    }
+    void Escape(const std::string& text) {
+        // In pieces, as escaping makes it up to six times longer.
+        for (size_t at = 0; at < text.size(); at += 4096) Add(EscapeXml(text.substr(at, 4096)));
+    }
+    void Open(std::string_view name) { Add("<"), Add(name), Add(">"); }
+    void Close(std::string_view name) { Add("</"), Add(name), Add(">"); }
+
+   private:
+    static constexpr size_t maxBytes = 16u << 20;
+};
+
+void DecodeDevInf(const WbxmlNode& node, Output& out) {
     const auto name = Name(node.tag, dev);
     if (node.page || name.empty()) return;  // an extension
-    xml += '<';
-    xml += name;
-    xml += '>';
-    xml += EscapeXml(node.text);
-    for (const auto& child : node.children) DecodeDevInf(child, xml);
-    xml += "</";
-    xml += name;
-    xml += '>';
+    out.Open(name);
+    out.Escape(node.text);
+    for (const auto& child : node.children) DecodeDevInf(child, out);
+    out.Close(name);
 }
 
-void DecodeNode(const WbxmlNode& node, std::string& xml, bool devInf) {
+void DecodeNode(const WbxmlNode& node, Output& out) {
     const auto name = node.page == 0 ? Name(node.tag, sync) :
                       node.page == 1 ? Name(node.tag, meta) : std::string_view{};
     if (name.empty()) throw std::runtime_error("Unknown SyncML WBXML token.");
-    xml += '<';
-    xml += name;
-    xml += '>';
+    out.Open(name);
     // The embedded DevInf is a separate WBXML document, which the merge doesn't use.
     const bool binaryDocument = name == "Data" && node.opaque && !node.text.empty() &&
                                 uint8_t(node.text.front()) < 4;
     if (!binaryDocument) {
-        xml += EscapeXml(node.text);
-    } else if (devInf) {
+        out.Escape(node.text);
+    } else if (out.devInfs) {
+        --out.devInfs;
         WbxmlNode root;
         std::string error;
         if (DecodeWbxml(reinterpret_cast<const uint8_t*>(node.text.data()), node.text.size(), root, error) &&
             !root.page && Name(root.tag, dev) == "DevInf")
-            DecodeDevInf(root, xml);
+            DecodeDevInf(root, out);
     }
-    for (const auto& child : node.children) DecodeNode(child, xml, devInf);
-    xml += "</";
-    xml += name;
-    xml += '>';
+    for (const auto& child : node.children) DecodeNode(child, out);
+    out.Close(name);
 }
 
 }  // namespace
@@ -119,9 +133,10 @@ std::string DecodeSyncMlWbxml(const std::vector<uint8_t>& bytes, bool devInf) {
     std::string error;
     if (!DecodeWbxml(bytes.data(), bytes.size(), root, error) || root.page || Name(root.tag, sync) != "SyncML")
         throw std::runtime_error("Could not decode SyncML: " + error);
-    std::string xml;
-    DecodeNode(root, xml, devInf);
-    return xml;
+    Output out;
+    if (devInf) out.devInfs = 4;  // a phone has one
+    DecodeNode(root, out);
+    return std::move(out.xml);
 }
 
 }  // namespace frondSync

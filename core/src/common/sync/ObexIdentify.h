@@ -6,11 +6,14 @@
 namespace frondSync {
 
 // Asks one OBEX service what it is, without writing anything on either side. Connects to target, reads the capability
-// object if this is the files service, and disconnects. Returns whether the phone accepted the target.
+// object if this is the files service, and disconnects. The link is closed after a refusal too.
 //
-// A refusal is an answer. The sync and files capabilities become yes only if the phone names the target in its reply
-// or lists the service, and no only if it says it has no such target. A broken link or a bad reply throws, and
-// phone keeps what was learned before it. Check client.Reusable() before the next job.
-bool IdentifyObex(ObexClient& client, std::string_view target, PhoneIdentity& phone);
+// Returns whether this service has the target: yes if it names it in its reply, no if it says it has no such target,
+// and unknown if it refuses for another reason or takes it without naming it. Each USB interface or Bluetooth channel
+// is its own service, so a no here leaves phone as it was. A yes, or a service the phone lists, goes in phone.can.
+//
+// A broken link or a bad reply throws, and phone keeps what was learned before it. Check client.Reusable() before the
+// next job.
+Known IdentifyObex(ObexClient& client, std::string_view target, PhoneIdentity& phone);
 
 }  // namespace frondSync

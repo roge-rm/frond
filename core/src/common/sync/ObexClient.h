@@ -71,7 +71,7 @@ class ObexLink {
     // the polling, and never waits.
     virtual void Closing() {}
 
-    // Releases the service after the phone answered the Disconnect. Not called after a failure, so a link also
+    // Releases the service after the phone answered the Disconnect or refused the Connect. Not called after a failure, so a link also
     // cleans up in its destructor.
     virtual Transfer Close(unsigned timeoutMs) = 0;
 
@@ -198,19 +198,19 @@ class ObexClient {
         try {
             link.Closing();
             Check(Exchange(Request(0x81)), 0xa0);
-            Usable();
-            Ready(link.Close(timeoutMs));
+            CloseLink();
         } catch (...) {
             spent = true;
             throw;
         }
-        state = State::closed;
     }
 
-    // Disconnects after a finished job. If that fails the job still counts and only Reusable changes.
+    // Disconnects after a finished job, or only closes the link after a refused Connect. If that fails the job still
+    // counts and only Reusable changes.
     void Finish() {
         try {
-            Disconnect();
+            if (state == State::open) CloseLink();
+            else Disconnect();
         } catch (const std::exception&) {
         }
     }
@@ -238,6 +238,14 @@ class ObexClient {
     void Connected() const {
         Usable();
         if (state != State::connected) throw std::runtime_error("The phone isn't connected.");
+    }
+
+    void CloseLink() {
+        Usable();
+        spent = true;
+        Ready(link.Close(timeoutMs));
+        spent = false;
+        state = State::closed;
     }
 
     // Reads a reply's contents. The client is spent if that throws.

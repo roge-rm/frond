@@ -10,6 +10,7 @@ namespace {
 
 constexpr std::string_view type = "application/vnd.syncml+wbxml";
 constexpr unsigned maxMessages = 8;  // from the phone
+constexpr size_t maxStores = 64, maxFormats = 32;
 
 std::string Element(const char* name, const std::string& text) {
     return std::string("<") + name + ">" + EscapeXml(text) + "</" + name + ">";
@@ -24,19 +25,31 @@ std::string Header(const std::string& session, unsigned message, const std::stri
 }
 std::string Bare(const std::string& name) { return name.compare(0, 2, "./") == 0 ? name.substr(2) : name; }
 
-PhoneStore& Find(PhoneIdentity& phone, std::string PhoneStore::*field, const std::string& name) {
+PhoneStore& Asked(PhoneIdentity& phone, const std::string& name) {
     auto& list = phone.can.storeList;
-    const auto at = std::find_if(list.begin(), list.end(), [&](const PhoneStore& s) { return Bare(s.*field) == Bare(name); });
+    const auto at = std::find_if(list.begin(), list.end(), [&](const PhoneStore& s) { return Bare(s.asked) == Bare(name); });
     if (at != list.end()) return *at;
     list.emplace_back();
-    list.back().*field = name;
+    list.back().asked = name;
     return list.back();
+}
+
+// The store a DevInf entry is about, by the phone's name for it or, if it never gave one, the name asked for.
+PhoneStore& Listed(PhoneIdentity& phone, const std::string& name) {
+    auto& list = phone.can.storeList;
+    const auto bare = Bare(name);
+    for (auto& s : list)
+        if (!s.name.empty() && Bare(s.name) == bare) return s;
+    for (auto& s : list)
+        if (s.name.empty() && Bare(s.asked) == bare) return s;
+    return list.emplace_back();
 }
 
 void ReadFormats(const SyncMlNode& store, const char* preferred, const char* others, std::vector<PhoneFormat>& out) {
     out.clear();
     for (const char* name : {preferred, others})
         for (const auto& c : store.children) {
+            if (out.size() == maxFormats) return;
             const PhoneFormat format{c.Text("CTType"), c.Text("VerCT")};
             if (c.name != name || format.type.empty()) continue;
             if (std::none_of(out.begin(), out.end(), [&](const auto& f) { return f.type == format.type && f.version == format.version; }))
@@ -52,12 +65,15 @@ void ReadDevInf(const SyncMlNode& info, PhoneIdentity& phone) {
     set(phone.model, "Mod");
     set(phone.software, "FwV");
     set(phone.software, "SwV");
-    set(phone.serial, "DevID");
+    set(phone.deviceId, "DevID");
+    size_t count = 0;
     for (const auto& c : info.children) {
         const auto name = c.Text("SourceRef");
         if (c.name != "DataStore" || name.empty()) continue;
+        if (++count > maxStores) break;
         phone.can.stores = Known::yes;
-        auto& store = Find(phone, &PhoneStore::name, name);
+        auto& store = Listed(phone, name);
+        store.name = name;
         store.present = Known::yes;
         ReadFormats(c, "Rx-Pref", "Rx", store.receives);
         ReadFormats(c, "Tx-Pref", "Tx", store.sends);
@@ -80,7 +96,7 @@ void ReadDevInf(const SyncMlNode& info, PhoneIdentity& phone) {
 
 // Reads one message from the phone. True if it came with a DevInf.
 bool ReadMessage(const SyncMlNode& body, const SyncMlDiscovery& request, bool first, PhoneIdentity& phone, bool& refused) {
-    std::vector<const SyncMlNode*> infos;
+    const SyncMlNode* info = nullptr;  // the first that can be read
     SyncMlNode text;
     for (const auto& c : body.children) {
         if (c.name == "Status") {
@@ -91,7 +107,7 @@ bool ReadMessage(const SyncMlNode& body, const SyncMlDiscovery& request, bool fi
             if (command != "Alert" || !first) continue;
             for (size_t i = 0; i < request.stores.size(); ++i) {
                 if (c.Text("CmdRef") != std::to_string(i + 1)) continue;
-                auto& store = Find(phone, &PhoneStore::asked, request.stores[i].name);
+                auto& store = Asked(phone, request.stores[i].name);
                 if (code == "200") store.present = Known::yes;
                 if (code == "404") store.present = Known::no;
                 if (store.present != Known::unknown) phone.can.stores = Known::yes;
@@ -100,20 +116,20 @@ bool ReadMessage(const SyncMlNode& body, const SyncMlDiscovery& request, bool fi
             // The phone's own Alert for a store says what it calls it.
             const auto target = Bare(c.Text("Item/Target/LocURI")), source = c.Text("Item/Source/LocURI");
             for (const auto& s : request.stores)
-                if (Bare(s.name) == target && !source.empty()) Find(phone, &PhoneStore::asked, s.name).name = source;
+                if (Bare(s.name) == target && !source.empty()) Asked(phone, s.name).name = source;
         } else if (c.name == "Put" || c.name == "Results") {
             for (const auto& item : c.children) {
                 const auto* data = item.name == "Item" ? item.Find("Data") : nullptr;
-                if (!data) continue;
+                if (info || !data) continue;
                 std::string error;
-                if (const auto* info = data->Find("DevInf")) infos.push_back(info);
-                else if (ParseSyncMlXml(data->text, text, error) && text.name == "DevInf") infos.push_back(&text);
+                info = data->Find("DevInf");
+                if (!info && ParseSyncMlXml(data->text, text, error) && text.name == "DevInf") info = &text;
             }
         }
     }
     // After the Alerts, as it uses the phone's names.
-    for (const auto* info : infos) ReadDevInf(*info, phone);
-    return !infos.empty();
+    if (info) ReadDevInf(*info, phone);
+    return info;
 }
 
 void Exchange(ObexClient& client, const SyncMlDiscovery& request, PhoneIdentity& phone) {
@@ -150,7 +166,12 @@ void Exchange(ObexClient& client, const SyncMlDiscovery& request, PhoneIdentity&
 }  // namespace
 
 void DiscoverStoresByStartingSync(ObexClient& client, const SyncMlDiscovery& request, PhoneIdentity& phone) {
-    client.Connect(obexSyncMlTarget);
+    try {
+        client.Connect(obexSyncMlTarget);
+    } catch (const ObexRefusal&) {
+        client.Finish();
+        throw;
+    }
     try {
         Exchange(client, request, phone);
     } catch (...) {

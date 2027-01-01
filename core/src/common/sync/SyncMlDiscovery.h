@@ -20,7 +20,10 @@ struct SyncMlDiscovery {
 // It gets no profile, so nothing changes on our side. No record is sent or accepted either way. The phone shows
 // that it's syncing, and may ask for permission, log a failed sync or keep notes of its own about it. The stock Nokias
 // kept their anchors: a sync after this was still an ordinary one. That isn't known for other phones.
-// A stock 9500 refused the second sync after this when it came within 2 s of the first, and took it after 4 s.
+//
+// If this or a later sync throws an ObexRefusal with status 0xd0, the phone may only be busy, so try again after a few
+// seconds. A stock 9500 did that to a sync 2 s after another one, and took it after 4 s. A phone that doesn't take
+// this computer's name gives the same status every time.
 //
 // Adds what it learns to phone. Anything the phone doesn't answer stays unknown, including stores it has but weren't
 // asked for. A stock Nokia that has already synced with this computer name only says which stores it has. Throws if the
