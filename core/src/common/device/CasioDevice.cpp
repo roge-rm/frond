@@ -1,4 +1,5 @@
 #include "CasioDevice.h"
+#include "CasioPim.h"
 
 #include <algorithm>
 #include <numeric>
@@ -142,7 +143,7 @@ struct Wil {
         auto n = get16(b, 2);
         // Casio echoes the request sums. They do not cover the reply data.
         if (b[0] != 0x11 || !std::equal(frame.begin() + 4, frame.begin() + 10, b.begin() + 4) ||
-            n < 18 || n > 4096) return {Code::badData};
+            n < 18 || (cmd != 0x106 && n > 4096)) return {Code::badData};
         b.resize(n);
         return transfer(b.data() + 10, n - 10, false);
     }
@@ -163,6 +164,8 @@ class Casio : public Session {
         info.family = Family::casio;
         info.maker = "Casio";
         capabilities.files = true;
+        for (auto kind : {PimKind::contacts, PimKind::calendar, PimKind::tasks})
+            capabilities.pim.push_back({kind, !ReadOnly(), !ReadOnly(), true});
         return {};
     }
     void DoWake() override { wil.link->Wake(); }
@@ -174,6 +177,28 @@ class Casio : public Session {
             wil.link->Close();
         }
         return err;
+    }
+
+    Result<JobReport> organise(const SyncRequest& request, const JobControl& control, bool preview) {
+        auto start = wil.link->NowNs();
+        auto poll = [&] {
+            if (Cancelled()) throw Error{Code::cancelled};
+            if (control.deadlineMs && (wil.link->NowNs() - start) / 1000000 >= control.deadlineMs)
+                throw Error{Code::timedOut};
+        };
+        casio::Store store{[&](uint16_t cmd, const Bytes& args, Bytes& b) {
+            if ((cmd == 0x107 || cmd == 0x108) && (preview || ReadOnly())) return Error{Code::refused};
+            return Usable() ? call(cmd, args, b) : Error{Code::disconnected};
+        }};
+        casio::Organiser job(std::move(store), request, control, JudgeFor(request, control), poll);
+        return job.run(preview, SyncKinds(request));
+    }
+
+    Result<JobReport> DoPreviewSync(const SyncRequest& request, const JobControl& control) override {
+        return organise(request, control, true);
+    }
+    Result<JobReport> DoSync(const SyncRequest& request, const JobControl& control) override {
+        return organise(request, control, false);
     }
 
     Error close(uint16_t cmd, const Bytes& handle, Error status) {

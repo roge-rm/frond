@@ -29,6 +29,11 @@ struct Be300Board : MipsBus {
         else asic[0x1324] &= ~16u;
         interrupt(7, (asic[0x1324] & asic[0x132c]) != 0);
     }
+    // EP1 is empty after a full poll interval. usb.dll acknowledges the old event just after its command.
+    void usbSent() {
+        asic[0x1454] |= 16;
+        dockClocks = 0;
+    }
     // COM7 bulk OUT uses the receive FIFO. EP1 bulk IN uses the RAM DMA ring.
     void usbPoll() {
         if (!(asic[0x1308]&1) || asic[0x14d8]) return;
@@ -97,7 +102,7 @@ struct Be300Board : MipsBus {
     Be300Cf cf;
     // nk 800a9810 checks bit 1 for a card change and bit 0 for ATA.
     void cfIrq() {
-        asic[0xa03c] = (asic[0xa03c] & 2) | (cf.link ? cf.link->irq() : cf.camera.inserted ? cf.camera.irq : cf.ata.Irq());
+        asic[0xa03c] = (asic[0xa03c] & 2) | (cf.link ? cf.link->irq() : cf.camera.inserted ? cf.camera.irq : !cf.busy() && cf.ata.Irq());
         interrupt(0, asic[0xa03c] != 0);
     }
     template<class Blocks>
@@ -139,6 +144,70 @@ struct Be300Board : MipsBus {
         interrupt(0,true);
     }
 
+    // Two PClocks per bus clock. Uncached RAM waits include bus turnaround,
+    // estimated from FrondBench word transfers on a BE-300. Later words
+    // use a single bus clock. ASIC waits use the stock IO0SPEEDREG settings.
+    static constexpr Costs stalls{
+        16 << 20, 0x0a000000, 0x300000,
+        36, 36, 12,  // Instruction and data refills, write-back
+        30, 2,       // Uncached RAM reads
+        22, 26, 50,  // ASIC reads and writes
+        40, 0, 16,   // TLB refill, multiply, uncached RAM store
+        4, 5,        // Changes and replacements in mapped pointer chains
+        6,           // Index invalidation, estimated from single and bulk page commits
+        40,          // General exception entry, estimated as for a TLB refill
+        true, true}; // Jumps between mapped and direct segments, subword store overlap
+    // Data moves on the command and only the busy bits wait. Drawing and the RAM to
+    // display DMA are fitted, in PClocks per pixel of the whole rectangle. The NAND
+    // times are estimates from the Samsung K9F2808U0B datasheet, not measurements.
+    struct Times {
+        unsigned fill = 6, copy = 11, glyph = 29, line = 21;
+        unsigned programUs = 200, eraseUs = 2000, readUs = 10, byteNs = 50;
+        unsigned resetUs = 5, resetProgramUs = 10, resetEraseUs = 500;
+    } times;
+    // PClocks left, always under a second. A page read only delays the DMA that follows it.
+    uint64_t drawBusy{}, lineBusy{}, nandBusy{}, dmaBusy{}, readBusy{};
+    void clearBusy() {
+        drawBusy = lineBusy = nandBusy = dmaBusy = readBusy = 0;
+        if (cf.program) {
+            cf.program = 0;
+            cfIrq();
+        }
+    }
+    // The drivers wait before each command. One that comes early runs after the work
+    // still pending, and the cap keeps a guest that never waits inside the saved range.
+    uint64_t queued(uint64_t busy, uint64_t clocks) const {
+        return std::min<uint64_t>(busy + clocks, units.hz - 1);
+    }
+    void spend(uint64_t clocks) {
+        if (auto busy = cf.busy()) {
+            cf.program -= std::min(busy, clocks);
+            if (!cf.program) cfIrq();
+        }
+        for (auto busy : {&drawBusy, &lineBusy, &nandBusy, &dmaBusy, &readBusy})
+            *busy -= std::min(*busy, clocks);
+    }
+    // Pending work goes on while the CPU hibernates and only the RTC counts.
+    void forwardTicks(uint64_t ticks) {
+        units.forwardTicks(ticks);
+        spend(std::min<uint64_t>(ticks, 32768) * units.hz / 32768);
+    }
+    bool wakeAlarm(MipsCpu& cpu) {
+        auto ticks = units.alarmTicks();
+        if (!units.wakeAlarm(cpu)) return false;
+        spend(std::min<uint64_t>(ticks, 32768) * units.hz / 32768);
+        return true;
+    }
+    uint64_t nandClocks(unsigned us) const {
+        return (uint64_t(us) * units.hz + 999999) / 1000000;
+    }
+    uint64_t pollClocks(uint32_t pa) const override {
+        if (pa == 0x0a000234 && !load(&asic[0x234], 4)) return drawBusy;
+        if (pa == 0x0a00a440 && load(&asic[0xa440], 4) == 1) return nandBusy;
+        if (pa == 0x0a001cd0 && !load(&asic[0x1cd0], 4)) return dmaBusy;
+        return 0;
+    }
+
     Be300Board() {
         units.gpio(10, false);
         units.gpio(0, false);
@@ -148,6 +217,7 @@ struct Be300Board : MipsBus {
         asic[0x3c4] = 1;  // Codec ready
         asic[0xa008] = 2;  // CF empty
         asic[0xa440] = 1;  // NAND ready
+        costs = &stalls;
     }
 
     static uint64_t load(const uint8_t* p, unsigned n) {
@@ -159,34 +229,25 @@ struct Be300Board : MipsBus {
         while (n--) { *p++ = v; v >>= 8; }
     }
 
-#if FROND_BE300_NAND_TIMING
-    // Probe only. The transfer itself is immediate and pending waits are local to a run.
-    unsigned nandProgramUs{}, nandEraseUs{}, nandReadUs{}, nandByteNs{};
-    uint64_t nandBusy{}, readBusy{}, dmaBusy{};
-    uint64_t nandClocks(unsigned us) const {
-        return (uint64_t(us) * units.hz + 999999) / 1000000;
-    }
-    uint64_t nandPollClocks(uint32_t pa) const override {
-        if (pa == 0x0a00a440 && load(&asic[0xa440], 4) == 1) return nandBusy;
-        if (pa == 0x0a001cd0 && !load(&asic[0x1cd0], 4)) return dmaBusy;
-        return 0;
-    }
-#endif
     void latch(uint8_t byte) {
         if (asic[0xa414] == 3) {
             if (raw.size() == 528 * 32768) {
                 auto p = raw.data() + page * 528;
                 if (byte == 0x10 && command == 0x80 && addressBytes == 3) {
-#if FROND_BE300_NAND_TIMING
-                    if (timeNand) nandBusy = nandClocks(nandProgramUs);
-#endif
+                    nandBusy = queued(nandBusy, nandClocks(times.programUs));
                     for (unsigned i = 0; i < 528; ++i) p[i] &= buffer[i];
                 }
                 if (byte == 0xd0 && command == 0x60 && addressBytes == 2) {
-#if FROND_BE300_NAND_TIMING
-                    if (timeNand) nandBusy = nandClocks(nandEraseUs);
-#endif
+                    nandBusy = queued(nandBusy, nandClocks(times.eraseUs));
                     std::memset(raw.data() + (page & ~31u) * 528, 255, 32 * 528);
+                }
+                // A reset cuts the wait to the datasheet's 5, 10 or 500 us maximum. Only
+                // an erase has more than a program left. A second reset does nothing.
+                if (byte == 0xff && command != 0xff) {
+                    auto left = nandClocks(!nandBusy ? times.resetUs : nandBusy > nandClocks(times.programUs)
+                        ? times.resetEraseUs : times.resetProgramUs);
+                    nandBusy = nandBusy ? std::min(nandBusy, left) : left;
+                    readBusy = 0;
                 }
             }
             command = byte;
@@ -199,10 +260,7 @@ struct Be300Board : MipsBus {
                 page = address >> 8 & 32767;
                 column = (address & 255) + (command == 0x50 ? 512 : command == 1 ? 256 : 0);
                 std::memset(buffer, 255, sizeof buffer);
-#if FROND_BE300_NAND_TIMING
-                if (timeNand) readBusy = (command == 0 || command == 1 || command == 0x50) ?
-                    nandClocks(nandReadUs) : 0;
-#endif
+                readBusy = command == 0 || command == 1 || command == 0x50 ? nandClocks(times.readUs) : 0;
                 if (command != 0x80 && raw.size() == 528 * 32768)
                     std::memcpy(buffer, raw.data() + page * 528, sizeof buffer);
             }
@@ -352,13 +410,10 @@ struct Be300Board : MipsBus {
 #else
         if (!batchSilent || waveActive()) end = beforeSample(remaining);
 #endif
-#if FROND_BE300_POLL
-        if (copyBusy) end = std::min(end, copyBusy);
-#endif
-#if FROND_BE300_NAND_TIMING
-        if (nandBusy) end = std::min(end, nandBusy);
-        if (dmaBusy) end = std::min(end, dmaBusy);
-#endif
+        if (drawBusy | lineBusy | nandBusy | dmaBusy)
+            for (auto busy : {drawBusy, lineBusy, nandBusy, dmaBusy})
+                if (busy) end = std::min(end, busy);
+        if (auto busy = cf.busy()) end = std::min(end, busy);
         if (watchdog) end = std::min(end, watchdog);
         if (down) {
             unsigned period = units.hz * 9 / 200;
@@ -368,12 +423,8 @@ struct Be300Board : MipsBus {
         return std::min<uint64_t>(end - 1, units.clockBudget(cpu, batchSilent));
     }
     bool quiet(const MipsCpu& cpu, unsigned clocks) const {
-#if FROND_BE300_POLL
-        if (copyBusy && clocks >= copyBusy) return false;
-#endif
-#if FROND_BE300_NAND_TIMING
-        if ((nandBusy && clocks >= nandBusy) || (dmaBusy && clocks >= dmaBusy)) return false;
-#endif
+        for (auto busy : {drawBusy, lineBusy, nandBusy, dmaBusy, cf.busy()})
+            if (busy && clocks >= busy) return false;
 #if defined(__GNUC__) || defined(__clang__)
         bool group = __builtin_expect(batchSilent && !waveActive(), true);
 #else
@@ -395,6 +446,7 @@ struct Be300Board : MipsBus {
             // The compare timer keeps running while the CPU sleeps.
             auto clocksToTick = uint32_t(cpu.cp0.reg[11] - cpu.cp0.reg[9]);
             if (clocksToTick > 8192) clocksToTick = 8192;
+            if (auto busy = cf.busy()) clocksToTick = std::min<uint64_t>(clocksToTick, (busy + 15) / 16);
             // The BE-300 divider is two after the alarm wake, 16 PClocks per MasterOut tick.
             unsigned wait = clocksToTick ? clocksToTick * 16 : 16;
             cpu.cost.cycles += wait;
@@ -402,13 +454,7 @@ struct Be300Board : MipsBus {
             clocks += wait;
             sample(wait);
         }
-#if FROND_BE300_POLL
-        copyBusy -= std::min<uint64_t>(copyBusy, clocks);
-#endif
-#if FROND_BE300_NAND_TIMING
-        for (auto pending : {&nandBusy, &dmaBusy, &readBusy})
-            *pending -= std::min<uint64_t>(*pending, clocks);
-#endif
+        if (drawBusy | lineBusy | nandBusy | dmaBusy | readBusy | cf.program) spend(clocks);
         if (cf.link && (asic[0xa000]&1) && cf.link->advance(clocks,units.hz)) cfIrq();
         if (cf.camera.inserted && (asic[0xa000]&1) && cf.camera.advance(clocks,units.hz)) cfIrq();
         sound(clocks);
@@ -423,12 +469,7 @@ struct Be300Board : MipsBus {
         }
         if (resetRequested) {
             resetRequested = false;
-#if FROND_BE300_POLL
-            copyBusy = 0;
-#endif
-#if FROND_BE300_NAND_TIMING
-            nandBusy = dmaBusy = readBusy = 0;
-#endif
+            clearBusy();
             units.resetCpu(cpu);
         }
     }
@@ -444,12 +485,7 @@ struct Be300Board : MipsBus {
     void restart(MipsCpu& cpu, bool reset) {
         uint64_t pins{};
         units.read(0xf000144,2,pins);
-#if FROND_BE300_POLL
-        if (reset) copyBusy = 0;
-#endif
-#if FROND_BE300_NAND_TIMING
-        if (reset) nandBusy = dmaBusy = readBusy = 0;
-#endif
+        if (reset) clearBusy();
         units.restart(cpu,reset);
         if (reset && dock) {
             uart = {};
@@ -541,14 +577,6 @@ struct Be300Board : MipsBus {
             ? load(&asic[frame + 512*y + 2*x], 2) : 0;
     }
 
-#if FROND_BE300_POLL
-    // Probe only. Pixels move immediately, the busy interval is local to this run.
-    unsigned copyPixelClocks{};
-    uint64_t copyBusy{};
-    uint64_t pollClocks(uint32_t pa) const override {
-        return pa == 0x0a000234 && !load(&asic[0x234], 4) ? copyBusy : 0;
-    }
-#endif
     void draw() {
         auto reg = [&](unsigned i) { return unsigned(load(&asic[0x200 + i], 2)); };
         unsigned mode = reg(0), w = reg(8), h = reg(12);
@@ -556,9 +584,14 @@ struct Be300Board : MipsBus {
         int dx = mode & 0x400 ? -2 : 2, dy = mode & 0x800 ? -512 : 512;
         asic[0x234] = 0;
         if (!w || w > 256 || !h || h > 2048) return;
-#if FROND_BE300_POLL
-        if ((mode & 3) == 1) copyBusy = uint64_t(copyPixelClocks) * w * h;
-#endif
+        const unsigned rates[] = {times.fill, times.copy, times.glyph, 0};
+        // Estimate the setup time left after CPU overhead on small fills and copies.
+        // Large fills take another bus clock per 16 pixels.
+        const unsigned rate = rates[mode & 3], pixels = w * h;
+        if (rate) {
+            const unsigned burst = (mode & 3) == 0 ? pixels / 16 * 2 : 0;
+            drawBusy = queued(drawBusy, 600 + uint64_t(rate) * pixels + burst);
+        }
         const unsigned bytes = 2*w, left = dx < 0 ? bytes - 2 : 0;
         uint8_t fill[512];
         if ((mode & 3) == 0) {
@@ -632,13 +665,9 @@ struct Be300Board : MipsBus {
         const unsigned n = load(&asic[0x1cd8], 4);
         bool valid = offset <= ram.size() && n <= ram.size() - offset &&
                      column <= 528 && n <= 528 - column;
-#if FROND_BE300_NAND_TIMING
-        if (timeNand && valid && n && !(asic[0x1cd4] & 1)) {
-            uint64_t ns = uint64_t(n) * nandByteNs;
-            dmaBusy = readBusy + ns / 1000000000 * units.hz +
-                (ns % 1000000000 * units.hz + 999999999) / 1000000000;
-        }
-#endif
+        // At most one page, so the product fits.
+        if (valid && n && !(asic[0x1cd4] & 1))
+            dmaBusy = queued(std::max(dmaBusy, readBusy), (uint64_t(n) * times.byteNs * units.hz + 999999999) / 1000000000);
         if (valid) transfer(ram.data() + offset, n, asic[0x1cd4] & 1);
         asic[0x1cd0] = 0;
         asic[0x1cf4] = valid ? 1 : 2;
@@ -647,27 +676,33 @@ struct Be300Board : MipsBus {
     // Fast can group NAND commands and parity, DMA setup and passive ASIC
     // registers. The DMA trigger at 0x1cd0 can change RAM during dispatch.
     static bool quietWord(MipsBus& bus, unsigned pa) {
-#if FROND_BE300_NAND_TIMING || FROND_BE300_READS
-        (void)bus;
-        (void)pa;
-        return false;
-#else
         unsigned a = pa - 0x0a000000u;
         if (a >= 0x10000 || (a & 3)) return false;
         if ((a >= 0xa400 && a <= 0xa4c0) || (a >= 0x1cc0 && a <= 0x1cf4 && a != 0x1cd0) ||
             a == 0x1120 || a == 0x112c || a == 0x1134 || a == 0x1b20 || a == 0x1b10 || a == 0x1b50)
             return static_cast<Be300Board&>(bus).batchSilent;
         return false;
-#endif
+    }
+    // A program, erase, reset or page read changes a wait on this latch write.
+    bool startsNand(uint8_t value) const {
+        return asic[0xa414] == 3 ? value == 0x10 || value == 0xd0 || value == 0xff : asic[0xa414] == 6 && addressBytes == 2;
+    }
+    // Display memory the CPU reads and writes like RAM. Drawing commands finish at once.
+    static uint8_t* picture(MipsBus& bus, unsigned pa, unsigned n) {
+        pa -= 0x0a000000u + frame;
+        return pa <= 0x100000 - n ? static_cast<Be300Board&>(bus).asic.data() + frame + pa : nullptr;
     }
     // NAND data transfers advance the buffer without changing RAM,
     // timers or IRQs. Keep the normal transfer and parity updates.
     static bool quietRead(MipsBus& bus, unsigned pa, unsigned n, uint64_t& value) {
+        if (auto p = picture(bus, pa, n)) return value = load(p, n), true;
         // VR timer period, masks and control stay fixed until written.
         // Leave the live counters and pending interrupts to single steps.
         if (n == 2 && (pa == 0x0f000118 || pa == 0x0f00008c ||
                        pa == 0x0f000046 || pa == 0x0f0000a6) &&
             static_cast<Be300Board&>(bus).batchSilent) return bus.read(pa, n, value);
+        // Leave a busy status to the runner's poll shortcuts.
+        if (pa == 0x0a00a440 && static_cast<Be300Board&>(bus).nandBusy) return false;
         if (n == 4 && quietWord(bus, pa)) return bus.read(pa, n, value);
         return pa == 0x0a00b000 && (n == 1 || n == 2 || n == 4) && bus.read(pa, n, value);
     }
@@ -675,22 +710,19 @@ struct Be300Board : MipsBus {
         return pa - 0x0a00b000u <= 1 && n == 1 && bus.write(pa, n, value);
     }
 
-    // Drawing completes on the command write and only touches ASIC memory.
+    // Drawing only touches ASIC memory.
     static bool quietMappedRead(MipsBus& bus, unsigned pa, unsigned n, uint64_t& value) {
-#if FROND_BE300_POLL
-        if (pa == 0x0a000234 && static_cast<Be300Board&>(bus).copyBusy) return false;
-#endif
+        if (auto p = picture(bus, pa, n)) return value = load(p, n), true;
+        auto& b = static_cast<Be300Board&>(bus);
+        if ((pa == 0x0a000234 && b.drawBusy) || (pa == 0x0a00a440 && b.nandBusy)) return false;
         return n == 4 && (pa == 0x0a000230 || pa == 0x0a000234 || quietWord(bus, pa)) && bus.read(pa, n, value);
     }
     static bool canWriteGlyph(MipsBus&, unsigned pa) {
         return !(pa & 1) && pa - (0x0a000000u + frame) < 0x100000 && (pa & 511) >= 480;
     }
     static bool quietGraphicsWrite(MipsBus& bus, unsigned pa, unsigned n, uint64_t value) {
-#if FROND_BE300_POLL
-        // Start a timed command at an instruction boundary.
-        if (pa == 0x0a000234 && static_cast<Be300Board&>(bus).copyPixelClocks) return false;
-#endif
-        bool reg = n == 4 && !(pa & 3) && pa - 0x0a000200u <= 0x34;
+        // The command at 0x234 starts its wait at an instruction boundary.
+        bool reg = n == 4 && !(pa & 3) && pa - 0x0a000200u < 0x34;
         bool glyph = n == 2 && canWriteGlyph(bus, pa);
         return (reg || glyph) && bus.write(pa, n, value);
     }
@@ -701,35 +733,20 @@ struct Be300Board : MipsBus {
         return true;
     }
     static bool quietDispatchWrite(MipsBus& bus, unsigned pa, unsigned n, uint64_t value) {
-        if (n == 4 && quietWord(bus, pa)) return bus.write(pa, n, value);
+        if (auto p = picture(bus, pa, n)) return store(p, n, value), true;
+        if (n == 4 && quietWord(bus, pa))
+            return !(pa == 0x0a00a420 && static_cast<Be300Board&>(bus).startsNand(value)) && bus.write(pa, n, value);
         return n == 1 ? quietWrite(bus, pa, n, value) : quietGraphicsWrite(bus, pa, n, value);
     }
 
-#if FROND_BE300_SDRAM
-#if FROND_BE300_READS
-    bool ramReadTiming{}, ioReadTiming{};
-    unsigned readStall(uint32_t pa, unsigned bytes) const override {
-        // Stock 32-bit bus, two PClocks per VTClock. Count the last word touched.
-        unsigned extra = ((pa & 3) + bytes - 1) / 4;
-        if (ramReadTiming && uint64_t(pa) + bytes <= ram.size())
-            return 2 * (2 + 2 + extra);  // TRCD and CAS, consecutive SDRAM beats.
-        if (ioReadTiming && pa >= 0x0a000000 && uint64_t(pa) + bytes <= 0x0a000000 + asic.size())
-            // IO0SPEEDREG 0x1242. Assume IORDY, overlap the final two hold clocks.
-            return 2 * (3 + 3 + 5 + 13 * extra);
-        return 0;
+    unsigned waitCycles(Access, uint32_t pa, unsigned bytes) override {
+        // CF reads on a BE-300 take about 150 us extra per sector. Spread this
+        // over the PIO transfers in either direction, on top of the ASIC waits.
+        if (pa - 0x0a00c000u >= 0x1000 || bytes > 8 || !cf.bus.sectors || !(asic[0xa000] & 1)) return 0;
+        unsigned reg = Be300Cf::ataRegister(pa - 0x0a000000);
+        return reg == 0 || reg == 8 || reg == 9 ? 48 * bytes : 0;
     }
-#endif
-    FillCost fillCost() const override {
-        return [](const MipsBus& bus, Access kind, uint32_t pa, unsigned bytes, uint32_t config) {
-            if (uint64_t(pa) + bytes > static_cast<const Be300Board&>(bus).ram.size()) return 0u;
-            // Stock SDRAMCNTREG 0x2642 and SDRAMMODEREG 0x29. Two PClocks per VTClock.
-            // Assume a 32-bit bus, consecutive beats and the requested instruction first.
-            bool streaming = kind == Fetch && !(config >> 31);
-            unsigned beats = streaming ? 1 : bytes / 4;
-            return 2 * (2 + 2 + beats - 1);  // ACT to READ, CAS, remaining beats.
-        };
-    }
-#endif
+
     FlatRam flatRam() override { return {ram.data(), unsigned(ram.size()), true}; }
     const uint8_t* direct(uint32_t a, unsigned n) const override {
         return uint64_t(a) + n <= ram.size() ? ram.data() + a : nullptr;
@@ -764,21 +781,16 @@ struct Be300Board : MipsBus {
                 return true;
             }
             if (a >= 0xc000 && (a < 0xe000 || (cf.camera.inserted && a < 0xe42e)) && cf.occupied()) {
-                v = cf.access(a,n,false,0,asic[0xa000] & 1);
+                v = cf.access(a,n,false,0,asic[0xa000] & 1,units.hz);
                 cfIrq();
             } else if (a == 0xb000) {
                 uint8_t data[8]{};
                 transfer(data, n, false);
                 v = load(data, n);
-            } else if (a == 0xa420 && command == 0x70) v = status;
+            } else if (a == 0xa420 && command == 0x70) v = nandBusy ? status & ~0x40u : status;
             else v = load(&asic[a], n);
-#if FROND_BE300_POLL
-            if (a == 0x234 && copyBusy) v |= 1;
-#endif
-#if FROND_BE300_NAND_TIMING
+            if ((a == 0x234 && drawBusy) || (a == 0xa00 && lineBusy) || (a == 0x1cd0 && dmaBusy)) v |= 1;
             if (a == 0xa440 && nandBusy) v &= ~1ull;
-            if (a == 0x1cd0 && dmaBusy) v |= 1;
-#endif
             if (a == 0x300) v = (v & ~0x3c00u) | (down ? 0x2000 : (v & 2) ? 0x1000 : 0x400);
             if (a == 0xa008 && (cf.camera.irq || (cf.link && cf.link->irq()))) v &= ~uint64_t(1);
             if (a == 0x1b10) v |= 0x40;  // No PC Card jacket (nk 8007b134)
@@ -804,7 +816,7 @@ struct Be300Board : MipsBus {
                 return true;
             }
             if (a >= 0xc000 && (a < 0xe000 || (cf.camera.inserted && a < 0xe42e)) && cf.occupied()) {
-                cf.access(a,n,true,v,asic[0xa000] & 1);
+                cf.access(a,n,true,v,asic[0xa000] & 1,units.hz);
                 cfIrq();
                 return true;
             }
@@ -822,6 +834,11 @@ struct Be300Board : MipsBus {
                 interrupt(8,false);
             }
             if (a == 0x9a0 && !(v & 1)) buzzerPhase = 0;
+            if (a == 0xa000 && !(v & 1) && cf.program) {
+                cf.ata = {};
+                cf.program = 0;
+                cfIrq();
+            }
             powerWrite(a, v);
             if (a == 0x304) {
                 asic[a] &= ~v;
@@ -839,7 +856,7 @@ struct Be300Board : MipsBus {
             if (dock && asic[0x8010] == 12 && a >= 0x1300 && a < 0x1500) {
                 if (a == 0x1490) {
                     if (v & 1) asic[0x146c] |= 8;
-                    if (v & 4) asic[0x1454] |= 16;
+                    if (v & 4) usbSent();
                     if (v & 16) asic[0x1324] |= 8;
                     asic[a] = 0;
                 }
@@ -850,7 +867,7 @@ struct Be300Board : MipsBus {
                     unsigned size = asic[0x131c];
                     if (size <= 64 && offset <= ram.size()-size) {
                         for (unsigned i=0;i<size;++i) dock->byte(ram[offset+i],true);
-                        asic[0x1454] |= 16;  // EP1 packet sent, let usb.dll queue the next one.
+                        usbSent();
                         asic[0x1324] |= 2;
                     }
                     asic[0x130c] = 0;
@@ -862,7 +879,8 @@ struct Be300Board : MipsBus {
             if (a == 8 || (a >= 0x10 && a < 0x50)) updateInterrupts();
             if (a == 0xa0c8 && (asic[0xa0c4] & 4) && v == 10) resetRequested = true;
             if (a == 0xa0c0) asic[0xa0c1] = 0x71;
-            if (a == 0x300 && (v & 0x1e) == 10) {
+            // Bits 1 and 2 start the two conversions with the converter on in bit 3. gwes uses 2.
+            if (a == 0x300 && ((v & 0x1e) == 10 || (v & 0x1e) == 12)) {
                 asic[0x304] |= 0x40;
                 inputIrq();
             }
@@ -871,8 +889,10 @@ struct Be300Board : MipsBus {
                 unsigned src = load(&asic[0xa10],4) & 0x1fffffff;
                 unsigned dst = load(&asic[0xa14],4);
                 uint64_t size = load(&asic[0xa08],4)*4;
-                if (src+size <= ram.size() && dst+size <= asic.size()-frame)
+                if (src+size <= ram.size() && dst+size <= asic.size()-frame) {
                     std::memcpy(asic.data()+frame+dst, ram.data()+src, size);
+                    lineBusy = queued(lineBusy, size / 2 * times.line);
+                }
                 asic[a] = 0;
             }
             if (a == 0x234 && (v & 1)) draw();
