@@ -40,21 +40,28 @@ class NokiaBusLink final : public ObexLink {
     Transfer Send(const uint8_t* data, size_t size, unsigned) override {
         receivePolls = 0;
         Transfer result;
-        Wait([&] {
-            const size_t count = std::min<size_t>(usb->packetSize, size - result.size);
+        const bool sent = Wait([&] {
+            const size_t count = std::min<size_t>(usb->outPacketSize, size - result.size);
             const auto answer = port().EpOut(usb->outEndpoint & 15, data + result.size, count);
             if (answer == UsbPacketResult::Stall) return Stalled(result, "The phone stalled OBEX transmit.");
             if (answer == UsbPacketResult::Ack) result.size += count;
             return result.size == size;
+        }, result);
+        // size runs to the end of the request.
+        if (!sent || result.status != Status::done || !usb->zeroLengthPacket || size % usb->outPacketSize) return result;
+        Wait([&] {
+            const auto answer = port().EpOut(usb->outEndpoint & 15, data + size, 0);
+            if (answer == UsbPacketResult::Stall) return Stalled(result, "The phone stalled OBEX transmit.");
+            return answer == UsbPacketResult::Ack;
         }, result);
         return result;
     }
 
     Transfer Receive(uint8_t* data, size_t capacity, unsigned) override {
         Transfer result;
-        // The guest runs between packets, and one limit covers the whole reply.
+        // The guest runs between packets. One limit covers the whole reply, with its zero length packets.
         Wait([&] {
-            unsigned size = std::min<size_t>(usb->packetSize, capacity);
+            unsigned size = std::min<size_t>(usb->inPacketSize, capacity);
             const auto answer = port().EpIn(usb->inEndpoint & 15, data, &size);
             if (answer == UsbPacketResult::Stall) return Stalled(result, "The phone stalled OBEX receive.");
             if (answer != UsbPacketResult::Ack) return false;

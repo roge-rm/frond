@@ -19,7 +19,11 @@ namespace frondSync {
 // A phone's OBEX service over USB, serial or Bluetooth. The caller owns the link and keeps it alive longer than
 // its ObexClient. Cancel may come from any thread. Everything else is called from the one thread that runs the client.
 //
-// Lengths are bytes and times are milliseconds. timeoutMs is the longest one call may take. It is 0 only for a
+// The client calls Open first, and Send, Receive, Closing and Close only while the service is open. It never opens it
+// twice without a Close between. After a failure it makes no more calls.
+//
+// Lengths are bytes and times are milliseconds. timeoutMs is the time allowed for input and output. It isn't a hard
+// limit on returning: Open, Close and cancelled transfers may need a little longer to clean up. It is 0 only for a
 // client made with 0, where the link keeps its own limit.
 //
 // A link moves bytes and never looks for OBEX packets in them. The client uses the length field to put a reply
@@ -41,33 +45,44 @@ class ObexLink {
     };
     virtual ~ObexLink() = default;
 
-    // Makes the service ready, such as by claiming its USB interface and selecting the alternate setting.
+    // Makes the service ready, such as by claiming its USB interface and selecting the alternate setting. Discards
+    // input left over from an earlier session. The client only notices an extra reply when it shares a transfer
+    // with the expected one.
     virtual Transfer Open(unsigned timeoutMs) = 0;
 
-    // Sends up to size bytes, never 0. The client sends the rest if done has a smaller size, but done with 0 is an
-    // error. If the exact count is unknown after a failure, give the most that may have gone out, as the phone may
-    // act on it. A link whose phone needs a zero length packet after a full last one adds it without counting it.
+    // Sends up to size bytes, never 0. size is always everything left of the request. The client sends the rest if
+    // done has a smaller size, but done with 0 is an error. If the exact count is unknown after a failure, give the
+    // most that may have gone out, as the phone may act on it.
+    // A zero length packet is the link's own setting, off unless the phone needs it. Send it only once, after the
+    // whole request, when that ended on a full packet, and don't count it. If it fails, report the full size with
+    // the failure. NokiaUsb.h says which phones need it.
     virtual Transfer Send(const uint8_t* data, size_t size, unsigned timeoutMs) = 0;
 
     // Returns as soon as any bytes are there, without waiting to fill capacity, which is always receiveCapacity.
-    // Over USB, ask for one packet of the endpoint's size at a time. A short packet doesn't end a reply.
-    // A zero length packet is done with 0, and the client keeps waiting. Keep bytes that don't fit for the next call.
+    // Over USB, ask for one packet of the IN endpoint's wMaxPacketSize at a time, which can differ from the OUT
+    // endpoint's. A short packet doesn't end a reply. Keep bytes that don't fit for the next call.
+    // A zero length packet is done with 0, and the client keeps waiting until timeoutMs runs out. With timeoutMs 0
+    // the link must limit how many it returns in a row.
     static constexpr size_t receiveCapacity = 1024;
     virtual Transfer Receive(uint8_t* data, size_t capacity, unsigned timeoutMs) = 0;
 
     // The next request is the OBEX Disconnect. Some phones drop its reply soon after queuing it, so a link that
-    // polls should poll fast from here and others can queue their read before sending.
+    // polls should poll fast from here and others can queue their read before sending. Only queues a read or changes
+    // the polling, and never waits.
     virtual void Closing() {}
 
     // Releases the service after the phone answered the Disconnect. Not called after a failure, so a link also
     // cleans up in its destructor.
     virtual Transfer Close(unsigned timeoutMs) = 0;
 
-    // Makes the running call and all later ones return cancelled. Returns without waiting for that.
+    // Latched: the running call and all later ones return cancelled. Returns without waiting for that. The running
+    // call returns after it has cleaned up, with no transfer still using its buffer. It can also finish just before
+    // the cancel reaches it, so it may return done, or cancelled with all of its bytes.
     virtual void Cancel() = 0;
 };
 
-// The link failed while a request was being sent or answered. The phone may have acted on that request.
+// The link failed while it was opened or closed, or while a request was being sent or answered. The phone may have
+// acted on that request. Also thrown for a request refused because the link failed along with the reply before it.
 struct ObexLinkError : std::runtime_error {
     ObexLinkError(ObexLink::Status status, const std::string& text) : std::runtime_error(text), status(status) {}
     const ObexLink::Status status;
@@ -76,9 +91,15 @@ struct ObexLinkError : std::runtime_error {
 constexpr std::string_view obexSyncMlTarget = "SYNCML-SYNC";
 constexpr std::string_view obexFilesTarget{"\xf9\xec\x7b\xc4\x95\x3c\x11\xd2\x98\x4e\x52\x54\x00\xdc\x9e\x09", 16};
 
-// One request at a time, each answered by one reply. Every failure throws std::runtime_error. A failed link, a
-// malformed reply or a second reply in the same transfer leaves the client unusable, so a late reply is never
-// taken for the answer to a later request.
+// One request at a time, each answered by one reply. Every failure throws std::runtime_error.
+//
+// A request the phone refuses leaves the client usable. The client is spent after any failed Open, Close or
+// Disconnect, any link failure, a malformed reply, a second reply in the same transfer or an object that is too large.
+// It then refuses every call without touching the link, so a late reply is never taken for the answer to a later
+// request. The link has to be reset and given a new client.
+//
+// A whole reply counts even if the link was cancelled, disconnected or failed along with it. That call succeeds and
+// the client is spent. Only Disconnect still throws, as the service can't be closed any more.
 class ObexClient {
    public:
     using Packet = std::vector<uint8_t>;
@@ -88,27 +109,39 @@ class ObexClient {
     ObexClient(const ObexClient&) = delete;
     ObexClient& operator=(const ObexClient&) = delete;
 
+    // Opens the link and connects to target. If the phone refuses, the link stays open and Connect can be called
+    // again, with the same target or another, without opening it again. Also works again after Disconnect.
     void Connect(std::string_view target) {
-        if (!Reusable()) throw std::runtime_error("The phone link has to be opened again.");
+        Usable();
+        if (state == State::connected) throw std::runtime_error("The phone is already connected.");
+        if (state == State::closed) {
+            spent = true;
+            Ready(link.Open(timeoutMs));
+            spent = false;
+            state = State::open;
+        }
         connection.clear();
-        Ready(link.Open(timeoutMs));
-        // OBEX 1.0, no flags, replies of up to 1024 bytes.
-        Packet request{0x80, 0, 0, 0x10, 0, 4, 0};
+        // OBEX 1.0, no flags, and the largest reply.
+        Packet request{0x80, 0, 0, 0x10, 0, maxReply >> 8, maxReply & 255};
         Header(request, 0x46, reinterpret_cast<const uint8_t*>(target.data()), target.size());
         const auto response = Exchange(std::move(request));
         Check(response, 0xa0);
-        if (response.size() < 7)
-            throw std::runtime_error("The phone sent a short OBEX Connect reply.");
-        maxOut = Read16(response, 5);
-        if (maxOut < 255) throw std::runtime_error("The phone's OBEX packet size is too small.");
-        ForHeaders(response, 7, [&](uint8_t type, size_t off, size_t bytes) {
-            if (type == 0xcb) connection.assign(response.begin() + off - 1, response.begin() + off + bytes);
+        Parse([&] {
+            if (response.size() < 7)
+                throw std::runtime_error("The phone sent a short OBEX Connect reply.");
+            maxOut = Read16(response, 5);
+            if (maxOut < 255) throw std::runtime_error("The phone's OBEX packet size is too small.");
+            ForHeaders(response, 7, [&](uint8_t type, size_t off, size_t bytes) {
+                if (type == 0xcb) connection.assign(response.begin() + off - 1, response.begin() + off + bytes);
+            });
         });
+        state = State::connected;
     }
 
     // transmitted is called once the whole object has gone out and before its reply is read. If Put throws after
     // that, the phone may have the object.
     void Put(std::string_view type, const Packet& body, const std::function<void()>& transmitted = {}) {
+        Connected();
         size_t offset = 0;
         do {
             Packet request = Request(0x02);
@@ -125,6 +158,7 @@ class ObexClient {
     }
 
     Packet Get(std::string_view type = {}) {
+        Connected();
         Packet out;
         for (unsigned part = 0; part < 8192; ++part) {
             Packet request = Request(0x83);
@@ -132,20 +166,31 @@ class ObexClient {
             const auto response = Exchange(std::move(request));
             const bool last = response.front() == 0xa0;
             if (!last) Check(response, 0x90);
-            ForHeaders(response, 3, [&](uint8_t code, size_t off, size_t bytes) {
-                if (code != 0x48 && code != 0x49) return;
-                if (bytes > (8u << 20) - out.size()) throw std::runtime_error("The OBEX object is too large.");
-                out.insert(out.end(), response.begin() + off, response.begin() + off + bytes);
+            Parse([&] {
+                ForHeaders(response, 3, [&](uint8_t code, size_t off, size_t bytes) {
+                    if (code != 0x48 && code != 0x49) return;
+                    if (bytes > (8u << 20) - out.size()) throw std::runtime_error("The OBEX object is too large.");
+                    out.insert(out.end(), response.begin() + off, response.begin() + off + bytes);
+                });
             });
             if (last) return out;
         }
+        spent = true;
         throw std::runtime_error("The phone sent too many OBEX packets.");
     }
 
     void Disconnect() {
-        link.Closing();
-        Check(Exchange(Request(0x81)), 0xa0);
-        Ready(link.Close(timeoutMs));
+        Connected();
+        try {
+            link.Closing();
+            Check(Exchange(Request(0x81)), 0xa0);
+            Usable();
+            Ready(link.Close(timeoutMs));
+        } catch (...) {
+            spent = true;
+            throw;
+        }
+        state = State::closed;
     }
 
     // Disconnects after a finished job. If that fails the job still counts and only Reusable changes.
@@ -153,20 +198,40 @@ class ObexClient {
         try {
             Disconnect();
         } catch (const std::exception&) {
-            reusable = false;
         }
     }
 
-    // False once the link has to be reset before its next job.
-    bool Reusable() const { return reusable && answered; }
+    // False once the client is spent and the link has to be reset before its next job.
+    bool Reusable() const { return !spent; }
 
    private:
+    enum class State { closed, open, connected };  // open has the link ready but no OBEX connection
+    static constexpr size_t maxReply = 1024;       // told to the phone, which counts the whole packet
+
     ObexLink& link;
     const unsigned timeoutMs;
-    bool reusable = true;
-    bool answered = true;  // no request or reply is partly through the link
+    State state = State::closed;
+    bool spent = false;
+    ObexLink::Transfer late;  // the failure that came along with a whole reply
     size_t maxOut = 1024;
     Packet connection;
+
+    void Usable() const {
+        Ready(late);
+        if (spent) throw std::runtime_error("The phone link has to be opened again.");
+    }
+    void Connected() const {
+        Usable();
+        if (state != State::connected) throw std::runtime_error("The phone isn't connected.");
+    }
+
+    // Reads a reply's contents. The client is spent if that throws.
+    template <class Read>
+    void Parse(Read read) {
+        const bool before = std::exchange(spent, true);
+        read();
+        spent = before;
+    }
 
     class Deadline {
        public:
@@ -203,11 +268,11 @@ class ObexClient {
     }
 
     Packet Exchange(Packet request, const std::function<void()>* transmitted = nullptr) {
-        if (!Reusable()) throw std::runtime_error("The phone link has to be opened again.");
+        Usable();
         if (request.size() > 0xffff) throw std::runtime_error("The OBEX request is too long.");
         request[1] = request.size() >> 8;
         request[2] = request.size();
-        answered = false;
+        spent = true;
         const Deadline sending(timeoutMs);
         for (size_t sent = 0; sent < request.size();) {
             const size_t left = request.size() - sent;
@@ -220,18 +285,29 @@ class ObexClient {
         }
 
         Packet response;
+        ObexLink::Transfer result;
         const Deadline receiving(timeoutMs);
-        while (response.size() < 3 || response.size() < Read16(response, 1)) {
+        while (!Whole(response)) {
             std::array<uint8_t, ObexLink::receiveCapacity> bytes;
-            const auto result = link.Receive(bytes.data(), bytes.size(), receiving.Left());
+            result = link.Receive(bytes.data(), bytes.size(), receiving.Left());
             if (result.size > bytes.size()) Ready({ObexLink::Status::failed, 0, {}});
             response.insert(response.end(), bytes.begin(), bytes.begin() + result.size);
             // A reply that is all here still answers its request.
-            if (response.size() < 3 || response.size() < Read16(response, 1)) Ready(result);
+            if (!Whole(response)) Ready(result);
         }
         if (response.size() != Read16(response, 1)) throw std::runtime_error("Invalid OBEX packet length.");
-        answered = true;
+        // Running out of time as the reply came in does no harm.
+        if (result.status == ObexLink::Status::done || result.status == ObexLink::Status::timeout) spent = false;
+        else late = std::move(result);
         return response;
+    }
+
+    // Whether the reply is all here. Throws as soon as its length can't be right.
+    static bool Whole(const Packet& response) {
+        if (response.size() < 3) return false;
+        const size_t length = Read16(response, 1);
+        if (length < 3 || length > maxReply) throw std::runtime_error("Invalid OBEX packet length.");
+        return response.size() >= length;
     }
 
     static unsigned Read16(const Packet& bytes, size_t off) {
