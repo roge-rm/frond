@@ -135,6 +135,71 @@ void A32EmitX64::GenFastmemFallbacks() {
             }
         }
     }
+
+    // Frond: the plain ones up to 32 bits again, for blocks that keep nothing in XMM registers. Left out of the
+    // cache's space like the store thunk.
+    if (!conf.page_table) {
+        return;
+    }
+    const u8* const before = code.getCurr<const u8*>();
+    for (int vaddr_idx : idxes) {
+        for (int value_idx : idxes) {
+            for (const auto& [bitsize, callback] : read_callbacks) {
+                if (bitsize > 32) continue;
+                code.align();
+                const auto fn = code.getCurr<void (*)()>();
+                frond_gpr_fallbacks[read_fallbacks[std::make_tuple(false, bitsize, vaddr_idx, value_idx)]] = fn;
+                ABI_PushCallerSaveGprsAndAdjustStackExcept(code, HostLocRegIdx(value_idx));
+                if (vaddr_idx != code.ABI_PARAM2.getIdx()) {
+                    code.mov(code.ABI_PARAM2, Xbyak::Reg64{vaddr_idx});
+                }
+                callback.EmitCall(code);
+                if (value_idx != code.ABI_RETURN.getIdx()) {
+                    code.mov(Xbyak::Reg64{value_idx}, code.ABI_RETURN);
+                }
+                ABI_PopCallerSaveGprsAndAdjustStackExcept(code, HostLocRegIdx(value_idx));
+                code.ZeroExtendFrom(bitsize, Xbyak::Reg64{value_idx});
+                code.ret();
+                PerfMapRegister(fn, code.getCurr(), fmt::format("a32_read_fallback_gpr_{}", bitsize));
+            }
+            for (const auto& [bitsize, callback] : write_callbacks) {
+                if (bitsize > 32) continue;
+                code.align();
+                const auto fn = code.getCurr<void (*)()>();
+                frond_gpr_fallbacks[write_fallbacks[std::make_tuple(false, bitsize, vaddr_idx, value_idx)]] = fn;
+                if (conf.frond_write_words && !conf.fastmem_pointer && vaddr_idx != 14 && value_idx != 14) {
+                    EmitFrondWriteWords(bitsize, vaddr_idx, value_idx);
+                }
+                // RSP is never pushed, so this leaves nothing out.
+                ABI_PushCallerSaveGprsAndAdjustStackExcept(code, HostLoc::RSP);
+                if (vaddr_idx == code.ABI_PARAM3.getIdx() && value_idx == code.ABI_PARAM2.getIdx()) {
+                    code.xchg(code.ABI_PARAM2, code.ABI_PARAM3);
+                } else if (vaddr_idx == code.ABI_PARAM3.getIdx()) {
+                    code.mov(code.ABI_PARAM2, Xbyak::Reg64{vaddr_idx});
+                    if (value_idx != code.ABI_PARAM3.getIdx()) {
+                        code.mov(code.ABI_PARAM3, Xbyak::Reg64{value_idx});
+                    }
+                } else {
+                    if (value_idx != code.ABI_PARAM3.getIdx()) {
+                        code.mov(code.ABI_PARAM3, Xbyak::Reg64{value_idx});
+                    }
+                    if (vaddr_idx != code.ABI_PARAM2.getIdx()) {
+                        code.mov(code.ABI_PARAM2, Xbyak::Reg64{vaddr_idx});
+                    }
+                }
+                code.ZeroExtendFrom(bitsize, code.ABI_PARAM3);
+                callback.EmitCall(code);
+                ABI_PopCallerSaveGprsAndAdjustStackExcept(code, HostLoc::RSP);
+                code.ret();
+                PerfMapRegister(fn, code.getCurr(), fmt::format("a32_write_fallback_gpr_{}", bitsize));
+            }
+        }
+    }
+    size_t bytes = static_cast<size_t>(code.getCurr<const u8*>() - before);
+    for (; bytes % 16; bytes++) {
+        code.int3();
+    }
+    code.FrondPreludeExtra(bytes);
 }
 
 // Frond: a write fallback's first part with A32::UserConfig::frond_write_words. An aligned store to a page whose
@@ -800,7 +865,7 @@ void A32EmitX64::EmitA32FrondReadRun32(A32EmitContext& ctx, IR::Inst* inst) {
     ctx.deferred_emits.emplace_back([=, this, &ctx] {
         code.L(*abort);
         FrondCyclesNow(code, ctx, through, true, apc);
-        code.call(wrapped_fn);
+        code.call(FrondFallback(ctx.reg_alloc, wrapped_fn));
         FrondCyclesNow(code, ctx, through, false);
         EmitCheckMemoryAbort(ctx, inst, end.get());
         code.jmp(*end, code.T_NEAR);
@@ -833,7 +898,7 @@ void A32EmitX64::EmitA32FrondWriteRun32(A32EmitContext& ctx, IR::Inst* inst) {
     ctx.deferred_emits.emplace_back([=, this, &ctx] {
         code.L(*abort);
         FrondCyclesNow(code, ctx, through, true, apc);
-        code.call(wrapped_fn);
+        code.call(FrondFallback(ctx.reg_alloc, wrapped_fn));
         FrondCyclesNow(code, ctx, through, false);
         EmitCheckMemoryAbort(ctx, inst, end.get());
         code.jmp(*end, code.T_NEAR);

@@ -79,15 +79,18 @@ static void* EmitReadCallTrampoline(oaknut::CodeGenerator& code, T* this_, s64* 
     return target;
 }
 
+template<typename R, typename C, typename... Args>
+static R CallbackResult(R (C::*)(Args...));
+
 template<auto mfp, typename T>
-static void* EmitWrappedReadCallTrampoline(oaknut::CodeGenerator& code, T* this_, s64* ticks) {
+static void* EmitWrappedReadCallTrampoline(oaknut::CodeGenerator& code, T* this_, s64* ticks, u64 save_regs = ABI_CALLER_SAVE) {
     using namespace oaknut::util;
 
     const auto info = Devirtualize<mfp>(this_);
 
     oaknut::Label l_addr, l_this, l_ticks;
 
-    constexpr u64 save_regs = ABI_CALLER_SAVE & ~ToRegList(Xscratch0);
+    save_regs &= ~ToRegList(Xscratch0);
 
     void* target = code.xptr<void*>();
     ABI_PushRegisters(code, save_regs, 0);
@@ -98,7 +101,17 @@ static void* EmitWrappedReadCallTrampoline(oaknut::CodeGenerator& code, T* this_
     code.MOV(X1, Xscratch0);
     code.LDR(Xscratch0, l_addr);
     code.BLR(Xscratch0);
-    code.MOV(Xscratch0, X0);
+    // Frond: the callback can leave anything above its return type, and the block takes the value as zero-extended.
+    constexpr size_t result_size = sizeof(decltype(CallbackResult(mfp)));
+    if constexpr (result_size == 1) {
+        code.UXTB(Wscratch0, W0);
+    } else if constexpr (result_size == 2) {
+        code.UXTH(Wscratch0, W0);
+    } else if constexpr (result_size == 4) {
+        code.MOV(Wscratch0, W0);
+    } else {
+        code.MOV(Xscratch0, X0);
+    }
     code.LDR(X2, l_ticks);
     code.LDR(Xticks, X2);
     ABI_PopRegisters(code, save_regs, 0);
@@ -215,14 +228,12 @@ static size_t EmitFrondWriteWords(oaknut::CodeGenerator& code, const A32::UserCo
 template<auto mfp, typename T>
 static void* EmitWrappedWriteCallTrampoline(oaknut::CodeGenerator& code, T* this_, s64* ticks,
                                             const A32::UserConfig* frond = nullptr, size_t bitsize = 0,
-                                            size_t* frond_bytes = nullptr) {
+                                            size_t* frond_bytes = nullptr, u64 save_regs = ABI_CALLER_SAVE) {
     using namespace oaknut::util;
 
     const auto info = Devirtualize<mfp>(this_);
 
     oaknut::Label l_addr, l_this, l_ticks;
-
-    constexpr u64 save_regs = ABI_CALLER_SAVE;
 
     void* target = code.xptr<void*>();
     const size_t words_bytes = EmitFrondWriteWords(code, frond, bitsize);
@@ -511,9 +522,9 @@ std::function<std::unique_ptr<A32::CodeSnapshot>(IR::LocationDescriptor)> A32Add
 }
 
 // On the guest thread, with code_mutex held: installs a block that was emitted already.
-void A32AddressSpace::InstallJob(const CompileThread::Job& job) {
-    Install(job.location, job.result.info);
-    block_ranges.AddRange(boost::icl::discrete_interval<u32>::closed(job.first_pc, job.last_pc), job.location);
+void A32AddressSpace::InstallJob(CompileThread::Job& job) {
+    Install(job.location, std::move(job.result.info));
+    block_ranges.AddRange(block_ranges.CodeRange(job.first_pc, job.last_pc), job.location);
     compile_thread->NoteInstalled();
     if (job.ahead) {
         compile_thread->NoteAheadUsed();
@@ -537,8 +548,9 @@ CodePtr A32AddressSpace::CompileOffThread(IR::LocationDescriptor descriptor) {
     if (auto job = compile_thread->TakeReady(descriptor)) {
         std::lock_guard lock{code_mutex};
         if (conf.callbacks->CodeUnchanged(*job->snapshot)) {
+            const CodePtr entry = job->result.info.entry_point;
             InstallJob(*job);
-            return job->result.info.entry_point;
+            return entry;
         }
         compile_thread->NoteStale();
     }
@@ -1138,6 +1150,14 @@ void A32AddressSpace::EmitPrelude() {
         const std::ptrdiff_t before = code.offset();
         prelude_info.frond_store_thunk = EmitFrondStoreThunk(code, conf);
         prelude_info.frond_load_thunk = EmitFrondLoadThunk(code, conf);
+        // The word masks' code in these is counted with the rest below.
+        constexpr u64 gprs = ABI_CALLER_SAVE & 0xffffffff;
+        prelude_info.frond_wrapped_read_memory_8_gpr = EmitWrappedReadCallTrampoline<&A32::UserCallbacks::MemoryRead8>(code, conf.callbacks, &ticks_now, gprs);
+        prelude_info.frond_wrapped_read_memory_16_gpr = EmitWrappedReadCallTrampoline<&A32::UserCallbacks::MemoryRead16>(code, conf.callbacks, &ticks_now, gprs);
+        prelude_info.frond_wrapped_read_memory_32_gpr = EmitWrappedReadCallTrampoline<&A32::UserCallbacks::MemoryRead32>(code, conf.callbacks, &ticks_now, gprs);
+        prelude_info.frond_wrapped_write_memory_8_gpr = EmitWrappedWriteCallTrampoline<&A32::UserCallbacks::MemoryWrite8>(code, conf.callbacks, &ticks_now, &conf, 8, nullptr, gprs);
+        prelude_info.frond_wrapped_write_memory_16_gpr = EmitWrappedWriteCallTrampoline<&A32::UserCallbacks::MemoryWrite16>(code, conf.callbacks, &ticks_now, &conf, 16, nullptr, gprs);
+        prelude_info.frond_wrapped_write_memory_32_gpr = EmitWrappedWriteCallTrampoline<&A32::UserCallbacks::MemoryWrite32>(code, conf.callbacks, &ticks_now, &conf, 32, nullptr, gprs);
         if (code.offset() != before) {
             while ((code.offset() - before) % 16)
                 code.BRK(0);
@@ -1439,8 +1459,7 @@ void A32AddressSpace::RegisterNewBasicBlock(const IR::Block& block, const Emitte
     const A32::LocationDescriptor descriptor{block.Location()};
     const A32::LocationDescriptor end_location{block.EndLocation()};
     const u32 branch_bytes = block.frond_loop.kind != IR::Block::FrondLoop::None ? 4 : 0;
-    const auto range = boost::icl::discrete_interval<u32>::closed(descriptor.PC(), end_location.PC() + branch_bytes - 1);
-    block_ranges.AddRange(range, descriptor);
+    block_ranges.AddRange(block_ranges.CodeRange(descriptor.PC(), end_location.PC() + branch_bytes - 1), descriptor);
 }
 
 }  // namespace Dynarmic::Backend::Arm64
