@@ -1641,20 +1641,20 @@ inline constexpr DeviceProfile5 deviceProfiles5[] = {
       .sdSlot = true, .launcher = "x51v", .holdPresent = true, .holdSupported = true},
      0, 0, 624000000, 750},
     {deviceTypeNokia9210, "nokia-9210", "Nokia 9210", DeviceGroup5::nokia, 200106,
-     DeviceCohort5::lindaNor, DeviceSupport5::staged, DeviceDetect5::none, 0, 0,
+     DeviceCohort5::lindaNor, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
      DeviceBoard5::linda, DeviceArt::nokia9210,
-     {.network = false, .keyboard = false, .serial = true, .usb = false, .fastAudio = false, .infrared = true, .bluetooth = false, .sound = false},
+     {.network = false, .keyboard = false, .serial = true, .usb = false, .fastAudio = false, .infrared = true, .bluetooth = false, .sound = true, .microphone = true},
      12u << 20, 0, 8u << 20, 8u << 20, DisplayMode::mode_640x200, 1u << int(DisplayMode::mode_640x200), false,
      DeviceNorLayout5::any, 0, 0, false, 4u * 512, 1ull << 30,
-     {.available = false, .width = 640, .height = 200, .storageSlot = DeviceStorageSlot5::mmc},
+     {.available = true, .setup = "nokia-9210", .width = 640, .height = 200, .launcher = "nokia-9210", .storageSlot = DeviceStorageSlot5::mmc},
      0, 0, 52000000},
     {deviceTypeNokia9210i, "nokia-9210i", "Nokia 9210i", DeviceGroup5::nokia, 200200,
-     DeviceCohort5::lindaNor, DeviceSupport5::staged, DeviceDetect5::none, 0, 0,
+     DeviceCohort5::lindaNor, DeviceSupport5::desktop, DeviceDetect5::none, 0, 0,
      DeviceBoard5::linda, DeviceArt::nokia9210,
-     {.network = false, .keyboard = false, .serial = true, .usb = false, .fastAudio = false, .infrared = true, .bluetooth = false, .sound = false},
+     {.network = false, .keyboard = false, .serial = true, .usb = false, .fastAudio = false, .infrared = true, .bluetooth = false, .sound = true, .microphone = true},
      16u << 20, 0, 8u << 20, 8u << 20, DisplayMode::mode_640x200, 1u << int(DisplayMode::mode_640x200), false,
      DeviceNorLayout5::any, 0, 0, false, 4u * 512, 1ull << 30,
-     {.available = false, .width = 640, .height = 200, .storageSlot = DeviceStorageSlot5::mmc},
+     {.available = true, .setup = "nokia-9210i", .width = 640, .height = 200, .launcher = "nokia-9210i", .storageSlot = DeviceStorageSlot5::mmc},
      0, 0, 52000000},
     {deviceTypeSonyEricssonP900, "sonyericsson-p900", "Sony Ericsson P900", DeviceGroup5::sonyEricsson, 200310,
      DeviceCohort5::p900Flash, DeviceSupport5::staged, DeviceDetect5::p900Flash, 0, 0,
@@ -2575,7 +2575,7 @@ inline bool deviceProfileRunnerEligible5(int32_t deviceType) {
            profile->board != DeviceBoard5::sonyHhe && profile->board != DeviceBoard5::pxa270AximX51v && profile->board != DeviceBoard5::omap1710Nokia770 &&
            profile->board != DeviceBoard5::omap2420NokiaN8x0 && profile->board != DeviceBoard5::omap3430NokiaN900 &&
            profile->board != DeviceBoard5::magiccapSony && profile->board != DeviceBoard5::magiccapEnvoy &&
-           profile->board != DeviceBoard5::rita && profile->board != DeviceBoard5::omap1510Helen;
+           profile->board != DeviceBoard5::rita && profile->board != DeviceBoard5::omap1510Helen && profile->board != DeviceBoard5::linda;
 }
 
 // The OS a device runs, from its board. Palm OS guest services (installing, the application list, hard reset)
@@ -2735,7 +2735,8 @@ inline constexpr const char* h4350UsbReason5 = deviceHardwareReason5;
 // What Frond runs, from the capabilities.
 inline uint64_t deviceProfileSupportedHardware5(const DeviceProfile5& p) {
     if (p.board == DeviceBoard5::linda)
-        return uint64_t(DeviceHardware5::display) | uint64_t(DeviceHardware5::buttons) |
+        return uint64_t(DeviceHardware5::speaker) | uint64_t(DeviceHardware5::microphone) |
+               uint64_t(DeviceHardware5::display) | uint64_t(DeviceHardware5::buttons) |
                uint64_t(DeviceHardware5::builtInKeyboard) | uint64_t(DeviceHardware5::lid) |
                uint64_t(DeviceHardware5::serial) | uint64_t(DeviceHardware5::infrared) |
                uint64_t(DeviceHardware5::rtc) | uint64_t(DeviceHardware5::internalMedia);
@@ -2965,8 +2966,7 @@ inline bool deviceProfileChargingEmulated5(const DeviceProfile5& p) {
 }
 inline uint64_t deviceProfilePendingHardware5(const DeviceProfile5& p) {
     if (p.board == DeviceBoard5::linda)
-        return uint64_t(DeviceHardware5::speaker) | uint64_t(DeviceHardware5::headphones) |
-               uint64_t(DeviceHardware5::microphone) | uint64_t(DeviceHardware5::battery) |
+        return uint64_t(DeviceHardware5::headphones) | uint64_t(DeviceHardware5::battery) |
                uint64_t(DeviceHardware5::backlight) | uint64_t(DeviceHardware5::callAudio) |
                uint64_t(DeviceHardware5::modem) | uint64_t(DeviceHardware5::network);
 

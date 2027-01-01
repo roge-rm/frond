@@ -2378,9 +2378,10 @@ class DesktopControl {
             return {false, "unsupported", "This device has no emulated network."};
         const bool ritaLinks = deviceProfile5(ctx.soc->GetDeviceType())->board == DeviceBoard5::rita;
         const auto device = ctx.soc->GetDeviceType();
-        if (ritaLinks || deviceTypeIsNokiaS80v25(device)) {
+        if (ritaLinks || deviceTypeIsNokiaS80v25(device) || deviceTypeIsLinda5(device)) {
             using Port = DeviceHardware5;
-            if ((command == "irda-mode" && !frond::symbian::routed(device, Port::infrared, path)) ||
+            if ((command == "serial-mode" && deviceTypeIsLinda5(device) && !frond::symbian::routed(device, Port::serial, path)) ||
+                (command == "irda-mode" && !frond::symbian::routed(device, Port::infrared, path)) ||
                 (command == "bluetooth-mode" && !frond::symbian::routed(device, Port::bluetooth, path)) ||
                 (command == "usb-mode" && !frond::symbian::routed(device, Port::usb, path)))
                 return {false, "unsupported", "This connection is unavailable on this phone."};
