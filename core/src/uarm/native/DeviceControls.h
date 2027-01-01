@@ -1761,8 +1761,6 @@ inline const DeviceControlProfile& nokia9000Controls(bool closed) {
 // keys). Open: the 640x200 screen at 1 unit per pixel with four square command keys in a column
 // right of it; the keyboard a flat grid of keys from a straight photo of a 9300i: eight application
 // keys, five rows, Enter over two, arrow keys round Down and the round joystick at the right.
-// Closed: the 128x128 cover screen at 2 units per pixel, soft keys over Call and End either side of
-// the five-way ring, and the keypad in three curved columns.
 inline const DeviceControlProfile& nokia9300Controls(DeviceControlStyle style) {
     constexpr auto kb=DeviceControlSection::keyboard;
     constexpr auto lid=DeviceControlSection::lid;
@@ -1843,48 +1841,18 @@ inline const DeviceControlProfile& nokia9300Controls(DeviceControlStyle style) {
         {nokiaS80OpenKey(73), {756,101,46,48}, "Command key 3", DeviceControlIcon::legend, 3, lid},
         {nokiaS80OpenKey(74), {756,150,46,48}, "Command key 4", DeviceControlIcon::legend, 3, lid},
     };
-    static const DeviceButton phone[] = {
-        {nokiaS80CoverKey(0), {14,14,96,56}, "Left soft key", DeviceControlIcon::legend, 5, kb},
-        {nokiaS80CoverKey(1), {278,14,96,56}, "Right soft key", DeviceControlIcon::legend, 5, kb},
-        {nokiaS80CoverKey(2), {14,74,96,62}, "Call", DeviceControlIcon::legend, 5, kb},
-        {nokiaS80CoverKey(3), {278,74,96,62}, "End", DeviceControlIcon::legend, 5, kb},
-        {nokiaS80CoverKey(4), {174,14,41,41}, "Navi up", DeviceControlIcon::legend, 61.5, kb,{132,14,123,123}},
-        {nokiaS80CoverKey(5), {132,55,41,41}, "Navi left", DeviceControlIcon::legend, 61.5, kb,{132,14,123,123}},
-        {nokiaS80CoverKey(6), {174,55,41,41}, "Navi select", DeviceControlIcon::legend, 61.5, kb,{132,14,123,123}},
-        {nokiaS80CoverKey(7), {215,55,41,41}, "Navi right", DeviceControlIcon::legend, 61.5, kb,{132,14,123,123}},
-        {nokiaS80CoverKey(8), {174,96,41,41}, "Navi down", DeviceControlIcon::legend, 61.5, kb,{132,14,123,123}},
-        {nokiaS80CoverKey(9), {10,140,100,74}, "1", DeviceControlIcon::legend, 5, kb},
-        {nokiaS80CoverKey(10), {114,140,160,74}, "2", DeviceControlIcon::legend, 5, kb},
-        {nokiaS80CoverKey(11), {278,140,100,74}, "3", DeviceControlIcon::legend, 5, kb},
-        {nokiaS80CoverKey(12), {10,218,100,74}, "4", DeviceControlIcon::legend, 5, kb},
-        {nokiaS80CoverKey(13), {114,218,160,74}, "5", DeviceControlIcon::legend, 5, kb},
-        {nokiaS80CoverKey(14), {278,218,100,74}, "6", DeviceControlIcon::legend, 5, kb},
-        {nokiaS80CoverKey(15), {10,296,100,74}, "7", DeviceControlIcon::legend, 5, kb},
-        {nokiaS80CoverKey(16), {114,296,160,74}, "8", DeviceControlIcon::legend, 5, kb},
-        {nokiaS80CoverKey(17), {278,296,100,74}, "9", DeviceControlIcon::legend, 5, kb},
-        {nokiaS80CoverKey(18), {10,374,100,72}, "*", DeviceControlIcon::legend, 5, kb},
-        {nokiaS80CoverKey(19), {114,374,160,72}, "0", DeviceControlIcon::legend, 5, kb},
-        {nokiaS80CoverKey(20), {278,374,100,72}, "#", DeviceControlIcon::legend, 5, kb},
-    };
     auto open=[](DeviceControlStyle s) {
         DeviceControlProfile p{826,264,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},s,0.2f,1,0,264};
         p.lidLeft=93;p.lidRight=93;
         return p;
     };
     static const DeviceControlProfile n9300=open(DeviceControlStyle::nokia9300),n9300i=open(DeviceControlStyle::nokia9300i);
-    static const DeviceControlProfile shut=[] {
-        DeviceControlProfile p{388,460,phone,std::size(phone),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::nokia9300Closed,0.3f,2,0,460};
-        p.lidLeft=66;p.lidRight=66;
-        return p;
-    }();
-    return style==DeviceControlStyle::nokia9300Closed ? shut : style==DeviceControlStyle::nokia9300i ? n9300i : n9300;
+    return style==DeviceControlStyle::nokia9300i ? n9300i : n9300;
 }
 // Nokia 9500. Open: the 640x200 screen at 1 unit per pixel with four square command keys in a
 // column right of it; the keyboard a flat black grid from a straight photo: eight application keys,
 // five rows, Enter over two, arrow keys round Down and the joystick in the grid's lower right.
-// Closed: the 128x128 cover screen at 2 units per pixel on a navy panel between silver sides, soft
-// keys over Call and End either side of the five-way ring and a 4x3 keypad.
-inline const DeviceControlProfile& nokia9500Controls(bool closed) {
+inline const DeviceControlProfile& nokia9500Controls() {
     constexpr auto kb=DeviceControlSection::keyboard;
     constexpr auto lid=DeviceControlSection::lid;
     static const DeviceButton keys[] = {
@@ -1964,47 +1932,18 @@ inline const DeviceControlProfile& nokia9500Controls(bool closed) {
         {nokiaS80OpenKey(73), {731,89,70,41}, "Command key 3", DeviceControlIcon::legend, 3, lid},
         {nokiaS80OpenKey(74), {731,132,70,41}, "Command key 4", DeviceControlIcon::legend, 3, lid},
     };
-    static const DeviceButton phone[] = {
-        {nokiaS80CoverKey(0), {16,25,88,37}, "Left soft key", DeviceControlIcon::legend, 4, kb},
-        {nokiaS80CoverKey(1), {248,25,88,37}, "Right soft key", DeviceControlIcon::legend, 4, kb},
-        {nokiaS80CoverKey(2), {16,89,88,45}, "Call", DeviceControlIcon::legend, 4, kb},
-        {nokiaS80CoverKey(3), {248,89,88,45}, "End", DeviceControlIcon::legend, 4, kb},
-        {nokiaS80CoverKey(4), {158,21,37,36}, "Navi up", DeviceControlIcon::legend, 54, kb,{122,21,109,109}},
-        {nokiaS80CoverKey(5), {122,57,36,37}, "Navi left", DeviceControlIcon::legend, 54, kb,{122,21,109,109}},
-        {nokiaS80CoverKey(6), {158,57,37,37}, "Navi select", DeviceControlIcon::legend, 54, kb,{122,21,109,109}},
-        {nokiaS80CoverKey(7), {195,57,36,37}, "Navi right", DeviceControlIcon::legend, 54, kb,{122,21,109,109}},
-        {nokiaS80CoverKey(8), {158,94,37,36}, "Navi down", DeviceControlIcon::legend, 54, kb,{122,21,109,109}},
-        {nokiaS80CoverKey(9), {14,150,107,55}, "1", DeviceControlIcon::legend, 3, kb},
-        {nokiaS80CoverKey(10), {124,150,105,55}, "2", DeviceControlIcon::legend, 3, kb},
-        {nokiaS80CoverKey(11), {231,150,107,55}, "3", DeviceControlIcon::legend, 3, kb},
-        {nokiaS80CoverKey(12), {14,207,107,55}, "4", DeviceControlIcon::legend, 3, kb},
-        {nokiaS80CoverKey(13), {124,207,105,55}, "5", DeviceControlIcon::legend, 3, kb},
-        {nokiaS80CoverKey(14), {231,207,107,55}, "6", DeviceControlIcon::legend, 3, kb},
-        {nokiaS80CoverKey(15), {14,265,107,55}, "7", DeviceControlIcon::legend, 3, kb},
-        {nokiaS80CoverKey(16), {124,265,105,55}, "8", DeviceControlIcon::legend, 3, kb},
-        {nokiaS80CoverKey(17), {231,265,107,55}, "9", DeviceControlIcon::legend, 3, kb},
-        {nokiaS80CoverKey(18), {14,322,107,62}, "*", DeviceControlIcon::legend, 3, kb},
-        {nokiaS80CoverKey(19), {124,322,105,62}, "0", DeviceControlIcon::legend, 3, kb},
-        {nokiaS80CoverKey(20), {231,322,107,62}, "#", DeviceControlIcon::legend, 3, kb},
-    };
     static const DeviceControlProfile open=[] {
         DeviceControlProfile p{808,260,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::nokia9500,0.2f,1,0,260};
         p.lidLeft=84;p.lidRight=84;
         return p;
     }();
-    static const DeviceControlProfile shut=[] {
-        DeviceControlProfile p{352,400,phone,std::size(phone),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::nokia9500Closed,0.2f,2,0,400};
-        p.lidLeft=48;p.lidRight=48;
-        return p;
-    }();
-    return closed ? shut : open;
+    return open;
 }
 // Nokia E90. Open: the 800x352 inner screen at 1 unit per pixel with Call and End in a column left
 // of it and the two soft keys right of it; the keyboard from a straight photo: eight application
 // keys, five rows of flat keys with the five-way over the top two rows' right end, Backspace and
-// Enter on the right. Closed: the 240x320 cover screen at 1 unit per pixel on an inner panel, soft
-// keys, Applications, C, Call and End round the five-way and a 4x3 keypad.
-inline const DeviceControlProfile& nokiaE90Controls(bool closed) {
+// Enter on the right.
+inline const DeviceControlProfile& nokiaE90Controls() {
     constexpr auto kb=DeviceControlSection::keyboard;
     constexpr auto lid=DeviceControlSection::lid;
     static const DeviceButton keys[] = {
@@ -2083,42 +2022,12 @@ inline const DeviceControlProfile& nokiaE90Controls(bool closed) {
         {communicatorKey(72), {970,78,54,104}, "Left soft key", DeviceControlIcon::legend, 6, lid},
         {communicatorKey(73), {970,184,54,104}, "Right soft key", DeviceControlIcon::legend, 6, lid},
     };
-    static const DeviceButton phone[] = {
-        {communicatorPhoneKey(0), {18,29,81,32}, "Left soft key", DeviceControlIcon::legend, 4, kb},
-        {communicatorPhoneKey(1), {18,63,81,54}, "Applications", DeviceControlIcon::legend, 4, kb},
-        {communicatorPhoneKey(2), {18,119,81,31}, "Call", DeviceControlIcon::legend, 4, kb},
-        {communicatorPhoneKey(3), {234,29,81,32}, "Right soft key", DeviceControlIcon::legend, 4, kb},
-        {communicatorPhoneKey(4), {234,63,81,54}, "Clear", DeviceControlIcon::legend, 4, kb},
-        {communicatorPhoneKey(5), {234,119,81,31}, "End", DeviceControlIcon::legend, 4, kb},
-        {communicatorPhoneKey(6), {138,29,55,34}, "Navi up", DeviceControlIcon::legend, 32, kb,{100,29,131,121}},
-        {communicatorPhoneKey(7), {100,29,38,121}, "Navi left", DeviceControlIcon::legend, 32, kb,{100,29,131,121}},
-        {communicatorPhoneKey(8), {138,63,55,53}, "Navi select", DeviceControlIcon::legend, 32, kb,{100,29,131,121}},
-        {communicatorPhoneKey(9), {194,29,38,121}, "Navi right", DeviceControlIcon::legend, 32, kb,{100,29,131,121}},
-        {communicatorPhoneKey(10), {138,116,55,34}, "Navi down", DeviceControlIcon::legend, 32, kb,{100,29,131,121}},
-        {communicatorPhoneKey(11), {18,152,97,46}, "1", DeviceControlIcon::legend, 3, kb},
-        {communicatorPhoneKey(12), {118,152,97,46}, "2", DeviceControlIcon::legend, 3, kb},
-        {communicatorPhoneKey(13), {218,152,97,46}, "3", DeviceControlIcon::legend, 3, kb},
-        {communicatorPhoneKey(14), {18,200,97,46}, "4", DeviceControlIcon::legend, 3, kb},
-        {communicatorPhoneKey(15), {118,200,97,46}, "5", DeviceControlIcon::legend, 3, kb},
-        {communicatorPhoneKey(16), {218,200,97,46}, "6", DeviceControlIcon::legend, 3, kb},
-        {communicatorPhoneKey(17), {18,248,97,46}, "7", DeviceControlIcon::legend, 3, kb},
-        {communicatorPhoneKey(18), {118,248,97,46}, "8", DeviceControlIcon::legend, 3, kb},
-        {communicatorPhoneKey(19), {218,248,97,46}, "9", DeviceControlIcon::legend, 3, kb},
-        {communicatorPhoneKey(20), {18,296,97,46}, "*", DeviceControlIcon::legend, 3, kb},
-        {communicatorPhoneKey(21), {118,296,97,46}, "0", DeviceControlIcon::legend, 3, kb},
-        {communicatorPhoneKey(22), {218,296,97,46}, "#", DeviceControlIcon::legend, 3, kb},
-    };
     static const DeviceControlProfile open=[] {
         DeviceControlProfile p{1062,416,keys,std::size(keys),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::nokiaE90,0.2f,1,0,416};
         p.lidLeft=131;p.lidRight=131;
         return p;
     }();
-    static const DeviceControlProfile shut=[] {
-        DeviceControlProfile p{332,352,phone,std::size(phone),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::nokiaE90Closed,0.2f,1,0,352};
-        p.lidLeft=46;p.lidRight=46;
-        return p;
-    }();
-    return closed ? shut : open;
+    return open;
 }
 // Nokia 9210 and 9210i (one body). Open: the 640x200 inner screen, 1 unit per pixel, with the four
 // command keys in a 110-unit column right of it; the keyboard from a front photo of a 9210, its
@@ -4553,6 +4462,155 @@ inline const PalmOsLayout* palmOsLayout(DeviceControlStyle s) {
         default: return nullptr;
     }
 }
+// The fronts of the folded Nokia 9300, 9500 and E90, traced from straight-on photos: two strip units per cover screen
+// pixel, one on the E90. The bodies run on above the strip, beside the screen. The 9300's map is from its middle.
+constexpr KeyTrace nokia9300CoverMap{0.629f,0,194,0,0.629f,-622.2f},nokia9500CoverMap{1.28f,0,-322.1f,0,1.28f,-680.5f};
+constexpr KeyTrace nokiaE90CoverMap{1.0435f,0,-249.8f,0,1.0435f,-622.2f};
+inline TracedKeys nokia9300CoverTrace() {
+    constexpr KeyTrace m=nokia9300CoverMap;
+    constexpr float gap=5.8f,round=2.2f;
+    TracedKeys t;
+    auto& k=t.keys;
+    k.resize(21);
+    // Three curved columns, the outer two following the rim round the foot.
+    const auto side=m.field({{-280,1016,3},{-277,1108},{-272.5f,1212},{-266,1343},{-258,1471},{-243,1597},{-216,1650},{-196,1676},
+                             {-172,1703,9},{-103,1703,12},{-112.5f,1610},{-120,1490},{-126,1362},{-130,1245},{-134,1215},{-139,1120},
+                             {-140,1075},{-134,1024.5f,3}});
+    const auto a=m.line({{-284,1112},{-136,1127}}),b=m.line({{-276,1212},{-200,1222},{-129,1239}});
+    const auto c=m.line({{-269,1346},{-123,1365}}),d=m.line({{-260,1474},{-117,1490}}),e=m.line({{-245,1598},{-109,1612}});
+    const auto middle=m.field(keyBothSides({{0,1272},{-93,1259,3},{-90,1362},{-85,1487},{-80,1608},{-76,1650},{-66,1716,20},{0,1717}},0));
+    const auto f=m.line({{-95,1363},{0,1369},{95,1363}}),g=m.line({{-90,1489},{0,1495},{90,1489}}),h=m.line({{-84,1608},{0,1614},{84,1608}});
+    constexpr float at[6][2]={{-205,1065},{-205,1165},{-200,1290},{-195,1420},{-185,1545},{-165,1655}};
+    for(int i=0;i<6;++i) {
+        const int n=i<2 ? 2*i : 3*i+3;
+        k[n]=m.key(side,{&a,&b,&c,&d,&e},at[i][0],at[i][1],gap,round);
+        k[i<2 ? n+1 : n+2]=keyMirrored(k[n],194);
+    }
+    for(int i=0;i<4;++i)k[10+3*i]=m.key(middle,{&f,&g,&h},0,1315+120*float(i),gap,round);
+    t.pad={4,8,5,7,6};
+    const auto pad=m.at(0,1130);
+    t.padX=pad.x;t.padY=pad.y;t.padR=61;t.padInner=27;
+    // The rim's two edges.
+    t.body.push_back(m.outline(keyBothSides({{-296,1200,0},{-294,1411},{-291,1500},{-283,1565},{-268,1625},{-245,1680},{-212,1727},
+                                             {-170,1765},{-118,1792},{-60,1804},{0,1807}},0),0,1400));
+    t.body.push_back(m.outline(keyBothSides({{-284,1200,0},{-277,1411},{-273,1500},{-264,1565},{-249,1620},{-226,1669},{-195,1711},
+                                             {-156,1742},{-107,1765},{-55,1774},{0,1777}},0),0,1400));
+    return t;
+}
+inline TracedKeys nokia9500CoverTrace() {
+    constexpr KeyTrace m=nokia9500CoverMap;
+    constexpr float c=398.5f,gap=3.2f,round=2.f;
+    TracedKeys t;
+    auto& k=t.keys;
+    k.resize(21);
+    // The panel: nearly straight on the left, swept in on the right. The keys stop just short of it.
+    auto panel=[&](float in,float top,float foot,float r) {
+        return m.field({{271.5f+in,top,2},{271.5f+in,552},{272+in,600},{274+in,671},{278+in,755},{283+in,863},{287+in,foot,r},
+                        {512-in,foot,r},{514.6f-in,886},{520-in,809},{524-in,760},{527.5f-in,724},{534-in,680},{538.5f-in,651},
+                        {541.6f-in,618},{542.5f-in,590},{542.5f-in,552},{542.5f-in,top,2}});
+    };
+    t.body.push_back(KeyOutline(keyCornersRounded(panel(0,100,938,18),true),188,0));
+    const auto field=panel(1.6f,541,936,16);
+    // Flat rows, each one plate but for the half-moon keys hanging from the top of the last four.
+    const float rows[6]={606.5f,670,732,796.5f,860,919.5f};
+    std::vector<KeyCurve> lines;
+    for(float y:rows)lines.push_back(m.line({{262,y},{556,y}}));
+    for(int i=0;i<7;++i)
+        t.body.push_back(m.key(field,{&lines[0],&lines[1],&lines[2],&lines[3],&lines[4],&lines[5]},c,i==0 ? 575.f : i==6 ? 928.f : (rows[i-1]+rows[i])/2,gap,round));
+    // The command keys reach the ring's edge, and the strips over and under it belong to neither side.
+    const auto ringLeft=m.loop(397.5f,606,60.5f,60.5f,2,0),ringRight=m.loop(397.5f,606,60.5f,60.5f,2,180);
+    const auto endLeft=m.line({{374,530},{374,680}}),endRight=m.line({{421,530},{421,680}});
+    for(int i=0;i<2;++i) {
+        k[2*i]=m.key(t.body[1+i].line,{&ringLeft,&endLeft},305,i ? 640.f : 575.f,1,1.5f);
+        k[2*i+1]=m.key(t.body[1+i].line,{&ringRight,&endRight},492,i ? 640.f : 575.f,1,1.5f);
+    }
+    constexpr float wide[4]={54,51,48.5f,45.6f},deep[4]={45,42.5f,43,40};
+    for(int i=0;i<4;++i) {
+        const float y=rows[1+i]+1.4f,w=wide[i],d=deep[i];
+        const KeyCurve moon{{-w,0},{-0.86f*w,0.34f*d},{-0.6f*w,0.7f*d},{-0.3f*w,0.93f*d},{0,d}};
+        KeyCurve bowl,whole;
+        for(const auto& p:moon)bowl.push_back({c+p.x*0.97f,y+p.y*0.97f,p.y==0 ? 1.5f : -1.f});
+        for(const auto& p:moon)whole.push_back({c+p.x,y+p.y});
+        // The side keys follow the half moon to its foot and part below it.
+        auto left=m.line({{c-w-4,y-4},{c-w,y}});
+        for(const auto& p:m.line(keyBothSides(whole,c)))if(p.x<187.9f && p.y>left.back().y+0.1f)left.push_back(p);
+        left.push_back(m.at(c,y+d));left.push_back(m.at(c,rows[2+i]+3));
+        const auto right=keyMirrored(left,188);
+        k[9+3*i]=m.key(t.body[3+i].line,{&left},c-95,y+30,1,1.5f);
+        k[11+3*i]=m.key(t.body[3+i].line,{&right},c+95,y+30,1,1.5f);
+        k[10+3*i]=m.outline(keyBothSides(bowl,c),c,y+d*0.45f);
+        // The groove round the half moon opens out where it meets the row above.
+        KeyCurve groove{{c-w-6,y-1.6f,0},{c-w-0.5f,y+4}};
+        for(size_t j=1;j<moon.size();++j)groove.push_back({c+moon[j].x*1.01f,y+moon[j].y*1.01f});
+        t.body.push_back(m.outline(keyBothSides(groove,c),c,y+d*0.45f));
+    }
+    t.pad={4,8,5,7,6};
+    const auto pad=m.at(397.5f,606);
+    t.padX=pad.x;t.padY=pad.y;t.padR=62;t.padInner=38;
+    return t;
+}
+inline TracedKeys nokiaE90CoverTrace() {
+    constexpr KeyTrace m=nokiaE90CoverMap;
+    constexpr float c=398.5f,gap=4.4f,round=2.2f;
+    TracedKeys t;
+    auto& k=t.keys;
+    k.resize(23);
+    t.body.push_back(m.outline({{253.5f,200,0},{253.5f,927,17},{543.5f,927,17},{543.5f,200,0}},c,800));
+    const auto field=m.field({{256,602,3},{256,925,15},{541,925,15},{541,602,3}});
+    auto row=[&](float y,float sag) {return m.line(keyBothSides({{250,y},{325,y+sag*0.7f},{c,y+sag}},c));};
+    const auto a=row(716,4.5f),b=row(763,2.5f),d=row(807,3),e=row(852,4),f=row(898,3);
+    const auto left=m.line({{c-49,700},{c-49,905}}),right=m.line({{c+49,700},{c+49,905}});
+    for(int i=0;i<12;++i)k[11+i]=m.key(field,{&a,&b,&d,&e,&f,&left,&right},c-95+95*float(i%3),741+45*float(i/3),gap,round);
+    t.body.push_back(m.key(field,{&f},c,915,gap,round));
+    // Applications and C run into the five-way's ring, and the keys in the corners wrap round them.
+    const auto ring=m.loop(c,660.8f,59.5f,60,5,0);
+    const auto box=m.line({{350,629.5f},{325,629.5f},{305,629.5f},{297,629.7f},{288.5f,633},{285.2f,641},{285,649},{285,671},{285.2f,679},{288.5f,687},{297,690.3f},{305,690.5f},{325,690.5f},{350,690.5f}});
+    const auto end=m.line({{354,596},{354,725}}),split=m.line({{250,660},{287,660}});
+    k[0]=m.key(field,{&a,&ring,&box,&end,&split},270,617,gap,round);
+    k[2]=m.key(field,{&a,&ring,&box,&end,&split},270,701,gap,round);
+    k[1]=m.key(m.field({{287,631.5f,10},{287,688.5f,10},{360,688.5f,0},{360,631.5f,0}}),{&ring},310,660,2,round);
+    k[3]=keyMirrored(k[0],166);k[4]=keyMirrored(k[1],166);k[5]=keyMirrored(k[2],166);
+    tracedPadShape(t,m,c,660.8f,57.5f,58,5,38,36.5f,8);
+    t.pad={6,10,7,9,8};
+    return t;
+}
+struct NokiaCoverLayout {
+    DeviceButton buttons[23]{};
+    TracedKeys traced;
+    DeviceControlProfile profile{};
+    explicit NokiaCoverLayout(DeviceControlStyle style) {
+        using S=DeviceControlStyle;
+        static const char* const s80[]={"Left soft key","Right soft key","Call","End","Navi up","Navi left","Navi select","Navi right","Navi down"};
+        static const char* const e90[]={"Left soft key","Applications","Call","Right soft key","Clear","End",
+                                        "Navi up","Navi left","Navi select","Navi right","Navi down"};
+        static const char* const numbers[]={"1","2","3","4","5","6","7","8","9","*","0","#"};
+        const bool e=style==S::nokiaE90Closed;
+        traced=e ? nokiaE90CoverTrace() : style==S::nokia9500Closed ? nokia9500CoverTrace() : nokia9300CoverTrace();
+        const int first=e ? 11 : 9,lid=e ? 46 : style==S::nokia9500Closed ? 60 : 66;
+        const int height=e ? 361 : style==S::nokia9500Closed ? 538 : 528;
+        profile={2*lid+(e ? 240 : 256),height,buttons,traced.keys.size(),{},0,{},style,0.2f,e ? 1 : 2,0,height};
+        profile.lidLeft=profile.lidRight=lid;
+        for(int n=0;n<int(profile.count);++n) {
+            auto& b=buttons[n];
+            b.key=e ? communicatorPhoneKey(n) : nokiaS80CoverKey(n);
+            b.label=n>=first ? numbers[n-first] : e ? e90[n] : s80[n];
+            b.icon=DeviceControlIcon::legend;
+            b.section=DeviceControlSection::keyboard;
+            if(!traced.keys[n].line.empty())b.bounds=traced.keys[n].bounds();
+        }
+        tracedPadButtons(buttons,traced);
+    }
+    NokiaCoverLayout(const NokiaCoverLayout&)=delete;
+};
+inline const NokiaCoverLayout* nokiaCoverLayout(DeviceControlStyle s) {
+    using S=DeviceControlStyle;
+    switch(s) {
+        case S::nokia9300Closed: {static const NokiaCoverLayout layout(s);return &layout;}
+        case S::nokia9500Closed: {static const NokiaCoverLayout layout(s);return &layout;}
+        case S::nokiaE90Closed: {static const NokiaCoverLayout layout(s);return &layout;}
+        default: return nullptr;
+    }
+}
 // The traced keys a style's art is drawn and hit from, null for one without them.
 inline const TracedKeys* tracedKeys(DeviceControlStyle s) {
     using S=DeviceControlStyle;
@@ -4563,6 +4621,7 @@ inline const TracedKeys* tracedKeys(DeviceControlStyle s) {
     if(clieTracedStyle(s))return &clieTracedLayout(s).traced;
     if(const auto* palm=palmLayout(s))return &palm->traced;
     if(const auto* other=palmOsLayout(s))return &other->traced;
+    if(const auto* cover=nokiaCoverLayout(s))return &cover->traced;
     return nullptr;
 }
 
@@ -5355,11 +5414,11 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::nokia9000Closed: return nokia9000Controls(true);
         case DeviceArt::nokia9300: return nokia9300Controls(DeviceControlStyle::nokia9300);
         case DeviceArt::nokia9300i: return nokia9300Controls(DeviceControlStyle::nokia9300i);
-        case DeviceArt::nokia9300Closed: return nokia9300Controls(DeviceControlStyle::nokia9300Closed);
-        case DeviceArt::nokia9500: return nokia9500Controls(false);
-        case DeviceArt::nokia9500Closed: return nokia9500Controls(true);
-        case DeviceArt::nokiaE90: return nokiaE90Controls(false);
-        case DeviceArt::nokiaE90Closed: return nokiaE90Controls(true);
+        case DeviceArt::nokia9300Closed: return nokiaCoverLayout(DeviceControlStyle::nokia9300Closed)->profile;
+        case DeviceArt::nokia9500: return nokia9500Controls();
+        case DeviceArt::nokia9500Closed: return nokiaCoverLayout(DeviceControlStyle::nokia9500Closed)->profile;
+        case DeviceArt::nokiaE90: return nokiaE90Controls();
+        case DeviceArt::nokiaE90Closed: return nokiaCoverLayout(DeviceControlStyle::nokiaE90Closed)->profile;
         case DeviceArt::workPadZ50: return workPadZ50Controls();
         case DeviceArt::casioA11: return casioA11Controls();
         case DeviceArt::casioA51: return casioA11Controls(DeviceControlStyle::casioA51);
