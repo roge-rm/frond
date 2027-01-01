@@ -90,7 +90,7 @@ public:
             case Action::Cradle: return {ready, "cradle", on ? "attached" : "detached"};
             case Action::Flip: return {ready, "rita-flip", on ? "open" : "closed"};
             case Action::Case: return {ready, "psion-case", on ? "open" : "closed"};
-            case Action::Lid: return {ready, deviceTypeIsNokiaS80v25(type) ? "fold" : "treo-lid", on ? "open" : "closed"};
+            case Action::Lid: return {ready, (deviceTypeIsNokiaS80v25(type) || deviceTypeIsLinda5(type)) ? "fold" : "treo-lid", on ? "open" : "closed"};
             case Action::BatteryDoor: return {ready, "ipaq-battery-door", on ? "open" : "closed"};
             case Action::Slider: return {ready, "--slider", on ? "open" : "closed"};
             case Action::ZaurusDoor: return {ready, "zaurus-battery-door", on ? "locked" : "unlocked"};

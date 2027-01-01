@@ -152,7 +152,7 @@ fun MachineDisplayRows(
     MachineSwitchRow("Smooth pixels", settings.smoothing, listStyle) { onChange(settings.copy(smoothing = it)) }
     if (!device.runs68k) MachineSwitchRow("Show CPU speed", settings.showMips, listStyle) { onChange(settings.copy(showMips = it)) }
     if (device.lcdContrast) MachineContrastRow(settings, listStyle, onChange)
-    if (device.nokiaS80) device.reasonFor(Device.BACKLIGHT)?.let { UnavailableRow("Backlight", it) }
+    if (device.folds) device.reasonFor(Device.BACKLIGHT)?.let { UnavailableRow("Backlight", it) }
     MachineChoiceRow("Top bar", settings.barMode, BarMode.entries, { it.label }, listStyle) { onChange(settings.copy(barMode = it)) }
     val screenOnly = settings.screenOnly
     MachineSwitchRow("Screen only", screenOnly, listStyle) { onChange(settings.copy(screenOnly = it)) }

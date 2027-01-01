@@ -77,6 +77,7 @@
 #include "sync/PhoneBackup.h"
 #include "sync/PhoneSync.h"
 #include "HelenSoc.h"
+#include "LindaSoc.h"
 #include "FileUtil.h"
 #include "db_backup.h"
 #include "db_installer.h"
@@ -2385,9 +2386,10 @@ class DesktopControl {
             return {false, "unsupported", "This device has no emulated network."};
         const bool ritaLinks = deviceProfile5(ctx.soc->GetDeviceType())->board == DeviceBoard5::rita;
         const auto device = ctx.soc->GetDeviceType();
-        if (ritaLinks || deviceTypeIsNokiaS80v25(device)) {
+        if (ritaLinks || deviceTypeIsNokiaS80v25(device) || deviceTypeIsLinda5(device)) {
             using Port = DeviceHardware5;
-            if ((command == "irda-mode" && !frond::symbian::routed(device, Port::infrared, path)) ||
+            if ((command == "serial-mode" && deviceTypeIsLinda5(device) && !frond::symbian::routed(device, Port::serial, path)) ||
+                (command == "irda-mode" && !frond::symbian::routed(device, Port::infrared, path)) ||
                 (command == "bluetooth-mode" && !frond::symbian::routed(device, Port::bluetooth, path)) ||
                 (command == "usb-mode" && !frond::symbian::routed(device, Port::usb, path)))
                 return {false, "unsupported", "This connection is unavailable on this phone."};
@@ -3399,6 +3401,11 @@ class DesktopControl {
         }
         if (command == "reset" || command == "hard-reset") {
             closeCasio();
+            if (auto* linda = dynamic_cast<LindaSoc*>(ctx.soc)) {
+                if (command == "hard-reset") return {false, "unsupported", "Hard reset is unavailable."};
+                if (!linda->Restart()) return {false, "reset", "Could not restart the phone. Check storage and retry."};
+                return {true, "done", "Done."};
+            }
             if (auto* rita = dynamic_cast<RitaSoc*>(ctx.soc)) {
                 std::string error;
                 if (!rita->Restart(command == "hard-reset", error)) return {false, "reset", error};
