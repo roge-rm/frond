@@ -2868,11 +2868,27 @@ class RunningModel(
             return
         }
         nokiaPcBackupBusy = true
-        note = "Start a cable backup in Backup/Restore on the Nokia."
+        note = "Checking the backup file."
         activity.lifecycleScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
             var exported = false
             try {
                 val reply = withContext(Dispatchers.IO) {
+                    NokiaBackupDocument.preflight {
+                        resolver.openFileDescriptor(uri, "rw")?.let { fd ->
+                            android.os.ParcelFileDescriptor.AutoCloseOutputStream(fd).use { output ->
+                                val size = fd.statSize
+                                if (size != 0L) size else {
+                                    output.channel.position(0)
+                                    output.channel.size()
+                                }
+                            }
+                        }
+                    }
+                    val start = withContext(Dispatchers.Main) {
+                        if (!cancelled.get()) note = "Start a cable backup in Backup/Restore on the Nokia."
+                        !cancelled.get()
+                    }
+                    if (!start) return@withContext ControlLink.Reply(false, "cancelled", "Nokia backup cancelled.")
                     val folder = java.nio.file.Files.createTempDirectory(activity.cacheDir.toPath(), "nokia-backup-").toFile()
                     val file = File(folder, "Nokia.zip")
                     var terminal = false

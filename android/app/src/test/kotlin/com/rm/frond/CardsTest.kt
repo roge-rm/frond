@@ -825,6 +825,20 @@ class CardsTest {
 
     // ---- Card operations ----
 
+    @Test fun smallRawMmcLinksToThe9210PairOnly() {
+        val raw = File(tmp.root, "small.img").apply { writeBytes(ByteArray(494 * 8192)) }
+        assertNull(Cards.importCard(sessions, raw, "mmc", "Small"))
+        val card = named("Small")!!
+        assertEquals(raw.length(), card.bytes)
+        assertEquals("mmc", Cards.takeKind(card))
+        for (id in listOf("nokia-9110", "nokia-9110i")) machine(id, false, id)
+        val phones = listOf("nokia-9210", "nokia-9210i").map { machine(it, false, it) }
+        val choices = CardChoices.linkOptions(sessions, card.id)
+        assertEquals(phones.toSet(), choices.filter { it.enabled }.map { it.dir }.toSet())
+        assertNull(Cards.setLinks(sessions, card.id, phones))
+        for (phone in phones) assertEquals(card.id, Cards.readSlot(phone).link)
+    }
+
     @Test fun mmcRawRoundTripAndEmbeddedCardUseMmcType() {
         val bytes = ByteArray(8 shl 20)
         bytes[602] = 9

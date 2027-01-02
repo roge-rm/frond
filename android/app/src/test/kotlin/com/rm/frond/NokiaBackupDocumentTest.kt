@@ -7,6 +7,37 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NokiaBackupDocumentTest {
+    @Test fun preflightRefusesExistingUnknownAndInaccessibleDocuments() {
+        for (size in listOf(15L, -1L, null)) {
+            val problem = assertThrows(IOException::class.java) {
+                NokiaBackupDocument.preflight { size }
+            }
+            assertTrue(problem.message!!.contains(if (size == 15L) "new file" else "another location"))
+        }
+        for (problem in listOf(SecurityException("rw denied"), IOException("Illegal seek"))) {
+            val error = assertThrows(IOException::class.java) {
+                NokiaBackupDocument.preflight { throw problem }
+            }
+            assertSame(problem, error.cause)
+        }
+    }
+
+    @Test fun fileFilledDuringTransferSurvives() {
+        val file = File.createTempFile("nokia", ".zip")
+        try {
+            NokiaBackupDocument.preflight { file.length() }
+            file.writeText("another backup")
+            FileOutputStream(file, true).use { output ->
+                assertThrows(IOException::class.java) {
+                    NokiaBackupDocument.write(file.length(), output) { fail("Overwrote another backup") }
+                }
+            }
+            assertEquals("another backup", file.readText())
+        } finally {
+            file.delete()
+        }
+    }
+
     @Test fun existingBackupSurvivesCancelTransferFailureAndFinalWrite() {
         val file = File.createTempFile("nokia", ".zip")
         val original = byteArrayOf(80, 75, 3, 4, 99)

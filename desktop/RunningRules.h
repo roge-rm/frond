@@ -182,6 +182,7 @@ struct State {
     std::optional<bool> gamepad;
     bool gamepadBusy{false};
     QString microphone{"off"};  // on, off, or "off <reason>"
+    frondFirmware::Device wifiDevice{frondFirmware::Device::automatic};
     QString wifiSecurity;
     QStringList wifiSecurityModes;
     bool separateWifiSecurity{false};

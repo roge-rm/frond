@@ -176,7 +176,7 @@ bool Cpu::extended(unsigned op) {
             }
             if (lock && (rm.reg || kind == 4)) throw Fault{6, 0};
             const auto selected = uint32_t(1) << (bit % (width * 8));
-            const auto value = get(rm, width);
+            const auto value = get(rm, width, kind != 4);
             setFlag(CF, value & selected);
             if (kind == 5) put(rm, width, value | selected);
             if (kind == 6) put(rm, width, value & ~selected);
@@ -187,10 +187,13 @@ bool Cpu::extended(unsigned op) {
             const auto modrm = fetch();
             const auto dst = decode(modrm);
             const unsigned count = (op & 1 ? getReg(ECX, 1) : fetch()) & 31;
-            if (count == 0) break;
+            auto old = get(dst, width, true);
+            if (count == 0) {
+                put(dst, width, old);
+                break;
+            }
             const unsigned bits = width * 8;
             auto src = getReg((modrm >> 3) & 7, width);
-            auto old = get(dst, width);
             // Counts 17..31 on words are undefined. Continue around the 32-bit pair.
             const auto shift = count > bits ? count - bits : count;
             if (count > bits) std::swap(old, src);
@@ -220,7 +223,7 @@ bool Cpu::extended(unsigned op) {
             const auto dst = decode(modrm);
             if (lock && dst.reg) throw Fault{6, 0};
             const auto src = (modrm >> 3) & 7;
-            const auto value = get(dst, bytes);
+            const auto value = get(dst, bytes, true);
             const auto rhs = getReg(src, bytes);
             if (op >= 0xc0) {
                 const auto sum = alu(0, bytes, value, rhs);

@@ -67,7 +67,7 @@ class NokiaE90Wifi {
     void updateRadio() { radio.setPins(settled, manualSelect ? selectLow : selected, nowNs); }
 
     omap2420::McSpi spi{2};
-    Cx3110x radio;
+    Cx3110x radio{true};
     uint64_t powerReady = UINT64_MAX, nowNs = 0;
     bool settled = false, selected = false, manualSelect = false, selectLow = false;
 };

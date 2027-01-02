@@ -1478,7 +1478,8 @@ void Board::out(uint16_t address, unsigned bytes, uint32_t value) {
     portValue = value;
 }
 
-x86::StepResult Board::step() {
+x86::StepResult Board::step(bool* shutdownReset) {
+    if (shutdownReset) *shutdownReset = false;
     deliveredVector = 256;
     const auto before = cpu.state().cycles;
     if (batteryPending && batteryReady) pollBattery();
@@ -1533,6 +1534,7 @@ x86::StepResult Board::step() {
     auto result = cpu.step();
     if (result == x86::StepResult::fault) {
         // CPU shutdown drives the same warm reset as the keyboard controller.
+        if (shutdownReset) *shutdownReset = true;
         resetPending = true;
         result = x86::StepResult::executed;
     }

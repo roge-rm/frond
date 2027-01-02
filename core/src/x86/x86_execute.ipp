@@ -116,7 +116,7 @@ bool Cpu::execute(unsigned op) {
             const auto dst = op & 2 ? reg : mem;
             const auto src = op & 2 ? mem : reg;
             if (lock && (dst.reg || binary == 7)) throw Fault{6, 0};
-            const auto result = alu(binary, size, get(dst, size), get(src, size));
+            const auto result = alu(binary, size, get(dst, size, binary != 7), get(src, size));
             if (binary != 7) put(dst, size, result);
         }
         return true;
@@ -204,7 +204,7 @@ bool Cpu::execute(unsigned op) {
             if (!protectedMode()) throw Fault{6, 0};
             const auto modrm = fetch();
             const auto dst = decode(modrm);
-            const auto selector = get(dst, 2);
+            const auto selector = get(dst, 2, true);
             const auto sourceRpl = getReg((modrm >> 3) & 7, 2) & 3;
             const bool increase = (selector & 3) < sourceRpl;
             if (increase) put(dst, 2, (selector & ~3u) | sourceRpl);
@@ -236,7 +236,7 @@ bool Cpu::execute(unsigned op) {
             const auto group = (modrm >> 3) & 7;
             if (lock && (dst.reg || group == 7)) throw Fault{6, 0};
             const auto rhs = op == 0x83 ? extend(fetch(), 1) & mask(bytes) : fetch(bytes);
-            const auto result = alu(group, bytes, get(dst, bytes), rhs);
+            const auto result = alu(group, bytes, get(dst, bytes, group != 7), rhs);
             if (group != 7) put(dst, bytes, result);
             break;
         }
@@ -248,7 +248,7 @@ bool Cpu::execute(unsigned op) {
             if (op < 0x86) alu(4, bytes, get(rm, bytes), get(reg, bytes));
             else if (op < 0x88) {
                 if (lock && rm.reg) throw Fault{6, 0};
-                const auto value = get(rm, bytes);
+                const auto value = get(rm, bytes, true);
                 put(rm, bytes, get(reg, bytes));
                 put(reg, bytes, value);
             } else if (op & 2) put(reg, bytes, get(rm, bytes));
@@ -323,7 +323,8 @@ bool Cpu::execute(unsigned op) {
             const auto modrm = fetch();
             const auto rm = decode(modrm);
             const auto count = (op < 0xd0 ? fetch() : op & 2 ? getReg(ECX, 1) : 1) & 31;
-            if (count) put(rm, bytes, shift((modrm >> 3) & 7, bytes, get(rm, bytes), count));
+            // Even a zero count reads and writes the memory destination.
+            put(rm, bytes, shift((modrm >> 3) & 7, bytes, get(rm, bytes, true), count));
             break;
         }
         case 0xc2: case 0xc3: case 0xca: case 0xcb: {
@@ -453,7 +454,7 @@ bool Cpu::execute(unsigned op) {
             const auto rm = decode(modrm);
             const auto group = (modrm >> 3) & 7;
             if (lock && (rm.reg || (group != 2 && group != 3))) throw Fault{6, 0};
-            const auto value = get(rm, bytes);
+            const auto value = get(rm, bytes, group == 2 || group == 3);
             if (group < 2) alu(4, bytes, value, fetch(bytes));
             else if (group == 2) put(rm, bytes, ~value);
             else if (group == 3) put(rm, bytes, alu(5, bytes, 0, value));
@@ -503,7 +504,7 @@ bool Cpu::execute(unsigned op) {
             const unsigned bytes = op & 1 ? width : 1;
             if (lock && (rm.reg || group > 1)) throw Fault{6, 0};
             if (op == 0xfe && group > 1) throw Fault{6, 0};
-            const auto value = get(rm, bytes);
+            const auto value = get(rm, bytes, group < 2);
             switch (group) {
                 case 0: case 1: put(rm, bytes, incdec(group, bytes, value)); break;
                 case 2: push(width, s.eip); jump(value, width); break;

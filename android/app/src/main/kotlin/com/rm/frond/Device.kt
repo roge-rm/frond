@@ -25,10 +25,15 @@ enum class WifiSecurity(val id: String, val label: String) {
         else -> "Wi-Fi security (password FrondWifi)"
     }
 
+    fun developerOnly(device: Device) = this != OPEN && !(device.ipaq210 && (this == WPA2 || this == WPA))
+    fun labelFor(device: Device) = if (developerOnly(device)) "Developer $label" else label
+
     fun arguments(device: Device) =
         if (this != OPEN && this in device.wifiSecurityModes) listOf("--wifi-security", id) else emptyList()
 
     companion object {
+        const val DRIVER_WARNING = "The guest may not connect."
+        val accessPointModes = listOf(OPEN, WPA2, WPA, MIXED, WEP)
         fun byId(id: String) = entries.firstOrNull { it.id == id }
     }
 }
@@ -266,15 +271,16 @@ data class Device internal constructor(
     // Blazer 2 on these Treos reaches web pages through Frond's SPIN proxy (the Web pages setting).
     val webPages: Boolean get() = id == "treo-180" || id == "treo-180g" || id == "treo-270" || id == "treo-300"
     internal val radioSecurityModes: List<WifiSecurity> get() = when {
-        id == "palm-tx" || lifeDrive || ipaq210 || rx5915 || rx1950 || h4350 || aximX51v || maemo ||
+        id == "palm-tx" || lifeDrive || ipaq210 || rx5915 || rx1950 || h4350 || aximX51v || maemo || nokiaE90 ||
             id == "nokia-9500" || id == "nokia-9300i" || id == "sony-clie-th55" || id == "sony-clie-vz90" ||
             id == "sony-clie-tj37" -> WifiSecurity.entries
         palmWifiCard || id == "palm-tungsten-c" || id == "sony-clie-ux50" || clieNx73 || zaurus || zaurusTosa ||
             netBook || netPad || usbWifi || builtInWifi -> listOf(WifiSecurity.OPEN, WifiSecurity.WEP)
         else -> emptyList()
     }
-    // Enable each mode only after the stock driver joins and transfers data.
-    val wifiSecurityModes: List<WifiSecurity> get() = emptyList()
+    // The simulated access point can test a driver even when the stock driver cannot join.
+    val wifiSecurityModes: List<WifiSecurity> get() =
+        if (radioSecurityModes.isEmpty()) emptyList() else WifiSecurity.accessPointModes
     val separateWifiSecurity: Boolean get() = wifiSecurityModes.isNotEmpty() && networkModes.isEmpty()
     // The Network modes this device offers, none without an emulated network.
     val networkModes: List<NetworkMode> get() = when {

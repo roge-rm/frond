@@ -1,5 +1,7 @@
 #pragma once
 
+#include "net/PrismDriver.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -31,7 +33,7 @@ class Dcf660w {
     void SetNetworkAvailable(bool available);
     bool Advance(uint64_t elapsedNs);
     uint64_t IdleAdvanceLimitNs() const { return associationDelay ? associationDelay : UINT64_MAX; }
-    bool Associated() const { return IoConfigured() && associated; }
+    bool Associated() const;
     bool ReceiveFrame(const std::vector<uint8_t>& frame);
     // Ethernet II without FCS. Runs on the socket's emulation thread.
     std::function<void(const std::vector<uint8_t>&)> transmitFrame;
@@ -49,6 +51,7 @@ class Dcf660w {
     bool Allocate(uint16_t size);
     bool Transmit(uint16_t id, bool reclaim);
     void Acknowledge(uint16_t mask);
+    bool StationAvailable() const;
     void EvaluateLink();
     void Scan(const std::vector<uint8_t>& request, uint16_t resultType = 0xf103);
     void QueueInfo(uint16_t type, const std::vector<uint8_t>& body);
@@ -60,6 +63,7 @@ class Dcf660w {
 
     uint64_t generation{};
     Variant variant;
+    frondNet::PrismDriver driver;
     uint8_t option{0};
     bool enabled{false}, associated{false}, networkAvailable{false};
     uint32_t associationDelay{0};

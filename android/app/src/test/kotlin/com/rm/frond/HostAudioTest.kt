@@ -29,7 +29,10 @@ class HostAudioTest {
             val codecJack = (d.clieHhe || d.cohort == "clie-tj" || d.clieNx || d.aximX51v || d.maemo ||
                 id == "apple-emate300" || d.palmOmap31x) && d.runs(Device.HEADPHONES)
             assertEquals(id, boardJack || codecJack, d.headphonesSupported)
-            if (d.rita || d.folds) {
+            if (d.nokiaE90) {
+                assertFalse(id, d.hostAudio.speaker)
+                assertFalse(id, d.hostAudio.microphone)
+            } else if (d.rita || d.folds) {
                 phones += id
                 assertTrue(id, d.hostAudio.speaker && d.hostAudio.microphone)
                 assertFalse(id, d.headphonesSupported)

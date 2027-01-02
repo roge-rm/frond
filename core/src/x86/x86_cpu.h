@@ -116,13 +116,18 @@ private:
     bool lock = false;
 
     bool protectedMode() const { return s.cr0 & 1; }
-    unsigned cpl() const { return protectedMode() ? s.segments[CS].selector & 3 : 0; }
+    unsigned cpl() const {
+        if (!protectedMode()) return 0;
+        // The real-mode CS cache has DPL 0 at entry. Only conforming code can run above its DPL.
+        const auto& cs = s.segments[CS];
+        return cs.attr & 4 ? cs.selector & 3 : (cs.attr >> 5) & 3;
+    }
     bool paging() const { return s.cr0 & 0x80000000; }
     uint32_t translate(uint32_t linear, bool write, bool system) const;
-    uint32_t readPaged(uint32_t address, unsigned bytes, bool system) const;
+    uint32_t readPaged(uint32_t address, unsigned bytes, bool system, bool modify) const;
     void writePaged(uint32_t address, unsigned bytes, uint32_t value, bool system);
-    uint32_t readLinear(uint32_t address, unsigned bytes, bool system = false) const {
-        return paging() ? readPaged(address, bytes, system) : bus.read(address, bytes);
+    uint32_t readLinear(uint32_t address, unsigned bytes, bool system = false, bool modify = false) const {
+        return paging() ? readPaged(address, bytes, system, modify) : bus.read(address, bytes);
     }
     void writeLinear(uint32_t address, unsigned bytes, uint32_t value, bool system = false) {
         if (paging()) writePaged(address, bytes, value, system);
@@ -135,7 +140,7 @@ private:
     void setReg(unsigned index, unsigned bytes, uint32_t value);
     Operand decode(unsigned modrm);
     uint32_t memoryAddress(const Operand& operand, unsigned bytes, bool write, bool instruction = false) const;
-    uint32_t get(Operand operand, unsigned bytes);
+    uint32_t get(Operand operand, unsigned bytes, bool modify = false);
     void put(Operand operand, unsigned bytes, uint32_t value);
     void push(unsigned bytes, uint32_t value);
     uint32_t pop(unsigned bytes);

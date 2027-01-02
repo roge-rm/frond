@@ -291,6 +291,7 @@ void RunningBar::apply(const runningRules::Traits& traits, const runningRules::S
             group->addAction(item);
             connect(item, &QAction::triggered, this, [this, mode] { emit wifiSecurityChosen(mode); });
         }
+        wifiMenu->addAction(tr("The guest may not connect."))->setEnabled(false);
         wifiMenu->addAction(QString())->setEnabled(false);
     }
     if (wifiMenu) {
@@ -306,10 +307,13 @@ void RunningBar::apply(const runningRules::Traits& traits, const runningRules::S
         action->setEnabled(state.ready);
         for (auto* item : wifiMenu->actions()) {
             if (!item->isCheckable()) continue;
+            item->setText(frondFirmware::wifiChoice(state.wifiDevice, item->data().toString()));
             item->setVisible(state.wifiSecurityModes.contains(item->data().toString()));
             item->setChecked(item->data().toString() == state.wifiSecurity);
         }
-        auto* password = wifiMenu->actions().last();
+        const auto items = wifiMenu->actions();
+        items.at(items.size() - 2)->setVisible(frondFirmware::wifiDriverMode(state.wifiDevice, state.wifiSecurity));
+        auto* password = items.last();
         password->setText(frondFirmware::wifiPasswordText(state.wifiSecurity));
         password->setVisible(state.wifiSecurity != "open");
     }

@@ -12,24 +12,31 @@ import java.util.concurrent.TimeUnit
 
 class MachineSettingsTest {
     @Test fun wifiSecurityFollowsTheRadio() {
-        for (id in listOf("palm-tx", "palm-lifedrive", "hp-ipaq-210", "hp-ipaq-rx5915", "hp-ipaq-rx1950",
+        val wpa = setOf("palm-tx", "palm-lifedrive", "hp-ipaq-210", "hp-ipaq-rx5915", "hp-ipaq-rx1950",
             "hp-ipaq-h4350", "dell-axim-x51v", "nokia-770", "nokia-n800", "nokia-n810", "nokia-n900",
-            "nokia-9300i", "nokia-9500", "sony-clie-th55", "sony-clie-vz90", "sony-clie-tj37")) {
-            assertEquals(id, WifiSecurity.entries, Device.byId(id)!!.radioSecurityModes)
-        }
-        for (id in listOf("palm-tungsten-c", "palm-zire-72", "palm-e2", "sony-clie-ux50", "sony-clie-nx73v",
-            "sony-clie-nx80v", Device.ZAURUS_ID, Device.ZAURUS_TOSA_ID, "psion-netbook", "psion-netpad",
-            "alphasmart-dana", "alphasmart-dana-wireless")) {
-            assertEquals(id, listOf(WifiSecurity.OPEN, WifiSecurity.WEP), Device.byId(id)!!.radioSecurityModes)
-        }
-        for (id in listOf("palm-tungsten-t3", "nokia-9300", "sony-clie-ux40", "sony-clie-nx70v", "sony-clie-tj35")) {
-            assertTrue(id, Device.byId(id)!!.radioSecurityModes.isEmpty())
-        }
+            "nokia-9300i", "nokia-9500", "nokia-e90", "sony-clie-th55", "sony-clie-vz90", "sony-clie-tj37")
+        val legacy = setOf("palm-tungsten-c", "palm-zire-72", "palm-e2", "palm-e2-franken", "sony-clie-ux50",
+            "sony-clie-nx73v", "sony-clie-nx80v", "psion-netbook", "psion-netpad", "alphasmart-dana",
+            "alphasmart-dana-wireless", "sharp-zaurus-sl-c3000", "sharp-zaurus-sl-c1000", "sharp-zaurus-sl-c3100",
+            "sharp-zaurus-sl-c3200", "sharp-zaurus-sl-b500", "sharp-zaurus-sl-c700", "sharp-zaurus-sl-c750",
+            "sharp-zaurus-sl-c760", "sharp-zaurus-sl-c860", "sharp-zaurus-sl-6000l")
+        val radios = wpa + legacy
+        assertEquals(radios, Device.entries.filter { it.wifiSecurityModes.isNotEmpty() }.map { it.id }.toSet())
         for (device in Device.entries) {
-            assertTrue(device.id, device.wifiSecurityModes.isEmpty())
+            val expected = when (device.id) {
+                in wpa -> WifiSecurity.entries
+                in legacy -> listOf(WifiSecurity.OPEN, WifiSecurity.WEP)
+                else -> emptyList()
+            }
+            assertEquals(device.id, expected, device.radioSecurityModes)
             val ids = RunningMenu.rows(device, RunningMenu.State()).map { it.id }
-            assertEquals(device.id, device.wifiSecurityModes.isNotEmpty() && device.networkModes.isEmpty(),
-                RunningMenu.Id.WIFI_SECURITY in ids)
+            assertEquals(device.id, device.id in radios && device.networkModes.isEmpty(), RunningMenu.Id.WIFI_SECURITY in ids)
+            if (device.id !in radios) continue
+            assertEquals(device.id, listOf("open", "wpa2", "wpa", "mixed", "wep"), device.wifiSecurityModes.map { it.id })
+            for (mode in device.wifiSecurityModes) {
+                val stock = mode == WifiSecurity.OPEN || device.id == "hp-ipaq-210" && mode.id in setOf("wpa", "wpa2")
+                assertEquals(device.id, if (stock) mode.label else "Developer ${mode.label}", mode.labelFor(device))
+            }
         }
     }
 
@@ -39,14 +46,16 @@ class MachineSettingsTest {
         for (mode in WifiSecurity.entries) {
             val saved = MachineSettings.from(MachineSettings(wifiSecurity = mode).json())
             assertEquals(mode, saved.wifiSecurity)
-            val entry = SettingsFile.machineEntry("TX", Device.TX.id, saved.copy(network = NetworkMode.WIRELESS), null)
-            val imported = SettingsFile.applyMachine(MachineSettings(), entry, Device.TX)
-            assertEquals(WifiSecurity.OPEN, imported.wifiSecurity)
-            assertEquals(NetworkMode.WIRELESS, imported.network)
             for (device in Device.entries) {
-                assertEquals(device.id, WifiSecurity.OPEN, saved.forDevice(device).wifiSecurity)
-                assertTrue(device.id, mode.arguments(device).isEmpty())
-                assertFalse(device.id, device.separateWifiSecurity)
+                val expected = if (device.wifiSecurityModes.isEmpty()) WifiSecurity.OPEN else mode
+                assertEquals(device.id, expected, saved.forDevice(device).wifiSecurity)
+                val args = if (expected == WifiSecurity.OPEN) emptyList() else listOf("--wifi-security", mode.id)
+                assertEquals(device.id, args, mode.arguments(device))
+                val entry = SettingsFile.machineEntry("Test", device.id, saved.copy(network = NetworkMode.WIRELESS), null)
+                assertFalse(entry.toString().contains("FrondWifi"))
+                val imported = SettingsFile.applyMachine(MachineSettings(), entry, device)
+                assertEquals(device.id, expected, imported.wifiSecurity)
+                if (device == Device.TX) assertEquals(NetworkMode.WIRELESS, imported.network)
             }
         }
     }

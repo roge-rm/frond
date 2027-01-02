@@ -1358,7 +1358,9 @@ The T|X, Tungsten C and CLIÉ TJ37 have built-in Wi-Fi. On desktop and Android, 
 
 Tungsten E3 with the CloudPilot E3 v2 ROM uses the same card. Prepare its driver files with `python3 tools/prepare-e3-wifi.py WiFi_Installer1.2.prc e3-wifi-driver`. Install all the numbered PRCs from that folder, then soft reset Palm OS. Insert the card and join Frond as on the E2.
 
-The apps use an open network for **Virtual Wi-Fi (Frond)**. Protected modes are unfinished and for command-line driver tests only.
+**Virtual Wi-Fi (Frond)** defaults to Open. The iPAQ 210 also supports WPA2 and WPA. Developer choices let you test drivers on any Wi-Fi machine. Older Prism and Hermes cards use Frond’s experimental records in `PrismDriver.h`.
+After correcting the password on the iPAQ 210, switch WLAN off and on.
+To go back to Open, hold Frond in **View WLAN Networks**, choose **Remove Settings** and reconnect.
 
 The 68k Palms connect over PPP on their serial port, see [68k Palm serial and PPP](#68k-palm-serial-and-ppp). Choose a mode before opening a network app:
 

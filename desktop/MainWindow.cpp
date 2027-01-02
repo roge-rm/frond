@@ -4349,6 +4349,7 @@ void MainWindow::refresh() {
     if (frondFirmware::secureWifi(currentDevice())) {
         state.separateWifiSecurity = networkModes.isEmpty();
         if (state.separateWifiSecurity || state.network == "wireless") {
+            state.wifiDevice = currentDevice();
             state.wifiSecurityModes = frondFirmware::wifiSecurityModes(currentDevice());
             state.wifiSecurity = runningPreferences.wifiSecurity;
         }

@@ -4179,7 +4179,7 @@ class Runner {
                 return {true, "wifi-lab", argument};
             }
             if (command == "wifi-security") {
-                if (argument != "open" && argument != "wep") return {false, "argument", "Use open or wep."};
+                if (!lab.ValidMode(argument)) return {false, "argument", "Unknown Wi-Fi security mode."};
                 lab.Mode(argument);
             }
             return {true, "wifi-security", lab.mode};
@@ -5789,7 +5789,7 @@ bool parseOptions(int argc, char** argv, Options& options) {
             options.saveOnDisconnect = v;
         } else if (arg == "--wifi-security") {
             const char* mode = value();
-            if (!mode || (string(mode) != "wep" && string(mode) != "open")) return false;
+            if (!mode || !frondNet::WifiLab::ValidMode(mode)) return false;
             frondNet::WifiLab::Current().mode = mode;
         } else if (arg == "--usb") {
             // A device without a USB cradle takes it and ignores it, as the desktop passes it to all.

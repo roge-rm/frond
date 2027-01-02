@@ -1980,7 +1980,10 @@ void MachineSettings::updateMdeStorage() {
 
 void MachineSettings::showWifiSecurity() {
     const bool show = peripheralsShown && wifiSecurity->count() && (!network->count() || network->currentData() == "wireless");
-    wifiPassword->setText(frondFirmware::wifiPasswordText(wifiSecurity->currentData().toString()));
+    const auto mode = wifiSecurity->currentData().toString();
+    auto text = frondFirmware::wifiPasswordText(mode);
+    if (frondFirmware::wifiDriverMode(device, mode)) text += tr("\nThe guest may not connect.");
+    wifiPassword->setText(text);
     wifiLabel->setVisible(show);
     wifiSecurity->setVisible(show);
     wifiPassword->setVisible(show && wifiSecurity->currentData() != "open");
@@ -2018,7 +2021,7 @@ void MachineSettings::setDevice(Device device) {
         const auto security = wifiSecurity->count() ? wifiSecurity->currentData().toString() : originalPreferences.wifiSecurity;
         wifiSecurity->clear();
         for (const auto& mode : frondFirmware::wifiSecurityModes(device))
-            wifiSecurity->addItem(frondFirmware::wifiLabel(mode), mode);
+            wifiSecurity->addItem(frondFirmware::wifiChoice(device, mode), mode);
         wifiSecurity->setCurrentIndex(std::max(0, wifiSecurity->findData(security)));
         showWifiSecurity();
     }

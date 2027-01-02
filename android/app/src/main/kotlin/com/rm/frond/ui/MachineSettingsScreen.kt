@@ -582,7 +582,8 @@ fun MachineSettingsScreen(model: HomeModel) {
                 val securityModes = draft.device.wifiSecurityModes
                 if (securityModes.isNotEmpty() && (draft.device.separateWifiSecurity || draft.settings.network == NetworkMode.WIRELESS)) {
                     val security = draft.settings.wifiSecurity.takeIf { it in securityModes } ?: WifiSecurity.OPEN
-                    Choice(security.title, security, securityModes, { it.label }) {
+                    Choice(security.title, security, securityModes, { it.labelFor(draft.device) },
+                        describe = { if (it.developerOnly(draft.device)) WifiSecurity.DRIVER_WARNING else null }) {
                         model.changeMachineSettings(draft.settings.copy(wifiSecurity = it))
                     }
                 }
