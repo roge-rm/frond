@@ -227,6 +227,9 @@ private:
     void resetCircuitData();
     RbusPeer phone;
     Sim sim;
+    // The cover prompt closes on load. Never save partly entered codes.
+    std::string coverCode, coverPuk;
+    void clearCoverCodes() { coverCode.clear(); coverPuk.clear(); }
     BatteryPower hostBattery;
     bool batteryEnabled = false, batteryReady = false, batteryPending = false;
     bool batteryReported = false;

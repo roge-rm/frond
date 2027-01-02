@@ -2360,8 +2360,7 @@ class DesktopControl {
         if (command == "geos-pccom-restore" || command == "geos-pccom-restore-state" ||
             command == "geos-pccom-restore-cancel") {
             auto* machine = dynamic_cast<NokiaGeosSoc*>(ctx.soc);
-            if (!machine || !isNokiaE3g(ctx.soc->GetDeviceType()))
-                return {false, "unsupported", "This device does not support live Nokia restore."};
+            if (!machine) return {false, "unsupported", "This device does not support live Nokia restore."};
             if (command == "geos-pccom-restore") {
                 if (!frondPosix::IsAbsolutePath(path) || path.find(char(0)) != std::string::npos)
                     return {false, "argument", "Choose an absolute path for the backup ZIP."};
