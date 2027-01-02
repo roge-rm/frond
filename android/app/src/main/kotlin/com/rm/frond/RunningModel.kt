@@ -2232,14 +2232,15 @@ class RunningModel(
                    onVisibilityChanged: () -> Unit) {
         val l = link ?: return
         val driveAttached = if (!device.zaurusUsbHost || device.zaurusTosa) false else zaurusUsbDriveAttached
-        val casio = device.id == "casio-be300"
+        val directLink = DirectFileLink.forDevice(device)
+        if (directLink != null && (profileFiles != null || !directLink.available(settings.serial))) return
         val phoneLink = profileFiles?.let { PhoneFileLink.forDevice(device) }
-        if (!(casio || device.zaurusPcLink || phoneLink != null) || pcLink != null || busy != null || waiting() ||
+        if (!(directLink != null || device.zaurusPcLink || phoneLink != null) || pcLink != null || busy != null || waiting() ||
             device.zaurusPcLink && !ZaurusUsbMode.portFree(zaurusUsbCable, driveAttached)) return
-        val browser = ZaurusPcLink(activity, l, pauseAudio, soundEnabled, onClose = {
+        val browser = ZaurusPcLink(activity, l, pauseAudio && !device.linda, soundEnabled, onClose = {
             pcLink = null
             onVisibilityChanged()
-        }, notify = { note = it }, profileFiles = profileFiles, casio = casio, phoneLink = phoneLink)
+        }, notify = { note = it }, profileFiles = profileFiles, directLink = directLink, phoneLink = phoneLink)
         pcLink = browser
         onVisibilityChanged()
         browser.refresh()

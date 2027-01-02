@@ -4354,7 +4354,9 @@ void MainWindow::refresh() {
             state.wifiSecurity = runningPreferences.wifiSecurity;
         }
     }
-    state.pcLinkUse = !nokiaLinkJob.isEmpty() ? tr("PC Link in use")
+    const bool lindaSerial = frondFirmware::isLinda(runningDevice) && runningPreferences.serial != "off";
+    state.pcLinkUse = lindaSerial ? tr("Serial port in use")
+                    : !nokiaLinkJob.isEmpty() ? tr("PC Link in use")
                     : deviceTypeIsSpitz5(int(runningDevice)) && zaurusUsbDriveAttached ? tr("USB flash drive inserted")
                     : zaurusUsbCableAttached ? tr("USB cable connected") : QString();
     const bool runningPoodle = deviceTypeIsPoodle5(int(runningDevice));
@@ -5098,7 +5100,8 @@ void MainWindow::barChosen(runningRules::Id id) {
         case Id::FullScreen: toggleFullScreen(); break;
         case Id::SyncManager: showSyncManager(); break;
         case Id::PcLink:
-            if (!nokiaLinkJob.isEmpty()) break;
+            if (!nokiaLinkJob.isEmpty() || (frondFirmware::isLinda(runningDevice) &&
+                (!client.available() || stopping || runningPreferences.serial != "off"))) break;
             if (frondFirmware::isNokiaGeos(runningDevice)) {
                 QMessageBox choices(this);
                 choices.setWindowTitle(tr("PC Link"));

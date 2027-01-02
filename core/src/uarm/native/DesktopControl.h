@@ -84,6 +84,7 @@
 #include "sync/PhoneSync.h"
 #include "HelenSoc.h"
 #include "LindaSoc.h"
+#include "LindaFiles.h"
 #include "FileUtil.h"
 #include "db_backup.h"
 #include "db_installer.h"
@@ -947,11 +948,11 @@ class DesktopControl {
     }
 
     Reply nokiaFiles(frondDevice::Session& session, const std::string& command, const std::string& path,
-                     const std::string& host, const std::string& job) {
+                     const std::string& host, const std::string& job, bool plp = false) {
         using namespace frondDevice;
         Path target;
         if (!path.empty()) {
-            target.volume = path.substr(0, 2);
+            target.volume = path.substr(0, plp ? 1 : 2);
             target.path = path.substr(2);
             if (target.path.size() > 1 && target.path.back() == '/') target.path.pop_back();
         }
@@ -1024,12 +1025,38 @@ class DesktopControl {
         return {true, "changed", "Phone files updated."};
     }
 
+    uint64_t lindaUnplugged{};
+    Reply lindaFiles(LindaSoc& soc, const std::string& command, const std::string& path,
+                     const std::string& host, const std::string& job, bool modify) {
+        if (path.empty()) return {true, "files", "d\t0\t" + encode("C:") + "\n"};
+        if (path[0] != 'C') return {false, "refused", "Choose a file on C:."};
+        using frondDevice::Access;
+        GuestFiles::CheckCancel([&] { return cancelFiles(job); });
+        LindaFiles files(soc, modify ? Access::readWrite : Access::readOnly, lindaUnplugged);
+        auto next = std::chrono::steady_clock::time_point{};
+        files.poll = [&] {
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= next) {
+                next = now + std::chrono::seconds(1);
+                event("file-progress", "");
+                flush();
+            }
+            try { return cancelFiles(job); }
+            catch (const GuestFiles::Cancelled&) { return true; }
+        };
+        const auto opened = files.Open();
+        if (!opened.ok()) return nokiaFileError(opened);
+        return nokiaFiles(files.session, command, path, host, job, true);
+    }
+
     Reply pcFiles(commands::Context& ctx, const std::string& command, const std::string& argument,
                   const std::string& job) {
         if (auto* be = dynamic_cast<Be300Soc*>(ctx.soc)) return casioFiles(*be, command, argument, job);
         auto* rita = dynamic_cast<RitaSoc*>(ctx.soc);
         auto* helen = dynamic_cast<HelenSoc*>(ctx.soc);
-        if (!rita && !helen) return {false, "unsupported", "This device has no phone file service."};
+        auto* linda = dynamic_cast<LindaSoc*>(ctx.soc);
+        if (linda && command == "pc-files-close") return {true, "closed", {}};
+        if (!rita && !helen && !linda) return {false, "unsupported", "This device has no phone file service."};
         auto* network = rita ? rita->PcLink() : nullptr;
         if (rita && !network) return {false, "pc-link", "Connect the phone in PC connect mode."};
         const bool download = command == "pc-files-get";
@@ -1063,6 +1090,11 @@ class DesktopControl {
             if (name == "." || name == "..") return {false, "argument", "Choose an absolute phone path."};
             if (slash == std::string::npos) break;
             start = slash + 1;
+        }
+        if (linda) {
+            if (replace || mkdir || (remove && folder))
+                return {false, "unsupported", "The Nokia cable cannot do that."};
+            return lindaFiles(*linda, command, path, host, job, upload || remove);
         }
         if (helen) {
             if (remove && folder) return {false, "refused", "Delete folders on the phone."};

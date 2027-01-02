@@ -151,8 +151,8 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 | Sharp Zaurus SL-C3100 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
 | Sharp Zaurus SL-C3200 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
 | [Sharp Zaurus SL-6000L](#sharp-zaurus-sl-6000l) | Sharp Qtopia (Linux) | 480×640 colour | SD and CF, second CF in jacket | yes | SIR | | Virtual Wi-Fi | USB PC Link, serial |
-| [Nokia 9210](#nokia-9210) | Symbian Series 80 | 640×200 inner, 84×48 cover | MMC | yes | yes | | | Serial |
-| [Nokia 9210i](#nokia-9210) | Symbian Series 80 | 640×200 inner, 84×48 cover | MMC | yes | yes | | | Serial |
+| [Nokia 9210](#nokia-9210) | Symbian Series 80 | 640×200 inner, 84×48 cover | MMC | yes | yes | | PC Link files | Serial |
+| [Nokia 9210i](#nokia-9210) | Symbian Series 80 | 640×200 inner, 84×48 cover | MMC | yes | yes | | PC Link files | Serial |
 | Nokia 9300 | Symbian Series 80 | 640×200 inner, 128×128 cover | MMC | yes | yes | yes | GPRS on Frond’s virtual network | USB PC Link sync and files |
 | Nokia 9300i | Symbian Series 80 | 640×200 inner, 128×128 cover | MMC | yes | yes | yes | GPRS and Wi-Fi on Frond’s virtual network | USB PC Link sync and files |
 | Nokia 9500 | Symbian Series 80 | 640×200 inner, 128×128 cover | MMC | yes | yes | yes | GPRS and Wi-Fi on Frond’s virtual network | USB PC Link sync and files |
@@ -706,6 +706,8 @@ To pack a stock update, run `python3 tools/nokia-9210-import.py 9210 CORE PPM 92
 In **Import firmware**, choose **Nokia 9210** or **Nokia 9210i** and select the packed NOR image for that model. It includes the language pack. On first start, let the phone prepare drive C: and follow the setup prompts. Use the command keys to the right of the display to accept each screen.
 
 Use **Close lid** and **Open lid** to change keyboards. On a PC keyboard, use F1 to F8 for the application keys and F9 for Help. With the English layout, Shift and the full stop key type an apostrophe, and Shift and the plus key type a minus sign.
+
+With the serial port off, choose **Files…** to browse C:, copy files to the computer, send new files or delete a file. Use a new name if a file already exists. Manage folders on the phone.
 
 The stock updates lack the factory data for the cover phone. The cover shows **Contact service**. You can use the organiser with the lid open. Calls, texts and PC Suite sync are unavailable.
 

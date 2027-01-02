@@ -79,7 +79,9 @@ internal fun ZaurusPcLinkScreen(model: RunningModel) {
             title = { Text("$name is already here") },
             confirmButton = {
                 Row {
-                    TextButton(onClick = { pcLink.answerUpload(CardFiles.Clash.REPLACE) }) { Text("Replace") }
+                    if (pcLink.canReplace) TextButton(onClick = { pcLink.answerUpload(CardFiles.Clash.REPLACE) }) {
+                        Text("Replace")
+                    }
                     TextButton(onClick = { pcLink.answerUpload(CardFiles.Clash.KEEP_BOTH) }) { Text("Keep both") }
                 }
             },
@@ -91,7 +93,7 @@ internal fun ZaurusPcLinkScreen(model: RunningModel) {
         modifier = Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures {} },
         topBar = {
             TopAppBar(
-                title = { Text(if (pcLink.casio) "Files" else if (pcLink.phone) "Phone files" else "PC Link") },
+                title = { Text(if (pcLink.direct) "Files" else if (pcLink.phone) "Phone files" else "PC Link") },
                 navigationIcon = {
                     if (pcLink.folder.isNotEmpty()) IconButton(pcLink::back, enabled = pcLink.idle) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Parent folder")

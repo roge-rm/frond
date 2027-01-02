@@ -34,6 +34,21 @@ internal enum class PhoneFileLink(val canDeleteFolders: Boolean) {
     }
 }
 
+// These devices open Files directly, without a Sync Manager profile.
+internal enum class DirectFileLink(val canReplace: Boolean) {
+    CASIO(true), NOKIA_PLP(false);
+
+    fun available(serial: String) = this != NOKIA_PLP || serial == InfraredChoice.OFF
+
+    companion object {
+        fun forDevice(device: Device): DirectFileLink? = when {
+            device.id == "casio-be300" -> CASIO
+            device.linda -> NOKIA_PLP
+            else -> null
+        }
+    }
+}
+
 internal class ZaurusPcLink(
     private val host: ModelHost,
     private val link: ControlLink,
@@ -42,7 +57,7 @@ internal class ZaurusPcLink(
     private val onClose: () -> Unit,
     private val notify: (String) -> Unit,
     private val profileFiles: File? = null,
-    val casio: Boolean = false,
+    private val directLink: DirectFileLink? = null,
     private val phoneLink: PhoneFileLink? = null,
 ) {
     data class Entry(val name: String, val directory: Boolean)
@@ -64,7 +79,9 @@ internal class ZaurusPcLink(
     val idle get() = operation == null && download == null && !closing
     private var removable by mutableStateOf(false)
     val phone get() = phoneLink != null
-    private val usesPcFiles get() = casio || phone
+    val direct get() = directLink != null
+    val canReplace get() = directLink?.canReplace != false
+    private val usesPcFiles get() = direct || phone
     val canChange get() = idle && usesPcFiles && folder.isNotEmpty() && !folder.startsWith("Z:")
     fun canDelete(entry: Entry) = canChange && (!entry.directory || phoneLink?.canDeleteFolders == true)
     val choosingCard get() = removable && folder.isEmpty()
@@ -146,6 +163,7 @@ internal class ZaurusPcLink(
             }
             when (clash) {
                 CardFiles.Clash.REPLACE -> {
+                    if (!canReplace) return null
                     phoneJob("put-replace", argument)
                     return target
                 }
@@ -174,6 +192,7 @@ internal class ZaurusPcLink(
     }
 
     fun makeFolder(name: String) = work("Making folder") {
+        if (!phone) return@work
         if (!validName(name)) throw IOException("Enter a folder name.")
         connect()
         phoneJob("mkdir", ControlLink.encode("$folder/$name"))
@@ -267,7 +286,7 @@ internal class ZaurusPcLink(
         // Recheck the cable after a guest reset. The reply can race with cancellation.
         try {
             if (!attached && pauseAudio) holdSound()
-            if (casio) {
+            if (direct) {
                 attached = true
                 return
             }
@@ -323,7 +342,7 @@ internal class ZaurusPcLink(
         val sound = pausedSound
         if (!attached && sound == null) return
         withContext(NonCancellable + Dispatchers.IO) {
-            if (casio && attached) link.request("pc-files-close", timeoutSeconds = 10)
+            if (direct && attached) link.request("pc-files-close", timeoutSeconds = 10)
             if (ownsCable) link.request("pc-link-mode", "off", timeoutSeconds = 20)
             if (attached && !usesPcFiles) link.request("zaurus-pc-link-close", timeoutSeconds = 10)
             if (sound != null) {
@@ -352,8 +371,10 @@ internal class ZaurusPcLink(
             }
         }
         folder = path
-        entries = listed.filter { validName(it.name) }
-            .sortedWith(compareByDescending<Entry> { it.directory }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+        entries = listed.filter {
+            validName(it.name) && (directLink != DirectFileLink.NOKIA_PLP || path.isNotEmpty() ||
+                it.directory && it.name == "C:")
+        }.sortedWith(compareByDescending<Entry> { it.directory }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
     }
 
     private suspend fun zaurusTransfer(direction: String, name: String, file: File) {

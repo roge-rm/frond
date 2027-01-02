@@ -44,8 +44,8 @@ class ZaurusPcLinkDialog : public QDialog {
     Job job{Job::none};
     bool haveListing{false}, removable{false};
     bool attaching{false}, ownsCable{false};
-    bool casio{}, nokia{};
-    bool usesPcFiles() const { return casio || !phoneFiles.isEmpty(); }
+    bool standalone{}, nokia{}, linda{};
+    bool usesPcFiles() const { return standalone || !phoneFiles.isEmpty(); }
     QString folder, requestedFolder, phoneFiles;
     QString uploadName, uploadPath;
     QLabel *path, *status;

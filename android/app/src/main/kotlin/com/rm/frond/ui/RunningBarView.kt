@@ -171,7 +171,7 @@ fun RunningBarView(state: RunningBarState, actions: RunningBarActions) {
                 }
             }
             // Keep window focus while PC Link uses the running guest.
-            state.model?.takeIf { it.device.zaurus || it.device.a300 || it.device.id == "casio-be300" }?.let { ZaurusPcLinkScreen(it) }
+            if (pcLinkOpen) state.model?.let { ZaurusPcLinkScreen(it) }
         }
         MenuDialogs(state, actions)
         state.match?.let { match ->
@@ -302,7 +302,7 @@ private fun Menu(state: RunningBarState, actions: RunningBarActions) {
         hold = model.hold, keyboard = model.keyboard, phonePowered = model.phone?.powered, beamOff = !model.beam.active,
         gamepad = model.gamepad, microphone = model.microphone, network = model.network, busy = model.busy != null,
         zaurusUsbCable = model.zaurusUsbCable, zaurusUsbDriveAttached = model.zaurusUsbDriveAttached,
-        zaurusUpdateMode = model.zaurusUpdateMode, touchHidden = state.touchHidden,
+        zaurusUpdateMode = model.zaurusUpdateMode, touchHidden = state.touchHidden, serial = model.settings.serial,
     ))
     // The menu opens below the screen's top margin, so the full height would put its last row off the bottom.
     val menuHeight = (LocalConfiguration.current.screenHeightDp - 96).coerceAtLeast(96).dp

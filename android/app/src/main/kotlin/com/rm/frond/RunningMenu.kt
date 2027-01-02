@@ -35,6 +35,7 @@ object RunningMenu {
         // The Zaurus NAND has Sharp's update mode; null until the core says.
         val zaurusUpdateMode: Boolean? = null,
         val touchHidden: Boolean = false,
+        val serial: String = InfraredChoice.OFF,
     )
 
     fun rows(device: Device, s: State): List<Row> {
@@ -58,7 +59,11 @@ object RunningMenu {
         rows += Row(Id.DISPLAY, "Settings…", group = 1)
         if (device.phoneRadio) rows += Row(Id.PHONE, "Phone…", onOff(s.phonePowered), enabled = !s.busy, group = 1)
         rows += Row(Id.CONNECTIONS, "Connections…", group = 1)
-        if (device.id == "casio-be300") rows += Row(Id.PC_LINK, "Files…", enabled = !s.busy, group = 1)
+        DirectFileLink.forDevice(device)?.let { link ->
+            val free = link.available(s.serial)
+            rows += Row(Id.PC_LINK, "Files…", enabled = !s.busy && free, group = 1,
+                note = if (free) null else "Serial port in use")
+        }
         if (device.zaurusPcLink) {
             val driveAttached = if (!device.zaurusUsbHost || device.zaurusTosa) false else s.zaurusUsbDriveAttached
             val portUse = when {
