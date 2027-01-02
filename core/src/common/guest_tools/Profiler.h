@@ -49,6 +49,7 @@ struct ProfileTarget {
     const char* instructionUnit = "retired";  // What instructions() and the samples count
     const char* compiledName = "jit";         // What ran the compiled() instructions
     bool estimatedTotals{};                   // The machine's own totals are estimates
+    bool totalsOnly{};                        // The machine reports whole batches with no places, whatever mode is asked for
     bool thumb{};                             // Code is ARM or Thumb
     // Windows CE process slots: bits of the address above slotShift, up to slotCount. 0 for none.
     unsigned slotShift{}, slotCount{};
@@ -85,7 +86,7 @@ struct ProfileSample : ProfilePlace {
     std::array<uint64_t, maxProfileColumns> values{};
 };
 
-enum class ProfileMode { every, ranges, sampled };
+enum class ProfileMode { every, ranges, sampled, totals };  // totals: only what ProfileTarget::totalsOnly gives
 
 struct ProfileTrigger {
     enum class Kind { none, marker, pc } kind{};

@@ -198,6 +198,10 @@ Profiler::Status Profiler::start(ProfileOptions next) {
     if (next.label.size() > maxName || (next.mode == ProfileMode::sampled && next.interval < minInterval) ||
         next.interval > UINT32_MAX || next.length > UINT64_MAX / 4 / target.unitsPerCycle || !next.repeat)
         return Status::argument;
+    if (target.totalsOnly) {
+        if (next.start.kind == ProfileTrigger::Kind::pc || next.stop.kind == ProfileTrigger::Kind::pc) return Status::argument;
+        next.mode = ProfileMode::totals;
+    }
     options = std::move(next);
     options.start.seen = options.stop.seen = 0;
     finishPending = false;
@@ -260,6 +264,7 @@ void Profiler::rearm() {
 }
 
 bool Profiler::everyInstruction() const {
+    if (target.totalsOnly) return false;
     if (window && (window->options.mode != ProfileMode::sampled || window->options.stop.kind == ProfileTrigger::Kind::pc))
         return true;
     if (beginPending && (options.mode != ProfileMode::sampled || options.stop.kind == ProfileTrigger::Kind::pc)) return true;
@@ -1154,6 +1159,8 @@ Profiler::Reply Profiler::command(const std::string& name, const std::string& ar
             else if (key == "stop" && parseTrigger(text, next.stop, target.thumb)) continue;
             else return {false, "argument", "Unknown profile setting " + word + '.'};
         }
+        if (target.totalsOnly && (next.start.kind == ProfileTrigger::Kind::pc || next.stop.kind == ProfileTrigger::Kind::pc))
+            return {false, "unsupported", "A PC trigger needs the Exact engine on this machine."};
         return reply(start(std::move(next)));
     }
     if (name == "profile-stop") {

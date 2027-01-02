@@ -59,7 +59,8 @@ inline bool number(const std::string& text, uint64_t& value, uint64_t limit = UI
 }
 
 inline const char* modeName(ProfileMode mode) {
-    return mode == ProfileMode::every ? "every" : mode == ProfileMode::ranges ? "ranges" : "sampled";
+    return mode == ProfileMode::every ? "every" : mode == ProfileMode::ranges ? "ranges"
+         : mode == ProfileMode::sampled ? "sampled" : "totals";
 }
 
 inline bool parseMode(const std::string& text, ProfileMode& mode) {

@@ -68,8 +68,8 @@ class SoC {
     virtual frondTools::Profiler* GuestProfiler();
     // Lets guest programs call Frond (tools/guest-channel). False where the CPU has no instruction for it.
     virtual bool EnableGuestChannel();
-    // They're there in Exact with no GDB, when this run has neither.
-    virtual bool GuestToolsNeedExact() const { return false; }
+    // They're there without the ARM GDB stub, which this run has.
+    virtual bool GuestToolsStopForGdb() const { return false; }
     // Programs a helper in the guest runs for the host, or null without the channel.
     virtual frondTools::GuestJobs* GuestJobs() { return nullptr; }
     // Input the SoC delivers at exact cycles, or null, and the keys it can take.

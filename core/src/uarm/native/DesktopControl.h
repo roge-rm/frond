@@ -2046,8 +2046,8 @@ class DesktopControl {
         if (command.compare(0, 8, "profile-") == 0) {
             auto* profiler = ctx.soc->GuestProfiler();
             if (!profiler)
-                return {false, "unsupported", ctx.soc->GuestToolsNeedExact()
-                    ? "The guest profiler needs the Exact engine on this machine, without GDB." : "The guest profiler is unavailable for this machine."};
+                return {false, "unsupported", ctx.soc->GuestToolsStopForGdb()
+                    ? "The guest profiler is unavailable with GDB on this machine." : "The guest profiler is unavailable for this machine."};
             const auto reply = profiler->command(command, path);
             return {reply.ok, reply.code, reply.text};
         }

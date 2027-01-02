@@ -2212,6 +2212,10 @@ const uint8_t *cpuJitHostWords(ArmCpu *cpu, uint32_t va, uint32_t *paOut) {
 }
 
 bool cpuJitPlain(ArmCpu *cpu, uint32_t pc, uint32_t word, bool thumb) {
+    // The guest channel's question goes to the interpreter. Its call is undefined, which the JIT never runs.
+    if (unlikely(cpu->observer != nullptr) && cpu->observer->channel &&
+        (thumb ? uint16_t(word >> ((pc & 2) * 8)) == armChannelProbeThumb : word == armChannelProbe))
+        return false;
     const uint32_t address = pc | uint32_t(thumb);
     if (unlikely(cpu->jitNativePcBreak && cpu->nativePc[0])) {
         if (address == cpu->nativePc[0] || (address && address == cpu->nativePc[1])) return false;
@@ -2494,7 +2498,10 @@ static bool cpuPrvJitInterpretOne(struct ArmCpu *cpu, uint32_t &acc, const Frond
     cpu->regs[REG_NO_PC] = pc + size;
     if (abort)
         cpuPrvDataAbort(cpu, abort->addr, abort->size, abort->write, abort->fsr);
-    else
+    else if (unlikely(cpu->observer != nullptr) && cpu->observer->channel && cpu->regs[0] == armChannelMagic &&
+             cpu->observer->call(pc, size == 2)) {
+        // The channel took its place.
+    } else
         cpuPrvDecompressExecFn(decoded)(cpu, instr);
     cpuPrvTakeCharge(cpu, acc, shown);
     return true;

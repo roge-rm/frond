@@ -7,6 +7,9 @@ struct ArmCpu;
 
 // frondTools::channelMagic, in r0 of an instruction for the channel.
 constexpr uint32_t armChannelMagic = 0x444e5246;
+// The instructions that ask for it, ORR r0, r0, r0 and MOV r12, r12.
+constexpr uint32_t armChannelProbe = 0xe1800000;
+constexpr uint16_t armChannelProbeThumb = 0x46e4;
 
 // What the guest tools see of the CPU while it runs (arm_tools.cpp). The CPU has none unless a tool is on, and then
 // runs the observed copy of its loop, with the same batches, clocks and results.

@@ -16,7 +16,7 @@
  * On ARM the call is UDF #0xfacf (0xe7ffacff), or UDF #0xcf (0xdecf) in Thumb code, with
  *   r0 = FROND_MAGIC, r1 = call number, r2 to r5 = arguments
  * and the same results in r0 to r2. The question is ORR r0, r0, r0 (0xe1800000), or MOV r12, r12 (0x46e4) in Thumb,
- * which do nothing on any ARM. It works on the PXA25x, PXA27x and PXA310 machines in Exact so far.
+ * which do nothing on any ARM. It works on the PXA25x, PXA27x and PXA310 machines so far.
  *
  * GCC needs only this file. Other compilers for SH-3 get the same functions from frond_sh3.asm beside it, which SHASM assembles.
  * The calls that take a name or text read it from your memory: see frond_text_call.

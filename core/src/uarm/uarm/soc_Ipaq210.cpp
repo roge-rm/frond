@@ -195,7 +195,7 @@ uint32_t SocIpaq210::GuestSeconds(void* context) {
 
 uint64_t SocIpaq210::CoreHz() const { return board->Registers().CoreClockHz(); }
 
-bool SocIpaq210::GuestToolsNeedExact() const { return !ArmTools::supported(cpu); }
+bool SocIpaq210::GuestToolsStopForGdb() const { return !ArmTools::supported(cpu); }
 
 ArmTools* SocIpaq210::MakeArmTools() {
     if (!ArmTools::supported(cpu)) return nullptr;

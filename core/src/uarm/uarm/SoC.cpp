@@ -78,8 +78,7 @@ frondTools::Profiler* SoC::GuestProfiler() {
 
 bool SoC::EnableGuestChannel() {
     auto* tools = GetArmTools();
-    if (tools) tools->enableChannel();
-    return tools;
+    return tools && tools->enableChannel();
 }
 
 bool SoC::HostMarker(uint32_t id, uint32_t value) {

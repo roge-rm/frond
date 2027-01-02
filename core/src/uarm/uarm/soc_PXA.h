@@ -112,7 +112,7 @@ class SocPXA : public SocGeneric<SocPXA> {
    public:
     ~SocPXA();
     void SetAudioOutputFenced(bool) override;
-    bool GuestToolsNeedExact() const override;
+    bool GuestToolsStopForGdb() const override;
     MemoryStickController* GetMemoryStick() override;
     void RestoreFastAudioRoute();
     FastAudio::EarlyDiagnostics AudioDiagnostics() const { return fastAudio?fastAudio->EarlyStatus():FastAudio::EarlyDiagnostics{}; }

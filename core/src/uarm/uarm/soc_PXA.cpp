@@ -3598,7 +3598,7 @@ void SocPXA::TimerRescheduleCB(void* ctx) {
     cpuSetSlowPath(self->cpu, SLOW_PATH_REASON_RESCHEDULE);
 }
 
-bool SocPXA::GuestToolsNeedExact() const { return !ArmTools::supported(cpu); }
+bool SocPXA::GuestToolsStopForGdb() const { return !ArmTools::supported(cpu); }
 
 ArmTools* SocPXA::MakeArmTools() {
     if (!ArmTools::supported(cpu)) return nullptr;

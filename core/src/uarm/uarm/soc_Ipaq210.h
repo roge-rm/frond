@@ -25,7 +25,7 @@ public:
     DeviceType5 GetDeviceType() override { return deviceTypeIpaq210; }
     DisplayMode GetDisplayMode() override { return DisplayMode::mode_480x640; }
     bool GuestServicesSupported() const override { return false; }
-    bool GuestToolsNeedExact() const override;
+    bool GuestToolsStopForGdb() const override;
     bool InstallsToCard() const override { return true; }
     bool BatterySupported() const override { return true; }
     bool SetBattery(const BatteryPower& value) override;

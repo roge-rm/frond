@@ -4163,7 +4163,8 @@ static FORCE_INLINE uint32_t cpuPrvCycleBody(struct ArmCpu *cpu, uint32_t cycles
     if constexpr (memorySystemKind == ARM_MEMORY_SYSTEM_MMU && !injected) {
         if (unlikely(cpu->observer != nullptr)) {
             cpu->observer->pace = cpu->modePace;
-            if (!cpu->modePace && !cpuJitOn(cpu) && !cpu->debugStub && !cpu->nativePc[0])
+            // In Fast this is the interpreter's batch while a slow path reason is set.
+            if (!cpu->modePace && (!cpuJitOn(cpu) || cpu->slowPath) && !cpu->debugStub && !cpu->nativePc[0])
                 return cpu->T ? cpuCycleLine<memorySystemKind, 2, false, false, false, false, true>(cpu, cycles)
                               : cpuCycleLine<memorySystemKind, 4, false, false, false, false, true>(cpu, cycles);
         }

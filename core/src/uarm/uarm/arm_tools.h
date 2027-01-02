@@ -24,14 +24,16 @@ class ArmTools final : private ArmObserver {
         uint64_t sharedFrom;  // Addresses from here on are the same in every process
     };
 
-    // Exact only: nothing here sees what translated code does.
+    // Not with the ARM GDB stub, which has a loop of its own. In Fast nothing here sees what translated code does, so a
+    // window has only its totals, and starts and ends with a batch.
     static bool supported(const ArmCpu* cpu);
     ArmTools(ArmCpu* cpu, Machine machine);
     ArmTools(const ArmTools&) = delete;
     ArmTools& operator=(const ArmTools&) = delete;
 
     frondTools::Profiler& profiler() { return profile; }
-    void enableChannel() { channelOn = true; }
+    // Before the JIT has run anything, as the channel's words are left out of what it translates. False if it has.
+    bool enableChannel();
     void marker(uint32_t id, uint32_t value);  // From the host, between batches
 
     void before();
@@ -63,6 +65,7 @@ class ArmTools final : private ArmObserver {
 
     ArmCpu* cpu;
     Machine machine;
+    const bool fast;
     bool channelOn{};
     uint64_t finished{};      // Clocks of the batches and waits that are over
     uint64_t seen{};          // now() up to which everything was reported

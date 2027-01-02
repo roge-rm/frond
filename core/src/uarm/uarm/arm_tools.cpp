@@ -13,9 +13,9 @@ namespace {
 
 static_assert(armChannelMagic == frondTools::channelMagic);
 
-// UDF #0xfacf and UDF #0xcf, and the questions before them, ORR r0, r0, r0 and MOV r12, r12.
-constexpr uint32_t armCall = 0xe7ffacff, armProbe = 0xe1800000;
-constexpr uint16_t thumbCall = 0xdecf, thumbProbe = 0x46e4;
+// UDF #0xfacf and UDF #0xcf.
+constexpr uint32_t armCall = 0xe7ffacff;
+constexpr uint16_t thumbCall = 0xdecf;
 constexpr size_t maxSpaces = 65536;
 constexpr uint32_t supervisorMode = 0x13;
 constexpr uint64_t longStep = 512;  // Only a routine run as one instruction, or a long uncached transfer, takes more clocks
@@ -45,21 +45,30 @@ std::string hex(uint32_t value) {
 
 }  // namespace
 
-bool ArmTools::supported(const ArmCpu* cpu) { return !cpuJitOn(cpu) && !cpuHasDebugStub(cpu) && cpuChargesMemory(cpu); }
+bool ArmTools::supported(const ArmCpu* cpu) { return !cpuHasDebugStub(cpu) && (cpuJitOn(cpu) || cpuChargesMemory(cpu)); }
 
 ArmTools::ArmTools(ArmCpu* cpu, Machine machine)
-    : cpu(cpu), machine(std::move(machine)), profile(target()), input(profile, uint32_t(this->machine.rate(this->machine.context))) {
+    : cpu(cpu), machine(std::move(machine)), fast(cpuJitOn(cpu)), profile(target()), input(profile, uint32_t(this->machine.rate(this->machine.context))) {
     exceptions = cpuExceptionSequence(cpu);
+}
+
+bool ArmTools::enableChannel() {
+    uint64_t blocks = 0, clocks = 0;
+    if (!channelOn && cpuJitExecutionCounts(cpu, &blocks, &clocks) && (blocks || clocks)) return false;
+    channelOn = channel = true;
+    cpuSetObserver(cpu, this);
+    return true;
 }
 
 frondTools::ProfileTarget ArmTools::target() {
     frondTools::ProfileTarget target;
     target.machine = machine.name;
     target.cpu = machine.cpu;
-    target.engine = "exact";
-    target.timing = "xscale cost model";
+    target.engine = fast ? "fast" : "exact";
+    target.timing = fast ? "xscale cost model, fast engine" : "xscale cost model";
+    target.totalsOnly = fast;
     target.clockHz = machine.rate(machine.context);
-    target.columns = columns;
+    if (!fast) target.columns = columns;
     target.waits = {"idle", "sleep"};
     target.hosted = {"pace", "gles", "guest_call"};
     target.counters = {{"pace_instructions", false}};
@@ -71,10 +80,13 @@ frondTools::ProfileTarget ArmTools::target() {
         const auto& tools = *static_cast<ArmTools*>(context);
         return tools.machine.nanoseconds(tools.machine.context, cpuCyclesInProgress(tools.cpu));
     };
-    target.instructions = [](void* context) { return std::optional(static_cast<ArmTools*>(context)->instructions); };
+    target.instructions = [](void* context) {
+        const auto& tools = *static_cast<ArmTools*>(context);
+        return tools.fast ? std::nullopt : std::optional(tools.instructions);
+    };
     target.changed = [](void* context) {
         auto& tools = *static_cast<ArmTools*>(context);
-        tools.steps = tools.profile.active();
+        tools.steps = !tools.fast && tools.profile.active();
         tools.quietUntil = 0;
     };
     target.rate = [](void* context) {
@@ -123,7 +135,8 @@ void ArmTools::sweep(uint64_t at) {
     if (at > seen || counted) {
         ProfileSample gap;
         gap.units = at - seen;
-        gap.instructions = counted;
+        if (fast) gap.instructions.reset();
+        else gap.instructions = counted;
         profile.addUnattributed(gap);
     }
     seen = at;
@@ -149,11 +162,11 @@ void ArmTools::hosted(Hosted routine, uint64_t units) {
 void ArmTools::marker(uint32_t id, uint32_t value) { frondTools::toolMarker(profile, jobs, input, id, value, false); }
 
 void ArmTools::before() {
-    steps = profile.active();
-    cpuSetObserver(cpu, steps || channelOn ? this : nullptr);
+    steps = !fast && profile.active();
+    cpuSetObserver(cpu, profile.active() || channelOn ? this : nullptr);
     channel = channelOn;
     ArmObserver::pace = false;
-    if (!steps) {
+    if (!profile.active()) {
         seen = finished;
         exceptions = cpuExceptionSequence(cpu);
         return;
@@ -305,7 +318,7 @@ bool ArmTools::call(uint32_t pc, bool thumb) {
     if (cpuPeek(cpu, pc, word, thumb ? 2 : 4, missing) != ArmPeek::ok) return false;
     auto* r = cpuGetRegisters(cpu);
     const uint32_t instruction = word[0] | word[1] << 8 | word[2] << 16 | uint32_t(word[3]) << 24;
-    if (instruction == (thumb ? thumbProbe : armProbe)) {
+    if (instruction == (thumb ? armChannelProbeThumb : armChannelProbe)) {
         r[0] = frondTools::channelVersion;
         return true;
     }
