@@ -51,7 +51,8 @@ fun AlertBox(model: RunningModel) {
 
 @Composable
 fun NetworkDialog(current: NetworkMode?, modes: List<NetworkMode>, onDismiss: () -> Unit,
-                  security: WifiSecurity, choices: List<WifiSecurity>, changeSecurity: (WifiSecurity) -> Unit, onChoose: (NetworkMode) -> Unit) {
+                  security: WifiSecurity, device: Device, changeSecurity: (WifiSecurity) -> Unit, onChoose: (NetworkMode) -> Unit) {
+    val choices = device.wifiSecurityModes
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (modes.isEmpty()) security.title else "Network") },
@@ -69,8 +70,9 @@ fun NetworkDialog(current: NetworkMode?, modes: List<NetworkMode>, onDismiss: ()
                 if ((modes.isEmpty() || current == NetworkMode.WIRELESS) && choices.isNotEmpty()) {
                     if (modes.isNotEmpty()) item { Text(security.title) }
                     items(choices) { choice ->
+                        if (choice == choices.firstOrNull { it.developerOnly(device) }) Text(WifiSecurity.DRIVER_WARNING)
                         ListItem(
-                            headlineContent = { Text(choice.label) },
+                            headlineContent = { Text(choice.labelFor(device)) },
                             leadingContent = { RadioButton(selected = choice == security, onClick = null) },
                             modifier = Modifier.clickableRow {
                                 if (choice != security) changeSecurity(choice) else onDismiss()

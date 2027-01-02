@@ -11,7 +11,7 @@ inline bool Wpa(int type) {
     return Libertas(type) || type == deviceTypeRx1950 || type == deviceTypeH4350 ||
            type == deviceTypeAximX51v || type == deviceTypeNokia770 || type == deviceTypeNokiaN800 ||
            type == deviceTypeNokiaN810 || type == deviceTypeNokiaN900 || type == deviceTypeNokia9500 ||
-           type == deviceTypeNokia9300i || type == deviceTypeClieTH55 || type == deviceTypeClieVZ90 ||
+           type == deviceTypeNokia9300i || type == deviceTypeNokiaE90 || type == deviceTypeClieTH55 || type == deviceTypeClieVZ90 ||
            type == deviceTypeClieTJ37;
 }
 inline bool Wep(int type) {
@@ -19,4 +19,6 @@ inline bool Wep(int type) {
            deviceTypeIsZaurusNand5(type) || deviceTypeIsDana5(type) || type == deviceTypeClieUX50 ||
            type == deviceTypePalmTungstenC || type == deviceTypePsionNetBook || type == deviceTypePsionNetPad;
 }
+// Prism and Hermes can use the Frond driver records with a protected AP.
+inline bool AccessPoint(int type) { return Wep(type); }
 }  // namespace frondNet::WifiModels

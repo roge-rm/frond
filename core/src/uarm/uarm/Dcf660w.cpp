@@ -87,7 +87,7 @@ std::vector<uint8_t> FrondSsid() {
 }
 }  // namespace
 
-Dcf660w::Dcf660w(Variant variant) : variant(variant) { Reset(); }
+Dcf660w::Dcf660w(Variant variant) : variant(variant), driver(WifiAccessPoint::bssid) { Reset(); }
 
 void Dcf660w::Reset() {
     option = 0;
@@ -95,6 +95,7 @@ void Dcf660w::Reset() {
 }
 
 void Dcf660w::InitializeFirmware() {
+    driver.Reset();
     status = events = interruptMask = recordId = 0;
     associationDelay = 0;
     nextFid = firstFid;
@@ -187,6 +188,10 @@ void Dcf660w::WriteAttribute(uint32_t address, uint8_t value) {
     if (address != optionAddress) return;
     if ((value & resetBit) && !(option & resetBit)) InitializeFirmware();
     option = value;
+}
+
+bool Dcf660w::Associated() const {
+    return IoConfigured() && associated && (!driver.Handles(0xfcf0) || driver.Ready());
 }
 
 bool Dcf660w::IrqAsserted() const { return IoConfigured() && (events & interruptMask); }
@@ -290,10 +295,23 @@ bool Dcf660w::Allocate(uint16_t size) {
 }
 
 bool Dcf660w::AccessRecord(uint16_t id, bool write) {
+    const bool extension = driver.Handles(id);
     if (write) {
         if (id < firstConfigRid || id >= pastConfigRid || id != recordId || recordWindow.size() < 4 ||
             Word(recordWindow, 2) != id || 2u * (1u + Word(recordWindow, 0)) != recordWindow.size())
             return false;
+        if (extension) {
+            if (id != 0xfcf4 && !StationAvailable()) return false;
+            const auto& mac = records.at(0xfc01);
+            const auto size = recordWindow.size() - 4;
+            const auto* data = recordWindow.data() + 4;
+            if (id == 0xfcf0 && (size < mac.size() || !std::equal(mac.begin(), mac.end(), data))) return false;
+            const bool ok = driver.Write(id, data, size);
+            recordWindow.clear();
+            recordId = 0;
+            EvaluateLink();
+            return ok;
+        }
         std::vector<uint8_t> value(recordWindow.begin() + 4, recordWindow.end());
         const auto current = records.find(id);
         if (Sychip() && (id == 0xfc02 || id == 0xfc04)) {
@@ -303,15 +321,17 @@ bool Dcf660w::AccessRecord(uint16_t id, bool write) {
         }
         if (current != records.end() && value.size() != current->second.size()) return false;
         if (id == 0xfce5 && value.size() != 38) return false;
+        if (driver.Handles(0xfcf0) && id == 0xfc01 && current != records.end() && value != current->second) driver.Reset();
         records[id] = std::move(value);
         if (id == 0xfce5 && variant != Variant::sychip) Scan(records[id]);
-        if (prismPrivacy::wep() || (Sychip() && (id == 0xfc00 || id == 0xfc02 || id == 0xfc28 || id == 0xfc2a)))
+        if (driver.Handles(0xfcf0) || prismPrivacy::wep() ||
+            (Sychip() && (id == 0xfc00 || id == 0xfc02 || id == 0xfc28 || id == 0xfc2a)))
             EvaluateLink();
         return true;
     }
-    const auto bytes = Record(id);
+    const auto bytes = extension ? driver.Read(id) : Record(id);
     // ELANE selects a writable record by reading it before its first write.
-    if (bytes.empty() && (variant != Variant::hermes || id < firstConfigRid || id >= pastConfigRid)) return false;
+    if (bytes.empty() && (extension || variant != Variant::hermes || id < firstConfigRid || id >= pastConfigRid)) return false;
     recordWindow = Words({uint16_t(1 + bytes.size() / 2), id});
     recordWindow.insert(recordWindow.end(), bytes.begin(), bytes.end());
     recordId = id;
@@ -380,25 +400,36 @@ void Dcf660w::Acknowledge(uint16_t mask) {
 
 void Dcf660w::SetNetworkAvailable(bool available) {
     if (networkAvailable == available && generation == prismPrivacy::lab().generation) return;
+    driver.Reset();
     generation = prismPrivacy::lab().generation;
     networkAvailable = available;
     EvaluateLink();
 }
 
-void Dcf660w::EvaluateLink() {
+bool Dcf660w::StationAvailable() const {
     const auto& desired = records.at(0xfc02);
     const auto name = Ssid(desired, 0);
     const bool nameMatches = Word(desired, 0) == 0 || name == WifiAccessPoint::ssid;
+    return enabled && networkAvailable && nameMatches && prismPrivacy::available() &&
+           Word(records.at(0xfc00), 0) == stationPort;
+}
+
+void Dcf660w::EvaluateLink() {
     const auto privacy = records.find(0xfc28);
     const bool encrypted = Sychip() && privacy != records.end() &&
                            privacy->second.size() == 2 && (Word(privacy->second, 0) & 1);
     const auto auth = Word(records.at(0xfc2a), 0);
-    const bool accepted = prismPrivacy::wep()
-        ? (auth & 3) && prismPrivacy::matches(records, variant == Variant::hermes)
-        : prismPrivacy::lab().mode == "open" && !encrypted && auth == openAuthentication &&
-          (variant != Variant::hermes || !Word(records.at(0xfc20), 0));
-    const bool linked = enabled && networkAvailable && nameMatches && prismPrivacy::available() && accepted &&
-                        Word(records.at(0xfc00), 0) == stationPort;
+    const bool station = StationAvailable();
+    if (!station) driver.Reset();
+    bool accepted;
+    if (driver.Handles(0xfcf0))
+        accepted = driver.Ready();
+    else if (prismPrivacy::wep())
+        accepted = (auth & 3) && prismPrivacy::matches(records, variant == Variant::hermes);
+    else
+        accepted = prismPrivacy::lab().mode == "open" && !encrypted && auth == openAuthentication &&
+                   (variant != Variant::hermes || !Word(records.at(0xfc20), 0));
+    const bool linked = station && accepted;
     if (linked && !associated && Sychip()) {
         if (!associationDelay) associationDelay = sychipAssociationNs;
         return;
@@ -485,7 +516,7 @@ std::vector<uint8_t> Dcf660w::Record(uint16_t id) const {
 
 bool Dcf660w::Transmit(uint16_t id, bool reclaim) {
     const auto it = buffers.find(id);
-    if (!associated || it == buffers.end() || transmissions.size() >= bufferCount ||
+    if (!Associated() || it == buffers.end() || transmissions.size() >= bufferCount ||
         (reclaim && allocations.size() >= bufferCount)) return false;
     const auto& configuredMac = records.at(0xfc01);
     std::array<uint8_t, 6> mac{};
@@ -579,11 +610,15 @@ void Dcf660w::Transfer(Archive& state) {
         state.Do16(version).Require(version == 1 || version == 2, "SyChip Prism state version");
     else
         state.Fixed16(version);
+    // The guest can save halfway through writing a driver key.
+    const bool omit = !Archive::loading && driver.Handles(recordId);
+    uint16_t emptyId = 0;
+    std::vector<uint8_t> emptyWindow;
     state.Do8(option).DoBool(enabled).DoBool(associated).DoBool(networkAvailable)
-        .Do16(status).Do16(events).Do16(interruptMask).Do16(nextFid).Do16(recordId)
+        .Do16(status).Do16(events).Do16(interruptMask).Do16(nextFid).Do16(omit ? emptyId : recordId)
         .DoBuffer16(params.data(), params.size()).DoBuffer16(softwareSupport.data(), softwareSupport.size());
     for (auto& bap : baps) state.Do16(bap.select).Do16(bap.offset);
-    state.DoVector(recordWindow, maxRecordSize);
+    state.DoVector(omit ? emptyWindow : recordWindow, maxRecordSize);
     TransferRecords(state, buffers, bufferCount, maxBufferSize);
     TransferRecords(state, records, 272, maxRecordSize);
     TransferQueue(state, allocations, bufferCount);

@@ -6,15 +6,12 @@
 #include "net/WifiLab.h"
 
 inline bool supportsWifiSecurity(DeviceType5 device) {
-    return frondNet::WifiModels::Wep(device);
+    return frondNet::WifiModels::AccessPoint(device);
 }
 
 inline bool setWifiSecurity(SoC& soc, const std::string& mode) {
     const auto device = soc.GetDeviceType();
-    if (!supportsWifiSecurity(device)) return false;
-    if (mode != "open" && mode != "wep" &&
-        (!frondNet::WifiModels::Wpa(device) || (mode != "wpa" && mode != "wpa2" && mode != "mixed")))
-        return false;
+    if (!supportsWifiSecurity(device) || !frondNet::WifiLab::ValidMode(mode)) return false;
     frondNet::WifiLab::Current().Mode(mode);
     return !frondNet::WifiModels::Libertas(device) || soc.networkSimulation.SetWifiSecurity(mode);
 }

@@ -23,6 +23,7 @@
 #include "clie_hhe_import.h"
 #include "device_profile5.h"
 #include "Firmware.h"
+#include "net/WifiModels.h"
 #include "be300_image.h"
 #include "a300_firmware.h"
 #include "ZipfileWalker.h"
@@ -380,10 +381,12 @@ inline bool folds(Device device) { return device != Device::automatic && deviceT
 inline bool splitFirmware(Device device) { return isRita(device) || deviceTypeIsNokiaS80v25(int(device)) || int(device) == deviceTypeNokiaE90; }
 // The Network modes a device offers, as the core's network-mode names: none when it has no emulated network,
 // Disabled and Virtual Wi-Fi when it is Wi-Fi only (the Palm modes do nothing there), else all of them.
-inline const QStringList wifiModes{"open", "wep", "wpa", "wpa2", "mixed"};
-inline QStringList wifiSecurityModes(Device) {
-    // Enable each mode only after the stock driver joins and transfers data.
-    return {};
+inline const QStringList wifiModes{"open", "wpa2", "wpa", "mixed", "wep"};
+inline QStringList wifiSecurityModes(Device device) {
+    return frondNet::WifiModels::AccessPoint(int(device)) ? wifiModes : QStringList{};
+}
+inline bool wifiDriverMode(Device device, const QString& mode) {
+    return mode != "open" && !(device == ipaq210Device && (mode == "wpa2" || mode == "wpa"));
 }
 inline bool secureWifi(Device device) {
     return !wifiSecurityModes(device).isEmpty();
@@ -397,6 +400,9 @@ inline QString wifiLabel(const QString& mode) {
     if (mode == "wpa2") return QStringLiteral("WPA2 (CCMP)");
     if (mode == "mixed") return QStringLiteral("WPA + WPA2");
     return QStringLiteral("Open");
+}
+inline QString wifiChoice(Device device, const QString& mode) {
+    return (wifiDriverMode(device, mode) ? QStringLiteral("Developer ") : QString()) + wifiLabel(mode);
 }
 inline QStringList networkModes(Device device) {
     // The Tungsten W and Nokia configure their mobile data in the guest.

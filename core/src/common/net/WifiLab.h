@@ -23,6 +23,9 @@ struct WifiLab {
     bool online{true}, sleep{}, trace{};
     unsigned loss{}, fraction{}, rekeySeconds{3600}, latencyMs{}, kbps{};
 
+    static bool ValidMode(std::string_view value) {
+        return value == "open" || value == "wep" || value == "wpa" || value == "wpa2" || value == "mixed";
+    }
     void Reset() { *this = WifiLab{}; }
     void Mode(std::string_view next) {
         if (mode == next) return;

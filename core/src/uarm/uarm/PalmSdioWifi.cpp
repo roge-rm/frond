@@ -10,6 +10,7 @@
 #include "NetworkSimulation.h"
 #include "net/WifiRouter.h"
 #include "net/PrismPrivacy.h"
+#include "net/PrismDriver.h"
 
 namespace {
 constexpr uint32_t commonCisAddress = 0x1000;
@@ -180,6 +181,7 @@ class PalmSdioWifi::Functions final : public SdioFunctions {
                     if (trace)
                         std::fprintf(stderr, "Palm SDIO primary firmware %s (%u bytes)\n",
                                      primary ? "ready" : "unrecognised", bulkBytes);
+                    ResetDriver();
                     genesis = station = volatileDownload = associated = false;
                     command = events = status = 0;
                     pendingReclaims.clear();
@@ -205,10 +207,12 @@ class PalmSdioWifi::Functions final : public SdioFunctions {
                     break;
                 case 1:
                     if (!station) return false;
+                    driverEnabled = driver.Handles(0xfcf0);
                     EvaluateLink();
                     break;
                 case 2:
                     if (!station) return false;
+                    ResetDriver();
                     associated = false;
                     break;
                 case 0x0a:
@@ -221,6 +225,19 @@ class PalmSdioWifi::Functions final : public SdioFunctions {
                     events |= eventAllocate;
                     break;
                 case 0x0121: {
+                    if (driver.Handles(params[0])) {
+                        if (!station || !driverEnabled || params[0] != driverRid || driverWindow.size() < 4) return false;
+                        const auto& r = driverWindow;
+                        if (2u * (1 + r[0] + 256 * r[1]) != r.size() || (r[2] | r[3] << 8) != driverRid ||
+                            (driverRid == 0xfcf0 && (r.size() < 10 || !std::equal(mac.begin(), mac.end(), r.begin()+4))))
+                            return false;
+                        const bool ok = driver.Write(driverRid, r.data()+4, r.size()-4);
+                        driverWindow.clear();
+                        ReconcileLink();
+                        if (!ok) return false;
+                        if (!associated && driver.Ready()) EvaluateLink();
+                        break;
+                    }
                     auto it = bapWrites.find(params[0]);
                     if (!station || it == bapWrites.end() || it->second.size() < 4) return false;
                     auto& record = it->second;
@@ -229,6 +246,10 @@ class PalmSdioWifi::Functions final : public SdioFunctions {
                         return false;
                     record.resize(length);
                     if (params[0] == 0xfce5) QueueScanResult();
+                    if (params[0] == 0xfc02 && driverEnabled) {
+                        driver.Reset();
+                        ReconcileLink();
+                    }
                     break;
                 }
                 case 0x21:
@@ -299,6 +320,7 @@ class PalmSdioWifi::Functions final : public SdioFunctions {
 
     template <bool loading, typename H>
     bool TransferState(H& state, uint32_t version) {
+        if constexpr (loading) ResetDriver();
         state.Do64(now_).Do64(nextPoll).Do64(bulkDigest).Do32(bulkBytes)
             .Do16(resetSelector).Do16(auxPage).Do16(auxOffset).Do16(auxControl)
             .Do16(command).Do16(events).Do16(status)
@@ -377,7 +399,15 @@ class PalmSdioWifi::Functions final : public SdioFunctions {
     void TakeHost(Functions& previous) { router = std::move(previous.router); }
     void DropHost() { router.reset(); }
 
+    void ResetDriver() {
+        driver.Reset();
+        driverWindow.clear();
+        driverRid = 0;
+        driverEnabled = false;
+    }
+
     void Reset() override {
+        ResetDriver();
         resetSelector = auxPage = auxOffset = auxControl = command = events = status = 0;
         params.fill(0);
         genesisWritten.fill(false);
@@ -454,8 +484,14 @@ class PalmSdioWifi::Functions final : public SdioFunctions {
     std::unique_ptr<frondNet::WifiRouter> router;
     uint64_t now_ = 0, nextPoll = 0;
 
+    // Driver RIDs are transient, including writes interrupted by a save.
+    frondNet::PrismDriver driver{bssid.data()};
+    std::vector<uint8_t> driverWindow;
+    uint16_t driverRid{};
+    bool driverEnabled{};
     uint64_t generation{};
     bool PrivacyMatches() const {
+        if (driver.Handles(0xfcf0)) return driverEnabled && driver.Ready();
         return prismPrivacy::lab().mode == "open" || prismPrivacy::matches(bapWrites, false, 4);
     }
     static uint8_t Channel() { return prismPrivacy::lab().ap ? prismPrivacy::channel() : 1; }
@@ -534,6 +570,11 @@ class PalmSdioWifi::Functions final : public SdioFunctions {
     static constexpr uint16_t infoFid = 0x200;
 
     bool ReadBapByte(uint8_t& value) {
+        if (driver.Handles(bapSelect)) {
+            if (driverRid != bapSelect || bapOffset >= driverWindow.size()) return false;
+            value = driverWindow[bapOffset++];
+            return true;
+        }
         const auto written = bapWrites.find(bapSelect);
         if (written != bapWrites.end() && bapOffset < written->second.size()) {
             value = written->second[bapOffset++];
@@ -546,6 +587,17 @@ class PalmSdioWifi::Functions final : public SdioFunctions {
 
     bool WriteBapByte(uint8_t value) {
         if (!IsWritableBap(bapWriteSelect) || bapWriteOffset >= 4096) return false;
+        if (driver.Handles(bapWriteSelect)) {
+            if (bapWriteOffset == 0) {
+                driverWindow.clear();
+                driverRid = bapWriteSelect;
+            }
+            if (driverRid != bapWriteSelect || bapWriteOffset >= 516 || bapWriteOffset > driverWindow.size()) return false;
+            if (bapWriteOffset == driverWindow.size()) driverWindow.push_back(value);
+            else driverWindow[bapWriteOffset] = value;
+            ++bapWriteOffset;
+            return true;
+        }
         auto& bytes = bapWrites[bapWriteSelect];
         if (bapWriteOffset >= bytes.size()) bytes.resize(bapWriteOffset + 1);
         bytes[bapWriteOffset++] = value;
@@ -559,6 +611,15 @@ class PalmSdioWifi::Functions final : public SdioFunctions {
     }
 
     bool ReadFirmwareRid(uint16_t rid) {
+        if (station && driver.Handles(rid)) {
+            auto payload = driver.Read(rid);
+            if (payload.empty()) return false;
+            const unsigned words = 1 + payload.size()/2;
+            driverRid = rid;
+            driverWindow = {uint8_t(words), uint8_t(words >> 8), uint8_t(rid), uint8_t(rid >> 8)};
+            driverWindow.insert(driverWindow.end(), payload.begin(), payload.end());
+            return true;
+        }
         if ((associated || rid == 0xfc01) && ReadLinkRid(rid)) return true;
         if (station && ReadFirmwareRid(rid, 0x7f0d7c, 0x7f10e2)) return true;
         return ReadFirmwareRid(rid, 0x7e111e, 0x7e118c);

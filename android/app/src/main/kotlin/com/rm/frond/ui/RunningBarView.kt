@@ -439,7 +439,7 @@ private fun MenuDialogs(state: RunningBarState, actions: RunningBarActions) {
         }
         RunningMenu.Id.NETWORK, RunningMenu.Id.WIFI_SECURITY -> NetworkDialog(
             model.network, device.networkModes, { state.dialog = null },
-            model.settings.wifiSecurity, device.wifiSecurityModes,
+            model.settings.wifiSecurity, device,
             { state.dialog = null; model.changeWifiSecurity(it) },
         ) { mode ->
             state.dialog = null
