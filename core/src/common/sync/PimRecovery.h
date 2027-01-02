@@ -72,6 +72,21 @@ class PimRecovery {
         return {SyncDecision::both, candidates.begin()->second};
     }
 
+    // Asks about one record the item may belong to, whether they look alike or not. The record isn't offered to others.
+    Choice Ask(uint32_t id, const PimRecord& guest, const PimRecord& local, SyncJudge& ask) {
+        distinct.clear();
+        const auto decision = ask.Ask(PossibleChange(local, guest, id), SyncDecision::defer);
+        if (decision == SyncDecision::defer) {
+            held.insert(local.id);
+        } else if (decision == SyncDecision::both) {
+            distinct.push_back(local.id);
+            separate[local.id] = ask.changes.back().id;
+        } else {
+            taken.insert(local.id);
+        }
+        return {decision, &local};
+    }
+
     // Once the handheld copy has a profile id, remember the pairs the user kept separate.
     bool Remember(SyncProfile& profile, int64_t record, std::string& error) const {
         for (auto other : distinct)

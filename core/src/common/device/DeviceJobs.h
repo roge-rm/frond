@@ -133,8 +133,8 @@ struct SyncRequest {
     // that say the same on both sides, category and privacy included, are linked one for one where neither has a link.
     // Every batch of deletions is asked about in that sync.
     bool linkIdentical{false};
-    // What was decided on the preview, by the id of a change or of removals (apply or defer). Needs expected. These go
-    // before JobControl's questions.
+    // What was decided on the preview, by the id of a change or of removals (apply or defer). Needs expected,
+    // except with PhonePimSession. These go before JobControl's questions.
     std::map<std::string, SyncDecision> decisions{};
     // For a caller in the middle of a longer sync of its own with this device, on a borrowed session, as Frond's sync
     // manager. It holds the profile's lock, and does the log, the last sync and an overwrite's recovery copy itself.

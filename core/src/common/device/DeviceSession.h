@@ -121,6 +121,7 @@ class Session {
 
     DeviceInfo info;
     Capabilities capabilities;
+    bool choicesAlone{false};  // a choice's id says what it was made on, so it needs no preview's token
 
    private:
     Error CheckSync(const SyncRequest& request, bool preview) const;
