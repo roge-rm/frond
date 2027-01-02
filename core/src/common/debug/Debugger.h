@@ -118,6 +118,8 @@ class Debugger {
         history.clear();
         retries.clear();
         steppingOver = false;
+        // A stop that was due was for the run that's gone. A step stops where the guest went back to.
+        pendingStop = state == State::stepping ? "S05" : "";
     }
     // The guest can't run any more. Returns when no debugger is connected.
     void halted(const std::string& why);

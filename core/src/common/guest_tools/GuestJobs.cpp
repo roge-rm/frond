@@ -105,11 +105,13 @@ void GuestJobs::end(Job& job, State state, std::string reason, bool guest) {
     job.ended = profiler.moment();
     job.lastEvent = profiler.nextEventNumber();
     if (state != State::exited) askScreen(job);
-    for (auto& result : results)
-        if (result.job == job.id && result.open) {
-            result.open = false;
-            result.ended = job.ended;
-        }
+    for (auto& result : results) {
+        if (result.job != job.id) continue;
+        result.kept = false;
+        if (!result.open) continue;
+        result.open = false;
+        result.ended = job.ended;
+    }
     if (job.window && profiler.running()) profiler.stop(guest);
 }
 
@@ -143,27 +145,33 @@ bool GuestJobs::text(uint32_t id, uint32_t field, uint32_t offset, std::array<ui
     return true;
 }
 
+bool GuestJobs::pastLimit(const Job& job) const {
+    return job.limitMs && !job.reached && now() - job.launchedMs >= job.limitMs;
+}
+
+// The time limit goes by the guest's clock and the helper's calls alone, so a run that reaches it ends at the same
+// cycle each time. With screen= the helper waits once, in which the host takes the screen.
 GuestJobs::Answer GuestJobs::orders(Job& job) {
     const auto passed = now() - job.launchedMs;
-    if (job.limitMs && !job.reached && passed >= job.limitMs && !job.overTime) {
+    if (!job.overTime && pastLimit(job)) {
         job.overTime = true;
         askScreen(job);
+        if (!job.screen.empty()) return answer(uint32_t(Action::carryOn), screenMs);
     }
-    if (job.killAsked || job.overTime) {
-        // The host takes the screen between two of the guest's slices.
-        if (wantScreen) return answer(uint32_t(Action::carryOn), 20);
-        job.killSent = true;
-        return answer(uint32_t(Action::end), 0);
-    }
+    if (job.overTime) return answer(uint32_t(Action::end), 0);
+    // The host takes the screen between two of the guest's slices.
+    if (job.killAsked) return wantScreen ? answer(uint32_t(Action::carryOn), screenMs) : answer(uint32_t(Action::end), 0);
     uint64_t wait = job.pollMs;
     if (job.limitMs && !job.reached) wait = std::min(wait, job.limitMs - passed);
     return answer(uint32_t(Action::carryOn), std::max<uint64_t>(wait, 1));
 }
 
 GuestJobs::Answer GuestJobs::started(uint32_t id, uint32_t process, uint32_t slot) {
+    service();
     auto* job = active();
     if (!job || job->guestId != id || job->state != State::starting) return answer(uint32_t(Action::end), 0);
     job->state = State::running;
+    startRun();
     job->process = process;
     job->slot = slot;
     job->launched = profiler.moment();
@@ -178,6 +186,7 @@ GuestJobs::Answer GuestJobs::started(uint32_t id, uint32_t process, uint32_t slo
 }
 
 GuestJobs::Answer GuestJobs::poll(uint32_t id) {
+    service();
     auto* job = active();
     // One the host gave up on. The helper ends the program and asks for the next job.
     if (!job || job->guestId != id || job->state != State::running) return answer(uint32_t(Action::end), 0);
@@ -185,6 +194,7 @@ GuestJobs::Answer GuestJobs::poll(uint32_t id) {
 }
 
 void GuestJobs::done(uint32_t id, uint32_t outcome, uint32_t code) {
+    service();
     answer(0, 0);
     auto* job = active();
     if (!job || job->guestId != id || !launched(*job)) return;
@@ -207,14 +217,30 @@ void GuestJobs::done(uint32_t id, uint32_t outcome, uint32_t code) {
     }
 }
 
+// A new run's results count from 0. Those sent outside a job do too, except the ones still open.
+void GuestJobs::startRun() {
+    jobUse = looseUse = {};
+    for (auto& result : results) {
+        result.kept = result.open;
+        if (!result.open) continue;
+        ++looseUse.results;
+        looseUse.bytes += result.data.size();
+    }
+}
+
+// What the guest is told depends only on what this run sent. Older results make way for it.
 GuestJobs::Status GuestJobs::resultBegin(std::string name, uint32_t& number) {
     if (!resultName(name)) return Status::argument;
-    if (results.size() >= maxResults || resultBytes >= maxResultBytes) return Status::limit;
+    const auto* job = active();
+    const bool inJob = job && job->state == State::running;
+    auto& use = inJob ? jobUse : looseUse;
+    if (use.results >= maxResults || use.bytes >= maxResultBytes) return Status::limit;
+    makeRoom(1, 0);
+    ++use.results;
     Result result;
     result.number = nextResult++;
     number = result.guestNumber = nextGuestResult++;
-    const auto* job = active();
-    result.job = job && job->state == State::running ? job->id : 0;
+    result.job = inJob ? job->id : 0;
     result.event = profiler.nextEventNumber();
     result.name = std::move(name);
     result.begun = profiler.moment();
@@ -223,10 +249,14 @@ GuestJobs::Status GuestJobs::resultBegin(std::string name, uint32_t& number) {
 }
 
 GuestJobs::Status GuestJobs::resultData(uint32_t number, std::string_view data) {
-    auto* result = openResult(number);
-    if (!result) return Status::argument;
-    if (data.size() > maxResult - result->data.size() || data.size() > maxResultBytes - resultBytes) return Status::limit;
-    result->data += data;
+    const auto* open = openResult(number);
+    if (!open) return Status::argument;
+    auto& use = open->job ? jobUse : looseUse;
+    if (data.size() > maxResult - open->data.size() || data.size() > maxResultBytes - use.bytes) return Status::limit;
+    makeRoom(0, data.size());
+    // That may have moved it.
+    openResult(number)->data += data;
+    use.bytes += data.size();
     resultBytes += data.size();
     return Status::ok;
 }
@@ -269,13 +299,21 @@ void GuestJobs::fault(Fault fault) {
     if (own) askScreen(*job);
 }
 
-// For one more job, from the oldest results.
-void GuestJobs::makeRoom() {
-    while (!results.empty() && (results.size() > maxResults / 2 || resultBytes > maxResultBytes / 2)) {
-        resultBytes -= results.front().data.size();
-        results.pop_front();
+// Drops the oldest results of earlier runs until this much more fits. The current run's always fit, as the limits it
+// is held to are half of what is stored.
+void GuestJobs::makeRoom(size_t count, size_t bytes) {
+    for (auto at = results.begin(); at != results.end() &&
+             (results.size() + count > maxStored || resultBytes + bytes > maxStoredBytes);) {
+        if (at->kept) {
+            ++at;
+            continue;
+        }
+        for (auto& job : jobs)
+            if (job.id == at->job) ++job.dropped;
+        ++dropped;
+        resultBytes -= at->data.size();
+        at = results.erase(at);
     }
-    if (jobs.size() >= maxJobs) jobs.pop_front();
 }
 
 GuestJobs::Checkpoint GuestJobs::checkpoint() const {
@@ -283,6 +321,8 @@ GuestJobs::Checkpoint GuestJobs::checkpoint() const {
     if (!jobs.empty() && !over(jobs.back())) saved.job = jobs.back();
     for (const auto& result : results)
         if (result.open || (saved.job && result.job == saved.job->id)) saved.results.push_back(result);
+    saved.jobUse = jobUse;
+    saved.looseUse = looseUse;
     saved.nextGuestJob = nextGuestJob;
     saved.nextGuestResult = nextGuestResult;
     saved.heardMs = heardMs;
@@ -295,7 +335,12 @@ void GuestJobs::leaveRun() {
     if (auto* job = active()) end(*job, State::lost, "restored", false);
     // The screen is about to be another run's.
     wantScreen = false;
+    closeResults();
+}
+
+void GuestJobs::closeResults() {
     for (auto& result : results) {
+        result.kept = false;
         if (!result.open) continue;
         result.open = false;
         result.ended = profiler.moment();
@@ -307,7 +352,11 @@ void GuestJobs::restore(const Checkpoint& saved) {
     nextGuestResult = saved.nextGuestResult;
     heardMs = saved.heardMs;
     promisedMs = saved.promisedMs;
-    makeRoom();
+    jobUse = saved.jobUse;
+    looseUse = saved.looseUse;
+    size_t bytes = 0;
+    for (const auto& result : saved.results) bytes += result.data.size();
+    makeRoom(saved.results.size(), bytes);
     const auto event = profiler.nextEventNumber();
     const auto before = saved.job ? saved.job->id : 0;
     for (auto result : saved.results) {
@@ -323,12 +372,14 @@ void GuestJobs::restore(const Checkpoint& saved) {
     job.firstEvent = event;
     if (job.window) job.profileState = "restored";
     job.window = 0;
-    jobs.push_back(std::move(job));
+    addJob(std::move(job));
 }
 
 void GuestJobs::machineReset() {
     heardMs.reset();
     if (auto* job = active(); job && launched(*job)) end(*job, State::lost, "reset", false);
+    closeResults();
+    jobUse = looseUse = {};
 }
 
 void GuestJobs::machineStopped() {
@@ -343,15 +394,19 @@ void GuestJobs::service() {
         if (at - job->queuedMs >= job->startMs) end(*job, State::failed, "no-helper", false);
         return;
     }
-    if (job->state == State::running && job->limitMs && !job->reached && !job->overTime && at - job->launchedMs >= job->limitMs) {
-        job->overTime = true;
-        askScreen(*job);
-    }
     // The helper itself was ended or never gets to run.
     if (!heardMs || at - *heardMs > promisedMs + answerMs) {
         job->leftRunning = true;
-        end(*job, job->killAsked ? State::killed : job->overTime ? State::timeout : State::lost, "no-answer", false);
+        const bool late = job->state == State::running && pastLimit(*job);
+        end(*job, job->killAsked ? State::killed : job->overTime || late ? State::timeout : State::lost, "no-answer", false);
     }
+}
+
+uint64_t GuestJobs::nextCycle(uint64_t clockHz) const {
+    if (jobs.empty() || over(jobs.back())) return UINT64_MAX;
+    const auto& job = jobs.back();
+    const auto at = job.state == State::queued ? job.queuedMs + job.startMs : heardMs ? *heardMs + promisedMs + answerMs + 1 : now();
+    return (at * clockHz + 999) / 1000;
 }
 
 bool GuestJobs::settled(uint32_t id) const {
@@ -391,6 +446,7 @@ std::string GuestJobs::line(const Job& job) const {
         text << " end_event=" << job.lastEvent;
     }
     text << " results=" << std::count_if(results.begin(), results.end(), [&](const auto& result) { return result.job == job.id; });
+    if (job.dropped) text << " results_dropped=" << job.dropped;
     if (job.window) text << " window=" << job.window;
     if (!job.profileState.empty()) text << " profile=" << job.profileState;
     if (job.screenState != Job::Screen::none)
@@ -403,6 +459,11 @@ GuestJobs::Reply GuestJobs::state(uint32_t id) const {
     const auto* job = find(id);
     if (!job) return {{false, "unknown-job", "This Frond has no job " + std::to_string(id) + "."}};
     return {{true, stateName(job->state), line(*job)}};
+}
+
+void GuestJobs::addJob(Job job) {
+    if (jobs.size() >= maxJobs) jobs.pop_front();
+    jobs.push_back(std::move(job));
 }
 
 GuestJobs::Reply GuestJobs::launch(const std::string& argument) {
@@ -466,8 +527,7 @@ GuestJobs::Reply GuestJobs::launch(const std::string& argument) {
     job.queued = profiler.moment();
     job.queuedMs = now();
     job.firstEvent = profiler.nextEventNumber();
-    makeRoom();
-    jobs.push_back(std::move(job));
+    addJob(std::move(job));
     auto reply = state(jobs.back().id);
     if (wait) reply.waitFor = jobs.back().id;
     return reply;
@@ -509,7 +569,8 @@ GuestJobs::Reply GuestJobs::command(const std::string& name, const std::string& 
                      std::to_string(result.job) + " event=" + std::to_string(result.event) + " ns=" + std::to_string(result.begun.ns) +
                      " size=" + std::to_string(result.data.size()) + " complete=" + (result.complete ? "1" : "0") + ' ' + result.name + '\n';
         }
-        return {{true, name, "next_event=" + std::to_string(profiler.nextEventNumber()) + '\n' + lines}};
+        return {{true, name, "next_event=" + std::to_string(profiler.nextEventNumber()) +
+                            (dropped ? " dropped=" + std::to_string(dropped) : "") + '\n' + lines}};
     }
     if (name == "job-result") {
         std::istringstream words(argument);
@@ -519,6 +580,8 @@ GuestJobs::Reply GuestJobs::command(const std::string& name, const std::string& 
         std::getline(words >> std::ws, rest);
         if (!number(id, value, UINT32_MAX)) return bad("Use NUMBER [OFFSET] or NUMBER FILE.");
         const auto found = std::find_if(results.begin(), results.end(), [&](const auto& result) { return result.number == value; });
+        if (found == results.end() && value && value < nextResult)
+            return {{false, "dropped-result", "Result " + id + " was dropped to make room for newer ones."}};
         if (found == results.end()) return {{false, "unknown-result", "There is no such result."}};
         const auto about = "number=" + id + " job=" + std::to_string(found->job) + " size=" + std::to_string(found->data.size()) +
                            " complete=" + (found->complete ? "1" : "0");

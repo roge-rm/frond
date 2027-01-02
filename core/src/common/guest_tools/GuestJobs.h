@@ -20,8 +20,13 @@ class GuestJobs {
    public:
     static constexpr uint32_t helperVersion = 1;
     static constexpr size_t maxProgram = 259, maxArguments = 1023, maxConditionText = 255, maxPath = 4095;
-    static constexpr size_t maxJobs = 256, maxResults = 1024, maxResult = 4u << 20, maxResultBytes = 32u << 20;
+    static constexpr size_t maxJobs = 256;
+    // What a job may send, and what is sent outside jobs may come to from one job's start to the next.
+    static constexpr size_t maxResults = 1024, maxResult = 4u << 20, maxResultBytes = 32u << 20;
+    // What is kept for the host: a full job and as much from outside it. Past that the oldest from earlier runs go.
+    static constexpr size_t maxStored = 2 * maxResults, maxStoredBytes = 2 * maxResultBytes;
     static constexpr uint32_t idleWaitMs = 250;    // Between a helper's questions with nothing to do
+    static constexpr uint32_t screenMs = 20;       // For the host to take the screen before a program is ended
     static constexpr uint64_t answerMs = 10000;    // A helper is late after this, on top of its wait
     static constexpr uint64_t maxTimeMs = 7 * 86400000ull;
 
@@ -71,8 +76,10 @@ class GuestJobs {
     void restore(const Checkpoint& saved);
     uint32_t current() { const auto* job = active(); return job ? job->id : 0; }
 
-    // The host's side. service() is for the time limits and is cheap, so call it often.
+    // The host's side. service() ends a job whose helper doesn't come or answer and is cheap. Call it when the guest gets
+    // to nextCycle(), so the job ends at the same cycle in each run from a checkpoint. clockHz is the profiler's.
     void service();
+    uint64_t nextCycle(uint64_t clockHz) const;  // UINT64_MAX for never
     bool settled(uint32_t job) const;  // Ended, or its condition came true and nobody killed it since
     // A file the screen should be saved to now, or null. Answer with screenTaken().
     const std::string* screenWanted() const { return wantScreen ? &jobs.back().screen : nullptr; }
@@ -108,9 +115,10 @@ class GuestJobs {
         uint64_t queuedMs{}, launchedMs{};
         uint64_t firstEvent{}, lastEvent{};
         uint32_t process{}, slot = UINT32_MAX, code{};
-        bool hasCode{}, killAsked{}, killSent{}, leftRunning{}, overTime{};
+        bool hasCode{}, killAsked{}, leftRunning{}, overTime{};
         std::optional<Fault> fault;
         enum class Screen { none, saved, failed } screenState{};
+        uint32_t dropped{};  // Of its results
     };
     struct Result {
         uint32_t number{}, guestNumber{}, job{};
@@ -118,12 +126,16 @@ class GuestJobs {
         std::string name, data;
         Profiler::Moment begun, ended;
         bool open = true, complete{};
+        bool kept = true;  // Counts in this run's use, so it isn't dropped
     };
+    struct Use { size_t results{}, bytes{}; };
 
     Profiler& profiler;
     std::deque<Job> jobs;  // Only the last can still be going
     std::deque<Result> results;
     size_t resultBytes{};
+    Use jobUse, looseUse;  // What the running job sent, and what came from outside jobs. Depends only on the guest.
+    uint32_t dropped{};
     uint32_t nextJob = 1, nextResult = 1, nextGuestJob = 1, nextGuestResult = 1;
     std::optional<uint64_t> heardMs;  // The helper's last call
     uint32_t promisedMs{};            // and how long it was told to wait after it
@@ -133,7 +145,11 @@ class GuestJobs {
     Job* active();
     const Job* find(uint32_t id) const;
     Result* openResult(uint32_t guestNumber);
-    void makeRoom();
+    void startRun();
+    void closeResults();
+    void makeRoom(size_t count, size_t bytes);
+    void addJob(Job job);
+    bool pastLimit(const Job& job) const;
     Answer answer(uint32_t first, uint64_t waitMs);
     Answer orders(Job& job);
     bool launched(const Job& job) const { return job.state == State::starting || job.state == State::running; }
@@ -149,6 +165,7 @@ class GuestJobs {
 struct GuestJobs::Checkpoint {
     std::optional<Job> job;
     std::vector<Result> results;  // The job's, and open ones
+    Use jobUse, looseUse;
     uint32_t nextGuestJob{}, nextGuestResult{};
     std::optional<uint64_t> heardMs;
     uint32_t promisedMs{};

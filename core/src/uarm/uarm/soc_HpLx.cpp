@@ -702,6 +702,8 @@ uint64_t SocHpLx::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
         const auto sliceEnd = std::min<__uint128_t>(requested, machine.ticks() - start + hz / 1000);
         do {
             if (timed) DeliverTimedInput();
+            auto* const jobs = machine.guestJobs();
+            if (jobs) jobs->service();
             auto stop = sliceEnd;
             if (serial && serial->read) {
                 serial->Pump(machine.ticks());
@@ -713,6 +715,7 @@ uint64_t SocHpLx::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
             }
             runStop = start + uint64_t(stop);
             if (timed) runStop = std::min(runStop, timed->nextCycle());
+            if (jobs) runStop = std::min(runStop, jobs->nextCycle(hz));
             do {
                 const auto budget = runStop - machine.ticks();
                 const auto result = debugger ? debugger->step(budget) : machine.step(budget, true);
@@ -725,6 +728,8 @@ uint64_t SocHpLx::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
         } while (machine.ticks() - start < sliceEnd);
         machine.flushClocks();
         if (wasSleeping && !PowerSleeping()) ++wakes;
+        // The host takes the screen before the guest goes on and ends the program.
+        if (auto* const jobs = machine.guestJobs(); jobs && jobs->screenWanted()) break;
         if (!emulatedTime && (HostInputPending() || std::chrono::steady_clock::now() >= deadline)) break;
     } while (machine.ticks() - start < requested);
     return uint64_t(std::min<__uint128_t>(maxCycles,

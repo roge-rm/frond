@@ -35,6 +35,11 @@ def trials(ask, argument, say=print):
         ok, _, text = ask('profile-window', '')
         return next(csv.DictReader(text.splitlines())) if ok else None
 
+    def dropped():
+        ok, _, text = ask('job-results', str(2 ** 64 - 1))
+        found = re.search(r' dropped=(\d+)', text) if ok else None
+        return int(found[1]) if found else 0
+
     window = replay = None
     runs = []
     with open(path) as f:
@@ -48,7 +53,7 @@ def trials(ask, argument, say=print):
                 runs.append((window, replay, rest))
             elif kind and not kind.startswith('#'):
                 raise RuntimeError(f'{path}: {line.strip()}')
-    done = []
+    done, before_trials = [], dropped()
     for number in range(1, int(count) + 1):
         for window, replay, job in runs:
             need('checkpoint-restore', checkpoint + ' hold')
@@ -77,6 +82,8 @@ def trials(ask, argument, say=print):
         guest = {tuple(each[k] for k in ('state', 'code', 'job_cycles', 'start_cycle', 'cycles', 'instructions'))
                  for each in done if each['label'] == label}
         say(f'{label}: ' + ('every run the same' if len(guest) == 1 else f'{len(guest)} different runs'))
+    if gone := dropped() - before_trials:
+        say(f'{gone} older results were dropped to make room. Save the ones you need with job-result.')
     return done
 
 
