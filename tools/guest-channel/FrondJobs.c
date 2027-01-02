@@ -15,6 +15,7 @@
 
 #define ENDED_CODE 0x46524b4c  /* given to a program it ends, to tell that from one that ended by itself */
 #define END_WAIT 5000          /* ms for that to work */
+#define CARD_WAIT 5000         /* ms from this program's start for Windows to get the card ready. Frond waits 10 s for a helper */
 
 FARPROC find_function(const WCHAR *dll, const WCHAR *name);
 
@@ -30,6 +31,7 @@ typedef void (WINAPI *AwakeCall)(void);
 static ExitCodeCall exit_code;
 static IndexCall process_index;
 static AwakeCall stay_awake;
+static DWORD started;  /* GetTickCount when it began to wait for jobs */
 static char bytes[1032];
 static WCHAR program[sizeof card / 2 + 260], arguments[1024];
 
@@ -48,6 +50,15 @@ static BOOL same(const WCHAR *a, const WCHAR *b)
         if (x != y) return FALSE;
     }
     return *a == *b;
+}
+
+static BOOL on_card(const WCHAR *path)
+{
+    WCHAR start[sizeof card / 2];
+    int i;
+    for (i = 0; i < (int)(sizeof card / 2) - 1 && path[i]; i++) start[i] = path[i];
+    start[i] = 0;
+    return same(start, card);
 }
 
 /* A field of a job as UTF-16. Frond only sends whole characters up to U+FFFF. */
@@ -97,13 +108,18 @@ static void run(unsigned job)
         frond_call(FROND_JOB_DONE, job, FROND_JOB_NOT_STARTED, ERROR_INVALID_PARAMETER, 0);
         return;
     }
-    if (!create(program + prefix, &process)) {
+    while (!create(program + prefix, &process)) {
         code = GetLastError();
-        if (program[prefix] == '\\' || !create(program, &process)) {
-            frond_call(FROND_JOB_DONE, job, FROND_JOB_NOT_STARTED, code, 0);
-            return;
+        if (program[prefix] != '\\' && create(program, &process)) break;
+        /* After a reset this starts before the files on the card can be opened. */
+        if ((program[prefix] != '\\' || on_card(program + prefix)) && GetTickCount() - started < CARD_WAIT) {
+            Sleep(100);
+            continue;
         }
+        frond_call(FROND_JOB_DONE, job, FROND_JOB_NOT_STARTED, code, 0);
+        return;
     }
+    code = 0;
     r = frond_call(FROND_JOB_STARTED, job, process.dwProcessId,
                    process_index ? (unsigned)process_index(process.dwProcessId) : 0xffffffffu, 0);
     for (;;) {
@@ -127,6 +143,7 @@ static void run(unsigned job)
 
 static void serve(HANDLE quit)
 {
+    started = GetTickCount();
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);  /* ahead of a program that never waits */
     if (frond_call(FROND_JOB_HELLO, FROND_HELPER_VERSION, 0, 0, 0).status != FROND_OK) {
         message(L"This Frond needs another version of FrondJobs.");
