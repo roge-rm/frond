@@ -88,11 +88,11 @@ uint32_t Cpu::translate(uint32_t linear, bool write, bool system) const {
     return (pte & ~0xfffu) | (linear & 0xfff);
 }
 
-uint32_t Cpu::readPaged(uint32_t address, unsigned bytes, bool system) const {
-    const auto physical = translate(address, false, system);
+uint32_t Cpu::readPaged(uint32_t address, unsigned bytes, bool system, bool modify) const {
+    const auto physical = translate(address, modify, system);
     const unsigned first = 4096 - (address & 4095);
     if (bytes <= first) return bus.read(physical, bytes);
-    const auto next = translate(address + first, false, system);
+    const auto next = translate(address + first, modify, system);
     uint32_t value = 0;
     for (unsigned i = 0; i < bytes; ++i)
         value |= bus.read(i < first ? physical + i : next + i - first, 1) << (8 * i);
@@ -200,9 +200,11 @@ uint32_t Cpu::memoryAddress(const Operand& operand, unsigned bytes, bool write, 
     return segment.base + operand.offset;
 }
 
-uint32_t Cpu::get(Operand operand, unsigned bytes) {
-    return operand.reg ? getReg(operand.index, bytes)
-                       : readLinear(memoryAddress(operand, bytes, false), bytes) & mask(bytes);
+uint32_t Cpu::get(Operand operand, unsigned bytes, bool modify) {
+    if (operand.reg) return getReg(operand.index, bytes);
+    // A read-modify-write checks write access before reading either page.
+    const auto address = memoryAddress(operand, bytes, modify);
+    return readLinear(address, bytes, false, modify) & mask(bytes);
 }
 
 void Cpu::put(Operand operand, unsigned bytes, uint32_t value) {

@@ -163,8 +163,21 @@ class CardChoicesTest {
         assertEquals(listOf("ms", "sd", "mmc", "pc-card"), CardChoices.imageKinds(none, 7934L * 16384))
         assertEquals(listOf("ms", "sd", "mmc", "pc-card"), CardChoices.imageKinds(none, 3966L * 16384))
         assertEquals(listOf("ms", "mmc"), CardChoices.imageKinds(none, 1982L * 16384))
-        assertEquals(listOf("ms"), CardChoices.imageKinds(none, 494L * 8192))
+        // The 4 MB stick's logical image also fits the 9210 and 9210i MMC slots.
+        val small = 494L * 8192
+        assertEquals(listOf("ms", "mmc"), CardChoices.imageKinds(none, small))
+        assertEquals(listOf("ms"), CardChoices.imageKinds(none, small, Device.entries.filterNot { it.linda }))
         assertEquals(listOf("sd"), CardChoices.imageKinds(none, 7934L * 16384, listOf(e2)))
+    }
+
+    @Test fun geosMmcIsSeparateFromTheLibrary() {
+        for (id in listOf("nokia-9110", "nokia-9110i")) {
+            val phone = checkNotNull(Device.byId(id))
+            assertFalse(CardChoices.deviceTakesKind(phone, "mmc"))
+            assertFalse(CardChoices.mmcImageFits(494L * 8192, listOf(phone)))
+            assertTrue(CardChoices.sizesFor("mmc", listOf(phone)).isEmpty())
+            assertTrue(CardChoices.typesTaken(listOf(phone)).isEmpty())
+        }
     }
 
     // ---- Cards screen ----
