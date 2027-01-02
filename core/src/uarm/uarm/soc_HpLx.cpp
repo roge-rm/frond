@@ -394,6 +394,13 @@ SocHpLx::SocHpLx(std::vector<uint8_t> rom, bool emulatedTime, bool fastEngine)
 
 SocHpLx::~SocHpLx() = default;
 
+bool SocHpLx::StartDebugger(const Debug::Options& options, std::string& error) {
+    debugger = std::make_unique<HpLx::MachineDebugger>(machine);
+    if (debugger->start(options, error)) return true;
+    debugger.reset();
+    return false;
+}
+
 void SocHpLx::ClearInputAndFrame() {
     if (serial) serial->Replaced();
     if (infrared) infrared->Replaced();
@@ -573,7 +580,116 @@ void SocHpLx::PumpInput() {
     }
 }
 
+frondTools::TimedInput* SocHpLx::TimedInput() {
+    if (!timed) {
+        timed = &machine.timedInput();
+        timed->setChanged(this, [](void* context) {
+            auto& soc = *static_cast<SocHpLx*>(context);
+            soc.runStop = std::min(soc.runStop, std::max(soc.timed->nextCycle(), soc.machine.ticks()));
+        });
+    }
+    return timed;
+}
+
+bool SocHpLx::TimedKey(KeyId key) const { return hpKeyIndex(key) >= 0; }
+
+bool SocHpLx::HostMarker(uint32_t id, uint32_t value) {
+    machine.hostMarker(id, value);
+    return true;
+}
+
+// Straight to the board: the holds that PumpInput adds for a person's taps start at times the host decides.
+void SocHpLx::DeliverTimedInput() {
+    using Kind = frondTools::TimedInput::Event::Kind;
+    while (const auto* event = timed->due()) {
+        const uint64_t now = machine.ticks();
+        if (event->kind == Kind::marker) {
+            machine.hostMarker(event->id, event->value);
+        } else if (event->kind == Kind::pen) {
+            if (event->down && !penHeld) penRelease = now + CoreHz() / 1000 * penHoldMs;
+            machine.setPen(event->down, event->x, event->y);
+            penHeld = event->down;
+        } else if (const int index = hpKeyIndex(KeyId(event->id)); index >= 0) {
+            keys[index] = {now + CoreHz() / 1000 * keyHoldMs, 0, event->down};
+            SetKey(index, event->down);
+        }
+    }
+}
+
+struct SocHpLx::Checkpoint {
+    std::shared_ptr<const HpLx::Machine::Checkpoint> machine;
+    decltype(SocHpLx::keys) keys;
+    uint64_t penRelease{}, wakes{}, cfEpoch{};
+    bool penHeld{}, penDown{}, cfInPcCard{};
+    BatteryPower battery{};
+    std::shared_ptr<const CardSnapshot> card;  // With a card in
+};
+
+bool SocHpLx::HostAttached() const { return pcCard || (serial && serial->context) || (infrared && infrared->hooks.read); }
+
+std::shared_ptr<const void> SocHpLx::TakeCheckpoint(std::string& why) {
+    if (HostAttached()) why = "Disconnect the serial port, infrared and the PC Card first.";
+    else if (keyEventQueue->GetSize() || penEventQueue->GetSize() ||
+             std::any_of(keys.begin(), keys.end(), [](const auto& key) { return key.jamRelease != 0; }))
+        why = "The guest hasn't taken the last pen or key event yet. Try again.";
+    if (!why.empty()) return nullptr;
+    auto saved = std::make_shared<Checkpoint>();
+    if (!(saved->machine = machine.checkpoint(why))) {
+        why = "No checkpoint: " + why + '.';
+        return nullptr;
+    }
+    saved->keys = keys;
+    saved->penRelease = penRelease;
+    saved->wakes = wakes;
+    saved->penHeld = penHeld;
+    saved->penDown = penDown;
+    saved->battery = battery;
+    saved->cfInPcCard = cfInPcCard;
+    if (CompactFlashInserted()) {
+        saved->cfEpoch = cfEpoch;
+        saved->card = sdCardStore(1).snapshot();
+        if (!saved->card) {
+            why = "The card can't be kept.";
+            return nullptr;
+        }
+    }
+    return saved;
+}
+
+bool SocHpLx::RestoreCheckpoint(const void* from, bool keepCard, std::string& why) {
+    const auto& saved = *static_cast<const Checkpoint*>(from);
+    auto& store = sdCardStore(1);
+    if (HostAttached()) why = "Disconnect the serial port, infrared and the PC Card first.";
+    else if (!saved.card && CompactFlashInserted()) why = "The checkpoint has no card. Eject this one first.";
+    else if (saved.card && (!CompactFlashInserted() || saved.cfEpoch != store.epoch())) why = "The checkpoint's card was replaced.";
+    else if (saved.card && !keepCard && !store.restore(saved.card)) why = "The card can't go back to the checkpoint.";
+    if (!why.empty()) return false;
+    if (saved.card && !keepCard) {
+        // A save since the checkpoint may hold other bytes, so the next one copies the card whole.
+        store.markStale();
+        store.setDirty(true);
+    }
+    if (!machine.restore(*saved.machine, why)) return false;
+    keyEventQueue->Clear();
+    penEventQueue->Clear();
+    keys = saved.keys;
+    penRelease = saved.penRelease;
+    wakes = saved.wakes;
+    penHeld = saved.penHeld;
+    penDown = saved.penDown;
+    battery = saved.battery;
+    cfInPcCard = saved.cfInPcCard;
+    if (saved.card) cfEpoch = saved.cfEpoch;
+    if (debugger) debugger->restored();
+    if (audioQueue) audioQueueClear(audioQueue);
+    UpdateAudioSink();
+    ResetPendingFrame();
+    SetFramebufferDirty();
+    return true;
+}
+
 uint64_t SocHpLx::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
+    if (debugger && Halted()) debugger->halted(StopText());
     if (Halted() || !maxCycles || !cyclesPerSecond) return maxCycles;
     const uint64_t hz = CoreHz();
     const uint64_t start = machine.ticks();
@@ -585,6 +701,9 @@ uint64_t SocHpLx::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
         if (pcCard && !wasSleeping) pcCard->Poll(GetTime());
         const auto sliceEnd = std::min<__uint128_t>(requested, machine.ticks() - start + hz / 1000);
         do {
+            if (timed) DeliverTimedInput();
+            auto* const jobs = machine.guestJobs();
+            if (jobs) jobs->service();
             auto stop = sliceEnd;
             if (serial && serial->read) {
                 serial->Pump(machine.ticks());
@@ -594,16 +713,23 @@ uint64_t SocHpLx::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
                 infrared->Pump(machine.ticks());
                 stop = std::min<__uint128_t>(stop, infrared->nextReceive - start);
             }
+            runStop = start + uint64_t(stop);
+            if (timed) runStop = std::min(runStop, timed->nextCycle());
+            if (jobs) runStop = std::min(runStop, jobs->nextCycle(hz));
             do {
-                const auto budget = uint64_t(stop - (machine.ticks() - start));
-                if (machine.step(budget, true) == Sh7707::Soc::Step::busFault) {
+                const auto budget = runStop - machine.ticks();
+                const auto result = debugger ? debugger->step(budget) : machine.step(budget, true);
+                if (result == Sh7707::Soc::Step::busFault) {
                     machine.flushClocks();
+                    if (debugger) debugger->halted(StopText());
                     return maxCycles;
                 }
-            } while (machine.ticks() - start < stop);
+            } while (machine.ticks() < runStop);
         } while (machine.ticks() - start < sliceEnd);
         machine.flushClocks();
         if (wasSleeping && !PowerSleeping()) ++wakes;
+        // The host takes the screen before the guest goes on and ends the program.
+        if (auto* const jobs = machine.guestJobs(); jobs && jobs->screenWanted()) break;
         if (!emulatedTime && (HostInputPending() || std::chrono::steady_clock::now() >= deadline)) break;
     } while (machine.ticks() - start < requested);
     return uint64_t(std::min<__uint128_t>(maxCycles,

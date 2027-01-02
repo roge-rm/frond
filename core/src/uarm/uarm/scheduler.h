@@ -39,6 +39,8 @@ class Scheduler {
     uint64_t ElapsedNsec(uint64_t cycles, uint64_t cyclesPerSecond) const;
 
     uint64_t GetTime() const;
+    // CPU clocks of every Advance so far, whatever a saved state does to the time. Not saved.
+    uint64_t Clocks() const { return clocks; }
     // The task whose deadline comes first (SCHEDULER_TASK_MAX + 1 and up: none).
     uint32_t NextTask() const { return queue[-1]; }
     bool TaskPeriodIs(uint32_t type, uint64_t period) const { return tasks[type].period == period; }
@@ -92,6 +94,7 @@ class Scheduler {
     uint32_t* queue{&queueBuffer[1]};
 
     uint64_t accTime{0};
+    uint64_t clocks{0};
     // The part of a nanosecond left after Advance, in units of 1 / phaseRate.
     uint64_t phase{0}, phaseRate{0};
     uint64_t nextUpdate{1_sec};
@@ -264,6 +267,7 @@ uint64_t Scheduler<T>::ElapsedNsec(uint64_t cycles, uint64_t cyclesPerSecond) co
 
 template <typename T>
 void Scheduler<T>::Advance(uint64_t cycles, uint64_t cyclesPerSecond) {
+    clocks += cycles;
     if (cycles && cyclesPerSecond) {
         accTime += ConvertCycles(cycles, cyclesPerSecond, phase);
         phaseRate = cyclesPerSecond;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SoC.h"
+#include "hplx_debugger.h"
 #include "hplx_machine.h"
 
 class SocHpLx final : public SoC {
@@ -18,10 +19,27 @@ class SocHpLx final : public SoC {
     bool SetCfInPcCard(bool value);
     bool CfInPcCard() const { return cfInPcCard; }
     std::string PcCardState() const;
+    // A GDB server and fault history, for the machine's lifetime.
+    bool StartDebugger(const Debug::Options& options, std::string& error);
     bool FastEngine() const { return machine.fastEngine(); }
     uint64_t BoardTicks() const { return machine.ticks(); }
     uint64_t RetiredInstructions() const { return machine.retiredInstructions(); }
     uint64_t JitInstructions() const { return machine.compiledInstructions(); }
+
+    frondTools::Profiler* GuestProfiler() override { return &machine.profiler(); }
+    bool EnableGuestChannel() override {
+        machine.enableGuestChannel();
+        return true;
+    }
+
+    frondTools::GuestJobs* GuestJobs() override { return machine.guestJobs(); }
+
+    frondTools::TimedInput* TimedInput() override;
+    bool TimedKey(KeyId key) const override;
+    bool HostMarker(uint32_t id, uint32_t value) override;
+    bool CheckpointsSupported() const override { return true; }
+    std::shared_ptr<const void> TakeCheckpoint(std::string& why) override;
+    bool RestoreCheckpoint(const void* saved, bool keepCard, std::string& why) override;
 
     void Reset() override;
     void HardReset() override;
@@ -72,6 +90,7 @@ class SocHpLx final : public SoC {
     struct InfraredPort;
     struct PcCard;
     HpLx::Machine machine;
+    std::unique_ptr<HpLx::MachineDebugger> debugger;
     std::unique_ptr<SerialPort> serial;
     std::unique_ptr<InfraredPort> infrared;
     std::unique_ptr<PcCard> pcCard;
@@ -92,7 +111,12 @@ class SocHpLx final : public SoC {
     uint64_t wakes{};
     uint64_t penRelease{};
     bool penHeld{};
+    frondTools::TimedInput* timed{};  // Once the host asked for it
+    uint64_t runStop{};  // Run steps up to this tick. A marker that starts timed input brings it closer.
+    struct Checkpoint;
 
+    void DeliverTimedInput();
+    bool HostAttached() const;
     void SetKey(unsigned index, bool down);
     void ClearInputAndFrame();
     void PumpInput();

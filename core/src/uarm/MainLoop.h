@@ -45,6 +45,11 @@ class MainLoop {
     std::string SpeedName() const;
     static constexpr uint32_t UNCAPPED_MHZ = 3000;
     void SetEmulatedTime(bool emulatedTime) { this->emulatedTime = emulatedTime; }
+    // Off runs a whole timeslice in every cycle and never asks for a delay, so guest time goes by as fast as the host
+    // can run it, asleep or not. The guest's own cycles stay the same. Emulated time only.
+    void SetHostWait(bool wait) { hostWait = wait; }
+    bool HostWait() const { return hostWait; }
+    bool EmulatedTime() const { return emulatedTime; }
     // How far the guest may fall behind real time and still catch up later; past it the lag is
     // dropped. 0 is three timeslices. A guest that idles between bursts the host can't keep up with
     // (the rx1950) makes the time up in its idle stretches.
@@ -76,6 +81,8 @@ class MainLoop {
     uint32_t maxLoad{0};
     uint32_t cyclesPerSecondLimit{0};
     bool emulatedTime{false};
+    bool hostWait{true};
+    bool held{false};  // The last cycle was paused
     bool followCoreClock{false};
     SpeedSetting5 speed{};
     uint32_t fixedMips{0};

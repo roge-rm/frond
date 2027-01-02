@@ -46,12 +46,31 @@ class RunningMenuTest {
         )
         for (device in Device.entries) {
             assertEquals(device.id, fixed, ids(device).filter { it in fixed })
-            assertEquals(device.id, device.group == "Sharp" || device.id == "casio-be300", RunningMenu.Id.PC_LINK in ids(device))
+            assertEquals(device.id, device.group == "Sharp" || device.id in setOf("casio-be300", "nokia-9210", "nokia-9210i"),
+                RunningMenu.Id.PC_LINK in ids(device))
+        }
+    }
+
+    @Test fun lindaFiles() {
+        for (id in listOf("nokia-9210", "nokia-9210i")) {
+            val device = checkNotNull(Device.byId(id))
+            val link = checkNotNull(DirectFileLink.forDevice(device))
+            assertEquals(DirectFileLink.NOKIA_PLP, link)
+            assertFalse(link.canReplace)
+            assertNull(PhoneFileLink.forDevice(device))
+            assertFalse(RunningMenu.Id.SYNC_MANAGER in ids(device))
+            fun files(state: RunningMenu.State) = rows(device, state).single { it.id == RunningMenu.Id.PC_LINK }
+            assertEquals("Files…", files(RunningMenu.State()).label)
+            assertTrue(files(RunningMenu.State()).enabled)
+            assertFalse(files(RunningMenu.State(busy = true)).enabled)
+            assertFalse(files(RunningMenu.State(serial = InfraredChoice.PTY)).enabled)
         }
     }
 
     @Test fun casioFiles() {
         val device = Device.entries.first { it.id == "casio-be300" }
+        val link = checkNotNull(DirectFileLink.forDevice(device))
+        assertTrue(link.canReplace && link.available(InfraredChoice.PTY))
         val files = rows(device).single { it.id == RunningMenu.Id.PC_LINK }
         assertEquals("Files…", files.label)
         assertTrue(files.enabled)

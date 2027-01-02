@@ -70,7 +70,7 @@ public:
         if (!delivering && !accepted) return true;
         auto& message = delivering ? routed : pendingReceipt;
         if constexpr (Helper::loading) {
-            message.emplace();
+            message.emplace(RoutedSms{});
             message->restored = true;
             if (delivering) offered = true;
         }

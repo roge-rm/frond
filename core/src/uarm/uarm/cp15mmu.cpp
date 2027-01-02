@@ -10,6 +10,7 @@
 #include "MMU.h"
 #include "MMU_internal.h"
 #include "arm920_state.h"
+#include "cpu_observer.h"
 #include "cputil.h"
 #include "icache.h"
 #include "icache_internal.h"
@@ -620,7 +621,7 @@ static bool cp15prvCoprocRegXferFunc(struct ArmCpu* cpu, void* userData, bool tw
 
     if (cp15->cpuid == pxa310CpuId && !two && op1 == 1 && !read && CRn == 7 &&
         (CRm == 7 || CRm == 11 || CRm == 15)) {
-        cpuCostCacheOp(cpu, CRm, op2, val);
+        cpuChargeCacheOp(cpu, CRm, op2, val);
         return true;
     }
 
@@ -987,7 +988,7 @@ static bool cp15prvCoprocRegXferFunc(struct ArmCpu* cpu, void* userData, bool tw
             goto success;
 
         case 7:  // cache ops
-            if (!read) cpuCostCacheOp(cpu, CRm, op2, val);
+            if (!read) cpuChargeCacheOp(cpu, CRm, op2, val);
             if ((CRm == 6 || CRm == 7) && op2 == 0) mmuDcacheInvalidate(cp15->mmu);
             if ((CRm == 5 || CRm == 7) && op2 == 0) {
                 icacheInvalGuest(cp15->ic);  // invalidate entire {icache(5) or both i and dcache(7)}

@@ -96,6 +96,7 @@ The core is in `core/` (based on CloudpilotEmu) and Dynarmic is in `vendor/dynar
 | `--ram-size MB` | RAM size, 16 or 32. |
 | `--mips N` | A fixed core clock in MHz (Uncapped passes 3000). Default: the device's own clock, as the guest sets it (CCCR and CLKCFG on the PXA devices). |
 | `--emulated-time` | Every guest second gets the full clock, however slow the host, and input replay times are guest time. A slow host runs slower in wall time instead of giving the guest fewer cycles. For tests. |
+| `--no-host-wait` | With `--emulated-time`, run guest time as fast as the host can, also while the guest sleeps. The guest's cycles stay the same. For tests. |
 | `--view-turn program\|window` | What turns the picture of a device whose OS turns its screen (the Zodiac): `program` keeps it upright for the running program, `window` for the window's shape. Default `program`. |
 | `--audio-period FRAMES` | Host audio period, 64 to 8192. Default 512. Low-latency audio sizes its limits from it; Android passes 1024 or more. |
 | `-q`, `--no-sound` | Start with audio off. |
@@ -111,6 +112,7 @@ The core is in `core/` (based on CloudpilotEmu) and Dynarmic is in `vendor/dynar
 | `--fast-audio`, `--experimental-fast-audio` | Preview one qualified TX, E2, E3 or Zire 72 stereo stream before the firmware audio queue. The E3 and E2 de-NVFS image use the HAL path with an ARM stream-start verifier and no Thumb queue hooks. |
 | `--low-latency-queue` | The `--fast-audio` queue limits without the preview, on any device and firmware: low startup thresholds, and the 120 Hz slice and pending caps of 6 and 4 host periods (3072/2048 frames at the default 512) while non-silent frames were queued in the last 100 ms. The frontends pass it for Low-latency audio on ARM devices with sound when the firmware is not qualified for the preview, including modified E3 images, the TG50 and the rx1950. |
 | `--gdb PORT` | Wait for GDB on 127.0.0.1:PORT before running, see [GDB and PACE monitor](#gdb-and-pace-monitor). |
+| `--fault-history LIST`, `--fault-history-file FILE` | HP 360LX: write the last instructions to the terminal or FILE each time the guest takes one of these faults, see [SH-3 on the HP 360LX](#sh-3-on-the-hp-360lx). |
 | `--serial off\|pty\|tcp:PORT\|unix:PATH` | Connect the serial port to a host PTY, a loopback TCP listener or a Unix socket, see [Connections](#connections) (one client at a time). The Psions also take `modem`, `printer` (raw serial) and `plp-printer` (Printer via PC). |
 | `--usb off\|pty\|tcp:PORT\|unix:PATH` | Same for the USB HotSync port, through a built-in USB host. |
 | `--usb drive:tcp:PORT\|drive:unix:PATH` | On the Tungsten T5 and LifeDrive, serves the disks of drive mode to an NBD client on `127.0.0.1:PORT` or the Unix socket. Turn on Drive Mode in the Palm first. Exports are named by LUN, `0` for the internal disk. An export goes away when Drive Mode is turned off or the disk is taken out, connect again after that. |
@@ -561,6 +563,10 @@ Start the native core with `--pc-link-cable`, or attach the cable through the co
 
 When reopening a connected save, pass `--pc-link-cable` to attach the cable and let the phone register again. The `pc-link` event reports changes to the link state. File commands take paths such as `C:/Documents/example.jpg`. The `file-progress` event keeps the control request open during a transfer.
 
+### Nokia 9210 and 9210i cable
+
+Leave the serial port free. Use `pc-files-list`, `pc-files-get`, `pc-files-put` and `pc-files-delete` with the phone paths above. The only drive is `C:`. Each command opens and releases its own cable connection. An incomplete listing returns an error. Send files under new names and delete individual files only.
+
 ### Casio BE-300 PC Connect
 
 Use the file commands above with hex UTF-8 paths. An empty `pc-files-list` returns the single drive `C:`. Listing `C:/` opens the USB dock and shows the CE root, including `C:/Storage Card` when mounted. Another dock user gets `busy`. The dock disconnects after four idle guest seconds and reconnects on the next file operation.
@@ -614,6 +620,8 @@ Pass the stock `.c01` file with `--device nokia-9300` for 05.22, or `--device no
 Pass the E90’s `.c00` file with `--device nokia-e90`, and its language pack and user disk with the same two options.
 
 Send `fold` with `open` or `closed` to change views. With no argument it reports the current view. The `fold` event reports a change. Use `pc-link-mode` and `pc-link-state` for the USB cable. `nokia-pc-files` returns the PC Suite root drive listing as XML. `phone-sync` uses the assigned Sync Manager profile and exchanges PIM data over USB OBEX.
+
+Wait for `connected` before sending file commands. Use `pc-files-list`, `pc-files-get`, `pc-files-put`, `pc-files-put-replace`, `pc-files-mkdir` and `pc-files-delete` with the same arguments as on the P-series. An empty path lists the drives. Delete only works on individual files because the phone may hide some of a folder’s contents.
 
 ### Psion PLP
 
@@ -802,6 +810,7 @@ The `ms-*` and `sd-*` commands exist on devices with that slot; the other gets `
 | `gamepad-attach`, `gamepad-detach` | Plug the TG50's game controller in or out. Its buttons are the keys `pad-up`, `pad-down`, `pad-left`, `pad-right`, `pad-a`, `pad-b`, `pad-x`, `pad-y`, `pad-home`, `pad-menu` and `pad-hold` (each press of `pad-hold` moves the slide). |
 | `keyboard-down NAME`, `keyboard-up NAME` | Infrared keyboard key by SDL scancode name, quoted if it has a space, such as `"Left Shift"`. |
 | `pause` | Hold the main loop's guest time and the replay until the `replay-continue` command, which picks up at the pause's time. Commands that run the guest themselves (`guest-ready`, `install`, `launch-app`, the database and card commands) still run it. |
+| `marker ID [VALUE]` | A guest profiler marker, as if the guest had sent it. HP 360LX only. |
 | `snapshot PATH` | Save the Palm screen as a PNG. The folder must exist. The path may be quoted. A failed snapshot is logged and the run goes on. |
 
 ```text
@@ -939,6 +948,42 @@ Monitor commands:
 | `monitor attribution` | Foreground app metadata at the TX native UI wait. Names and creators are hex. |
 
 Breakpoints and snapshots aren't saved in sessions. On Android, Settings > Debugger > gdb server binds to loopback by default. Turn on **Allow gdb over the network** in the same settings before starting the machine to connect from another computer.
+
+### SH-3 on the HP 360LX
+
+`--gdb PORT` works the same way on the HP 360LX. `gdb-multiarch` picks `sh3` by itself when it connects; with another GDB use `set architecture sh3`. Use `set endian little` first.
+
+```gdb
+set endian little
+target remote 127.0.0.1:3333
+break *0x12008
+watch *(int*)0x10010
+monitor asid 12008 2
+monitor faults illegal,address
+continue
+monitor history 50
+```
+
+- Registers are r0 to r15, PC, PR, GBR, VBR, MACH, MACL, SR, SSR, SPC and both banks of r0 to r7. `info registers` leaves some out, so use `p/x $sr` or `info all-registers`.
+- Up to 64 breakpoints and 16 watchpoints of up to 4096 bytes. Breakpoints never change guest memory. A watchpoint stops after the access, and only sees the CPU, not DMA.
+- Memory goes through the TLB as it is at the stop. A page that isn't in it gives an error, even if Windows CE would map it on the next access. ROM and the chip's I/O registers can't be written, and I/O registers outside the CPU can't be read.
+- Windows CE 2.0 maps the running process at 0, so the same address is another program's code after a switch. Limit a stop to one address space with `monitor asid`.
+- A breakpoint in a delay slot works, and a step from the branch stops in the slot. Changing the PC in a slot drops the branch. If an interrupt or exception comes during a step, it stops at the handler.
+- Time doesn't pass in the guest while it's stopped, and it takes the same cycles with or without the debugger. With a breakpoint, watchpoint, fault stop or history on, both engines run one instruction at a time, which is slower.
+- There's no debugger on the Windows build.
+
+| Command | Meaning |
+| --- | --- |
+| `monitor asid [ASID\|any]` | Show the current address space, or limit every stop to one (hex). |
+| `monitor asid ADDR ASID\|any` | Limit the breakpoint or watchpoint at this address. |
+| `monitor faults [LIST\|off]` | Show or choose the faults to stop on: `address`, `fetch-address`, `illegal`, `tlb-miss`, `protection`, `first-write`, `trap`, `unresolved-miss`. Off to start with. |
+| `monitor history [COUNT]` | The last instructions with cycle, PC, ASID, SR and opcode, up to 1024. |
+| `monitor history on\|off\|clear` | Record all the time. Otherwise only while running one instruction at a time. |
+| `monitor cycles` | Emulated cycles and instructions so far. |
+
+Windows CE takes `tlb-miss` and `fetch-address` in normal running. `unresolved-miss` is a miss CE hands to its exception code, which is a bad pointer or a page it still has to load. It stops in the kernel, and the message gives the instruction and address that missed.
+
+`--fault-history illegal,address` writes up to 1024 instructions for each of the first 32 such faults, with or without GDB.
 
 ## 68k Palms (frond-68k)
 
@@ -1420,6 +1465,7 @@ In `tools/` unless the name has a folder. Most take `--help`.
 | `packaging/library_list.py` | Writes `libraries.tsv`, the version and origin of every library in a package. The packaging scripts run it. |
 | `packaging/library-sources.py PACKAGE...` | Makes `out/Frond-VERSION-library-sources.tar`, the source of the libraries in those packages whose licences ask for it. `packaging/library-sources.tsv` says which do. Needs python3-yaml, zstd, 7z, unsquashfs and dpkg-deb. |
 | `installer_shims.py` | Finds the installer helpers for the packages, and stops if any are missing. |
+| `guest-channel/` | For test programs on the HP 360LX and the Intel XScale machines, with Frond started with `--guest-channel`. `frond_channel.h` sends markers, log lines, results and code ranges to Frond. Without the option, and on a real machine, the calls do nothing. `frond_sh3.asm` has its calls for Microsoft's SH-3 tools. `FrondJobs.exe` starts programs on the 360LX for Frond's `job-launch`, from `FrondJobs.c` (`make ce-jobs`). `send.py` sends socket commands from a terminal and compares runs from a checkpoint. |
 | `frondbench/` | FrondBench, a Palm benchmark app (`make frondbench`). Its detailed run writes the format in `frondbench-ce/bench.h`. |
 | `frondbench-ce/` | FrondBench for Windows CE on ARM, MIPS and SH-3 (`make frondbench-ce frondbench-ce-mips frondbench-ce-sh3`). The results format is in `bench.h`. |
 | `frondbench-linux/` | FrondBench for the ARM Zaurus models (`make frondbench-linux`), a static program with its own system calls and an `.ipk` of it. Its results are in the same format. |

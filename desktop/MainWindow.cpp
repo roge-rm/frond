@@ -4354,7 +4354,9 @@ void MainWindow::refresh() {
             state.wifiSecurity = runningPreferences.wifiSecurity;
         }
     }
-    state.pcLinkUse = !nokiaLinkJob.isEmpty() ? tr("PC Link in use")
+    const bool lindaSerial = frondFirmware::isLinda(runningDevice) && runningPreferences.serial != "off";
+    state.pcLinkUse = lindaSerial ? tr("Serial port in use")
+                    : !nokiaLinkJob.isEmpty() ? tr("PC Link in use")
                     : deviceTypeIsSpitz5(int(runningDevice)) && zaurusUsbDriveAttached ? tr("USB flash drive inserted")
                     : zaurusUsbCableAttached ? tr("USB cable connected") : QString();
     const bool runningPoodle = deviceTypeIsPoodle5(int(runningDevice));
@@ -5098,7 +5100,8 @@ void MainWindow::barChosen(runningRules::Id id) {
         case Id::FullScreen: toggleFullScreen(); break;
         case Id::SyncManager: showSyncManager(); break;
         case Id::PcLink:
-            if (!nokiaLinkJob.isEmpty()) break;
+            if (!nokiaLinkJob.isEmpty() || (frondFirmware::isLinda(runningDevice) &&
+                (!client.available() || stopping || runningPreferences.serial != "off"))) break;
             if (frondFirmware::isNokiaGeos(runningDevice)) {
                 QMessageBox choices(this);
                 choices.setWindowTitle(tr("PC Link"));
@@ -5126,7 +5129,7 @@ void MainWindow::barChosen(runningRules::Id id) {
                         send("geos-pccom-restore", path);
                 }
             } else {
-                zaurusPcLink->browse({}, int(runningDevice) == deviceTypeCasioBe300);
+                zaurusPcLink->browse(int(runningDevice));
             }
             break;
         case Id::Network: break;
@@ -6891,9 +6894,10 @@ void MainWindow::showSyncManager() {
             startSync();
         });
         connect(syncWindow, &SyncWindow::phoneFilesRequested, this, [this](const QString& folder) {
-            if (!client.available() || stopping || !frondFirmware::isRita(runningDevice)) return;
+            if (!client.available() || stopping || folder.isEmpty() ||
+                frondDesktopSync::protocol(runningDevice) != frondDesktopSync::Protocol::pcLink) return;
             syncWindow->hide();
-            zaurusPcLink->browse(folder);
+            zaurusPcLink->browse(int(runningDevice), folder);
         });
     }
     syncWindow->machineNames.clear();
@@ -6916,7 +6920,7 @@ void MainWindow::showSyncManager() {
                               : protocol == frondDesktopSync::Protocol::geos       ? "geos"
                               : protocol == frondDesktopSync::Protocol::pcLink     ? "symbian"
                                                                                    : "",
-                              frondFirmware::isRita(runningDevice));
+                              protocol == frondDesktopSync::Protocol::pcLink);
     syncWindow->setPcLinkBusy(!nokiaLinkJob.isEmpty());
     syncWindow->show();
     syncWindow->refresh();
