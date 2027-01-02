@@ -368,7 +368,7 @@ data class Device internal constructor(
         ipaq210 -> "Firmware image (HPImage.bin)"
         rx5915 -> "Firmware image (DSK1 dump)"
         collie -> "NOR image (OSPACK)"
-        aximX51v -> "Firmware image (.nb0 or ZIP)"
+        aximX51v -> "Firmware image (.nb0, ZIP or updater)"
         jornada720 -> "Flash image (.bin or ZIP)"
         jornada820 -> "ROM image"
         centro -> "Centro split ROM ZIP"

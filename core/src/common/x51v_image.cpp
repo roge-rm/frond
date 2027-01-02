@@ -3,17 +3,18 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <memory>
 #include <string_view>
 
-#include "ZipfileWalker.h"
 #include "sync/Sha256.h"
+#include "zip/zip.h"
 
 namespace x51vImage {
 namespace {
 
 constexpr size_t sectorBytes = 512;
-constexpr size_t updaterExeBytes = 34161392;
-constexpr size_t updaterImgBytes = 44044802;
+// Smaller executables can't hold the updater.
+constexpr size_t minUpdaterExeBytes = 1u << 20;
 constexpr uint32_t kernelBase = 0x8c200000;
 constexpr std::string_view versionPrefix = "Dell Axim X51v ";
 constexpr std::array<uint8_t, 16> imgfsGuid{
@@ -112,40 +113,75 @@ Status inspectDisk(const uint8_t* data, size_t size, bool allowOther,
     return Status::accepted;
 }
 
-bool isNb0(std::string_view name) {
-    if (name.size() < 4) return false;
-    const auto ext = name.substr(name.size() - 4);
-    return ext[0] == '.' && (ext[1] == 'n' || ext[1] == 'N') &&
-           (ext[2] == 'b' || ext[2] == 'B') && ext[3] == '0';
+bool hasExtension(std::string_view name, std::string_view extension) {
+    return name.size() >= extension.size() &&
+           std::equal(extension.begin(), extension.end(), name.end() - extension.size(),
+                      [](char want, char c) { return want == (c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c); });
 }
 
-Status inspectZip(const uint8_t* data, size_t size, bool allowOther, std::vector<uint8_t>* disk) {
-    ZipfileWalker zip(size, const_cast<uint8_t*>(data));
-    if (zip.GetState() == ZipfileWalker::stateError || zip.GetTotalEntries() > 32) return Status::unrelated;
+Status inspectUpdater(std::vector<uint8_t>& image, bool allowOther, std::vector<uint8_t>* disk) {
+    if (!aximUpdater::Decode(image)) return Status::updater;
+    const auto status = inspectDisk(image.data(), image.size(), allowOther, nullptr, false);
+    if (status == Status::unrelated || status == Status::invalid) return Status::updater;
+    if (status == Status::accepted && disk) *disk = std::move(image);
+    return status;
+}
+
+// A ZIP is looked through for a disk image or the updater IMG, a self-extracting
+// EXE only for the updater IMG.
+Status inspectZip(const uint8_t* data, size_t size, bool exe, bool allowOther, std::vector<uint8_t>* disk) {
+    const std::unique_ptr<zip_t, void (*)(zip_t*)> zip(
+        zip_stream_open(reinterpret_cast<const char*>(data), size, 0, 'r'), zip_stream_close);
+    if (!zip) return Status::unrelated;
+    const auto entries = zip_entries_total(zip.get());
+    if (entries < 0 || entries > 32) return Status::unrelated;
     Status status = Status::unrelated;
-    for (; zip.GetState() == ZipfileWalker::stateOpen; zip.Next()) {
-        if (!isNb0(zip.GetCurrentEntryName())) continue;
+    for (int i = 0; i < entries; ++i, zip_entry_close(zip.get())) {
+        if (zip_entry_openbyindex(zip.get(), i) < 0 || zip_entry_isdir(zip.get())) continue;
+        const char* name = zip_entry_name(zip.get());
+        if (!name) continue;
+        const auto bytes = zip_entry_size(zip.get());
+        const bool updater = hasExtension(name, ".img") && bytes <= maxInputBytes && aximUpdater::IsImageSize(size_t(bytes));
+        if (!updater && (exe || !hasExtension(name, ".nb0"))) continue;
         if (status != Status::unrelated) {
             if (disk) disk->clear();
             return Status::invalid;
         }
-        status = Status::invalid;
-        const auto bytes = zip.GetCurrentEntrySize();
-        if (!diskSize(bytes)) continue;
-        const auto* entry = zip.GetCurrentEntryContent();
-        if (!entry) continue;
-        const auto result = inspectDisk(entry, bytes, allowOther, disk, true);
-        if (result == Status::unrelated) continue;
-        status = result;
+        status = updater ? Status::updater : Status::invalid;
+        if (!updater && (bytes > diskBytes || !diskSize(size_t(bytes)))) continue;
+        std::vector<uint8_t> content(static_cast<size_t>(bytes));
+        // Fails on a bad CRC too.
+        if (zip_entry_noallocread(zip.get(), content.data(), content.size()) != ssize_t(content.size())) continue;
+        if (updater) {
+            status = inspectUpdater(content, allowOther, disk);
+            continue;
+        }
+        const auto result = inspectDisk(content.data(), content.size(), allowOther, disk, true);
+        if (result != Status::unrelated) status = result;
     }
     return status;
+}
+
+// Dell's EXE is a ZIP after a program stub. Its entry offsets may count from the
+// start of the file or of the ZIP, so the central directory says where that is.
+Status inspectExe(const uint8_t* data, size_t size, bool allowOther, std::vector<uint8_t>* disk) {
+    constexpr size_t endBytes = 22, maxComment = 0xffff;
+    if (size < minUpdaterExeBytes) return Status::unrelated;
+    for (size_t at = size - endBytes; at + endBytes + maxComment >= size && at; --at) {
+        if (std::memcmp(data + at, "PK\x05\x06", 4) != 0) continue;
+        const size_t directory = read32(data + at + 12), offset = read32(data + at + 16);
+        if (directory > at || offset > at - directory) continue;
+        const size_t start = at - directory - offset;
+        return inspectZip(data + start, size - start, true, allowOther, disk);
+    }
+    return Status::unrelated;
 }
 
 }  // namespace
 
 bool IsCandidate(const uint8_t* header, size_t available, size_t size) {
     if (!header || available < 4 || size < 4 || size > maxInputBytes) return false;
-    if (size == updaterImgBytes || (size == updaterExeBytes && std::memcmp(header, "MZ", 2) == 0) ||
+    if (aximUpdater::IsImageSize(size) || (size >= minUpdaterExeBytes && std::memcmp(header, "MZ", 2) == 0) ||
         std::memcmp(header, "PK\x03\x04", 4) == 0) return true;
     Partition kernel, imgfs;
     return available >= probeBytes && diskLayout(header, size, kernel, imgfs) == Status::accepted;
@@ -155,22 +191,21 @@ Status Inspect(const uint8_t* data, size_t size, bool allowOther, std::vector<ui
     if (disk) disk->clear();
     if (!data || size < 4 || size > maxInputBytes) return Status::unrelated;
 
-    if ((size == updaterExeBytes && std::memcmp(data, "MZ", 2) == 0 &&
-         frondSync::Sha256Hex(data, size) == "f0e3aa116efe9adbe28350897f9a52e9b4006f36f1c71e75b96e5ddbab396f62") ||
-        (size == updaterImgBytes &&
-         frondSync::Sha256Hex(data, size) == "ce4164404abcbb1882740dae343777137ad850cfcc094a2f9111b03db3279bc8"))
-        return Status::updater;
-
-    if (std::memcmp(data, "PK\x03\x04", 4) == 0) return inspectZip(data, size, allowOther, disk);
+    if (std::memcmp(data, "PK\x03\x04", 4) == 0) return inspectZip(data, size, false, allowOther, disk);
+    if (std::memcmp(data, "MZ", 2) == 0) return inspectExe(data, size, allowOther, disk);
+    if (aximUpdater::IsImageSize(size)) {
+        std::vector<uint8_t> image(data, data + size);
+        return inspectUpdater(image, allowOther, disk);
+    }
     return inspectDisk(data, size, allowOther, disk, false);
 }
 
 const char* Error(Status status) {
     switch (status) {
-        case Status::updater: return "Use the Axim X51v SD flash image (.nb0 or ZIP) or a full FrondCeDump image.";
+        case Status::updater: return "This Dell updater is damaged or isn't for the Axim X51v.";
         case Status::otherFirmware: return "This Axim X51v image needs Allow other firmware.";
         case Status::invalid:
-        case Status::unrelated: return "Choose a full Dell Axim X51v disk image (.nb0 or ZIP).";
+        case Status::unrelated: return "Choose a full Dell Axim X51v disk image (.nb0 or ZIP) or Dell's updater.";
         case Status::accepted: return "";
     }
     return "";
