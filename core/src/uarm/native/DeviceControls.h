@@ -52,7 +52,8 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 jornada820, newtonMp2x00, collie, tosa, a300, nokia6600, nokia7610, nokia3650, nokia7650,
                                 nokia6630, nokia6680, nokiaN70, nokiaN72, nokiaN90, nokiaE61,
                                 nokiaN93, nokiaN93Twist, nokiaN95, nokiaN95Black, nokiaN95Media, nokiaN95BlackMedia, zaurusB500, zaurus5600,
-                                nr70v, nr70Tablet, nr70vTablet };
+                                nr70v, nr70Tablet, nr70vTablet,
+                                blackberry950, blackberry957 };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -341,6 +342,8 @@ constexpr KeyId mobilePro450Key(int n) { return KeyId(keyIdGeofoxKeyboard + n); 
 constexpr int mobilePro450KeyCount=61;
 constexpr KeyId veloKey(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
 constexpr int veloKeyCount=62;
+// BlackBerry 950 and 957 keyboard key n from the top left, placeholders until a board maps them.
+constexpr KeyId blackberryKey(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
 constexpr KeyId emateKey(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
 constexpr int emateKeyCount=77;
 // Sony Ericsson P800, P900 and P910 flip key n (0 OK, 1 the flip's Back, 2 C, 3 Menu, then 1 to 9,
@@ -4639,6 +4642,119 @@ inline const HandheldPcLayout* handheldPcLayout(DeviceControlStyle s) {
         default: return nullptr;
     }
 }
+// Messengers with a thumb keyboard, drawn from traced keys: the RIM BlackBerry 950 and 957 (three units per pixel).
+// The body carries on up both sides of the screen. Lid keys are in units from the screen's top, the rest and every body shape from its
+// foot.
+struct MessengerLayout {
+    struct Print {const char* main; const char* second=""; const char* third="";};
+    std::vector<DeviceButton> buttons;
+    std::vector<Print> prints;
+    TracedKeys traced;
+    DeviceControlProfile profile{};
+    float screen=0;                            // the screen's height
+    // The body, then the wheel's slot and the wheel.
+    static constexpr int body=0, slot=1, wheel=2;
+
+    explicit MessengerLayout(DeviceControlStyle style) {
+        using S=DeviceControlStyle;
+        if(style==S::blackberry950)blackberry950();
+        else blackberry957();
+        profile.buttons=buttons.data();
+        profile.count=buttons.size();
+        profile.style=style;
+    }
+    MessengerLayout(const MessengerLayout&)=delete;
+
+ private:
+    static constexpr KeyTrace strip{1,0,0,0,1,0};
+    static constexpr auto keyboard=DeviceControlSection::keyboard, side=DeviceControlSection::lid;
+    void add(KeyId key, const char* label, const KeyOutline& o, DeviceControlSection section, Print print) {
+        traced.keys.push_back(o);
+        buttons.push_back({key,o.bounds(),label,DeviceControlIcon::legend,0,section});
+        prints.push_back(print);
+    }
+    void add(KeyId key, const char* label, const KeyOutline& o, DeviceControlSection section) {add(key,label,o,section,Print{""});}
+    void finish(int width, int height, int left, int right, int unit, int tall, bool hides) {
+        profile={width,height,buttons.data(),buttons.size(),{},0,{},{},0.2f,unit,0,hides ? height : 0};
+        profile.lidLeft=left;profile.lidRight=right;
+        screen=float(tall*unit);
+    }
+    static KeyOutline box(float x0, float y0, float x1, float y1, float r) {
+        return strip.outline({{x0,y0,r},{x1,y0,r},{x1,y1,r},{x0,y1,r}},(x0+x1)*0.5f,(y0+y1)*0.5f);
+    }
+    // An oval key leaning at the top, by turn degrees from flat.
+    static KeyOutline leaning(float x, float y, float a, float b, float turn) {
+        const float c=std::cos(turn*0.017453293f),s=std::sin(turn*0.017453293f);
+        return KeyTrace{c,-s,x,s,c,y}.oval(0,0,a,b,2.1f);
+    }
+    // A wheel's three parts from y0 to y1, turned up, pressed and turned down, where its touches land.
+    void turns(float x0, float x1, float y0, float y1, DeviceControlSection section) {
+        static const KeyId ids[3]={keyIdJogUp,keyIdJogPress,keyIdJogDown};
+        static const char* const names[3]={"Wheel up","Wheel press","Wheel down"};
+        const float part=(y1-y0)/3;
+        for(int i=0;i<3;++i)add(ids[i],names[i],box(x0,y0+i*part+0.3f,x1,y0+(i+1)*part-0.3f,2),section);
+    }
+    struct Place {float x, y; const char* label; Print print;};
+
+    void blackberry950() {
+        constexpr float k=0.4357f;
+        const KeyTrace m{k,0,-175*k,0,k,-545*k};
+        static const Place keys[]={
+            {286,668,"Q",{"Q","1"}},{402,644,"W",{"W","2"}},{520,635,"E",{"E","3"}},{636,630,"R",{"R","4"}},{753,627,"T",{"T","5"}},
+            {869,627,"Y",{"Y","6"}},{985,630,"U",{"U","7"}},{1101,635,"I",{"I","8"}},{1216,648,"O",{"O","9"}},{1330,667,"P",{"P","0"}},
+            {279,795,"A",{"A","*"}},{398,774,"S",{"S","/"}},{516,757,"D",{"D","+"}},{635,748,"F",{"F","-"}},{752,745,"G",{"G","="}},
+            {868,745,"H",{"H",":"}},{984,750,"J",{"J","'"}},{1101,758,"K",{"K","\""}},{1216,771,"L",{"L","@"}},{1338,790,"Enter",{"enter"}},
+            {281,904,"Alt",{"alt"}},{402,897,"Z",{"Z","_"}},{518,878,"X",{"X","$"}},{635,862,"C",{"C",";"}},{755,857,"V",{"V","?"}},
+            {869,857,"B",{"B","!"}},{985,862,"N",{"N",","}},{1101,875,"M",{"M","."}},{1222,896,"Cap",{"cap"}},{808,962,"Symbol",{"symbol"}}};
+        int n=0;
+        for(const auto& p:keys) {
+            const auto c=m.at(p.x,p.y);
+            const KeyOutline o=n==19 ? m.outline({{1294,779},{1316,752},{1352,749},{1385,772},{1377,800},{1350,829},{1315,828},{1297,807}},p.x,p.y)
+                : n==20 ? m.outline({{236,884},{250,877},{305,879},{321,889},{318,914},{304,932},{286,931},{245,904}},p.x,p.y)
+                : n==28 ? m.outline({{1178,908},{1190,872},{1220,858},{1256,864},{1266,886},{1248,921},{1213,936},{1186,930}},p.x,p.y)
+                : n==29 ? m.oval(p.x,p.y,106,26,2.6f) : leaning(c.x,c.y,21.4f,16.4f,p.x<808 ? 55 : 125);
+            add(blackberryKey(n++),p.label,o,keyboard,p.print);
+        }
+        turns(504,539,24,114,side);
+        add(keyIdBack,"Escape",strip.outline({{502,134},{513,131},{522,140},{540,176},{538,185},{528,187},{504,180},{499,172}},512,164),side,{"back"});
+        traced.body.push_back(strip.outline({{8,-260,0},{538,-260,0},{539,-90},{544,-50},{551,-8},{552,40},{552,118,16},{482,206,34},{4,206,36},{0,110},{0,0},{5,-100}},250,60));
+        traced.body.push_back(box(501,20-195,541,118-195,7));
+        traced.body.push_back(box(504,24-195,539,114-195,5));
+        finish(552,204,63,93,3,65,true);
+    }
+    void blackberry957() {
+        const KeyTrace m{0.5647f,0,-97.5f*0.5647f,0,0.638f,-930*0.638f};
+        static const Place keys[]={
+            {172,1036,"Q",{"Q","1"}},{277,1023,"W",{"W","2"}},{381,1014,"E",{"E","3"}},{488,1009,"R",{"R","4"}},{595,1007,"T",{"T","5"}},
+            {705,1007,"Y",{"Y","6"}},{811,1009,"U",{"U","7"}},{917,1014,"I",{"I","8"}},{1022,1021,"O",{"O","9"}},{1128,1032,"P",{"P","0"}},
+            {175,1139,"A",{"A","*"}},{281,1127,"S",{"S","/"}},{386,1118,"D",{"D","+"}},{490,1111,"F",{"F","-"}},{597,1107,"G",{"G","="}},
+            {705,1107,"H",{"H",":"}},{811,1111,"J",{"J","'"}},{915,1116,"K",{"K","\""}},{1018,1123,"L",{"L","@"}},{1124,1132,"Backspace",{"back"}},
+            {184,1256,"Alt",{"alt"}},{288,1239,"Z",{"Z","$"}},{392,1225,"X",{"X","("}},{494,1216,"C",{"C",")"}},{598,1212,"V",{"V","?"}},
+            {705,1212,"B",{"B","!"}},{808,1215,"N",{"N",","}},{911,1221,"M",{"M","."}},{1015,1231,"Del",{"del"}},{1119,1243,"Enter",{"enter"}},
+            {419,1310,"Num",{"num"}},{652,1304,"Space",{"space"}},{885,1310,"Cap",{"cap"}}};
+        int n=0;
+        for(const auto& p:keys) {
+            const auto c=m.at(p.x,p.y);
+            const KeyOutline o=n==31 ? strip.outline({{c.x-82,c.y-10,9},{c.x-68,c.y-19,9},{c.x,c.y-20},{c.x+68,c.y-19,9},{c.x+82,c.y-10,9},{c.x+74,c.y+15,10},{c.x,c.y+18},{c.x-74,c.y+15,10}},c.x,c.y)
+                : n>=30 ? leaning(c.x,c.y,37,16,n==30 ? 4 : -4) : leaning(c.x,c.y,26.4f,20.2f,p.x<650 ? 56 : 124);
+            add(blackberryKey(n++),p.label,o,keyboard,p.print);
+        }
+        turns(584,618,64,160,side);
+        add(keyIdBack,"Escape",strip.outline({{579,262},{586,250},{606,232},{615,229},{620,240},{620,284},{614,295},{604,291},{586,275}},604,262),side,{"escape"});
+        traced.body.push_back(strip.outline({{6,-520,0},{618,-520,0},{621,-250},{624,0},{622,200},{618,273,0},{618,330,0},{6,330,0},{6,273,0},{2,200},{0,0},{3,-250}},300,60));
+        traced.body.push_back(box(581,60-480,624,164-480,9));
+        traced.body.push_back(box(584,64-480,618,160-480,6));
+        finish(624,273,72,72,3,160,true);
+    }
+};
+inline const MessengerLayout* messengerLayout(DeviceControlStyle s) {
+    using S=DeviceControlStyle;
+    switch(s) {
+        case S::blackberry950: {static const MessengerLayout layout(s);return &layout;}
+        case S::blackberry957: {static const MessengerLayout layout(s);return &layout;}
+        default: return nullptr;
+    }
+}
 // The traced keys a style's art is drawn and hit from, null for one without them.
 inline const TracedKeys* tracedKeys(DeviceControlStyle s) {
     using S=DeviceControlStyle;
@@ -4653,6 +4769,7 @@ inline const TracedKeys* tracedKeys(DeviceControlStyle s) {
     if(const auto* cover=nokiaCoverLayout(s))return &cover->traced;
     if(const auto* pocket=pocketPcLayout(s))return &pocket->traced;
     if(const auto* handheld=handheldPcLayout(s))return &handheld->traced;
+    if(const auto* messenger=messengerLayout(s))return &messenger->traced;
     return nullptr;
 }
 
@@ -5310,6 +5427,8 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::collie: return zaurusFrontLayout(DeviceControlStyle::collie)->profile;
         case DeviceArt::zaurusB500: return zaurusFrontLayout(DeviceControlStyle::zaurusB500)->profile;
         case DeviceArt::zaurus5600: return zaurusFrontLayout(DeviceControlStyle::zaurus5600)->profile;
+        case DeviceArt::blackberry950: return messengerLayout(DeviceControlStyle::blackberry950)->profile;
+        case DeviceArt::blackberry957: return messengerLayout(DeviceControlStyle::blackberry957)->profile;
         case DeviceArt::jornada720: return jornada720Controls(DeviceControlStyle::jornada720);
         case DeviceArt::jornada728: return jornada720Controls(DeviceControlStyle::jornada728);
         case DeviceArt::jornada820: return jornada820Controls();
