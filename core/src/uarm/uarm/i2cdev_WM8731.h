@@ -19,8 +19,11 @@ public:
 
     void SetQueue(AudioQueue* next) {
         if (queue == next) return;
-        Boundary();
-        if (queue) audioQueueClear(queue);
+        // The first attach after a load keeps the restored resampler phase.
+        if (queue) {
+            Boundary();
+            audioQueueClear(queue);
+        }
         queue = next;
         if (queue) audioQueueClear(queue);
     }

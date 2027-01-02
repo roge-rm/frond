@@ -33,8 +33,11 @@ class Wm8750 {
 
     void SetQueue(AudioQueue* newQueue) {
         if (queue == newQueue) return;
-        Boundary();
-        if (queue) audioQueueClear(queue);
+        // The first attach after a load keeps the restored resampler phase.
+        if (queue) {
+            Boundary();
+            audioQueueClear(queue);
+        }
         queue = newQueue;
         if (queue) audioQueueClear(queue);
     }
