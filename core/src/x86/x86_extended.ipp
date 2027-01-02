@@ -187,10 +187,13 @@ bool Cpu::extended(unsigned op) {
             const auto modrm = fetch();
             const auto dst = decode(modrm);
             const unsigned count = (op & 1 ? getReg(ECX, 1) : fetch()) & 31;
-            if (count == 0) break;
+            auto old = get(dst, width, true);
+            if (count == 0) {
+                put(dst, width, old);
+                break;
+            }
             const unsigned bits = width * 8;
             auto src = getReg((modrm >> 3) & 7, width);
-            auto old = get(dst, width, true);
             // Counts 17..31 on words are undefined. Continue around the 32-bit pair.
             const auto shift = count > bits ? count - bits : count;
             if (count > bits) std::swap(old, src);

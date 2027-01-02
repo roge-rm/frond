@@ -323,7 +323,8 @@ bool Cpu::execute(unsigned op) {
             const auto modrm = fetch();
             const auto rm = decode(modrm);
             const auto count = (op < 0xd0 ? fetch() : op & 2 ? getReg(ECX, 1) : 1) & 31;
-            if (count) put(rm, bytes, shift((modrm >> 3) & 7, bytes, get(rm, bytes, true), count));
+            // Even a zero count reads and writes the memory destination.
+            put(rm, bytes, shift((modrm >> 3) & 7, bytes, get(rm, bytes, true), count));
             break;
         }
         case 0xc2: case 0xc3: case 0xca: case 0xcb: {
