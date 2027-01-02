@@ -153,9 +153,9 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 | [Sharp Zaurus SL-6000L](#sharp-zaurus-sl-6000l) | Sharp Qtopia (Linux) | 480×640 colour | SD and CF, second CF in jacket | yes | SIR | | Virtual Wi-Fi | USB PC Link, serial |
 | [Nokia 9210](#nokia-9210) | Symbian Series 80 | 640×200 inner, 84×48 cover | MMC | yes | yes | | | Serial |
 | [Nokia 9210i](#nokia-9210) | Symbian Series 80 | 640×200 inner, 84×48 cover | MMC | yes | yes | | | Serial |
-| Nokia 9300 | Symbian Series 80 | 640×200 inner, 128×128 cover | MMC | yes | yes | yes | GPRS on Frond’s virtual network | USB PC Link sync |
-| Nokia 9300i | Symbian Series 80 | 640×200 inner, 128×128 cover | MMC | yes | yes | yes | GPRS and Wi-Fi on Frond’s virtual network | USB PC Link sync |
-| Nokia 9500 | Symbian Series 80 | 640×200 inner, 128×128 cover | MMC | yes | yes | yes | GPRS and Wi-Fi on Frond’s virtual network | USB PC Link sync |
+| Nokia 9300 | Symbian Series 80 | 640×200 inner, 128×128 cover | MMC | yes | yes | yes | GPRS on Frond’s virtual network | USB PC Link sync and files |
+| Nokia 9300i | Symbian Series 80 | 640×200 inner, 128×128 cover | MMC | yes | yes | yes | GPRS and Wi-Fi on Frond’s virtual network | USB PC Link sync and files |
+| Nokia 9500 | Symbian Series 80 | 640×200 inner, 128×128 cover | MMC | yes | yes | yes | GPRS and Wi-Fi on Frond’s virtual network | USB PC Link sync and files |
 | Nokia E90 | Symbian S60 3.1 | 800×352 inner, 240×320 cover | | | | | | |
 | Nokia 770 | Maemo 2.2 | 800×480 colour | RS-MMC | yes | | yes | Wi-Fi | |
 | Nokia N800 | Maemo 4.1 | 800×480 colour | two SD slots | yes | | yes | Wi-Fi, FM | USB |
@@ -716,6 +716,8 @@ In **Import firmware**, choose **Nokia 9300**, **Nokia 9300i** or **Nokia 9500**
 Use **Close lid** and **Open lid** to switch between the cover keypad and the inner keyboard. The MMC slot takes cards from 32 MiB to 2 GiB. Use the phone’s File manager to browse its storage and its own installer to open a compatible SIS file.
 
 Assign a Sync Manager profile to the machine, attach the **USB cable** and choose **Sync** to exchange contacts, appointments and tasks. The phone can send and receive contacts over infrared and files over Bluetooth.
+
+Open **Sync Manager → Files** to copy files between the profile and the phone, create folders or delete individual files. The phone hides some files. Use its File manager to delete folders.
 
 On the 9300i and 9500, use the phone’s wireless LAN settings to find and join **Frond**. In the 9300i browser, choose **Easy WLAN** and then **Frond**. On the 9500, close the lid and open **Camera** from the phone’s menu to take a photo. Frond’s **Camera** setting picks the picture source. Preview and JPEG photos work, and video recording remains unavailable because it needs the phone’s separate DSP path.
 
@@ -1861,8 +1863,8 @@ Frond answers the call locally and saves each transmitted page as a TIFF. Open *
 | 9300i and 9500 Wi-Fi | Connect to Frond from the phone’s wireless LAN settings |
 | 9500 camera | Take still photos in Camera on the cover screen |
 | Audio | Speaker and microphone. Headset and earpiece routing are unavailable |
-| USB PC Link | Contacts, appointments and tasks in Sync Manager |
-| Apps, phone storage and backup | The phone’s own installer and File manager. Frond’s application, file and backup controls are unavailable |
+| USB PC Link | Contacts, appointments, tasks and files in Sync Manager |
+| Apps, phone storage and backup | The phone’s own installer and File manager. Frond’s application and backup controls are unavailable |
 
 ### Nokia E90
 

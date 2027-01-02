@@ -353,9 +353,12 @@ private fun MenuDialogs(state: RunningBarState, actions: RunningBarActions) {
                     }
                 } else null
                 SyncManagerScreen(machines, refresh = state.syncRefresh, protocol = state.syncProtocol, onSync = start,
-                    phoneMachine = state.syncMachine, onBrowsePhone = { folder ->
-                        state.syncManager = false
-                        actions.browsePhoneFiles(folder)
+                    phoneMachine = state.syncMachine, onBrowsePhone = if (device.nokiaS80 && start == null) null else { folder ->
+                        // The profile folder lookup can finish after a phone sync starts.
+                        if (!device.nokiaS80 || (!state.syncStarting && !state.syncRunning && model.busy == null)) {
+                            state.syncManager = false
+                            actions.browsePhoneFiles(folder)
+                        }
                     }) {
                     state.syncManager = false
                 }

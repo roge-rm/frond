@@ -2233,12 +2233,13 @@ class RunningModel(
         val l = link ?: return
         val driveAttached = if (!device.zaurusUsbHost || device.zaurusTosa) false else zaurusUsbDriveAttached
         val casio = device.id == "casio-be300"
-        if (!(casio || device.zaurusPcLink || device.rita && profileFiles != null) || pcLink != null || busy != null || waiting() ||
+        val phoneLink = profileFiles?.let { PhoneFileLink.forDevice(device) }
+        if (!(casio || device.zaurusPcLink || phoneLink != null) || pcLink != null || busy != null || waiting() ||
             device.zaurusPcLink && !ZaurusUsbMode.portFree(zaurusUsbCable, driveAttached)) return
         val browser = ZaurusPcLink(activity, l, pauseAudio, soundEnabled, onClose = {
             pcLink = null
             onVisibilityChanged()
-        }, notify = { note = it }, profileFiles = profileFiles, casio = casio)
+        }, notify = { note = it }, profileFiles = profileFiles, casio = casio, phoneLink = phoneLink)
         pcLink = browser
         onVisibilityChanged()
         browser.refresh()

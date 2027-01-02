@@ -143,13 +143,13 @@ private fun PcLinkEntry(entry: ZaurusPcLink.Entry, pcLink: ZaurusPcLink, delete:
         leadingContent = if (entry.directory) {
             { Icon(painterResource(R.drawable.ic_folder), contentDescription = null) }
         } else null,
-        trailingContent = if (entry.directory && (pcLink.casio || !pcLink.canChange)) null else {
+        trailingContent = if (entry.directory && !pcLink.canDelete(entry)) null else {
             {
                 Row {
                     if (!entry.directory) TextButton({ pcLink.receive(entry.name) }, enabled = pcLink.idle) {
                         Text("Save…")
                     }
-                    if (pcLink.canChange && !(pcLink.casio && entry.directory)) TextButton(delete) { Text("Delete…") }
+                    if (pcLink.canDelete(entry)) TextButton(delete) { Text("Delete…") }
                 }
             }
         },

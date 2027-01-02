@@ -615,6 +615,8 @@ Pass the E90’s `.c00` file with `--device nokia-e90`, and its language pack an
 
 Send `fold` with `open` or `closed` to change views. With no argument it reports the current view. The `fold` event reports a change. Use `pc-link-mode` and `pc-link-state` for the USB cable. `nokia-pc-files` returns the PC Suite root drive listing as XML. `phone-sync` uses the assigned Sync Manager profile and exchanges PIM data over USB OBEX.
 
+Wait for `connected` before sending file commands. Use `pc-files-list`, `pc-files-get`, `pc-files-put`, `pc-files-put-replace`, `pc-files-mkdir` and `pc-files-delete` with the same arguments as on the P-series. An empty path lists the drives. Delete only works on individual files because the phone may hide some of a folder’s contents.
+
 ### Psion PLP
 
 The Revo and Series 5mx families, Series 5, Osaris, Geofox One, Series 7, netBook and netPad run these commands over PLP. Set Remote link to Cable at 115200 in EPOC System and Frond's Serial setting to Off. Each job takes the serial port as it runs and answers `busy` if another endpoint holds it. The guest has 15 s of guest time to answer, and the job limit starts at 600 s and grows with the bytes moved. A failed write job restores its checkpoint. Use absolute paths on C:, like `/Documents/Notes`, without `\ : * ? " < > |`, and absolute host paths. Files can be up to 16 MB.

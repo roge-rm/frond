@@ -21,6 +21,19 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 
+// Nokia USB can delete a folder with hidden files the phone left out of the listing.
+internal enum class PhoneFileLink(val canDeleteFolders: Boolean) {
+    MROUTER(true), NOKIA_USB(false);
+
+    companion object {
+        fun forDevice(device: Device): PhoneFileLink? = when {
+            device.rita -> MROUTER
+            device.nokiaS80 -> NOKIA_USB
+            else -> null
+        }
+    }
+}
+
 internal class ZaurusPcLink(
     private val host: ModelHost,
     private val link: ControlLink,
@@ -30,6 +43,7 @@ internal class ZaurusPcLink(
     private val notify: (String) -> Unit,
     private val profileFiles: File? = null,
     val casio: Boolean = false,
+    private val phoneLink: PhoneFileLink? = null,
 ) {
     data class Entry(val name: String, val directory: Boolean)
     private data class Download(val file: File, val name: String, val picking: Boolean = false)
@@ -49,9 +63,10 @@ internal class ZaurusPcLink(
     val saveName get() = download?.takeUnless { it.picking }?.name
     val idle get() = operation == null && download == null && !closing
     private var removable by mutableStateOf(false)
-    val phone get() = profileFiles != null
+    val phone get() = phoneLink != null
     private val usesPcFiles get() = casio || phone
     val canChange get() = idle && usesPcFiles && folder.isNotEmpty() && !folder.startsWith("Z:")
+    fun canDelete(entry: Entry) = canChange && (!entry.directory || phoneLink?.canDeleteFolders == true)
     val choosingCard get() = removable && folder.isEmpty()
     val canSend get() = idle && entries != null && if (usesPcFiles) canChange else !choosingCard
     val pathLabel: String
@@ -165,11 +180,14 @@ internal class ZaurusPcLink(
         list(folder)
     }
 
-    fun delete(entry: Entry) = work("Deleting") {
-        connect()
-        val path = "$folder/${entry.name}" + if (entry.directory) "/" else ""
-        phoneJob("delete", ControlLink.encode(path))
-        list(folder)
+    fun delete(entry: Entry) {
+        if (!canDelete(entry)) return
+        work("Deleting") {
+            connect()
+            val path = "$folder/${entry.name}" + if (entry.directory) "/" else ""
+            phoneJob("delete", ControlLink.encode(path))
+            list(folder)
+        }
     }
 
     fun startSave(): String? {
@@ -272,7 +290,8 @@ internal class ZaurusPcLink(
             }
             removable = reply.message == "removable"
             if (usesPcFiles && reply.message == "waiting") {
-                operation = "Waiting for PC connect mode"
+                val nokia = phoneLink == PhoneFileLink.NOKIA_USB
+                operation = if (nokia) "Waiting for USB" else "Waiting for PC connect mode"
                 val deadline = System.nanoTime() + 60_000_000_000L
                 while (true) {
                     delay(250)
@@ -281,7 +300,7 @@ internal class ZaurusPcLink(
                     if (state.message == "off") ownsCable = false
                     if (state.message == "connected") break
                     if (System.nanoTime() >= deadline || state.message == "off")
-                        throw IOException("Connect the phone in PC connect mode.")
+                        throw IOException(if (nokia) "The USB connection timed out." else "Connect the phone in PC connect mode.")
                 }
             }
         } catch (e: Exception) {

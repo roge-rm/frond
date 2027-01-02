@@ -1,6 +1,7 @@
 #include "ZaurusPcLinkDialog.h"
 #include "CardFiles.h"
 #include "DesktopClient.h"
+#include "device_type5.h"
 
 #include <QDialogButtonBox>
 #include <QDir>
@@ -72,6 +73,7 @@ ZaurusPcLinkDialog::ZaurusPcLinkDialog(DesktopClient& client, QWidget* parent)
     receive->setObjectName("pcLinkReceive");
     mkdir = buttons->addButton(tr("New folder…"), QDialogButtonBox::ActionRole);
     remove = buttons->addButton(tr("Delete…"), QDialogButtonBox::ActionRole);
+    remove->setObjectName("pcLinkDelete");
     connect(mkdir, &QPushButton::clicked, this, &ZaurusPcLinkDialog::makeFolder);
     connect(remove, &QPushButton::clicked, this, &ZaurusPcLinkDialog::removeEntry);
     layout->addWidget(buttons);
@@ -96,9 +98,11 @@ ZaurusPcLinkDialog::ZaurusPcLinkDialog(DesktopClient& client, QWidget* parent)
     updateButtons();
 }
 
-void ZaurusPcLinkDialog::browse(const QString& profileFiles, bool casioFiles) {
+void ZaurusPcLinkDialog::browse(int device, const QString& profileFiles) {
     if (connection != Connection::disconnected) return;
-    casio = casioFiles;
+    casio = device == deviceTypeCasioBe300;
+    nokia = deviceTypeIsNokiaS80v25(device);
+    if (nokia && profileFiles.isEmpty()) return;
     phoneFiles = profileFiles;
     setWindowTitle(casio ? tr("Files") : phoneFiles.isEmpty() ? tr("PC Link") : tr("Phone files"));
     entries->setAccessibleName(casio ? tr("Files") : phoneFiles.isEmpty() ? tr("Zaurus files") : tr("Phone files"));
@@ -163,7 +167,7 @@ void ZaurusPcLinkDialog::pump() {
         if (casio ? client.request("pc-files-close") : phoneFiles.isEmpty() ? client.request("zaurus-pc-link-close") : client.request("pc-link-mode", "off")) timer.stop();
     } else if (!phoneFiles.isEmpty() && connection == Connection::opening) {
         if (phoneWait.hasExpired(60000)) {
-            status->setText(tr("Connect the phone in PC connect mode."));
+            status->setText(nokia ? tr("The USB connection timed out.") : tr("Connect the phone in PC connect mode."));
             closeCable();
             return;
         }
@@ -269,7 +273,8 @@ void ZaurusPcLinkDialog::makeFolder() {
 
 void ZaurusPcLinkDialog::removeEntry() {
     const auto* row = entries->currentItem();
-    if (!row || folder.isEmpty() || (casio && row->data(Qt::UserRole).toBool())) return;
+    // Nokia USB deletes the whole folder, including any files the phone hid.
+    if (!row || folder.isEmpty() || ((casio || nokia) && row->data(Qt::UserRole).toBool())) return;
     const auto name = row->data(Qt::UserRole + 1).toString();
     const auto remote = pathFor(name) + (row->data(Qt::UserRole).toBool() ? "/" : "");
     if (QMessageBox::question(this, tr("Delete"), tr("Delete %1?").arg(name)) == QMessageBox::Yes)
@@ -336,7 +341,7 @@ void ZaurusPcLinkDialog::reply(const QString& command, bool ok, const QString& c
             } else pump();
         } else if (connection == Connection::opening) {
             if (ok && message == "waiting") {
-                status->setText(tr("Waiting for PC connect mode…"));
+                status->setText(nokia ? tr("Waiting for USB…") : tr("Waiting for PC connect mode…"));
                 if (!timer.isActive()) timer.start();
             } else {
                 timer.stop();
@@ -414,6 +419,7 @@ void ZaurusPcLinkDialog::updateButtons() {
     mkdir->setVisible(!phoneFiles.isEmpty());
     remove->setVisible(usesPcFiles());
     mkdir->setEnabled(idle && haveListing && !folder.isEmpty() && !folder.startsWith("Z:"));
-    remove->setEnabled(idle && !folder.isEmpty() && !folder.startsWith("Z:") && row && (!casio || !row->data(Qt::UserRole).toBool()));
+    remove->setEnabled(idle && !folder.isEmpty() && !folder.startsWith("Z:") && row &&
+                       ((!casio && !nokia) || !row->data(Qt::UserRole).toBool()));
     receive->setEnabled(idle && row && !row->data(Qt::UserRole).toBool());
 }
