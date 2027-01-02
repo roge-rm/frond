@@ -12,6 +12,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <exception>
 #include <fcntl.h>
 #include <iostream>
 #include <filesystem>
@@ -974,10 +975,18 @@ class DesktopControl {
         }
         if (command == "pc-files-get") {
             writeAtomicFile(host, [&] { return cancelFiles(job); }, [&](const auto& writeBytes) {
+                // Return a stop signal so OBEX can abort before the host file is unwound.
+                std::exception_ptr writeError;
                 const auto got = session.Read(target, [&](const uint8_t* data, size_t size) {
-                    writeBytes(data, size);
-                    return true;
+                    try {
+                        writeBytes(data, size);
+                        return true;
+                    } catch (...) {
+                        writeError = std::current_exception();
+                        return false;
+                    }
                 });
+                if (writeError) std::rethrow_exception(writeError);
                 if (!got.ok()) {
                     if (got.error.code == ErrorCode::cancelled) throw GuestFiles::Cancelled();
                     throw std::runtime_error(got.error.message);
@@ -999,11 +1008,17 @@ class DesktopControl {
             std::ifstream input(std::filesystem::u8path(host), std::ios::binary);
             if (!input) return {false, "read", "Could not open the host file."};
             const auto mode = command == "pc-files-put-replace" ? WriteMode::replace : WriteMode::create;
+            bool readFailed = false;
             const auto sent = session.Write(target, mode, [&](uint8_t* data, size_t count) -> long {
                 input.read(reinterpret_cast<char*>(data), count);
-                if (input.bad() || (input.fail() && !input.eof())) throw std::runtime_error("Could not read the host file.");
-                return long(input.gcount());
+                readFailed = input.bad() || (input.fail() && !input.eof());
+                return readFailed ? -1L : long(input.gcount());
             });
+            if (readFailed) {
+                std::string message = "Could not read the host file.";
+                if (!sent.ok() && sent.error.code != ErrorCode::cancelled) message += " " + sent.error.message;
+                return {false, "read", message};
+            }
             if (!sent.ok()) return nokiaFileError(sent.error);
         }
         return {true, "changed", "Phone files updated."};
