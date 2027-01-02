@@ -8,6 +8,10 @@
 
 namespace frondNet::mRouterFiles {
 
+struct NoAnswer : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
 // One connection to a phone's service. Calls pump while it waits, which has to run the phone's link.
 class Session : public Stream {
    public:
@@ -80,7 +84,7 @@ class Session : public Stream {
 
     void Wait(uint64_t deadline) {
         if (Now() >= deadline)
-            throw std::runtime_error("The phone's " + service + " service did not respond.");
+            throw NoAnswer("The phone's " + service + " service did not respond.");
         pump();
     }
 

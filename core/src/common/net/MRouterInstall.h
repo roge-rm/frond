@@ -25,6 +25,12 @@ struct InstallAnswer {
     std::vector<bool> on;
 };
 
+// The phone's installer ended without installing it.
+struct InstallStopped : std::runtime_error {
+    InstallStopped(const std::string& why, bool refused) : std::runtime_error(why), refused(refused) {}
+    const bool refused;  // one of its questions was answered no
+};
+
 class InstallClient {
    public:
     using Ask = std::function<InstallAnswer(const InstallQuestion&)>;
@@ -61,7 +67,11 @@ class InstallClient {
         Append16(request, 0);
         std::string product, version, why;
         bool refused = false;
+        uint64_t given = 0;
+        unsigned calls = 0;
         for (auto reply = Call(start, request);;) {
+            // Ends an installer that never does. It may read the file more than once.
+            Require(++calls < 100000 + sis.size() / 64);
             Reader in{reply};
             const auto message = in.Word16();
             Bytes answer;
@@ -80,6 +90,7 @@ class InstallClient {
                 case 1: {  // wants a part of the file
                     const auto offset = in.Word32(), count = in.Word32();
                     Require(count && offset <= sis.size() && count <= sis.size() - offset);
+                    Require((given += count) <= 16 * uint64_t(sis.size()) + (1u << 20));
                     progress(offset, sis.size());
                     answer.assign(sis.begin() + std::ptrdiff_t(offset), sis.begin() + std::ptrdiff_t(offset + count));
                     function = data;
@@ -275,8 +286,8 @@ class InstallClient {
 
     static std::string Result(const std::string& product, bool ok, bool refused, const std::string& why) {
         if (ok) return product;
-        if (!why.empty()) throw std::runtime_error(why);
-        throw std::runtime_error(refused ? "The install was stopped." : "The phone's installer stopped.");
+        if (!why.empty()) throw InstallStopped(why, refused);
+        throw InstallStopped(refused ? "The install was stopped." : "The phone's installer stopped.", refused);
     }
 
     Bytes Exchange(const Bytes& request) {

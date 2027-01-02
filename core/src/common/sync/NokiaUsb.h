@@ -29,7 +29,9 @@ constexpr NokiaUsbService nokiaUsbServices[] = {
     {0x0421, 0x0415, "9300", NokiaService::sync, 1, 7, 1, 0x08, 0x88, 64, 64, true},
     {0x0421, 0x0415, "9300", NokiaService::files, 1, 9, 1, 0x09, 0x89, 64, 64, true},
     {0x0421, 0x0453, "9300i", NokiaService::sync, 1, 7, 1, 0x08, 0x88, 64, 64, true},
+    {0x0421, 0x0453, "9300i", NokiaService::files, 1, 9, 1, 0x09, 0x89, 64, 64, true},
     {0x0421, 0x0405, "9500", NokiaService::sync, 1, 7, 1, 0x08, 0x88, 64, 64, true},
+    {0x0421, 0x0405, "9500", NokiaService::files, 1, 9, 1, 0x09, 0x89, 64, 64, true},
 };
 
 // nullptr for a phone or service that isn't listed.

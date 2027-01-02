@@ -100,6 +100,7 @@ SOURCE_CXX = 						\
 	device/ZaurusDevice.cpp \
 	device/CasioDevice.cpp \
 	device/SymbianDevice.cpp \
+	device/PhoneFileSession.cpp \
 	device/WindowsMobileDevice.cpp \
 	device/WindowsMobilePim.cpp \
 	device/PalmPim.cpp \

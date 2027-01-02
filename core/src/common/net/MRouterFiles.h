@@ -15,6 +15,10 @@ namespace frondNet::mRouterFiles {
 using Bytes = std::vector<uint8_t>;
 constexpr uint16_t createFile = 0x29;
 constexpr uint16_t renameFile = 0x1f;
+constexpr uint16_t replaceFile = 0x31;
+constexpr uint16_t makeFolder = 0x20;
+constexpr uint16_t removeFolder = 0x21;
+constexpr uint16_t deleteFile = 0x1b;
 constexpr int32_t alreadyExists = -11;
 
 class Stream {
@@ -28,6 +32,17 @@ struct Entry {
     std::string name;
     uint32_t size;
     bool folder;
+    uint64_t modified{0};    // microseconds since 0 AD on the phone's own clock
+    uint32_t attributes{0};  // see SetAttributes
+};
+
+struct Listing {
+    std::vector<Entry> entries;
+    bool whole{true};  // false if a name couldn't be read or there were too many
+};
+
+struct BadReply : std::runtime_error {
+    using std::runtime_error::runtime_error;
 };
 
 inline bool IsUploadStageName(const std::string& name) {
@@ -38,7 +53,7 @@ inline bool IsUploadStageName(const std::string& name) {
 }
 
 inline void Require(bool condition) {
-    if (!condition) throw std::runtime_error("The phone returned an invalid file service reply.");
+    if (!condition) throw BadReply("The phone returned an invalid file service reply.");
 }
 
 inline uint16_t Read16(const uint8_t* at) {
@@ -74,8 +89,9 @@ inline void AppendPath(Bytes& into, const std::string& path) {
     for (auto unit : wide) Append16(into, unit);
 }
 
-// Each directory entry includes two UTF-16 names and optional MIME data.
-inline void AppendDirectory(const Bytes& bytes, std::vector<Entry>& entries) {
+// Each directory entry includes two UTF-16 names and optional MIME data. With unreadable, an entry whose name can't be
+// used is left out and that gets set.
+inline void AppendDirectory(const Bytes& bytes, std::vector<Entry>& entries, bool* unreadable = nullptr) {
     constexpr size_t metadata = 40;
     const auto aligned = [](size_t bytes) { return (bytes + 3) & ~size_t(3); };
     for (size_t offset = 0; offset < bytes.size();) {
@@ -84,18 +100,24 @@ inline void AppendDirectory(const Bytes& bytes, std::vector<Entry>& entries) {
         const auto aliasLength = Read32(record);
         const auto extraBytes = Read32(record + 4);
         const auto nameLength = Read32(record + 36);
-        Require(nameLength > 0 && nameLength <= 255 && aliasLength <= 255);
+        Require((nameLength > 0 || unreadable) && nameLength <= 255 && aliasLength <= 255);
         Require(extraBytes <= bytes.size() - offset);
         const size_t size = aligned(aligned(metadata + 2 * nameLength) + 2 * aliasLength + extraBytes);
         Require(bytes.size() - offset >= size && entries.size() < 4096);
         std::u16string name;
         for (size_t i = 0; i < nameLength; ++i) name.push_back(Read16(record + metadata + 2 * i));
         const auto utf8 = frondStorage::fat::utf8(name);
-        Require(frondStorage::fat::utf16(utf8) == name &&
-                utf8.find_first_of("/\\:\t\r\n") == std::string::npos && utf8.find('\0') == std::string::npos);
-        if (utf8 != "." && utf8 != "..")
-            entries.push_back({utf8, Read32(record + 12), (Read32(record + 8) & 0x10) != 0});
         offset += size;
+        const bool readable = !name.empty() && frondStorage::fat::utf16(utf8) == name &&
+                              utf8.find_first_of("/\\:\t\r\n") == std::string::npos && utf8.find('\0') == std::string::npos;
+        if (unreadable && (!readable || std::any_of(name.begin(), name.end(), [](char16_t c) { return c < 32 || c == 127; }))) {
+            *unreadable = true;
+            continue;
+        }
+        Require(readable);
+        if (utf8 != "." && utf8 != "..")
+            entries.push_back({utf8, Read32(record + 12), (Read32(record + 8) & 0x10) != 0,
+                               Read32(record + 16) | uint64_t(Read32(record + 20)) << 32, Read32(record + 8)});
     }
 }
 
@@ -144,6 +166,30 @@ class Client {
         return entries;
     }
 
+    // As List, but leaves out what can't be read and stops at the limit.
+    Listing ListSome(const std::string& folder) {
+        const auto handle = Open(0x10, 0x10, DirectoryPath(folder), "Open folder");
+        Listing out;
+        bool unreadable = false;
+        for (size_t replies = 0;; ++replies) {
+            auto reply = Exchange(0x12, handle);
+            if (reply.status == endOfFile) break;
+            if (reply.status) throw GuestError("Read folder", reply.status);
+            if (reply.data.empty()) break;
+            std::vector<Entry> some;
+            AppendDirectory(reply.data, some, &unreadable);
+            const auto room = std::min(some.size(), largestListing - out.entries.size());
+            out.entries.insert(out.entries.end(), some.begin(), some.begin() + std::ptrdiff_t(room));
+            if (room < some.size() || replies == largestListing) {
+                out.whole = false;
+                break;
+            }
+        }
+        Close(handle);
+        out.whole = out.whole && !unreadable;
+        return out;
+    }
+
     void Download(const std::string& path, const std::function<void(const Bytes&)>& write) {
         const auto handle = Open(0x16, 1, path, "Open file");
         auto request = handle;
@@ -176,7 +222,15 @@ class Client {
         Bytes rename;
         AppendPath(rename, temporary);
         AppendPath(rename, path);
-        Empty(replace ? 0x31 : renameFile, rename, replace ? "Replace file" : "Rename upload file");
+        Empty(replace ? replaceFile : renameFile, rename, replace ? "Replace file" : "Rename upload file");
+    }
+
+    // On the same drive. A name that's taken is refused.
+    void Rename(const std::string& from, const std::string& to) {
+        Bytes request;
+        AppendPath(request, from);
+        AppendPath(request, to);
+        Empty(renameFile, request, "Rename");
     }
 
     void RemoveUpload(const std::string& path) {
@@ -202,13 +256,13 @@ class Client {
     void Mkdir(const std::string& path) {
         Bytes request;
         AppendPath(request, DirectoryPath(path));
-        Empty(0x20, request, "Make folder");
+        Empty(makeFolder, request, "Make folder");
     }
 
     void Delete(const std::string& path, bool folder) {
         Bytes request;
         AppendPath(request, folder ? DirectoryPath(path) : path);
-        Empty(folder ? 0x21 : 0x1b, request, folder ? "Remove folder" : "Delete file");
+        Empty(folder ? removeFolder : deleteFile, request, folder ? "Remove folder" : "Delete file");
     }
 
     // Read only 1, hidden 2, system 4 and archive 0x20.
@@ -229,6 +283,7 @@ class Client {
 
    private:
     static constexpr size_t chunkBytes = 4096;
+    static constexpr size_t largestListing = 16384;  // entries, and replies
     static constexpr int32_t endOfFile = -25;
 
     struct Reply {
