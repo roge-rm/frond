@@ -18,7 +18,7 @@ struct Cx3110x {
     static constexpr unsigned mcbsp = 1;
     static constexpr uint32_t rxAddress = 0xfffb1002, txAddress = 0xfffb1006;
 
-    Cx3110x() {
+    explicit Cx3110x(bool driverAp = false) : driverAp(driverAp) {
         accessPoint.toStation = [this](const uint8_t* bytes, size_t size, unsigned channel, uint64_t now) {
             return receiveFrame(bytes, size, channel, now);
         };
@@ -141,7 +141,7 @@ struct Cx3110x {
             queue(std::move(scanComplete));
         }
         if (!listening()) return;
-        if (!hostPaused && now >= routerPoll) {
+        if (router && !hostPaused && now >= routerPoll) {
             routerPoll = now + 1000000;
             router->Poll(now);
             std::vector<uint8_t> ethernet;
@@ -197,7 +197,12 @@ struct Cx3110x {
         scanDone = UINT64_MAX;
     }
 
-    bool listening() const { return running && router && channel == WifiAccessPoint::channelNumber(); }
+    // The E90 can exercise its driver against the test AP without a host network.
+    bool driverAp;
+    bool hasAp() const {
+        return router || (driverAp && frondNet::WifiLab::Current().mode != "open");
+    }
+    bool listening() const { return running && hasAp() && channel == WifiAccessPoint::channelNumber(); }
 
     static uint16_t load16(const uint8_t* data) { return data[0] | (data[1] << 8); }
 
@@ -332,10 +337,8 @@ struct Cx3110x {
                 scanDone = mode & 2 ? clockNs + uint64_t(dwell) * 1024000 : UINT64_MAX;
                 if (frequency >= 2412 && frequency <= 2472 && (frequency - 2407) % 5 == 0) {
                     channel = (frequency - 2407) / 5;
-                    if (router) {
-                        routerPoll = clockNs;
-                        accessPoint.tuned(channel, clockNs);
-                    }
+                    if (router) routerPoll = clockNs;
+                    if (hasAp()) accessPoint.tuned(channel, clockNs);
                 }
             }
             if (!(flags & 1)) {
