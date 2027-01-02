@@ -33,7 +33,7 @@ inline QJsonObject appObject(bool resume, bool allowUnsupportedRoms, bool debugg
 }
 
 // The keys both apps share, from one machine's settings.
-inline QJsonObject sharedMachine(const frondSessions::Preferences& p) {
+inline QJsonObject sharedMachine(const frondSessions::Preferences& p, bool includePhonePeer = true) {
     using namespace frondSessions;
     QJsonObject o{{"smoothing", p.smooth}, {"sound", p.audio}, {"fastAudio", p.fastAudio}, {"microphone", p.microphone},
                   {"showKeyboard", p.showKeyboard}, {"screenOnly", p.screenOnly},
@@ -50,6 +50,7 @@ inline QJsonObject sharedMachine(const frondSessions::Preferences& p) {
     if (p.contrastSet) o.insert("contrast", p.contrast);
     if (p.wifiSecurity != "open") o.insert("wifiSecurity", p.wifiSecurity);
     if (p.network != "disabled") o.insert("network", p.network);
+    if (includePhonePeer) o.insert("nokiaTestPhone", p.nokiaTestPhone);
     if (p.gamepadSet) o.insert("gamepad", p.gamepad);
     const bool mde = !p.mdeScreen.isEmpty() || p.mdeRamMib || p.mdeStorageMib || p.mdeNetwork != "off" || p.mdeBar != "phone" ||
                      p.mdeCellular != "off" || p.mdeSync != "off" || p.mdeCom1 != "off" || p.mdeCom2 != "off" ||
@@ -79,7 +80,8 @@ inline QJsonObject desktopExtras(const frondSessions::Preferences& p) {
 
 // One machine's entry. The map is the saved text, or empty for the device's defaults.
 inline QJsonObject machineEntry(const QString& name, const QString& deviceId, const frondSessions::Preferences& p) {
-    QJsonObject entry{{"name", name}, {"device", deviceId}, {"settings", sharedMachine(p)}, {"desktop", desktopExtras(p)}};
+    const bool geos = frondFirmware::isNokiaGeos(frondFirmware::deviceFromId(deviceId));
+    QJsonObject entry{{"name", name}, {"device", deviceId}, {"settings", sharedMachine(p, geos)}, {"desktop", desktopExtras(p)}};
     // The map's text is each app's own (Android's names keys by number), so it sits in the app's part.
     if (p.controllerMapSet && !p.controllerMap.isEmpty()) {
         auto extras = entry.value("desktop").toObject();
@@ -149,6 +151,7 @@ inline frondSessions::Preferences applyMachine(frondSessions::Preferences p, con
     boolean("webPages", p.webPages); boolean("webBlockLocal", p.webBlockLocal);
     oneOf("wifiSecurity", {"open", "wep", "wpa", "wpa2", "mixed"}, p.wifiSecurity);
     oneOf("network", {"disabled", "wireless", "internet", "connected", "timeout", "disconnected"}, p.network);
+    boolean("nokiaTestPhone", p.nokiaTestPhone);
     boolean("batteryCharging", p.batteryCharging); boolean("wifiModule", p.wifiModule); boolean("workaboutNicd", p.workaboutNicd);
     oneOf("sienaLanguage", {"", "us", "swedish", "spanish"}, p.sienaLanguage);
     oneOf("romLanguage", {"", "english"}, p.romLanguage);
@@ -205,7 +208,7 @@ inline QString labelFor(const QString& key) {
         {"showKeyboard", "Show keyboard"}, {"screenOnly", "Screen only"}, {"touchControls", "Touch controls"}, {"barMode", "Top bar"}, {"jogControls", "Jog controls"},
         {"jogControlsLandscape", "Jog controls in landscape"}, {"engine", "Engine"}, {"speed", "Speed"},
         {"contrast", "Contrast"}, {"barShown", "Bar"}, {"showMips", "CPU speed readout"}, {"rumble", "Rumble"},
-        {"directStick", "Direct stick"}, {"hostGpu3d", "Host GPU 3D"}, {"webPages", "Web pages"}, {"webBlockLocal", "Block local sites"}, {"headphonesIn", "Headphones"}, {"network", "Network"}, {"wifiSecurity", "Wi-Fi security"}, {"batteryMode", "Battery"},
+        {"directStick", "Direct stick"}, {"hostGpu3d", "Host GPU 3D"}, {"webPages", "Web pages"}, {"webBlockLocal", "Block local sites"}, {"headphonesIn", "Headphones"}, {"network", "Network"}, {"nokiaTestPhone", "Phone peer"}, {"wifiSecurity", "Wi-Fi security"}, {"batteryMode", "Battery"},
         {"batteryLevel", "Battery level"}, {"batteryCharging", "Charging"}, {"infrared", "Infrared"}, {"serial", "Serial port"},
         {"bluetooth", "Bluetooth"}, {"usbPort", "USB port"}, {"wifiModule", "Wi-Fi module"}, {"psionModel", "Model"},
         {"gamepad", "Game controller"}, {"deviceEmulator", "Device Emulator"}, {"com1", "COM1"}, {"com2", "COM2"}, {"com3", "COM3"},
