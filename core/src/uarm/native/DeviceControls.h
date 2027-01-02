@@ -53,7 +53,7 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 nokia6630, nokia6680, nokiaN70, nokiaN72, nokiaN90, nokiaE61,
                                 nokiaN93, nokiaN93Twist, nokiaN95, nokiaN95Black, nokiaN95Media, nokiaN95BlackMedia, zaurusB500, zaurus5600,
                                 nr70v, nr70Tablet, nr70vTablet,
-                                aximX50, aximX3, aximX3i };
+                                aximX50, aximX3, aximX3i, aximX5 };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -4335,8 +4335,8 @@ inline const NokiaCoverLayout* nokiaCoverLayout(DeviceControlStyle s) {
     }
 }
 // Pocket PCs under a 240-wide screen, two strip units per pixel, drawn from traced keys: the Compaq iPAQ H3600, H3700
-// and H3800, the HP Jornada 545 and 548, the Casio EM-500, E-700 and E-55, the Philips Nino and the Dell Axim X3, X3i
-// and X30. The Casio A-51's keyboard is one unit per pixel.
+// and H3800, the HP Jornada 545 and 548, the Casio EM-500, E-700 and E-55, the Philips Nino and the Dell Axim X3, X3i,
+// X30 and X5. The Casio A-51's keyboard is one unit per pixel.
 struct PocketPcLayout {
     std::vector<DeviceButton> buttons;
     TracedKeys traced;
@@ -4423,6 +4423,25 @@ struct PocketPcLayout {
             t.select=q.outline({{-42,row-21,15},{42,row-21,15},{42,row+21,15},{-42,row+21,15}},0,row);
             joypad(c,t.nav.cy,t.nav.x1-c,21*k,"Select",41,27);
             finish(140);
+            return;
+        }
+        if(style==S::aximX5) {
+            // 0.79 of a unit per half pixel, as the body is wider than the screen. Its sides taper to the foot, where the
+            // real one runs on for another 90 half pixels under the five-way.
+            constexpr float k=0.79f;
+            const KeyTrace q{k,0,c,0,k,-56*k};
+            front({{c,187.5f},{449,184,42},{463,125},{469,100},{475,68},{479.5f,35},{484,0},{492,-60,0}});
+            static const char* const names[]={"Calendar","Contacts","Inbox","Home"};
+            constexpr I icons[]={I::calendarGrid,I::contacts,I::inbox,I::home};
+            constexpr float x[]={-220,-139,139,220},y[]={119,154,154,119},middle=175;
+            for(int i=0;i<4;++i)add(KeyId(keyIdHard1+i),names[i],icons[i],q.circle(x[i],y[i],33.5f*k));
+            for(int i=0;i<4;++i)t.body.push_back(q.circle(x[i],y[i],40*k));
+            t.body.push_back(q.circle(0,middle,88*k));
+            for(int i=0;i<4;++i)t.body.push_back(q.circle(x[i],y[i],26*k));
+            t.nav=q.circle(0,middle,85*k);
+            t.select=q.circle(0,middle,52.5f*k);
+            joypad(c,t.nav.cy,85*k,52.5f*k,"Select",52,52);
+            finish(190);
             return;
         }
         if(style==S::casioEm500 || style==S::casioE700 || style==S::casioE55) {
@@ -4601,6 +4620,7 @@ inline const PocketPcLayout* pocketPcLayout(DeviceControlStyle s) {
         case S::casioE55: {static const PocketPcLayout layout(s);return &layout;}
         case S::aximX3: {static const PocketPcLayout layout(s);return &layout;}
         case S::aximX3i: {static const PocketPcLayout layout(s);return &layout;}
+        case S::aximX5: {static const PocketPcLayout layout(s);return &layout;}
         case S::philipsNino: {static const PocketPcLayout layout(s);return &layout;}
         case S::casioA51: {static const PocketPcLayout layout(s);return &layout;}
         default: return nullptr;
@@ -5397,6 +5417,7 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::aximX3: return pocketPcLayout(DeviceControlStyle::aximX3)->profile;
         case DeviceArt::aximX3i:
         case DeviceArt::aximX30: return pocketPcLayout(DeviceControlStyle::aximX3i)->profile;
+        case DeviceArt::aximX5: return pocketPcLayout(DeviceControlStyle::aximX5)->profile;
         case DeviceArt::philipsNino: return pocketPcLayout(DeviceControlStyle::philipsNino)->profile;
         case DeviceArt::newtonOmp: return newtonSilkControls(DeviceControlStyle::newtonOmp);
         case DeviceArt::sharpPi7000: return newtonSilkControls(DeviceControlStyle::newtonPi7000);

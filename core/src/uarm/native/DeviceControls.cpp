@@ -15089,6 +15089,59 @@ void paintAximX3(const S60Brush& b) {
     });
 }
 
+// Dell Axim X5: a silver front narrowing to its foot, round keys in dark polished rings, the outer two higher, and a
+// round five-way in the same ring, its centre a flat disc inside a fine groove with a small bump at each side.
+void paintAximX5(const S60Brush& b) {
+    using L=PocketPcLayout;
+    Canvas& canvas=b.canvas;
+    const auto& t=b.t;
+    const float H=b.p.height;
+    const Rgb body{178,181,187},light{255,255,255},ink{58,61,70},satin{196,199,204},up{122,126,135},low{58,61,69};
+    canvas.paint(-1e4f,-1e4f,1e4f,1e4f,[](float,float) {return 1.f;},[](float,float,Rgb) {return ipaqBackground;});
+    {
+        const auto& d=OutlineTile::get(canvas,t.body[L::front],20);
+        paintOver(canvas,t.body[L::front],0,[&](float x,float y) {return canvas.edge(d(x,y));},[&](float x,float y,Rgb) {
+            const float in=-d(x,y),roll=clamp01(1-in/18),line=clamp01(1-std::fabs(in-3)/1.5f);
+            const Rgb c=body*((1.05f-0.09f*clamp01(y/H))*(1-0.34f*roll*roll))+Rgb{4,4,4}*speckle(x,y);
+            return mix(c,light,0.22f*line*clamp01((y-H*0.6f)/30));
+        });
+    }
+    for(int i=0;i<4;++i) {
+        const auto& k=t.keys[i];
+        const auto& face=t.body[L::faces+i];
+        const bool held=b.down(i);
+        paintPalmHollow(canvas,t.body[L::dishes+i],5,0.34f,0.93f);
+        paintSeam(canvas,t.body[L::dishes+i],0.6f,light,0.3f);
+        paintAximChrome(canvas,k,6,0.9f,up,low,held);
+        paintSeam(canvas,face,0.7f,Rgb{38,40,46},0.9f);
+        paintCap(canvas,face,CapLook{satin,3,0.14f,0.35f},held);
+        KeyInk mark(canvas,k.cx,k.cy+(held ? 0.6f : 0),24);
+        switch(b.p.buttons[i].icon) {
+            case DeviceControlIcon::calendarGrid: inkMonth(mark,0.033f);break;
+            case DeviceControlIcon::contacts: inkCard(mark,0.033f);break;
+            case DeviceControlIcon::inbox: inkEnvelope(mark,0.033f);break;
+            default: inkHouse(mark,0.033f);break;
+        }
+        mark.paint(ink,held);
+    }
+    paintSeam(canvas,t.body[L::dish],1,light,0.35f,true);
+    paintAximChrome(canvas,t.nav,7,0.9f,up,low,false);
+    const float cx=t.padX,cy=t.padY,R=t.padR-6.2f;
+    canvas.paint(cx-R-1,cy-R-1,cx+R+1,cy+R+1,[&](float x,float y) {return canvas.edge(std::hypot(x-cx,y-cy)-R);},[&](float x,float y,Rgb) {
+        const float dx=x-cx,dy=y-cy,r=std::hypot(dx,dy),in=R-r,aim=r>0 ? (0.42f*dx+0.9f*dy)/r : 0;
+        const Rgb c=satin*(1.02f-0.06f*(dy/R))+Rgb{3.5f,3.5f,3.5f}*speckle(x,y);
+        return c*((1-0.34f*clamp01(1-in/1.3f))*(1-0.08f*aim*clamp01(1-in/7)));
+    });
+    b.pressPad(Rgb{20,23,30},0.3f);
+    paintSeam(canvas,t.select,1.5f,light,0.45f);
+    paintSeam(canvas,t.select,0.8f,Rgb{74,78,88},1);
+    for(int i=0;i<4;++i) {
+        const float x=cx+(i==2 ? -51.f : i==3 ? 51.f : 0),y=cy+(i==0 ? -51.f : i==1 ? 51.f : 0);
+        KeyInk(canvas,x,y).dot(0,0,3.3f).paint(Rgb{70,74,84});
+        KeyInk(canvas,x-0.4f,y-0.5f).dot(0,0,1.8f).paint(Rgb{236,238,242});
+    }
+}
+
 void paintPocketPc(Canvas& canvas, const DeviceControlProfile& p, DeviceKeyMask pressed) {
     using S=DeviceControlStyle;
     const S60Brush b{canvas,p,*tracedKeys(p.style),pressed,KeyTrace{1,0,0,0,1,0}};
@@ -15098,6 +15151,7 @@ void paintPocketPc(Canvas& canvas, const DeviceControlProfile& p, DeviceKeyMask 
         case S::jornada545:
         case S::jornada548: paintJornada540(b);break;
         case S::philipsNino: paintNino(b);break;
+        case S::aximX5: paintAximX5(b);feet=false;break;
         case S::aximX3:
         case S::aximX3i: paintAximX3(b);feet=false;break;
         case S::casioE55: paintCasioFront(b);break;
@@ -16178,6 +16232,7 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::casioE700:
         case DeviceControlStyle::philipsNino:
         case DeviceControlStyle::aximX3:
+        case DeviceControlStyle::aximX5:
         case DeviceControlStyle::aximX3i:
         case DeviceControlStyle::ipaqH3600:
         case DeviceControlStyle::ipaqH3700:
