@@ -53,7 +53,7 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 nokia6630, nokia6680, nokiaN70, nokiaN72, nokiaN90, nokiaE61,
                                 nokiaN93, nokiaN93Twist, nokiaN95, nokiaN95Black, nokiaN95Media, nokiaN95BlackMedia, zaurusB500, zaurus5600,
                                 nr70v, nr70Tablet, nr70vTablet,
-                                aximX50 };
+                                aximX50, aximX3, aximX3i };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -4335,17 +4335,19 @@ inline const NokiaCoverLayout* nokiaCoverLayout(DeviceControlStyle s) {
     }
 }
 // Pocket PCs under a 240-wide screen, two strip units per pixel, drawn from traced keys: the Compaq iPAQ H3600, H3700
-// and H3800, the HP Jornada 545 and 548, the Casio EM-500, E-700 and E-55 and the Philips Nino. The Casio A-51's
-// keyboard is one unit per pixel.
+// and H3800, the HP Jornada 545 and 548, the Casio EM-500, E-700 and E-55, the Philips Nino and the Dell Axim X3, X3i
+// and X30. The Casio A-51's keyboard is one unit per pixel.
 struct PocketPcLayout {
     std::vector<DeviceButton> buttons;
     TracedKeys traced;
     DeviceControlProfile profile{};
     // The body's parts: the front, the dish round each of the four app keys, then the iPAQs' hollow round the joypad
     // and its bevel and face. The Casios have a metal piece under each key, one joining the lower two, the groove round
-    // each, the ring round the controller and the dark plate over a silver front. The A-51 has its keyboard's well.
+    // each, the ring round the controller and the dark plate over a silver front. The A-51 has its keyboard's well. The
+    // Axims have the five-way's dish after the four keys', then each key's face inside its polished ring.
     static constexpr int front=0, dishes=1, hollow=5, bevel=6, face=7;
     static constexpr int metal=1, groove=3, ring=5, plate=6, well=1;
+    static constexpr int dish=5, faces=6, edgeKeys=10;
 
     explicit PocketPcLayout(DeviceControlStyle style) {
         using S=DeviceControlStyle;
@@ -4387,6 +4389,40 @@ struct PocketPcLayout {
         }
         if(style==S::casioA51) {
             casioA51();
+            return;
+        }
+        if(style==S::aximX3 || style==S::aximX3i) {
+            // The body is 1.39 times the screen's width, so the strip is the body's: 0.72 of a unit per half pixel. From
+            // the middle out and down from the print under the screen.
+            constexpr float k=0.72f;
+            const KeyTrace q{k,0,c,0,k,-64*k};
+            front({{c,137.5f},{480,132.5f,33}});
+            static const char* const names[]={"Calendar","Contacts","Inbox","Home"};
+            constexpr I icons[]={I::calendarGrid,I::contacts,I::inbox,I::home};
+            constexpr float x[]={-220,-131,131,220},row=152;
+            for(int i=0;i<4;++i)add(KeyId(keyIdHard1+i),names[i],icons[i],q.circle(x[i],row,31.5f*k));
+            // Half a key runs off each side, its touch area up to the window's edge.
+            auto half=[&](float from) {return m.outline({{from,45.8f,0},{36,45.8f,5},{36,81,5},{from,81,0}},18,63.4f);};
+            add(keyIdVoice,"Record",I::legend,half(0));
+            add(keyIdWireless,style==S::aximX3 ? "Media Player" : "Wireless",I::legend,keyMirrored(half(0),c));
+            // Nearly a pill: flat for the middle third, then round ends.
+            auto five=[&](float w,float h) {
+                KeyCurve half;
+                for(int i=0;i<=16;++i) {
+                    const float a=i*0.19634954f;
+                    half.push_back({w*(0.3f+0.7f*std::sin(a)),row-h*std::cos(a)});
+                }
+                return q.outline(keyBothSides(half,0),0,row);
+            };
+            for(float at:x)t.body.push_back(q.circle(at,row,37.5f*k));
+            t.body.push_back(five(79.5f,59));
+            for(float at:x)t.body.push_back(q.circle(at,row,26*k));
+            t.body.push_back(half(-30));
+            t.body.push_back(keyMirrored(half(-30),c));
+            t.nav=five(72.8f,53.5f);
+            t.select=q.outline({{-42,row-21,15},{42,row-21,15},{42,row+21,15},{-42,row+21,15}},0,row);
+            joypad(c,t.nav.cy,t.nav.x1-c,21*k,"Select",41,27);
+            finish(140);
             return;
         }
         if(style==S::casioEm500 || style==S::casioE700 || style==S::casioE55) {
@@ -4438,14 +4474,16 @@ struct PocketPcLayout {
         traced.keys.push_back(o);
         buttons.push_back({key,o.bounds(),label,icon});
     }
-    void joypad(float x, float y, float reach, float inner, const char* middle) {
+    // far and tall are how far the direction marks sit from its middle, far 0 for the usual share of its reach.
+    void joypad(float x, float y, float reach, float inner, const char* middle, int far=0, int tall=43) {
         auto& t=traced;
         using I=DeviceControlIcon;
         const KeyId parts[5]={keyIdUp,keyIdDown,keyIdLeft,keyIdRight,keyIdSelect};
         const char* const names[5]={"Up","Down","Left","Right",middle};
         const I icons[5]={I::up,I::down,I::left,I::right,I::select};
-        const int cx=int(x),cy=int(y),far=int(reach*0.62f);
-        const SDL_Rect places[5]={{cx-10,cy-48,20,10},{cx-10,cy+38,20,10},{cx-far-10,cy-10,20,20},{cx+far-10,cy-10,20,20},{cx-12,cy-12,24,24}};
+        const int cx=int(x),cy=int(y);
+        if(!far)far=int(reach*0.62f);
+        const SDL_Rect places[5]={{cx-10,cy-tall-5,20,10},{cx-10,cy+tall-5,20,10},{cx-far-10,cy-10,20,20},{cx+far-10,cy-10,20,20},{cx-12,cy-12,24,24}};
         for(int i=0;i<5;++i) {
             t.pad[i]=int(buttons.size());
             t.keys.push_back({});
@@ -4561,6 +4599,8 @@ inline const PocketPcLayout* pocketPcLayout(DeviceControlStyle s) {
         case S::casioEm500: {static const PocketPcLayout layout(s);return &layout;}
         case S::casioE700: {static const PocketPcLayout layout(s);return &layout;}
         case S::casioE55: {static const PocketPcLayout layout(s);return &layout;}
+        case S::aximX3: {static const PocketPcLayout layout(s);return &layout;}
+        case S::aximX3i: {static const PocketPcLayout layout(s);return &layout;}
         case S::philipsNino: {static const PocketPcLayout layout(s);return &layout;}
         case S::casioA51: {static const PocketPcLayout layout(s);return &layout;}
         default: return nullptr;
@@ -5353,6 +5393,10 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::casioEm500: return pocketPcLayout(DeviceControlStyle::casioEm500)->profile;
         case DeviceArt::casioE700: return pocketPcLayout(DeviceControlStyle::casioE700)->profile;
         case DeviceArt::casioBe300: return casioBe300Controls();
+        // The X3, X3i and X30 have the same front. On the ones without Wi-Fi the right edge key opens Media Player.
+        case DeviceArt::aximX3: return pocketPcLayout(DeviceControlStyle::aximX3)->profile;
+        case DeviceArt::aximX3i:
+        case DeviceArt::aximX30: return pocketPcLayout(DeviceControlStyle::aximX3i)->profile;
         case DeviceArt::philipsNino: return pocketPcLayout(DeviceControlStyle::philipsNino)->profile;
         case DeviceArt::newtonOmp: return newtonSilkControls(DeviceControlStyle::newtonOmp);
         case DeviceArt::sharpPi7000: return newtonSilkControls(DeviceControlStyle::newtonPi7000);

@@ -14994,6 +14994,101 @@ void paintJornada540(const S60Brush& b) {
     }
 }
 
+// A polished ring or moulding in a dark seam, darker where it faces up and bright where it faces down, as its inner
+// wall shows.
+void paintAximChrome(Canvas& canvas, const KeyOutline& o, float band, float seam, Rgb up, Rgb low, bool held) {
+    const auto& d=OutlineTile::get(canvas,o,band+1);
+    paintSeam(canvas,o,seam,Rgb{44,46,51},1,true);
+    paintOver(canvas,o,0,[&](float x,float y) {return canvas.edge(d(x,y));},[&](float x,float y,Rgb) {
+        const auto f=d.facing(x,y);
+        const float in=-d(x,y),aim=0.5f+0.5f*(0.42f*f[0]+0.9f*f[1]);
+        Rgb c=mix(up,low,aim*aim*(3-2*aim));
+        c=mix(c,Rgb{255,255,255},0.5f*clamp01(1-std::fabs(in-1)/0.9f)*(1-aim));
+        return held ? c*0.75f : c;
+    });
+}
+// Dell Axim X3, X3i and X30: a light satin front with round keys in shallow dishes, each a satin face in a polished
+// ring, and a wide oval five-way with four small bumps round a chrome centre key with a dark window.
+void paintAximX3(const S60Brush& b) {
+    using L=PocketPcLayout;
+    Canvas& canvas=b.canvas;
+    const auto& t=b.t;
+    const float H=b.p.height;
+    const Rgb body{196,198,203},light{255,255,255},ink{62,65,72},satin{208,210,214};
+    canvas.paint(-1e4f,-1e4f,1e4f,1e4f,[](float,float) {return 1.f;},[](float,float,Rgb) {return ipaqBackground;});
+    {
+        const auto& d=OutlineTile::get(canvas,t.body[L::front],14);
+        paintOver(canvas,t.body[L::front],0,[&](float x,float y) {return canvas.edge(d(x,y));},[&](float x,float y,Rgb) {
+            // Rolled over along the sides, with a bright bevel along the lower edge.
+            const float in=-d(x,y),low=clamp01((y-H+34)/20),roll=clamp01(1-in/12);
+            const Rgb c=body*((1.03f-0.07f*clamp01(y/H))*(1-0.26f*roll*roll))+Rgb{2.5f,2.5f,2.5f}*speckle(x,y);
+            return mix(c,light,0.42f*low*clamp01(1-std::fabs(in-3.4f)/1.8f));
+        });
+    }
+    for(int i=0;i<4;++i) {
+        const auto& k=t.keys[i];
+        const auto& face=t.body[L::faces+i];
+        const bool held=b.down(i);
+        paintPalmHollow(canvas,t.body[L::dishes+i],5,0.4f,0.93f);
+        paintSeam(canvas,t.body[L::dishes+i],0.6f,light,0.35f);
+        paintAximChrome(canvas,k,5,1.1f,Rgb{104,108,116},Rgb{246,247,250},held);
+        paintSeam(canvas,face,0.8f,Rgb{92,95,103},0.9f);
+        paintCap(canvas,face,CapLook{satin,3,0.12f,0.3f},held);
+        KeyInk mark(canvas,k.cx,k.cy+(held ? 0.6f : 0),24);
+        switch(b.p.buttons[i].icon) {
+            case DeviceControlIcon::calendarGrid: inkMonth(mark,0.031f);break;
+            case DeviceControlIcon::contacts: inkCard(mark,0.031f);break;
+            case DeviceControlIcon::inbox: inkEnvelope(mark,0.031f);break;
+            default: inkHouse(mark,0.031f);break;
+        }
+        mark.paint(ink,held);
+    }
+    // The edge keys, each with a small upright ridge.
+    for(int side=0;side<2;++side) {
+        const auto& k=t.body[L::edgeKeys+side];
+        const bool held=b.down(4+side);
+        paintSeam(canvas,k,2.6f,light,0.4f,true);
+        paintSeam(canvas,k,1.8f,Rgb{46,48,54},1,true);
+        paintCap(canvas,k,CapLook{satin,5,0.2f,0.6f},held);
+        const float x=side ? 451.5f : 28.5f;
+        KeyInk(canvas,x+0.9f,k.cy).stroke({{0,-9},{0,9}},2).paint(Rgb{132,136,144},held);
+        KeyInk(canvas,x-0.3f,k.cy).stroke({{0,-9},{0,9}},1.8f).paint(Rgb{244,246,249},held);
+    }
+    const auto& dish=t.body[L::dish];
+    paintPalmHollow(canvas,dish,5,0.4f,0.93f);
+    paintSeam(canvas,dish,0.6f,light,0.35f);
+    paintAximChrome(canvas,t.nav,6,1.3f,Rgb{238,240,244},Rgb{150,154,162},false);
+    {
+        // The satin face slopes down to the centre key, lit on its lower side.
+        const auto& d=OutlineTile::get(canvas,t.nav,26);
+        paintOver(canvas,t.nav,0,[&](float x,float y) {return canvas.edge(d(x,y)+4.2f);},[&](float x,float y,Rgb) {
+            const auto f=d.facing(x,y);
+            const float in=-d(x,y)-4.2f,aim=0.42f*f[0]+0.9f*f[1],slope=clamp01(in/4)*clamp01(1-(in-8)/12);
+            Rgb c=satin*(0.97f+0.1f*aim*slope)+Rgb{2.5f,2.5f,2.5f}*speckle(x,y);
+            return c*(1-0.4f*clamp01(1-in/1.3f));
+        });
+    }
+    b.pressPad(Rgb{20,23,30},0.3f);
+    for(int i=0;i<4;++i) {
+        const float x=t.padX+(i==2 ? -43.f : i==3 ? 43.f : 0),y=t.padY+(i==0 ? -28.5f : i==1 ? 28.5f : 0);
+        KeyInk(canvas,x+0.5f,y+0.7f).dot(0,0,2).paint(Rgb{110,114,122});
+        KeyInk(canvas,x,y).dot(0,0,1.5f).paint(Rgb{246,247,250});
+    }
+    // The centre key: a chrome pill with a dark window in its lower half.
+    const auto& s=t.select;
+    const bool held=b.down(t.pad[4]);
+    const auto& d=OutlineTile::get(canvas,s,9);
+    paintSeam(canvas,s,1.6f,Rgb{52,54,60},1,true);
+    paintOver(canvas,s,0,[&](float x,float y) {return canvas.edge(d(x,y));},[&](float x,float y,Rgb) {
+        const float u=clamp01((y-s.y0)/(s.y1-s.y0)),in=-d(x,y);
+        Rgb c=mix(Rgb{250,251,253},Rgb{150,154,162},clamp01(u*1.5f));
+        c=mix(c,Rgb{232,234,238},clamp01((u-0.72f)/0.28f));
+        const float window=canvas.edge(5.6f-in);
+        c=mix(c,mix(Rgb{176,180,188},Rgb{20,21,25},clamp01((u-0.3f)/0.16f)),window);
+        return held ? c*0.62f : c;
+    });
+}
+
 void paintPocketPc(Canvas& canvas, const DeviceControlProfile& p, DeviceKeyMask pressed) {
     using S=DeviceControlStyle;
     const S60Brush b{canvas,p,*tracedKeys(p.style),pressed,KeyTrace{1,0,0,0,1,0}};
@@ -15003,6 +15098,8 @@ void paintPocketPc(Canvas& canvas, const DeviceControlProfile& p, DeviceKeyMask 
         case S::jornada545:
         case S::jornada548: paintJornada540(b);break;
         case S::philipsNino: paintNino(b);break;
+        case S::aximX3:
+        case S::aximX3i: paintAximX3(b);feet=false;break;
         case S::casioE55: paintCasioFront(b);break;
         case S::casioEm500:
         case S::casioE700: paintCasioFront(b);feet=false;break;
@@ -16080,6 +16177,8 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::casioEm500:
         case DeviceControlStyle::casioE700:
         case DeviceControlStyle::philipsNino:
+        case DeviceControlStyle::aximX3:
+        case DeviceControlStyle::aximX3i:
         case DeviceControlStyle::ipaqH3600:
         case DeviceControlStyle::ipaqH3700:
         case DeviceControlStyle::ipaqH3800:
