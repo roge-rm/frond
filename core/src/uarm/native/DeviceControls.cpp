@@ -6266,22 +6266,22 @@ KeyInk& inkCard(KeyInk& ink, float w);
 KeyInk& inkEnvelope(KeyInk& ink, float w);
 KeyInk& inkHouse(KeyInk& ink, float w);
 
-// Dell Axim X51v: the black glass face down to its rounded lower corners and the bulge round the
+// Dell Axim X50, X50v, X51 and X51v: the black glass face down to its rounded lower corners and the bulge round the
 // five-way, on the satin silver body, whose sides roll away darker towards its outline. Round
 // satin keys with printed icons sit in dark wells; the five-way is a wide satin pad in a mirror
 // chrome moulding, in a dark recess, with a chrome pill centre key holding a dark window.
-void paintAximX51vControls(Canvas& canvas, const DeviceControlProfile& profile, int width, DeviceKeyMask pressed) {
+void paintAximX51vControls(Canvas& canvas, const DeviceControlProfile& profile, const AximFace& part, int width, DeviceKeyMask pressed) {
     const float W=width,H=profile.height;
     const int ox=(width-profile.width)/2;
     auto down=[&](KeyId key) {return (pressed&deviceKeyBit(key))!=0;};
     auto shifted=[&](SDL_Rect r) {r.x+=ox;return r;};
     const Rgb silver{198,200,204},glass{13,13,15};
-    // The body: 113-unit lower corners from 51 units past each side of the LCD.
-    const SDL_Rect bodyRect{ox-51,-300,profile.width+102,aximX51vBodyBottom+300};
-    auto body=[&](float x,float y) {return deviceRoundedDistance(bodyRect,113,x,y);};
-    // The face, with elliptical lower corners 75 across and 110 high, and the bulge round the
+    // The body, wider than the LCD, with big lower corners.
+    const SDL_Rect bodyRect{ox-part.body,-300,profile.width+2*part.body,part.bodyBottom+300};
+    auto body=[&](float x,float y) {return deviceRoundedDistance(bodyRect,part.bodyCorner,x,y);};
+    // The face, with elliptical lower corners taller than they are wide, and the bulge round the
     // five-way's recess, joined with a smooth minimum.
-    const float L=ox,R=ox+profile.width,B=aximX51vFaceBottom,rx=75,ry=110;
+    const float L=ox-part.side,R=ox+profile.width+part.side,B=part.faceBottom,rx=part.cornerW,ry=part.cornerH;
     auto faceOutline=[&](float x,float y) {
         const float cx=x<L+rx ? L+rx : x>R-rx ? R-rx : x,cy=B-ry;
         if(y<=cy || cx==x)return box(x,y,L,-80,R,B);
@@ -6289,9 +6289,9 @@ void paintAximX51vControls(Canvas& canvas, const DeviceControlProfile& profile, 
         return dx*dx/(rx*rx)+dy*dy/(ry*ry)>1 ? e : -e;
     };
     const SDL_Rect n=shifted(profile.navigator);
-    const SDL_Rect bulge{n.x-14,n.y-14,n.w+28,n.h+28};
+    const SDL_Rect bulge{n.x-part.bulge,n.y-part.bulge,n.w+2*part.bulge,n.h+2*part.bulge};
     auto face=[&](float x,float y) {
-        const float a=faceOutline(x,y),b=deviceRoundedDistance(bulge,profile.navigatorCorner+14,x,y),k=12;
+        const float a=faceOutline(x,y),b=deviceRoundedDistance(bulge,profile.navigatorCorner+part.bulge,x,y),k=12;
         const float h=clamp01(0.5f+0.5f*(b-a)/k);
         return b+(a-b)*h-k*h*(1-h);
     };
@@ -6331,7 +6331,7 @@ void paintAximX51vControls(Canvas& canvas, const DeviceControlProfile& profile, 
             const Rgb c=mix(Rgb{250,251,253},Rgb{104,107,114},clamp01(0.5f+(0.4f*(x-kx)+0.9f*(y-ky))/(1.6f*R)));
             return held ? c*0.7f : c;
         });
-        KeyInk ink(canvas,kx,ky,b.key==keyIdHard4 ? 20.f : 21.f);
+        KeyInk ink(canvas,kx,ky,b.key==keyIdHard4 ? part.mark-1 : part.mark);
         const float w=0.032f;
         if(b.key==keyIdHard1)inkMonth(ink,w);
         else if(b.key==keyIdHard2)inkCard(ink,w);
@@ -16011,7 +16011,13 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::rx5915: paintRx5915Controls(canvas,profile,width*u,pressed,stick.lampShown ? stick.lamp&3 : 0);break;
         case DeviceControlStyle::aximX51v: {
             static const TracedKeys t=boundsTrace(profile);
-            paintTraced(canvas,profile,t,pressed,[&](DeviceKeyMask held) {paintAximX51vControls(canvas,profile,width*u,held);},0,
+            paintTraced(canvas,profile,t,pressed,[&](DeviceKeyMask held) {paintAximX51vControls(canvas,profile,aximX51vFace,width*u,held);},0,
+                        float((width*u-profile.width)/2));
+            break;
+        }
+        case DeviceControlStyle::aximX50: {
+            static const TracedKeys t=boundsTrace(profile);
+            paintTraced(canvas,profile,t,pressed,[&](DeviceKeyMask held) {paintAximX51vControls(canvas,profile,aximX50Face,width*u,held);},0,
                         float((width*u-profile.width)/2));
             break;
         }

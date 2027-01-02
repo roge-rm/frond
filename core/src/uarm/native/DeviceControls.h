@@ -52,7 +52,8 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 jornada820, newtonMp2x00, collie, tosa, a300, nokia6600, nokia7610, nokia3650, nokia7650,
                                 nokia6630, nokia6680, nokiaN70, nokiaN72, nokiaN90, nokiaE61,
                                 nokiaN93, nokiaN93Twist, nokiaN95, nokiaN95Black, nokiaN95Media, nokiaN95BlackMedia, zaurusB500, zaurus5600,
-                                nr70v, nr70Tablet, nr70vTablet };
+                                nr70v, nr70Tablet, nr70vTablet,
+                                aximX50 };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -1152,6 +1153,31 @@ inline const DeviceControlProfile& aximX51vControls() {
     };
     static const DeviceControlProfile profile{480,aximX51vStripHeight,keys,std::size(keys),{181,49,118,102},46,{213,86,54,28},
                                               DeviceControlStyle::aximX51v,0.5f,1,0};
+    return profile;
+}
+// The Axim's face and body as the painter takes them, in strip units. side is how far the glass runs past the strip's
+// sides and body how far the silver does.
+struct AximFace {int side, body, bodyCorner, cornerW, cornerH, faceBottom, bodyBottom, bulge; float mark;};
+constexpr AximFace aximX51vFace{0,51,113,75,110,aximX51vFaceBottom,aximX51vBodyBottom,14,21};
+// Dell Axim X50 and X51 under their 240x320 LCD, 2 units per pixel. They have the X50v's and X51v's case and keys with
+// a 3.5 inch LCD in place of the 3.7 inch one, so beside the LCD everything is 1.057 times bigger and the glass is 14
+// units wider than the LCD each side. Checked against straight-on photos of an X51.
+constexpr AximFace aximX50Face{14,68,119,79,116,164,200,15,22};
+constexpr int aximX50StripHeight=202;
+inline const DeviceControlProfile& aximX50Controls() {
+    static const DeviceButton keys[] = {
+        {keyIdHard1, {18,57,46,46}, "Calendar", DeviceControlIcon::calendarGrid, 23},
+        {keyIdHard2, {103,57,46,46}, "Contacts", DeviceControlIcon::contacts, 23},
+        {keyIdHard3, {331,57,46,46}, "Inbox", DeviceControlIcon::inbox, 23},
+        {keyIdHard4, {416,57,46,46}, "Home", DeviceControlIcon::home, 23},
+        {keyIdUp, {177,52,126,54}, "Up", DeviceControlIcon::up},
+        {keyIdDown, {177,106,126,54}, "Down", DeviceControlIcon::down},
+        {keyIdLeft, {177,52,63,108}, "Left", DeviceControlIcon::left},
+        {keyIdRight, {240,52,63,108}, "Right", DeviceControlIcon::right},
+        {keyIdSelect, {211,91,58,30}, "Select", DeviceControlIcon::select},
+    };
+    static const DeviceControlProfile profile{480,aximX50StripHeight,keys,std::size(keys),{177,52,126,108},49,{211,91,58,30},
+                                              DeviceControlStyle::aximX50,0.5f,2,0};
     return profile;
 }
 // HP Jornada 720 and 728 under the 640x240 screen, 1 unit per pixel: the lid's edge and the
@@ -5300,7 +5326,11 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::tungstenT: return tungstenTControls(false);
         case DeviceArt::tungstenT2: return tungstenTControls(true);
         case DeviceArt::hpIpaqRx5915: return rx5915Controls();
+        // The X50v is the X51v's case, LCD and keys. Only the name on the glass differs, which isn't drawn.
+        case DeviceArt::aximX50v:
         case DeviceArt::aximX51v: return aximX51vControls();
+        case DeviceArt::aximX50:
+        case DeviceArt::aximX51: return aximX50Controls();
         case DeviceArt::ipaqH3600: return pocketPcLayout(DeviceControlStyle::ipaqH3600)->profile;
         case DeviceArt::ipaqH3700: return pocketPcLayout(DeviceControlStyle::ipaqH3700)->profile;
         case DeviceArt::ipaqH3800: return pocketPcLayout(DeviceControlStyle::ipaqH3800)->profile;
