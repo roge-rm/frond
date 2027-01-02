@@ -41,6 +41,9 @@ class PppServer : public ModemLine {
 
     void Answer(uint64_t now) override;
     void HangUp() override;
+    // Asks the guest to end PPP, after what is queued. The carrier drops once it agrees, or a second later. Nothing
+    // else is taken or sent by then.
+    void Terminate(uint64_t now);
     void FromModem(const uint8_t* data, size_t size, uint64_t now) override;
     size_t ToModem(uint8_t* data, size_t max, uint64_t now) override;
     bool Carrier(uint64_t now) const override;
@@ -120,6 +123,7 @@ class PppServer : public ModemLine {
     uint8_t nextId{0};
     bool authenticated{false};
 
+    bool closing{false};  // Terminating by our own request
     uint64_t dropAt{0};
     std::deque<uint8_t> out;
 };

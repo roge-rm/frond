@@ -163,7 +163,7 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 | Nokia N900 | Maemo 5 | 800×480 colour | microSD, 32 GB internal | yes | | yes | Wi-Fi, FM | USB |
 | **GEOS, x86** | | | | | | | | |
 | Nokia 9000 and 9000i | GEOS | 640×200 grey, 50×38 cover | | Speaker and Clock alarm | Infrared printer | | Circuit-switched data | PC Link cable backup and restore |
-| Nokia 9110 and 9110i | GEOS | 640×200 grey, 84×48 cover | MMC with machine stopped | PIT speaker | IrDA and infrared printer | | Circuit-switched data | PC Link cable backup, restore in the runner |
+| Nokia 9110 and 9110i | GEOS | 640×200 grey, 84×48 cover | MMC with machine stopped | PIT speaker | IrDA and infrared printer | | Circuit-switched data | PC Link cable backup and restore |
 | **Magic Cap, 68k** | | | | | | | | |
 | Sony Magic Link PIC-2000 | Magic Cap | 480×320 grey | PC Card | yes | yes | | built-in modem | Magic Bus serial |
 | Motorola Envoy | Magic Cap | 480×320 grey | PC Card | | | | | Magic Bus serial |
@@ -743,7 +743,7 @@ On the cover, use the left soft key to open the phone menu, the arrows to move a
 
 Enter a number on the cover, open **Menu → Phone book** and choose **Save**. To delete a saved number, select it, press **Clear** and confirm. **Messages** shows recent incoming texts. Use the arrows to change messages and **More** to read the next part. **Ring** switches the ringtone on or off. The phone book and messages stay with the machine.
 
-The virtual SIM starts with PIN `1234`. Frond saves the PIN with the machine, so use a test PIN. The SIM number list comes from the cover phone book.
+The virtual SIM starts with PIN `1234`. Frond saves the PIN with the machine, so use a test PIN. The SIM number list comes from the cover phone book. If the virtual SIM locks, open **Menu → SIM** on the cover, enter the PIN and choose **OK**. For a PUK request, enter `12345678`, choose **OK**, then enter a new PIN and choose **OK**.
 
 To send a local fax, open **Fax → Write fax**, add a recipient and press **Send**. Sent and received pages appear under **Messaging Centre → Faxes**. To receive a local test fax in the standalone runner, launch it with `--nokia-fax-input PAGE.g3` and answer the fax on the Communicator. Supply the raw Group 3 data for one page. The calls stay inside Frond.
 
@@ -769,7 +769,7 @@ Use the lid button to switch between the GEOS keyboard and the cover keypad. On 
 
 Enter a number on the cover, open **Menu → Phone book** and choose **Save**. To delete a saved number, select it, press **Clear** and confirm. **Messages** shows recent incoming texts. Use the arrows to change messages and **More** to read the next part. **Ring** switches the ringtone on or off. The phone book and messages stay with the machine.
 
-The virtual SIM starts with PIN `1234`. Frond saves the PIN with the machine, so use a test PIN. The SIM holds up to 20 contacts separately from the cover phone book.
+The virtual SIM starts with PIN `1234`. Frond saves the PIN with the machine, so use a test PIN. The SIM holds up to 20 contacts separately from the cover phone book. If the virtual SIM locks, open **Menu → SIM** on the cover, enter the PIN and choose **OK**. For a PUK request, enter `12345678`, choose **OK**, then enter a new PIN and choose **OK**.
 
 To use a memory card, choose a raw **MMC image** when adding the machine. On the standalone runner, pass it with `--sd` when starting a new machine. Frond copies the image, attaches it as drive A: and keeps the card with that machine. To change cards later, stop the machine and choose **Change MMC…** or **Remove MMC…** from its menu. Frond saves the outgoing card as a raw image before changing the machine. The next start is a cold boot.
 
@@ -787,7 +787,7 @@ To export Contacts, open a saved machine at the Desk with `frond SESSION --pccom
 
 To install an add-on by cable in the standalone runner, pass its package description and payload files with one `--pccom-file` option per file. For example, run `frond PDA_FLASH --pccom-file pickapic.ins --pccom-file pickapic.geo`. On the Communicator, open **System → Install/Remove software**, select **Cable** in Settings and press **Install**. Choose the package and press **Install** again.
 
-On desktop and Android choose **Back up over PC Link…**. On the 9000 and 9000i you can also choose **Restore over PC Link…**.
+On desktop and Android choose **Back up over PC Link…**. To restore, choose **Restore over PC Link…** and confirm the replacement. On the 9110 and 9110i, start without an MMC before restoring.
 
 In the standalone runner, start a backup with `--pccom-backup NEW.zip`. Open **System → Backup/Restore**, choose **Cable** and keep the default backup directory. Choose what to back up, then press **Backup** and confirm. Frond writes the ZIP when stock reports completion. To restore, launch with `--pccom-restore BACKUP.zip`, choose **Restore** on the Communicator and follow its prompts. Existing guest files with the same name can be overwritten. Frond leaves the ZIP unchanged and lets you save the machine once stock reports that restore is complete. If the transfer is interrupted, quit and reopen the pre-restore session. Cable backup and restore were tested with UK 6.08 and UK 7.04.
 
@@ -797,7 +797,7 @@ In the Communicator, open **Fax → Write fax**, add a recipient and press **Sen
 
 To try calls and short text messages, set **Phone peer** to **Frond test phone** in the machine's connection settings and start the machine. Call or send a message to `+12025550102` in GEOS. The peer runs inside Frond and answers calls and replies to short messages. Call audio is unavailable.
 
-On the 9000 and 9110 families, Sync Manager only receives Contacts. It leaves the phone book unchanged. PC Suite exports have no permanent card IDs. Frond skips identical cards and asks about possible matches. On the 9110 and 9110i, Frond skips cards with characters outside printable ASCII, including accented letters, and counts them as unsupported. A card with a changed name and number may appear as a new contact.
+On the 9000 and 9110 families, Sync Manager only receives Contacts. It leaves the phone book unchanged. PC Suite exports have no permanent card IDs. Frond skips identical cards and asks about possible matches. Frond reads Western European text in Latin-1 and counts cards with unrecognised characters as unsupported. A card with a changed name and number may appear as a new contact.
 
 ### Sharp Zaurus SL-5500
 

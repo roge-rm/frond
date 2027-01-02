@@ -435,8 +435,8 @@ std::string LoadPhoneBackup(PhoneFiles& phone, const std::string& drives, const 
 // Backups list and read through the phone's backup service, and changes go through its file service.
 class PhoneBackup::Remote : public PhoneFiles {
    public:
-    Remote(frondNet::SlirpIp& network, const std::function<void()>& step)
-        : backupLink(network, network.MRouterBackup(), "backup", step, std::chrono::seconds(120)), backup(backupLink),
+    Remote(frondNet::MRouterNetwork& network, const std::function<void()>& step)
+        : backupLink(network, network.Backup(), "backup", step, std::chrono::seconds(120)), backup(backupLink),
           network(network), step(step) {}
     std::vector<Entry> List(char drive) override { return backup.List(drive); }
     void Read(const std::vector<Entry>& files, const std::function<void(const Entry&, int32_t, const Bytes&)>& write) override {
@@ -485,7 +485,7 @@ class PhoneBackup::Remote : public PhoneFiles {
    private:
     frondNet::mRouterFiles::Client& Files() {
         if (!files) {
-            fileLink = std::make_unique<frondNet::mRouterFiles::Session>(network, network.MRouterFiles(), "file", step,
+            fileLink = std::make_unique<frondNet::mRouterFiles::Session>(network, network.Files(), "file", step,
                                                                          std::chrono::seconds(60));
             files = std::make_unique<frondNet::mRouterFiles::Client>(*fileLink);
         }
@@ -493,7 +493,7 @@ class PhoneBackup::Remote : public PhoneFiles {
     }
     frondNet::mRouterFiles::Session backupLink;
     frondNet::mRouterFiles::BackupClient backup;
-    frondNet::SlirpIp& network;
+    frondNet::MRouterNetwork& network;
     const std::function<void()> step;
     std::unique_ptr<frondNet::mRouterFiles::Session> fileLink;
     std::unique_ptr<frondNet::mRouterFiles::Client> files;
@@ -550,14 +550,14 @@ void PhoneBackup::Step(const std::string& text) {
 
 void PhoneBackup::WaitForLink(const std::string& text) {
     // Two minutes of guest time. A phone starts and registers in about ten seconds.
-    for (int i = 0; !network.MRouterRegistered(); ++i) {
+    for (int i = 0; !network.Registered(); ++i) {
         if (i == 120 * 200) throw std::runtime_error("The phone didn't connect in PC connect mode.");
         Step(text);
     }
 }
 
 void PhoneBackup::SetMode(ConSvr::Mode mode, const std::function<void()>& step) {
-    frondNet::mRouterFiles::Session link(network, network.MRouterSync(), "sync", step, std::chrono::seconds(60));
+    frondNet::mRouterFiles::Session link(network, network.Sync(), "sync", step, std::chrono::seconds(60));
     ConSvr service(link);
     if (mode == ConSvr::Mode::normal) {
         service.Leave();
@@ -579,7 +579,7 @@ void PhoneBackup::Enter(ConSvr::Mode mode, const std::string& text) {
 
 void PhoneBackup::WaitForRestart(const std::function<void()>& step) {
     // The link drops as the phone restarts.
-    for (int i = 0; network.MRouterRegistered(); ++i) {
+    for (int i = 0; network.Registered(); ++i) {
         if (i == 60 * 200) throw std::runtime_error("The phone didn't restart.");
         step();
     }
@@ -589,8 +589,8 @@ void PhoneBackup::WaitForRestart(const std::function<void()>& step) {
 // before a restart brings it back. Left through the service, the P910i crashes at its Power menu.
 void PhoneBackup::BackOut() {
     if (!switched) return;
-    for (int i = 0; !entered && i < 60 * 200 && network.MRouterRegistered(); ++i) run();
-    for (int i = 0; !entered && i < 60 * 200 && !network.MRouterRegistered(); ++i) run();
+    for (int i = 0; !entered && i < 60 * 200 && network.Registered(); ++i) run();
+    for (int i = 0; !entered && i < 60 * 200 && !network.Registered(); ++i) run();
     reset();
 }
 
@@ -598,7 +598,7 @@ void PhoneBackup::BackOut() {
 std::string PhoneBackup::Drives() {
     if (!options.card) return "C";
     using namespace frondNet::mRouterFiles;
-    Session link(network, network.MRouterFiles(), "file", [&] { Step("Connecting"); }, std::chrono::seconds(60));
+    Session link(network, network.Files(), "file", [&] { Step("Connecting"); }, std::chrono::seconds(60));
     try {
         Client(link).List("D:");
         return "CD";

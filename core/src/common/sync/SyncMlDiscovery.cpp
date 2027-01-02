@@ -34,15 +34,16 @@ PhoneStore& Asked(PhoneIdentity& phone, const std::string& name) {
     return list.back();
 }
 
-// The store a DevInf entry is about, by the phone's name for it or, if it never gave one, the name asked for.
-PhoneStore& Listed(PhoneIdentity& phone, const std::string& name) {
+// The store a DevInf entry is about, by the phone's name for it or, if it never gave one, the name asked for. None once
+// the phone listed too many.
+PhoneStore* Listed(PhoneIdentity& phone, const std::string& name) {
     auto& list = phone.can.storeList;
     const auto bare = Bare(name);
     for (auto& s : list)
-        if (!s.name.empty() && Bare(s.name) == bare) return s;
+        if (!s.name.empty() && Bare(s.name) == bare) return &s;
     for (auto& s : list)
-        if (s.name.empty() && Bare(s.asked) == bare) return s;
-    return list.emplace_back();
+        if (s.name.empty() && Bare(s.asked) == bare) return &s;
+    return list.size() < maxStores ? &list.emplace_back() : nullptr;
 }
 
 void ReadFormats(const SyncMlNode& store, const char* preferred, const char* others, std::vector<PhoneFormat>& out) {
@@ -72,7 +73,9 @@ void ReadDevInf(const SyncMlNode& info, PhoneIdentity& phone) {
         if (c.name != "DataStore" || name.empty()) continue;
         if (++count > maxStores) break;
         phone.can.stores = Known::yes;
-        auto& store = Listed(phone, name);
+        auto* const listed = Listed(phone, name);
+        if (!listed) continue;
+        auto& store = *listed;
         store.name = name;
         store.present = Known::yes;
         ReadFormats(c, "Rx-Pref", "Rx", store.receives);
@@ -179,6 +182,39 @@ void DiscoverStoresByStartingSync(ObexClient& client, const SyncMlDiscovery& req
         throw;
     }
     client.Finish();
+}
+
+void LearnFromSyncMl(const std::string& message, const std::vector<SyncMlStore>& stores, PhoneIdentity& phone) {
+    SyncMlNode root;
+    std::string error;
+    if (!ParseSyncMlXml(message, root, error)) return;
+    const auto* body = root.Find("SyncBody");
+    if (!body) return;
+    SyncMlDiscovery request;
+    request.stores.clear();
+    for (const auto& s : stores) request.stores.push_back({s.name, s.type});
+    bool refused = false;
+    try {
+        ReadMessage(*body, request, false, phone, refused);
+    } catch (const std::exception&) {
+        return;  // the phone refused the sync, which the server tells
+    }
+    // A store that was listed before the phone asked to sync it is there twice now.
+    auto& list = phone.can.storeList;
+    for (size_t i = 0; i < list.size();) {
+        const auto one = list[i];
+        const auto two = std::find_if(list.begin(), list.end(), [&](const PhoneStore& s) { return !s.asked.empty() && Bare(s.name) == Bare(one.name); });
+        if (!one.asked.empty() || one.name.empty() || two == list.end()) {
+            ++i;
+            continue;
+        }
+        if (two->formats == Known::unknown) {
+            const auto asked = two->asked;
+            *two = one;
+            two->asked = asked;
+        }
+        list.erase(list.begin() + std::ptrdiff_t(i));
+    }
 }
 
 }  // namespace frondSync

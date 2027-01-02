@@ -39,6 +39,7 @@ class MRouterStream {
         deadline = 0;
         maxSegment = segmentBytes;
         received.clear();
+        refused = false;
         state = State::connecting;
         return true;
     }
@@ -51,6 +52,8 @@ class MRouterStream {
     }
 
     State Status() const { return state; }
+    // The phone said that nothing listens on the port when it was last tried.
+    bool Refused() const { return refused; }
     // Connections the phone has made to a listener.
     unsigned Connections() const { return connections; }
     // False when there is no room for all of it yet.
@@ -96,9 +99,11 @@ class MRouterStream {
             if (!(flags & 0x10) || ack != localSequence + 1) return true;
             if (flags & 0x04) {
                 // A listener may still be starting. Retry the SYN on its timer.
+                refused = true;
                 return true;
             }
             if (!(flags & 0x02)) return true;
+            refused = false;
             ++localSequence;
             remoteSequence = sequence + 1;
             window = Get16(tcp + 14);
@@ -309,7 +314,7 @@ class MRouterStream {
     }
 
     State state = State::closed;
-    bool listener{false};
+    bool listener{false}, refused{false};
     uint16_t guestPort{};
     uint16_t sourcePort{}, window{};
     uint32_t localSequence{}, remoteSequence{};

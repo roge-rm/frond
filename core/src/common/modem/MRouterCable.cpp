@@ -17,6 +17,8 @@ void MRouterCable::Receive(uint8_t value, uint64_t now) {
     if (PppStarted() && !ppp.Carrier(now)) Close();
     if (PppStarted()) {
         ppp.FromModem(&value, 1, now);
+        // The phone has ended PPP and wants to start again.
+        if (hangingUp && Queried(value)) Close();
         return;
     }
     // A repeated textual query and the first PPP frame both start with a flag.
@@ -27,14 +29,26 @@ void MRouterCable::Receive(uint8_t value, uint64_t now) {
         return;
     }
     sawFlag = greeted && value == pppFlag;
-    if (value == query[queryBytes]) ++queryBytes;
-    else queryBytes = value == query.front() ? 1 : 0;
-    if (queryBytes == query.size()) {
-        queryBytes = 0;
+    if (Queried(value)) {
         sawFlag = false;
         greeted = true;
         if (replyBytes == 0) replyBytes = reply.size();
     }
+}
+
+// Whether this byte ends the phone's query.
+bool MRouterCable::Queried(uint8_t value) {
+    if (value == query[queryBytes]) ++queryBytes;
+    else queryBytes = value == query.front() ? 1 : 0;
+    if (queryBytes < query.size()) return false;
+    queryBytes = 0;
+    return true;
+}
+
+void MRouterCable::HangUp(uint64_t now) {
+    ppp.Terminate(now);
+    hangingUp = true;
+    queryBytes = 0;
 }
 
 size_t MRouterCable::Send(uint8_t* data, size_t capacity, uint64_t now) {
@@ -52,7 +66,7 @@ size_t MRouterCable::Send(uint8_t* data, size_t capacity, uint64_t now) {
 void MRouterCable::Close() {
     ppp.HangUp();
     queryBytes = replyBytes = 0;
-    greeted = sawFlag = false;
+    greeted = sawFlag = hangingUp = false;
 }
 
 }  // namespace frondModem

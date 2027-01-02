@@ -19,7 +19,7 @@
 #include "ConSvr.h"
 #include "SyncStore.h"
 #include "net/MRouterBackup.h"
-#include "net/SlirpIp.h"
+#include "net/MRouterNetwork.h"
 
 namespace frondSync {
 
@@ -63,7 +63,7 @@ class PhoneBackup {
     };
     // pump runs the guest for 5 ms, shows the text and throws to stop the job. run does the same without a chance to
     // stop. reset restarts the phone.
-    PhoneBackup(frondNet::SlirpIp& network, Options options, std::function<void(const std::string&)> pump,
+    PhoneBackup(frondNet::MRouterNetwork& network, Options options, std::function<void(const std::string&)> pump,
                 std::function<void()> run, std::function<void()> reset)
         : network(network), options(std::move(options)), pump(std::move(pump)), run(std::move(run)),
           reset(std::move(reset)) {}
@@ -85,7 +85,7 @@ class PhoneBackup {
     void WaitForRestart(const std::function<void()>& step);
     void BackOut();
 
-    frondNet::SlirpIp& network;
+    frondNet::MRouterNetwork& network;
     const Options options;
     const std::function<void(const std::string&)> pump;
     const std::function<void()> run, reset;

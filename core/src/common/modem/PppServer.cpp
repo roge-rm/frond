@@ -119,7 +119,7 @@ void PppServer::Reset() {
     ourAccm = 0;
     guestAccm = sendAccm = 0xffffffff;
     guestPfc = guestAcfc = sendPfc = sendAcfc = false;
-    authenticated = false;
+    authenticated = closing = false;
     DropOut(out.size());
 }
 
@@ -148,6 +148,14 @@ void PppServer::HangUp() {
     Reset();
     network.Reset();
     phase = Phase::Idle;
+}
+
+void PppServer::Terminate(uint64_t now) {
+    if (phase != Phase::Establish && phase != Phase::Authenticate && phase != Phase::Network) return;
+    Control(protocolLcp, TerminateRequest, ++nextId, {});
+    phase = Phase::Terminating;
+    closing = true;
+    dropAt = now + second;
 }
 
 bool PppServer::Carrier(uint64_t now) const {
@@ -249,7 +257,7 @@ void PppServer::Byte(uint8_t byte, uint64_t now) {
         }
         StartPpp(now);
     }
-    if (phase == Phase::Idle || phase == Phase::Terminating || phase == Phase::Down) return;
+    if (phase == Phase::Idle || (phase == Phase::Terminating && !closing) || phase == Phase::Down) return;
     if (byte == 0x7e) {
         // 0x7d then 0x7e aborts the frame.
         if (inFrame && !frame.empty() && !escaped) Frame(now);
@@ -299,7 +307,7 @@ void PppServer::Packet(uint16_t protocol, const std::vector<uint8_t>& packet, ui
         return;
     }
     // Everything else waits for LCP (RFC 1661 section 3.4).
-    if (!LcpOpen()) return;
+    if (!LcpOpen() || closing) return;
     if (protocol == protocolPap) {
         Pap(packet, now);
     } else if (protocol == protocolIpcp) {
@@ -364,6 +372,11 @@ void PppServer::Lcp(const std::vector<uint8_t>& packet, uint64_t now) {
     const size_t length = (size_t(packet[2]) << 8) | packet[3];
     if (length < 4 || length > packet.size()) return;
     const uint8_t code = packet[0], id = packet[1];
+    if (closing) {
+        if (code == TerminateRequest) Control(protocolLcp, TerminateAck, id, {});
+        if (code == TerminateRequest || (code == TerminateAck && id == nextId)) dropAt = now;
+        return;
+    }
     const std::vector<uint8_t> data(packet.begin() + 4, packet.begin() + long(length));
     const bool wasOpen = LcpOpen();
     switch (code) {

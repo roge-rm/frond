@@ -241,7 +241,7 @@ void Board::resetCircuitData() {
 }
 
 void Board::pollCircuitData() {
-    if (!phonePowered || timerCycles < phoneDeadline) {
+    if (!phonePowered || sim.isLocked() || timerCycles < phoneDeadline) {
         circuitDeadline = timerCycles + cpuClock() / 100;
         return;
     }
@@ -331,7 +331,18 @@ void Board::receivePhoneByte(uint8_t byte) {
     }
     if (phone.eciReceived() != eci) {
         phone.answerPhoneIdentity();
-        if (voiceLine.Connected()) phone.answerVirtualSimQuery(sim, coverBook);
+        if (voiceLine.Connected()) {
+            const auto state = sim.cardState();
+            phone.answerVirtualSimQuery(sim, coverBook);
+            if (sim.cardState() != state) {
+                clearCoverCodes();
+                if (sim.isLocked()) {
+                    voiceLine.HangUp();
+                    resetCircuitData();
+                    smsReady = 0;
+                }
+            }
+        }
         const auto count = phone.lastEciFieldCount();
         if (phone.lastEciStartsClockAlert()) {
             flushSpeaker();
@@ -363,10 +374,12 @@ void Board::receivePhoneByte(uint8_t byte) {
         } else if (phone.lastEci() == 8101 && voiceLine.Connected() && !smsSubmitReply) {
             const auto message = sms::submit(phone.lastEciFields(), phone.lastEciFieldCount(), e3g);
             using Result = frondRadio::MessagingRouter::Result;
-            smsSubmitReply = !phoneLinkPaused && !message.empty() && voiceLine.SendSms(message) == Result::Accepted ? 1 : 2;
+            const bool accepted = !phoneLinkPaused && !sim.isLocked() && !message.empty() &&
+                                  voiceLine.SendSms(message) == Result::Accepted;
+            smsSubmitReply = accepted ? 1 : 2;
         }
     }
-    if (phoneLinkPaused || !voiceLine.Linked()) return;
+    if (phoneLinkPaused || sim.isLocked() || !voiceLine.Linked()) return;
     if (phone.eciReceived() != eci && phone.lastEci() == 2012 && phone.lastEciFieldCount() == 1 &&
         guestVoiceSlot && phone.lastEciFields()[0] == guestVoiceSlot && voiceLine.Answer()) {
         rememberCoverCall(CoverCallKind::received, voiceLine.PeerNumber());
@@ -415,6 +428,7 @@ void Board::pollVoice() {
     if (voiceLine.State() != Call::Idle || !guestVoiceSlot) {
         const auto before = voiceLine.State();
         voiceLine.Poll(Time());
+        if (sim.isLocked()) voiceLine.HangUp();
         if (before != Call::Incoming && voiceLine.State() == Call::Incoming) closeCoverMenu();
         if (before == Call::Incoming && voiceLine.State() == Call::Idle)
             rememberCoverCall(CoverCallKind::missed, voiceLine.PeerNumber());
@@ -466,7 +480,7 @@ void Board::retrySms() {
 void Board::pollSms() {
     if (smsOffered && timerCycles >= smsRetryAt) retrySms();
     if (smsSubmitReply && phone.sendSmsSubmitResult(smsSubmitReply == 1)) smsSubmitReply = 0;
-    if (!voiceLine.Connected()) return;
+    if (!voiceLine.Connected() || sim.isLocked()) return;
     if (smsReady == 0 && phone.sendDataPhonePowered()) ++smsReady;
     else if (smsReady == 1 && phone.sendDataNetworkRegistered()) ++smsReady;
     if (smsReady != 2 || smsOffered || timerCycles < smsRetryAt) return;
@@ -950,6 +964,12 @@ void Board::setCoverKey(char key, bool pressed) {
     }
     if (coverKeys & bit) return;
     coverKeys |= bit;
+    if (coverPage == CoverPage::sim && sim.isLocked()) {
+        if (index == 12 && !coverCode.empty()) coverCode.pop_back();
+        else if (index < 10 && coverCode.size() < 8 &&
+                 sim.cardState() != frondRadio::SimLock::State::Blocked) coverCode += key;
+        return;
+    }
     if (coverPage != CoverPage::dial) {
         if (isE3g() && sim.isLocked() && coverPage == CoverPage::book) { closeCoverMenu(); return; }
         if (index == 12 && coverPage == CoverPage::book && !coverLength && !coverBook.empty()) {
@@ -965,6 +985,7 @@ void Board::setCoverKey(char key, bool pressed) {
 }
 
 void Board::closeCoverMenu() {
+    clearCoverCodes();
     coverPage = coverHelpFrom = CoverPage::dial;
     coverSelection = 0;
     coverCallIndex = 0;
@@ -993,6 +1014,7 @@ void Board::setCoverButton(CoverButton button, bool pressed) {
     if (coverButtons & bit) return;
     coverButtons |= bit;
 
+    if (button == CoverButton::help || button == CoverButton::right) clearCoverCodes();
     if (button == CoverButton::help) {
         if (coverPage == CoverPage::help) coverPage = coverHelpFrom;
         else {
@@ -1024,6 +1046,17 @@ void Board::setCoverButton(CoverButton button, bool pressed) {
             coverBook.erase(coverBook.begin() + coverCallIndex);
             coverCallIndex = 0;
             coverPage = CoverPage::book;
+        } else if (coverPage == CoverPage::sim && sim.isLocked()) {
+            if (sim.cardState() == frondRadio::SimLock::State::PukNeeded && coverPuk.empty()) {
+                if (coverCode.size() == frondRadio::VirtualSim::puk.size()) {
+                    coverPuk = coverCode;
+                    coverCode.clear();
+                }
+            } else if (coverCode.size() >= 4) {
+                if (coverPuk.empty()) sim.unlock(coverCode, {});
+                else sim.unlock(coverPuk, coverCode);
+                clearCoverCodes();
+            }
         } else if (coverPage == CoverPage::ring) {
             flushSpeaker();
             silent = !silent;
@@ -1070,7 +1103,7 @@ void Board::coverCall(bool end) {
         closeCoverMenu();
         return;
     }
-    if (phoneLinkPaused || !phonePowered || !voiceLine.Linked()) return;
+    if (phoneLinkPaused || !phonePowered || sim.isLocked() || !voiceLine.Linked()) return;
     if (end) {
         if (voiceLine.State() == Call::Idle) {
             coverDigits.fill(0);
@@ -1167,8 +1200,14 @@ std::array<uint8_t, Board::coverWidth * Board::coverHeight> Board::coverFrame() 
                 break;
             case CoverPage::sim:
                 text(1, 2, "SIM");
-                if (sim.isLocked()) text(1, 15, "PIN LOCK");
-                else if (!voiceLine.Connected()) text(1, 15, "NO LINE");
+                if (sim.cardState() == frondRadio::SimLock::State::Blocked) text(1, 15, "BLOCKED");
+                else if (sim.isLocked()) {
+                    const bool puk = sim.cardState() == frondRadio::SimLock::State::PukNeeded;
+                    text(1, 14, !coverPuk.empty() ? "NEW PIN" : puk ? "PUK" : "PIN");
+                    text(width - 9, 14, std::to_string(sim.tries()));
+                    text(1, 21, std::string(coverCode.size(), '*'));
+                    text(1, 31, "OK");
+                } else if (!voiceLine.Connected()) text(1, 15, "NO LINE");
                 else {
                     text(1, 14, frondRadio::VirtualSim::operatorName);
                     text(1, 21, frondRadio::VirtualSim::operatorCode);

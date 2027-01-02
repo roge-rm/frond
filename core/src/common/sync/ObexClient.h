@@ -88,6 +88,19 @@ struct ObexLinkError : std::runtime_error {
     const ObexLink::Status status;
 };
 
+// Throws unless the link's call is done.
+inline void CheckLink(const ObexLink::Transfer& result) {
+    const char* text = "The phone link failed.";
+    switch (result.status) {
+        case ObexLink::Status::done: return;
+        case ObexLink::Status::timeout: text = "The phone stopped answering."; break;
+        case ObexLink::Status::cancelled: text = "Cancelled."; break;
+        case ObexLink::Status::disconnected: text = "The phone was disconnected."; break;
+        case ObexLink::Status::failed: break;
+    }
+    throw ObexLinkError(result.status, result.error.empty() ? text : result.error);
+}
+
 // The phone answered a request with something other than success.
 struct ObexRefusal : std::runtime_error {
     explicit ObexRefusal(uint8_t status)
@@ -123,7 +136,7 @@ class ObexClient {
         if (state == State::connected) throw std::runtime_error("The phone is already connected.");
         if (state == State::closed) {
             spent = true;
-            Ready(link.Open(timeoutMs));
+            CheckLink(link.Open(timeoutMs));
             spent = false;
             state = State::open;
         }
@@ -193,6 +206,81 @@ class ObexClient {
         throw std::runtime_error("The phone sent too many OBEX packets.");
     }
 
+    // The calls below are for a files service (obexFilesTarget). Names are UTF-16, without folders. sent is called once
+    // the whole of a request that changes something may have gone out. If the call throws after that and it's no
+    // ObexRefusal, the phone may have done it.
+    using Sent = std::function<void()>;
+    enum class Folder { root, up, into, make };  // make also goes into it
+
+    void Go(Folder to, const std::u16string& name = {}, const Sent& sent = {}) {
+        Connected();
+        Packet request{0x85, 0, 0, uint8_t(to == Folder::up ? 3 : to == Folder::make ? 0 : 2), 0};
+        request.insert(request.end(), connection.begin(), connection.end());
+        if (to != Folder::up) Name(request, name);
+        Check(Exchange(std::move(request), to == Folder::make ? &sent : nullptr), 0xa0);
+    }
+
+    // The file in the current folder, in parts. False if take stopped it, and then the phone was told to as well.
+    bool GetFile(const std::u16string& name, const std::function<bool(const uint8_t*, size_t)>& take) {
+        Connected();
+        for (unsigned part = 0, empty = 0;; ++part) {
+            Packet request = Request(0x83);
+            if (!part) Name(request, name);
+            const auto response = Exchange(std::move(request));
+            const bool last = response.front() == 0xa0;
+            if (!last) Check(response, 0x90);
+            Packet body;
+            Parse([&] {
+                ForHeaders(response, 3, [&](uint8_t code, size_t off, size_t bytes) {
+                    if (code == 0x48 || code == 0x49) body.insert(body.end(), response.begin() + off, response.begin() + off + bytes);
+                });
+                if (body.empty() && ++empty > 64) throw std::runtime_error("The phone sent too many empty OBEX packets.");
+            });
+            if (!body.empty()) empty = 0;
+            if (!body.empty() && !take(body.data(), body.size())) {
+                if (!last) Abort();
+                return false;
+            }
+            if (last) return true;
+        }
+    }
+
+    // Sends a file to the current folder. give fills in the next part and returns its size, 0 at the end and -1 to stop.
+    // False if it did, and then the phone was told to drop what it got. A phone may replace a file of that name
+    // without a word. time is the file's, as 20060101T090004Z. Without it the Nokia 9300 writes a date in 2048.
+    bool PutFile(const std::u16string& name, const std::function<long(uint8_t*, size_t)>& give, const Sent& sent = {},
+                 std::string_view time = {}) {
+        Connected();
+        for (bool first = true;; first = false) {
+            Packet request = Request(0x02);
+            if (first) Name(request, name);
+            if (first && !time.empty()) Header(request, 0x44, reinterpret_cast<const uint8_t*>(time.data()), time.size());
+            if (request.size() + 3 >= maxOut) throw std::runtime_error("The name is too long for the phone.");
+            Packet part(std::min(maxOut, largestPart) - request.size() - 3);
+            const long count = give(part.data(), part.size());
+            if (count < 0 || size_t(count) > part.size()) {
+                if (!first) Abort();
+                return false;
+            }
+            if (!count) request[0] = 0x82;
+            Header(request, count ? 0x48 : 0x49, part.data(), size_t(count));
+            const auto response = Exchange(std::move(request), count ? nullptr : &sent);
+            Check(response, count ? 0x90 : 0xa0);
+            if (!count) return true;
+        }
+    }
+
+    // A file or folder in the current one. Some phones delete a folder with all that's in it.
+    void Delete(const std::u16string& name, const Sent& sent = {}) {
+        Connected();
+        Packet request = Request(0x82);
+        Name(request, name);
+        Check(Exchange(std::move(request), &sent), 0xa0);
+    }
+
+    // While on, every request that could change the phone throws before it reaches the link.
+    void SetReadOnly(bool on) { readOnly = on; }
+
     void Disconnect() {
         Connected();
         try {
@@ -221,6 +309,7 @@ class ObexClient {
    private:
     enum class State { closed, open, connected };  // open has the link ready but no OBEX connection
     static constexpr size_t maxReply = 1024;       // told to the phone, which counts the whole packet
+    static constexpr size_t largestPart = 16384;   // so a cancel doesn't wait long, whatever the phone takes
 
     ObexLink& link;
     const unsigned timeoutMs;
@@ -228,11 +317,12 @@ class ObexClient {
     bool spent = false;
     ObexLink::Transfer late;  // the failure that came along with a whole reply
     bool named = false;
+    bool readOnly = false;
     size_t maxOut = 1024;
     Packet connection;
 
     void Usable() const {
-        Ready(late);
+        CheckLink(late);
         if (spent) throw std::runtime_error("The phone link has to be opened again.");
     }
     void Connected() const {
@@ -243,7 +333,7 @@ class ObexClient {
     void CloseLink() {
         Usable();
         spent = true;
-        Ready(link.Close(timeoutMs));
+        CheckLink(link.Close(timeoutMs));
         spent = false;
         state = State::closed;
     }
@@ -262,7 +352,7 @@ class ObexClient {
         unsigned Left() const {
             if (!limited) return 0;
             const auto left = std::chrono::ceil<std::chrono::milliseconds>(end - Clock::now()).count();
-            if (left <= 0) Ready({ObexLink::Status::timeout, 0, {}});
+            if (left <= 0) CheckLink({ObexLink::Status::timeout, 0, {}});
             return unsigned(left);
         }
 
@@ -272,16 +362,12 @@ class ObexClient {
         const Clock::time_point end;
     };
 
-    static void Ready(const ObexLink::Transfer& result) {
-        const char* text = "The phone link failed.";
-        switch (result.status) {
-            case ObexLink::Status::done: return;
-            case ObexLink::Status::timeout: text = "The phone stopped answering."; break;
-            case ObexLink::Status::cancelled: text = "Cancelled."; break;
-            case ObexLink::Status::disconnected: text = "The phone was disconnected."; break;
-            case ObexLink::Status::failed: break;
-        }
-        throw ObexLinkError(result.status, result.error.empty() ? text : result.error);
+    // Ends a Get or Put that isn't done.
+    void Abort() {
+        const auto response = Exchange(Request(0xff));
+        if (response.front() == 0xa0) return;
+        spent = true;
+        throw ObexRefusal(response.front());
     }
 
     Packet Request(uint8_t opcode) const {
@@ -293,6 +379,11 @@ class ObexClient {
     Packet Exchange(Packet request, const std::function<void()>* transmitted = nullptr) {
         Usable();
         if (request.size() > 0xffff) throw std::runtime_error("The OBEX request is too long.");
+        if (readOnly) {
+            const auto op = request[0] & 0x7f;
+            const bool reads = op == 0 || op == 1 || op == 3 || op == 0x7f || (op == 5 && (request[3] & 2));
+            if (!reads) throw std::logic_error("The phone is open for reading only.");
+        }
         request[1] = request.size() >> 8;
         request[2] = request.size();
         spent = true;
@@ -303,8 +394,8 @@ class ObexClient {
             sent += std::min(result.size, left);
             // All of it may be out even when the link reports a failure.
             if (sent == request.size() && transmitted && *transmitted) (*transmitted)();
-            Ready(result);
-            if (!result.size || result.size > left) Ready({ObexLink::Status::failed, 0, {}});
+            CheckLink(result);
+            if (!result.size || result.size > left) CheckLink({ObexLink::Status::failed, 0, {}});
         }
 
         Packet response;
@@ -313,10 +404,10 @@ class ObexClient {
         while (!Whole(response)) {
             std::array<uint8_t, ObexLink::receiveCapacity> bytes;
             result = link.Receive(bytes.data(), bytes.size(), receiving.Left());
-            if (result.size > bytes.size()) Ready({ObexLink::Status::failed, 0, {}});
+            if (result.size > bytes.size()) CheckLink({ObexLink::Status::failed, 0, {}});
             response.insert(response.end(), bytes.begin(), bytes.begin() + result.size);
             // A reply that is all here still answers its request.
-            if (!Whole(response)) Ready(result);
+            if (!Whole(response)) CheckLink(result);
         }
         if (response.size() != Read16(response, 1)) throw std::runtime_error("Invalid OBEX packet length.");
         // Running out of time as the reply came in does no harm.
@@ -345,6 +436,13 @@ class ObexClient {
         const size_t total = size + 3;
         packet.insert(packet.end(), {id, uint8_t(total >> 8), uint8_t(total)});
         if (size) packet.insert(packet.end(), bytes, bytes + size);
+    }
+
+    static void Name(Packet& packet, const std::u16string& name) {
+        Packet value;
+        for (const auto unit : name) value.insert(value.end(), {uint8_t(unit >> 8), uint8_t(unit)});
+        if (!name.empty()) value.insert(value.end(), 2, 0);
+        Header(packet, 0x01, value.data(), value.size());
     }
 
     static void Type(Packet& packet, std::string_view type) {

@@ -591,6 +591,24 @@ A deletion on the phone leaves the profile's record alone until `PhonePimSetup::
 
 Give `deviceKey` the result of `PhonePairingKey` for the phone's device ID or its serial, and use the same one every time. If both are empty, make up a key for each phone the user adds. Don't use the model name.
 
+A P800, P900 or P910i on its desk stand or cable uses an `MRouterLink` from `core/src/common/sync` in place of the `ObexLink`. Open the serial port with 8N1, RTS/CTS flow control and DTR on. The speed of a real phone isn't confirmed yet, so make it a setting. On the phone, turn on **Control panel → Connections → Cable → PC connect**. `MRouterClient::Connect` waits for the phone and `IdentifyMRouter` lists its services and stores. Both only read, but the phone writes files of its own when it connects. Then make a `PhonePimSession` with the client. Every sync adds settings with the name in `PhonePimSetup::remoteSync` to the phone's Remote sync, also a receive-only one. The phone only says its model, ID and formats during a sync, so keep `Phone()` from the first one and pass it to later sessions. Make up a `deviceKey` for each phone, as the P900's ID is too short for `PhonePairingKey`. Until then all stores are receive only. Call `Serve` while the connection is idle and `Close` at the end.
+
+`PhoneFileSession` in `core/src/common/device` has the files of the same phones. Give it an `ObexClient` that isn't connected, on the phone's files interface, or a connected `MRouterClient`. It's read-only unless you open it with `Access::readWrite`. Opening asks the phone what it offers, so check `Usable()` and `Can()` after that. `Opened()` says why it didn't work.
+
+| | Nokia 9300, 9300i and 9500 over USB | Sony Ericsson P800, P900 and P910i over the cable |
+| --- | --- | --- |
+| `Volumes`, `List`, `Stat`, `Read` | Yes, without the folders the phone hides | Yes |
+| `Write` | Yes, straight to the file's name. The phone keeps the old file until the new one is whole | Yes, to a temporary name in `System\Temp` that is renamed at the end |
+| `MakeFolder`, `Remove` | Yes | Yes |
+| `Rename` | No | Yes |
+| `Install` | No. Upload the .sis and open it on the phone | Yes, a .sis of Symbian 6 or 7 |
+
+`Write` refuses a name that's taken unless the mode is `replace`. On a Nokia `Write` also asks for the file itself first, as the phone doesn't list hidden ones, and refuses in both modes if there is one or the phone won't say. `Remove` refuses a folder with something in it. On a volume with `removesUnlisted` the folder may hold files that the phone doesn't list, and they go too, so ask the user before that. A listing with names that can't be read is `incomplete` and has the rest. After a cut or a cancel `incomplete` means that something may be left on the phone, with its path, and `uncertain` that the last step went out and wasn't confirmed. Look at the phone before you try an uncertain call again.
+
+`Install` needs `JobControl::prompt`, as the phone's installer puts its questions there, like whether to replace an installed app. Progress is `waitingForUser` for each. Call `Serve` on the client while the user thinks. Once the user agreed to install, `Cancel` only answers no to what's asked after that, or lets it finish. Cancel the link to end it at once, and the answer is then `uncertain`. It's that too if the phone's installer stops once it has begun to work, as it doesn't say whether it took everything back. The app that was being replaced may be gone by then.
+
+`Cancel` works from any thread and ends other calls at the next packet. The session can go on after `ClearCancel`. If the phone doesn't answer any more it takes until the client's time limit, so cancel the link too if that's too long.
+
 ### Nokia 9300
 
 Pass the stock `.c01` file with `--device nokia-9300` for 05.22, or `--device nokia-9300i` or `--device nokia-9500` with the model’s own 06.27 set. Supply the matching flash files with `--nokia-language FILE` and `--nokia-user FILE`. Saved machines include the firmware.

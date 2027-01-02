@@ -104,12 +104,15 @@ SOURCE_CXX = 						\
 	device/ZaurusDevice.cpp \
 	device/CasioDevice.cpp \
 	device/SymbianDevice.cpp \
+	device/PhoneFileSession.cpp \
 	device/WindowsMobileDevice.cpp \
 	device/WindowsMobilePim.cpp \
 	device/PalmPim.cpp \
 	device/PocketOutlookPim.cpp \
 	device/PalmDevice.cpp \
 	sync/PhoneBackup.cpp \
+	sync/ConSvrSync.cpp \
+	sync/MRouterPhone.cpp \
 	sync/SyncMl.cpp \
 	sync/SyncMlDoc.cpp \
 	sync/SyncMlWbxml.cpp \
