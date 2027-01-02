@@ -391,6 +391,7 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
     inputs.file(File(common, "plp/PlpLink.h"))
     inputs.file(h4350Jni)
     inputs.files(x51vJni, File(common, "x51v_image.h"), File(common, "x51v_image.cpp"))
+    inputs.files(File(common, "axim_updater.h"), File(common, "axim_updater.cpp"))
     inputs.files(newtonJni, File(common, "newton_image.h"), File(common, "newton_image.cpp"))
     inputs.files(jornadaJni, jornadaSources, jornadaImages.map { File(common, "$it.h") })
     inputs.files(magiccapJni, File(common, "magiccap_image.h"), File(common, "magiccap_image.cpp"))
@@ -442,7 +443,7 @@ val buildHostStorage = tasks.register<Exec>("buildHostStorage") {
         "-I\"$jdk/include\" -I\"$jdk/include/linux\" -I\"$common\" -I\"$uarm\" " +
         "-I\"$printing\" \"$printJni\" \"$jni\" \"$zaurusJni\" \"$h4350Jni\" \"$zaurusNand\" $zaurusSources " +
         "-I\"$common/sync/vendor/arduinojson\" \"$treoMessagingJni\" \"$tungstenRomJni\" " +
-        "\"$clieJni\" \"$x51vJni\" \"$common/x51v_image.cpp\" \"$jornadaJni\" " +
+        "\"$clieJni\" \"$x51vJni\" \"$common/x51v_image.cpp\" \"$common/axim_updater.cpp\" \"$jornadaJni\" " +
         "\"$magiccapJni\" \"$common/magiccap_image.cpp\" \"$communicatorJni\" \"$p900Jni\" \"$common/p900_image.cpp\" " +
         "\"$common/nokia_s80_image.cpp\" \"$common/nokia_e90_image.cpp\" \"$newtonJni\" \"$common/newton_image.cpp\" \"$rx5915Jni\" \"$uarm/rx5915_image.cpp\" " +
         (messagingSources + clieSources + jornadaSources).joinToString(" ") { "\"$it\"" } + " " +

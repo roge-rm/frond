@@ -46,6 +46,7 @@ SOURCE_CXX = 						\
 	sync/NewtonSync.cpp \
 	newton_image.cpp \
 	x51v_image.cpp \
+	axim_updater.cpp \
 	p900_image.cpp \
 	be300_image.cpp \
 	nokia_s80_image.cpp \

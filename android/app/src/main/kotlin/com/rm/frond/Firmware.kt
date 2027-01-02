@@ -113,8 +113,10 @@ object Firmware {
     private const val X51V_DISK_BYTES = 40L shl 20
     private val X51V_DISK_MAGIC = "MSFLSH50".encodeToByteArray()
     private const val X51V_MAX_IMAGE_BYTES = 48L shl 20
-    private const val X51V_CHOOSE = "Choose a full Dell Axim X51v disk image (.nb0 or ZIP)."
-    private const val X51V_UPDATER = "Use the Axim X51v SD flash image (.nb0 or ZIP) or a full FrondCeDump image."
+    private const val X51V_UPDATER_IMG_BYTES = 0x201202L + X51V_DISK_BYTES
+    private val EXE_MAGIC = "MZ".encodeToByteArray()
+    private const val X51V_CHOOSE = "Choose a full Dell Axim X51v disk image (.nb0 or ZIP) or Dell's updater."
+    private const val X51V_UPDATER = "This Dell updater is damaged or isn't for the Axim X51v."
     private const val X51V_OTHER = "This Axim X51v image needs Allow unsupported ROMs in Settings."
 
     // Import and native start validate the image. Readiness only reads the stored header.
@@ -122,13 +124,15 @@ object Firmware {
         val size = file.length()
         if (size !in 4..X51V_MAX_IMAGE_BYTES) return false
         if (startsWith(file, ZIP_MAGIC)) return true
+        // The updater IMG or EXE, which the core turns into the disk at start.
+        if (size == X51V_UPDATER_IMG_BYTES || startsWith(file, EXE_MAGIC)) return X51vFirmwareNative.isCandidate(file.path)
         return (size == X51V_DISK_BYTES || (anyFirmware && size < X51V_DISK_BYTES)) &&
             startsWith(file, X51V_DISK_MAGIC, 512) && X51vFirmwareNative.isCandidate(file.path)
     }
 
     private fun x51vStatus(file: File): X51vFirmwareNative.Status = when {
         file.length() in 4..X51V_MAX_IMAGE_BYTES &&
-            (file.length() >= (32L shl 20) || startsWith(file, ZIP_MAGIC) || startsWith(file, X51V_DISK_MAGIC, 512)) ->
+            (file.length() >= (32L shl 20) || startsWith(file, ZIP_MAGIC) || startsWith(file, EXE_MAGIC) || startsWith(file, X51V_DISK_MAGIC, 512)) ->
             X51vFirmwareNative.inspect(file)
         else -> X51vFirmwareNative.Status.UNRELATED
     }
