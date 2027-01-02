@@ -106,14 +106,19 @@ void Tsc2101::SetHeadset(bool in) {
 
 void Tsc2101::SetQueue(AudioQueue* newQueue) {
     if (queue == newQueue) return;
-    if (queue) Boundary();
+    // The first attach after a load keeps the restored resampler phase.
+    if (queue) {
+        Boundary();
+        audioQueueClear(queue);
+    }
     queue = newQueue;
     if (queue) audioQueueClear(queue);
 }
 
+// The guest stopped or changed its stream. What it already sent still plays.
 void Tsc2101::Boundary() {
     resampler = {};
-    if (queue) audioQueueClear(queue);
+    if (queue) audioQueueEnd(queue);
 }
 
 uint_fast16_t Tsc2101::Transfer(void* context, uint_fast8_t bits, uint_fast16_t value) {

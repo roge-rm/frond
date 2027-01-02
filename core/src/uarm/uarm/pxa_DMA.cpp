@@ -187,7 +187,9 @@ static bool pxaDmaPrvChannelCheckForEnd(
     if (!pxaDmaPrvChannelRunning(dma, ch))  // stopped? not much to do...
         return false;
 
-    if (!(ch->CR & 0x1fff)) {
+    // A descriptor with no data ends as soon as it's fetched, so its end interrupt joins the one before it. WM5's
+    // wavedev puts one after each buffer and counts interrupts. The limit is for a ring with no data at all.
+    for (unsigned ended = 0; ended < 16 && pxaDmaPrvChannelRunning(dma, ch) && !(ch->CR & 0x1fff); ++ended) {
         // fprintf(stderr, "channel %u ran out of data\n", channel);
 
         if (ch->CR & 0x00200000ul) {  // end irq requested?

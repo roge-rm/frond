@@ -42,6 +42,7 @@ struct AudioQueueState {
     size_t pendingSamples;
     uint64_t generation;
     uint64_t committed;  // frames pushed so far, as AudioQueueAccounting
+    bool ended;          // audioQueueEnd since the last frame
 };
 
 // A clear marks a discontinuity; consumers must re-prime for the new stream.
@@ -50,5 +51,7 @@ AudioQueueState audioQueueGetState(struct AudioQueue* audioQueue);
 size_t audioQueuePopChunkIfGeneration(struct AudioQueue* audioQueue, uint32_t* destination,
                                      size_t count, uint64_t generation, AudioQueueSpan* span = nullptr);
 void audioQueueClear(struct AudioQueue* audioQueue);
+// The guest's stream stopped: the host plays what's queued now, without waiting for more. The next push ends this.
+void audioQueueEnd(struct AudioQueue* audioQueue);
 
 #endif  //  _AUDIO_QUEUE_H_

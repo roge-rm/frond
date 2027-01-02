@@ -33,14 +33,19 @@ class Wm8750 {
 
     void SetQueue(AudioQueue* newQueue) {
         if (queue == newQueue) return;
-        if (queue) Boundary();
+        // The first attach after a load keeps the restored resampler phase.
+        if (queue) {
+            Boundary();
+            audioQueueClear(queue);
+        }
         queue = newQueue;
         if (queue) audioQueueClear(queue);
     }
 
+    // The guest stopped or changed its stream. What it already sent still plays.
     void Boundary() {
         resampler = {};
-        if (queue) audioQueueClear(queue);
+        if (queue) audioQueueEnd(queue);
     }
 
     void Output(uint32_t frame, bool playing, bool msbJustified, uint32_t numerator,
