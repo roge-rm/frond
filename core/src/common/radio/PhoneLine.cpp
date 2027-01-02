@@ -9,9 +9,10 @@ namespace frondRadio {
 bool PhoneLine::SetMessaging(std::shared_ptr<MessagingRouter> router, std::string_view value,
                              MessagingCapabilities enabled) {
     if (!router || !messaging.Bind(std::move(router), value, enabled)) return false;
-    if (routed) RestartSms();
+    if (routed && !routed->restored) RestartSms();
     else nextMessagePoll = 0;
-    pendingReceipt.reset();
+    if (pendingReceipt && (!pendingReceipt->restored || pendingReceipt->number != messaging.Number()))
+        pendingReceipt.reset();
     return true;
 }
 
@@ -35,9 +36,10 @@ std::optional<std::vector<uint8_t>> PhoneLine::PendingSms(uint64_t now) {
     auto delivery = messaging.Pending();
     if (!delivery) return {};
     offered = true;
-    routed = delivery->id;
+    routed = RoutedSms{std::string(messaging.Number()), delivery->id, delivery->pdu};
     // A receipt can fail while the database is busy. Retry it without redelivering the message.
-    if (pendingReceipt == routed) {
+    if (pendingReceipt && pendingReceipt->number == routed->number &&
+        pendingReceipt->id == routed->id && pendingReceipt->pdu == routed->pdu) {
         AcceptSms();
         return {};
     }
@@ -49,12 +51,20 @@ void PhoneLine::AcceptSms() {
     if (!offered) return;
     offered = false;
     if (routed) {
-        pendingReceipt = routed;
+        pendingReceipt = std::move(routed);
         routed.reset();
-        if (!messaging.Acknowledge(*pendingReceipt)) return;
+        // A restored ID could belong to a different mailbox. PendingSms
+        // checks the destination and complete PDU against the live queue first.
+        if (pendingReceipt->restored || !messaging.Acknowledge(pendingReceipt->id)) return;
         pendingReceipt.reset();
     } else if (!inbox.empty()) inbox.pop_front();
     RestartSms();
+}
+
+void PhoneLine::RejectSms() {
+    if (!offered) return;
+    if (!routed) AcceptSms();
+    else if (routed->restored || messaging.Reject(routed->id)) RestartSms();
 }
 
 bool PhoneLine::Dial(std::string_view dialled, uint64_t now) {

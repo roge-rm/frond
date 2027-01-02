@@ -297,8 +297,17 @@ namespace {
     }
 
     // On a Memory Stick device the card store holds the stick, so the SD commands refuse.
+    bool refuseColdMmcChange(SoC& soc) {
+        const auto device = soc.GetDeviceType();
+        if (device != deviceTypeNokia9110 && device != deviceTypeNokia9110i) return false;
+        cout << "Nokia 9110 MMC is attached when the emulator starts." << endl;
+        return true;
+    }
+
     bool refuseSd(void* context) {
-        if (!static_cast<commands::Context*>(context)->soc->GetMemoryStick()) return false;
+        auto& soc = *static_cast<commands::Context*>(context)->soc;
+        if (refuseColdMmcChange(soc)) return true;
+        if (!soc.GetMemoryStick()) return false;
         cout << "This device has no SD slot." << endl;
         return true;
     }
@@ -347,6 +356,7 @@ namespace {
     void CmdTakeOut(vector<string> args, cli::CommandEnvironment& env, void* context, bool stick) {
         if (!args.empty()) return env.PrintUsage();
         auto ctx = reinterpret_cast<commands::Context*>(context);
+        if (!stick && refuseColdMmcChange(*ctx->soc)) return;
         auto* ms = memoryStick(ctx);
         frondNative::CardIdentity identity{};
         bool protect = false;
@@ -374,6 +384,7 @@ namespace {
         auto ctx = reinterpret_cast<commands::Context*>(context);
         auto* ms = memoryStick(ctx);
         const auto device = ctx->soc->GetDeviceType();
+        if (!stick && refuseColdMmcChange(*ctx->soc)) return;
         frondNative::SdResult result;
         if (stick) {
             result = frondNative::putInMs(ctx->sessionFolder, ms, device, identity, protect);

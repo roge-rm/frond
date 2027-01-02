@@ -1,15 +1,15 @@
 #ifndef FROND_MODEM_LINE_SWITCH_H
 #define FROND_MODEM_LINE_SWITCH_H
 
-// Where a modem call goes. A number ending in the HotSync number reaches a PipeLine, raw bytes
-// the core passes to a host link for pilot-link (Modem Sync); any other number reaches the
-// data line (the PPP server). Single-threaded, on the modem's clock.
+// Route modem calls to the data line or a raw byte peer. HotSync matches its dial suffix,
+// while a configured terminal line matches its exact number. Runs on the modem's thread.
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <string>
+#include <utility>
 
 #include "HayesModem.h"
 
@@ -30,6 +30,7 @@ class PipeLine : public ModemLine {
     void SetReachable(bool on) { reachable = on; }
     bool Reachable() const { return reachable; }
     bool InCall() const { return inCall; }
+    bool Route(const std::string&) override { return reachable; }
     // The far end went away during the call: the modem reports NO CARRIER once the bytes it
     // sent before going have reached the guest, or after kDrainStallNs with none taken.
     void PeerGone() { carrier = false; }
@@ -89,21 +90,20 @@ class PipeLine : public ModemLine {
 // Picks the far end when a number is dialled and passes the call to it.
 class LineSwitch : public ModemLine {
    public:
-    LineSwitch(ModemLine& data, PipeLine& hotsync) : data(data), hotsync(hotsync) {}
+    LineSwitch(ModemLine& data, PipeLine& hotsync) : data(data), alternate(&hotsync) {}
+    LineSwitch(ModemLine& data, ModemLine* alternate, std::string exactNumber)
+        : data(data), alternate(alternate), exactNumber(std::move(exactNumber)) {}
 
     static bool IsHotSync(const std::string& digits) {
         const std::string number = kHotSyncNumber;
         return digits.size() >= number.size() && digits.compare(digits.size() - number.size(), number.size(), number) == 0;
     }
-    bool HotSyncCall() const { return active == &hotsync; }
+    bool HotSyncCall() const { return active == alternate; }
 
     bool Route(const std::string& digits) override {
-        if (IsHotSync(digits)) {
-            active = &hotsync;
-            return hotsync.Reachable();
-        }
-        active = &data;
-        return data.Route(digits);
+        active = alternate && (exactNumber.empty() ? IsHotSync(digits) : digits == exactNumber)
+            ? alternate : &data;
+        return active->Route(digits);
     }
     void Answer(uint64_t now) override { active->Answer(now); }
     void HangUp() override { active->HangUp(); }
@@ -114,7 +114,8 @@ class LineSwitch : public ModemLine {
 
    private:
     ModemLine& data;
-    PipeLine& hotsync;
+    ModemLine* alternate;
+    std::string exactNumber;
     ModemLine* active{&data};
 };
 

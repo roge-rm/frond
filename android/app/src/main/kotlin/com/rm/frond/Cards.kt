@@ -126,7 +126,11 @@ object Cards {
         val swap: Boolean = false, // the slot changed since the last save
     )
 
-    fun internalSlot(dir: File, n: Int): Boolean = n == 1 && Device.byId(sessionFile(dir)?.let(Sessions::deviceIdOf))?.maemoInternalStorage == true
+    // The 9110 archive keeps the MMC controller state for the saved card identity.
+    fun internalSlot(dir: File, n: Int): Boolean {
+        val device = Device.byId(sessionFile(dir)?.let(Sessions::deviceIdOf))
+        return if (n == 1) device?.maemoInternalStorage == true else device?.nokiaGeosMmc == true
+    }
 
     fun readSlot(machineDir: File, n: Int = 0): Slot = if (internalSlot(machineDir, n)) Slot() else try {
         val o = JSONObject(File(machineDir, slotFile(n)).readText())
@@ -162,7 +166,8 @@ object Cards {
     fun newIdentity(): ByteArray = hex(ByteArray(16).also { random.nextBytes(it) }).toByteArray(Charsets.US_ASCII)
 
     fun cardFileIn(dir: File, n: Int = 0): String? =
-        if (n == 0) cardFiles.firstOrNull { File(dir, it).isFile } else "sd2.frondsd".takeIf { !internalSlot(dir, n) && File(dir, it).isFile }
+        if (n == 0) cardFiles.firstOrNull { File(dir, it).isFile }?.takeUnless { internalSlot(dir, n) }
+        else "sd2.frondsd".takeIf { File(dir, it).isFile && !internalSlot(dir, n) }
 
     // ---- What the .frond and the card files say ----
 
@@ -669,7 +674,8 @@ object Cards {
             if (version < 7L && !linkedSession(frond)) continue
             for (n in 0 until SLOTS) {
                 if (internalSlot(dir, n)) {
-                    if (File(dir, "sd2.frondsd").isFile) File(dir, slotFile(n)).delete()
+                    val cardFile = if (n == 0) "sd.frondsd" else "sd2.frondsd"
+                    if (File(dir, cardFile).isFile) File(dir, slotFile(n)).delete()
                     continue
                 }
                 val slot = readSlot(dir, n)

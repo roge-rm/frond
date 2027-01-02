@@ -221,13 +221,29 @@ class SdCard(private val context: Context, private val link: ControlLink, privat
     // Writes the ejected card's image to a picked document. frond-68k writes a card file
     // (.frondsd or .frondms), only to a new file.
     fun exportImage(to: Uri) {
+        val document = ExportDocument(context.contentResolver, to)
+        document.cleanup { exportImage(document) }
+    }
+
+    private fun copyOut(document: ExportDocument, file: File) = cardErrors { document.copy(file) { cancelled } }
+
+    private fun cardErrors(work: () -> Unit) {
+        try {
+            work()
+        } catch (e: ExportCancelled) {
+            throw Failed("File transfer cancelled.", "cancelled")
+        } catch (e: ExportUnopened) {
+            throw Failed(e.message!!)
+        }
+    }
+
+    private fun exportImage(document: ExportDocument) {
         folder.mkdirs()
         val image = File(folder, if (!m68k) "export.img" else if (memoryStick) "export.frondms" else "export.frondsd")
         image.delete()
         try {
             run(command("export"), if (m68k) Cards.quotePath(image.absolutePath) else image.path)
-            val output = context.contentResolver.openOutputStream(to, "wt") ?: throw Failed("Couldn't write there.")
-            output.use { o -> image.inputStream().use { it.copyTo(o, 1 shl 20) } }
+            copyOut(document, image)
         } finally {
             image.delete()
         }
@@ -454,8 +470,12 @@ class SdCard(private val context: Context, private val link: ControlLink, privat
     }
 
     fun exportFile(entry: FatImage.Entry, to: Uri) {
-        val output = context.contentResolver.openOutputStream(to, "wt") ?: throw Failed("Couldn't write there.")
-        output.use { o -> read { it.read(entry, o) } }
+        val document = ExportDocument(context.contentResolver, to)
+        document.cleanup {
+            cardErrors {
+                document.write(context.cacheDir, expected = entry.size, cancelled = { cancelled }) { o -> read { it.read(entry, o) } }
+            }
+        }
     }
 
     // Closes the card file and puts the card back in the Palm (ejected again if it was out). The

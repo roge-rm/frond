@@ -2,7 +2,7 @@
 #define FROND_IR_KEYBOARD_MAPPING_H
 #include <SDL.h>
 // Physical positions follow the Palm Universal Wireless Keyboard's US layout.
-inline uint8_t irKeyboardCode(SDL_Scancode key) {
+inline uint8_t irKeyboardCode(SDL_Scancode key, bool sharedShift = false) {
     switch (key) {
         case SDL_SCANCODE_GRAVE: return 0x0e;
         case SDL_SCANCODE_1: return 0x16;
@@ -56,7 +56,7 @@ inline uint8_t irKeyboardCode(SDL_Scancode key) {
         case SDL_SCANCODE_COMMA: return 0x48;
         case SDL_SCANCODE_PERIOD: return 0x49;
         case SDL_SCANCODE_UP: return 0x28;
-        case SDL_SCANCODE_RSHIFT: return 0x59;
+        case SDL_SCANCODE_RSHIFT: return sharedShift ? 0x12 : 0x59;
         case SDL_SCANCODE_SLASH: return 0x4a;
         case SDL_SCANCODE_LCTRL: return 0x14;
         case SDL_SCANCODE_LALT: return 0x02;

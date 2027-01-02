@@ -162,10 +162,11 @@ void IrLap::Discovery(const Bytes& frame, uint64_t now) {
         unsigned mix = 0;
         for (const uint8_t b : source) mix = mix * 31 + b;
         for (const uint8_t b : options.address) mix = mix * 31 + b;
-        ourSlot = int(mix % unsigned(slots));
+        const unsigned usableSlots = slots - (options.avoidFinalDiscoverySlot && slots > 1);
+        ourSlot = int(mix % usableSlots);
     }
     lastSlot = slot;
-    if (answered || slot < ourSlot) return;
+    if (answered || slot < ourSlot || (options.avoidFinalDiscoverySlot && slots > 1 && slot == slots - 1)) return;
     answered = true;
     ++stats.xidReplies;
     Bytes reply{broadcast, xidResponse, 0x01};

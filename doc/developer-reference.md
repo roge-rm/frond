@@ -616,6 +616,35 @@ Contacts map title, names, company, job title, web page, notes, birthday, both a
 | --- | --- | --- |
 | `ipaq-battery-door` | None to read, `open` or `closed` to set | `battery-door` with the current switch position. It is kept in the session and survives both resets. |
 
+### Nokia 9110 and 9110i
+
+The control socket command `geos-lid` returns `open` or `closed`. Send `open` or `closed` as its argument to change the lid position. The `geos-lid` event reports the new position.
+
+Use `--irda pty`, `--irda tcp:PORT` or `--irda unix:PATH` to attach a raw SIR peer. The same modes are available through `irda-mode`. Open System > Infrared activation on the Nokia and choose Activate before the peer starts discovery. `irda-stats` reports power, baud and byte counts. A reset drops the peer. Reconnect to the same socket after the reset. A session reopen takes its infrared route from the new launch.
+
+Use `--nokia-phone-peer test` to connect the 9110 or 9110i to Frond's test phone at `+12025550102`. The test phone answers outgoing calls and replies to short SMS messages. To connect two runner instances on the same host, use `--nokia-phone-peer 49001:49002` on one and `--nokia-phone-peer 49002:49001` on the other. The lower port gets `+12025550101`, and the higher gets `+12025550102`. Two linked Nokia runners can place and answer virtual calls and exchange single SMS messages in the supported subset of the GSM default alphabet. The Telephone app handles incoming calls with the lid open. Call audio is unavailable. Supply the option again when reopening a saved machine.
+
+Use `--nokia-csd` to enable the 9110 or 9110i circuit-switched data modem at startup. Over the control socket, use `network-mode internet` to enable it and `network-mode disabled` to drop the connection. Define a dial-up Internet access point in GEOS with a data call, a dial number and scriptless PPP. The virtual line connects to Frond's network backend at 9600 bps. An open data call drops on reset or session reopen. Use the same flag when reopening a Nokia data session. Without it, Frond keeps the fax modem local and does not route data calls to the host network.
+
+Saved Nokia GEOS machines put fax pages in the Messaging Centre. Use `--nokia-fax-output` with an absolute folder to override where the runner saves TIFF pages. The fax modem works with network disabled and keeps calls inside Frond. Use `--nokia-fax-input` to offer the guest a local raw Group 3 page.
+
+Use `--battery 'level 25 charging'` on the standalone runner to drive the stock Nokia battery bars and charging animation. The host setting drives the indicator over the phone link. The core uses the stock unknown-voltage value for this control.
+
+Run `frond MACHINE_FOLDER --nokia-mmc-change IMAGE` to attach a raw MMC to a stopped machine. Use `empty` to remove a card. When a card is already attached, give `--nokia-mmc-keep NEW_FOLDER` to export it to `mmc.img` before the change. The core opens the original card and board first, then saves a cold-boot state with the change.
+
+Run `frond SAVED_MACHINE --pccom-list-drives` with a Nokia 9110 or 9110i saved at Desk to print the stock drive list. The runner opens the cable, requests the listing and releases the cable.
+Use `--pccom-list 'B:\NOKIA\DOCUMENT\*.*'` to list a directory using its DOS path. The listing shows the DOS filenames and their GEOS names. Use `--pccom-get 'B:\NOKIA\DOCUMENT\OWN_TEXT.000\NOTE.000' NEW.000` to read one file. The runner writes a new host file after a complete transfer.
+
+Repeat `--pccom-file FILE` to load up to 128 explicitly selected files under `C:\NSERVER` on the stock cable installer. Use unique DOS 8.3 names made up of letters, digits, underscores and hyphens. The share holds a read-only copy of up to 16 MiB in memory for the life of the runner. Its files and connection state are absent from saves.
+
+Add `--pccom-ir` to `--pccom-file FILE` on the 9000 or 9000i to offer the share over infrared. In **System → File transfer**, leave Infrared selected, connect to the PC and open `C:\NSERVER`.
+
+Use `--pccom-contacts NEW.txt` on the 9000 and 9000i with the stock Contacts import/export app. Choose Cable and Export, then choose a destination in the virtual `C:\NSERVER` folder. Frond saves the completed Contacts text to the new host file.
+
+Use `--pccom-backup NEW.zip` for the passive cable backup in stock Backup/Restore. The receiver stages a bounded virtual DOS tree at `C:\\NSERVER\\BACKUP`. The stock English 6.08 and 7.04 completion remark `Backup is complete.` publishes a new ZIP. The output contains the backed-up files and directory data. Capture and installation staging use separate runs. Use `--pccom-restore BACKUP.zip` to present a Frond backup as a read-only virtual DOS tree to the stock Restore command. Choose one cable operation per runner.
+
+The development tool `nokia-geos-note.py` reads simple GEOS Notes. Run `python3 dev/tools/nokia-geos-note.py BACKUP.zip --member BACKUP/OWN_TEXT.000/NOTE.000` prints a supported Note from a cable backup. Add `--replace OLD NEW --output EDITED.zip` to write a separate backup with an equal-length replacement body. Use the stock restore workflow on that copy. This handles simple single-line ASCII Notes and preserves the rest of the Note and backup data.
+
 ### Sharp Zaurus
 
 The positional firmware argument accepts a Sharp NAND backup. Use the matching device ID, such as `--device sharp-zaurus-sl-c3100`. For setup and media see [Using Frond](using-frond.md#sharp-zaurus-sl-c3000). These commands use the same replies on desktop and Android.
@@ -833,7 +862,7 @@ The per-machine settings file `<name>.frond.settings.json` has `infrared`, `seri
 | --- | --- |
 | `infrared`, `serial` | `off`, `pty`, `tcp:PORT`, `link:local` (This computer, desktop), `link:ID` |
 | `infrared` | also `phone` on a device with the `irPhone` capability: the desktop passes `--irda phone`, Android sends `irda-mode phone` once the core answers and opens no link |
-| `infrared` | also `printer` on any device with infrared: the desktop passes `--irda printer`, Android sends `irda-mode printer` once the core answers and opens no link. Both poll `irprinter status` every second while it is the choice |
+| `infrared` | also `printer` on devices with infrared printing: the desktop passes `--irda printer`, Android sends `irda-mode printer` once the core answers and opens no link. Both poll `irprinter status` every second while it is the choice |
 | `infrared` | also `sync` (IR HotSync) on a HotSync device with infrared: the desktop passes `--irda sync`, Android sends `irda-mode sync` once the core answers and opens no link |
 | `serial` | `modem` on a device with the `modem` capability and `ppp` for direct PPP on 68k serial ports. Android sends the mode once the core answers. |
 | `usb` | `off`, `pty`, `tcp:PORT` |
@@ -1064,7 +1093,7 @@ Dial plan: the default plan is empty, so every number connects. `HayesModem::Opt
 
 IR phone details: it answers discovery in a random slot as "IrCOMM" (hints PDA and IrCOMM), takes SNRM with up to 115200 baud, window 1 and 512 byte frames, answers at the guest's own minimum turnaround, and serves `IrDA:IrCOMM` and `IrDA:IrLMP` in IAS. IrCOMM is 9-wire cooked, 3-wire cooked or raw, and the modem is powered while IrCOMM is open. `irda-stats` gives `frames_in= frames_out= bad= connects= resent= timeouts=`.
 
-IR printer details: `irda-mode printer` (or `--irda printer`) on any device with infrared puts an IrDA printer on the port, "Frond Printer" with the printer and IrCOMM hints. It serves IrLPT (IAS class `IrLPT`, IrLMP LSAP 4, what PrintBoy uses) and IrCOMM. Each connection is a job, ended by the guest's LM disconnect, IrLAP DISC or its disconnect time; finished jobs are held until `irprinter save` or `clear`. A load or reset drops a job still coming in. An overflowing job gets an LM disconnect on IrLPT or IrCOMM. The desktop and Android reuse the USB printer's job handling for it (`PrinterPanel` and `PrintJob`, `PrintJobs` and `PrintStore`) with the `irprinter` command; unsaved or arriving output is confirmed before the choice changes. On Android one notice and one notification cover both printers on a Dana: "2 prints ready" with Show, which opens the Connections sheet's prints.
+IR printer details: `irda-mode printer` (or `--irda printer`) puts an IrDA printer on a supported infrared port, "Frond Printer" with the printer and IrCOMM hints. It serves IrLPT (IAS class `IrLPT`, IrLMP LSAP 4, what PrintBoy uses) and IrCOMM. Each connection is a job, ended by the guest's LM disconnect, IrLAP DISC or its disconnect time; finished jobs are held until `irprinter save` or `clear`. A load or reset drops a job still coming in. An overflowing job gets an LM disconnect on IrLPT or IrCOMM. The desktop and Android reuse the USB printer's job handling for it (`PrinterPanel` and `PrintJob`, `PrintJobs` and `PrintStore`) with the `irprinter` command; unsaved or arriving output is confirmed before the choice changes. On Android one notice and one notification cover both printers on a Dana: "2 prints ready" with Show, which opens the Connections sheet's prints.
 
 IR HotSync details: `irda-mode sync` (or `--irda sync`) puts a PC on the IR port, "Frond" with the computer and IrCOMM hints (`frondIr::IrSync`, the same IrLAP, IrLMP, IAS, Tiny TP and IrCOMM as the phone). Its IrCOMM port is a Sync Manager endpoint with transport `infrared`, so the HotSync app's IR to a PC/Handheld runs the serial HotSync protocol (SLP, PADP, CMP) to the machine's profile; the CMP answer keeps the speed. `irda-state` gives `sync idle|linked|open; ` then the `sync-state` line. On frond-68k it needs Palm OS 3.3 or later, and `irda-sync-support` answers `yes` or `no` for the running ROM; on frond only Palm OS devices take it. `sync-start` still uses the cradle; start an IR HotSync from the HotSync app.
 
@@ -1314,6 +1343,13 @@ A few slots get more fields. Values are signed decimal words unless said:
 Arrays are cut at 64 words. A pointer that can't be read gives `?`.
 
 While it is on the machine runs one instruction at a time on the interpreter, Fast included, so it is much slower than normal. With it off nothing changes. Start it before the game launches, as a state saved after the entry call has no entry to read the table from. The slot names are from Ecliptic's `twglue_names.txt` (MIT). Only unconditional `ldr pc,[rN,#+imm]` r9 module calls are caught. Each launch starts over: open calls, input formats and poll counts are dropped. The log keeps its table across a guest reset or relaunch, and a relaunch of the same game at the same table gets no new entry line (no reset hook yet).
+
+### Nokia Communicator tests
+
+| Variable | Meaning |
+| --- | --- |
+| `NOKIA_E3G_SESSIONS` | Private folder with configured 9000 and 9000i `.frond` files for the smoke recipes. |
+| `FROND_TEST_COMMUNICATOR_9000_DIR` | Private stock PDA flash and three-piece archives for the desktop import test. |
 
 ### Build
 

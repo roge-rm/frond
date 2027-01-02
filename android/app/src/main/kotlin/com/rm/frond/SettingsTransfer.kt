@@ -29,8 +29,12 @@ object SettingsTransfer {
     // The file name a machine's settings get in a folder.
     fun fileName(name: String) = name.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifEmpty { "machine" } + " settings.json"
 
-    fun write(context: Context, uri: Uri, text: String) {
-        (context.contentResolver.openOutputStream(uri, "wt") ?: throw java.io.IOException("can't write")).use { it.write(text.toByteArray(Charsets.UTF_8)) }
+    fun write(context: Context, uri: Uri, text: () -> String) {
+        val document = ExportDocument(context.contentResolver, uri)
+        document.cleanup {
+            val bytes = text().toByteArray(Charsets.UTF_8)
+            document.write(context.cacheDir, "can't write") { it.write(bytes) }
+        }
     }
 
     // Writes the app's file and one per machine into the chosen folder.
@@ -39,7 +43,7 @@ object SettingsTransfer {
         fun put(name: String, text: String) {
             val uri = DocumentsContract.createDocument(context.contentResolver, parent, "application/json", name)
                 ?: throw java.io.IOException("can't write $name")
-            write(context, uri, text)
+            write(context, uri) { text }
         }
         put("Frond app settings.json", appText(context))
         for (s in Sessions.list(context)) machineText(context, s)?.let { put(fileName(s.name), it) }

@@ -342,6 +342,20 @@ inline bool aximX51vArchive(QFile& file) {
 inline QString norFile(const QString& path, Device device, QTemporaryDir& scratch, QString* error = nullptr) {
     if (!QFileInfo(path).isFile() || treoArchive(path) != Device::automatic) return path;
     if (QFile updater(path); updater.open(QIODevice::ReadOnly) && palmUpdater(updater).device != Device::automatic) return path;
+    if (auto split = communicatorPieces(path)) {
+        if (const auto* message = communicatorImage::error(split->detection.status)) {
+            if (error) *error = QString::fromUtf8(message);
+            return {};
+        }
+        const auto rom = scratch.filePath("communicator.bin");
+        QFile out(rom);
+        const auto size = qint64(split->osFlash.size());
+        if (scratch.isValid() && out.open(QIODevice::WriteOnly) &&
+            out.write(reinterpret_cast<const char*>(split->osFlash.data()), size) == size)
+            return rom;
+        if (error) *error = QStringLiteral("Couldn't save the firmware.");
+        return {};
+    }
     const auto archive = frondImages::identify(path.toStdString());
     const auto detected = Device(frondImages::model(archive));
     if (detected != Device::automatic) {
@@ -368,7 +382,8 @@ inline QString norFile(const QString& path, Device device, QTemporaryDir& scratc
             (isClieSplit(clieArchive(archive).device) || aximX51vArchive(archive))) return path;
     }
     QFile possibleBootFlash(path);
-    if (device == Device::automatic && possibleBootFlash.open(QIODevice::ReadOnly) && netBookBootFlash(possibleBootFlash))
+    if (device == Device::automatic && possibleBootFlash.open(QIODevice::ReadOnly) &&
+        (netBookBootFlash(possibleBootFlash) || communicatorRom(possibleBootFlash).status != communicatorImage::Status::unrelated))
         return path;
     const auto result = frondZodiacRom::extractFile(path.toStdString());
     if (result.status == frondZodiacRom::Result::Status::notUpdate) return path;
@@ -395,6 +410,12 @@ inline Device detectPicked(const QString& path) {
             return pickerOffers(int(found)) ? found : Device::automatic;
     QFile archive(path);
     if (QFileInfo(path).isFile() && archive.open(QIODevice::ReadOnly)) {
+        const auto communicator = communicatorRom(archive);
+        if (communicator.status != communicatorImage::Status::unrelated) {
+            const auto device = static_cast<Device>(communicator.device);
+            return communicator.status == communicatorImage::Status::accepted && profile(device).frontend.available
+                ? device : Device::automatic;
+        }
         const auto clie = clieArchive(archive).device;
         // One that isn't offered yet stays unknown here, and validateFiles names it.
         if (isClieSplit(clie)) return pickerOffers(int(clie)) ? clie : Device::automatic;
