@@ -112,6 +112,7 @@ class SocPXA : public SocGeneric<SocPXA> {
    public:
     ~SocPXA();
     void SetAudioOutputFenced(bool) override;
+    bool GuestToolsNeedExact() const override;
     MemoryStickController* GetMemoryStick() override;
     void RestoreFastAudioRoute();
     FastAudio::EarlyDiagnostics AudioDiagnostics() const { return fastAudio?fastAudio->EarlyStatus():FastAudio::EarlyDiagnostics{}; }
@@ -444,6 +445,7 @@ class SocPXA : public SocGeneric<SocPXA> {
     static void SyncPcmCB(void* ctx);
     void SyncI2s(uint64_t now);
     static void SyncI2sCB(void* ctx);
+    ArmTools* MakeArmTools() override;
     void OnRunEnd() {
         SyncPcm(GetTime());
         if (i2sBatching) SyncI2s(GetTime());

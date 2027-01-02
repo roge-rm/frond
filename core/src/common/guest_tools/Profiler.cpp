@@ -281,7 +281,7 @@ void Profiler::begin(const Moment& at) {
     next.options = options;
     next.options.stop.seen = 0;
     next.start = at;
-    next.clockHz = target.clockHz;
+    next.clockHz = target.rate ? target.rate(target.context) : target.clockHz;
     if (!at.instructions)
         for (auto* row : {&next.outside, &next.interrupt, &next.unattributed, &next.running}) row->instructions.reset();
     if (target.compiled) next.compiledStart = target.compiled(target.context);
@@ -290,8 +290,8 @@ void Profiler::begin(const Moment& at) {
     if (target.readCounters) target.readCounters(target.context, next.counters.data());
     next.firstEvent = pendingEvent;
     next.index.assign(4096, 0);
-    next.waits.assign(target.waits.size(), 0);
-    next.waitSamples.assign(target.waits.size(), 0);
+    next.waits.assign(target.waits.size() + target.hosted.size(), 0);
+    next.waitSamples = next.waits;
     next.nextSample = at.units + options.interval * target.unitsPerCycle;
     found.valid = false;
     for (auto& [key, range] : jit) range.record = -1;
@@ -658,6 +658,14 @@ void Profiler::addWait(unsigned wait, uint64_t units) {
     if (window) window->waits[wait] += units;
 }
 
+void Profiler::addHosted(unsigned routine, uint64_t units) {
+    if (window) window->waits[target.waits.size() + routine] += units;
+}
+
+const char* Profiler::waitName(size_t wait) const {
+    return wait < target.waits.size() ? target.waits[wait] : target.hosted[wait - target.waits.size()];
+}
+
 bool Profiler::sampleDue() const {
     return window && window->options.mode == ProfileMode::sampled && now() >= window->nextSample;
 }
@@ -837,8 +845,10 @@ void Profiler::writeJson(std::ostream& out) const {
     }
     out << ",\n\"waiting\":{";
     for (size_t i = 0; i < done.waits.size(); ++i) {
-        out << (i ? "," : "") << '"' << target.waits[i] << "_cycles\":" << cyclesText(done.waits[i]);
-        if (sampled) out << ",\"" << target.waits[i] << "_samples\":" << done.waitSamples[i];
+        const bool first = !i || i == target.waits.size();
+        if (i && first) out << "},\n\"hosted\":{";
+        out << (first ? "" : ",") << '"' << waitName(i) << "_cycles\":" << cyclesText(done.waits[i]);
+        if (sampled) out << ",\"" << waitName(i) << "_samples\":" << done.waitSamples[i];
     }
     out << '}';
     if (sampled) {
@@ -983,10 +993,10 @@ void Profiler::writeCsv(std::ostream& out) const {
     fields[instructions] = optional(windowInstructions(done));
     line("window");
     for (size_t i = 0; i < done.waits.size(); ++i) {
-        named(target.waits[i]);
+        named(waitName(i));
         if (sampled) fields[samples] = std::to_string(done.waitSamples[i]);
         fields[cycles] = cyclesText(done.waits[i]);
-        line("waiting");
+        line(i < target.waits.size() ? "waiting" : "hosted");
     }
     for (size_t i = 0; i < target.counters.size(); ++i) {
         named(target.counters[i].name);
@@ -1024,7 +1034,7 @@ void Profiler::writeCsv(std::ostream& out) const {
         line(event.text ? "log" : "marker");
     }
     for (const auto& sample : done.hits) {
-        if (sample.wait >= 0) named(target.waits[size_t(sample.wait)]);
+        if (sample.wait >= 0) named(waitName(size_t(sample.wait)));
         else place(sample.place, sample.range);
         fields[cycle] = cyclesText(sample.units);
         fields[ns] = std::to_string(sample.ns);

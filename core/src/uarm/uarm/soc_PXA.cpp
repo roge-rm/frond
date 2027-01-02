@@ -3598,6 +3598,25 @@ void SocPXA::TimerRescheduleCB(void* ctx) {
     cpuSetSlowPath(self->cpu, SLOW_PATH_REASON_RESCHEDULE);
 }
 
+bool SocPXA::GuestToolsNeedExact() const { return !ArmTools::supported(cpu); }
+
+ArmTools* SocPXA::MakeArmTools() {
+    if (!ArmTools::supported(cpu)) return nullptr;
+    const auto type = GetDeviceType();
+    const auto* profile = deviceProfile5(type);
+    const bool windowsCe = h4350Board || x51vBoard;
+    return new ArmTools(cpu, {this, profile ? profile->name : "pxa", socRev == 2 ? "pxa27x" : "pxa25x",
+        [](void* context, uint32_t clocks) {
+            const auto& soc = *static_cast<SocPXA*>(context);
+            return soc.scheduler->GetTime() + soc.scheduler->ElapsedNsec(clocks, soc.runningCyclesPerSecond);
+        },
+        [](void* context) {
+            const auto& soc = *static_cast<SocPXA*>(context);
+            return soc.runningCyclesPerSecond ? soc.runningCyclesPerSecond : soc.CoreHz();
+        },
+        windowsCe, windowsCe ? 0x80000000 : deviceTypeIsZaurus5(type) ? 0xc0000000 : uint64_t{1} << 32});
+}
+
 uint64_t SocPXA::GetTimeCB(void *ctx) {
     return reinterpret_cast<SocPXA *>(ctx)->scheduler->GetTime();
 }

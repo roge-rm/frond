@@ -5079,14 +5079,15 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "--music-hooks, --music-soundfont and --music-midi-out are for the Tapwave Zodiac only; ignored" << endl;
 
         if (anyFirmwareRecorded) soc->SetAnyFirmware(true);
+        const auto armEngineHint = [&] { return soc->GuestToolsNeedExact() ? ", use the Exact engine without --gdb" : ""; };
         if (options.guestChannel && !soc->EnableGuestChannel()) {
-            cerr << "--guest-channel is unavailable for this device" << endl;
+            cerr << "--guest-channel is unavailable for this device" << armEngineHint() << endl;
             return false;
         }
         if (options.profile || options.profileStart) {
             auto* profiler = soc->GuestProfiler();
             if (!profiler) {
-                cerr << "the guest profiler is unavailable for this device" << endl;
+                cerr << "the guest profiler is unavailable for this device" << armEngineHint() << endl;
                 return false;
             }
             if (options.profile) profiler->setOutput(*options.profile);

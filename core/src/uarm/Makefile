@@ -136,6 +136,8 @@ SOURCE_CXX =		 					\
 	uarm/soc_HpLx.cpp \
 	uarm/hplx_machine.cpp \
 	uarm/hplx_tools.cpp \
+	uarm/arm_tools.cpp \
+	uarm/CPU_observe.cpp \
 	uarm/hplx_debugger.cpp \
 	uarm/sh7707_bsc.cpp \
 	uarm/sh7707_cpg.cpp \

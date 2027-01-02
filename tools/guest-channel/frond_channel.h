@@ -4,7 +4,7 @@
  * Start Frond with --guest-channel. Without it, and on a real machine, every call here returns FROND_NO_CHANNEL and
  * does nothing else, so a program can keep them in.
  *
- * One instruction does every call. On SH-3 it is the word 0xfacf, with
+ * One instruction does every call. ARM is further down. On SH-3 it is the word 0xfacf, with
  *   r0 = FROND_MAGIC, r3 = call number, r4 to r7 = arguments
  * and it returns r0 = status, r1 and r2 = the low and high words of the value. Nothing else changes. It costs one
  * cycle and its fetch, whatever the call does. It can't go in a delay slot.
@@ -13,7 +13,12 @@
  * PREF @r15 and FROND_MAGIC in r0. A real SH-3 only prefetches the top of the stack, which changes no register and
  * can't fault. With a channel r0 comes back as the channel's version. Code that uses the word by itself has to ask too.
  *
- * GCC needs only this file. Other compilers get the same functions from frond_sh3.asm beside it, which SHASM assembles.
+ * On ARM the call is UDF #0xfacf (0xe7ffacff), or UDF #0xcf (0xdecf) in Thumb code, with
+ *   r0 = FROND_MAGIC, r1 = call number, r2 to r5 = arguments
+ * and the same results in r0 to r2. The question is ORR r0, r0, r0 (0xe1800000), or MOV r12, r12 (0x46e4) in Thumb,
+ * which do nothing on any ARM. It works on the PXA25x, PXA27x and PXA310 machines in Exact so far.
+ *
+ * GCC needs only this file. Other compilers for SH-3 get the same functions from frond_sh3.asm beside it, which SHASM assembles.
  * The calls that take a name or text read it from your memory: see frond_text_call.
  *
  * Copyright (c) 2027 Frond contributors
@@ -142,6 +147,39 @@ FROND_INLINE frond_result frond_call(unsigned int call, unsigned int a, unsigned
                              : "+r"(r0), "=r"(r1), "=r"(r2)
                              : "r"(r3), "r"(r4), "r"(r5), "r"(r6), "r"(r7)
                              : "memory");
+        result.status = r0;
+        result.low = r1;
+        result.high = r2;
+    }
+    return result;
+}
+#elif defined(__GNUC__) && defined(__arm__)
+#if defined(__thumb__)
+#define FROND_ASK ".short 0x46e4"
+#define FROND_CALL ".short 0xdecf"
+#else
+#define FROND_ASK ".long 0xe1800000"
+#define FROND_CALL ".long 0xe7ffacff"
+#endif
+/* The channel's version, or 0 when there is none. Safe on any ARM. */
+FROND_INLINE unsigned int frond_version(void) {
+    register unsigned int r0 __asm__("r0") = FROND_MAGIC;
+    __asm__ __volatile__(FROND_ASK : "+r"(r0));
+    return r0 == FROND_MAGIC ? 0 : r0;
+}
+
+FROND_INLINE frond_result frond_call(unsigned int call, unsigned int a, unsigned int b, unsigned int c,
+                                     unsigned int d) {
+    frond_result result = {FROND_NO_CHANNEL, 0, 0};
+    if (!frond_version()) return result;
+    {
+        register unsigned int r0 __asm__("r0") = FROND_MAGIC;
+        register unsigned int r1 __asm__("r1") = call;
+        register unsigned int r2 __asm__("r2") = a;
+        register unsigned int r3 __asm__("r3") = b;
+        register unsigned int r4 __asm__("r4") = c;
+        register unsigned int r5 __asm__("r5") = d;
+        __asm__ __volatile__(FROND_CALL : "+r"(r0), "+r"(r1), "+r"(r2) : "r"(r3), "r"(r4), "r"(r5) : "memory");
         result.status = r0;
         result.low = r1;
         result.high = r2;

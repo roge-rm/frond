@@ -9,6 +9,7 @@
 #include "Bcm2045.h"
 #include "LibertasSdio.h"
 #include "MMU.h"
+#include "arm_tools.h"
 #include "RAM.h"
 #include "pace_patch.h"
 #include "patch_dispatch.h"
@@ -194,6 +195,23 @@ uint32_t SocIpaq210::GuestSeconds(void* context) {
 
 uint64_t SocIpaq210::CoreHz() const { return board->Registers().CoreClockHz(); }
 
+bool SocIpaq210::GuestToolsNeedExact() const { return !ArmTools::supported(cpu); }
+
+ArmTools* SocIpaq210::MakeArmTools() {
+    if (!ArmTools::supported(cpu)) return nullptr;
+    return new ArmTools(cpu, {this, "ipaq-210", "pxa310",
+        [](void* context, uint32_t clocks) {
+            const auto& soc = *static_cast<SocIpaq210*>(context);
+            const __uint128_t units = __uint128_t(soc.ticks) * timerUnit + soc.timerPhase + __uint128_t(clocks) * soc.batchPhase;
+            return uint64_t(units * 1000000000 / (uint64_t(timerHz) * timerUnit));
+        },
+        [](void* context) {
+            const auto& soc = *static_cast<SocIpaq210*>(context);
+            return soc.runningHz ? soc.runningHz : soc.CoreHz();
+        },
+        true, 0x80000000});
+}
+
 uint64_t SocIpaq210::GetTime() {
     return uint64_t((__uint128_t(ticks) * timerUnit + timerPhase) * 1000000000 / (uint64_t(timerHz) * timerUnit));
 }
@@ -216,6 +234,7 @@ uint64_t SocIpaq210::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
             phasePerCycle = (uint64_t(timerHz) << 32) / rate;
             unitsPerCycle = uint64_t((__uint128_t(cyclesPerSecond) << 32) / rate);
             if (!phasePerCycle || !unitsPerCycle) break;
+            runningHz = rate;
         }
         const auto remainingUnits = limit - consumed + unitsPerCycle - 1;
         const uint64_t remaining = unitsPerCycle == timerUnit ? uint64_t(remainingUnits >> 32)
@@ -231,10 +250,15 @@ uint64_t SocIpaq210::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
         uint32_t budget = std::min<uint64_t>({remaining, timerLimit, UINT32_MAX});
         if (due) budget = std::min(budget, due);
         const uint32_t idle = asleep ? budget : board->IdleCycles(budget, skipIdle, batching);
+        if (__builtin_expect(armTools != nullptr, 0)) armTools->before();
         uint32_t executed = 0;
         if (!idle && spinning) cpuSpinPass(cpu, executed = budget);
         else if (!idle) executed = cpuCycleAnyKind(cpu, !batching && board->PeripheralStepPending() ? 1 : budget);
         const uint32_t elapsed = idle ? idle : executed;
+        if (__builtin_expect(armTools != nullptr, 0)) {
+            if (idle) armTools->waited(asleep ? ArmTools::powerSleep : ArmTools::idle, idle);
+            else armTools->ran(executed, false);
+        }
         if (!elapsed) break;
         runInstructions += executed;
         consumed += uint64_t(elapsed) * unitsPerCycle;
@@ -948,6 +972,7 @@ bool SocIpaq210::Load(size_t size, void* data) {
     for (unsigned i = 1; i < 3; ++i) pxaUartSuspendExternal(board->Uart(i));
     const bool swapped = cardSwapped;
     const auto radioAddress = bluetoothAddress;
+    if (armTools) armTools->beforeLoad();
     if (!loader.Load(data, size, *this)) {
         for (unsigned i = 1; i < 3; ++i) {
             pxaUartResumeExternal(board->Uart(i), true);
@@ -958,11 +983,13 @@ bool SocIpaq210::Load(size_t size, void* data) {
             std::fputs("iPAQ 210: could not restore state after a refused load\n", stderr);
         cardSwapped = swapped;
         restoreUsbDock();
+        if (armTools) armTools->stateReplaced();
         for (unsigned i = 1; i < 3; ++i) pxaUartEndCheckpoint(board->Uart(i), false);
         return false;
     }
     for (unsigned i = 1; i < 3; ++i) pxaUartResumeExternal(board->Uart(i), false);
     preserveHost.Finish();
+    if (armTools) armTools->stateReplaced();
     if (!RestoringCheckpoint()) {
         touch.SetInput(nullptr);
         if (audioQueue) audioQueueClear(audioQueue);
@@ -1013,6 +1040,7 @@ void SocIpaq210::Reset() {
         return;
     }
     ticks = nextInput = elapsed;
+    if (armTools) armTools->stateReplaced();
     wifiPollAt = ticks;
     bluetoothPollAt = ticks;
     bluetoothAddress = radioAddress;

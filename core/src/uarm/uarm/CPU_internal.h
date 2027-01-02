@@ -35,6 +35,7 @@
 #include "MPU.h"
 #include "cp15mmu.h"
 #include "cp15mpu.h"
+#include "cpu_observer.h"
 #include "cputil.h"
 #include "gdbstub.h"
 #include "icache.h"
@@ -299,6 +300,7 @@ static_assert(uint8_t(cost::Policy::buffered) == 1 && uint8_t(cost::Policy::writ
 #endif
 
 struct ArmCpu {
+    struct ArmObserver* observer;  // The guest tools', null with them off. Not saved
     uint64_t exceptionSequence;
     ArmCpuModel model;
     M68kSyscallHandler m68kSyscallHandler;
@@ -716,12 +718,17 @@ static FORCE_INLINE uint8_t cpuPrvCostInfo(bool c, bool b, bool x, cost::Region 
 CPU_HIDDEN void cpuPrvCostAccess(struct ArmCpu *cpu, uint32_t va, uint8_t info, bool write);
 CPU_HIDDEN void cpuPrvArm710CostAccess(struct ArmCpu *cpu, uint32_t va, uint8_t info, bool write);
 
+static FORCE_INLINE void cpuPrvChargeAccess(struct ArmCpu *cpu, uint32_t va, uint8_t info, bool write) {
+    if (unlikely(cpu->observer != nullptr)) cpuObserveAccess(cpu, va, info, write);
+    else cpuPrvCostAccess(cpu, va, info, write);
+}
+
 // A host TLB hit's charge, from the page's info stored when the entry was filled.
 template <int size, bool write>
 static FORCE_INLINE void cpuPrvCostHostHit(struct ArmCpu *cpu, uint32_t va, uint32_t mva) {
     const uint8_t info = cpu->hostTlbInfo[write][(va >> 12) & (HOST_TLB_SIZE - 1)];
-    cpuPrvCostAccess(cpu, mva, info, write);
-    if constexpr (size == 8) cpuPrvCostAccess(cpu, mva + 4, info, write);
+    cpuPrvChargeAccess(cpu, mva, info, write);
+    if constexpr (size == 8) cpuPrvChargeAccess(cpu, mva + 4, info, write);
 }
 
 
@@ -2031,8 +2038,8 @@ static FORCE_INLINE bool cpuPrvMemOpExModel(struct ArmCpu *cpu, void *buf, uint3
         // Before the access, so a device read sees its own charge.
         if constexpr (!arm920 && !arm926) {
             if (cpu->costMemory) {
-                cpuPrvCostAccess(cpu, mva, costInfo, write);
-                if constexpr (size == 8) cpuPrvCostAccess(cpu, mva + 4, costInfo, write);
+                cpuPrvChargeAccess(cpu, mva, costInfo, write);
+                if constexpr (size == 8) cpuPrvChargeAccess(cpu, mva + 4, costInfo, write);
             }
         }
         if constexpr (arm710) {

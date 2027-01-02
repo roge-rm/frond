@@ -26,6 +26,7 @@
 #include "sdcard.h"
 
 namespace frondTools { class Profiler; class GuestJobs; class TimedInput; }
+class ArmTools;
 struct ArmRam;
 class HostUartPort;
 class HostInfraredPort;
@@ -64,16 +65,18 @@ class SoC {
         bool active{true};
     };
     // The guest profiler and its markers and log, null where the machine has none. On the SoC's thread.
-    virtual frondTools::Profiler* GuestProfiler() { return nullptr; }
+    virtual frondTools::Profiler* GuestProfiler();
     // Lets guest programs call Frond (tools/guest-channel). False where the CPU has no instruction for it.
-    virtual bool EnableGuestChannel() { return false; }
+    virtual bool EnableGuestChannel();
+    // They're there in Exact with no GDB, when this run has neither.
+    virtual bool GuestToolsNeedExact() const { return false; }
     // Programs a helper in the guest runs for the host, or null without the channel.
     virtual frondTools::GuestJobs* GuestJobs() { return nullptr; }
     // Input the SoC delivers at exact cycles, or null, and the keys it can take.
     virtual frondTools::TimedInput* TimedInput() { return nullptr; }
     virtual bool TimedKey(KeyId) const { return false; }
     // A marker from the host, as if a guest program had sent it between two instructions. False without the profiler.
-    virtual bool HostMarker(uint32_t id, uint32_t value) { (void)id, (void)value; return false; }
+    virtual bool HostMarker(uint32_t id, uint32_t value);
     // The whole guest and its card, held in memory for this SoC only, so every run after a restore is the same, cycle
     // for cycle. Null or false with the reason in why, and nothing changes. keepCard leaves the card as it is now.
     virtual bool CheckpointsSupported() const { return false; }
@@ -341,6 +344,10 @@ class SoC {
     virtual bool LcdEnabled() = 0;
 
    protected:
+    // The ARM profiler and channel, made the first time they're asked for. Null where the run loop or engine has none.
+    virtual ArmTools* MakeArmTools() { return nullptr; }
+    ArmTools* GetArmTools();
+    std::unique_ptr<ArmTools> armTools;
     bool HostInputPending() const {
         return hostInputPending && hostInputPending->load(std::memory_order_relaxed);
     }

@@ -44,6 +44,7 @@ struct ProfileTarget {
     unsigned unitsPerCycle{1};  // The clock counts in these, so parts of a cycle stay whole numbers
     std::vector<ProfileColumn> columns;
     std::vector<const char*> waits;  // Time the CPU runs nothing, e.g. "sleep"
+    std::vector<const char*> hosted;  // Guest work Frond runs as its own code, which has no guest PC
     std::vector<ProfileCounter> counters;
     const char* instructionUnit = "retired";  // What instructions() and the samples count
     const char* compiledName = "jit";         // What ran the compiled() instructions
@@ -57,6 +58,7 @@ struct ProfileTarget {
     std::optional<uint64_t> (*instructions)(void*){};
     void (*changed)(void*){};  // A window or trigger was set up or ended: the machine must report its next step or needn't
     // The rest may be left out.
+    uint64_t (*rate)(void*){};                  // The clock as it is now, where it isn't always clockHz
     uint64_t (*compiled)(void*){};              // Instructions run by compiled code, of instructions()
     uint64_t (*deferred)(void*){};              // Units run up but not on the clock yet
     void (*readCounters)(void*, uint64_t*){};   // In the order of counters
@@ -154,12 +156,14 @@ class Profiler {
     void add(const ProfileSample& part);
     void addInterrupt(const ProfileSample& part);
     void addWait(unsigned wait, uint64_t units);
+    void addHosted(unsigned routine, uint64_t units);
     void addUnattributed(const ProfileSample& part);
     // Time that reaches the clock now for work done earlier at an unknown place. Not the settling instruction's.
     void addSettled(uint64_t units);
     void clock(uint64_t hz) { if (window && hz && hz != window->clockHz) window->clockChanged = true; }
     bool sampleDue() const;
     void sample(const ProfilePlace& place, int wait);
+    void sampleHosted(unsigned routine) { sample({}, int(target.waits.size() + routine)); }
     void endStep();
 
     // The last finished window.
@@ -249,7 +253,7 @@ class Profiler {
         std::deque<Row> rows;
         std::vector<uint32_t> index;  // Open addressing into rows, row + 1
         Row outside, interrupt, unattributed;
-        std::vector<uint64_t> waits, waitSamples;
+        std::vector<uint64_t> waits, waitSamples;  // The waits, then the hosted routines
         std::vector<RangeRecord> ranges;
         std::vector<Event> events;
         std::vector<Hit> hits;
@@ -305,6 +309,7 @@ class Profiler {
     void pushEvent(Event event);
     std::optional<bool> balanced(const Window& window) const;  // None when there is nothing to compare
     Row total(const Window& window) const;
+    const char* waitName(size_t wait) const;
     std::string cyclesText(uint64_t units) const;
     std::optional<uint64_t> windowInstructions(const Window& window) const;
     const char* ran(const Window& window) const;

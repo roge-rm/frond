@@ -25,6 +25,7 @@ public:
     DeviceType5 GetDeviceType() override { return deviceTypeIpaq210; }
     DisplayMode GetDisplayMode() override { return DisplayMode::mode_480x640; }
     bool GuestServicesSupported() const override { return false; }
+    bool GuestToolsNeedExact() const override;
     bool InstallsToCard() const override { return true; }
     bool BatterySupported() const override { return true; }
     bool SetBattery(const BatteryPower& value) override;
@@ -97,6 +98,7 @@ public:
     std::string CfNetworkState() const;
 
 protected:
+    ArmTools* MakeArmTools() override;
     void OnSetFramebufferDirty() override;
     bool OnSleep() override { return false; }
     void OnWakeup() override {}
@@ -161,6 +163,7 @@ private:
     static constexpr uint32_t clocksPerStep = 2;
     bool batching = false;
     uint64_t batchPhase = 0;
+    uint64_t runningHz = 0;  // For the guest tools
     uint32_t stepPhase = 0;
     uint32_t uartPhase = 0, framePhase = 0;
     uint64_t nextInput = 0;
