@@ -704,10 +704,11 @@ P900Phone::Message P900Phone::incomingSms(uint64_t clocks) {
     }
     if (!messageRoom) return {};
     const auto pdu = line.PendingSms(nanoseconds(clocks));
-    if (!pdu || pdu->empty()) return {};
-    const unsigned centre = pdu->front();
-    if (pdu->size() < 1u + centre || centre > 11 || pdu->size() - 1 - centre > recordBytes - 14) {
-        line.AcceptSms();
+    if (!pdu) return {};
+    const unsigned centre = pdu->empty() ? 0 : pdu->front();
+    // The record reserves bytes 2 to 12 for the centre and needs a nonempty TPDU after byte 13.
+    if (pdu->size() <= 1u + centre || centre > 11 || pdu->size() - 1 - centre > recordBytes - 14) {
+        line.RejectSms();
         return {};
     }
     Message message{0xc3ef, Bytes(recordBytes)};
