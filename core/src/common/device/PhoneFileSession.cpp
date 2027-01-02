@@ -1,6 +1,7 @@
 #include "PhoneFileSession.h"
 
 #include <algorithm>
+#include <chrono>
 #include <ctime>
 #include <set>
 
@@ -26,6 +27,7 @@ constexpr size_t largestListing = 16384;  // entries
 constexpr size_t longestPath = 255;       // UTF-16 units with the drive, as Symbian has it
 constexpr size_t longestText = 4000;      // of a question, in bytes
 constexpr unsigned mostToggles = 1000;
+constexpr const char* notInNames = "/\\:*?\"<>|";
 
 // A valid path taken apart.
 struct Place {
@@ -64,7 +66,7 @@ Place Take(const Path& path, bool fresh = false) {
         const auto end = std::min(path.path.find('/', i), path.path.size());
         out.parts.push_back(path.path.substr(i, end - i));
         const auto& name = out.parts.back();
-        if (!Readable(name) || name.find_first_of("\\:*?\"<>|") != std::string::npos)
+        if (!Readable(name) || name.find_first_of(notInNames) != std::string::npos)
             throw Refused(path.path, "The phone can't have that name.");
         i = end + 1;
     }
@@ -72,6 +74,15 @@ Place Take(const Path& path, bool fresh = false) {
         throw Refused(path.path, "The phone can't have a name that ends in a dot or a space.");
     if (fat::utf16(out.Native()).size() > longestPath) throw Refused(path.path, "The path is too long for the phone.");
     return out;
+}
+
+// Uploads have names of their own in System\Temp, where old ones are deleted.
+bool KeptForUploads(const Place& place) {
+    const auto is = [&](size_t i, const char* name) {
+        const auto& part = place.parts[i];
+        return fat::sameName(part.substr(0, part.find_last_not_of(". ") + 1), name);
+    };
+    return place.parts.size() > 2 && is(0, "System") && is(1, "Temp") && mr::IsUploadStageName(place.parts[2]);
 }
 
 struct Listing {
@@ -342,6 +353,11 @@ class ObexFiles final : public PhoneFileSession::Service {
             v.can.list = true;
             v.can.read = may('R');
             v.can.write = v.can.makeFolder = v.can.remove = may('W');
+            v.removesUnlisted = true;
+            // The listing has no word for whether case counts, so names that only differ in that count as one.
+            v.caseSensitive = false;
+            v.maxName = longestPath;
+            v.forbidden = notInNames;
             out.push_back(std::move(v));
         });
         Room(out);
@@ -378,6 +394,7 @@ class ObexFiles final : public PhoneFileSession::Service {
         const auto& name = file.parts.back();
         const auto* before = folder.Find(name);
         Enter(file.Parent());
+        if (!before) CheckUnlisted(fat::utf16(name));
         bool begun = false;
         std::optional<Error> stop;
         try {
@@ -437,7 +454,18 @@ class ObexFiles final : public PhoneFileSession::Service {
     void MakeFolder(const Place& folder) override {
         Enter(folder.Parent());
         Check();
-        client.Go(ObexClient::Folder::make, fat::utf16(folder.parts.back()), [&] { asked = true; });
+        const auto name = fat::utf16(folder.parts.back());
+        // The phone also says yes to making one that's there, which its listing may not have.
+        bool there = true;
+        try {
+            client.Go(ObexClient::Folder::into, name);
+        } catch (const ObexRefusal& e) {
+            if (e.status != notFound) throw;
+            there = false;
+        }
+        if (there) throw Error{Code::alreadyExists, {}, 0, true, "That name is already taken."};
+        Check();
+        client.Go(ObexClient::Folder::make, name, [&] { asked = true; });
         asked = false;
     }
 
@@ -449,7 +477,38 @@ class ObexFiles final : public PhoneFileSession::Service {
     }
 
    private:
+    static constexpr uint8_t notFound = 0xc4, forbidden = 0xc3;
     ObexClient& client;
+    std::optional<bool> forbidsMissing;  // the phone answers forbidden for a file that isn't there
+
+    // The phone's answer to a request for a file of the current folder, 0 if it has one.
+    uint8_t Ask(const std::u16string& name) {
+        Check();
+        try {
+            client.GetFile(name, [](const uint8_t*, size_t) { return false; });
+            return 0;
+        } catch (const ObexRefusal& e) {
+            // Not to the request, but to ending it.
+            if (!Alive()) throw;
+            return e.status;
+        }
+    }
+    // Throws unless the phone says it has no file of that name. It may have one it doesn't list, and an upload could
+    // replace that without a word.
+    void CheckUnlisted(const std::u16string& name) {
+        const auto answer = Ask(name);
+        if (answer == notFound) return;
+        if (!answer) throw Error{Code::alreadyExists, {}, 0, true, "The phone has a file of that name that it doesn't list."};
+        // The Nokia 9300 says that for a missing file. It lets a hidden one be read.
+        if (answer == forbidden) {
+            if (!forbidsMissing) {
+                const auto now = std::chrono::system_clock::now().time_since_epoch().count();
+                forbidsMissing = Ask(fat::utf16("Frond-" + std::to_string(uint64_t(now)) + ".none")) == forbidden;
+            }
+            if (*forbidsMissing) return;
+        }
+        throw Error{Code::refused, {}, answer, true, "The phone doesn't say whether it has a file of that name."};
+    }
 
     void Root() {
         Check();
@@ -508,6 +567,7 @@ class ObexFiles final : public PhoneFileSession::Service {
             for (auto& v : volumes) {
                 if (!fat::sameName(v.id, place)) continue;
                 v.free = Number(memory.Text("Free"));
+                if (const auto most = Number(memory.Text("FileNLen")); most && *most && *most < v.maxName) v.maxName = size_t(*most);
                 if (const auto used = Number(memory.Text("Used")); used && v.free) v.size = *v.free + *used;
             }
         }
@@ -533,7 +593,7 @@ class MRouterFiles final : public PhoneFileSession::Service {
             v.caseSensitive = false;
             v.localTimes = true;
             v.maxName = longestPath;
-            v.forbidden = "/\\:*?\"<>|";
+            v.forbidden = notInNames;
             // The phone also lists a slot without a card.
             try {
                 phone.files.ListSome(v.id);
@@ -581,6 +641,7 @@ class MRouterFiles final : public PhoneFileSession::Service {
         begun = false;
         std::optional<Error> stop;
         try {
+            if (!cleaned.count(file.volume)) Clean(file.volume, folder);
             Connection phone(*this);
             try {
                 phone.files.Mkdir(folder);
@@ -588,8 +649,6 @@ class MRouterFiles final : public PhoneFileSession::Service {
                 asked = false;
                 if (e.code != mr::alreadyExists) throw;
             }
-            asked = false;
-            if (cleaned.insert(file.volume).second) phone.files.RemoveStaleUploads(folder);
             asked = false;
             phone.files.Upload(file.Native(), folder + "\\" + temporary, [&](uint8_t* data, size_t most) {
                 Check();
@@ -675,6 +734,17 @@ class MRouterFiles final : public PhoneFileSession::Service {
     const bool readOnly;
     bool begun{false};             // the phone was asked to make the copy
     std::set<std::string> cleaned;  // drives looked through for old copies
+
+    // Removes copies that earlier uploads left. What the phone refuses waits for the next upload.
+    void Clean(const std::string& volume, const std::string& folder) {
+        try {
+            Connection phone(*this);
+            if (phone.files.TryRemoveStaleUploads(folder)) cleaned.insert(volume);
+        } catch (const mr::GuestError&) {
+        } catch (const mr::BadReply&) {
+        }
+        asked = false;
+    }
 
     // One connection, which ends with it.
     class Stream : public mr::Stream {
@@ -897,8 +967,7 @@ Result<uint64_t> PhoneFileSession::DoWrite(const Path& file, WriteMode mode, con
     return Job<uint64_t>(file, [&](uint64_t& sent) {
         const auto place = Take(file, true);
         if (!source || place.parts.empty()) throw Refused(file.path, "That isn't a file.");
-        if (place.parts.size() == 3 && fat::sameName(place.Parent().Shown(), "/System/Temp") && mr::IsUploadStageName(place.parts[2]))
-            throw Refused(file.path, "That name is kept for uploads.");
+        if (KeptForUploads(place)) throw Refused(file.path, "That name is kept for uploads.");
         const bool replace = mode == WriteMode::replace;
         const auto folder = service->List(place.Parent());
         const auto* old = folder.Find(place.parts.back());
@@ -924,6 +993,7 @@ Error PhoneFileSession::DoMakeFolder(const Path& folder) {
         const auto place = Take(folder, true);
         const Error taken{Code::alreadyExists, {}, 0, true, "That name is already taken."};
         if (place.parts.empty()) throw taken;
+        if (KeptForUploads(place)) throw Refused(folder.path, "That name is kept for uploads.");
         // Down to the first that's missing.
         Place at{place.volume, {}};
         Listing found = service->List(at);
@@ -938,15 +1008,26 @@ Error PhoneFileSession::DoMakeFolder(const Path& folder) {
         bool made = false;
         for (size_t i = have; i < place.parts.size(); ++i) {
             at.parts.push_back(place.parts[i]);
+            // Once folders above it were made.
+            const auto partly = [&](const Error& e) {
+                return Error{Code::incomplete, at.Shown(), e.native, e.retrySafe, e.message + " Only the folders above it were made."};
+            };
             try {
                 service->MakeFolder(at);
-            } catch (...) {
+                made = true;
+            } catch (const Error& e) {
+                // One that the phone doesn't list.
+                if (e.code == Code::alreadyExists && i + 1 < place.parts.size()) continue;
+                throw made ? partly(e) : e;
+            } catch (const mr::GuestError& e) {
+                throw made ? partly(FromSymbian(e)) : FromSymbian(e);
+            } catch (const ObexRefusal& e) {
+                throw made ? partly(FromObex(e)) : FromObex(e);
+            } catch (const std::exception& e) {
                 if (!made) throw;
-                // Folders above it were made.
-                const auto last = service->asked ? "The phone may have made it all the same." : "Only the folders above it were made.";
-                throw Error{service->asked ? Code::uncertain : Code::incomplete, at.Shown(), 0, false, last};
+                if (!service->asked) throw partly(FromTrouble(e));
+                throw Error{Code::uncertain, at.Shown(), 0, false, std::string(e.what()) + " The phone may have made it all the same."};
             }
-            made = true;
         }
     }).error;
 }
@@ -956,6 +1037,7 @@ Error PhoneFileSession::DoRename(const Path& from, const Path& to) {
         const auto source = Take(from), target = Take(to, true);
         const Error taken{Code::alreadyExists, to.path, 0, true, "That name is already taken."};
         if (!service->CanRename()) return service->Rename(source, target);
+        if (KeptForUploads(target)) throw Refused(to.path, "That name is kept for uploads.");
         if (source.Shown() == target.Shown()) throw taken;
         Look(*service, source);
         // Only the case may differ.
@@ -1035,14 +1117,16 @@ Result<JobReport> PhoneFileSession::DoInstall(const Package& package, const JobC
             });
             report.changed = true;
         } catch (const mr::InstallStopped& e) {
-            agreed = false;  // the phone said that it isn't installed
+            // Once it has begun it doesn't say what it took back. A P900 that heard yes to replacing an app and no to the
+            // next question has removed the old one.
+            agreed = e.began;
             throw Error{e.refused ? Code::cancelled : Code::failed, {}, 0, true, e.what()};
         }
     });
     if (!result.ok() && agreed) {
         result.error.code = Code::uncertain;
         result.error.retrySafe = false;
-        result.error.message += " The app may be on the phone, or part of it. Look there before trying again.";
+        result.error.message += " The app or part of it may be on the phone, and an older version may be gone. Look there before trying again.";
         result.value.changed = true;
         result.value.rollback = JobReport::Rollback::notPossible;
     }

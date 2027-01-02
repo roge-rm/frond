@@ -36,6 +36,9 @@ struct Volume {
     std::string forbidden{};        // characters a name can't have, besides control characters
     bool caseSensitive{true};
     bool localTimes{false};  // times are the device's local clock with no zone
+    // Session::Remove on a folder that's empty in its listing also deletes files in it that the device doesn't list,
+    // such as hidden ones. Ask the user first.
+    bool removesUnlisted{false};
 };
 
 struct Attribute {

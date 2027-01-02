@@ -253,6 +253,19 @@ class Client {
         }
     }
 
+    // As above, but a copy that can't be listed or removed is left. False if one may be there still.
+    bool TryRemoveStaleUploads(const std::string& folder) {
+        Listing found;
+        try { found = ListSome(folder); }
+        catch (const GuestError& error) { return error.code == -1 || error.code == -12; }
+        for (const auto& entry : found.entries) {
+            if (entry.folder || !IsUploadStageName(entry.name)) continue;
+            try { RemoveUpload(DirectoryPath(folder) + entry.name); }
+            catch (const GuestError&) { found.whole = false; }
+        }
+        return found.whole;
+    }
+
     void Mkdir(const std::string& path) {
         Bytes request;
         AppendPath(request, DirectoryPath(path));
