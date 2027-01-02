@@ -128,7 +128,8 @@ bool ccmp(const Frame& f, Frame& body, const uint8_t* key, uint64_t pn, bool rec
     return true;
 }
 
-bool crypt(Frame& f, const uint8_t* key, unsigned length, unsigned index, uint64_t& pn, bool receive) {
+bool crypt(Frame& f, const uint8_t* key, unsigned length, unsigned index, uint64_t& pn, bool receive,
+           bool* michaelFailure = nullptr) {
     if (!key || (length != 5 && length != 16 && length != 32) || f.size() < 24 || f.size() > 2400) return false;
     const bool wep = length == 5, aesKey = length == 16;
     const unsigned header = (f[0]&128) ? 26 : 24;
@@ -176,7 +177,10 @@ bool crypt(Frame& f, const uint8_t* key, unsigned length, unsigned index, uint64
             if (mic) {
                 Frame tag(body.end()-8,body.end());
                 body.resize(body.size()-8);
-                if (michael(f,body,mic) != tag) return false;
+                if (michael(f,body,mic) != tag) {
+                    if (michaelFailure) *michaelFailure = true;
+                    return false;
+                }
             }
         }
     }
@@ -198,9 +202,12 @@ bool Seal(Frame& f, const uint8_t* key, unsigned length, unsigned index, uint64_
 }
 
 namespace frondNet {
-bool WifiAuthenticator::OpenData(Bytes& frame, uint64_t& last) const {
-    return (phase == Phase::ready || phase == Phase::group) && ptk.size() == 64 &&
-           wifi::Open(frame, ptk.data()+32, rsn ? 16 : 32, 0, last);
+bool WifiAuthenticator::OpenData(Bytes& frame, uint64_t& last) {
+    if ((phase != Phase::ready && phase != Phase::group) || ptk.size() != 64) return false;
+    bool michaelFailure = false;
+    if (wifi::crypt(frame, ptk.data()+32, rsn ? 16 : 32, 0, last, true, &michaelFailure)) return true;
+    if (michaelFailure) MicFailure();
+    return false;
 }
 bool WifiAuthenticator::SealData(Bytes& frame, bool group, uint64_t pn) const {
     if ((phase != Phase::ready && phase != Phase::group) || ptk.size() != 64) return false;

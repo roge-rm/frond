@@ -16,6 +16,8 @@
 
 namespace frondModem {
 
+class FaxModem;
+
 // The far end of a call.
 class ModemLine {
    public:
@@ -50,6 +52,7 @@ class HayesModem {
         // A dial with no digits connects as any number does (a mobile phone with a fixed data
         // number); otherwise it gives NO CARRIER.
         bool dialWithoutNumber = false;
+        FaxModem* fax = nullptr;
     };
 
     explicit HayesModem(ModemLine& line);
@@ -79,7 +82,7 @@ class HayesModem {
     bool Dtr() const { return dtr; }
     unsigned LineSpeed() const { return options.lineSpeed; }
     // Off hook: dialling, in a call or holding the line after a dial ending in ';'.
-    bool OffHook() const { return state != State::Off && (state != State::Command || holding); }
+    bool OffHook() const;
 
    private:
     void Reset();

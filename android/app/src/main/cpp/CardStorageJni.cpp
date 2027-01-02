@@ -738,28 +738,30 @@ extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_FirmwareStore_recover(
 
 namespace {
 using frondImages::RitaSet;
-RitaSet::Family ritaFamily(jboolean s80) {
-    return s80 ? RitaSet::Family::S80 : RitaSet::Family::PSeries;
+RitaSet::Family ritaFamily(JNIEnv* env, jstring cohort) {
+    const auto name = utf8(env, cohort);
+    if (name == "nokia-e90-flash") return RitaSet::Family::E90;
+    return name == "nokia-s80-flash" ? RitaSet::Family::S80 : RitaSet::Family::PSeries;
 }
 }
 
 extern "C" JNIEXPORT jlong JNICALL Java_com_rm_frond_FirmwareStore_ritaLimit(
-    JNIEnv*, jclass, jboolean s80) {
-    return RitaSet::limit(ritaFamily(s80));
+    JNIEnv* env, jclass, jstring cohort) {
+    return RitaSet::limit(ritaFamily(env, cohort));
 }
 
 extern "C" JNIEXPORT jstring JNICALL Java_com_rm_frond_FirmwareStore_ritaActive(
-    JNIEnv* env, jclass, jstring folder, jboolean s80) {
+    JNIEnv* env, jclass, jstring folder, jstring cohort) {
     return guarded(env, jstring(nullptr), [&] {
-        const auto name = RitaSet::active(std::filesystem::u8path(utf8(env, folder)), ritaFamily(s80));
+        const auto name = RitaSet::active(std::filesystem::u8path(utf8(env, folder)), ritaFamily(env, cohort));
         return name.empty() ? jstring(nullptr) : java(env, name);
     });
 }
 
 extern "C" JNIEXPORT jboolean JNICALL Java_com_rm_frond_FirmwareStore_ritaActivate(
-    JNIEnv* env, jclass, jstring folder, jstring name, jboolean s80) {
+    JNIEnv* env, jclass, jstring folder, jstring name, jstring cohort) {
     return guarded(env, jboolean(false), [&] {
-        return jboolean(RitaSet::activate(std::filesystem::u8path(utf8(env, folder)), utf8(env, name), ritaFamily(s80)));
+        return jboolean(RitaSet::activate(std::filesystem::u8path(utf8(env, folder)), utf8(env, name), ritaFamily(env, cohort)));
     });
 }
 

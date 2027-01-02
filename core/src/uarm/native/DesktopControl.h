@@ -2,6 +2,7 @@
 #ifndef FROND_DESKTOP_CONTROL_H
 #define FROND_DESKTOP_CONTROL_H
 
+#include "NokiaGeosSync.h"
 #include "Be300Soc.h"
 #include "CasioFiles.h"
 #include <algorithm>
@@ -254,7 +255,7 @@ class DesktopControl {
                 break;
             case DesktopChannel::Poll::request: {
                 const auto& command = request.command;
-                const bool work = command.rfind("applications-", 0) == 0 || command.rfind("magiccap-", 0) == 0 || command == "guest-ready" || command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "db-list" || command == "reset" || command == "hard-reset" || command == "zaurus-update-mode" || command == "launch-app" || (command == "sync-start" && request.argument == "network") || command == "delete-db" || command == "input-replay" || command == "zaurus-install" || (command.rfind("psion-", 0) == 0 && command != "psion-keyboard-state") ||
+                const bool work = command == "geos-sync" || command == "geos-pccom-contacts-state" || command.rfind("applications-", 0) == 0 || command.rfind("magiccap-", 0) == 0 || command == "guest-ready" || command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "db-list" || command == "reset" || command == "hard-reset" || command == "zaurus-update-mode" || command == "launch-app" || (command == "sync-start" && request.argument == "network") || command == "delete-db" || command == "input-replay" || command == "zaurus-install" || (command.rfind("psion-", 0) == 0 && command != "psion-keyboard-state") ||
                                   command.rfind("pc-files-", 0) == 0 || (command.rfind("phone-", 0) == 0 && command != "phone-power" && command != "phone-sim" && command != "phone-signal" && command != "phone-state") ||
                                   command == "tosa-jacket" ||
                                   (command.rfind("jacket-cf-", 0) == 0 && command != "jacket-cf-state") ||
@@ -329,6 +330,7 @@ class DesktopControl {
         closeCasio();
         finishPendingSave(ctx);
         zaurusPcLink.Close();
+        if (auto* machine = dynamic_cast<NokiaGeosSoc*>(ctx.soc)) machine->CancelManagedRestore();
         if (GuestDatabaseOps::FinishWaiting() && !saveOnLoss.empty() && !quit && channel.Lost() && !channel.QuitPending())
             finishInstalls(ctx);
         if (saveOnLoss.empty() || quit || !channel.Lost() || channel.QuitPending()) return true;
@@ -2154,6 +2156,8 @@ class DesktopControl {
         // On a Memory Stick device the card store holds a Memory Stick Pro, reached through ms-*.
         // This comes before the argument checks so every sd-* command gets the same answer.
         if (command.rfind("sd-", 0) == 0) {
+            if (isNokiaGeosRunner(ctx.soc->GetDeviceType()) && command != "sd-state")
+                return {false, "unsupported", "Nokia 9110 MMC is attached when the emulator starts."};
             if (ctx.soc->GetMemoryStick())
                 return command == "sd-state" && path.empty() ? Reply{true, "card", "none"}
                                                              : Reply{false, "unsupported", "This device has no SD slot."};
@@ -2195,7 +2199,7 @@ class DesktopControl {
             command == "ms-mkdir" || command == "ms-delete" || command == "ms-rename";
         const bool fileCommand = command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "sd-insert" || command == "sd-export" || command == "sd2-insert" || command == "sd2-export" || command == "ms-insert" || command == "ms-export" || command == "input-replay";
         if (fileCommand && !frondPosix::IsAbsolutePath(path)) return {false, "argument", "An absolute file path is required."};
-        if (!fileCommand && !msFilesCommand && command != "fold" && command != "sd-create" && command != "ms-create" && command != "sd-put-in" && command != "ms-put-in" && command != "sd2-create" && command != "sd2-put-in" && command != "ms-read-only" && command != "launch-app" && command != "delete-db" && command != "db-list" && command != "network-mode" && command != "hardware-lab" && command != "wifi-security" && command != "wifi-fault" && command != "wifi-lab" && command != "keyboard-attach" && command != "keyboard-key" && command != "gamepad" && command != "gamepad-key" && command != "controller-map" && command != "rumble" && command != "app-active" && command != "serial-mode" && command != "usb-mode" && command != "irda-mode" && command != "irprinter" && command != "serialprinter" && command != "wprt-printer" && command != "printer" && command != "bluetooth-mode" && command != "pc-link-mode" && command != "sound-mode" && command != "display" && command != "microphone-mode" && command != "camera-mode" && command != "hold" && command != "phone-power" && command != "phone-sim" && command != "phone-signal" && command != "battery" && command != "rita-flip" && command != "zaurus-lid" && command != "treo-lid" && command != "swivel" && command != "zaurus-battery-door" && command != "ipaq-battery-door" && command != "headphones" && command != "headphones-preference" && command != "zaurus-remote" && command != "zaurus-remote-key" && command != "cradle-button" && command != "voice-key" && command != "cradle" && command != "speed" && command != "sync-profile" && command != "sync-start" && command != "activesync-start" && command != "activesync-answer" && !path.empty()) return {false, "argument", "This command takes no argument."};
+        if (!fileCommand && !msFilesCommand && command != "geos-lid" && command != "geos-pccom-share" && command != "geos-pccom-backup" && command != "geos-pccom-restore" && command != "fold" && command != "sd-create" && command != "ms-create" && command != "sd-put-in" && command != "ms-put-in" && command != "sd2-create" && command != "sd2-put-in" && command != "ms-read-only" && command != "launch-app" && command != "delete-db" && command != "db-list" && command != "network-mode" && command != "hardware-lab" && command != "wifi-security" && command != "wifi-fault" && command != "wifi-lab" && command != "keyboard-attach" && command != "keyboard-key" && command != "gamepad" && command != "gamepad-key" && command != "controller-map" && command != "rumble" && command != "app-active" && command != "serial-mode" && command != "usb-mode" && command != "irda-mode" && command != "irprinter" && command != "serialprinter" && command != "wprt-printer" && command != "printer" && command != "bluetooth-mode" && command != "pc-link-mode" && command != "sound-mode" && command != "display" && command != "microphone-mode" && command != "camera-mode" && command != "hold" && command != "phone-power" && command != "phone-sim" && command != "phone-signal" && command != "battery" && command != "rita-flip" && command != "zaurus-lid" && command != "treo-lid" && command != "swivel" && command != "zaurus-battery-door" && command != "ipaq-battery-door" && command != "headphones" && command != "headphones-preference" && command != "zaurus-remote" && command != "zaurus-remote-key" && command != "cradle-button" && command != "voice-key" && command != "cradle" && command != "speed" && command != "sync-profile" && command != "sync-start" && command != "activesync-start" && command != "activesync-answer" && !path.empty()) return {false, "argument", "This command takes no argument."};
         if (command == "install") {
             if (dynamic_cast<RitaSoc*>(ctx.soc)) return phoneJob(ctx, command, path, job);
             if (X51v(ctx.soc)) {
@@ -2299,6 +2303,124 @@ class DesktopControl {
             }
         }
         if (command == "device-state") return {true, "device", deviceProfile5(ctx.soc->GetDeviceType())->name};
+        if (command == "geos-sync" || command == "geos-pccom-contacts" ||
+            command == "geos-pccom-contacts-state" || command == "geos-pccom-contacts-cancel") {
+            auto* machine = dynamic_cast<NokiaGeosSoc*>(ctx.soc);
+            if (!machine || isNokiaE3g(machine->GetDeviceType()) != (command != "geos-sync"))
+                return {false, "unsupported", "This Nokia cannot start this PC Suite export."};
+            std::string exported, generation;
+            if (command == "geos-pccom-contacts") {
+                auto& manager = frondSync::SyncManager::Get();
+                const auto key = manager.Options().machineKey;
+                frondSync::SyncLibrary library;
+                std::string error;
+                if (key.empty() || !library.Open(manager.Root(), error))
+                    return {false, "profile", "Choose a machine in Sync settings first."};
+                const auto device = frondSync::MachineDeviceKey(key);
+                const auto assignment = library.FindAssignment(device);
+                if (!assignment) return {false, "profile", "Choose a profile in Sync Manager."};
+                const auto chosen = library.FindProfile(assignment->profileId);
+                frondSync::SyncProfile profile;
+                if (!chosen || !profile.Open(library.ProfilePath(*chosen), error) ||
+                    profile.GetPimAction(device, frondSync::PimKind::contacts) != frondSync::PimAction::synchronize)
+                    return {false, "profile", "Enable Contacts in Sync settings first."};
+                if (!machine->BeginContactExport(assignment->generation))
+                    return {false, "busy", "The Nokia cable is already in use."};
+                return {true, "pending", "Export Contacts by cable on the Nokia."};
+            }
+            if (command == "geos-pccom-contacts-cancel") {
+                machine->CancelContactExport();
+                return {false, "cancelled", "Contacts receive cancelled."};
+            }
+            if (command == "geos-pccom-contacts-state") {
+                using State = NokiaGeosSoc::ExportState;
+                const auto state = machine->TakeContactExport(exported, generation);
+                if (state == State::pending) return {true, "pending", {}};
+                if (state == State::failed) return {false, "incomplete", "Contacts export interrupted."};
+            }
+            auto next = std::chrono::steady_clock::time_point{};
+            const auto result = frondNative::syncGeos(*machine, [&] {
+                const auto now = std::chrono::steady_clock::now();
+                if (now >= next) {
+                    next = now + std::chrono::seconds(1);
+                    event("file-progress", "");
+                    syncChanged(ctx);
+                    if (!channel.Flush()) return true;
+                }
+                return channel.CheckCancel(job) != DesktopChannel::Cancel::none || channel.QuitPending();
+            }, std::move(exported), std::move(generation));
+            return {result.ok(), result.ok() ? "sync" : frondDevice::ErrorCodeName(result.error.code),
+                    result.ok() ? result.value.message : result.error.message};
+        }
+        if (command == "geos-pccom-state") {
+            const auto* machine = dynamic_cast<NokiaGeosSoc*>(ctx.soc);
+            if (!machine) return {false, "unsupported", "This device has no Nokia PC Link."};
+            return {true, "pc-link", machine->PcComState()};
+        }
+        if (command == "geos-pccom-restore" || command == "geos-pccom-restore-state" ||
+            command == "geos-pccom-restore-cancel") {
+            auto* machine = dynamic_cast<NokiaGeosSoc*>(ctx.soc);
+            if (!machine || !isNokiaE3g(ctx.soc->GetDeviceType()))
+                return {false, "unsupported", "This device does not support live Nokia restore."};
+            if (command == "geos-pccom-restore") {
+                if (!frondPosix::IsAbsolutePath(path) || path.find(char(0)) != std::string::npos)
+                    return {false, "argument", "Choose an absolute path for the backup ZIP."};
+                const auto error = machine->StartManagedRestore(path);
+                if (!error.empty()) return {false, "pc-link", error};
+                return {true, "pending", "Start a cable restore in Backup/Restore on the Nokia."};
+            }
+            if (command == "geos-pccom-restore-cancel") machine->CancelManagedRestore();
+            using State = NokiaGeosSoc::RestoreState;
+            switch (machine->ManagedRestoreState()) {
+                case State::pending: return {true, "pending", {}};
+                case State::complete: return {true, "complete", "Nokia restore complete."};
+                case State::failed: return {false, "restore", "Nokia restore failed. The earlier state was restored."};
+                case State::cancelled: return {false, "cancelled", "Nokia restore cancelled. The earlier state was restored."};
+                case State::rollbackFailed: return {false, "rollback", "The earlier state could not be restored. Reopen the last save."};
+                case State::none: return {false, "pc-link", "No Nokia restore is in progress."};
+            }
+        }
+        if (command == "geos-pccom-backup" || command == "geos-pccom-backup-state" ||
+            command == "geos-pccom-backup-cancel") {
+            auto* machine = dynamic_cast<NokiaGeosSoc*>(ctx.soc);
+            if (!machine) return {false, "unsupported", "This device has no Nokia PC Link."};
+            if (command == "geos-pccom-backup") {
+                if (!frondPosix::IsAbsolutePath(path) || path.find(char(0)) != std::string::npos)
+                    return {false, "argument", "Choose an absolute path for a new backup file."};
+                const auto error = machine->StartManagedBackup(path);
+                if (!error.empty()) return {false, "pc-link", error};
+                return {true, "pending", "Start a cable backup in Backup/Restore on the Nokia."};
+            }
+            if (command == "geos-pccom-backup-cancel") machine->CancelManagedBackup();
+            using State = NokiaGeosSoc::BackupState;
+            switch (machine->ManagedBackupState()) {
+                case State::pending: return {true, "pending", {}};
+                case State::complete: return {true, "complete", "Nokia backup saved."};
+                case State::failed: return {false, "write", "Could not save the Nokia backup ZIP."};
+                case State::cancelled: return {false, "cancelled", "Nokia backup cancelled."};
+                case State::none: return {false, "pc-link", "No Nokia backup is in progress."};
+            }
+        }
+        if (command == "geos-pccom-share" || command == "geos-pccom-disconnect") {
+            auto* machine = dynamic_cast<NokiaGeosSoc*>(ctx.soc);
+            if (!machine) return {false, "unsupported", "This device has no Nokia PC Link."};
+            if (command == "geos-pccom-disconnect") {
+                if (!machine->DetachPcComShare()) return {false, "pc-link", "No Frond file share is connected."};
+                return {true, "pc-link", "PC Link disconnected."};
+            }
+            if (path.empty()) return {false, "argument", "Choose a file to share."};
+            const auto error = machine->StagePcComFiles({path}, false, true);
+            if (!error.empty()) return {false, "pc-link", error};
+            return {true, "pc-link", "File shared. Open File transfer and choose Cable on the Nokia."};
+        }
+        if (command == "geos-lid") {
+            auto* machine = dynamic_cast<NokiaGeosSoc*>(ctx.soc);
+            if (!machine) return {false, "unsupported", "This device has no Nokia 9110 lid."};
+            if (path == "open") machine->SetLidOpen(true);
+            else if (path == "closed") machine->SetLidOpen(false);
+            else if (!path.empty()) return {false, "argument", "Use open or closed."};
+            return {true, "geos-lid", machine->LidOpen() ? "open" : "closed"};
+        }
         if (command == "rita-flip") {
             auto* rita = dynamic_cast<RitaSoc*>(ctx.soc);
             if (!rita) return {false, "unsupported", "This device has no Sony Ericsson flip."};
@@ -2379,6 +2501,16 @@ class DesktopControl {
             return {true, "battery-door", ipaq.H4350BatteryDoorOpen() ? "open" : "closed"};
         }
         const auto& caps = capabilities(ctx);
+        if (command == "serial-mode" || command == "irda-mode") {
+            if (auto* geos = dynamic_cast<NokiaGeosSoc*>(ctx.soc)) {
+                const auto port = command == "serial-mode" ? DeviceHardware5::serial : DeviceHardware5::infrared;
+                const auto result = frond::nokiaGeos::route(geos->GetDeviceType(), port, path, geos->PcComUses(port));
+                if (result == frondConnection::Result::Busy)
+                    return {false, "busy", "PC Link is using this port."};
+                if (result != frondConnection::Result::Ready)
+                    return {false, "unsupported", "This connection is unavailable on this port."};
+            }
+        }
         if (!caps.serial && command == "serial-mode")
             return {false, "unsupported", std::string("The ") + deviceProfile5(ctx.soc->GetDeviceType())->displayName + " has no serial port."};
         const bool palmWifi = deviceProfileHasPalmSdioWifi5(ctx.soc->GetDeviceType());
@@ -2387,7 +2519,7 @@ class DesktopControl {
             return {false, "unsupported", "This device has no emulated network."};
         const bool ritaLinks = deviceProfile5(ctx.soc->GetDeviceType())->board == DeviceBoard5::rita;
         const auto device = ctx.soc->GetDeviceType();
-        if (ritaLinks || deviceTypeIsNokiaS80v25(device) || deviceTypeIsLinda5(device)) {
+        if (ritaLinks || deviceTypeIsNokiaCommunicator5(device)) {
             using Port = DeviceHardware5;
             if ((command == "serial-mode" && deviceTypeIsLinda5(device) && !frond::symbian::routed(device, Port::serial, path)) ||
                 (command == "irda-mode" && !frond::symbian::routed(device, Port::infrared, path)) ||
@@ -2438,7 +2570,7 @@ class DesktopControl {
             return {true,"bluetooth",machine->BluetoothState()};
         }
         if (command == "irda-stats") {
-            if (!ctx.infrared || (!caps.infrared && !ritaLinks))
+            if (!ctx.infrared || (!caps.infrared && !ritaLinks && !isNokiaGeosRunner(ctx.soc->GetDeviceType())))
                 return {false,"unsupported","This device has no infrared endpoint."};
             if (ctx.infrared->PhoneMode() || ctx.infrared->PrinterMode() || ctx.infrared->SyncMode()) return {true,"infrared",ctx.infrared->PhoneStats()};
             auto* port=ctx.infrared->Port();
@@ -2481,9 +2613,11 @@ class DesktopControl {
             return {ok,"irprinter",result};
         }
         if (command == "irda-mode") {
-            if (!caps.infrared && !ritaLinks)
+            const bool geosInfrared = isNokiaGeosRunner(ctx.soc->GetDeviceType());
+            if (!caps.infrared && !ritaLinks && !geosInfrared)
                 return {false,"unsupported","This device has no infrared port."};
-            if (path == "printer" && ritaLinks)
+            if (path == "printer" && (ritaLinks ||
+                (geosInfrared && !deviceProfileInfraredPrinter5(*deviceProfile5(ctx.soc->GetDeviceType())))))
                 return {false,"unsupported","Infrared printing is unavailable on this phone."};
             if (ctx.infrared && (path == "phone" || path == "printer")) psionIrLink.reset();
             if (ctx.infrared && path == "phone") {
@@ -2493,7 +2627,7 @@ class DesktopControl {
                 return {ok,"infrared",ok?ctx.infrared->Describe():ctx.infraredError};
             }
             if (ctx.infrared && path == "printer") {
-                const bool ok=(ctx.soc->InfraredHostPort()?ctx.infrared->StartPrinter(ctx.soc->InfraredHostPort(),ctx.infraredError):
+                const bool ok=(ctx.soc->InfraredHostPort()?ctx.infrared->StartPrinter(ctx.soc->InfraredHostPort(),ctx.infraredError,0x3f,geosInfrared):
                     ctx.infrared->StartPrinter(static_cast<SocPXA*>(ctx.soc),ctx.infraredError));
                 return {ok,"infrared",ok?ctx.infrared->Describe():ctx.infraredError};
             }
@@ -2945,6 +3079,17 @@ class DesktopControl {
             cancelReplacedSyncPress(ctx);
             if (!started) return {false, "usb", ctx.usbError};
             return {true, "usb", UsbState(ctx)};
+        }
+        if (command == "network-state" || command == "network-mode") {
+            if (auto* geos = dynamic_cast<NokiaGeosSoc*>(ctx.soc)) {
+                if (command == "network-mode") {
+                    if (path == "disabled") geos->DisableCircuitData();
+                    else if (path != "internet") return {false, "argument", "Unknown network mode."};
+                    else if (!geos->EnableCircuitData())
+                        return {false, "network", "Could not start the Nokia dial-up network."};
+                }
+                return {true, "network", geos->CircuitDataEnabled() ? "internet" : "disabled"};
+            }
         }
         if (command == "wifi-lab") {
             if (!supportsWifiSecurity(ctx.soc->GetDeviceType()))
@@ -3444,7 +3589,12 @@ class DesktopControl {
         }
         else if (command == "audio-on") { ctx.audioDriver.SetMuted(false); ctx.audioDriver.Start(); sound = true; }
         else if (command == "audio-off") { ctx.audioDriver.Pause(); sound = false; }
-        else if (command == "quit") { if (ctx.microphone) ctx.microphone->Disarm(); if (ctx.camera) ctx.camera->Disarm(); quit = true; }
+        else if (command == "quit") {
+            if (auto* machine = dynamic_cast<NokiaGeosSoc*>(ctx.soc)) machine->CancelManagedRestore();
+            if (ctx.microphone) ctx.microphone->Disarm();
+            if (ctx.camera) ctx.camera->Disarm();
+            quit = true;
+        }
         else return {false, "command", "Unknown desktop command."};
         return {true, "done", "Done."};
     }

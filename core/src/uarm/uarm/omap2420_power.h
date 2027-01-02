@@ -38,6 +38,13 @@ public:
         gpio[1].set(60 - 32, !irq());
     }
 
+    // The switch as it was at power on is no change.
+    void startE90CardPins(std::array<omap2420::Gpio, 4>& gpio, bool switchHigh) {
+        setCover(0, !switchHigh);
+        registers[0x19] &= ~1;
+        updateE90CardPins(gpio, switchHigh);
+    }
+
     bool irq() const {
         return (registers[0x19] & ~registers[0x17]) || (registers[0x1a] & ~registers[0x18]);
     }

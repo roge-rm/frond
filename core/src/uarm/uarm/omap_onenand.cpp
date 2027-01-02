@@ -5,6 +5,7 @@
 #include <stdexcept>
 #include <utility>
 
+#include "OneNandEcc.h"
 #include "memory_buffer.h"
 #include "nand.h"
 
@@ -25,25 +26,6 @@ constexpr uint16_t bootLoad = 0xe0;
 
 constexpr unsigned sectorBytes = 512, sectorSpare = 16, sectorsPerPage = OmapOneNand::pageBytes / sectorBytes;
 constexpr uint32_t bootSpareBase = 0x10000, dataMainBase = 0x00400, dataSpareBase = 0x10020;
-
-// Twelve pairs of column and row parity bits per 512-byte sector.
-void mainEcc(const uint8_t* data, uint8_t* dest) {
-    unsigned indexParity = 0;
-    uint8_t columns = 0;
-    for (unsigned i = 0; i < sectorBytes; ++i) {
-        columns ^= data[i];
-        if (__builtin_parity(data[i])) indexParity ^= i << 3;
-    }
-    for (unsigned bit = 0; bit < 8; ++bit)
-        if (columns & (1u << bit)) indexParity ^= bit;
-    const unsigned parity = __builtin_parity(columns);
-    unsigned ecc = 0xffffff;
-    for (unsigned i = 0; i < 12; ++i) {
-        const unsigned odd = (indexParity >> i) & 1;
-        ecc ^= ((odd << 1) | (odd ^ parity)) << (2 * i);
-    }
-    for (unsigned i = 0; i < 3; ++i) dest[i] = ecc >> (8 * i);
-}
 
 bool within(uint32_t offset, unsigned size, uint32_t base, unsigned length) {
     return offset >= base && size <= length && offset - base <= length - size;
@@ -266,7 +248,7 @@ bool OmapOneNand::transferPage(bool writing, bool spareOnly) {
         std::copy_n(spare, count * sectorSpare, flashSpare);
         if (!spareOnly && !(sysConfig1 & 0x200))
             for (unsigned i = 0; i < count; ++i)
-                mainEcc(flashMain + i * sectorBytes, flashSpare + i * sectorSpare + 8);
+                oneNandEcc(flashMain + i * sectorBytes, flashSpare + i * sectorSpare + 8);
         return nandProgramRawPage(nand, page, transfer.data());
     }
     if (!spareOnly) std::copy_n(flashMain, count * sectorBytes, main);

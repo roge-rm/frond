@@ -453,6 +453,22 @@ static bool arm1136Transfer(ArmCP15MMU* cp15, bool read, uint8_t rd, uint8_t crn
                 ? ((value & 0x76203807u) | 0x00c50078u)
                 : (value & (basic | (r1 ? 3u << 28 : 0))) | 0x50078;
             const uint32_t changed = cp15->control ^ control;
+            if (!cp15->cortexA8 && (changed & 1)) {
+                // The ARM instruction following the MCR was fetched using the old mapping.
+                auto* ic = cp15->ic;
+                ic->arm920ContinuationCount = 0;
+                const auto pc = cpuGetRegisters(cpu)[15];
+                if (!(cpuGetRegExternal(cpu, ARM_REG_NUM_CPSR) & ARM_SR_T)) {
+                    const auto tr = mmuTranslateFetch(mmu, pc, privileged);
+                    const auto pa = MMU_TRANSLATE_RESULT_PA(tr);
+                    auto* mem = cpuGetMem(cpu);
+                    if (MMU_TRANSLATE_RESULT_OK(tr) && (pa != pc || (control & 1)) && memIsBufferRange(mem, pa, 4, false) &&
+                        memAccess<4, false>(mem, pa, ic->arm920Continuation)) {
+                        ic->arm920ContinuationPc = pc;
+                        ic->arm920ContinuationCount = 1;
+                    }
+                }
+            }
             cp15->control = control;
             mmuArm1136SetControl(mmu, control);
             cpuSetVectorAddr(cpu, control & (1u << 13) ? 0xffff0000 : cp15->a8Vbar);
@@ -480,7 +496,7 @@ static bool arm1136Transfer(ArmCP15MMU* cp15, bool read, uint8_t rd, uint8_t crn
         return op2 ? access(cp15->IFSR, cp15->cortexA8 ? 0x40fu : 0xf) : access(cp15->FSR, 0xcff);
     if (crn == 6 && crm == 0 && op2 <= 1)
         return op2 ? access(cp15->arm1136Wfar) : access(cp15->FAR);
-    if (crn == 7 && read && crm == 12 && op2 == 4) {
+    if (crn == 7 && read && ((crm == 12 && op2 == 4) || (!cp15->cortexA8 && crm == 10 && op2 == 6))) {
         cpuSetReg(cpu, rd, 0);  // No background cache operations are pending.
         return true;
     }
@@ -512,6 +528,8 @@ static bool arm1136Transfer(ArmCP15MMU* cp15, bool read, uint8_t rd, uint8_t crn
         if (!op2) cpuDropPrefetch(cpu);
         return true;
     }
+    // The ARM1136 peripheral port is fixed in the board's memory map.
+    if (!cp15->cortexA8 && !read && crn == 15 && crm == 2 && op2 == 4) return true;
     if (r1 && crn == 10 && crm == 2 && op2 <= 1) {
         access(op2 ? cp15->arm1136Nmrr : cp15->arm1136Prrr);
         if (!read) mmuArm1136SetRemap(mmu, cp15->arm1136Prrr, cp15->arm1136Nmrr);

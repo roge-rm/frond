@@ -8,6 +8,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -35,6 +36,11 @@ class NokiaIsi {
     void setSender(Send callback, void* context);
     // The phone's own clock, in seconds since the start of 2000. Without one it says its time isn't set.
     void setClock(uint32_t seconds, uint64_t now) { clockSet = seconds - now / clockHz; }
+    std::optional<uint32_t> clockAt(uint64_t now) const {
+        return clockSet ? std::optional<uint32_t>(*clockSet + now / clockHz) : std::nullopt;
+    }
+    // Moves a set clock on. A running S60 hears of it and takes the new time.
+    void forwardClock(uint64_t seconds, uint64_t now);
 
     // With the VirtualSim or with no SIM. Set it before the computer starts.
     void setSim(bool inserted) { sim = inserted; }
@@ -48,6 +54,9 @@ class NokiaIsi {
     uint64_t radioDeadline() const;
     void pollRadio(uint64_t now, bool canSendData = true);
     void enablePacketData() { packetDataEnabled = true; }
+    // The E90's S60 reads the clock reply's kind of time, and its battery changes go to every object that has
+    // asked about the battery.
+    void setSeries60() { series60 = true; }
     bool hasPacketPipe() const { return dataPipe.has_value(); }
     bool hasCircuitPipe() const { return circuitStage != CircuitStage::closed; }
     void setMms(std::shared_ptr<frondRadio::MmsService> service, std::string number);
@@ -127,6 +136,49 @@ class NokiaIsi {
         player.archive(a);
     }
 
+    // All of the above and the rest of the phone side, for the E90. An open data call ends on load.
+    template <class A> void archiveE90(A& a, uint64_t now) {
+        archive(a);
+        archiveTone(a);
+        archiveRadio(a, now);
+        a.DoEnum(battery.mode, 3).Do32(battery.percent).DoBool(battery.charging).DoBool(powered).Do8(attachMode)
+            .Do64(nextRadioPoll);
+        a.Require(battery.percent <= 100 && attachMode <= 1 && nextRadioPoll <= now + clockHz, "phone state");
+        for (unsigned first = 0; first < 256; first += 64) {
+            uint64_t bits = 0;
+            for (const uint8_t object : energyObjects)
+                if (object / 64 == first / 64) bits |= uint64_t(1) << (object % 64);
+            a.Do64(bits);
+            if constexpr (A::loading)
+                for (unsigned bit = 0; bit < 64; ++bit) {
+                    if (bits >> bit & 1) energyObjects.insert(uint8_t(first + bit));
+                    else energyObjects.erase(uint8_t(first + bit));
+                }
+        }
+        uint32_t count = uint32_t(names.size());
+        a.Do32(count).Require(count <= maxNames, "phone names");
+        if (!a.ok()) return;
+        decltype(names) kept;
+        auto entry = names.begin();
+        for (uint32_t i = 0; i < count && a.ok(); ++i) {
+            uint32_t name = 0;
+            std::array<uint8_t, 4> target{};
+            if (!A::loading) {
+                name = entry->first;
+                target = (entry++)->second;
+            }
+            a.Do32(name).DoBuffer(target.data(), target.size());
+            kept[name] = target;
+        }
+        if (A::loading) names = std::move(kept);
+        bool packet = hasPacketPipe(), circuit = hasCircuitPipe();
+        a.DoBool(packet).DoBool(circuit).Do64(nextPacket).Do64(circuitDropAt);
+        a.Require(nextPacket <= now + clockHz && circuitDropAt <= now + clockHz, "phone data pipe");
+        if (packet) archivePacket(a);
+        if (circuit) archiveCircuit(a);
+        a.Require(!circuitDropAt || disconnectCircuit, "phone data pipe");
+    }
+
    private:
     struct Request;
     void reply(const Request& request, uint8_t id, std::vector<uint8_t> data);
@@ -149,6 +201,7 @@ class NokiaIsi {
     void pollData(uint64_t now, bool canSendData);
     void callStatus(uint8_t status, uint64_t now, std::string_view caller = {});
     uint64_t radioTime(uint64_t now) const;
+    std::vector<uint8_t> timeData(uint64_t now) const;
     void clock(const Request& request);
     void memory(const Request& request);
     void security(const Request& request);
@@ -158,6 +211,8 @@ class NokiaIsi {
     void audio(const Request& request);
     void sound(const Request& request);
     BatteryPower battery;
+    bool series60 = false;
+    std::set<uint8_t> energyObjects;
     void energy(const Request& request);
     void information(const Request& request);
 
@@ -183,6 +238,7 @@ class NokiaIsi {
         bool enabled = false;
     };
     std::optional<DataPipe> dataPipe;
+    static constexpr size_t maxNames = 64;
     std::map<uint32_t, std::array<uint8_t, 4>> names;
     bool packetDataEnabled = false;
     bool contextCreated = false, contextBound = false, contextConfigured = false;

@@ -45,6 +45,7 @@ SOURCE_CXX = 						\
 	p900_image.cpp \
 	be300_image.cpp \
 	nokia_s80_image.cpp \
+	nokia_e90_image.cpp \
 	jornada720_image.cpp \
 	jornada820_image.cpp \
 	magiccap_image.cpp \

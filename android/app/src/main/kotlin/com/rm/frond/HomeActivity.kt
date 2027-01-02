@@ -37,6 +37,7 @@ import java.io.File
 data class MachineDraft(val device: Device, val settings: MachineSettings = MachineSettings(), val sessionId: String? = null,
                         val cards: List<String> = listOf("", ""), val zaurus: ZaurusImages.Picks = ZaurusImages.Picks(),
                         val psionBoot: PsionProImages.Pick = PsionProImages.Pick(),
+                        val nokiaGeosMmcUri: String? = null,
                         val siboAccessories: SiboAccessories.Picks = SiboAccessories.Picks())
 
 // Import, export and duplicate run here, so a recreated activity doesn't cancel them or leave the
@@ -341,7 +342,7 @@ class HomeModel(private val activity: HomeActivity) {
     }
 
     fun cancelMachine() {
-        if (copying && machineDraft?.device?.let { it.zaurus || it.psionBootFiles } == true) return
+        if (copying && machineDraft?.device?.let { it.zaurus || it.psionBootFiles || it.nokiaGeosMmc } == true) return
         val picked = machineDraft?.settings?.soundFont
         machineDraft = null
         // A folder picked during the edit may have been replaced since, so grants are pruned on every cancel.
@@ -355,6 +356,7 @@ class HomeModel(private val activity: HomeActivity) {
                 else ZaurusImages.Picks(sizeGb = ZaurusCf.defaultSizeGb(device.id))
             machineDraft = it.copy(device = device, settings = it.settings.forDevice(it.device, device),
                 zaurus = picks, psionBoot = if (it.device == device) it.psionBoot else PsionProImages.Pick(),
+                nokiaGeosMmcUri = it.nokiaGeosMmcUri.takeIf { device.nokiaGeosMmc },
                 siboAccessories = it.siboAccessories.forDevice(device))
         }
     }
@@ -369,6 +371,12 @@ class HomeModel(private val activity: HomeActivity) {
         val draft = machineDraft ?: return
         if (!copying && draft.device.psionBootFiles && draft.sessionId == null)
             machineDraft = draft.copy(psionBoot = change(draft.psionBoot))
+    }
+
+    fun chooseNokiaGeosMmc(uri: String?) {
+        val draft = machineDraft ?: return
+        if (!copying && draft.device.nokiaGeosMmc && draft.sessionId == null)
+            machineDraft = draft.copy(nokiaGeosMmcUri = uri)
     }
 
     fun chooseSiboAccessories(change: (SiboAccessories.Picks) -> SiboAccessories.Picks) {
@@ -398,6 +406,18 @@ class HomeModel(private val activity: HomeActivity) {
             current.start(session)
         }) { cancelled, progress ->
             session = Sessions.createPsionBoot(app, draft.device, draft.settings, draft.psionBoot, cancelled, progress)
+            null
+        }
+    }
+
+    private fun addNokiaGeosMmc(draft: MachineDraft, uri: android.net.Uri) {
+        val app = activity.applicationContext
+        lateinit var session: Session
+        runJob("Copying the MMC image", "Couldn't add the ${draft.device.label}", null, cancellable = true, onSuccess = { current ->
+            current.machineDraft = null
+            current.start(session)
+        }) { cancelled, progress ->
+            session = Sessions.createNokiaGeosMmc(app, draft.device, draft.settings, uri, cancelled, progress)
             null
         }
     }
@@ -461,7 +481,7 @@ class HomeModel(private val activity: HomeActivity) {
         if (copying || emulatorRunning()) return
         val current = Sessions.read(activity, session.id) ?: return
         if (current.old || current.device == null) return
-        machineDraft = MachineDraft(current.device, current.settings, current.id)
+        machineDraft = MachineDraft(current.device, current.settings.forEditor(current.device), current.id)
     }
 
     fun saveMachine() {
@@ -480,7 +500,7 @@ class HomeModel(private val activity: HomeActivity) {
                     pruneGrants()
                     return
                 }
-                Sessions.updateSettings(activity, id) { draft.settings }
+                Sessions.updateSettings(activity, id) { draft.settings.forEditor(draft.device) }
                 machineDraft = null
                 reload()
                 pruneSoundFonts()
@@ -490,6 +510,8 @@ class HomeModel(private val activity: HomeActivity) {
                 alert = "No firmware" to "Choose the ${draft.device.label} firmware first."
             } else if (draft.device.psionBootFiles) {
                 addPsionBoot(draft)
+            } else if (draft.device.nokiaGeosMmc && draft.nokiaGeosMmcUri != null) {
+                addNokiaGeosMmc(draft, android.net.Uri.parse(draft.nokiaGeosMmcUri))
             } else if (!draft.siboAccessories.empty) {
                 addSibo(draft)
             } else {
@@ -535,8 +557,9 @@ class HomeModel(private val activity: HomeActivity) {
             val json = org.json.JSONObject(it)
             val id = json.optString("sessionId").takeIf(String::isNotEmpty)
             val device = Device.byId(json.optString("device"))?.takeIf { id != null || it in Device.shown } ?: return@let
-            machineDraft = MachineDraft(device, MachineSettings.from(json.optJSONObject("settings"), MachineSettings.defaults(device)),
+            machineDraft = MachineDraft(device, MachineSettings.from(json.optJSONObject("settings"), MachineSettings.defaults(device)).forEditor(device),
                 id, zaurus = ZaurusImages.Picks.from(json, device.id), psionBoot = PsionProImages.Pick.from(json),
+                nokiaGeosMmcUri = json.optString("nokiaGeosMmcUri").takeIf(String::isNotEmpty),
                 siboAccessories = SiboAccessories.Picks.from(json).forDevice(device))
         }
         firmwareOpen = state.getBoolean("firmwareOpen")
@@ -549,6 +572,7 @@ class HomeModel(private val activity: HomeActivity) {
             val json = org.json.JSONObject().put("device", it.device.id).put("settings", it.settings.json()).put("sessionId", it.sessionId)
             it.zaurus.putInto(json)
             it.psionBoot.putInto(json)
+            json.put("nokiaGeosMmcUri", it.nokiaGeosMmcUri)
             it.siboAccessories.putInto(json)
             state.putString("machineDraft", json.toString())
         }
@@ -601,7 +625,10 @@ class HomeActivity : ComponentActivity() {
         // Cards: stale copies go and existing machines' cards move in. Machines running elsewhere wait.
         if (savedInstanceState == null) {
             val app = applicationContext
-            Thread({ Cards.startUp(Sessions.folder(app)) }, "FrondCards").start()
+            Thread({
+                sweepExports(app.cacheDir)
+                Cards.startUp(Sessions.folder(app))
+            }, "FrondCards").start()
         }
         if (savedInstanceState == null && intent?.action == Intent.ACTION_MAIN && !HomeWork.resumeHandled) {
             HomeWork.resumeHandled = true

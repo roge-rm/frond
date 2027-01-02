@@ -105,7 +105,7 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.microphone = frondFirmware::runs(device, DeviceHardware5::microphone);
     t.hasMicrophone = frondFirmware::has(device, DeviceHardware5::microphone);
     t.network = !frondFirmware::folds(device) && frondFirmware::runs(device, DeviceHardware5::network);
-    t.hasNetwork = profile.deviceType != deviceTypePalmTungstenW && !frondFirmware::folds(device) &&
+    t.hasNetwork = profile.deviceType != deviceTypePalmTungstenW && !deviceTypeIsNokiaS80v25(profile.deviceType) && !frondFirmware::isLinda(device) &&
         frondFirmware::has(device, DeviceHardware5::network);
     t.sound = caps.sound;
     t.palmOs = frondFirmware::palmOs(device);
@@ -114,7 +114,8 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.hardReset = device == frondFirmware::Device::automatic ||
                   frondControl::MachineControl(int(device)).supports(frondControl::Action::HardReset);
     t.saveCopy = !frondFirmware::hasInternalDisk(device);
-    t.cardSlot = profile.frontend.sdSlot || profile.frontend.memoryStick || frondFirmware::folds(device) ||
+    t.cardSlot = profile.frontend.sdSlot || profile.frontend.memoryStick || deviceTypeIsNokiaS80v25(profile.deviceType) ||
+                 frondFirmware::isLinda(device) ||
                  frondFirmware::isMaemo(device);
     t.powerKey = powerSupported;
     const frondInput::HostInput input(profile);
@@ -126,6 +127,7 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.casioFiles = profile.deviceType == deviceTypeCasioBe300;
     t.pcLink = frondFirmware::zaurusPcLink(device) && (!frondFirmware::isTosa(device) || caps.usb);
 #endif
+    t.pcLink = t.pcLink || frondFirmware::isNokiaGeos(device);
     t.updateMode = deviceTypeIsZaurus5(int(device));
     t.keyboardChoice = input.keyboard;
     return t;
@@ -141,6 +143,10 @@ inline bool internalFiles(frondFirmware::Device device) {
 }
 inline bool palmBackups(frondFirmware::Device device) {
     return frondFirmware::palmOs(device) && frondFirmware::guestServices(device) && internalFiles(device);
+}
+
+inline bool symbianMessaging(frondFirmware::Device device) {
+    return frondFirmware::isRita(device) || deviceTypeIsNokiaS80v25(int(device));
 }
 
 // A Sony Ericsson phone installs, backs up and restores over its PC link.

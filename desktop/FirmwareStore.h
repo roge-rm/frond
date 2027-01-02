@@ -178,7 +178,8 @@ inline QString mdeImageLabel(const QString& root, const QString& id) {
 using frondImages::RitaSet;
 
 inline RitaSet::Family ritaFamily(Device device) {
-    return deviceTypeIsNokiaS80v25(int(device)) ? RitaSet::Family::S80 : RitaSet::Family::PSeries;
+    return int(device) == deviceTypeNokiaE90 ? RitaSet::Family::E90
+         : deviceTypeIsNokiaS80v25(int(device)) ? RitaSet::Family::S80 : RitaSet::Family::PSeries;
 }
 
 inline bool syncRitaFile(QFileDevice& file) {
@@ -225,6 +226,19 @@ inline QString readRitaSet(Device device, const QStringList& files, bool any, Ri
         if (images.last().size() != file.size()) return QStringLiteral("Couldn't read %1.").arg(path);
     }
     const auto bytes = [&](int i) { return std::string_view(images[i].constData(), images[i].size()); };
+    if (int(device) == deviceTypeNokiaE90) {
+        auto status = nokiaE90Image::Status::unrelated;
+        try {
+            nokiaE90Image::Firmware firmware;
+            status = nokiaE90Image::Import(bytes(0), bytes(1), bytes(2), firmware);
+        } catch (const std::bad_alloc&) {
+            return QStringLiteral("There isn't enough memory to check the Nokia E90 firmware.");
+        }
+        if (status != nokiaE90Image::Status::accepted) return QString::fromUtf8(nokiaE90Image::Error(status));
+        const auto order = nokiaE90Image::Order(bytes(0), bytes(1), bytes(2));
+        result = {{images[order[0]], images[order[1]], images[order[2]]}, false};
+        return {};
+    }
     if (deviceTypeIsNokiaS80v25(int(device))) {
         nokiaS80Image::Firmware firmware;
         using Model = nokiaS80Image::Model;
@@ -328,6 +342,20 @@ inline bool aximX51vArchive(QFile& file) {
 inline QString norFile(const QString& path, Device device, QTemporaryDir& scratch, QString* error = nullptr) {
     if (!QFileInfo(path).isFile() || treoArchive(path) != Device::automatic) return path;
     if (QFile updater(path); updater.open(QIODevice::ReadOnly) && palmUpdater(updater).device != Device::automatic) return path;
+    if (auto split = communicatorPieces(path)) {
+        if (const auto* message = communicatorImage::error(split->detection.status)) {
+            if (error) *error = QString::fromUtf8(message);
+            return {};
+        }
+        const auto rom = scratch.filePath("communicator.bin");
+        QFile out(rom);
+        const auto size = qint64(split->osFlash.size());
+        if (scratch.isValid() && out.open(QIODevice::WriteOnly) &&
+            out.write(reinterpret_cast<const char*>(split->osFlash.data()), size) == size)
+            return rom;
+        if (error) *error = QStringLiteral("Couldn't save the firmware.");
+        return {};
+    }
     const auto archive = frondImages::identify(path.toStdString());
     const auto detected = Device(frondImages::model(archive));
     if (detected != Device::automatic) {
@@ -354,7 +382,8 @@ inline QString norFile(const QString& path, Device device, QTemporaryDir& scratc
             (isClieSplit(clieArchive(archive).device) || aximX51vArchive(archive))) return path;
     }
     QFile possibleBootFlash(path);
-    if (device == Device::automatic && possibleBootFlash.open(QIODevice::ReadOnly) && netBookBootFlash(possibleBootFlash))
+    if (device == Device::automatic && possibleBootFlash.open(QIODevice::ReadOnly) &&
+        (netBookBootFlash(possibleBootFlash) || communicatorRom(possibleBootFlash).status != communicatorImage::Status::unrelated))
         return path;
     const auto result = frondZodiacRom::extractFile(path.toStdString());
     if (result.status == frondZodiacRom::Result::Status::notUpdate) return path;
@@ -381,6 +410,12 @@ inline Device detectPicked(const QString& path) {
             return pickerOffers(int(found)) ? found : Device::automatic;
     QFile archive(path);
     if (QFileInfo(path).isFile() && archive.open(QIODevice::ReadOnly)) {
+        const auto communicator = communicatorRom(archive);
+        if (communicator.status != communicatorImage::Status::unrelated) {
+            const auto device = static_cast<Device>(communicator.device);
+            return communicator.status == communicatorImage::Status::accepted && profile(device).frontend.available
+                ? device : Device::automatic;
+        }
         const auto clie = clieArchive(archive).device;
         // One that isn't offered yet stays unknown here, and validateFiles names it.
         if (isClieSplit(clie)) return pickerOffers(int(clie)) ? clie : Device::automatic;

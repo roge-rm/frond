@@ -29,7 +29,10 @@ class WifiAuthenticator {
     Bytes TakeFrame();
     bool Install(bool group, const uint8_t* key, size_t length);
     bool Allow(bool group);
-    bool OpenData(Bytes& frame, uint64_t& last) const;
+    bool KeysReady() const;
+    bool ProtectEapol() const { return phase == Phase::group; }
+    bool Blocked() const { return blocked != 0; }
+    bool OpenData(Bytes& frame, uint64_t& last);
     bool SealData(Bytes& frame, bool group, uint64_t pn) const;
     uint64_t Drops() const { return dropped; }
     Bytes Save() const;
@@ -41,6 +44,7 @@ class WifiAuthenticator {
 
    private:
     enum class Phase : uint8_t { idle, pair1, pair3, group, ready, failed };
+    bool Installed(bool group) const;
     void Fail();
     void Send();
     Bytes Next(std::string_view label, size_t size);

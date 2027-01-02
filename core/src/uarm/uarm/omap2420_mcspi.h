@@ -36,6 +36,15 @@ public:
         return channel.rx;
     }
 
+    // Receive-only channels keep clocking while the guest waits for RX_FULL.
+    void clockReceive() {
+        for (unsigned cs = 0; cs < channelCount; ++cs) {
+            auto& channel = channels[cs];
+            if ((irqEnable & (4u << (4 * cs))) && channel.rxStream && !channel.rxValid)
+                exchange(cs, channel.tx);
+        }
+    }
+
     bool irq() const { return (irqStatus & irqEnable) != 0; }
 
     bool access(unsigned offset, unsigned size, bool write, uint32_t& value) {
@@ -102,6 +111,8 @@ private:
             target.exchange ? target.exchange(target.context, word & mask, bits, direction == rxOnly) : mask;
         if (!selected) select(cs, false);
         irqStatus |= 1u << (4 * cs);
+        // With CS held, a transmit-only transfer runs out of data after the last word.
+        if (selected && direction == txOnly) irqStatus |= 2u << (4 * cs);
         if (direction != txOnly) {
             channel.rx = response & mask;
             channel.rxValid = true;

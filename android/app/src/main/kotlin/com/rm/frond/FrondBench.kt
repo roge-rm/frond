@@ -11,12 +11,18 @@ object FrondBench {
 
     fun open(context: Context): InputStream = context.assets.open(ASSET)
 
-    /** Writes the PRC to a file the user picked. Returns false when it couldn't. */
-    fun save(context: Context, to: Uri): Boolean = try {
-        val out = context.contentResolver.openOutputStream(to) ?: return false
-        out.use { o -> open(context).use { it.copyTo(o) } }
-        true
-    } catch (_: java.io.IOException) {
-        false
+    /** Writes the PRC to a file the user picked. Returns an error message or null. */
+    fun save(context: Context, to: Uri): String? {
+        val document = ExportDocument(context.contentResolver, to)
+        return document.guard {
+            try {
+                document.write(context.cacheDir) { o -> open(context).use { it.copyTo(o) } }
+                null
+            } catch (_: java.io.IOException) {
+                "Couldn't save the file."
+            } catch (_: SecurityException) {
+                "Couldn't save the file."
+            }
+        }
     }
 }

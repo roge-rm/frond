@@ -66,12 +66,13 @@ Omap2420Display::Omap2420Display(bool n810)
     : Omap2420Display(n810 ? Panel::n810 : Panel::n800) {}
 
 Omap2420Display::Omap2420Display(Panel panel)
-    : panel(panel), rows(panel == Panel::e90Inner ? 352 : height), screen(width * rows) {
+    : panel(panel), rows(panel == Panel::e90Inner ? 352 : height), screen(width * height) {
     // The stock kernel uses the external controller clock and timings left by NOLO.
     reg(dispc, gfxBase + 0x30) = 1;
     reg(dispc, vid1Base + 0x20) = 1;
     reg(dispc, vid2Base + 0x20) = 1;
     blizzard[0x00 / 2] = 0xa4;
+    if (panel == Panel::e90Inner) blizzard[0x02 / 2] = 2;  // Pin setting the E90's driver insists on.
     blizzard[0x08 / 2] = 6;
     blizzard[epsonPllMode / 2] = 1;
     blizzard[0x0e / 2] = 2 << 3;
@@ -97,8 +98,14 @@ bool Omap2420Display::access(uint32_t addr, unsigned size, bool write, uint32_t&
             else value = readDss(offset);
             break;
         case 1:
-            if (write) writeDispc(offset, value, now);
-            else value = readDispc(offset);
+            if (write) {
+                writeDispc(offset, value, now);
+            } else if (offset == sysStatus && dispcResetBusy) {
+                value = 0;  // RESETDONE clears until the reset finishes.
+                dispcResetBusy = false;
+            } else {
+                value = readDispc(offset);
+            }
             break;
         case 2:
             if (write) writeRfbi(offset, value);
@@ -145,6 +152,8 @@ void Omap2420Display::writeDispc(unsigned offset, uint32_t value, uint64_t now) 
                 reg(dispc, gfxBase + 0x30) = 1;
                 reg(dispc, vid1Base + 0x20) = 1;
                 reg(dispc, vid2Base + 0x20) = 1;
+                dispcResetBusy = dispcResetModelled;
+                if (dispcResetModelled) reg(dispc, 0x70) = 0x00010001;  // LCD and pixel clocks divide by one.
                 transferActive = false;
                 transferDeadline = UINT64_MAX;
             }
@@ -216,8 +225,12 @@ void Omap2420Display::writeRfbi(unsigned offset, uint32_t value) {
         case control: {
             const auto old = reg(rfbi, control);
             const unsigned select = (value >> 2) & 3;
-            const bool inner = panel != Panel::e90Inner || select == 1;
-            if (!(value & rfbiEnable) || !inner) {
+            const bool connected = panel != Panel::e90Inner || select == 1 || (select == 2 && !cover.empty());
+            if (panel == Panel::e90Inner && ((old ^ value) & 12)) {
+                transferActive = transferPending = false;
+                transferDeadline = UINT64_MAX;
+            }
+            if (!(value & rfbiEnable) || !connected) {
                 transferPending = false;
                 if (transferActive) transferDeadline = UINT64_MAX;
                 transferActive = false;
@@ -299,7 +312,7 @@ void Omap2420Display::writePixel(uint16_t value) {
 }
 
 void Omap2420Display::scheduleTransfer(uint64_t now, ArmMem* mem) {
-    if (!transferPending || transferDeadline != UINT64_MAX || rfbiChipSelect() != 1 ||
+    if (!transferPending || transferDeadline != UINT64_MAX || (rfbiChipSelect() != 1 && cover.empty()) ||
         (reg(dispc, control) & (lcdRfbi | lcdEnable)) != (lcdRfbi | lcdEnable))
         return;
     const uint32_t count = reg(rfbi, rfbiPixelCount);
@@ -318,6 +331,8 @@ void Omap2420Display::tick(uint64_t now) {
     transferDeadline = UINT64_MAX;
     if (transferActive) {
         transferFrame();
+        if (!cover.empty() && (reg(dispc, 0x60) & 0x7ff) <= ((reg(dispc, 0x7c) >> 16) & 0x7ff))
+            reg(dispc, irqStatus) |= 1u << 6;  // Programmed line crossed during RFBI scanout.
         transferActive = false;
         ++completedFrames;
     }
@@ -329,7 +344,8 @@ void Omap2420Display::readPlane(unsigned offset, unsigned lcdWidth, unsigned lcd
                                 uint16_t* output) const {
     const bool gfx = offset == gfxBase;
     const uint32_t attr = reg(dispc, offset + (gfx ? 0x20 : 0x10));
-    if (!(attr & 1) || ((attr >> 1) & 15) != rgb565 || (attr & (1u << (gfx ? 8 : 16))))
+    const bool unpacked = panel == Panel::e90Inner && ((attr >> 1) & 15) == 8;
+    if (!(attr & 1) || (!unpacked && ((attr >> 1) & 15) != rgb565) || (attr & (1u << (gfx ? 8 : 16))))
         return;
 
     const uint32_t size = reg(dispc, offset + 0x0c);
@@ -342,15 +358,26 @@ void Omap2420Display::readPlane(unsigned offset, unsigned lcdWidth, unsigned lcd
 
     const int64_t pixelIncrement =
         static_cast<int32_t>(reg(dispc, offset + (gfx ? 0x30 : 0x20)));
-    const int64_t pixelStep = pixelIncrement + 1;
+    const int64_t pixelStep = pixelIncrement + (unpacked ? 3 : 1);
     const int64_t rowIncrement =
         static_cast<int32_t>(reg(dispc, offset + (gfx ? 0x2c : 0x1c)));
-    const int64_t rowStep = (planeWidth - 1) * pixelStep + 1 + rowIncrement;
+    const int64_t rowStep = (planeWidth - 1) * pixelStep + (unpacked ? 3 : 1) + rowIncrement;
     const unsigned rowPixels = std::min(planeWidth, lcdWidth - x);
     for (unsigned row = 0; row < std::min(planeHeight, lcdHeight - y); ++row) {
         const int64_t rowAddress = reg(dispc, offset) + row * rowStep;
         if (rowAddress < 0 || rowAddress > UINT32_MAX - 1) continue;
         uint16_t* dest = output + (row + y) * lcdWidth + x;
+        if (unpacked) {
+            for (unsigned i = 0; i < rowPixels; ++i) {
+                const int64_t addr = rowAddress + i * pixelStep;
+                if (addr < 0 || addr > UINT32_MAX - 3 || (addr & 3)) continue;
+                if ((addr < 0x70000000 || addr >= 0x80000000) && !memIsBufferRange(transferMem, addr, 4, false))
+                    continue;
+                uint32_t pixel = 0;
+                if (memAccess(transferMem, addr, 4, false, &pixel)) dest[i] = toRgb565(pixel);
+            }
+            continue;
+        }
         const bool contiguous = pixelStep == 2 &&
                                 memIsBufferRange(transferMem, rowAddress, rowPixels * 2, false);
         for (unsigned pixel = 0; pixel < rowPixels;) {
@@ -385,7 +412,18 @@ void Omap2420Display::readPlane(unsigned offset, unsigned lcdWidth, unsigned lcd
 }
 
 void Omap2420Display::transferFrame() {
-    if (!transferMem || blizzard[epsonFormat / 2] != 1 ||
+    if (transferMem && rfbiChipSelect() == 2 && !cover.empty()) {
+        const unsigned w = std::min((reg(dispc, sizeLcd) & xyMask) + 1, 240u);
+        const unsigned h = std::min(((reg(dispc, sizeLcd) >> 16) & xyMask) + 1, 320u);
+        transferPixels.assign(w * h, toRgb565(reg(dispc, defaultColor)));
+        readPlane(gfxBase, w, h, transferPixels.data());
+        const auto count = std::min(reg(rfbi, rfbiPixelCount), w * h);
+        for (unsigned i = 0; i < count; ++i) cover[i / w * 240 + i % w] = transferPixels[i];
+        return;
+    }
+    // The E90 sends 24-bit pixels, format 3.
+    const uint8_t format = blizzard[epsonFormat / 2];
+    if (!transferMem || (format != 1 && (format != 3 || panel != Panel::e90Inner)) ||
         (reg(rfbi, rfbiConfig0) & 3) != 3 || !(reg(rfbi, control) & (1u << 2)))
         return;
 
@@ -422,6 +460,8 @@ void Omap2420Display::resetPanel() {
     panelCommand = 0;
     panelReadIndex = 0;
     panelFormat = 0x70;
+    panelGamma = 1;
+    panelAccess = 0;
 }
 
 void Omap2420Display::selectPanel(bool selected) {
@@ -433,11 +473,28 @@ void Omap2420Display::selectPanel(bool selected) {
 }
 
 uint32_t Omap2420Display::exchangePanel(uint32_t tx, unsigned bits, bool read) {
-    if (panel == Panel::e90Inner || !panelSelected || (bits != 8 && bits != 9)) return 0;
+    if (!panelSelected) return 0;
+    if (panel == Panel::e90Inner) {
+        // The E90 packs up to three 9-bit words in a transfer, and a long read starts with a
+        // dummy clock. Its driver takes module 0x46 as the 800x352 panel. Other ID bytes are guesses.
+        if (!read && bits > 9 && bits % 9 == 0) {
+            for (unsigned left = bits; left; left -= 9) exchangePanel((tx >> (left - 9)) & 0x1ff, 9, false);
+            return 0;
+        }
+        if (read && (panelCommand == 0x04 || panelCommand == 0x09)) {
+            const unsigned bytes = panelCommand == 0x04 ? 4 : 5, index = panelReadIndex++;
+            const uint64_t reply = panelCommand == 0x04 ? 0x450146 :
+                nokiaE90PanelStatus(panelAwake, panelOn, panelFormat, panelGamma, panelAccess);
+            return index < bytes ? ((reply << 7) >> (8 * (bytes - 1 - index))) & 0xff : 0;
+        }
+    }
+    if (bits != 8 && bits != 9) return 0;
     if (!read) {
         if (bits != 9) return 0;
         if (tx & 0x100) {
             if (panelCommand == 0x3a) panelFormat = tx;
+            if (panelCommand == 0x26) panelGamma = tx;
+            if (panelCommand == 0x36) panelAccess = tx;
             return 0;
         }
         panelCommand = tx;

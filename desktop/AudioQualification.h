@@ -1,4 +1,5 @@
 #pragma once
+#include "HostAudio.h"
 #include "SessionStore.h"
 #include "FirmwareInput.h"
 #include <QCryptographicHash>

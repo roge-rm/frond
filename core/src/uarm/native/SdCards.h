@@ -2,6 +2,7 @@
 #define FROND_SD_CARDS_H
 
 #include "MachineFolder.h"
+#include "NokiaGeosMmcImage.h"
 #include "SdCandidate.h"
 #include "SdImage.h"
 #include "SdhcImage.h"
@@ -47,6 +48,8 @@ inline std::string sdCreateSizes(int32_t deviceType) {
 
 // A raw image this device takes: whole sectors within the profile's bounds.
 inline bool sdImageFits(int32_t deviceType, uint64_t bytes) {
+    if (deviceType == deviceTypeNokia9110 || deviceType == deviceTypeNokia9110i)
+        return frondNokiaGeosMmcImage::fits(bytes);
     return frondSdFile::validPayloadSize(bytes) &&
            (deviceTypeIsPsionThera5(deviceType) || deviceProfileSdSizeValid5(deviceType, bytes));
 }

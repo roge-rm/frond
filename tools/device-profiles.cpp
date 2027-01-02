@@ -40,6 +40,7 @@ static const char* cohortName(DeviceCohort5 cohort) {
         case DeviceCohort5::p800Flash: return "p800-flash";
         case DeviceCohort5::p910Flash: return "p910-flash";
         case DeviceCohort5::nokiaS80Flash: return "nokia-s80-flash";
+        case DeviceCohort5::nokiaE90Flash: return "nokia-e90-flash";
         case DeviceCohort5::spitzNand: return "spitz-nand";
         case DeviceCohort5::collieRom: return "collie-rom";
         case DeviceCohort5::a300Nor: return "a300-nor";
@@ -60,6 +61,7 @@ static const char* cohortName(DeviceCohort5 cohort) {
         case DeviceCohort5::aximX51vDiskOnChip: return "axim-x51v-diskonchip";
         case DeviceCohort5::be300Nand: return "be300-nand";
         case DeviceCohort5::jornada720Rom: return "jornada720-rom";
+        case DeviceCohort5::communicatorFlash: return "communicator-flash";
         case DeviceCohort5::jornada820Rom: return "jornada820-rom";
     }
     return "unknown";
@@ -163,6 +165,7 @@ int main() {
                                       deviceProfileOs5(p) == DeviceOs5::newtonOs ? "newton-os" :
                                       deviceProfileOs5(p) == DeviceOs5::epoc ? "epoc" :
                                       deviceProfileOs5(p) == DeviceOs5::symbian ? "symbian" :
+                                      deviceProfileOs5(p) == DeviceOs5::geos ? "geos" :
                                       deviceProfileOs5(p) == DeviceOs5::magiccap ? "magic-cap" : "palm-os") << "\""
                   << ",\"cpu_hz\":" << p.cpuHz
                   << ",\"original_hz\":" << (p.deviceType == deviceTypeInvalid && p.cpuHz ? p.cpuHz : deviceProfileOriginalHz5(p.deviceType))

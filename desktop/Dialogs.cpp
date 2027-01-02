@@ -139,7 +139,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
     connect(device, &QComboBox::currentIndexChanged, this, showChoice);
     showChoice();
     form->addRow(tr("Device"), deviceButton);
-    const auto images = tr("Firmware images (*.bin *.rom *.img *.zip *.exe *.prc *.nbf *.nb0 *.DBK *.dbk *.raw *.pd1 *.pd2 *.pd3 *.c01 *.l?? *.u??);;All files (*)");
+    const auto images = tr("Firmware images (*.bin *.rom *.img *.zip *.exe *.prc *.nbf *.nb0 *.DBK *.dbk *.raw *.pd1 *.pd2 *.pd3 *.001 *.c01 *.l?? *.u??);;All files (*)");
     auto field = [&](const QString& label, const QString& key, QLabel** labelWidget, const QString& filter) {
         auto* row = new QHBoxLayout;
         auto* edit = new QLineEdit(this);
@@ -184,6 +184,8 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
         netBookCard = field(tr("CompactFlash image (optional)"), "netBookCard", &netBookCardLabel,
                            tr("Disk images (*.img *.raw);;All files (*)"));
         connect(psionBootMode, &QComboBox::currentIndexChanged, psionBoot, &QLineEdit::clear);
+        nokiaGeosMmc = field(tr("MMC image (optional)"), "nokiaGeosMmc", &nokiaGeosMmcLabel,
+                            tr("Disk images (*.img *.raw *.bin);;All files (*)"));
 
         cfMode = new QComboBox(this);
         cfMode->setObjectName("zaurusCfMode");
@@ -324,6 +326,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
             form->setRowVisible(psionBootMode, psionPro);
             form->setRowVisible(psionBootLabel, psionPro || netBook);
             form->setRowVisible(netBookCardLabel, netBook);
+            form->setRowVisible(nokiaGeosMmcLabel, frondFirmware::isNokiaGeosMmc(selected));
             psionBootLabel->setText(netBook ? tr("OS image (OS.IMG or ZIP)") :
                                    psionBootUsesCard() ? tr("CompactFlash boot card image") : tr("OS image (SYS$ROM.BIN)"));
             QString storedImage;
@@ -441,6 +444,7 @@ QStringList FirmwareDialog::chosenCards() const {
 }
 QString FirmwareDialog::psionBootSource() const { return psionBoot ? psionBoot->text() : QString(); }
 QString FirmwareDialog::netBookCardSource() const { return netBookCard ? netBookCard->text().trimmed() : QString(); }
+QString FirmwareDialog::nokiaGeosMmcSource() const { return nokiaGeosMmc ? nokiaGeosMmc->text().trimmed() : QString(); }
 bool FirmwareDialog::psionBootUsesCard() const { return psionBootMode && psionBootMode->currentIndex() == 1; }
 
 void FirmwareDialog::reject() {
@@ -583,7 +587,10 @@ QString FirmwareDialog::importImages() {
     // Treo variants add side by side and an MDE image is stored by its own id, so only a device with one NOR is compared; the
     // Zodiac's update is compared by the ROM it holds.
     QTemporaryDir compareScratch;
-    const auto compareNor = (!nor->text().isEmpty() && (frondFirmware::isZodiac(detected) || frondFirmware::isTungstenSlider(detected))) ? frondFirmware::norFile(nor->text(), detected, compareScratch) : nor->text();
+    const bool normalizeNor = frondFirmware::isZodiac(detected) || frondFirmware::isTungstenSlider(detected) ||
+                              (frondFirmware::isNokiaGeos(detected) && QFileInfo(nor->text()).suffix() == "001");
+    const auto compareNor = !nor->text().isEmpty() && normalizeNor
+        ? frondFirmware::norFile(nor->text(), detected, compareScratch) : nor->text();
     if (!rita && !nor->text().isEmpty() && !compareNor.isEmpty() && !frondFirmware::isZaurus(chosen) && detected != Device::automatic &&
         !frondFirmware::isMde(detected) && !frondFirmware::isTreo(detected) &&
         frondFirmware::ready(root, detected) && !sameContents(compareNor, frondFirmware::storedPrimaryFirmware(root, detected))) {
@@ -1465,6 +1472,17 @@ MachineSettings::MachineSettings(const frondSessions::Preferences& prefs, bool a
     peripheralsLayout->addWidget(wifiPassword, 5, 2);
     connect(network, qOverload<int>(&QComboBox::currentIndexChanged), this, &MachineSettings::showWifiSecurity);
     connect(wifiSecurity, qOverload<int>(&QComboBox::currentIndexChanged), this, &MachineSettings::showWifiSecurity);
+    nokiaPhonePeerLabel = new QLabel(tr("Phone peer"), peripherals);
+    nokiaPhonePeer = new QComboBox(peripherals);
+    nokiaPhonePeer->setObjectName("machineNokiaPhonePeer");
+    nokiaPhonePeer->addItem(tr("Off"), false);
+    nokiaPhonePeer->addItem(tr("Frond test phone"), true);
+    nokiaPhonePeer->setCurrentIndex(prefs.nokiaTestPhone ? 1 : 0);
+    nokiaPhonePeerLabel->setBuddy(nokiaPhonePeer);
+    peripheralsLayout->addWidget(nokiaPhonePeerLabel, 10, 0);
+    peripheralsLayout->addWidget(nokiaPhonePeer, 10, 1);
+    nokiaPhonePeerLabel->hide();
+    nokiaPhonePeer->hide();
     webPages = new QCheckBox(tr("Web pages"), peripherals);
     webPages->setObjectName("machineWebPages");
     webPages->setChecked(prefs.webPages);
@@ -1586,7 +1604,10 @@ void updateCliePendingRows(QWidget* parent, Device device) {
                                {Part::callAudio, QT_TRANSLATE_NOOP("CliePeripherals", "Call audio")}});
     update("nokiaPendingDisplay", {}, frondFirmware::folds(device) &&
            !frondFirmware::runs(device, Part::backlight) ? QStringList{QObject::tr("Backlight")} : QStringList{});
-    const auto more = frondFirmware::isClieHhe(device)
+    const auto more = int(device) == deviceTypeNokiaE90
+        ? QStringList{QObject::tr("microSD"), QObject::tr("Calls and messages"), QObject::tr("Sync"),
+                      QObject::tr("Wi-Fi"), QObject::tr("Internal GPS receiver")}
+        : frondFirmware::isClieHhe(device)
         ? QStringList{QCoreApplication::translate("CliePeripherals", "USB Data Import")}
         : deviceTypeIsClieNx5(DeviceType5(int(device))) && !frondFirmware::hasCompactFlash(device)
         ? QStringList{QCoreApplication::translate("CliePeripherals", "CompactFlash")} : QStringList{};
@@ -1616,6 +1637,7 @@ QSize deviceWindowSize(Device device, bool keyboard, frondSessions::JogControls 
     const auto& display = frondFirmware::profile(device).frontend;
     if (frondFirmware::folds(device)) {
         const auto fit = frondFirmware::isLinda(device) ? nokia9210WindowFit(!closed, keyboard, screenOnly)
+                       : int(device) == deviceTypeNokiaE90 ? nokiaE90WindowFit(!closed, keyboard, screenOnly)
                        : int(device) == deviceTypeNokia9500 ? nokia9500WindowFit(!closed, keyboard, screenOnly)
                                                            : nokia9300WindowFit(!closed, keyboard, screenOnly);
         // The small cover screen is drawn at twice its pixel size at 1×.
@@ -1833,11 +1855,13 @@ frondSessions::Preferences MachineSettings::values() const {
     if (peripheralsShown && device != Device::automatic) {
         prefs.wifiSecurity = frondFirmware::secureWifi(device) ? wifiSecurity->currentData().toString() : QStringLiteral("open");
         prefs.network = network->count() ? network->currentData().toString() : QStringLiteral("disabled");
+        prefs.nokiaTestPhone = frondFirmware::isNokiaGeos(device) && nokiaPhonePeer->currentData().toBool();
     }
     if (peripheralsShown && frondFirmware::webPages(device)) {
         prefs.webPages = webPages->isChecked();
         prefs.webBlockLocal = webBlockLocal->isChecked();
     }
+    if (frondFirmware::isNokiaGeos(device)) frondSessions::dropAbsentPeripherals(device, &prefs);
     return prefs;
 }
 void MachineSettings::setNewMachine() {
@@ -2005,11 +2029,14 @@ void MachineSettings::setDevice(Device device) {
             widget->setToolTip(frondFirmware::hardwareTip(device, part));
         }
     };
+    const bool hasNokiaPhone = known && frondFirmware::isNokiaGeos(device);
+    nokiaPhonePeerLabel->setVisible(hasNokiaPhone);
+    nokiaPhonePeer->setVisible(hasNokiaPhone);
     const bool hasWebPages = known && frondFirmware::webPages(device);
     webPages->setVisible(hasWebPages);
     webBlockLocal->setVisible(hasWebPages);
-    peripherals->setVisible(hasInfrared || hasSerial || hasBluetooth || hasNetwork || (known && wifiSecurity->count()) || hasWebPages || peripherals->findChild<QPushButton*>("machineSyncSettings") ||
-                            (known && frondFirmware::isClieHhe(device)));
+    peripherals->setVisible(hasInfrared || hasSerial || hasBluetooth || hasNetwork || hasNokiaPhone || (known && wifiSecurity->count()) || hasWebPages || peripherals->findChild<QPushButton*>("machineSyncSettings") ||
+                            (known && (frondFirmware::isClieHhe(device) || int(device) == deviceTypeNokiaE90)));
     {
         const QSignalBlocker blocked(bluetooth);
         frondLink::showEndpointChoice(bluetooth, "phone", !frondFirmware::isRita(device));
@@ -2035,7 +2062,8 @@ void MachineSettings::setDevice(Device device) {
             infrared->setCurrentIndex(at >= 0 ? at : infrared->findData("off"));
         }
         frondLink::setInfraredPrinterChoice(infrared, frondFirmware::infraredPrinter(device),
-            frondFirmware::isRita(device) ? frondFirmware::hardwareReason() : QString());
+            (frondFirmware::isRita(device) || frondFirmware::isNokiaGeos(device))
+                ? frondFirmware::hardwareReason() : QString());
     }
     {
         const QSignalBlocker blocked(serial);

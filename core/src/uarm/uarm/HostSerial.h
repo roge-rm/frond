@@ -77,7 +77,9 @@ class HostByteLink {
     HostByteLink(const HostByteLink&) = delete;
     HostByteLink& operator=(const HostByteLink&) = delete;
 
-    bool Open(const HostSerial::Config& config, std::string& error, bool scopedReceive = false);  // off opens nothing
+    enum class DisconnectInput { discard, drain };
+    bool Open(const HostSerial::Config& config, std::string& error, bool scopedReceive = false,
+              DisconnectInput disconnectInput = DisconnectInput::discard);  // off opens nothing
     // Scoped links isolate input by peer and receive window. Closing/changing a
     // window drops its queued input; the worker samples new bytes in that window.
     void SetReceiveWindow(bool enabled, uint64_t tag);
@@ -88,12 +90,15 @@ class HostByteLink {
     std::string Endpoint() const;
     // Host to guest: takes up to max bytes.
     size_t Receive(uint8_t* out, size_t max);
+    // Scoped reads can finish the previous peer's queued bytes before accepting its replacement.
+    size_t ReceiveForPeer(uint8_t* out, size_t max, uint64_t generation);
     // Guest to host: room left in the send queue, 0 without a peer.
     size_t SendSpace() const;
     // Queues up to SendSpace() bytes and returns how many were taken.
     size_t Send(const uint8_t* data, size_t size);
     size_t SendForPeer(const uint8_t* data,size_t size,uint64_t generation);
     uint64_t PeerGeneration() const;
+    bool PeerActive(uint64_t generation, bool includeDraining = false) const;
     // Drops both queues.
     void Clear();
     size_t PendingReceive() const;

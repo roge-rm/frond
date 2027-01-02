@@ -38,6 +38,7 @@
 #include "RitaSoc.h"
 #include "HelenSoc.h"
 #include "LindaSoc.h"
+#include "NokiaE90Soc.h"
 #include "WindowId.h"
 #include "CardSwap.h"
 #include "CardTool.h"
@@ -112,6 +113,7 @@ void frondGuestAttentionChanged(int ledColour, bool vibrate, bool lamp);
 #include "jornada_usb_backend.h"
 #include "magiccap_image.h"
 #include "MagicCapSoc.h"
+#include "NokiaGeosSoc.h"
 #include "gles_hle.h"
 #include "lifedrive_import.h"
 #include "treo600_import.h"
@@ -235,6 +237,19 @@ struct Options {
     bool zaurusUsbProbe, zaurusUsbStorageProbe, zaurusUsbNetworkProbe;
     optional<vector<string>> zaurusUsbWriteCheck;
     optional<unsigned> zaurusPcLinkFiles;
+    optional<vector<string>> pcComFiles;
+    bool pcComInfrared = false;
+    optional<string> pcComBackup;
+    optional<string> pcComRestore;
+    optional<string> pcComContacts;
+    bool pcComListDrives = false;
+    optional<string> pcComList;
+    optional<vector<string>> pcComGet;
+    bool nokiaCsd;
+    optional<string> nokiaFaxOutput, nokiaFaxInput;
+    optional<vector<string>> nokiaTerminal;
+    optional<string> nokiaMmcChange, nokiaMmcKeep;
+    optional<string> nokiaPhonePeer;
     bool syncNetwork{false};
     optional<string> syncFolder, syncProfile, syncMachine, syncUser;  // --sync-*
     optional<string> bluetooth;
@@ -604,6 +619,22 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 return false;
             }
         }
+        const bool geos = isNokiaGeosRunner(sessionDevice);
+        const auto geosMediaValid = [&] {
+            if (options.sd || options.cardSwap || contents.sdSwapped || contents.sd2Swapped || contents.msSwapped ||
+                contents.cfSwapped || contents.media.size() > 1) return false;
+            if (contents.media.empty()) return true;
+            const auto& card = contents.media.front();
+            return card.kind == frondMachine::kindSd && card.inserted && !card.writeProtected &&
+                   frondNokiaGeosMmcImage::fits(card.physicalSize);
+        };
+        if (geos && (communicatorImage::inspect(contents.nor.data(), contents.nor.size()).device != sessionDevice ||
+                     !contents.nand.empty() || !geosMediaValid() || !contents.memory.empty() ||
+                     contents.savestate.empty() || contents.ramSize != profile->minRam ||
+                     contents.displayMode != int(profile->defaultDisplay))) {
+            cerr << "Nokia 9110 session requires its matching PDA flash, board state and original MMC" << endl;
+            return false;
+        }
         const bool hplx = profile->detect == DeviceDetect5::hplxRom;
         if (hplx && (contents.nor.size() != HpLx::romBytes ||
                      (!anySession && !HpLx::firmwareSize(contents.nor.data(), contents.nor.size())) ||
@@ -632,6 +663,16 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 cerr << "Nokia N900 session requires its kernel, OneNAND and internal eMMC" << endl;
                 return false;
             }
+        }
+        if (sessionDevice == deviceTypeNokiaE90 &&
+            (!NokiaE90Soc::MatchesFirmware(contents.nor.data(), contents.nor.size()) || !contents.nand.empty() ||
+             !contents.memory.empty() || contents.ramSize != profile->minRam ||
+             contents.displayMode != int(profile->defaultDisplay) ||
+             std::count_if(contents.media.begin(), contents.media.end(), [](const auto& media) {
+                 return media.kind == frondMachine::kindNand && media.physicalSize == nokiaE90OneNandBytes5;
+             }) != 1)) {
+            cerr << "Nokia E90 session requires its firmware and OneNAND file" << endl;
+            return false;
         }
         if (deviceTypeIsN8x05(sessionDevice)) {
             const auto kernelSize = nokiaN8x0Firmware::kernelLength(contents.nor.data(), contents.nor.size());
@@ -711,7 +752,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         for (const auto& media : contents.media)
             if (media.kind == frondMachine::kindSd) hasSd = true;
         if (hasSd) {
-            if (profile->sdMax == 0 && !deviceTypeIsPsionThera5(profile->deviceType)) {
+            if (profile->sdMax == 0 && !geos && !deviceTypeIsPsionThera5(profile->deviceType)) {
                 cerr << "session SD card is not supported by device profile" << endl;
                 return false;
             }
@@ -808,7 +849,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         sdSwapped = contents.sdSwapped;
         sd2Swapped = contents.sd2Swapped;
         msSwapped = contents.msSwapped;
-        if (sessionDevice == deviceTypeCasioBe300 || rita || helen || linda || x51v || hplx || sa1110 || siboSession || ipaq210 || clieRom || sessionDevice == deviceTypeMicrosoftDeviceEmulator ||
+        if (sessionDevice == deviceTypeCasioBe300 || geos || rita || helen || linda || x51v || hplx || sa1110 || siboSession || ipaq210 || clieRom || sessionDevice == deviceTypeMicrosoftDeviceEmulator ||
             sessionDevice == deviceTypeNokia770 || profile->cohort == DeviceCohort5::magiccapRom) return true;
         if (profile->board == DeviceBoard5::s3c2442Rx5915) {
             // The kernel region, the flash and, once saved, the machine state, which holds SDRAM.
@@ -898,7 +939,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             }
             return true;
         }
-        if (deviceTypeIsN8x05(sessionDevice) || sessionDevice == deviceTypeNokiaN900) return true;
+        if (deviceTypeIsN8x05(sessionDevice) || sessionDevice == deviceTypeNokiaN900 || sessionDevice == deviceTypeNokiaE90) return true;
         romInfo = RomInfo5(nor.data, nor.size);
         if (!options.anyFirmware && !sessionAnyFirmware && !deviceTypeIsZaurusNand5(sessionDevice) && profile->detect != DeviceDetect5::norSize &&
             !deviceProfileTakesArmRom5(sessionDevice, romInfo.GetDeviceType())) {
@@ -987,6 +1028,33 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         unique_ptr<uint8_t[]> norOrSessionData;
         if (!util::ReadFile(options.norOrSession, norOrSessionData, norOrSessionLen)) return false;
 
+        if (path.extension() == ".001" && norOrSessionLen == communicatorImage::pieceBytes[0]) {
+            std::array<communicatorImage::Bytes, 3> pieces;
+            pieces.front().assign(norOrSessionData.get(), norOrSessionData.get() + norOrSessionLen);
+            for (size_t i = 1; i < pieces.size(); ++i) {
+                auto sibling = path;
+                sibling.replace_extension(i == 1 ? ".002" : ".003");
+                ifstream part(sibling, ios::binary | ios::ate);
+                if (part.tellg() != std::streamoff(communicatorImage::pieceBytes[i])) {
+                    cerr << communicatorImage::error(communicatorImage::Status::invalidPieces) << endl;
+                    return false;
+                }
+                pieces[i].resize(communicatorImage::pieceBytes[i]);
+                if (!part.seekg(0).read(reinterpret_cast<char*>(pieces[i].data()), pieces[i].size())) {
+                    cerr << "Could not read " << sibling << endl;
+                    return false;
+                }
+            }
+            auto image = communicatorImage::importPieces(pieces);
+            if (const auto* message = communicatorImage::error(image.detection.status)) {
+                cerr << message << endl;
+                return false;
+            }
+            norOrSessionLen = image.osFlash.size();
+            norOrSessionData = std::make_unique<uint8_t[]>(norOrSessionLen);
+            std::copy(image.osFlash.begin(), image.osFlash.end(), norOrSessionData.get());
+        }
+
         if (SessionFile5::IsSessionFile(norOrSessionLen, norOrSessionData.get())) {
             const auto* bytes = norOrSessionData.get();
             const uint32_t version =
@@ -1042,6 +1110,40 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const auto* image = norOrSessionData.get();
         const auto* requestedProfile = deviceProfile5(requestedDevice);
         const std::string_view coreFile(reinterpret_cast<const char*>(image), norOrSessionLen);
+        if (requestedDevice == deviceTypeNokiaE90 ||
+            (requestedDevice == deviceTypeInvalid && norOrSessionLen && image[0] == 0xb2 &&
+             nokiaE90Image::LooksLikeCore(coreFile))) {
+            if (options.nand) {
+                cerr << "Nokia E90 firmware needs its core, language pack and user disk." << endl;
+                return false;
+            }
+            unique_ptr<uint8_t[]> language, user;
+            size_t languageSize{}, userSize{};
+            if (options.nokiaLanguage && !util::ReadFile(options.nokiaLanguage, language, languageSize)) return false;
+            if (options.nokiaUser && !util::ReadFile(options.nokiaUser, user, userSize)) return false;
+            try {
+                nokiaE90Image::Firmware firmware;
+                const auto status = nokiaE90Image::Import(
+                    coreFile, std::string_view(reinterpret_cast<const char*>(language.get()), languageSize),
+                    std::string_view(reinterpret_cast<const char*>(user.get()), userSize), firmware);
+                if (status != nokiaE90Image::Status::accepted) {
+                    cerr << nokiaE90Image::Error(status) << endl;
+                    return false;
+                }
+                const auto packed = NokiaE90Soc::PackFirmware(firmware);
+                auto firmwareBytes = std::make_unique<uint8_t[]>(packed.size());
+                std::copy(packed.begin(), packed.end(), firmwareBytes.get());
+                auto disk = std::make_unique<uint8_t[]>(firmware.oneNand.size());
+                std::copy(firmware.oneNand.begin(), firmware.oneNand.end(), disk.get());
+                nor = {packed.size(), firmwareBytes.release()};
+                nand = {firmware.oneNand.size(), disk.release()};
+            } catch (const std::bad_alloc&) {
+                cerr << "There isn't enough memory to read the Nokia E90 firmware." << endl;
+                return false;
+            }
+            requestedDevice = deviceTypeNokiaE90;
+            return true;
+        }
         const auto lindaModel = nokia9210Firmware::identify(image, norOrSessionLen);
         if (deviceTypeIsLinda5(requestedDevice) ||
             (requestedDevice == deviceTypeInvalid && lindaModel != nokia9210Firmware::Model::unknown)) {
@@ -1157,6 +1259,20 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         if (p900Status == p900Image::Status::otherFirmware || p900Status == p900Image::Status::wrongModel ||
             p900Status == p900Image::Status::accessoryFirmware) {
             cerr << p900Image::Error(p900Status) << endl;
+            return false;
+        }
+        const auto geos = communicatorImage::inspect(image, norOrSessionLen);
+        if (isNokiaGeosRunner(geos.device)) {
+            if (options.nand || (requestedDevice != deviceTypeInvalid && requestedDevice != geos.device)) {
+                cerr << "Nokia GEOS Communicators require one matching PDA flash image" << endl;
+                return false;
+            }
+            nor = {norOrSessionLen, norOrSessionData.release()};
+            requestedDevice = geos.device;
+            return true;
+        }
+        if (isNokiaGeosRunner(requestedDevice)) {
+            cerr << "Choose qualified PDA flash for the selected Nokia Communicator" << endl;
             return false;
         }
         const auto magiccap = magiccapImage::Inspect(image, norOrSessionLen);
@@ -3321,6 +3437,84 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         return !options.framebufferOutput || capture(options.framebufferOutput->c_str());
     }
 
+    std::string changeNokiaMmc(const std::filesystem::path& path, const std::string& image,
+                              const std::optional<std::string>& keep,
+                              const std::function<bool(const std::string&)>& exportOld = {}) {
+        namespace fs = std::filesystem;
+        std::error_code error;
+        fs::path session;
+        if (!fs::is_directory(path, error) || !frondMachine::sessionFile(path, session))
+            return "Choose a stopped Nokia 9110 machine folder.";
+        const auto coreLock = session.string() + ".core";
+        const frondStorage::Fd lock(open(coreLock.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644));
+        if (lock.fd < 0 || flock(lock.fd, LOCK_EX | LOCK_NB) != 0)
+            return "Stop the Nokia 9110 before changing its MMC.";
+        const bool removing = image == "empty";
+        if (!removing && (!fs::is_regular_file(image, error) ||
+            !frondNokiaGeosMmcImage::fits(fs::file_size(image, error)) || error))
+            return "Choose a raw MMC image with a supported size, or empty.";
+
+        std::array<uint8_t, SessionFile5::kHeaderBytes> header{};
+        uint32_t version = 0;
+        std::string device;
+        {
+            std::ifstream file(session, std::ios::binary);
+            if (!file.read(reinterpret_cast<char*>(header.data()), header.size()) ||
+                !frondSession::peekHeader(header.data(), header.size(), version, device) ||
+                version < SessionFile5::kVersionV7 ||
+                (device != deviceName5(deviceTypeNokia9110) && device != deviceName5(deviceTypeNokia9110i)))
+                return "Choose a saved Nokia 9110 or 9110i machine.";
+        }
+        frondSession::Contents contents;
+        fs::path folder;
+        if (!frondSession::loadPath(path, contents, folder))
+            return "Couldn't open the Nokia 9110 machine.";
+        const auto type = communicatorImage::inspect(contents.nor.data(), contents.nor.size()).device;
+        if (!isNokiaGeosRunner(type) || contents.deviceName != deviceName5(type) ||
+            contents.ramSize != deviceProfile5(type)->minRam ||
+            contents.displayMode != int(DisplayMode::mode_640x200) ||
+            !contents.nand.empty() || !contents.memory.empty() || contents.savestate.empty() ||
+            contents.media.size() > 1 ||
+            (!contents.media.empty() && (contents.media.front().kind != frondMachine::kindSd ||
+                !contents.media.front().inserted || contents.media.front().writeProtected ||
+                !frondNokiaGeosMmcImage::fits(contents.media.front().physicalSize))))
+            return "The Nokia machine needs its matching PDA flash, saved state and original MMC.";
+
+        struct ReleaseCard {
+            ~ReleaseCard() {
+                sdCardReset();
+                frondSdCandidate::releaseUnused();
+            }
+        } releaseCard;
+        frondNative::slotCards().sdProtected = false;
+        NokiaGeosSoc machine(type, std::move(contents.nor), false);
+        if (!frondNative::attachFolderMedia(contents, folder, frondMachine::kindSd) ||
+            (!contents.media.empty() && !machine.MountColdMmc()) ||
+            !machine.Load(contents.savestate.size(), contents.savestate.data()))
+            return "Couldn't restore the original Nokia 9110 state and MMC.";
+
+        if (sdCardInitialized()) {
+            if (!keep || !fs::create_directory(*keep, error))
+                return "Choose a new folder for the outgoing card.";
+            const fs::path dest(*keep);
+            const auto old = frondNative::exportSd(dest / "mmc.img");
+            if (!old.ok) {
+                fs::remove(dest, error);
+                return "Couldn't export the outgoing MMC.";
+            }
+            if (exportOld && !exportOld((dest / "mmc.img").string()))
+                return "Couldn't write the outgoing MMC image. The machine still has its original card.";
+        } else if (removing || keep) {
+            return "This Nokia 9110 has no MMC to remove or export.";
+        }
+        if (removing) sdCardReset();
+        else if (!frondNative::loadSdImage(folder, type, image).ok)
+            return "Couldn't load the new MMC image.";
+        if (!machine.ReplaceColdMmc() || !frondNative::saveMachine(folder, machine, path, folder))
+            return "Couldn't save the Nokia machine with the MMC change.";
+        return {};
+    }
+
     bool run(const Options& requested) {
         frondLab::Current() = {};
         frondNative::managedMicrodriveFolder().clear();
@@ -3377,6 +3571,21 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 cerr << error << endl;
                 return false;
             }
+        }
+        if (options.nokiaMmcKeep && !options.nokiaMmcChange) {
+            cerr << "--nokia-mmc-keep requires --nokia-mmc-change" << endl;
+            return false;
+        }
+        if (options.nokiaMmcChange) {
+            if (options.desktopSocket || options.workFolder || options.sd || options.cardSwap ||
+                options.runFor || options.script || options.pcComListDrives || options.pcComList || options.pcComGet ||
+                options.pcComFiles || options.pcComInfrared || options.pcComBackup || options.pcComRestore || options.pcComContacts) {
+                cerr << "--nokia-mmc-change is a standalone operation" << endl;
+                return false;
+            }
+            const auto error = changeNokiaMmc(options.norOrSession, *options.nokiaMmcChange, options.nokiaMmcKeep);
+            if (!error.empty()) cerr << error << endl;
+            return error.empty();
         }
         HostSerial::Config serialConfig;
         // modem: the core's Hayes modem on the serial port, on devices with capabilities.modem.
@@ -3498,7 +3707,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 return runVoyager(sessionDevice, std::move(newtonRom), newtonState, options, speed, newtonOtherFirmware);
             return runNewton(sessionDevice, std::move(newtonRom), newtonState, options, speed, ramSize, newtonOtherFirmware);
         }
-        if (serialConfig.kind == HostSerial::Kind::hostTty || localTalkRoute) {
+        if (localTalkRoute) {
             cerr << "--serial " << *options.serial << " currently requires an Original MessagePad" << endl;
             return false;
         }
@@ -3516,6 +3725,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool nokia770 = deviceType == deviceTypeNokia770;
         const bool n8x0 = deviceTypeIsN8x05(deviceType);
         const bool n900 = deviceType == deviceTypeNokiaN900;
+        const bool e90 = deviceType == deviceTypeNokiaE90;
         const bool maemo = deviceTypeIsMaemo5(deviceType);
         const bool spitz = deviceTypeIsZaurus5(deviceType);
         const bool zaurus = deviceTypeIsZaurusNand5(deviceType);
@@ -3566,6 +3776,80 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                                       : treo650Firmware::Variant::Unknown;
         const bool revo = deviceTypeIsPsionEpoc5(deviceType);
         const bool magicCap = deviceType == deviceTypeMagicLinkPic2000 || deviceType == deviceTypeMotorolaEnvoy;
+        const bool geos = isNokiaGeosRunner(deviceType);
+        if (serialConfig.kind == HostSerial::Kind::hostTty && !geos) {
+            cerr << "--serial host:PATH requires a Nokia GEOS Communicator or Original MessagePad" << endl;
+            return false;
+        }
+        if (geos && infraredPrinter && !deviceProfileInfraredPrinter5(*deviceProfile5(deviceType))) {
+            cerr << "infrared: Infrared printing is unavailable on this device." << endl;
+            return false;
+        }
+        if ((options.nokiaCsd || options.nokiaTerminal || options.nokiaFaxOutput || options.nokiaFaxInput) && !geos) {
+            cerr << "Nokia circuit data options require a Nokia 9110 or 9110i" << endl;
+            return false;
+        }
+        if (options.nokiaPhonePeer && !geos) {
+            cerr << "--nokia-phone-peer requires a Nokia GEOS Communicator" << endl;
+            return false;
+        }
+        if ((options.pcComFiles || options.pcComBackup || options.pcComRestore || options.pcComListDrives || options.pcComList || options.pcComGet) && !geos) {
+            const char* option = options.pcComFiles ? "--pccom-file" :
+                                 options.pcComBackup ? "--pccom-backup" :
+                                 options.pcComRestore ? "--pccom-restore" :
+                                 options.pcComList ? "--pccom-list" :
+                                 options.pcComGet ? "--pccom-get" : "--pccom-list-drives";
+            cerr << option << " requires a Nokia GEOS Communicator" << endl;
+            return false;
+        }
+        if (options.pcComContacts && !geos) {
+            cerr << "--pccom-contacts requires a Nokia GEOS Communicator" << endl;
+            return false;
+        }
+        if (options.pcComInfrared && (!isNokiaE3g(deviceType) || !options.pcComFiles ||
+            (options.infrared && *options.infrared != "off"))) {
+            cerr << "--pccom-ir requires Nokia 9000 or 9000i --pccom-file staging and its own infrared port" << endl;
+            return false;
+        }
+        const auto pccomOperations = int(bool(options.pcComFiles)) + int(bool(options.pcComBackup)) +
+            int(bool(options.pcComContacts)) +
+            int(bool(options.pcComRestore)) + int(options.pcComListDrives) + int(bool(options.pcComList)) + int(bool(options.pcComGet));
+        if (geos && options.serial && frond::nokiaGeos::route(deviceType, DeviceHardware5::serial,
+                *options.serial, pccomOperations && !options.pcComInfrared, true) != frondConnection::Result::Ready) {
+            cerr << "The Nokia cable is busy or this serial connection is unavailable." << endl;
+            return false;
+        }
+        if (geos && options.infrared && frond::nokiaGeos::route(deviceType, DeviceHardware5::infrared,
+                *options.infrared, options.pcComInfrared) != frondConnection::Result::Ready) {
+            cerr << "The Nokia infrared port is busy or this connection is unavailable." << endl;
+            return false;
+        }
+        if (pccomOperations > 1 || (options.pcComBackup && options.pcComBackup->empty()) ||
+            (options.pcComRestore && options.pcComRestore->empty()) ||
+            (options.pcComContacts && options.pcComContacts->empty())) {
+            cerr << "Use one PCCom operation at a time" << endl;
+            return false;
+        }
+        if (options.pcComList && !frond::nokiaGeos::PcComQuery::validPattern(*options.pcComList)) {
+            cerr << "--pccom-list needs a Nokia DOS path or file pattern" << endl;
+            return false;
+        }
+        if (options.pcComGet && (options.pcComGet->size() != 2 || options.pcComGet->back().empty() ||
+            !frond::nokiaGeos::PcComQuery::validFile(options.pcComGet->front()))) {
+            cerr << "--pccom-get needs a Nokia DOS file path and an output file" << endl;
+            return false;
+        }
+        if (options.pcComBackup || options.pcComContacts) {
+            const auto& output = options.pcComBackup ? *options.pcComBackup : *options.pcComContacts;
+            std::error_code error;
+            const auto status = std::filesystem::symlink_status(output, error);
+            if (status.type() != std::filesystem::file_type::not_found ||
+                (error && error != std::errc::no_such_file_or_directory)) {
+                cerr << (options.pcComBackup ? "PCCom backup" : "PCCom Contacts") <<
+                    " output must be a new file: " << output << endl;
+                return false;
+            }
+        }
         const bool hplx = deviceType == deviceTypeHp360lx;
         const bool ipaq210 = deviceType == deviceTypeIpaq210;
         const bool clieHhe = clieRom.has_value();
@@ -3682,7 +3966,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool hasSlider = deviceTypeHasSlider5(deviceType);
         if (options.sliderOpen && !hasSlider) throw runtime_error("--slider requires a Tungsten T, T2, T3 or Zire 71");
         const bool pxaTungsten = deviceTypeIsPxaTungsten5(deviceType);
-        const bool fastByDefault = be300 || collie || a300 || rita || helen || pxaTungsten || tungstenT || zaurus || revo || deviceType == deviceTypeZire31 || z22 || treo || treoStaged || t5 || lifeDrive || mde || h4350 || x51v || rx5915 || ipaq210 || clieHhe || n8x0;
+        const bool fastByDefault = be300 || collie || a300 || geos || rita || helen || e90 || pxaTungsten || tungstenT || zaurus || revo || deviceType == deviceTypeZire31 || z22 || treo || treoStaged || t5 || lifeDrive || mde || h4350 || x51v || rx5915 || ipaq210 || clieHhe || n8x0;
         const bool fastEngine = options.engine.value_or(fastByDefault ? "fast" : "exact") == "fast";
         if (be300 && (options.gdbPort || options.mips)) {
             cerr << "The BE-300 uses its own clock and has no GDB server." << endl;
@@ -3730,7 +4014,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool unknownIdentity = romInfo.IsValid() && romInfo.GetDeviceType() == deviceTypeInvalid &&
             (romInfo.GetCompanyId() == 0x736f6e79 /* sony */ || !deviceProfile5(deviceType) ||
              (!treoStaged && deviceProfile5(deviceType)->detect != DeviceDetect5::norSize));
-        const bool identityFailed = !be300 && !a300 && !rita && !helen && !linda && !magicCap && !maemo && !zaurus && !ipaq210 && !clieHhe && !sa1110 && (
+        const bool identityFailed = !be300 && !a300 && !geos && !rita && !helen && !linda && !e90 && !magicCap && !maemo && !zaurus && !ipaq210 && !clieHhe && !sa1110 && (
             (romInfo.IsValid() && deviceProfile5(romInfo.GetDeviceType()) && !deviceProfileTakesArmRom5(deviceType, romInfo.GetDeviceType())) ||
             unknownIdentity ||
             (!revo && !z22 && !treo && !treoStaged && !t5 && !lifeDrive && !hplx && !siboDevice && !(deviceProfile5(deviceType) && deviceProfile5(deviceType)->detect == DeviceDetect5::norSize) && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid)) ||
@@ -3761,7 +4045,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool sizeDetected = deviceProfile5(deviceType) && deviceProfile5(deviceType)->detect == DeviceDetect5::norSize;
         const bool rx1950 = deviceProfile5(deviceType) && deviceProfile5(deviceType)->board == DeviceBoard5::s3c2442Rx1950;
         // The desktop passes saved serial settings; unsupported devices skip them.
-        if (options.desktopSocket && !options.ipaqUart && !magicCap &&
+        if (options.desktopSocket && !options.ipaqUart && !magicCap && !geos &&
             !(deviceProfile5(deviceType) && deviceProfile5(deviceType)->capabilities.serial))
             serialConfig = HostSerial::Config{};
         if (options.experimentalFastAudio) {
@@ -3798,13 +4082,15 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cerr << "device: dell-axim-x51v (OS disk, " << nor.size << " bytes)" << endl;
         } else if (rx5915) {
             cerr << "device: hp-ipaq-rx5915 (OS disk, " << nor.size << " bytes)" << endl;
+        } else if (geos) {
+            cerr << "device: " << deviceName5(deviceType) << " (GEOS PDA flash, " << nor.size << " bytes)" << endl;
         } else if (magicCap) {
             cerr << "device: " << deviceName5(deviceType) << " (Magic Cap ROM, " << nor.size << " bytes)" << endl;
         } else if (hplx) {
             cerr << "device: hp-360lx (Windows CE ROM, " << nor.size << " bytes)" << endl;
         } else if (rita) {
             cerr << "device: " << deviceName5(deviceType) << " (Sony Ericsson flash set)" << endl;
-        } else if (helen || linda) {
+        } else if (helen || linda || e90) {
             cerr << "device: " << deviceName5(deviceType) << " (Nokia flash set)" << endl;
         } else if (sa1110 || be300) {
             cerr << "device: " << deviceName5(deviceType) << " ("
@@ -3817,7 +4103,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             romInfo.Print(cerr, deviceType);
         }
 
-        if (!be300 && !rita && !helen && !linda && !magicCap && !anyRom && !zaurus && !a300 && !revo && !z22 && !treo && !treoStaged && !t5 && !lifeDrive && !h4350 && !x51v && !rx5915 && !hplx && !sa1110 && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
+        if (!be300 && !geos && !rita && !helen && !linda && !e90 && !magicCap && !anyRom && !zaurus && !a300 && !revo && !z22 && !treo && !treoStaged && !t5 && !lifeDrive && !h4350 && !x51v && !rx5915 && !hplx && !sa1110 && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo && !sizeDetected && (!romInfo.IsValid() || deviceType == DeviceType5::deviceTypeInvalid))
             return false;
 
         // A new rx1950 takes HP's CEBL.nbf as its NOR and an OS .nbf (HP's CEOS.nbf, or one that lays out the same) as --nand, made into the 64 MB flash here.
@@ -3882,7 +4168,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                                                                                            : romInfo.GetRecommendedRamSize();
         // The ROM header doesn't distinguish the Zodiac models or report their RAM sizes.
         if (!options.ramSize && sessionDevice == deviceTypeInvalid &&
-            (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || ipaq210 || zaurus || a300 || revo || z22 || treo || treoStaged || t5 || lifeDrive || h4350 || x51v || rx5915 || hplx || sa1110 || be300 || clieHhe || maemo || magicCap || rita || helen || linda))
+            (deviceProfile5(deviceType)->board == DeviceBoard5::imx1Zodiac || rx1950 || ipaq210 || zaurus || a300 || revo || z22 || treo || treoStaged || t5 || lifeDrive || h4350 || x51v || rx5915 || hplx || sa1110 || be300 || clieHhe || maemo || magicCap || geos || rita || helen || linda || e90))
             ramSize = deviceType == deviceTypeGeofoxOne ? 16u << 20 :
                       deviceType == deviceTypePsionSeries5 || deviceType == deviceTypeOregonOsaris ? 8u << 20 :
                       deviceProfile5(deviceType)->minRam;
@@ -3903,8 +4189,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             return false;
         }
 
-        auto firmwareError = be300 || clieHhe || x51v || rx5915 || sa1110 || rita || helen || linda ? DeviceFirmwareError5::none : deviceProfileValidateFirmware5(deviceType, nor.size, nand.size,
-            sessionDevice != deviceTypeInvalid, options.nand.has_value() || zaurus || z22 || treoStaged || t5 || ipaq210 || maemo, romInfo.GetFirmwareVariant());
+        auto firmwareError = be300 || clieHhe || x51v || rx5915 || sa1110 || geos || rita || helen || linda ? DeviceFirmwareError5::none : deviceProfileValidateFirmware5(deviceType, nor.size, nand.size,
+            sessionDevice != deviceTypeInvalid, options.nand.has_value() || zaurus || z22 || treoStaged || t5 || ipaq210 || maemo || e90, romInfo.GetFirmwareVariant());
         if (firmwareError == DeviceFirmwareError5::none && romInfo.IsValid())
             firmwareError = deviceProfileValidateNorLayout5(deviceType, romInfo.GetHeaderOffset(),
                                                             sessionDevice != deviceTypeInvalid,
@@ -3928,7 +4214,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
 
         // Windows CE, EPOC and Linux boards also run here.
-        if (!rita && !helen && !linda && !treoStaged && !pxaTungsten && !t5 && !lifeDrive && !deviceProfileRunnerEligible5(deviceType) && !magicCap && !rx1950 && !zaurus && !a300 && !revo && !h4350 && !x51v && !rx5915 && !hplx &&
+        if (!geos && !rita && !helen && !linda && !e90 && !treoStaged && !pxaTungsten && !t5 && !lifeDrive && !deviceProfileRunnerEligible5(deviceType) && !magicCap && !rx1950 && !zaurus && !a300 && !revo && !h4350 && !x51v && !rx5915 && !hplx &&
             !be300 && !sa1110 && !siboDevice && !mde && !ipaq210 && !clieHhe && !maemo && !deviceTypeIsClieNx5(deviceType)) {
             cerr << deviceName5(deviceType) << ": native board is not implemented" << endl;
             return false;
@@ -4038,7 +4324,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         }
         const int gdbPort = options.gdbPort ? static_cast<int>(*options.gdbPort) : -1;
 
-        if (options.desktopSocket && !be300 && !rita && !helen && !linda && !magicCap && !revo && !x51v && !sa1110 && !rx5915 && !deviceTypeIsClieNx5(deviceType) && !deviceProfileSupportsDesktop5(deviceType)) {
+        if (options.desktopSocket && !be300 && !geos && !rita && !helen && !linda && !magicCap && !revo && !x51v && !sa1110 && !rx5915 && !deviceTypeIsClieNx5(deviceType) && !deviceProfileSupportsDesktop5(deviceType)) {
             cerr << deviceProfile5(deviceType)->displayName << " doesn't run in the desktop app yet" << endl;
             return false;
         }
@@ -4100,6 +4386,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         std::unique_ptr<Nokia770Soc> nokiaMachine;
         std::unique_ptr<NokiaN8x0Soc> n8x0Machine;
         std::unique_ptr<NokiaN900Soc> n900Machine;
+        std::unique_ptr<NokiaE90Soc> e90Machine;
         unique_ptr<SocSibo> sibo;
         unique_ptr<SocTungstenT> tungstenSoc;
         unique_ptr<frondSync::RapiListener> rapiListener;
@@ -4322,6 +4609,29 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             soc = n8x0Machine.get();
             if (!n8x0Machine->SetFastEngine(fastEngine))
                 cerr << "Fast is unavailable, running Exact" << endl;
+        } else if (e90) {
+            if (options.gdbPort || options.experimentalFastAudio) {
+                cerr << "--gdb and --fast-audio are not available on the Nokia E90" << endl;
+                return false;
+            }
+            try {
+                const auto* packed = static_cast<const uint8_t*>(nor.data);
+                e90Machine = make_unique<NokiaE90Soc>(std::vector<uint8_t>(packed, packed + nor.size),
+                                                      static_cast<uint8_t*>(nand.data));
+            } catch (const std::exception& e) {
+                cerr << "Nokia E90: " << e.what() << endl;
+                return false;
+            }
+            if (sessionDevice == deviceTypeInvalid) delete[] static_cast<uint8_t*>(nor.data);
+            else free(nor.data);
+            soc = e90Machine.get();
+            if (!e90Machine->SetFastEngine(fastEngine))
+                cerr << "Nokia E90: Fast is unavailable, running Exact" << endl;
+            // The host's local time, or the phone's own start date where runs must repeat.
+            if (!options.emulatedTime && !options.runFor && !options.script) {
+                constexpr uint32_t from1904To2000 = 3029529600;
+                e90Machine->SetClock(palmEpochSeconds() - from1904To2000);
+            }
         } else if (nokia770) {
             if (options.gdbPort || options.experimentalFastAudio) {
                 cerr << "--gdb and --fast-audio are not available on Nokia 770" << endl;
@@ -4541,6 +4851,101 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             cpuSetFastEngine(false);
             const auto* image = static_cast<const uint8_t*>(nor.data);
             soc = new MagicCapSoc(deviceType, vector<uint8_t>(image, image + nor.size));
+            if (sessionDevice == deviceTypeInvalid) delete[] image;
+            else free(nor.data);
+            nor = {};
+        } else if (geos) {
+            if (options.gdbPort || options.lowLatencyQueue) {
+                cerr << "--gdb and --low-latency-queue are unavailable on Nokia GEOS Communicators" << endl;
+                return false;
+            }
+            cpuSetFastEngine(false);
+            const auto* image = static_cast<const uint8_t*>(nor.data);
+            auto* machine = new NokiaGeosSoc(deviceType, vector<uint8_t>(image, image + nor.size), fastEngine);
+            soc = machine;
+            if (sdCardInitialized()) {
+                if (isNokiaE3g(deviceType)) {
+                    cerr << "The Nokia 9000 and 9000i do not have an MMC slot" << endl;
+                    return false;
+                }
+                if (!machine->MountColdMmc()) {
+                    cerr << "Could not attach the Nokia 9110 MMC" << endl;
+                    return false;
+                }
+            }
+            if (options.nokiaTerminal) {
+                const auto& terminal = *options.nokiaTerminal;
+                string error;
+                if (!machine->SetTerminalLine(terminal[0], terminal[1], error)) {
+                    cerr << "Could not start the Nokia Terminal listener: " << error << endl;
+                    return false;
+                }
+            }
+            if (options.nokiaFaxOutput) {
+                const auto folder = filesystem::u8path(*options.nokiaFaxOutput);
+                if (!folder.is_absolute()) {
+                    cerr << "--nokia-fax-output requires an absolute folder path" << endl;
+                    return false;
+                }
+                machine->SetFaxFolder(folder);
+            } else if (!sessionFolder.empty()) {
+                machine->SetFaxFolder(filesystem::u8path(sessionFolder) / "cards");
+            }
+            const bool nokiaNetwork = options.nokiaCsd || options.nokiaTerminal;
+            if (!(nokiaNetwork ? machine->EnableCircuitData() : machine->EnableLocalFax())) {
+                cerr << "Could not start the Nokia modem" << endl;
+                return false;
+            }
+            if (options.nokiaFaxInput) {
+                std::ifstream file(filesystem::u8path(*options.nokiaFaxInput), std::ios::binary | std::ios::ate);
+                const auto size = file.tellg();
+                if (size <= 0 || uintmax_t(size) > frondModem::FaxModem::maxPageBytes) {
+                    cerr << "--nokia-fax-input requires a raw Group 3 fax page up to 2 MiB" << endl;
+                    return false;
+                }
+                vector<uint8_t> page(static_cast<size_t>(size));
+                if (!file.seekg(0).read(reinterpret_cast<char*>(page.data()), page.size()) ||
+                    !machine->QueueFaxPage(std::move(page))) {
+                    cerr << "Could not queue the Nokia fax input page. Use a saved machine or --nokia-fax-output." << endl;
+                    return false;
+                }
+            }
+            if (options.nokiaPhonePeer) {
+                using frondRadio::CellularLink;
+                const auto& route = *options.nokiaPhonePeer;
+                auto peer = route == "test" ? CellularLink::TestLine() : CellularLink::Local(route);
+                if (!peer) {
+                    cerr << "Could not open the Nokia phone peer. Use test or local-port:peer-port." << endl;
+                    return false;
+                }
+                machine->SetPhonePeer(std::move(peer));
+            }
+            if (options.messagingFolder && options.messagingMachine) {
+                constexpr frondRadio::MessagingCapabilities smsOnly{true, false};
+                auto radio = frondRadio::MessagingCentre::Attach(*options.messagingFolder, *options.messagingMachine, smsOnly);
+                if (!radio || !machine->SetMessaging(radio->router, radio->number))
+                    cerr << "Messaging Centre is unavailable for this session" << endl;
+            }
+            if (options.pcComFiles) {
+                const auto error = machine->StagePcComFiles(*options.pcComFiles, options.pcComInfrared);
+                if (!error.empty()) {
+                    cerr << error << endl;
+                    return false;
+                }
+            }
+            if (options.pcComBackup && !machine->AttachPcCom(
+                    std::make_unique<frond::nokiaGeos::PcComHost>(true), *options.pcComBackup)) {
+                cerr << "Could not attach the Nokia 9110 PCCom backup" << endl;
+                return false;
+            }
+            if (options.pcComContacts && isNokiaE3g(deviceType) && !machine->AttachPcComContacts(*options.pcComContacts)) {
+                cerr << "Could not attach the Nokia Contacts export" << endl;
+                return false;
+            }
+            if (options.pcComRestore && !machine->AttachPcComRestore(*options.pcComRestore)) {
+                cerr << "Invalid Nokia PCCom restore ZIP: " << *options.pcComRestore << endl;
+                return false;
+            }
             if (sessionDevice == deviceTypeInvalid) delete[] image;
             else free(nor.data);
             nor = {};
@@ -4869,6 +5274,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 }
             }
         }
+        if (e90Machine) e90Machine->SetSdSwapOnLoad(sdSwapped);
         // A replacement MMC cannot resume the saved controller's view of the old card.
         if (n900 && sd2Swapped) {
             cerr << "Nokia N900 internal eMMC is part of the machine" << endl;
@@ -5145,6 +5551,24 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             controlView.sibo = options.workaboutSerial == "laser" ?
                 SiboVariant::workaboutLaser : siboVariant(deviceType);
         if (mde) controlView.deviceEmulator = mdeSoc->Skin();
+        auto* const geosSoc = geos ? static_cast<NokiaGeosSoc*>(soc) : nullptr;
+        if (options.pcComContacts && !isNokiaE3g(deviceType) &&
+            !geosSoc->OpenPcComQuery({}, *options.pcComContacts, true)) {
+            cerr << "Could not start the Nokia Contacts export" << endl;
+            return false;
+        }
+        if ((options.pcComListDrives || options.pcComList || options.pcComGet) &&
+            !geosSoc->OpenPcComQuery(options.pcComGet ? options.pcComGet->front() : options.pcComList.value_or(""),
+                                    options.pcComGet ? options.pcComGet->back() : "")) {
+            cerr << "Could not start the Nokia PCCom operation" << endl;
+            return false;
+        }
+        if (geos && options.foldOpen) geosSoc->SetLidOpen(*options.foldOpen);
+        if (geos && !geosSoc->LidOpen()) {
+            controlView.nokiaGeosClosed = true;
+            displayConfiguration.width = geosSoc->CoverWidth();
+            displayConfiguration.height = geosSoc->CoverHeight();
+        }
         // A machine that folds shut shows the screen it was left at, or the one asked for.
         const bool folds = soc->Fold().has_value();
         auto applyFold = [&](const FoldView& fold) {
@@ -5500,7 +5924,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         } else if (infraredPrinter) {
             const bool supported = capabilities.infrared && !rita;
             if (!supported) commandContext.infraredError = "Infrared printing is unavailable on this device.";
-            if (!supported || !(infraredPort ? infrared.StartPrinter(infraredPort,commandContext.infraredError)
+            if (!supported || !(infraredPort ? infrared.StartPrinter(infraredPort,commandContext.infraredError,0x3f,geos)
                                                        : infrared.StartPrinter(infraredPxa,commandContext.infraredError))) {
                 cerr << "infrared: " << commandContext.infraredError << endl; return false;
             }
@@ -5514,7 +5938,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             if (!infrared.SyncMode()) { cerr << "infrared: " << commandContext.infraredError << endl; return false; }
             cout << "infrared: " << infrared.Describe() << endl;
         } else if (infraredConfig.kind != HostSerial::Kind::off) {
-            if ((!capabilities.infrared && !rita) ||
+            if ((!capabilities.infrared && !rita && !geos) ||
                 !(infraredPort ? infrared.Start(infraredPort,infraredConfig,commandContext.infraredError)
                                : infrared.Start(infraredPxa,infraredConfig,commandContext.infraredError))) {
                 cerr << "infrared: " << commandContext.infraredError << endl; return false;
@@ -5635,7 +6059,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         // on it in the same order and at the same points as with one thread. RenderLink
         // carries SDL events to it in order and its LCD frames back.
         RenderLink link(soc->FrameQuarterTurn() ? displayConfiguration.height : displayConfiguration.width,
-                        soc->FrameQuarterTurn() ? displayConfiguration.width : displayConfiguration.height);
+                        soc->FrameQuarterTurn() ? displayConfiguration.width : displayConfiguration.height,
+                        geosSoc ? geosSoc->CoverWidth() : 0, geosSoc ? geosSoc->CoverHeight() : 0);
         // Clipboard access belongs on the SDL thread. Check focus again inside each call.
         auto focused = [&] {
             return SDL_GetKeyboardFocus() == window &&
@@ -5853,7 +6278,16 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                                     deviceControls(deviceType, controlView), controlView);
                 rebuild = !newRenderer(shownRotation);
             }
-            if (draw.fold && controlView.fold != draw.fold) {
+            if (draw.nokiaGeosClosed && controlView.nokiaGeosClosed != *draw.nokiaGeosClosed) {
+                controlView.nokiaGeosClosed = *draw.nokiaGeosClosed;
+                displayConfiguration.width = controlView.nokiaGeosClosed ? geosSoc->CoverWidth() : 640;
+                displayConfiguration.height = controlView.nokiaGeosClosed ? geosSoc->CoverHeight() : 200;
+                frameRows = displayConfiguration.height;
+                if (!fitted)
+                    sdlResizeWindow(window, displayConfiguration, scale, frameRotation(shownRotation),
+                                    deviceControls(deviceType, controlView), controlView);
+                rebuild = !newRenderer(shownRotation);
+            } else if (draw.fold && controlView.fold != draw.fold) {
                 applyFold(*draw.fold);
                 frameRows = displayConfiguration.height;
                 // Each position has its own size, so a scale picked for the display is picked again.
@@ -5930,9 +6364,14 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             ZaurusSwivel swivel(spitzSwivelled, displayConfiguration.width, displayConfiguration.height);
             const uint32_t* lastSpitzFrame = nullptr;
             optional<RevoVariant> revoShown = controlView.revo;
+            bool geosLidWasOpen = geos ? geosSoc->LidOpen() : true;
             StickPacing stickPacing;
             bool foldShown = folds && soc->Fold()->open;
             auto handOff = [&](bool headless) {
+                if (geos && geosSoc->LidOpen() != geosLidWasOpen) {
+                    geosLidWasOpen = geosSoc->LidOpen();
+                    if (desktop) desktop->event("geos-lid", geosLidWasOpen ? "open" : "closed");
+                }
                 if (rita) {
                     const auto flip = ritaSoc->Flip();
                     if (publishedFlip.exchange(flip) != flip && desktop)
@@ -5986,7 +6425,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 const bool redrawRequested = sdlEventHandler.RedrawRequested() || zaurus.has_value() || revoArt.has_value();
                 if (gate.Pass(frame != nullptr, redrawRequested, buttons, lcdEnabled, stick)) {
                     link.Publish(frame, firstDirtyLine, lastDirtyLine, lcdEnabled, buttons, redrawRequested, stick, zaurus, revoArt,
-                                 mde && frame ? optional(mdeSoc->Skin()) : nullopt, fold);
+                                 mde && frame ? optional(mdeSoc->Skin()) : nullopt, fold,
+                                 geos && frame ? optional(!geosSoc->LidOpen()) : nullopt);
                     if (revoArt) revoShown = revoArt;
                     if (frame) inputTrace::published();
                     if (frame && frameTrace)
@@ -6015,7 +6455,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                          << (soc->GetCpu() ? cpuGetRegExternal(soc->GetCpu(), 15)
                              : lindaSoc ? lindaSoc->Pc()
                              : revoSoc ? revoSoc->Machine().pc() : sa1110Machine ? sa1110Machine->Machine().pc()
-                             : z22Soc ? z22Soc->Pc() : hplxSoc ? hplxSoc->Pc() : magicCapSoc ? magicCapSoc->Pc() : 0) << dec
+                             : z22Soc ? z22Soc->Pc() : hplxSoc ? hplxSoc->Pc() : magicCapSoc ? magicCapSoc->Pc() : geosSoc ? geosSoc->Pc() : 0) << dec
                          << ", LCD=" << soc->LcdEnabled() << endl;
                     if (spitz) {
                         cout << "Spitz: " << soc->GetTime() / 1000000 << " ms guest time at "
@@ -6392,6 +6832,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             commandContext.stopMotor();
             frondDevice::CeClipboardCall::current = nullptr;
             soc->SetHostInputPending(nullptr);
+            if (auto* machine = dynamic_cast<NokiaGeosSoc*>(soc)) machine->CancelManagedRestore();
             // A save still writing finishes here, on this thread, before the core stops.
             if (desktop) desktop->finishPendingSave(commandContext);
             link.Finish();
@@ -6699,6 +7140,18 @@ int zaurusMaintenanceMain(const std::vector<std::string>& args) {
 }
 }  // namespace
 
+#ifdef __ANDROID__
+std::string frondChangeNokiaMmc(const std::string& folder, const std::string& image,
+                              const std::optional<std::string>& keep,
+                              const std::function<bool(const std::string&)>& exportOld) {
+    try {
+        return changeNokiaMmc(folder, image, keep, exportOld);
+    } catch (const std::exception&) {
+        return "Couldn't change the Nokia 9110 MMC.";
+    }
+}
+#endif
+
 int main(int argc, char** argv) {
     // A launcher that dies leaves stdout and stderr without a reader; the core still has to save.
 #ifdef SIGPIPE
@@ -6720,7 +7173,7 @@ int main(int argc, char** argv) {
 
     program.add_argument("nor_or_session").help("Firmware image or saved session").required();
 
-    program.add_argument("--wifi-security").help("Virtual Wi-Fi security (open, wep, wpa, wpa2 or mixed)");
+    program.add_argument("--wifi-security").help("Virtual Wi-Fi security (open, wep, wpa, wpa2 or mixed). Protected modes are unfinished and for driver tests only.");
     program.add_argument("--mde-network").help("Device Emulator: Off, CS8900 or NE2000 network adapter");
     program.add_argument("--mde-folder").help("Device Emulator: Host folder shared as a Storage Card");
     program.add_argument("--mde-com1").help("Device Emulator: COM1 endpoint");
@@ -7042,6 +7495,7 @@ int main(int argc, char** argv) {
             "320x320, 320x480, 480x480, 480x720")
         .metavar("<resolution>")
         .action([](const string& value) {
+            if (value == "640x200") return DisplayMode::mode_640x200;
             if (value == "640x320") return DisplayMode::mode_640x320;
             if (value == "640x480") return DisplayMode::mode_640x480;
             if (value == "336x240") return DisplayMode::mode_336x240;
@@ -7099,7 +7553,8 @@ int main(int argc, char** argv) {
               "(tcp:PORT), a Unix socket (unix:PATH, in a 0700 folder you own), one client at a time, or the "
               "built-in sync manager (sync), the Hayes modem (modem), or a printer on a Psion "
               "(printer for raw serial, plp-printer for Printer via PC). "
-              "The Original MessagePad also accepts a POSIX tty (host:PATH) or LocalTalk over UDP (localtalk[:IPv4]). Default off")
+              "Nokia GEOS Communicators and the Original MessagePad accept a POSIX tty (host:PATH). "
+              "The Original MessagePad also takes LocalTalk over UDP (localtalk[:IPv4]). Default off")
         .metavar("<off|pty|tcp:PORT|unix:PATH|host:PATH|localtalk[:IPv4]|sync|modem|printer|plp-printer>");
 
     program.add_argument("--ipaq-uart")
@@ -7181,6 +7636,50 @@ int main(int argc, char** argv) {
     program.add_argument("--zaurus-pc-link-files")
         .help("forward a local TCP port to the Sharp PC Link file server over USB")
         .metavar("<port>").scan<'u', unsigned>();
+
+    program.add_argument("--nokia-mmc-change")
+        .help("change the MMC in a stopped Nokia 9110 machine using a raw image, or empty to remove it");
+    program.add_argument("--nokia-mmc-keep")
+        .help("new folder for the outgoing Nokia MMC image");
+    program.add_argument("--nokia-csd")
+        .help("enable the Nokia 9110 or 9110i circuit-switched data modem")
+        .default_value(false).implicit_value(true);
+    program.add_argument("--nokia-fax-output")
+        .help("save Nokia fax pages as TIFF files in an absolute folder")
+        .metavar("<folder>");
+    program.add_argument("--nokia-fax-input")
+        .help("offer the stock Nokia fax modem one local raw Group 3 page")
+        .metavar("<file>");
+    program.add_argument("--nokia-terminal")
+        .help("route calls to this exact number to a local raw Terminal listener and all other numbers to PPP")
+        .metavar("<number> <tcp:PORT|unix:PATH>").nargs(2);
+    program.add_argument("--nokia-phone-peer")
+        .help("connect Nokia 9110 calls and SMS to a test phone or a localhost peer")
+        .metavar("<test|local-port:peer-port>");
+    program.add_argument("--pccom-list-drives")
+        .help("list the stock Nokia 9110 or 9110i drives over the virtual cable")
+        .default_value(false).implicit_value(true);
+    program.add_argument("--pccom-list")
+        .help("list a Nokia 9110 or 9110i DOS path or wildcard over the virtual cable")
+        .metavar("<path>");
+    program.add_argument("--pccom-get")
+        .help("download one Nokia 9110 or 9110i DOS file to a new host file")
+        .metavar("<path> <output>").nargs(2);
+    program.add_argument("--pccom-file")
+        .help("stage one file for Nokia 9110 cable installation. Repeat to stage more files")
+        .metavar("<file>").append();
+    program.add_argument("--pccom-ir")
+        .help("offer --pccom-file staging to Nokia 9000 and 9000i File transfer over infrared")
+        .default_value(false).implicit_value(true);
+    program.add_argument("--pccom-backup")
+        .help("save one completed Nokia 9110 cable backup to a new ZIP file")
+        .metavar("<zip>");
+    program.add_argument("--pccom-contacts")
+        .help("save a stock Nokia Communicator cable Contacts export to a new text file")
+        .metavar("<file>");
+    program.add_argument("--pccom-restore")
+        .help("offer one Frond Nokia 9110 backup ZIP to the stock cable restore app")
+        .metavar("<zip>");
 
     program.add_argument("--zaurus-usb-network-probe")
         .help("attach a virtual desktop to the Zaurus stock PC Link USB TCP/IP mode")
@@ -7311,6 +7810,21 @@ int main(int argc, char** argv) {
                        .zaurusUsbNetworkProbe = program.get<bool>("--zaurus-usb-network-probe"),
                        .zaurusUsbWriteCheck = program.present<vector<string>>("--zaurus-usb-storage-write-check"),
                        .zaurusPcLinkFiles = program.present<unsigned>("--zaurus-pc-link-files"),
+                       .pcComFiles = program.present<vector<string>>("--pccom-file"),
+                       .pcComInfrared = program.get<bool>("--pccom-ir"),
+                       .pcComBackup = program.present("--pccom-backup"),
+                       .pcComRestore = program.present("--pccom-restore"),
+                       .pcComContacts = program.present("--pccom-contacts"),
+                       .pcComListDrives = program.get<bool>("--pccom-list-drives"),
+                       .pcComList = program.present("--pccom-list"),
+                       .pcComGet = program.present<vector<string>>("--pccom-get"),
+                       .nokiaCsd = program.get<bool>("--nokia-csd"),
+                       .nokiaFaxOutput = program.present("--nokia-fax-output"),
+                       .nokiaFaxInput = program.present("--nokia-fax-input"),
+                       .nokiaTerminal = program.present<vector<string>>("--nokia-terminal"),
+                       .nokiaMmcChange = program.present("--nokia-mmc-change"),
+                       .nokiaMmcKeep = program.present("--nokia-mmc-keep"),
+                       .nokiaPhonePeer = program.present("--nokia-phone-peer"),
                        .syncNetwork = program.get<bool>("--sync-network"),
                        .syncFolder = program.present("--sync-folder"),
                        .syncProfile = program.present("--sync-profile"),

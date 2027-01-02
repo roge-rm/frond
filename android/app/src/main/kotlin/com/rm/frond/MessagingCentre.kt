@@ -43,13 +43,13 @@ internal object MessagingCentre {
         // The transport advertises these separately. Sprint currently offers data only.
         val device = session.device ?: return@mapNotNull null
         val mde = device.deviceEmulator
-        if (!device.treo650 && !device.splitFirmware && !mde) return@mapNotNull null
+        if (!device.treo650 && !device.nokiaGeos && !device.symbianMessaging && !mde) return@mapNotNull null
         val settings = session.settings.deviceEmulatorSettings
         val image = if (mde) DeviceEmulator.lookup(settings.image)
             ?: session.file.takeIf { session.saved }?.let(Sessions::deviceEmulatorImage) else null
         val sms = if (mde) session.id == running || settings.radioEnabled(image?.cellular == true)
-            else device.splitFirmware || session.id == running || TreoFirmware.forSession(context, session) == TreoFirmware.gsm
-        val mms = !mde && sms
+            else device.nokiaGeos || device.symbianMessaging || session.id == running || TreoFirmware.forSession(context, session) == TreoFirmware.gsm
+        val mms = !device.nokiaGeos && !mde && sms
         val number = document(context, "register", session.id,
             flags = (if (sms) 1 else 0) or (if (mms) 2 else 0)).optString("number")
         if (number.isEmpty() || (!sms && !mms && messages(context, number).isEmpty())) return@mapNotNull null

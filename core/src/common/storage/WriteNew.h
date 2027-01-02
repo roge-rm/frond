@@ -15,7 +15,8 @@
 namespace frondStorage {
 
 // Writes a whole file under a temporary name, then gives it its own. Fails if the output already exists.
-inline bool writeNewFile(const std::filesystem::path& output, const char* prefix, const uint8_t* data, size_t size) {
+inline bool writeNewFile(const std::filesystem::path& output, const char* prefix, const uint8_t* data, size_t size,
+                         [[maybe_unused]] bool soleWriter = true) {
     const auto folder = folderOf(output);
     std::filesystem::path temporary;
     if (!createTemp(folder, prefix, temporary)) return false;
@@ -33,7 +34,7 @@ inline bool writeNewFile(const std::filesystem::path& output, const char* prefix
 #else
     bool moved = false;
     if (complete)
-        if (const int failed = publishNoReplace(AT_FDCWD, temporary.c_str(), AT_FDCWD, output.c_str(), true, moved))
+        if (const int failed = publishNoReplace(AT_FDCWD, temporary.c_str(), AT_FDCWD, output.c_str(), soleWriter, moved))
             error = std::error_code(failed, std::generic_category());
 #endif
     removePath(temporary);
