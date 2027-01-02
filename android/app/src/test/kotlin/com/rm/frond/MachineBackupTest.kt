@@ -37,6 +37,55 @@ class MachineBackupTest {
         }
     }
 
+    private fun backUp(store: ExportStore, vararg items: MachineBackup.Item, room: Long = Long.MAX_VALUE): String? {
+        val dir = java.nio.file.Files.createTempDirectory("backup-save").toFile()
+        try {
+            return MachineBackup.save(ExportDocument(store) { room }, dir, { _, _ -> }) { items.toList() }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    private val good = MachineBackup.Item("Good", true) { i, zip -> MachineBackup.add(zip, i, "Good", "{}") { it.write(1) } }
+    private val broken = MachineBackup.Item("Broken", true) { _, _ -> throw java.io.IOException("Stop Broken first.") }
+    private val older = "an older backup".toByteArray()
+
+    @Test fun populatedDocumentOfUnknownSizeIsKeptUntilTheBackupIsReady() {
+        val store = ExportStore(older, sizeKnown = false)
+        assertEquals("Backup failed. Stop Broken first.", backUp(store, good, broken))
+        assertArrayEquals(older, store.bytes)
+        assertEquals(0, store.opened)
+        assertNull(backUp(store, good))
+        assertEquals(1, store.opened)
+        assertEquals("PK", store.bytes!!.copyOf(2).decodeToString())
+    }
+
+    @Test fun knownContentIsRefused() {
+        val store = ExportStore(older)
+        assertEquals("Choose a new file for the backup.", backUp(store, good))
+        assertArrayEquals(older, store.bytes)
+        assertEquals(0, store.opened)
+    }
+
+    @Test fun newDocumentGoesAfterEveryFailure() {
+        val many = Array(4097) { good }
+        for (items in listOf(emptyArray(), many, arrayOf(broken))) {
+            val store = ExportStore(ByteArray(0))
+            assertNotNull(backUp(store, *items))
+            assertNull(store.bytes)
+        }
+        val closed = ExportStore(ByteArray(0)).apply { refuseOpen = true }
+        assertEquals("Couldn't open the backup.", backUp(closed, good))
+        assertNull(closed.bytes)
+    }
+
+    @Test fun newDocumentNeedsNoCacheRoomAndNamesSkippedMachines() {
+        val store = ExportStore(ByteArray(0))
+        val skipped = MachineBackup.Item("Old", false) { _, _ -> throw AssertionError() }
+        assertEquals("Backed up 1. Skipped unsaved or older machines: Old.", backUp(store, good, skipped, room = 0))
+        assertNotNull(store.bytes)
+    }
+
     private fun withFile(body: (File) -> Unit) {
         val file = File.createTempFile("backup-test", ".zip")
         try { body(file) } finally { file.delete() }

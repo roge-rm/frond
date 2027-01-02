@@ -62,6 +62,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.rm.frond.ExportMessage
 import com.rm.frond.CardChoice
 import com.rm.frond.CardChoices
 import com.rm.frond.Cards
@@ -144,12 +145,12 @@ fun HomeScreen(model: HomeModel) {
     fun fail(text: String) { model.alert = "Settings" to text }
     fun writeJob(done: String, work: () -> Unit) {
         scope.launch {
-            val error = withContext(Dispatchers.IO) { try { work(); null } catch (e: Exception) { "Couldn't write the settings." } }
+            val error = withContext(Dispatchers.IO) { try { work(); null } catch (e: ExportMessage) { e.message!! } catch (e: Exception) { "Couldn't write the settings." } }
             if (error != null) fail(error) else model.notice = done
         }
     }
     val exportAllFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if (uri != null) writeJob("Settings exported") { SettingsTransfer.write(app, uri, SettingsTransfer.allText(app)) }
+        if (uri != null) writeJob("Settings exported") { SettingsTransfer.write(app, uri) { SettingsTransfer.allText(app) } }
     }
     val exportTree = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) writeJob("Settings exported") { SettingsTransfer.writeFolder(app, uri) }
@@ -157,7 +158,7 @@ fun HomeScreen(model: HomeModel) {
     val exportMachineFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         val s = model.sessions.firstOrNull { it.id == settingsForId }
         settingsForId = null
-        if (uri != null && s != null) writeJob("Settings exported") { SettingsTransfer.write(app, uri, SettingsTransfer.machineText(app, s) ?: throw java.io.IOException()) }
+        if (uri != null && s != null) writeJob("Settings exported") { SettingsTransfer.write(app, uri) { SettingsTransfer.machineText(app, s) ?: throw java.io.IOException() } }
     }
     fun planFrom(uri: android.net.Uri, make: (String) -> Pair<String?, SettingsTransfer.Plan?>) {
         scope.launch {

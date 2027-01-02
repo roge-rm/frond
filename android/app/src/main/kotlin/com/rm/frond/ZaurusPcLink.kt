@@ -182,6 +182,7 @@ internal class ZaurusPcLink(
         val picked = download?.takeIf { it.picking } ?: return
         download = null
         if (uri == null || closing) {
+            if (uri != null) host.lifecycleScope.launch(Dispatchers.IO) { ExportDocument(host.contentResolver, uri).discard() }
             picked.file.delete()
             return
         }
@@ -189,9 +190,8 @@ internal class ZaurusPcLink(
         work("Saving file") {
             try {
                 withContext(Dispatchers.IO) {
-                    val output = host.contentResolver.openOutputStream(uri, "wt")
-                        ?: throw IOException("Couldn't open the destination file.")
-                    output.use { target -> picked.file.inputStream().use { copy(it, target) } }
+                    val document = ExportDocument(host.contentResolver, uri)
+                    document.cleanup { document.copy(picked.file, "Couldn't open the destination file.") }
                 }
                 notify("${picked.name} received")
             } finally {

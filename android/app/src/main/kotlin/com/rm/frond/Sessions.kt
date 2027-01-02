@@ -431,8 +431,16 @@ object Sessions {
 
     // Packs the machine's files, its card and slot.json. Its card is moved in first.
     fun export(context: Context, s: Session, to: Uri): String? {
-        val error = pack(context, s) { context.contentResolver.openOutputStream(to, "wt") }
-        return error?.let { refuseOutput(context, to, it) }
+        val document = ExportDocument(context.contentResolver, to)
+        return document.guard {
+            try {
+                document.attempt(context.cacheDir) { out -> pack(context, s) { out } }
+            } catch (e: IOException) {
+                "Couldn't export the session."
+            } catch (e: SecurityException) {
+                "Couldn't export the session."
+            }
+        }
     }
 
     internal fun pack(context: Context, s: Session, bulk: Boolean = false,
@@ -501,13 +509,18 @@ object Sessions {
     // the main thread. Returns an error message or null. The copy is a zip of packable files; SAF
     // cannot promise atomic replacement of an existing document.
     fun saveCopy(context: Context, link: ControlLink, to: Uri, session: String? = null): String? {
+        val document = ExportDocument(context.contentResolver, to)
+        return document.guard { saveCopyTo(context, link, document, session) }
+    }
+
+    private fun saveCopyTo(context: Context, link: ControlLink, document: ExportDocument, session: String?): String? {
         val machine = forPath(context, session)
-        if (machine?.device?.zaurus == true) return refuseOutput(context, to, "Close the Zaurus and export it from the Machines list.")
-        if (machine?.device?.internalDisk == true) return refuseOutput(context, to, "Stop the machine and export it from the Machines list.")
+        if (machine?.device?.zaurus == true) return "Close the Zaurus and export it from the Machines list."
+        if (machine?.device?.internalDisk == true) return "Stop the machine and export it from the Machines list."
         machine?.device?.takeIf { it.linkedCards }?.let { device ->
             val cards = device.storageSlots.map { link.request(it.commandPrefix + "state") }
             LinkedCards.sessionCopyError(cards.map { if (it.ok) it.message else null }, device.storageSlots.size)
-                ?.let { return refuseOutput(context, to, it) }
+                ?.let { return it }
         }
         val folder = File(context.cacheDir, "sessions").also { it.mkdirs() }
         // A copy left by a process killed mid-save would lend its old card to this one.
@@ -517,20 +530,15 @@ object Sessions {
             if (!reply.ok) throw IOException(reply.message)
             // The copy carries the machine's slot.json, as an export does.
             forPath(context, session)?.folder?.let { if (!Cards.stageSlot(it, copy)) throw IOException("slot") }
-            val output = context.contentResolver.openOutputStream(to, "wt") ?: throw IOException("no stream")
-            output.use { zipPackable(copy, it) }
+            document.write(context.cacheDir) { zipPackable(copy, it) }
             return null
+        } catch (e: ExportMessage) {
+            throw e
         } catch (e: Exception) {
-            try { android.provider.DocumentsContract.deleteDocument(context.contentResolver, to) } catch (_: Exception) {}
             return "Couldn't save the copy."
         } finally {
             copy.deleteRecursively()
         }
-    }
-
-    private fun refuseOutput(context: Context, to: Uri, message: String): String {
-        try { android.provider.DocumentsContract.deleteDocument(context.contentResolver, to) } catch (_: Exception) {}
-        return message
     }
 
 
