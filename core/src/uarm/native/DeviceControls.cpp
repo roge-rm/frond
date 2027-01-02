@@ -4916,7 +4916,7 @@ const ClamLegend nokia9110Legends[71]={
     {"Notes","",CM::label},
     {"Calendar","",CM::label},
     {"System","",CM::label},
-    {"?","",CM::label},
+    {"Extras","",CM::label},
     {"1","!"},
     {"2","\""},
     {"3","\xa3"},
@@ -16283,6 +16283,12 @@ void drawDeviceSidebar(SDL_Renderer* renderer, const DeviceControlProfile& profi
                 canvas.originY=float(screenHeight*u);
                 paintNokiaCover(canvas,profile,0);
                 OutlineTile::clear();
+            } else if(profile.style==DeviceControlStyle::nokia9110Closed) {
+                // The 84-pixel screen widens the 9110. Match the keypad scale across the join.
+                canvas.s=scale*DeviceControlTransform(profile,screenWidth,view).scale;
+                const float start=second ? right/canvas.s : 0.f;
+                canvas.originX=-start;
+                paintLidColumn(canvas,profile,pressed,start,start+canvas.w/canvas.s,canvas.h/canvas.s);
             } else paintLidColumn(canvas,profile,pressed,x0,x1,float(screenHeight*u));
             if(auto* texture=canvasTexture(renderer,canvas)) {
                 const SDL_Rect dest{second ? right : 0,0,canvas.w,canvas.h};

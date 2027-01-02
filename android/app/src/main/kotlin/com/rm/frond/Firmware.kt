@@ -528,6 +528,7 @@ object Firmware {
         P900FirmwareNative.detect(nor.path)?.let { return Device.byId(it) }
         P900FirmwareNative.detectNokia(nor.path)?.let { return Device.byId(it) }
         NewtonFirmwareNative.device(nor)?.let { return it }
+        communicatorDevice(nor)?.let { return it }
         magicCapDevice(nor)?.let { return it }
         nokiaModel(nor)?.let { return Device.byId(it) }
         val jornada = JornadaFirmwareNative.inspect(nor)
@@ -1109,6 +1110,19 @@ object Firmware {
                 to.delete()
                 return it
             }
+            CommunicatorFirmwareNative.rejection(to.path, device?.nokiaGeos == true)?.let {
+                to.delete()
+                return it
+            }
+            communicatorDevice(to)?.let {
+                val error = when {
+                    stagedFirmwareDevices.any { staged -> staged.id == it.id } -> "The ${it.label} isn't supported yet."
+                    device != null && device.id != it.id -> "This firmware is for the ${it.label}."
+                    else -> null
+                }
+                if (error != null) to.delete()
+                return error
+            }
             MagicCapFirmwareNative.rejection(to.path, anyFirmware)?.let {
                 to.delete()
                 return it
@@ -1167,6 +1181,11 @@ object Firmware {
     }
 
     private fun mib(bytes: Long) = if (bytes % (1L shl 20) == 0L) "${bytes shr 20} MiB" else "%,d bytes".format(bytes)
+
+    private fun communicatorDevice(file: File): Device? =
+        if (file.length() == (4L shl 20)) CommunicatorFirmwareNative.deviceId(file.path)?.let { id ->
+            Device.byId(id) ?: stagedFirmwareDevices.firstOrNull { it.id == id }
+        } else null
 
     private fun magicCapDevice(file: File): Device? =
         if (file.length() == (4L shl 20)) MagicCapFirmwareNative.deviceId(file.path)?.let(Device::byId)
@@ -1238,6 +1257,15 @@ object Firmware {
             else -> Rx5915FirmwareNative.rejection(nor.path, true, false)
         }
         if (!stored) P900FirmwareNative.rejection(nor.path, false, device.rita)?.let { return it }
+        if (device.nokiaGeos || !stored) {
+            CommunicatorFirmwareNative.rejection(nor.path, device.nokiaGeos)?.let { return it }
+            communicatorDevice(nor)?.let {
+                if (stagedFirmwareDevices.any { staged -> staged.id == it.id }) return "The ${it.label} isn't supported yet."
+                if (device.id != it.id) return "This firmware is for the ${it.label}."
+                if (nand != null) return "Choose one Nokia Communicator PDA flash image."
+                return null
+            }
+        }
         val magicCap = magicCapDevice(nor)
         if (magicCap != null || device.cohort == "magic-cap-rom") {
             MagicCapFirmwareNative.rejection(nor.path, anyFirmware || unsupported?.allowed == true)?.let { return it }

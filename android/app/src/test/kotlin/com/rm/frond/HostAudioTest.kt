@@ -17,7 +17,7 @@ class HostAudioTest {
             assertEquals(id, d.microphone, d.hostAudio.microphone)
             val supported = d.sound && !d.runs68k && !d.zodiac && d.cohort != "clie-tj" && !d.tungstenSlider &&
                 !d.palmOmap31x && d.os != "magic-cap" && !d.epoc && !d.sibo && !d.nandBoot && !d.hp360lx &&
-                !d.deviceEmulator && !d.rita && !d.folds
+                !d.deviceEmulator && !d.rita && !d.folds && !d.nokiaGeos
             assertEquals(id, supported, d.lowLatencyAudio)
             val shown = !d.listsPresentOnly && !d.zodiac && d.cohort != "clie-tj" &&
                 !d.tungstenSlider && !d.palmOmap31x && id != "palm-z22"

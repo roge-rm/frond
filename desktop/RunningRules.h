@@ -127,6 +127,7 @@ inline Traits traitsFor(frondFirmware::Device device, bool powerSupported = true
     t.casioFiles = profile.deviceType == deviceTypeCasioBe300;
     t.pcLink = frondFirmware::zaurusPcLink(device) && (!frondFirmware::isTosa(device) || caps.usb);
 #endif
+    t.pcLink = t.pcLink || frondFirmware::isNokiaGeos(device);
     t.updateMode = deviceTypeIsZaurus5(int(device));
     t.keyboardChoice = input.keyboard;
     return t;

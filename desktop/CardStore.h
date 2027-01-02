@@ -125,9 +125,10 @@ struct Slot {
     QString card, link, name;  // ids, empty for null
     bool swap{false};          // the slot changed since the last save
 };
+// The 9110 archive keeps the MMC controller state for the saved card identity.
 inline bool internalSlot(const QString& machineDir, int n) {
-    return n == 1 && frondFirmware::isMaemoSlider(frondFirmware::deviceFromId(
-        frondSessions::readHeader(frondSessions::sessionFrondIn(machineDir)).device));
+    const auto device = frondFirmware::deviceFromId(frondSessions::readHeader(frondSessions::sessionFrondIn(machineDir)).device);
+    return n == 1 ? frondFirmware::isMaemoSlider(device) : frondFirmware::isNokiaGeosMmc(device);
 }
 
 inline Slot readSlot(const QString& machineDir, int n = 0) {
@@ -163,7 +164,7 @@ inline QString cardFileIn(const QString& dir, int n = 0) {
     if (n) return !internalSlot(dir, n) && QFileInfo(dir + "/sd2.frondsd").isFile()
         ? QStringLiteral("sd2.frondsd") : QString();
     for (const auto& name : cardFiles)
-        if (QFileInfo(dir + '/' + name).isFile()) return name;
+        if (QFileInfo(dir + '/' + name).isFile()) return internalSlot(dir, n) ? QString() : name;
     return {};
 }
 

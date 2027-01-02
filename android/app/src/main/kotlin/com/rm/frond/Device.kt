@@ -276,7 +276,12 @@ data class Device internal constructor(
     // Enable each mode only after the stock driver joins and transfers data.
     val wifiSecurityModes: List<WifiSecurity> get() = emptyList()
     val separateWifiSecurity: Boolean get() = wifiSecurityModes.isNotEmpty() && networkModes.isEmpty()
-    val networkModes: List<NetworkMode> get() = if (networkSupported && id != "palm-tungsten-w" && !nokiaS80) NetworkMode.offered(networkWifiOnly) else emptyList()
+    // The Network modes this device offers, none without an emulated network.
+    val networkModes: List<NetworkMode> get() = when {
+        !networkSupported || nokiaS80 || id == "palm-tungsten-w" -> emptyList()
+        nokiaGeos -> listOf(NetworkMode.DISABLED, NetworkMode.INTERNET)
+        else -> NetworkMode.offered(networkWifiOnly)
+    }
     val networkWifiOnly: Boolean get() = wifiOnlyNetwork || (palmWifiCard && !network)
     private val zire31: Boolean get() = id == "palm-zire-31"
     private val tungstenC: Boolean get() = id == "palm-tungsten-c" || id == "palm-tungsten-t3"
@@ -347,6 +352,7 @@ data class Device internal constructor(
     val jornada: Boolean get() = jornada720 || jornada820
     val hasSecondaryNand: Boolean get() = hasNand && !singleNand && !treoSdUpdater && !treo650 && !ipaq210 && !clieSplit && !palmUpdater
     val firmwareLabel: String get() = when {
+        nokiaGeos -> "PDA flash image"
         id == "casio-be300" -> "Boot ROM"
         a300 -> "NOR image (all.nb0)"
         linda -> "Packed NOR image"
@@ -387,7 +393,7 @@ data class Device internal constructor(
     val folds: Boolean get() = nokiaS80 || linda || nokiaE90
     val splitFirmware: Boolean get() = rita || nokiaS80 || nokiaE90
     val symbianMessaging: Boolean get() = rita || nokiaS80
-    val lidCommand: String get() = if (folds) "fold" else "treo-lid"
+    val lidCommand: String get() = if (nokiaGeos) "geos-lid" else if (folds) "fold" else "treo-lid"
     // The core says which way round its screen is.
     val turnsScreen: Boolean get() = zodiac || zaurus || netPad || rx5915 || folds
     val rita: Boolean get() = cohort == "p800-flash" || cohort == "p900-flash" || cohort == "p910-flash"
@@ -444,7 +450,9 @@ data class Device internal constructor(
     // A 68k device has no JIT to pick and the HP 360LX and Jornadas always run Exact.
     val engineChoice: Boolean get() = !runs68k && !hp360lx && !jornada && os != "newton-os" && cohort != "magic-cap-rom"
     // These cores need an explicit Exact override.
-    val coreDefaultsFast: Boolean get() = a300 || splitFirmware || tungstenC || zaurus || collie || epoc || zire31 || nandBoot || h4350 || deviceEmulator || ipaq210 || treo650 || treoSdUpdater || centro || palmUpdater || tungstenSlider || palmOmap31x || (clieSplit && !clieNx) || aximX51v || nokiaN8x0 || rx5915
+    val nokiaGeosMmc: Boolean get() = id == "nokia-9110" || id == "nokia-9110i"
+    val nokiaGeos: Boolean get() = nokiaGeosMmc || id == "nokia-9000" || id == "nokia-9000i"
+    val coreDefaultsFast: Boolean get() = nokiaGeos || a300 || splitFirmware || tungstenC || zaurus || collie || epoc || zire31 || nandBoot || h4350 || deviceEmulator || ipaq210 || treo650 || treoSdUpdater || centro || palmUpdater || tungstenSlider || palmOmap31x || (clieSplit && !clieNx) || aximX51v || nokiaN8x0 || rx5915
     val buttons: List<String> get() = buttonsText.split('|')
 
     internal fun unresolvedFirmware(): Device = withFirmware(firmwareVariants.firstOrNull { !it.powerSupported })

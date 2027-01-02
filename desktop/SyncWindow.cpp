@@ -312,11 +312,18 @@ Protocol protocol(frondFirmware::Device device) {
         return Protocol::activeSync;
     if (deviceTypeIsNewton5(int(device)) && frondFirmware::capabilities(device).serial) return Protocol::newton;
     if (frondFirmware::psionLink(device)) return Protocol::psion;
+    if (frondFirmware::isNokiaGeos(device)) return Protocol::geos;
     if (frondFirmware::isRita(device) || deviceTypeIsNokiaS80v25(int(device))) return Protocol::pcLink;
     if (int(device) == deviceTypeMagicLinkPic2000 || int(device) == deviceTypeMotorolaEnvoy) return Protocol::magicCap;
     const auto caps = frondFirmware::capabilities(device);
     const bool irHotSync = frondFirmware::palmOs(device) && caps.infrared;
     return serialHotSync(device) || usbHotSync(device) || irHotSync ? Protocol::hotSync : Protocol::none;
+}
+
+QString geosContactsCommand(frondFirmware::Device device) {
+    if (!frondFirmware::isNokiaGeos(device)) return {};
+    const bool guestStarts = int(device) == deviceTypeNokia9000 || int(device) == deviceTypeNokia9000i;
+    return guestStarts ? "geos-pccom-contacts" : "geos-sync";
 }
 
 bool cradleHotSync(frondFirmware::Device device) {
@@ -337,7 +344,8 @@ bool usbHotSync(frondFirmware::Device device) {
 
 bool startsFromBar(frondFirmware::Device device) {
     const auto kind = protocol(device);
-    return kind == Protocol::activeSync || kind == Protocol::psion || kind == Protocol::magicCap || kind == Protocol::newton || kind == Protocol::pcLink || cradleHotSync(device);
+    return kind == Protocol::activeSync || kind == Protocol::psion || kind == Protocol::magicCap || kind == Protocol::newton || kind == Protocol::pcLink ||
+           kind == Protocol::geos || cradleHotSync(device);
 }
 
 bool available(Protocol protocol) {
@@ -405,8 +413,9 @@ bool editMachine(QWidget* parent, const QString& id, Protocol protocol, bool net
     const bool psion = protocol == Protocol::psion;
     const bool newton = protocol == Protocol::newton;
     const bool phone = protocol == Protocol::pcLink;
+    const bool geos = protocol == Protocol::geos;
     const bool palm = protocol != Protocol::activeSync;
-    auto* transport = !palm || (networkHotSync && !psion && !newton && !phone) ? new QComboBox(&dialog) : nullptr;
+    auto* transport = !palm || (networkHotSync && !psion && !newton && !phone && !geos) ? new QComboBox(&dialog) : nullptr;
     if (transport) {
         transport->setObjectName("syncConnection");
         if (palm) transport->addItems({QObject::tr("USB or serial"), QObject::tr("Network")});
@@ -417,6 +426,7 @@ bool editMachine(QWidget* parent, const QString& id, Protocol protocol, bool net
     std::array<QComboBox*, 4> actions{};
     for (int i = 0; i < (psion || phone ? 3 : int(actions.size())); ++i) {
         if (!palm) break;
+        if (geos && i != int(PimKind::contacts)) continue;
         if (i == int(PimKind::contacts) && !hasContacts) {
             auto* unavailable = new QLabel(QString::fromLatin1(deviceAbsentReason5), &dialog);
             unavailable->setEnabled(false);
@@ -424,7 +434,14 @@ bool editMachine(QWidget* parent, const QString& id, Protocol protocol, bool net
             continue;
         }
         actions[i] = new QComboBox(&dialog);
-        for (const auto* label : actionNames) actions[i]->addItem(QCoreApplication::translate("SyncWindow", label));
+        if (geos) {
+            actions[i]->setObjectName("geosContactsAction");
+            actions[i]->addItem(QObject::tr("Receive from phone"), int(PimAction::synchronize));
+            actions[i]->addItem(QObject::tr("Skip"), int(PimAction::skip));
+        } else {
+            for (const auto* label : actionNames)
+                actions[i]->addItem(QCoreApplication::translate("SyncWindow", label), actions[i]->count());
+        }
         layout->addRow(kindName(PimKind(i)), actions[i]);
     }
     auto* pairStatus = !palm ? new QLabel(&dialog) : nullptr;
@@ -499,7 +516,9 @@ bool editMachine(QWidget* parent, const QString& id, Protocol protocol, bool net
         for (int i = 0; i < int(actions.size()); ++i) {
             if (!actions[i]) continue;
             actions[i]->setEnabled(opened);
-            actions[i]->setCurrentIndex(opened ? int(profile.GetPimAction(device, PimKind(i))) : 0);
+            const int action = opened ? int(profile.GetPimAction(device, PimKind(i))) : int(PimAction::synchronize);
+            const int row = actions[i]->findData(action);
+            actions[i]->setCurrentIndex(row < 0 ? actions[i]->findData(int(PimAction::skip)) : row);
         }
     };
     showActions();
@@ -527,7 +546,7 @@ bool editMachine(QWidget* parent, const QString& id, Protocol protocol, bool net
             if (!openProfile(library, profile, id, error)) { showError(&dialog, error); return; }
             if (palm && !profile.BeginPimChange(problem)) { showError(&dialog, text(problem)); return; }
             for (int i = 0; palm && i < int(actions.size()); ++i)
-                if (actions[i] && !profile.SetPimAction(device, PimKind(i), PimAction(actions[i]->currentIndex()), problem)) {
+                if (actions[i] && !profile.SetPimAction(device, PimKind(i), PimAction(actions[i]->currentData().toInt()), problem)) {
                     profile.RollBackPimChange();
                     showError(&dialog, text(problem));
                     return;
@@ -562,7 +581,7 @@ bool editMachine(QWidget* parent, const QString& id, Protocol protocol, bool net
                     return;
                 }
             }
-            if (!library.Assign(device, id, problem, phone ? "symbian" : protocol == Protocol::magicCap ? "magiccap" : newton ? "newton" : psion ? "psion" : palm ? "palm" : "winmo")) { showError(&dialog, text(problem)); return; }
+            if (!library.Assign(device, id, problem, geos ? "geos" : phone ? "symbian" : protocol == Protocol::magicCap ? "magiccap" : newton ? "newton" : psion ? "psion" : palm ? "palm" : "winmo")) { showError(&dialog, text(problem)); return; }
         } else if (!library.Unassign(device, problem)) { showError(&dialog, text(problem)); return; }
         dialog.accept();
     });
@@ -587,7 +606,16 @@ SyncWindow::SyncWindow(QWidget* parent) : QDialog(parent) {
     rename = addButton(this, profileRow, tr("Rename…"), "profileRename", [this] { nameProfile(true); });
     remove = addButton(this, profileRow, tr("Delete…"), "profileDelete", [this] { deleteProfile(); });
     addButton(this, profileRow, tr("Refresh"), "syncRefresh", [this] { refresh(); });
-    startSync = addButton(this, profileRow, tr("Sync"), "syncStart", [this] { emit startSyncRequested(); });
+    startSync = addButton(this, profileRow, tr("Sync"), "syncStart", [this] {
+        if (deviceKind == "geos" || deviceKind == "symbian") {
+            const auto assignment = library.FindAssignment(runningMachineKey);
+            if (!assignment || assignment->profileId != profileId || !profile.IsOpen()) {
+                refresh();
+                return;
+            }
+        }
+        emit startSyncRequested();
+    });
     startSync->hide();
     tabs = new QTabWidget(this);
     layout->addWidget(tabs, 1);
@@ -710,20 +738,25 @@ SyncWindow::SyncWindow(QWidget* parent) : QDialog(parent) {
     resize(760, 510);
 }
 
-void SyncWindow::setDeviceKind(const std::string& newKind) {
+void SyncWindow::setDeviceKind(const std::string& newKind, bool phoneFiles) {
     deviceKind = newKind;
-    startSync->setVisible(deviceKind == "newton");
-    // Backups and the install queue are HotSync's; the queue also holds ActiveSync's cabs.
-    tabs->setTabVisible(1, deviceKind != "winmo" && deviceKind != "psion" && deviceKind != "magiccap" && deviceKind != "newton");
-    tabs->setTabVisible(2, deviceKind != "psion" && deviceKind != "magiccap" && deviceKind != "newton");
+    const bool geos = deviceKind == "geos";
     const bool phone = deviceKind == "symbian";
-    tabs->setTabVisible(1, !phone && tabs->isTabVisible(1));
-    tabs->setTabVisible(2, !phone && tabs->isTabVisible(2));
-    tabs->setTabVisible(tabs->indexOf(filesPage), phone);
+    startSync->setVisible(deviceKind == "newton" || geos || phone);
+    startSync->setText(geos ? tr("Receive contacts") : tr("Sync"));
+    const bool installs = !phone && !geos && deviceKind != "psion" && deviceKind != "magiccap" && deviceKind != "newton";
+    tabs->setTabVisible(1, installs && deviceKind != "winmo");
+    tabs->setTabVisible(2, installs);
+    tabs->setTabVisible(tabs->indexOf(filesPage), phone && phoneFiles);
     if (!tabs->isTabVisible(tabs->currentIndex())) tabs->setCurrentIndex(0);
     if (library.Root().empty()) return;
     showPalmConduits();
     showQueue();
+}
+
+void SyncWindow::setPcLinkBusy(bool busy) {
+    pcLinkBusy = busy;
+    if (busy && deviceKind == "geos") startSync->setEnabled(false);
 }
 
 void SyncWindow::setRunningMachine(const QString& id) {
@@ -761,7 +794,9 @@ void SyncWindow::changeProfile() {
     }
     tabs->setEnabled(profile.IsOpen());
     const auto assignment = runningMachineKey.empty() ? std::nullopt : library.FindAssignment(runningMachineKey);
-    browsePhone->setEnabled(assignment && assignment->profileId == profileId);
+    const bool assigned = assignment && profile.IsOpen() && assignment->profileId == profileId;
+    startSync->setEnabled(!pcLinkBusy && ((deviceKind != "geos" && deviceKind != "symbian") || assigned));
+    browsePhone->setEnabled(assigned);
     showPalmConduits();
     {
         const QSignalBlocker blocked(backupDevice);
@@ -920,7 +955,7 @@ void SyncWindow::findDuplicates() {
     bool canUndo = false, more = false;
     size_t offset = 0;
     const auto assigned = [&] {
-        if (runningMachineKey.empty()) return false;
+        if (pcLinkBusy || runningMachineKey.empty()) return false;
         const auto a = library.FindAssignment(runningMachineKey);
         return a && a->profileId == selectedProfile;
     };
@@ -1236,7 +1271,7 @@ void SyncWindow::queueFiles() {
 void SyncWindow::showPalmConduits() {
     const QSignalBlocker blocked(palmConduits);
     const auto info = profile.IsOpen() ? library.FindProfile(profileId) : std::nullopt;
-    if (!info || deviceKind == "winmo" || deviceKind == "psion" || deviceKind == "newton") {
+    if (!info || deviceKind == "geos" || deviceKind == "winmo" || deviceKind == "psion" || deviceKind == "newton") {
         palmConduits->hide();
         return;
     }

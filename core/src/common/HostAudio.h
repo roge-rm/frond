@@ -23,7 +23,7 @@ struct HostAudio {
         refused = board == DeviceBoard5::imx1Zodiac || board == DeviceBoard5::imx1ClieTj ||
                   board == DeviceBoard5::s3c2410Z22 || deviceTypeIsPalmOmap15xx5(type);
         // Other unsupported runners keep a grey row where the app lists all settings.
-        androidQueue = !deviceProfileRuns68k5(type) && os != DeviceOs5::epoc && os != DeviceOs5::magiccap &&
+        androidQueue = os != DeviceOs5::geos && !deviceProfileRuns68k5(type) && os != DeviceOs5::epoc && os != DeviceOs5::magiccap &&
                        board != DeviceBoard5::sh7707HpLx && board != DeviceBoard5::s3c2410DeviceEmulator &&
                        os != DeviceOs5::symbian;
         desktopQueue = deviceProfileRunnerEligible5(type) || board == DeviceBoard5::s3c2442Rx1950 ||

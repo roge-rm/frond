@@ -148,6 +148,8 @@ class MachineSettings : public QWidget {
     QComboBox *network, *wifiSecurity;
     QLabel *wifiLabel, *wifiPassword;
     void showWifiSecurity();
+    QComboBox* nokiaPhonePeer;
+    QLabel* nokiaPhonePeerLabel;
     // Treo 180, 180g, 270 and 300: Blazer's web pages, and local sites blocked.
     QCheckBox *webPages, *webBlockLocal;
     void showPeripherals(bool shown);
@@ -208,6 +210,7 @@ class FirmwareDialog : public QDialog {
     QStringList chosenCards() const;
     QString psionBootSource() const;
     QString netBookCardSource() const;
+    QString nokiaGeosMmcSource() const;
     bool psionBootUsesCard() const;
     QString storeZaurus(QString& path);
     QString storeSiboAccessories(const QString& folder) const;
@@ -229,6 +232,8 @@ class FirmwareDialog : public QDialog {
     QLabel* psionBootLabel{nullptr};
     QLineEdit* netBookCard{nullptr};
     QLabel* netBookCardLabel{nullptr};
+    QLineEdit* nokiaGeosMmc{nullptr};
+    QLabel* nokiaGeosMmcLabel{nullptr};
     QLineEdit *cfImage{nullptr}, *cfArchive{nullptr};
     QSpinBox* cfSize{nullptr};
     QLabel* cfWarning{nullptr};
