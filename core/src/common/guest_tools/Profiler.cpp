@@ -280,7 +280,7 @@ void Profiler::prepare() {
 
 void Profiler::begin(const Moment& at) {
     armed = false;
-    window.emplace();
+    window.emplace(Window{});
     auto& next = *window;
     next.id = ++windows;
     next.options = options;
