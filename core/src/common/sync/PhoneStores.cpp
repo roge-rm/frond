@@ -135,13 +135,11 @@ SyncMlResult SyncPhoneStores(ObexClient& link, SyncProfile& profile, const std::
                 })) {
                 // The phone's last package acknowledges our changes. Everything is saved here by now.
                 if (sync.Result().left.size() == stores.size()) throw SyncMlRefusal("The phone didn't sync any of the stores.");
-                if (options.separateStores) {
-                    // A Nokia only remembers the sync once it has our answer to that. If it doesn't get it, the next
-                    // sync is a full one.
-                    try {
-                        link.Put(type, EncodeSyncMlWbxml(reply));
-                    } catch (const std::exception&) {
-                    }
+                // A Nokia only remembers the sync once it has our answer to that. If it doesn't get it, the next sync is a
+                // full one.
+                try {
+                    link.Put(type, EncodeSyncMlWbxml(reply));
+                } catch (const std::exception&) {
                 }
                 link.Finish();
                 return sync.Result();
