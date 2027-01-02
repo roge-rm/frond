@@ -12,11 +12,13 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <sstream>
 #include <unordered_map>
 
 #include "SdlRenderer.h"
 #include "SoC.h"
+#include "guest_tools/ToolText.h"
 
 bool InputReplay::Load(const std::string& path, const SoC* soc, int width, int height, std::string& error) {
     // GetDeviceType only reads the board's type.
@@ -159,6 +161,20 @@ bool InputReplay::Load(const std::string& path, int width, int height, std::stri
         } else if (emateKeys && command == "contrast") {
             event.kind = Kind::contrast;
             if (!(tokens >> event.x) || event.x < -100 || event.x > 100) return fail();
+        } else if (command == "marker") {
+            // A guest profiler marker: ID [VALUE]
+            event.kind = Kind::marker;
+            uint32_t value[2]{};
+            unsigned count = 0;
+            while (count < 2 && tokens >> extra && extra.front() != '#') {
+                uint64_t part;
+                if (!frondTools::number(extra, part, UINT32_MAX)) return fail();
+                value[count++] = uint32_t(part);
+            }
+            if (!count) return fail();
+            if (!extra.empty() && extra.front() == '#') tokens.ignore(std::numeric_limits<std::streamsize>::max());
+            event.x = int(value[0]);
+            event.y = int(value[1]);
         } else if (command == "pause") {
             event.kind = Kind::pause;
         } else if (command == "snapshot") {
@@ -192,6 +208,10 @@ void InputReplay::Dispatch(uint64_t elapsedMs, SoC& soc, const std::function<boo
             case Kind::keyboardAttach: soc.AttachKeyboard(event.x); break;
             case Kind::gamepadAttach: soc.AttachGamepad(event.x); break;
             case Kind::stick: soc.AnalogStick(event.x / 100.0f, event.y / 100.0f); break;
+            case Kind::marker:
+                if (!soc.HostMarker(uint32_t(event.x), uint32_t(event.y)))
+                    std::cerr << "replay marker: no guest profiler on this machine" << std::endl;
+                break;
             case Kind::pause: paused = true; pausedAtMs = event.at; break;
             case Kind::snapshot: {
                 // A failed snapshot is reported but never ends the run.
@@ -210,6 +230,34 @@ void InputReplay::Dispatch(uint64_t elapsedMs, SoC& soc, const std::function<boo
         }
         std::cout << "replay event " << next << " at " << elapsedMs << " ms" << std::endl;
     }
+}
+
+bool InputReplay::Timed(const SoC& soc, std::vector<frondTools::TimedInput::Event>& out, std::string& error) const {
+    using Timed = frondTools::TimedInput::Event;
+    out.clear();
+    for (const auto& event : events) {
+        Timed next;
+        next.at = event.at;
+        if (event.kind == Kind::penDown || event.kind == Kind::penUp) {
+            next.kind = Timed::Kind::pen;
+            next.down = event.kind == Kind::penDown;
+            next.x = event.x;
+            next.y = event.y;
+        } else if (event.kind == Kind::marker) {
+            next.kind = Timed::Kind::marker;
+            next.id = uint32_t(event.x);
+            next.value = uint32_t(event.y);
+        } else if ((event.kind == Kind::keyDown || event.kind == Kind::keyUp) && soc.TimedKey(event.key)) {
+            next.kind = Timed::Kind::key;
+            next.down = event.kind == Kind::keyDown;
+            next.id = event.key;
+        } else {
+            error = "Event " + std::to_string(out.size()) + " can't be timed: use pen, marker and this machine's own keys.";
+            return false;
+        }
+        out.push_back(next);
+    }
+    return true;
 }
 
 bool InputReplay::IsNewtonReplay() const {

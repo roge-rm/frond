@@ -16,6 +16,10 @@ SOURCE_CXX = 						\
 	CardImage.cpp 					\
 	CardVolume.cpp 					\
 	CPCrc.cpp 						\
+	guest_tools/GuestJobs.cpp \
+	guest_tools/Profiler.cpp \
+	guest_tools/TimedInput.cpp \
+	debug/Debugger.cpp					\
 	RndisHost.cpp					\
 	UsbDrive.cpp					\
 	GunzipContext.cpp 				\
@@ -42,6 +46,7 @@ SOURCE_CXX = 						\
 	sync/NewtonSync.cpp \
 	newton_image.cpp \
 	x51v_image.cpp \
+	axim_updater.cpp \
 	p900_image.cpp \
 	be300_image.cpp \
 	nokia_s80_image.cpp \

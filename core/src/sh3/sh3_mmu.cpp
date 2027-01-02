@@ -181,6 +181,18 @@ bool Mmu::hotLineSlow(uint32_t va, Access access, bool privileged, uint32_t& phy
     return true;
 }
 
+Mmu::Peek Mmu::peek(uint32_t va, bool privileged, uint32_t& physical) {
+    const auto oldPteh = pteh, oldTea = tea, oldMmucr = mmucr;
+    const auto mapping = translate(va, Access::read, privileged);
+    pteh = oldPteh;
+    tea = oldTea;
+    mmucr = oldMmucr;
+    if (mapping.event) return mapping.event == 0x40 ? Peek::absent : Peek::bad;
+    if (mapping.internal) return Peek::bad;
+    physical = mapping.address;
+    return Peek::ok;
+}
+
 bool Mmu::isDirectWriteBackHit(uint32_t va, uint32_t codePc) const {
     if (va >> 29 != 4 || !(ccr & cacheEnabled) || (ccr & cacheP1WriteThrough) ||
         cacheIndex(va) == cacheIndex(codePc))
@@ -272,6 +284,20 @@ void Mmu::prefetch(const Bus& bus, uint32_t va, bool privileged) {
     } else if (result.cacheable) {
         accountBusAccess(bus, va, result, 4, Access::read);
     }
+}
+
+bool Mmu::peekEntry(uint32_t va, bool privileged, uint32_t& physical) const {
+    if (va >= 0xe0000000 || ramAddress(va)) return false;
+    const unsigned region = va >> 29;
+    physical = va & physicalAddressMask;
+    if (!(mmucr & translateEnabled) || region == 4 || region == 5) return true;
+    for (const auto& entry : tlb[tlbIndex(va)]) {
+        if (!(entry.data & tlbValid) || !tlbMatch(entry, va, pteh & asidMask, privileged)) continue;
+        const uint32_t offsetMask = entry.data & tlbLarge ? 0xfff : 0x3ff;
+        physical = (entry.data & physicalAddressMask & ~offsetMask) | (va & offsetMask);
+        return true;
+    }
+    return false;
 }
 
 unsigned Mmu::cacheWayCount() const {

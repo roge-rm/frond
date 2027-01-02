@@ -282,7 +282,7 @@ FirmwareDialog::FirmwareDialog(const QString& root, Device preselect, QWidget* p
                                  : mde ? tr("Image file")
                                  : rita ? tr("Core image")
                                  : ipaq210 ? tr("Firmware image (HPImage.bin)")
-                                 : x51v ? tr("Firmware image (.nb0 or ZIP)")
+                                 : x51v ? tr("Firmware image (.nb0, ZIP or updater)")
                                  : clieSplit ? tr("Split ROM ZIP")
                                  : int(selected) == deviceTypePalmCentro ? tr("Centro split ROM ZIP")
                                  : frondFirmware::treoSdUpdater(selected) ? tr("SD updater ZIP")

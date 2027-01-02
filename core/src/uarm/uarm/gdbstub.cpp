@@ -22,14 +22,14 @@
 #include <string_view>
 #include <vector>
 #include "cputil.h"
+#include "debug/GdbPacket.h"
 #include "pace.h"
 #include "native_boundary.h"
 
 namespace {
-constexpr size_t packetSize = 4096; // RSP PacketSize is hexadecimal: 1000.
+using namespace Gdb;
 constexpr size_t maxBreakpoints = 16;
 enum class RunState { Stopped, Running, Step, PaceStep };
-enum class RxState { Idle, Data, Checksum1, Checksum2 };
 struct Breakpoint { uint32_t addr, kind; char type; };
 
 const std::string targetXml = [] {
@@ -45,48 +45,6 @@ const std::string targetXml = [] {
                  "</feature></target>";
 }();
 
-int hexDigit(char c) {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    return -1;
-}
-bool number(std::string_view& in, uint32_t& value) {
-    value = 0;
-    size_t n = 0;
-    while (n < in.size() && hexDigit(in[n]) >= 0) {
-        if (value > (UINT32_MAX - unsigned(hexDigit(in[n]))) / 16) return false;
-        value = value * 16 + hexDigit(in[n++]);
-    }
-    in.remove_prefix(n);
-    return n != 0;
-}
-bool take(std::string_view& in, char c) {
-    if (in.empty() || in.front() != c) return false;
-    in.remove_prefix(1);
-    return true;
-}
-bool range(uint32_t addr, uint32_t len) { return uint64_t(addr) + len <= (1ull << 32); }
-bool decodeHex(std::string_view in, uint8_t* out, size_t len) {
-    if (in.size() != len * 2) return false;
-    // Validate the whole input before writing any guest state.
-    for (char c : in) if (hexDigit(c) < 0) return false;
-    for (size_t i = 0; i < len; ++i) out[i] = hexDigit(in[2*i]) * 16 + hexDigit(in[2*i+1]);
-    return true;
-}
-std::string encodeHex(const uint8_t* bytes, size_t len) {
-    constexpr char digits[] = "0123456789abcdef";
-    std::string out;
-    out.reserve(len * 2);
-    for (size_t i = 0; i < len; ++i) {
-        out += digits[bytes[i] >> 4];
-        out += digits[bytes[i] & 15];
-    }
-    return out;
-}
-uint32_t littleEndian(const uint8_t* in) {
-    return uint32_t(in[0]) | uint32_t(in[1]) << 8 | uint32_t(in[2]) << 16 | uint32_t(in[3]) << 24;
-}
 bool validCpsr(uint32_t val) {
     // Invalid modes otherwise reach a fatal error in the CPU's bank switch.
     switch (val & ARM_SR_M) {
@@ -103,12 +61,10 @@ struct stub {
     SoC* soc = nullptr;
     int listener = -1, sock = -1;
     RunState state = RunState::Stopped;
-    bool stepDone = false, escaped = false, oversized = false, debugRequested = false;
+    bool stepDone = false, debugRequested = false;
     unsigned poll = 0;
-    RxState rx = RxState::Idle;
-    uint8_t sum = 0, expected = 0;
-    size_t wireSize = 0;
-    std::string input, lastReply, stopReason = "S05";
+    PacketReader reader;
+    std::string lastReply, stopReason = "S05";
     std::vector<Breakpoint> breakpoints;
     std::vector<uint32_t> paceBreakpoints;
     bool stopPaceException = false, atPaceException = false;
@@ -125,8 +81,7 @@ void disconnect(stub* s) {
     s->breakpoints.clear();
     gdbStubResetPace(s);
     s->debugRequested = false;
-    s->rx = RxState::Idle;
-    s->input.clear();
+    s->reader.reset();
     s->lastReply.clear();
 }
 bool sendBytes(stub* s, std::string_view data) {
@@ -139,19 +94,10 @@ bool sendBytes(stub* s, std::string_view data) {
     return s->sock >= 0;
 }
 bool reply(stub* s, std::string_view data) {
-    std::string frame = "$";
-    uint8_t sum = 0;
-    for (unsigned char c : data) {
-        if (c == '$' || c == '#' || c == '}' || c == '*') {
-            frame += '}'; sum += '}'; c ^= 0x20;
-        }
-        frame += char(c); sum += c;
-    }
-    const uint8_t checksum[] = {sum};
-    frame += "#" + encodeHex(checksum, 1);
-    s->lastReply = frame;
+    const std::string wire = frame(data);
+    s->lastReply = wire;
     // Copy above: disconnect can clear lastReply inside sendBytes.
-    return sendBytes(s, frame);
+    return sendBytes(s, wire);
 }
 void acceptClient(stub* s, bool wait) {
     do {
@@ -169,8 +115,7 @@ void acceptClient(stub* s, bool wait) {
     s->state = RunState::Stopped;
     s->stopReason = "S05";
     s->stepDone = false;
-    s->rx = RxState::Idle;
-    s->input.clear();
+    s->reader.reset();
     s->lastReply.clear();
     s->breakpoints.clear();
     gdbStubResetPace(s);
@@ -409,35 +354,18 @@ void receive(stub* s, bool block) {
         if (n < 0 && errno == EINTR) continue;
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
         if (n <= 0) { disconnect(s); return; }
-        if (s->rx == RxState::Idle) {
-            if (c == 3) { if (s->state != RunState::Stopped) stop(s, "S02"); }
-            else if (c == '-') { const auto frame = s->lastReply; sendBytes(s, frame); }
-            else if (c == '$') {
-                s->rx = RxState::Data; s->input.clear(); s->sum = 0;
-                s->wireSize = 0; s->escaped = false; s->oversized = false;
-            }
-        } else if (s->rx == RxState::Data) {
-            if (c == '$' && !s->escaped) {
-                s->input.clear(); s->sum = 0; s->wireSize = 0; s->oversized = false;
-            } else if (c == '#' && !s->escaped) s->rx = RxState::Checksum1;
-            else {
-                s->sum += uint8_t(c);
-                if (++s->wireSize > packetSize) s->oversized = true;
-                if (s->escaped) { if (!s->oversized) s->input += char(c ^ 0x20); s->escaped = false; }
-                else if (c == '}') s->escaped = true;
-                else if (!s->oversized) s->input += c;
-            }
-        } else if (s->rx == RxState::Checksum1) {
-            if (hexDigit(c) < 0) { s->rx = RxState::Idle; sendBytes(s, "-"); }
-            else { s->expected = hexDigit(c) << 4; s->rx = RxState::Checksum2; }
-        } else {
-            s->rx = RxState::Idle;
-            if (hexDigit(c) < 0 || (s->expected | hexDigit(c)) != s->sum || s->oversized) sendBytes(s, "-");
-            else if (sendBytes(s, "+")) {
-                const auto packet = s->input;
-                command(s, packet);
-                if (block && s->state != RunState::Stopped) return;
-            }
+        switch (s->reader.feed(c)) {
+            case PacketReader::Event::none: break;
+            case PacketReader::Event::interrupt: if (s->state != RunState::Stopped) stop(s, "S02"); break;
+            case PacketReader::Event::resend: { const auto last = s->lastReply; sendBytes(s, last); break; }
+            case PacketReader::Event::refused: sendBytes(s, "-"); break;
+            case PacketReader::Event::packet:
+                if (sendBytes(s, "+")) {
+                    const auto packet = s->reader.packet();
+                    command(s, packet);
+                    if (block && s->state != RunState::Stopped) return;
+                }
+                break;
         }
     }
 }

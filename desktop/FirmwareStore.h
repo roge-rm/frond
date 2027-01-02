@@ -335,7 +335,8 @@ inline bool takesZodiacUpdate(Device device) {
 inline bool aximX51vArchive(QFile& file) {
     if (!file.seek(0) || file.peek(4) != "PK\x03\x04") return false;
     const auto status = aximX51vImage(file);
-    return status == x51vImage::Status::accepted || status == x51vImage::Status::otherFirmware;
+    return status == x51vImage::Status::accepted || status == x51vImage::Status::otherFirmware ||
+           status == x51vImage::Status::updater;
 }
 
 // Rebuild firmware archives in scratch before the normal NOR checks.

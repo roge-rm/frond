@@ -112,7 +112,7 @@ class RunningSheetsTest {
 
     @Test fun x51vPickerControlsAndStorage() {
         val device = Device.shown.single { it.id == "dell-axim-x51v" }
-        assertEquals("Firmware image (.nb0 or ZIP)", device.firmwareLabel)
+        assertEquals("Firmware image (.nb0, ZIP or updater)", device.firmwareLabel)
         assertEquals(480, device.width)
         assertEquals(640, device.height)
         assertEquals(listOf("Calendar", "Contacts", "Inbox", "Home"), device.appNames)
@@ -141,6 +141,18 @@ class RunningSheetsTest {
         assertEquals("The Dell Axim X51v takes one firmware image.", Firmware.check(device, firmware, firmware))
         val other = checkNotNull(Device.byId("palm-tx"))
         assertEquals("This firmware is for the Dell Axim X51v.", Firmware.check(other, firmware, null))
+    }
+
+    @Test fun x51vUpdaterImports() {
+        val inputs = listOf("X51V_UPDATER_EXE", "X51V_UPDATER_IMG").mapNotNull { System.getenv(it)?.ifEmpty { null } }
+        org.junit.Assume.assumeTrue(inputs.isNotEmpty())
+        val device = checkNotNull(Device.byId("dell-axim-x51v"))
+        for (input in inputs) {
+            val firmware = java.io.File(input)
+            assertEquals(device, Firmware.detect(firmware))
+            assertNull(Firmware.check(device, firmware, null))
+            assertTrue(Firmware.ready(device, firmware, firmware))
+        }
     }
 
     @Test fun x51vShortImageNeedsCompletePartitionsAndPermission() {

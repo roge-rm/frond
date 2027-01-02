@@ -248,6 +248,37 @@ void Cpu::setRegisters(const Registers& registers) {
     memory.clearFetchPair();
 }
 
+void Cpu::forgetBlocks() {
+    blocks.reset();
+    blockRecent.reset();
+    blockSeen.reset();
+    blockMissPc = 1;
+    lastBlock = nullptr;
+    runningBlock = nullptr;
+}
+
+CpuState Cpu::checkpoint() {
+    forgetBlocks();
+    return *this;
+}
+
+void Cpu::restore(const CpuState& saved) {
+    static_cast<CpuState&>(*this) = saved;
+    forgetBlocks();
+}
+
+void Cpu::debugRegisters(const Registers& registers) {
+    if (registers.pc != state.pc) {
+        delay = {};
+        memory.clearFetchPair();
+    }
+    const auto sr = state.sr;
+    state = registers;
+    state.sr = sr;
+    state.ssr &= srMask;
+    setStatus(registers.sr);
+}
+
 bool Cpu::privileged() const { return state.sr & srMD; }
 
 bool Cpu::t() const { return state.sr & srT; }
@@ -483,6 +514,7 @@ StepResult Cpu::step(bool fast, RunBudget budget) {
             if (bus.transfer) memory.clearFetchPair();
         }
         if (!quiet) {
+            lastWord = uint16_t(word);
             retired = 1;
             return StepResult::retired;
         }
@@ -1092,6 +1124,46 @@ bool Cpu::runFast(RunBudget budget, unsigned& available, uint32_t& fetchedWord) 
     return true;
 }
 
+Mmu::Peek Cpu::peek(uint32_t address, uint8_t* out, uint32_t size, uint32_t& missing) {
+    for (uint32_t i = 0; i < size; ++i) {
+        uint32_t physical, value;
+        missing = address + i;
+        const auto found = memory.peek(missing, privileged(), physical);
+        if (found != Mmu::Peek::ok) return found;
+        if (!bus.readMap || !offChip(physical) || !bus.readMap->read(physical, 1, value)) return Mmu::Peek::bad;
+        out[i] = uint8_t(value);
+    }
+    return Mmu::Peek::ok;
+}
+
+Cpu::Instruction Cpu::lastInstruction() const {
+    const auto op = (*decodeTable[lastWord >> 12])[lastWord & 0xfff];
+    Instruction result{};
+    switch (op) {
+        case Op::loadIndexed: case Op::loadDisplacement: case Op::loadIndirect: case Op::loadPostincrement:
+        case Op::loadR0Displacement: case Op::loadGbr: case Op::loadPcWord: case Op::loadPcLong:
+        case Op::loadControlMemory: case Op::loadSystemMemory: case Op::testMemory:
+            result.loads = 1;
+            break;
+        case Op::macLong: case Op::macWord: result.loads = 2; break;
+        case Op::tas: case Op::andMemory: case Op::xorMemory: case Op::orMemory: result.loads = result.stores = 1; break;
+        case Op::storeIndexed: case Op::storeDisplacement: case Op::storeIndirect: case Op::storePredecrement:
+        case Op::storeR0Displacement: case Op::storeGbr: case Op::storeControlMemory: case Op::storeSystemMemory:
+            result.stores = 1;
+            break;
+        default: break;
+    }
+    if (pipelineForms[unsigned(op)].effect == Effect::conditional) {
+        // A conditional branch never stalls, and its cost depends on the T bit it saw.
+        result.issueCycles = pipelineCycles();
+    } else {
+        Pipeline fresh;
+        issue(fresh, op, (lastWord >> 4) & 0xf, (lastWord >> 8) & 0xf, false);
+        result.issueCycles = fresh.cycles();
+    }
+    return result;
+}
+
 uint32_t Cpu::readControl(unsigned reg) const {
     switch (reg) {
         case 0: return state.sr;
@@ -1178,6 +1250,10 @@ void Cpu::execute(uint16_t instruction, const Pipeline* issued) {
     const unsigned n = (instruction >> 8) & 0xf;
     const unsigned m = (instruction >> 4) & 0xf;
     if (illegalInstruction(op, m)) {
+        if (hostCall && instruction == hostCallWord && !delay.active && hostCall(hostCallContext, instruction, state)) {
+            if (modelPipeline) pipeline.issue({});
+            return;
+        }
         illegal();
         return;
     }
@@ -1447,7 +1523,10 @@ void Cpu::executeDecoded(Op op, uint16_t instruction, uint32_t literal) {
         case Op::setT: setT(true); break;
         case Op::loadTlb: memory.loadTlb(); break;
         case Op::nop: break;
-        case Op::prefetch: memory.prefetch(bus, rn, privileged()); break;
+        case Op::prefetch:
+            memory.prefetch(bus, rn, privileged());
+            if (hostCall) hostCall(hostCallContext, instruction, state);
+            break;
         case Op::sleep: enterSleep(); break;
 
         case Op::bt: case Op::bf:

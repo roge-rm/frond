@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "guest_tools/TimedInput.h"
 #include "keys.h"
 
 class SoC;
@@ -33,6 +34,8 @@ class InputReplay {
     // key, where given, takes key presses first and returns false for those it leaves to the SoC.
     void Dispatch(uint64_t elapsedMs, SoC& soc, const std::function<bool(const char*, bool&)>& save,
                   const std::function<bool(KeyId, bool)>& key = {});
+    // The same events for delivery at exact cycles: pen, keys the SoC takes there and markers only.
+    bool Timed(const SoC& soc, std::vector<frondTools::TimedInput::Event>& out, std::string& error) const;
     bool IsNewtonReplay() const;
     void DispatchNewton(uint64_t elapsedMs, NewtonMachine& machine,
                         const std::function<bool(const char*)>& save);
@@ -56,7 +59,7 @@ class InputReplay {
    private:
     void Reset();
     uint64_t id{0};
-    enum class Kind { penDown, penUp, keyDown, keyUp, keyboardDown, keyboardUp, keyboardAttach, gamepadAttach, snapshot, stick, pause, lid, contrast };
+    enum class Kind { penDown, penUp, keyDown, keyUp, keyboardDown, keyboardUp, keyboardAttach, gamepadAttach, snapshot, stick, pause, lid, contrast, marker };
     struct Event {
         uint64_t at;
         Kind kind;

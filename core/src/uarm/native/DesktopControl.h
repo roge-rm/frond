@@ -26,6 +26,7 @@
 #include "BackgroundJob.h"
 #include "BoardLab.h"
 #include "Commands.h"
+#include "GuestTrials.h"
 #include "WifiSecurity.h"
 #include "DesktopMatches.h"
 #include "device_profile5.h"
@@ -74,6 +75,7 @@
 #include "GuestDatabaseOps.h"
 #include "RunningPalmApplications.h"
 #include "GuestFiles.h"
+#include "guest_tools/GuestJobs.h"
 #include "net/MRouterFileSession.h"
 #include "sync/NokiaBusLink.h"
 #include "device/PhoneFileSession.h"
@@ -247,6 +249,7 @@ class DesktopControl {
             // Step 3's file work paused the guest; don't catch up that wall time.
             ctx.mainLoop.PauseAt(timestampUsec());
         }
+        serviceJobs(ctx);
         DesktopChannel::Request request;
         switch (channel.Receive(request)) {
             case DesktopChannel::Poll::closed: return lost(ctx);
@@ -256,7 +259,7 @@ class DesktopControl {
                 break;
             case DesktopChannel::Poll::request: {
                 const auto& command = request.command;
-                const bool work = command == "geos-sync" || command == "geos-pccom-contacts-state" || command.rfind("applications-", 0) == 0 || command.rfind("magiccap-", 0) == 0 || command == "guest-ready" || command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "db-list" || command == "reset" || command == "hard-reset" || command == "zaurus-update-mode" || command == "launch-app" || (command == "sync-start" && request.argument == "network") || command == "delete-db" || command == "input-replay" || command == "zaurus-install" || (command.rfind("psion-", 0) == 0 && command != "psion-keyboard-state") ||
+                const bool work = command == "geos-sync" || command == "geos-pccom-contacts-state" || command.rfind("applications-", 0) == 0 || command.rfind("magiccap-", 0) == 0 || command == "guest-ready" || command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "db-list" || command == "reset" || command == "hard-reset" || command == "zaurus-update-mode" || command == "launch-app" || (command == "sync-start" && request.argument == "network") || command == "delete-db" || command == "input-replay" || command.rfind("checkpoint-", 0) == 0 || command == "zaurus-install" || (command.rfind("psion-", 0) == 0 && command != "psion-keyboard-state") ||
                                   command.rfind("pc-files-", 0) == 0 || (command.rfind("phone-", 0) == 0 && command != "phone-power" && command != "phone-sim" && command != "phone-signal" && command != "phone-state") ||
                                   command == "tosa-jacket" ||
                                   (command.rfind("jacket-cf-", 0) == 0 && command != "jacket-cf-state") ||
@@ -264,7 +267,7 @@ class DesktopControl {
                                    command != "cf-identity" && command != "cf-protection") || (command.rfind("sd-", 0) == 0 && command != "sd-state") || (command.rfind("sd2-", 0) == 0 && command != "sd2-state") || (command.rfind("ms-",0)==0&&command!="ms-state"&&command!="ms-type"&&command!="ms-protection");
                 // Installs sent one after another finish together once they stop coming; any other
                 // command except a read-only query waits for that first.
-                const bool readOnly = command == "window-id" || command == "app-active" || command == "irda-stats" ||
+                const bool readOnly = command == "window-id" || command == "app-active" || command == "irda-stats" || command == "guest-log" || command.compare(0, 4, "job-") == 0 ||
                                       (command.size() > 6 && command.compare(command.size() - 6, 6, "-state") == 0);
                 if (GuestDatabaseOps::FinishWaiting() && command != "install" && command != "install-copy" && !readOnly)
                     finishInstalls(ctx);
@@ -281,6 +284,8 @@ class DesktopControl {
                 try {
                     if (command == "save")
                         deferred = startSave(ctx, request.argument, request.id, result);
+                    else if (command == "guest-log" || command.compare(0, 4, "job-") == 0)
+                        deferred = guestJob(ctx, request, result);
                     else if (command == "zaurus-pc-link-close" &&
                              (deviceTypeIsZaurusNand5(ctx.soc->GetDeviceType()) || ctx.soc->GetDeviceType() == deviceTypeZaurusCollie || ctx.soc->GetDeviceType() == deviceTypeA300)) {
                         zaurusPcLink.BeginClose();
@@ -325,6 +330,27 @@ class DesktopControl {
         GuestDatabaseOps::FinishPending(*ctx.soc, timestampUsec());
         if (sound) ctx.audioDriver.Start();
         ctx.mainLoop.PauseAt(timestampUsec());
+    }
+
+    GuestTrials trials;
+    struct JobWait { std::string request; uint32_t job; };
+    std::vector<JobWait> jobWaits;
+
+    // Time limits, the screen a failed job asked for and the requests that wait for a job.
+    void serviceJobs(commands::Context& ctx) {
+        auto* jobs = ctx.soc->GuestJobs();
+        if (!jobs) return;
+        jobs->service();
+        if (const auto* path = jobs->screenWanted()) jobs->screenTaken(ctx.saveScreen && ctx.saveScreen(*path));
+        for (size_t i = 0; i < jobWaits.size();) {
+            if (!jobs->settled(jobWaits[i].job)) {
+                ++i;
+                continue;
+            }
+            const auto reply = jobs->state(jobWaits[i].job);
+            channel.Reply(jobWaits[i].request, reply.ok, reply.code, reply.text);
+            jobWaits.erase(jobWaits.begin() + std::ptrdiff_t(i));
+        }
     }
 
     bool lost(commands::Context& ctx) {
@@ -417,6 +443,29 @@ class DesktopControl {
         return state == "off" && !ctx.serialError.empty() ? "off " + ctx.serialError : state;
     }
     struct Reply { bool ok{false}; std::string code{"failed"}, message; };
+
+    // True when the reply comes later, from serviceJobs.
+    bool guestJob(commands::Context& ctx, const DesktopChannel::Request& request, Reply& result) {
+        auto* jobs = ctx.soc->GuestJobs();
+        if (!jobs && request.command == "guest-log" && ctx.soc->GuestProfiler()) {
+            const auto reply = ctx.soc->GuestProfiler()->command(request.command, request.argument);
+            result = {reply.ok, reply.code, reply.text};
+            return false;
+        }
+        if (!jobs) {
+            result = {false, "unsupported", "Start a machine that has the guest channel with --guest-channel."};
+            return false;
+        }
+        if (jobWaits.size() >= 16 && (request.command == "job-wait" || request.command == "job-launch")) {
+            result = {false, "busy", "Too many requests are waiting for jobs."};
+            return false;
+        }
+        const auto reply = jobs->command(request.command, request.argument);
+        result = {reply.ok, reply.code, reply.text};
+        if (!reply.waitFor) return false;
+        jobWaits.push_back({request.id, reply.waitFor});
+        return true;
+    }
     void finishApplicationList(commands::Context& ctx) {
         if (!applicationListPending) return;
         const auto job = applicationList.lock();
@@ -2113,6 +2162,15 @@ class DesktopControl {
             else return {false, "argument", "Choose backlight, contrast-down or contrast-up."};
             ctx.replayStartedAt = commands::replayClockUsec(ctx);
             return {true, "hp-panel-key", path};
+        }
+        if (const auto reply = trials.command(ctx, command, path)) return {reply->ok, reply->code, reply->text};
+        if (command.compare(0, 8, "profile-") == 0) {
+            auto* profiler = ctx.soc->GuestProfiler();
+            if (!profiler)
+                return {false, "unsupported", ctx.soc->GuestToolsStopForGdb()
+                    ? "The guest profiler is unavailable with GDB on this machine." : "The guest profiler is unavailable for this machine."};
+            const auto reply = profiler->command(command, path);
+            return {reply.ok, reply.code, reply.text};
         }
         if (command == "hp-cf-socket") {
             if (ctx.soc->GetDeviceType() != deviceTypeHp360lx)
