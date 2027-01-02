@@ -4899,6 +4899,7 @@ void MainWindow::afterCradle() {
     if (deviceTypeIsJornada5(int(runningDevice)) && send("hp-pc-card")) return;
     if (frondFirmware::isGeofox(runningDevice) && send("geofox-modem-state")) return;
     send(frondFirmware::profile(runningDevice).frontend.holdPresent ? "hold-state" :
+         frondFirmware::isNokiaGeosMmc(runningDevice) ? "sd-state" :
          storageSupported() ? cardCommand("state", 0) :
          frondFirmware::hasCompactFlash(runningDevice) ? "cf-state" : "network-state");
 }
@@ -5105,11 +5106,8 @@ void MainWindow::barChosen(runningRules::Id id) {
                 auto* share = choices.addButton(tr("Share a file over PC Link…"), QMessageBox::ActionRole);
                 auto* disconnect = choices.addButton(tr("Disconnect PC Link file share"), QMessageBox::ActionRole);
                 auto* backup = choices.addButton(tr("Back up over PC Link…"), QMessageBox::ActionRole);
-                QAbstractButton* restore = nullptr;
-                const auto type = DeviceType5(runningDevice);
-                if (type == deviceTypeNokia9000 || type == deviceTypeNokia9000i) {
-                    restore = choices.addButton(tr("Restore over PC Link…"), QMessageBox::ActionRole);
-                }
+                auto* restore = choices.addButton(tr("Restore over PC Link…"), QMessageBox::ActionRole);
+                restore->setEnabled(!frondFirmware::isNokiaGeosMmc(runningDevice) || (sdKnown && !cardPresent));
                 choices.addButton(QMessageBox::Cancel);
                 choices.exec();
                 if (choices.clickedButton() == share) {
@@ -5120,7 +5118,7 @@ void MainWindow::barChosen(runningRules::Id id) {
                 } else if (choices.clickedButton() == backup) {
                     const auto path = outputFile(tr("Back up Nokia"), tr("ZIP archives (*.zip)"), "Nokia.zip");
                     if (!path.isEmpty()) send("geos-pccom-backup", path);
-                } else if (restore && choices.clickedButton() == restore) {
+                } else if (choices.clickedButton() == restore) {
                     const auto path = QFileDialog::getOpenFileName(this, tr("Open Nokia backup"), {}, tr("ZIP archives (*.zip)"));
                     if (!path.isEmpty() && QMessageBox::question(this, tr("Restore Nokia"),
                             tr("Replace the selected data on the Nokia with data from this backup?"),

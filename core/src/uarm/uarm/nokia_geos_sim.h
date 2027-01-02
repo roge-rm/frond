@@ -27,6 +27,14 @@ class Sim {
 
 public:
     bool isLocked() const { return security.CardState() != Lock::State::Ready; }
+    Lock::State cardState() const { return security.CardState(); }
+    unsigned tries() const {
+        return cardState() == Lock::State::PukNeeded ? security.PukTries(0) : security.PinTries(0);
+    }
+    void unlock(std::string_view code, std::string_view newPin) {
+        if (cardState() == Lock::State::PinNeeded) security.Enter(0, code);
+        else if (cardState() == Lock::State::PukNeeded) security.Unblock(0, code, newPin);
+    }
     bool changed() const { return configured || used(); }
     void powerCycle() { security.Reset(); }
 

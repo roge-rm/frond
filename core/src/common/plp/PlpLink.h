@@ -36,12 +36,12 @@ enum class Peer : uint8_t { psion = 0x16, nokia9210 = 0x17 };
 void EncodeFrame(const Bytes& payload, bool epoc, Bytes& out, Peer peer = Peer::psion);
 
 // Frames out of a byte stream. Bytes outside a frame are skipped; a frame whose CRC doesn't match, one longer
-// than maxFrame or one cut short by a new SYN DLE STX is dropped and counted.
+// than the peer limit or one cut short by a new SYN DLE STX is dropped and counted.
 class FrameDecoder {
    public:
     FrameDecoder() = default;
     explicit FrameDecoder(Peer peer) : syn(static_cast<uint8_t>(peer)) {}
-    // EPOC's longest is an NCP frame of 250 bytes and its headers; this leaves room.
+    // Psion NCP frames carry up to 250 bytes plus headers. Nokia uses a larger limit.
     static constexpr size_t maxFrame = 1024;
     // True when byte ends a good frame, then in Frame().
     bool Feed(uint8_t byte);

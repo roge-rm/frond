@@ -424,8 +424,9 @@ public:
     enum class RestoreState { none, pending, complete, failed, cancelled, rollbackFailed };
 
     std::string StartManagedRestore(const std::filesystem::path& source) {
-        if (!isNokiaE3g(type) || cardInserted || sdCardInitialized())
-            return "This Nokia does not support live restore.";
+        // The board checkpoint does not include writes to an external MMC.
+        if (cardInserted || sdCardInitialized())
+            return "Remove the memory card before starting a Nokia restore.";
         if (restoreState == RestoreState::rollbackFailed)
             return "The earlier state could not be restored. Reopen the last save.";
         if (pccom || pccomQuery || !board.cableAvailable()) return "The Nokia cable is already in use.";

@@ -10,7 +10,7 @@
 namespace frondSync {
 
 inline bool DecodeGeosContacts(const std::string& input, std::map<uint32_t, PimGuest>& entries,
-                               std::vector<uint32_t>& order, unsigned& unsupported, bool latin1 = false) {
+                               std::vector<uint32_t>& order, unsigned& unsupported) {
     if (input.size() > 1024 * 1024) return false;
     const auto contacts = frond::nokiaGeos::parseContactExport(input);
     if (!contacts || contacts->empty()) return false;
@@ -25,6 +25,8 @@ inline bool DecodeGeosContacts(const std::string& input, std::map<uint32_t, PimG
             if (f.type == "Name") r.fields.emplace("lastName", f.value);
             else if (f.type == "Notes") r.fields.emplace("note", f.value);
             else if (f.type == "Company") r.fields.emplace("company", f.value);
+            else if (f.type == "Job Title") r.fields.emplace("title", f.value);
+            else if (f.type == "Address") r.fields.emplace("street", f.value);
             else if (f.type == "URL") r.fields.emplace("webpage", f.value);
             else if (phone < 7 && (f.type == "Phone" || f.type == "Tel" || f.type == "Mail" || f.type == "Fax" || f.type == "Mobile" ||
                                    f.type == "Email" || f.type == "E-mail")) {
@@ -37,23 +39,21 @@ inline bool DecodeGeosContacts(const std::string& input, std::map<uint32_t, PimG
         const auto& name = r.fields["lastName"];
         if (contact.empty()) return false;
         if (name.empty() ||
-            std::any_of(raw.begin(), raw.end(), [latin1](unsigned char c) { return c >= 127 && (!latin1 || c < 160); })) {
+            std::any_of(raw.begin(), raw.end(), [](unsigned char c) { return c >= 127 && c < 160; })) {
             ++unsupported;
             continue;
         }
-        // Stock 9000i sends Western European text. Keep the original bytes for linking.
-        if (latin1) {
-            for (auto& [key, value] : r.fields) {
-                std::string utf8;
-                for (unsigned char byte : value) {
-                    if (byte < 128) utf8 += char(byte);
-                    else {
-                        utf8 += char(0xc0 | (byte >> 6));
-                        utf8 += char(0x80 | (byte & 63));
-                    }
+        // PC Suite sends Latin-1. Keep the original bytes for linking.
+        for (auto& [key, value] : r.fields) {
+            std::string utf8;
+            for (unsigned char byte : value) {
+                if (byte < 128) utf8 += char(byte);
+                else {
+                    utf8 += char(0xc0 | (byte >> 6));
+                    utf8 += char(0x80 | (byte & 63));
                 }
-                value = std::move(utf8);
             }
+            value = std::move(utf8);
         }
         r.extras["geos.contact"] = Bytes(raw.begin(), raw.end());
         // This format has no record IDs. Keep changed cards separate and refuse collisions.

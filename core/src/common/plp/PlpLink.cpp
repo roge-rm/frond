@@ -60,7 +60,10 @@ void EncodeFrame(const Bytes& payload, bool epoc, Bytes& out, Peer peer) {
 }
 
 bool FrameDecoder::Feed(uint8_t b) {
-    if (syn == static_cast<uint8_t>(Peer::nokia9210)) {
+    const bool nokia = syn == static_cast<uint8_t>(Peer::nokia9210);
+    // Stock 9210 directory replies carry 2,397 bytes plus the NCP and extended link headers.
+    const size_t limit = nokia ? 2397 + 3 + 2 : maxFrame;
+    if (nokia) {
         if (escaped) {
             escaped = false;
             if (b == 0x23 || b == 0x24) return false;  // Link control
@@ -89,7 +92,7 @@ bool FrameDecoder::Feed(uint8_t b) {
         case State::body:
             if (b == dle) {
                 state = State::bodyDle;
-            } else if (frame.size() >= maxFrame) {
+            } else if (frame.size() >= limit) {
                 bad++;
                 state = b == syn ? State::dle : State::hunt;
             } else {
@@ -97,7 +100,7 @@ bool FrameDecoder::Feed(uint8_t b) {
             }
             return false;
         case State::bodyDle:
-            if ((b == dle || b == eot) && frame.size() >= maxFrame) {
+            if ((b == dle || b == eot) && frame.size() >= limit) {
                 bad++;
                 state = State::hunt;
             } else if (b == dle) {
