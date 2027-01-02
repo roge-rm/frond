@@ -89,7 +89,8 @@ class SyncLibrary {
 
     std::optional<Assignment> FindAssignment(const std::string& deviceKey);
     std::vector<Assignment> Assignments();
-    // Changes from this device that wait in the profile it's assigned to, see PimHeld.
+    // Changes from this device that wait in the profile it's assigned to, see PimHeld. With a phone that includes
+    // possible matches, as edits, and new records it may have already, as adds.
     std::vector<HeldCount> Held(const std::string& deviceKey);
     // Assigns or moves a device. Moving it to another profile makes its next sync slow. Moving it is refused while it
     // has held changes, unless leaveHeld is set. They stay in the old profile then, and so does Unassign's.

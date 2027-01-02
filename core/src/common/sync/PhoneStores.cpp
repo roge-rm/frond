@@ -142,7 +142,9 @@ SyncMlResult SyncPhoneStores(ObexClient& link, SyncProfile& profile, const std::
                 } catch (const std::exception&) {
                 }
                 link.Finish();
-                return sync.Result();
+                auto result = sync.Result();
+                if (options.separateStores) SyncMlServer::AddLeftOut(profile, key, scope, stores, options.choices, result);
+                return result;
             }
             link.Put(type, EncodeSyncMlWbxml(reply), [&] { sync.ReplySent(); });
         }

@@ -66,6 +66,7 @@ struct SyncMlWaiting {
     SyncChange change;
     uint32_t phoneId{0};
     std::string phoneRevision;  // changes with what the phone's copy says. The record has its own revision
+    bool mayBeThere{false};     // for missing: the phone's list may have left the item out
 };
 
 struct SyncMlResult {
@@ -86,7 +87,8 @@ struct SyncMlResult {
     std::map<PimKind, Detail> details{};
     // With separateStores, those that weren't synced and why. Their anchor, links and records are as they were.
     std::map<std::string, std::string> left{};
-    // With separateStores, from the stores that finished: what waits, and the ids of the choices that were used.
+    // With separateStores: what waits, and the ids of the choices that were used. A store that was left out has what its
+    // last sync left, as long as the record is still there.
     std::vector<SyncMlWaiting> waiting{};
     std::set<std::string> used{};
     // Choices for what waits in a store that was left out, so they weren't looked at. Give them again.
@@ -124,6 +126,9 @@ class SyncMlServer {
     // Whether a store's session has ended and its changes are in the profile.
     bool Finished(const std::string& store) const;
     const SyncMlResult& Result() const { return result; }
+    // For the stores that aren't in synced: what waits there, and the choices for it as untried.
+    static void AddLeftOut(SyncProfile& profile, const std::string& deviceKey, const std::string& scope, const std::vector<SyncMlStore>& synced,
+                           const std::map<std::string, SyncDecision>& choices, SyncMlResult& result);
     // Whether any kind in the store isn't set to be left alone.
     static bool Wanted(SyncProfile& profile, const std::string& deviceKey, const SyncMlStore& store);
 

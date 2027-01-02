@@ -41,13 +41,13 @@ struct PhonePimSetup {
 // - Waiting() has what was left as it is on both sides: possible matches, records whose item was deleted on the phone or
 //   is missing there, and new records that may be on the phone already. None of them is deleted, doubled or sent to the
 //   phone by itself. Deletions that weren't taken count as skipped in the receipt, the others as deferred. They come up
-//   again on each sync until they're settled.
+//   again on each sync until they're settled. mayBeThere says that a missing item may still be on the phone.
 // - If the next sync compares everything, the receipt's compareAll says why. An item that's missing then is never taken
 //   as deleted.
 //
 // To settle one, put its change's id with one of the allowed decisions in the next request's decisions. No expected is
 // needed. The id only fits this phone, its store and both sides as they were, so an older choice does nothing and is in
-// UnusedChoices(). If nothing was saved all of them are, and can be given again. Those for a store that was left out are
+// UnusedChoices(). If nothing was saved all of them are, and can be given again. Those for a store that wasn't synced are
 // in UntriedChoices().
 //
 // The job keeps the profile locked and the link alive. A link that polls calls Checkpoint before each bounded step.
@@ -67,12 +67,15 @@ class PhonePimSession : public Session {
     // The phone's stores that weren't used, by name, and why. Includes those the last Sync left out.
     const std::map<std::string, std::string>& Left() const { return left; }
 
-    // From the last Sync, empty if nothing was saved. A store that was left out isn't in it, what waits there is still kept.
+    // From the last Sync, empty if nothing was saved. A store that wasn't synced has what was there after its last one,
+    // which isn't in the receipts.
     const std::vector<frondSync::SyncMlWaiting>& Waiting() const { return waiting; }
     // The ids in the last request's decisions that didn't fit what was there.
     const std::vector<std::string>& UnusedChoices() const { return unused; }
-    // Those for a store that was left out, so nobody looked at them. Give them again next time.
+    // Those for a store that wasn't synced, so nobody looked at them. Give them again next time.
     const std::vector<std::string>& UntriedChoices() const { return untried; }
+    // The stores that are compared in full next time and why, by name. Has those without a receipt too.
+    const std::map<std::string, std::string>& CompareAll() const { return compareAll; }
 
     void Checkpoint() const {
         if (!writing && Cancelled()) throw std::runtime_error("Sync cancelled.");
@@ -102,6 +105,7 @@ class PhonePimSession : public Session {
     std::map<std::string, std::string> left;
     std::vector<frondSync::SyncMlWaiting> waiting;
     std::vector<std::string> unused, untried;
+    std::map<std::string, std::string> compareAll;
     bool allowProfileDeletes{false};
     bool writing{false};  // owner thread only, through the last phone acknowledgement
 
@@ -113,6 +117,7 @@ class PhonePimSession : public Session {
         waiting.clear();
         unused.clear();
         untried.clear();
+        compareAll.clear();
         if (separate)
             for (const auto& choice : r.decisions) unused.push_back(choice.first);
         if (!r.within || r.deviceKey != key || !r.profile.empty() || !r.root.empty() ||
@@ -120,8 +125,14 @@ class PhonePimSession : public Session {
             r.askAllRemovals || r.linkIdentical || r.trustMarks || control.deadlineMs ||
             control.decide || control.decideMatch || control.decideRemovals)
             return {{ErrorCode::unsupported, {}, 0, true, "Use the phone's assigned sync settings."}};
-        if (stores.use.empty())
+        if (stores.use.empty()) {
+            if (separate) {
+                SyncMlResult result;
+                SyncMlServer::AddLeftOut(profile, key, scope, {}, r.decisions, result);
+                Took(result);
+            }
             return {{ErrorCode::unsupported, {}, 0, true, "The phone has no store Frond can sync." + Reasons(stores.left)}};
+        }
         left = stores.left;
         JobReport report;
         bool enabled = false;
@@ -173,12 +184,8 @@ class PhonePimSession : public Session {
             else if (!writing && Cancelled()) code = ErrorCode::cancelled;
             failure = {code, {}, 0, !result.deviceChanged && result.unconfirmed.empty(), e.what()};
         }
-        if (failure.ok()) {
-            waiting = std::move(result.waiting);
-            untried.assign(result.untried.begin(), result.untried.end());
-            unused.erase(std::remove_if(unused.begin(), unused.end(),
-                                        [&](const auto& id) { return result.used.count(id) || result.untried.count(id); }), unused.end());
-        }
+        compareAll = result.compareAll;
+        if (failure.ok()) Took(result);
         for (const auto& [store, why] : result.left) left[store] = why;
         report.changed = result.deviceChanged || !result.unconfirmed.empty();
         if (!failure.ok() && report.changed) report.rollback = JobReport::Rollback::notPossible;
@@ -218,6 +225,14 @@ class PhonePimSession : public Session {
             return {{ErrorCode::incomplete, {}, 0, false, report.message}, std::move(report)};
         if (!result.left.empty()) return {{ErrorCode::incomplete, {}, 0, true, report.message}, std::move(report)};
         return {{}, std::move(report)};
+    }
+
+    void Took(const frondSync::SyncMlResult& result) {
+        waiting = result.waiting;
+        compareAll = result.compareAll;
+        untried.assign(result.untried.begin(), result.untried.end());
+        unused.erase(std::remove_if(unused.begin(), unused.end(),
+                                    [&](const auto& id) { return result.used.count(id) || result.untried.count(id); }), unused.end());
     }
 
     static std::string Reasons(const std::map<std::string, std::string>& left) {

@@ -1,4 +1,5 @@
 #include "SyncStore.h"
+#include "PhoneWaits.h"
 
 #include <algorithm>
 #include <charconv>
@@ -190,6 +191,16 @@ bool UpgradeToHeld(sqlite3* db, const fs::path& folder, bool made, bool& upgrade
     return false;
 }
 
+// A phone's scope is "<device>/<generation>/syncml/<store>".
+bool PhoneScope(const std::string& scope, std::string& device, std::string& generation) {
+    const auto store = scope.find("/syncml/");
+    const auto end = store && store != std::string::npos ? scope.rfind('/', store - 1) : std::string::npos;
+    if (end == std::string::npos || scope.rfind("airsync:", 0) == 0) return false;
+    device = scope.substr(0, end);
+    generation = scope.substr(end + 1, store - end - 1);
+    return true;
+}
+
 // What's held in the profile at this path, of one device or of all. Nothing for one that can't be read.
 std::vector<HeldCount> HeldAt(const fs::path& path, const std::string& deviceKey, const std::string& generation = {}) {
     std::vector<HeldCount> out;
@@ -197,24 +208,56 @@ std::vector<HeldCount> HeldAt(const fs::path& path, const std::string& deviceKey
     sqlite3* db = nullptr;
     if (fs::exists(path, ec) && sqlite3_open_v2(path.string().c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK) {
         sqlite3_busy_timeout(db, 5000);
+        // What a phone left before it was reassigned has an older generation, and can't be decided any more.
+        const auto current = [&](const std::string& device, const std::string& made) {
+            return deviceKey.empty() || (device == deviceKey && made == generation);
+        };
         Query q(db, "SELECT scope,kind,sum(op='add'),sum(op='edit'),sum(op='delete') FROM pim_held GROUP BY scope,kind ORDER BY scope,kind");
         while (q.Row()) {
-            // The scope is "airsync:<device>/<folder>", or "<device>/<generation>/syncml/<store>" for a phone. What a phone
-            // left before it was reassigned has an older generation, and can't be decided any more.
+            // Others are "airsync:<device>/<folder>".
             const auto scope = q.Text(0);
-            std::string device;
-            bool current = true;
-            if (const auto store = scope.find("/syncml/"); scope.rfind("airsync:", 0) != 0 && store != std::string::npos) {
-                const auto end = store ? scope.rfind('/', store - 1) : std::string::npos;
-                if (end == std::string::npos) continue;
-                device = scope.substr(0, end);
-                current = deviceKey.empty() || scope.substr(end + 1, store - end - 1) == generation;
+            std::string device, made;
+            bool counts;
+            if (PhoneScope(scope, device, made)) {
+                counts = current(device, made);
             } else {
                 const auto from = scope.find(':') + 1;
                 device = scope.substr(from, scope.rfind('/') - from);
+                counts = deviceKey.empty() || device == deviceKey;
             }
-            if (deviceKey.empty() || (current && device == deviceKey))
-                out.push_back({device, PimKind(q.Int(1)), unsigned(q.Int(2)), unsigned(q.Int(3)), unsigned(q.Int(4))});
+            if (counts) out.push_back({device, PimKind(q.Int(1)), unsigned(q.Int(2)), unsigned(q.Int(3)), unsigned(q.Int(4))});
+        }
+        // A phone's possible matches and the new records it may have aren't held rows. Each record counts once.
+        std::map<std::string, std::map<int64_t, bool>> waits;  // by scope, true for a match
+        const std::string unsure = "syncml-unsure:";
+        Query values(db, "SELECT key,value FROM device_value WHERE key LIKE 'syncml-waiting:%' OR key LIKE 'syncml-unsure:%' ORDER BY key DESC");
+        while (values.Row()) {
+            const auto key = values.Text(0), value = values.Text(1);
+            const bool marks = key.rfind(unsure, 0) == 0;
+            auto& its = waits[key.substr(marks ? unsure.size() : sizeof phoneWaits - 1)];
+            if (!marks) {
+                for (const auto& w : ReadPhoneWaits(value)) its[w.record] |= !w.text.empty();
+                continue;
+            }
+            for (size_t at = 0; at < value.size() && value != "*";) {
+                const auto end = std::min(value.find(',', at), value.size());
+                its.emplace(std::strtoll(value.substr(at, end - at).c_str(), nullptr, 10), false);
+                at = end + 1;
+            }
+        }
+        for (const auto& [scope, records] : waits) {
+            std::string device, made;
+            if (!PhoneScope(scope, device, made) || !current(device, made)) continue;
+            for (const auto& [record, match] : records) {
+                Query kind(db, "SELECT kind FROM pim_record WHERE id=? AND deleted=0 AND archived=0 AND NOT EXISTS"
+                               "(SELECT 1 FROM pim_held WHERE scope=? AND record_id=pim_record.id)");
+                kind.Bind(1, record).Bind(2, scope);
+                if (!kind.Row()) continue;
+                const auto which = PimKind(kind.Int(0));
+                auto at = std::find_if(out.begin(), out.end(), [&](const HeldCount& h) { return h.deviceKey == device && h.kind == which; });
+                if (at == out.end()) at = out.insert(at, {device, which, 0, 0, 0});
+                ++(match ? at->edits : at->adds);
+            }
         }
     }
     sqlite3_close_v2(db);
