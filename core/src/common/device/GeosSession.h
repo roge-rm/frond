@@ -97,7 +97,7 @@ class GeosSession final : public Session {
         std::map<uint32_t, PimGuest> guests;
         std::vector<uint32_t> order;
         unsigned unsupported = 0;
-        if (!DecodeGeosContacts(data.value, guests, order, unsupported, capabilities.deviceStartsJobs))
+        if (!DecodeGeosContacts(data.value, guests, order, unsupported))
             return Fail(ErrorCode::badData, "Incomplete or ambiguous PC Suite Contacts export.");
         if (control.progress) control.progress({Progress::Stage::finishing, "Contacts", data.value.size(), data.value.size()});
         if (stopped()) return interrupted();
@@ -137,7 +137,11 @@ class GeosSession final : public Session {
         // A similar card may be kept separately or deferred. It can never replace a desktop edit.
         auto& receipt = judge.Receipt(kind);
         receipt.unsupported = unsupported;
-        for (auto it = guests.begin(); it != guests.end();) {
+        std::vector<PimRecord> incoming;
+        incoming.reserve(guests.size());
+        for (const auto id : order) {
+            auto it = guests.find(id);
+            if (it == guests.end()) continue;
             std::set<int64_t> asked;
             bool keep = true;
             const auto& card = it->second.record;
@@ -169,10 +173,15 @@ class GeosSession final : public Session {
             // Keep both already approves the corresponding unlinked addition in PimMerge.
             if (keep && !asked.empty())
                 judge.decisions[std::string(PimKindName(kind)) + ":d" + std::to_string(it->first)] = SyncDecision::apply;
-            if (keep) ++it;
-            else {
+            if (preview || keep) {
+                // A later card can match a new one in this same export. Only saved records have positive IDs.
+                auto& earlier = incoming.emplace_back(card);
+                earlier.id = -int64_t(id);
+                for (const auto& k : PimMatchKeys(earlier)) index[k].push_back(&earlier);
+            }
+            if (!keep) {
                 ++receipt.deferred;
-                it = guests.erase(it);
+                guests.erase(it);
             }
         }
         GeosExport book;

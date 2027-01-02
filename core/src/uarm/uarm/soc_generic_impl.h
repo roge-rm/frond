@@ -10,6 +10,7 @@
 #include "MMU.h"
 #include "MPU.h"
 #include "SoC.h"
+#include "arm_tools.h"
 #include "cputil.h"
 #include "savestate/savestateAll.h"
 #include "system_state.h"
@@ -70,6 +71,7 @@ bool SocGeneric<T>::ExecuteInjected(uint64_t maxCycles, uint64_t cyclesPerSecond
 
 template <class T>
 void SocGeneric<T>::Reset() {
+    if (armTools) armTools->beforeStateReplaced("reset");
     this->BeforeStateReplacement();
     this->StateReplaced(SoC::StateReplacement::reset);
     paceBreakSyscall = 0;
@@ -89,6 +91,7 @@ void SocGeneric<T>::Reset() {
     SavestateLoader<ChunkType> loader;
     if (!loader.Load(powerOnState->GetBuffer(), powerOnState->GetSize(), static_cast<T&>(*this)))
         ERR("failed to restore power-on state");
+    if (armTools) armTools->stateReplaced();
 
     networkSimulation.SetMode(networkMode);
     networkSimulation.SetWifiSecurity(security);
@@ -145,6 +148,7 @@ bool SocGeneric<T>::Load(size_t savestateSize, void* savestateData) {
         jammedKey = keyInvalid;
         releaseJammedKeyAt = 0;
     }
+    if (armTools) armTools->beforeStateReplaced("load");
     this->BeforeStateReplacement();
 
     if (!loader.Load(savestateData, savestateSize, *this)) {
@@ -154,11 +158,13 @@ bool SocGeneric<T>::Load(size_t savestateSize, void* savestateData) {
         this->StateReplacementRefused(
             [&] { restored = input.Restore(savestate.GetSize(), savestate.GetBuffer()); });
         if (!restored) ERR("failed to restore initial state after load failure");
+        if (armTools) armTools->stateReplaced();
 
         return false;
     }
 
     this->StateReplaced(SoC::StateReplacement::load);
+    if (armTools) armTools->stateReplaced();
     return true;
 }
 
@@ -252,13 +258,17 @@ uint64_t SocGeneric<T>::RunUntil(uint64_t maxCycles, uint64_t cyclesPerSecond) {
         if (cyclesToAdvance > left) cyclesToAdvance = left;
 
         uint64_t cyclesAdvanced;
+        auto wait = ArmTools::Wait::none;
+        if (__builtin_expect(armTools != nullptr, 0)) armTools->before();
 
         if (!injected && sleeping) {
             cyclesAdvanced = cyclesToAdvance;
+            wait = this->PowerSleeping() ? ArmTools::Wait::sleep : ArmTools::Wait::idle;
         } else if (!injected && spinSkip && cpuSpinSkipping(cpu)) {
             // A program's idle loop: the time to the next task goes with nothing run.
             cyclesAdvanced = std::min<uint64_t>(cyclesToAdvance, UINT32_MAX);
             cpuSpinPass(cpu, uint32_t(cyclesAdvanced));
+            wait = ArmTools::Wait::idleLoop;
             this->runInstructions += cyclesAdvanced;
         } else {
             cyclesAdvanced = cpuCycle<T::MEMORY_SYSTEM_KIND, injected>(cpu, cyclesToAdvance);
@@ -266,6 +276,7 @@ uint64_t SocGeneric<T>::RunUntil(uint64_t maxCycles, uint64_t cyclesPerSecond) {
         }
 
         scheduler->Advance(cyclesAdvanced, rate);
+        if (__builtin_expect(armTools != nullptr, 0)) armTools->after(cyclesAdvanced, wait, injected);
         if constexpr (!injected) {
             if (this->guestResetRequested) {
                 this->guestResetRequested = false;

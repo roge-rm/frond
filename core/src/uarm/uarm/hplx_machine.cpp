@@ -111,8 +111,6 @@ bool romWords(const std::vector<uint8_t>& rom, uint32_t offset, const uint16_t (
     return true;
 }
 
-constexpr uint32_t delayLoopAddress = 0x8000b5f6;
-constexpr uint32_t fillLoopAddress = 0x8000c3a0;
 constexpr uint16_t delayWords[] = {0x7101, 0x3143, 0x8bfc};
 constexpr uint16_t fillWords[] = {0x2668, 0x8905, 0x6143, 0x7404, 0x2182, 0x76fc, 0xaff8, 0x0009};
 
@@ -278,6 +276,7 @@ void Machine::reset(bool cold) {
     audioActive = false;
     initialiseInputs();
     for (unsigned socket = 0; socket < cards.size(); ++socket) resetCard(socket);
+    resetTools();
 }
 
 void Machine::softReset() { reset(false); }
@@ -574,7 +573,7 @@ bool Machine::deferClocks(Sh7707::ClockRates rates, uint64_t halfTicks) {
     return true;
 }
 
-Sh7707::Soc::Step Machine::step(uint64_t budgetTicks, bool batchClocks) {
+Sh7707::Soc::Step Machine::plainStep(uint64_t budgetTicks, bool batchClocks) {
     if (!batchClocks) flushClocks();
     const bool clocksDeferred = deferredHalfTicks != 0;
     // Clock changes flush the window before touching the clock generator.
@@ -601,14 +600,14 @@ Sh7707::Soc::Step Machine::step(uint64_t budgetTicks, bool batchClocks) {
         uint64_t budget;
     };
     const auto pc = chip.cpu().registers().pc;
-    const auto loop = delayLoop && pc == delayLoopAddress ? Sh3::RomLoop::delay :
+    const auto loop = debugStep ? Sh3::RomLoop::none : delayLoop && pc == delayLoopAddress ? Sh3::RomLoop::delay :
                       fillLoop && pc == fillLoopAddress ? Sh3::RomLoop::fill : Sh3::RomLoop::none;
     constexpr uint64_t delayLoopLimit = 65536;
     const uint64_t limit = loop == Sh3::RomLoop::delay ? delayLoopLimit :
                            (loop == Sh3::RomLoop::none && fastOn) ? 1024 : 256;
     Context context{*this, rates, std::min(budgetTicks, limit)};
     // Both engines run the block runner; Exact keeps its shorter step limit.
-    const auto result = chip.step(runnerOn, {&context, [](void* opaque) {
+    const auto result = chip.step(runnerOn && !debugStep, {&context, [](void* opaque) {
         const auto& context = *static_cast<Context*>(opaque);
         auto& machine = context.machine;
         if (context.budget < 2) return 0u;
@@ -618,7 +617,7 @@ Sh7707::Soc::Step Machine::step(uint64_t budgetTicks, bool batchClocks) {
         // requested stop tick. This also preserves the probe's end-of-run state.
         const auto budget = 2 * context.budget - (now & 1) - 1;
         return unsigned(std::min(budget, machine.executionDeadline - now) / machine.lastRunningHalfTicks);
-    }, loop, !singleStep});
+    }, loop, !singleStep && !debugStep});
     if (result == Sh7707::Soc::Step::retired) {
         const auto& cpu = chip.cpu();
         retiredCount += cpu.retiredInstructions();
@@ -841,6 +840,7 @@ bool Machine::write(uint32_t address, unsigned size, uint32_t value) {
     if (size != 1 || !asicRegister(offset)) return false;
     if (offset == debugData) {
         debug.push_back(char(value & 0xff));
+        if (tools) readDebugPort(char(value & 0xff));
     } else {
         asic[offset] = uint8_t(value);
     }

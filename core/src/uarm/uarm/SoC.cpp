@@ -7,6 +7,7 @@
 #include "CPU.h"
 #include "RAM.h"
 #include "ROM.h"
+#include "arm_tools.h"
 #include "audio_queue.h"
 #include "mem.h"
 #include "nand.h"
@@ -63,6 +64,27 @@ SoC::SoC()
 
     patchDispatch = initPatchDispatch();
     systemState = createSystemState();
+}
+
+ArmTools* SoC::GetArmTools() {
+    if (!armTools) armTools.reset(MakeArmTools());
+    return armTools.get();
+}
+
+frondTools::Profiler* SoC::GuestProfiler() {
+    auto* tools = GetArmTools();
+    return tools ? &tools->profiler() : nullptr;
+}
+
+bool SoC::EnableGuestChannel() {
+    auto* tools = GetArmTools();
+    return tools && tools->enableChannel();
+}
+
+bool SoC::HostMarker(uint32_t id, uint32_t value) {
+    auto* tools = GetArmTools();
+    if (tools) tools->marker(id, value);
+    return tools;
 }
 
 SoC::~SoC() {

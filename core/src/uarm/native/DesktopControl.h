@@ -12,6 +12,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <exception>
 #include <fcntl.h>
 #include <iostream>
 #include <filesystem>
@@ -26,6 +27,7 @@
 #include "BackgroundJob.h"
 #include "BoardLab.h"
 #include "Commands.h"
+#include "GuestTrials.h"
 #include "WifiSecurity.h"
 #include "DesktopMatches.h"
 #include "device_profile5.h"
@@ -74,12 +76,15 @@
 #include "GuestDatabaseOps.h"
 #include "RunningPalmApplications.h"
 #include "GuestFiles.h"
+#include "guest_tools/GuestJobs.h"
 #include "net/MRouterFileSession.h"
 #include "sync/NokiaBusLink.h"
+#include "device/PhoneFileSession.h"
 #include "sync/PhoneBackup.h"
 #include "sync/PhoneSync.h"
 #include "HelenSoc.h"
 #include "LindaSoc.h"
+#include "LindaFiles.h"
 #include "FileUtil.h"
 #include "db_backup.h"
 #include "db_installer.h"
@@ -246,6 +251,7 @@ class DesktopControl {
             // Step 3's file work paused the guest; don't catch up that wall time.
             ctx.mainLoop.PauseAt(timestampUsec());
         }
+        serviceJobs(ctx);
         DesktopChannel::Request request;
         switch (channel.Receive(request)) {
             case DesktopChannel::Poll::closed: return lost(ctx);
@@ -255,7 +261,7 @@ class DesktopControl {
                 break;
             case DesktopChannel::Poll::request: {
                 const auto& command = request.command;
-                const bool work = command == "geos-sync" || command == "geos-pccom-contacts-state" || command.rfind("applications-", 0) == 0 || command.rfind("magiccap-", 0) == 0 || command == "guest-ready" || command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "db-list" || command == "reset" || command == "hard-reset" || command == "zaurus-update-mode" || command == "launch-app" || (command == "sync-start" && request.argument == "network") || command == "delete-db" || command == "input-replay" || command == "zaurus-install" || (command.rfind("psion-", 0) == 0 && command != "psion-keyboard-state") ||
+                const bool work = command == "geos-sync" || command == "geos-pccom-contacts-state" || command.rfind("applications-", 0) == 0 || command.rfind("magiccap-", 0) == 0 || command == "guest-ready" || command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "db-list" || command == "reset" || command == "hard-reset" || command == "zaurus-update-mode" || command == "launch-app" || (command == "sync-start" && request.argument == "network") || command == "delete-db" || command == "input-replay" || command.rfind("checkpoint-", 0) == 0 || command == "zaurus-install" || (command.rfind("psion-", 0) == 0 && command != "psion-keyboard-state") ||
                                   command.rfind("pc-files-", 0) == 0 || (command.rfind("phone-", 0) == 0 && command != "phone-power" && command != "phone-sim" && command != "phone-signal" && command != "phone-state") ||
                                   command == "tosa-jacket" ||
                                   (command.rfind("jacket-cf-", 0) == 0 && command != "jacket-cf-state") ||
@@ -263,7 +269,7 @@ class DesktopControl {
                                    command != "cf-identity" && command != "cf-protection") || (command.rfind("sd-", 0) == 0 && command != "sd-state") || (command.rfind("sd2-", 0) == 0 && command != "sd2-state") || (command.rfind("ms-",0)==0&&command!="ms-state"&&command!="ms-type"&&command!="ms-protection");
                 // Installs sent one after another finish together once they stop coming; any other
                 // command except a read-only query waits for that first.
-                const bool readOnly = command == "window-id" || command == "app-active" || command == "irda-stats" ||
+                const bool readOnly = command == "window-id" || command == "app-active" || command == "irda-stats" || command == "guest-log" || command.compare(0, 4, "job-") == 0 ||
                                       (command.size() > 6 && command.compare(command.size() - 6, 6, "-state") == 0);
                 if (GuestDatabaseOps::FinishWaiting() && command != "install" && command != "install-copy" && !readOnly)
                     finishInstalls(ctx);
@@ -280,6 +286,8 @@ class DesktopControl {
                 try {
                     if (command == "save")
                         deferred = startSave(ctx, request.argument, request.id, result);
+                    else if (command == "guest-log" || command.compare(0, 4, "job-") == 0)
+                        deferred = guestJob(ctx, request, result);
                     else if (command == "zaurus-pc-link-close" &&
                              (deviceTypeIsZaurusNand5(ctx.soc->GetDeviceType()) || ctx.soc->GetDeviceType() == deviceTypeZaurusCollie || ctx.soc->GetDeviceType() == deviceTypeA300)) {
                         zaurusPcLink.BeginClose();
@@ -324,6 +332,27 @@ class DesktopControl {
         GuestDatabaseOps::FinishPending(*ctx.soc, timestampUsec());
         if (sound) ctx.audioDriver.Start();
         ctx.mainLoop.PauseAt(timestampUsec());
+    }
+
+    GuestTrials trials;
+    struct JobWait { std::string request; uint32_t job; };
+    std::vector<JobWait> jobWaits;
+
+    // Time limits, the screen a failed job asked for and the requests that wait for a job.
+    void serviceJobs(commands::Context& ctx) {
+        auto* jobs = ctx.soc->GuestJobs();
+        if (!jobs) return;
+        jobs->service();
+        if (const auto* path = jobs->screenWanted()) jobs->screenTaken(ctx.saveScreen && ctx.saveScreen(*path));
+        for (size_t i = 0; i < jobWaits.size();) {
+            if (!jobs->settled(jobWaits[i].job)) {
+                ++i;
+                continue;
+            }
+            const auto reply = jobs->state(jobWaits[i].job);
+            channel.Reply(jobWaits[i].request, reply.ok, reply.code, reply.text);
+            jobWaits.erase(jobWaits.begin() + std::ptrdiff_t(i));
+        }
     }
 
     bool lost(commands::Context& ctx) {
@@ -416,6 +445,29 @@ class DesktopControl {
         return state == "off" && !ctx.serialError.empty() ? "off " + ctx.serialError : state;
     }
     struct Reply { bool ok{false}; std::string code{"failed"}, message; };
+
+    // True when the reply comes later, from serviceJobs.
+    bool guestJob(commands::Context& ctx, const DesktopChannel::Request& request, Reply& result) {
+        auto* jobs = ctx.soc->GuestJobs();
+        if (!jobs && request.command == "guest-log" && ctx.soc->GuestProfiler()) {
+            const auto reply = ctx.soc->GuestProfiler()->command(request.command, request.argument);
+            result = {reply.ok, reply.code, reply.text};
+            return false;
+        }
+        if (!jobs) {
+            result = {false, "unsupported", "Start a machine that has the guest channel with --guest-channel."};
+            return false;
+        }
+        if (jobWaits.size() >= 16 && (request.command == "job-wait" || request.command == "job-launch")) {
+            result = {false, "busy", "Too many requests are waiting for jobs."};
+            return false;
+        }
+        const auto reply = jobs->command(request.command, request.argument);
+        result = {reply.ok, reply.code, reply.text};
+        if (!reply.waitFor) return false;
+        jobWaits.push_back({request.id, reply.waitFor});
+        return true;
+    }
     void finishApplicationList(commands::Context& ctx) {
         if (!applicationListPending) return;
         const auto job = applicationList.lock();
@@ -693,7 +745,7 @@ class DesktopControl {
         }
         // The phone takes a few seconds to register once the cable is in.
         void WaitForLink() {
-            for (int i = 0; i < 30 * 200 && !rita.PcLink()->MRouterRegistered(); ++i) Pump();
+            for (int i = 0; i < 30 * 200 && !rita.PcLink()->Registered(); ++i) Pump();
         }
         // The event is the kind, then the text and each item in hex, with 1 or 0 before an item that is on or off. The
         // answer is "no", or "yes" with the item chosen or a 1 or 0 for each.
@@ -740,7 +792,9 @@ class DesktopControl {
             return ok;
         }
     };
-    Reply nokiaPcJob(commands::Context& ctx, HelenSoc& helen, const std::string& id, frondSync::NokiaService service) {
+    uint64_t nokiaFilesRoute{}, nokiaFilesClosedAt{};
+    Reply nokiaPcJob(commands::Context& ctx, HelenSoc& helen, const std::string& id, frondSync::NokiaService service,
+                     const std::function<Reply(frondDevice::Session&)>& files = {}, bool modify = false) {
         if (!ctx.usb) return {false, "unsupported", "The 9300 USB host is unavailable."};
         auto& usb = *ctx.usb;
         const bool attached = !usb.Host();
@@ -762,9 +816,18 @@ class DesktopControl {
         } cable{usb, helen, attached, fine};
         auto next = std::chrono::steady_clock::time_point{};
         bool writing = false;  // a sync finishes its writes once they start
-        const auto checkCancel = [&] { GuestFiles::CheckCancel([&] { return cancelFiles(id); }); };
-        frondSync::NokiaBusLink cableLink(*usb.Host(), [&] { return helen.GetUsbPort(); }, [&](bool quick) {
-            if (!writing) checkCancel();
+        bool cancelled = false;
+        const auto checkCancel = [&] {
+            if (cancelFiles(id)) {
+                cancelled = true;
+                throw GuestFiles::Cancelled();
+            }
+        };
+        frondDevice::Session* activeFiles = nullptr;
+        const auto pump = [&](bool quick) {
+            if (activeFiles) {
+                if (cancelFiles(id)) activeFiles->Cancel();
+            } else if (!writing) checkCancel();
             const auto now = std::chrono::steady_clock::now();
             if (now >= next) {
                 next = now + std::chrono::seconds(1);
@@ -773,7 +836,8 @@ class DesktopControl {
             }
             if (helen.Halted()) throw std::runtime_error("The 9300 stopped during the PC link.");
             helen.Run(helen.CoreHz() / (quick ? 100000 : 200), 0);
-        }, service);
+        };
+        frondSync::NokiaBusLink cableLink(*usb.Host(), [&] { return helen.GetUsbPort(); }, pump, service);
         frondSync::ObexClient link(cableLink, frondSync::NokiaBusLink::guestTimed);
         if (service == frondSync::NokiaService::sync) {
             const auto message = frondSync::PhoneSync::RunNokia(link, [&] {
@@ -782,6 +846,36 @@ class DesktopControl {
             });
             fine = link.Reusable();
             return {true, "synced", message};
+        }
+        if (files) {
+            // A second connection too soon after SET_INTERFACE can hang the stock file server.
+            // Count time spent in the browser towards the interval, on this cable only.
+            fine = true;
+            checkCancel();
+            if (nokiaFilesClosedAt && nokiaFilesRoute == usb.RouteGeneration()) {
+                for (int i = 0; i < 320 && helen.GetTime() - nokiaFilesClosedAt < 1'600'000'000; ++i)
+                    pump(false);
+            }
+            fine = false;
+            Reply reply;
+            {
+                using namespace frondDevice;
+                PhoneFileSession session(link, modify ? Access::readWrite : Access::readOnly);
+                if (cancelled) throw GuestFiles::Cancelled();
+                if (!session.Opened().ok()) return nokiaFileError(session.Opened());
+                checkCancel();
+                // Let the service abort a transfer and check what reached the phone before closing.
+                activeFiles = &session;
+                struct Finish {
+                    Session*& active;
+                    ~Finish() { active = nullptr; }
+                } finish{activeFiles};
+                reply = files(session);
+            }
+            fine = link.Reusable();
+            nokiaFilesClosedAt = helen.GetTime();
+            nokiaFilesRoute = usb.RouteGeneration();
+            return reply;
         }
         link.Connect(frondSync::obexFilesTarget);
         const auto list = link.Get("x-obex/folder-listing");
@@ -801,7 +895,7 @@ class DesktopControl {
                                                       msCtrlrInserted(rita->GetMemoryStick())};
         if (command == "phone-backups") {
             // Only reads the profile's folder.
-            frondNet::SlirpIp none(nullptr, 1500, frondNet::SlirpIp::Mode::mRouter);
+            frondNet::MRouterNetwork none;
             std::string text;
             for (const auto& name : frondSync::PhoneBackup(none, options, {}, {}, {}).List()) text += encode(name) + '\n';
             return {true, "backups", text};
@@ -846,13 +940,125 @@ class DesktopControl {
             return {false, "restore", message + " The phone is back as it was before the restore."};
         }
     }
+    static Reply nokiaFileError(const frondDevice::Error& error) {
+        using frondDevice::ErrorCode;
+        if (error.code == ErrorCode::cancelled) throw GuestFiles::Cancelled();
+        return {false, error.code == ErrorCode::alreadyExists ? "exists" : frondDevice::ErrorCodeName(error.code),
+                error.message};
+    }
+
+    Reply nokiaFiles(frondDevice::Session& session, const std::string& command, const std::string& path,
+                     const std::string& host, const std::string& job, bool plp = false) {
+        using namespace frondDevice;
+        Path target;
+        if (!path.empty()) {
+            target.volume = path.substr(0, plp ? 1 : 2);
+            target.path = path.substr(2);
+            if (target.path.size() > 1 && target.path.back() == '/') target.path.pop_back();
+        }
+        if (command == "pc-files-list") {
+            std::string result;
+            const auto add = [&](const std::string& name, bool folder, uint64_t size) {
+                result += std::string(folder ? "d\t" : "f\t") + std::to_string(size) + '\t' + encode(name) + '\n';
+                if (result.size() > 500000) throw std::runtime_error("This folder listing is too large.");
+            };
+            if (path.empty()) {
+                const auto drives = session.Volumes();
+                if (!drives.ok()) return nokiaFileError(drives.error);
+                for (const auto& drive : drives.value)
+                    if (drive.present && drive.can.list) add(drive.id, true, 0);
+            } else {
+                const auto entries = session.List(target);
+                if (!entries.ok()) return nokiaFileError(entries.error);
+                for (const auto& entry : entries.value) add(entry.name, entry.folder, entry.size.value_or(0));
+            }
+            return {true, "files", result};
+        }
+        if (command == "pc-files-get") {
+            writeAtomicFile(host, [&] { return cancelFiles(job); }, [&](const auto& writeBytes) {
+                // Return a stop signal so OBEX can abort before the host file is unwound.
+                std::exception_ptr writeError;
+                const auto got = session.Read(target, [&](const uint8_t* data, size_t size) {
+                    try {
+                        writeBytes(data, size);
+                        return true;
+                    } catch (...) {
+                        writeError = std::current_exception();
+                        return false;
+                    }
+                });
+                if (writeError) std::rethrow_exception(writeError);
+                if (!got.ok()) {
+                    if (got.error.code == ErrorCode::cancelled) throw GuestFiles::Cancelled();
+                    throw std::runtime_error(got.error.message);
+                }
+            });
+            return {true, "exported", "Phone file exported."};
+        }
+        if (command == "pc-files-delete") {
+            // The phone deletes hidden contents too, even when a folder looks empty.
+            const auto entry = session.Stat(target);
+            if (!entry.ok()) return nokiaFileError(entry.error);
+            if (entry.value.folder) return {false, "refused", "Delete folders on the phone."};
+            const auto removed = session.Remove(target);
+            if (!removed.ok()) return nokiaFileError(removed);
+        } else if (command == "pc-files-mkdir") {
+            const auto made = session.MakeFolder(target);
+            if (!made.ok()) return nokiaFileError(made);
+        } else {
+            std::ifstream input(std::filesystem::u8path(host), std::ios::binary);
+            if (!input) return {false, "read", "Could not open the host file."};
+            const auto mode = command == "pc-files-put-replace" ? WriteMode::replace : WriteMode::create;
+            bool readFailed = false;
+            const auto sent = session.Write(target, mode, [&](uint8_t* data, size_t count) -> long {
+                input.read(reinterpret_cast<char*>(data), count);
+                readFailed = input.bad() || (input.fail() && !input.eof());
+                return readFailed ? -1L : long(input.gcount());
+            });
+            if (readFailed) {
+                std::string message = "Could not read the host file.";
+                if (!sent.ok() && sent.error.code != ErrorCode::cancelled) message += " " + sent.error.message;
+                return {false, "read", message};
+            }
+            if (!sent.ok()) return nokiaFileError(sent.error);
+        }
+        return {true, "changed", "Phone files updated."};
+    }
+
+    uint64_t lindaUnplugged{};
+    Reply lindaFiles(LindaSoc& soc, const std::string& command, const std::string& path,
+                     const std::string& host, const std::string& job, bool modify) {
+        if (path.empty()) return {true, "files", "d\t0\t" + encode("C:") + "\n"};
+        if (path[0] != 'C') return {false, "refused", "Choose a file on C:."};
+        using frondDevice::Access;
+        GuestFiles::CheckCancel([&] { return cancelFiles(job); });
+        LindaFiles files(soc, modify ? Access::readWrite : Access::readOnly, lindaUnplugged);
+        auto next = std::chrono::steady_clock::time_point{};
+        files.poll = [&] {
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= next) {
+                next = now + std::chrono::seconds(1);
+                event("file-progress", "");
+                flush();
+            }
+            try { return cancelFiles(job); }
+            catch (const GuestFiles::Cancelled&) { return true; }
+        };
+        const auto opened = files.Open();
+        if (!opened.ok()) return nokiaFileError(opened);
+        return nokiaFiles(files.session, command, path, host, job, true);
+    }
+
     Reply pcFiles(commands::Context& ctx, const std::string& command, const std::string& argument,
                   const std::string& job) {
         if (auto* be = dynamic_cast<Be300Soc*>(ctx.soc)) return casioFiles(*be, command, argument, job);
         auto* rita = dynamic_cast<RitaSoc*>(ctx.soc);
-        if (!rita) return {false, "unsupported", "This device has no mRouter PC link."};
-        auto* network = rita->PcLink();
-        if (!network) return {false, "pc-link", "Connect the phone in PC connect mode."};
+        auto* helen = dynamic_cast<HelenSoc*>(ctx.soc);
+        auto* linda = dynamic_cast<LindaSoc*>(ctx.soc);
+        if (linda && command == "pc-files-close") return {true, "closed", {}};
+        if (!rita && !helen && !linda) return {false, "unsupported", "This device has no phone file service."};
+        auto* network = rita ? rita->PcLink() : nullptr;
+        if (rita && !network) return {false, "pc-link", "Connect the phone in PC connect mode."};
         const bool download = command == "pc-files-get";
         const bool replace = command == "pc-files-put-replace";
         const bool upload = command == "pc-files-put" || replace;
@@ -884,6 +1090,17 @@ class DesktopControl {
             if (name == "." || name == "..") return {false, "argument", "Choose an absolute phone path."};
             if (slash == std::string::npos) break;
             start = slash + 1;
+        }
+        if (linda) {
+            if (replace || mkdir || (remove && folder))
+                return {false, "unsupported", "The Nokia cable cannot do that."};
+            return lindaFiles(*linda, command, path, host, job, upload || remove);
+        }
+        if (helen) {
+            if (remove && folder) return {false, "refused", "Delete folders on the phone."};
+            return nokiaPcJob(ctx, *helen, job, frondSync::NokiaService::files,
+                              [&](frondDevice::Session& session) { return nokiaFiles(session, command, path, host, job); },
+                              upload || mkdir || remove);
         }
         std::replace(path.begin(), path.end(), '/', '\\');
         const auto stagingFolder = [](char drive) { return std::string(1, drive) + ":\\System\\Temp"; };
@@ -1993,6 +2210,15 @@ class DesktopControl {
             ctx.replayStartedAt = commands::replayClockUsec(ctx);
             return {true, "hp-panel-key", path};
         }
+        if (const auto reply = trials.command(ctx, command, path)) return {reply->ok, reply->code, reply->text};
+        if (command.compare(0, 8, "profile-") == 0) {
+            auto* profiler = ctx.soc->GuestProfiler();
+            if (!profiler)
+                return {false, "unsupported", ctx.soc->GuestToolsStopForGdb()
+                    ? "The guest profiler is unavailable with GDB on this machine." : "The guest profiler is unavailable for this machine."};
+            const auto reply = profiler->command(command, path);
+            return {reply.ok, reply.code, reply.text};
+        }
         if (command == "hp-cf-socket") {
             if (ctx.soc->GetDeviceType() != deviceTypeHp360lx)
                 return {false, "unsupported", "This command requires an HP 360LX."};
@@ -2360,8 +2586,7 @@ class DesktopControl {
         if (command == "geos-pccom-restore" || command == "geos-pccom-restore-state" ||
             command == "geos-pccom-restore-cancel") {
             auto* machine = dynamic_cast<NokiaGeosSoc*>(ctx.soc);
-            if (!machine || !isNokiaE3g(ctx.soc->GetDeviceType()))
-                return {false, "unsupported", "This device does not support live Nokia restore."};
+            if (!machine) return {false, "unsupported", "This device does not support live Nokia restore."};
             if (command == "geos-pccom-restore") {
                 if (!frondPosix::IsAbsolutePath(path) || path.find(char(0)) != std::string::npos)
                     return {false, "argument", "Choose an absolute path for the backup ZIP."};

@@ -360,6 +360,27 @@ $(FRONDBENCH_CE_SH3) $(FRONDBENCH_CE_MIPS): $(FRONDBENCH_CE_SOURCES) $(wildcard 
 	$(CE_TOOL)ld $(CE_LD) --no-warn-rwx-segments -T $(FRONDBENCH_CE_SRC)/link.ld $(addprefix $(@D)/,$(addsuffix .o,$(CE_PARTS))) -o $(@D)/FrondBench.elf
 	python3 $(FRONDBENCH_CE_SRC)/pack.py $(@D)/FrondBench.elf $@ $(CE_VERSION)
 
+# The job helper for Windows CE 2.0 on SH-3. tools/guest-channel/FrondJobs.exe is a copy of this.
+GUEST_TOOL_DIR := $(OBJ_ROOT)/guest-tools
+.PHONY: ce-jobs
+ce-jobs: $(GUEST_TOOL_DIR)/FrondJobs.exe
+$(GUEST_TOOL_DIR)/FrondJobs.exe: tools/guest-channel/FrondJobs.c tools/guest-channel/frond_channel.h
+CE_SH3_PARTS := util.c runtime.c runtime-sh3.S imports.S
+# A small program for Windows CE 2.0 on SH-3, from the source of the same name.
+$(GUEST_TOOL_DIR)/%.exe: $(addprefix $(FRONDBENCH_CE_SRC)/,bench.h link.ld pack.py $(CE_SH3_PARTS))
+	mkdir -p $(GUEST_TOOL_DIR)/$*
+	set -e; for source in $(filter %/$*.c,$^) $(addprefix $(FRONDBENCH_CE_SRC)/,$(CE_SH3_PARTS)); do \
+		part=$(GUEST_TOOL_DIR)/$*/$$(basename $${source%.*}); \
+		sh4-linux-gnu-gcc -DSHx -m4-nofpu -ml -mdiv=call-div1 -O2 -Wall -Wextra -Wno-attributes -Wno-cast-function-type \
+			-fno-strict-aliasing -ffreestanding -fshort-wchar -fno-pic -fno-stack-protector -fno-tree-loop-distribute-patterns \
+			-nostdinc -isystem $$(sh4-linux-gnu-gcc -print-file-name=include) -isystem $(CEGCC)/arm-mingw32ce/include \
+			'-D__declspec(x)=' -D__stdcall= -D__cdecl= -D_WIN32_WCE=0x0420 -DUNICODE -D_UNICODE -S \
+			$$([ $${source##*.} = c ] || printf %s -E) $$source -o $$part.s; \
+		sh4-linux-gnu-as --isa=sh3 -little $$part.s -o $$part.o; done
+	sh4-linux-gnu-ld -m shlelf_linux --no-warn-rwx-segments -T $(FRONDBENCH_CE_SRC)/link.ld \
+		$(addprefix $(GUEST_TOOL_DIR)/$*/,$*.o $(addsuffix .o,$(basename $(CE_SH3_PARTS)))) -o $(GUEST_TOOL_DIR)/$*/$*.elf
+	python3 $(FRONDBENCH_CE_SRC)/pack.py $(GUEST_TOOL_DIR)/$*/$*.elf $@ 2.0
+
 # Dynarmic for the Fast engine. FROND_JIT=1 or 0 picks the engine at run time over --engine.
 # Its source, with Frond's changes, is in vendor/dynarmic. Ninja runs every time so edits there
 # are rebuilt; the stamp only moves when libdynarmic.a changed. A build folder configured from

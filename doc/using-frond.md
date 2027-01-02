@@ -151,11 +151,11 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 | Sharp Zaurus SL-C3100 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
 | Sharp Zaurus SL-C3200 | Sharp Qtopia (Linux) | 640×480 colour | CF and SD | yes | yes | | CF network card, IR phone | USB |
 | [Sharp Zaurus SL-6000L](#sharp-zaurus-sl-6000l) | Sharp Qtopia (Linux) | 480×640 colour | SD and CF, second CF in jacket | yes | SIR | | Virtual Wi-Fi | USB PC Link, serial |
-| [Nokia 9210](#nokia-9210) | Symbian Series 80 | 640×200 inner, 84×48 cover | MMC | yes | yes | | | Serial |
-| [Nokia 9210i](#nokia-9210) | Symbian Series 80 | 640×200 inner, 84×48 cover | MMC | yes | yes | | | Serial |
-| Nokia 9300 | Symbian Series 80 | 640×200 inner, 128×128 cover | MMC | yes | yes | yes | GPRS on Frond’s virtual network | USB PC Link sync |
-| Nokia 9300i | Symbian Series 80 | 640×200 inner, 128×128 cover | MMC | yes | yes | yes | GPRS and Wi-Fi on Frond’s virtual network | USB PC Link sync |
-| Nokia 9500 | Symbian Series 80 | 640×200 inner, 128×128 cover | MMC | yes | yes | yes | GPRS and Wi-Fi on Frond’s virtual network | USB PC Link sync |
+| [Nokia 9210](#nokia-9210) | Symbian Series 80 | 640×200 inner, 84×48 cover | MMC | yes | yes | | PC Link files | Serial |
+| [Nokia 9210i](#nokia-9210) | Symbian Series 80 | 640×200 inner, 84×48 cover | MMC | yes | yes | | PC Link files | Serial |
+| Nokia 9300 | Symbian Series 80 | 640×200 inner, 128×128 cover | MMC | yes | yes | yes | GPRS on Frond’s virtual network | USB PC Link sync and files |
+| Nokia 9300i | Symbian Series 80 | 640×200 inner, 128×128 cover | MMC | yes | yes | yes | GPRS and Wi-Fi on Frond’s virtual network | USB PC Link sync and files |
+| Nokia 9500 | Symbian Series 80 | 640×200 inner, 128×128 cover | MMC | yes | yes | yes | GPRS and Wi-Fi on Frond’s virtual network | USB PC Link sync and files |
 | Nokia E90 | Symbian S60 3.1 | 800×352 inner, 240×320 cover | | | | | | |
 | Nokia 770 | Maemo 2.2 | 800×480 colour | RS-MMC | yes | | yes | Wi-Fi | |
 | Nokia N800 | Maemo 4.1 | 800×480 colour | two SD slots | yes | | yes | Wi-Fi, FM | USB |
@@ -163,7 +163,7 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 | Nokia N900 | Maemo 5 | 800×480 colour | microSD, 32 GB internal | yes | | yes | Wi-Fi, FM | USB |
 | **GEOS, x86** | | | | | | | | |
 | Nokia 9000 and 9000i | GEOS | 640×200 grey, 50×38 cover | | Speaker and Clock alarm | Infrared printer | | Circuit-switched data | PC Link cable backup and restore |
-| Nokia 9110 and 9110i | GEOS | 640×200 grey, 84×48 cover | MMC with machine stopped | PIT speaker | IrDA and infrared printer | | Circuit-switched data | PC Link cable backup, restore in the runner |
+| Nokia 9110 and 9110i | GEOS | 640×200 grey, 84×48 cover | MMC with machine stopped | PIT speaker | IrDA and infrared printer | | Circuit-switched data | PC Link cable backup and restore |
 | **Magic Cap, 68k** | | | | | | | | |
 | Sony Magic Link PIC-2000 | Magic Cap | 480×320 grey | PC Card | yes | yes | | built-in modem | Magic Bus serial |
 | Motorola Envoy | Magic Cap | 480×320 grey | PC Card | | | | | Magic Bus serial |
@@ -239,7 +239,7 @@ Each device you run is a machine on the Devices list (Home on Android). For devi
 
 - **Firmware…** (File menu on Linux, the menu on Android) imports a NOR image and, where the device has one, a NAND image. **Add machine** does the same and then starts a new machine with its own settings. On Android you can also import the firmware when you add a device. Device can detect the model from the NOR image, or you can choose it. The 68k Palms take one ROM file each (see [Firmware files](#firmware-files)), shown as ROM image, and no NAND. The Zodiac also takes Tapwave's Zodiac 1.1 update, the zip or the PRC in it, as its NOR image. Frond makes the ROM from it and stops if it isn't that update. The HP iPAQ rx1950 takes `CEBL.nbf` from HP's Windows Mobile 5 ROM 1.01.00 ENG as its NOR image and `CEOS.nbf` from the same ROM as its OS image. Another OS `.nbf`, like a custom ROM, works as the OS image too, with a warning that it isn't the tested one; a file that isn't an `.nbf` is refused. A NOR image that belongs to another device than the one chosen is refused. The images are copied into `~/.local/share/frond/firmware/<device>/` on Linux, so you can move the originals. Importing a different file over a device's stored firmware asks first. **Stored firmware…** (File menu on Linux) lists what is stored with Remove, which asks first and lists the machines of that device. Saved machines still start; new machines of that device need the firmware again.
 - On the CLIÉ NX60, NX70V, NX73V, NX80V, NZ90, TJ25, TJ27, TJ35, TJ37, UX50, UX40, TH55 and VZ90, pick the original split firmware ZIP. Frond builds the ROM from the archive.
-- On the [Dell Axim X51v](#dell-axim-x51v), pick the SD flash image or a full disk dump.
+- On the [Dell Axim X51v](#dell-axim-x51v), pick the SD flash image, the updater or a full disk dump.
 - On the iPAQ rx5915, pick the DSK1 dump. See [HP iPAQ rx5915](#hp-ipaq-rx5915).
 - On the iPAQ 210, pick the extracted stock `HPImage.bin` as the firmware image. See [HP iPAQ 210](#hp-ipaq-210).
 - The first start runs the device's own setup. On Palm OS, if taps land in the wrong place, calibrate the screen in Prefs. The iPAQs start with Windows Mobile's screen alignment, then their setup; to calibrate again later use Settings, System, Screen.
@@ -350,7 +350,7 @@ Which file each device takes. The sections below cover the ones that need more.
 | Handspring Treo 270 | stock 3.5.2H5.7 ROM | none |
 | Handspring Treo 300 | raw 4 MiB 3.5.2H6.2 ROM from the updater | none |
 | AlphaSmart Dana and Dana Wireless | one ROM file, 6 MiB | none |
-| Dell Axim X51v | [Dell A12 English or A04 Spanish](#dell-axim-x51v), an `.nb0` or a ZIP containing it | built from the disk image |
+| Dell Axim X51v | [Dell A12 English or A04 Spanish](#dell-axim-x51v), an `.nb0`, a ZIP containing it or the A12 updater EXE or IMG | built from the disk image |
 | HP iPAQ h4350 | [HP ROM 1.10.03 ENG](#hp-ipaq-h4350) | one staged DiskOnChip image made from the updater |
 | HP iPAQ rx1950 | `CEBL.nbf` from HP's WM5 ROM 1.01.00 ENG (264,794 bytes) | OS image: `CEOS.nbf` from the same ROM (67,095,130 bytes), or another OS `.nbf` |
 | HP iPAQ rx5915 | [DSK1 dump](#hp-ipaq-rx5915) of its ROM | built from the dump |
@@ -567,7 +567,7 @@ To sync Contacts, Calendar and Tasks, choose **Phone on** and set **Control pane
 
 For PC Link files, choose **Phone on** and set **Control panel → Connections → Cable** to **PC connect**. Assign the machine a profile in **Sync settings**, then open **Sync Manager → Files → Browse phone** for that profile. Open C: for phone memory, D: for an inserted Memory Stick or Z: for ROM. Use **Send file**, **Save file**, **New folder** and **Delete**. If a name is already in use, choose **Replace**, **Keep both** or **Cancel**. Closing Files disconnects a cable that Files attached.
 
-To install a program, set the Cable as for PC Link files and choose **Install…** in **Applications** with a `.sis` file for Symbian OS 6 or 7, UIQ ones above all. Frond shows the questions of the phone's own installer. Start the program from the phone's **Applications**, and remove it with **Applications → Uninstall** there. Files queued in Sync Manager are installed after the next sync.
+To install a program, set the Cable as for PC Link files and choose **Install…** in **Applications** with a `.sis` file for Symbian OS 6 or 7, UIQ ones above all. Frond shows the questions of the phone's own installer. Once you agree to replace a program, stopping at a later question can leave the old version removed. Check the phone before trying again. Start the program from the phone's **Applications**, and remove it with **Applications → Uninstall** there. Files queued in Sync Manager are installed after the next sync.
 
 **Back up…** in **Storage** keeps everything on C: and the Memory Stick in the machine's sync profile. The phone restarts for it and again after, so choose from its Power menu when it's done. **Restore…** makes C: the same as a backup and puts its card files back, leaving newer files on the card. A backup only goes back on the same model. If a restore stops, the phone goes back to how it was before. The list of internet accounts and some settings stay in use, so they aren't in the backup, and the message names the files.
 
@@ -577,7 +577,7 @@ For Bluetooth, choose **Phone on** in the Power menu. In Frond, use **This Frond
 
 ### Dell Axim X51v
 
-Choose **Add machine → Dell Axim X51v** and pick the Dell A12 English SD flash image as an `.nb0` or a ZIP, or a full Dell A04 Spanish disk dump made with FrondCeDump. The Windows updater EXE and IMG are for flashing the handheld.
+Choose **Add machine → Dell Axim X51v** and pick the Dell A12 English SD flash image as an `.nb0` or a ZIP, Dell's A12 updater (R129272.EXE, its IMG or a ZIP holding the IMG), or a full Dell A04 Spanish disk dump made with FrondCeDump.
 
 For other X51v images, turn on **Allow unsupported ROMs**. Some SD images omit the unused space at the end of the 40 MiB disk. Frond fills it in when the machine starts and leaves your file alone. The image must contain every partition in full.
 
@@ -707,6 +707,8 @@ In **Import firmware**, choose **Nokia 9210** or **Nokia 9210i** and select the 
 
 Use **Close lid** and **Open lid** to change keyboards. On a PC keyboard, use F1 to F8 for the application keys and F9 for Help. With the English layout, Shift and the full stop key type an apostrophe, and Shift and the plus key type a minus sign.
 
+With the serial port off, choose **Files…** to browse C:, copy files to the computer, send new files or delete a file. Use a new name if a file already exists. Manage folders on the phone.
+
 The stock updates lack the factory data for the cover phone. The cover shows **Contact service**. You can use the organiser with the lid open. Calls, texts and PC Suite sync are unavailable.
 
 ### Nokia 9300
@@ -716,6 +718,8 @@ In **Import firmware**, choose **Nokia 9300**, **Nokia 9300i** or **Nokia 9500**
 Use **Close lid** and **Open lid** to switch between the cover keypad and the inner keyboard. The MMC slot takes cards from 32 MiB to 2 GiB. Use the phone’s File manager to browse its storage and its own installer to open a compatible SIS file.
 
 Assign a Sync Manager profile to the machine, attach the **USB cable** and choose **Sync** to exchange contacts, appointments and tasks. The phone can send and receive contacts over infrared and files over Bluetooth.
+
+Open **Sync Manager → Files** to copy files between the profile and the phone, create folders or delete individual files. The phone hides some files. Use its File manager to delete folders.
 
 On the 9300i and 9500, use the phone’s wireless LAN settings to find and join **Frond**. In the 9300i browser, choose **Easy WLAN** and then **Frond**. On the 9500, close the lid and open **Camera** from the phone’s menu to take a photo. Frond’s **Camera** setting picks the picture source. Preview and JPEG photos work, and video recording remains unavailable because it needs the phone’s separate DSP path.
 
@@ -743,7 +747,7 @@ On the cover, use the left soft key to open the phone menu, the arrows to move a
 
 Enter a number on the cover, open **Menu → Phone book** and choose **Save**. To delete a saved number, select it, press **Clear** and confirm. **Messages** shows recent incoming texts. Use the arrows to change messages and **More** to read the next part. **Ring** switches the ringtone on or off. The phone book and messages stay with the machine.
 
-The virtual SIM starts with PIN `1234`. Frond saves the PIN with the machine, so use a test PIN. The SIM number list comes from the cover phone book.
+The virtual SIM starts with PIN `1234`. Frond saves the PIN with the machine, so use a test PIN. The SIM number list comes from the cover phone book. If the virtual SIM locks, open **Menu → SIM** on the cover, enter the PIN and choose **OK**. For a PUK request, enter `12345678`, choose **OK**, then enter a new PIN and choose **OK**.
 
 To send a local fax, open **Fax → Write fax**, add a recipient and press **Send**. Sent and received pages appear under **Messaging Centre → Faxes**. To receive a local test fax in the standalone runner, launch it with `--nokia-fax-input PAGE.g3` and answer the fax on the Communicator. Supply the raw Group 3 data for one page. The calls stay inside Frond.
 
@@ -769,7 +773,7 @@ Use the lid button to switch between the GEOS keyboard and the cover keypad. On 
 
 Enter a number on the cover, open **Menu → Phone book** and choose **Save**. To delete a saved number, select it, press **Clear** and confirm. **Messages** shows recent incoming texts. Use the arrows to change messages and **More** to read the next part. **Ring** switches the ringtone on or off. The phone book and messages stay with the machine.
 
-The virtual SIM starts with PIN `1234`. Frond saves the PIN with the machine, so use a test PIN. The SIM holds up to 20 contacts separately from the cover phone book.
+The virtual SIM starts with PIN `1234`. Frond saves the PIN with the machine, so use a test PIN. The SIM holds up to 20 contacts separately from the cover phone book. If the virtual SIM locks, open **Menu → SIM** on the cover, enter the PIN and choose **OK**. For a PUK request, enter `12345678`, choose **OK**, then enter a new PIN and choose **OK**.
 
 To use a memory card, choose a raw **MMC image** when adding the machine. On the standalone runner, pass it with `--sd` when starting a new machine. Frond copies the image, attaches it as drive A: and keeps the card with that machine. To change cards later, stop the machine and choose **Change MMC…** or **Remove MMC…** from its menu. Frond saves the outgoing card as a raw image before changing the machine. The next start is a cold boot.
 
@@ -787,7 +791,7 @@ To export Contacts, open a saved machine at the Desk with `frond SESSION --pccom
 
 To install an add-on by cable in the standalone runner, pass its package description and payload files with one `--pccom-file` option per file. For example, run `frond PDA_FLASH --pccom-file pickapic.ins --pccom-file pickapic.geo`. On the Communicator, open **System → Install/Remove software**, select **Cable** in Settings and press **Install**. Choose the package and press **Install** again.
 
-On desktop and Android choose **Back up over PC Link…**. On the 9000 and 9000i you can also choose **Restore over PC Link…**.
+On desktop and Android choose **Back up over PC Link…**. To restore, choose **Restore over PC Link…** and confirm the replacement. On the 9110 and 9110i, start without an MMC before restoring.
 
 In the standalone runner, start a backup with `--pccom-backup NEW.zip`. Open **System → Backup/Restore**, choose **Cable** and keep the default backup directory. Choose what to back up, then press **Backup** and confirm. Frond writes the ZIP when stock reports completion. To restore, launch with `--pccom-restore BACKUP.zip`, choose **Restore** on the Communicator and follow its prompts. Existing guest files with the same name can be overwritten. Frond leaves the ZIP unchanged and lets you save the machine once stock reports that restore is complete. If the transfer is interrupted, quit and reopen the pre-restore session. Cable backup and restore were tested with UK 6.08 and UK 7.04.
 
@@ -797,7 +801,7 @@ In the Communicator, open **Fax → Write fax**, add a recipient and press **Sen
 
 To try calls and short text messages, set **Phone peer** to **Frond test phone** in the machine's connection settings and start the machine. Call or send a message to `+12025550102` in GEOS. The peer runs inside Frond and answers calls and replies to short messages. Call audio is unavailable.
 
-On the 9000 and 9110 families, Sync Manager only receives Contacts. It leaves the phone book unchanged. PC Suite exports have no permanent card IDs. Frond skips identical cards and asks about possible matches. On the 9110 and 9110i, Frond skips cards with characters outside printable ASCII, including accented letters, and counts them as unsupported. A card with a changed name and number may appear as a new contact.
+On the 9000 and 9110 families, Sync Manager only receives Contacts. It leaves the phone book unchanged. PC Suite exports have no permanent card IDs. Frond skips identical cards and asks about possible matches. Frond reads Western European text in Latin-1 and counts cards with unrecognised characters as unsupported. A card with a changed name and number may appear as a new contact.
 
 ### Sharp Zaurus SL-5500
 
@@ -1861,8 +1865,8 @@ Frond answers the call locally and saves each transmitted page as a TIFF. Open *
 | 9300i and 9500 Wi-Fi | Connect to Frond from the phone’s wireless LAN settings |
 | 9500 camera | Take still photos in Camera on the cover screen |
 | Audio | Speaker and microphone. Headset and earpiece routing are unavailable |
-| USB PC Link | Contacts, appointments and tasks in Sync Manager |
-| Apps, phone storage and backup | The phone’s own installer and File manager. Frond’s application, file and backup controls are unavailable |
+| USB PC Link | Contacts, appointments, tasks and files in Sync Manager |
+| Apps, phone storage and backup | The phone’s own installer and File manager. Frond’s application and backup controls are unavailable |
 
 ### Nokia E90
 

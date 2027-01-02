@@ -21,6 +21,19 @@ class NokiaGeosConnectionsTest {
         }
     }
 
+    @Test fun restoreNeedsAnEmptyMmcSlot() {
+        for (device in Device.entries) {
+            for (state in SdCard.State.entries) {
+                val allowed = when (device.id) {
+                    "nokia-9110", "nokia-9110i" -> state == SdCard.State.NONE
+                    "nokia-9000", "nokia-9000i" -> true
+                    else -> false
+                }
+                assertEquals(allowed, RunningModel.nokiaRestoreAvailable(device, state))
+            }
+        }
+    }
+
     @Test fun communicatorLaunchProfile() {
         val phones = Device.entries.filter { it.nokiaGeos }
         assertEquals(setOf("nokia-9000", "nokia-9000i", "nokia-9110", "nokia-9110i"), phones.map { it.id }.toSet())

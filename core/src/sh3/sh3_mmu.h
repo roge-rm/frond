@@ -128,6 +128,8 @@ class Mmu {
         accountBusAccessSlow(bus, va, translated, size, access);
     }
     void prefetch(const Bus& bus, uint32_t va, bool privileged);
+    // Where a debugger finds an address now: page rights are ignored and no fault, TLB or cache state changes.
+    bool peekEntry(uint32_t va, bool privileged, uint32_t& physical) const;
     // Speculation can fill the soft TLB but leaves fault, replacement and bus state untouched.
     template <Access access>
     [[gnu::always_inline]] bool hotLine(uint32_t va, bool privileged, uint32_t& physical) {
@@ -255,6 +257,10 @@ class Mmu {
         return true;
     }
     void clearFetchPair() { pairedFetch = 0; }
+    // A host read's translation: no fault, timing or replacement state changes. absent has no TLB entry loaded.
+    enum class Peek { ok, absent, bad };
+    Peek peek(uint32_t va, bool privileged, uint32_t& physical);
+    uint8_t asid() const { return uint8_t(pteh & asidMask); }
     void loadTlb();
     void addressError(uint32_t va);
 

@@ -5502,11 +5502,12 @@ class OutlineTile {
     }
 };
 
-// Paints a bar drawn from traced keys. The bar at rest is kept for each of the last two canvases, an N-Gage's two
-// panels, so a press only paints the held keys' patches again. paint draws the whole bar for the keys it's given,
-// in one of a style's variants (its keyboard lit). shift is how far right of the strip's units a bar centres itself.
+// Paints a bar drawn from traced keys. The bar at rest is kept for each of the last three canvases, a strip and the
+// columns either side of the screen, so a press only paints the held keys' patches again. paint draws the whole bar
+// for the keys it's given, in one of a style's variants (its keyboard lit). shift is how far right of the strip's
+// units a bar centres itself, and lidTop how far above the strip's units the lid keys start.
 template <class Paint>
-void paintTraced(Canvas& canvas, const DeviceControlProfile& profile, const TracedKeys& t, DeviceKeyMask pressed, Paint paint, int variant=0, float shift=0) {
+void paintTraced(Canvas& canvas, const DeviceControlProfile& profile, const TracedKeys& t, DeviceKeyMask pressed, Paint paint, int variant=0, float shift=0, float lidTop=0) {
     struct Rest {
         DeviceControlStyle style;
         int variant;
@@ -5522,7 +5523,7 @@ void paintTraced(Canvas& canvas, const DeviceControlProfile& profile, const Trac
     if(at==rests.size()) {
         paint(DeviceKeyMask(0));
         OutlineTile::clear();
-        if(rests.size()==2) {rests.erase(rests.begin());--at;}
+        if(rests.size()==3) {rests.erase(rests.begin());--at;}
         rests.push_back({profile.style,variant,canvas.s,canvas.originX,canvas.originY,canvas.left,canvas.top,canvas.w,canvas.h,canvas.pixels});
     } else canvas.pixels=rests[at].pixels;
     bool pad=false;
@@ -5533,7 +5534,8 @@ void paintTraced(Canvas& canvas, const DeviceControlProfile& profile, const Trac
         if(part && (pad || t.padR<=0))continue;
         pad|=part;
         canvas.clipLeft=(part ? t.padX-t.padR : k.x0)-2+shift;canvas.clipRight=(part ? t.padX+t.padR : k.x1)+2+shift;
-        canvas.clipTop=(part ? t.padY-t.padR : k.y0)-2;canvas.clipBottom=(part ? t.padY+t.padR : k.y1)+2;
+        const float up=profile.buttons[i].section==DeviceControlSection::lid ? lidTop : 0;
+        canvas.clipTop=(part ? t.padY-t.padR : k.y0)-2-up;canvas.clipBottom=(part ? t.padY+t.padR : k.y1)+2-up;
         paint(pressed);
         OutlineTile::clear();
     }
@@ -5783,7 +5785,13 @@ class KeyInk {
             case 'I': case '!': case '.': case ':': case '\'': return 1;
             case '"': case '(': case ')': return 5;
             case ',': return 3;
-            case '/': case '-': return 8;
+            case '|': return 1;
+            case '`': return 4;
+            case '[': case ']': return 5;
+            case '{': case '}': return 6;
+            case '^': return 10;
+            case '~': return 11;
+            case '/': case '-': case '\\': return 8;
             case '=': case '<': case '>': case '_': return 10;
             case ';': return 3;
             case '?': return 10;
@@ -5847,6 +5855,15 @@ class KeyInk {
             case '<': return "a4!0a!ag!";
             case '>': return "04!aa!0g!";
             case '_': return "0k!ak!";
+            case '[': return "50!00!0k!5k!";
+            case ']': return "00!50!5k!0k!";
+            case '{': return "60!303a0a! 0a!3a3k6k!";
+            case '}': return "00!303a6a! 6a!3a3k0k!";
+            case '|': return "00!0k!";
+            case '\\': return "00!8k!";
+            case '`': return "00!45!";
+            case '^': return "06!50!a6!";
+            case '~': return "0b!388bb8!";
             case '$': return "b5b3030ababh0h0f 60!6k!";
             case '&': return "ck!353080850b0k8kcc!";
             case '@': return "ej!0j01i1iecec6! c6!666ece!";
@@ -12542,7 +12559,7 @@ struct S60Brush {
     void pressPad(Rgb colour,float strength) const {
         bool held=false;
         std::array<bool,5> on{};
-        for(int i=0;i<5;++i)held|=on[i]=down(t.pad[i]);
+        for(int i=0;i<5;++i)held|=on[i]=t.pad[i]>=0 && down(t.pad[i]);
         if(!held)return;
         const auto* nav=t.nav.line.empty() ? nullptr : &OutlineTile::get(canvas,t.nav,6);
         const auto* select=t.select.line.empty() ? nullptr : &OutlineTile::get(canvas,t.select,6);
@@ -15940,6 +15957,264 @@ static void paintS60Turned(Canvas& canvas,DeviceControlStyle upright,DeviceKeyMa
         canvas.pixels[size_t(y)*canvas.w+x]=art.pixels[size_t(x)*art.w+art.w-1-y];
 }
 
+// A BlackBerry's or a Hiptop's body, wheel and keys, for the strip and for the columns beside the screen above it.
+struct MessengerPainter {
+    Canvas& canvas;
+    const DeviceControlProfile& p;
+    DeviceKeyMask pressed;
+    const MessengerLayout& l=*messengerLayout(p.style);
+    const TracedKeys& t=l.traced;
+
+    bool down(size_t i) const {return (pressed&deviceKeyBit(p.buttons[i].key))!=0;}
+    // Paints with a key's own units.
+    template <class Paint>
+    void units(size_t i,Paint paint) const {
+        const float up=p.buttons[i].section==DeviceControlSection::lid ? l.screen : 0;
+        canvas.originY-=up;canvas.clipTop+=up;canvas.clipBottom+=up;
+        paint();
+        canvas.originY+=up;canvas.clipTop-=up;canvas.clipBottom-=up;
+    }
+    template <class Paint>
+    void each(Paint paint) const {
+        for(size_t i=0;i<t.keys.size();++i)if(!t.keys[i].line.empty())units(i,[&] {paint(i,t.keys[i]);});
+    }
+    bool wheelPart(size_t i) const {return p.buttons[i].key>=keyIdJogUp && p.buttons[i].key<=keyIdJogPress;}
+    void surface(Rgb colour) const {
+        canvas.paint(-1e4f,-1e4f,1e4f,1e4f,[](float,float) {return 1.f;},[](float,float,Rgb) {return ipaqBackground;});
+        paintSurface(canvas,t.body[l.body],colour);
+    }
+    // A dark wheel on its side in a slot, ribbed across and turning away at both ends.
+    void wheel(Rgb slot,Rgb rubber,float pitch) const {
+        paintSurface(canvas,t.body[l.slot],slot,1);
+        const auto& o=t.body[l.wheel];
+        const auto& d=OutlineTile::get(canvas,o,6);
+        const float half=(o.y1-o.y0)*0.5f,y0=o.y0+half;
+        paintOver(canvas,o,0,[&](float x,float y) {return canvas.edge(d(x,y));},[&](float,float y,Rgb) {
+            const float v=(y-y0)/half,round=std::sqrt(std::max(0.f,1-v*v*0.86f));
+            // Ribs closer together towards the ends.
+            const float turn=std::asin(std::max(-0.99f,std::min(0.99f,v*0.93f)))*half/0.93f/pitch;
+            const float rib=0.5f+0.5f*std::cos(turn*6.2831853f);
+            return rubber*((0.5f+0.5f*round)*(0.62f+0.62f*rib*rib));
+        });
+        for(size_t i=0;i<p.count;++i)if(wheelPart(i) && down(i))units(i,[&] {
+            const auto& k=t.keys[i];
+            canvas.paint(k.x0,k.y0,k.x1,k.y1,[&](float x,float y) {return 0.45f*canvas.edge(k.distance(x,y));},[](float,float,Rgb) {return Rgb{150,170,196};});
+        });
+    }
+    KeyInk ink(size_t i,float dx,float dy,float size=1,float slant=0) const {return KeyInk(canvas,t.keys[i].cx+dx,t.keys[i].cy+dy,size,0,slant);}
+    void text(size_t i,const char* s,float dx,float dy,const KeyInk::Lettering& q,Rgb colour,float slant=0) const {
+        if(*s)ink(i,dx,dy,1,slant).text(s,0,0,q).paint(colour,down(i));
+    }
+};
+
+void paintBlackberry(const MessengerPainter& b) {
+    Canvas& canvas=b.canvas;
+    const bool small=b.p.style==DeviceControlStyle::blackberry950;
+    const Rgb body=small ? Rgb{55,60,70} : Rgb{66,73,83},cap{25,26,30},white{226,232,240},orange{238,158,44};
+    b.surface(body);
+    b.wheel(Rgb{14,14,17},small ? Rgb{66,68,76} : Rgb{58,62,70},small ? 15.f : 11.f);
+    b.each([&](size_t i,const KeyOutline& k) {
+        if(b.wheelPart(i))return;
+        paintSeam(canvas,k,small ? 2.2f : 2.6f,body*0.5f,1,true,7);
+        const bool alt=!std::strcmp(b.l.prints[i].main,"alt");
+        paintCap(canvas,k,alt ? CapLook{Rgb{244,166,40},6,0.3f,0.3f} : CapLook{cap,7,0.5f,0.22f,0.03f,Rgb{190,198,214}},b.down(i));
+    });
+    const float s=small ? 1 : 1.24f,slant=small ? 0 : 0.2f;
+    const KeyInk::Lettering big{12.2f*s,0.95f*s,0.94f},mark{9.2f*s,0.72f*s,0.92f},word{8*s,0.72f*s,0.9f,6,4.5f};
+    b.each([&](size_t i,const KeyOutline& k) {
+        const auto& q=b.l.prints[i];
+        const bool held=b.down(i);
+        if(!q.main[0] || !std::strcmp(q.main,"alt") || !std::strcmp(q.main,"escape"))return;
+        const std::string what=q.main;
+        if(what=="enter") {auto n=b.ink(i,0,1,small ? 17.f : 24.f);inkBackArrow(n,true).paint(white,held);return;}
+        if(what=="back") {auto n=b.ink(i,small ? 3.f : 0.f,small ? 7.f : 0.f,small ? 17.f : 25.f);inkBackArrow(n,false).paint(white,held);return;}
+        if(what=="del") {b.text(i,"DEL",0,0,word,white,slant);return;}
+        if(what=="symbol") {b.text(i,"SYMBOL",0,0,{8.6f,0.8f,0.9f,6,4.5f},orange);return;}
+        if(what=="space") {
+            b.text(i,"SYMBOL",0,-7.5f,{8.4f,0.75f,0.95f,6,4.5f},orange,slant);
+            b.text(i,"SPACE",0,5.5f,{10.8f,0.95f,0.95f,6,4.5f},white,slant);
+            return;
+        }
+        if(what=="cap" && small) {
+            b.text(i,"CAP",2,-4.5f,{7.6f,0.72f,0.86f,6,4.5f},orange);
+            b.ink(i,-4,6.5f).fill({{-6.5f,3.2f},{0,-3.8f},{6.5f,3.2f}}).paint(white,held);
+            return;
+        }
+        if(what=="cap" || what=="num") {
+            const float way=what=="cap" ? 1 : -1;
+            b.text(i,what=="cap" ? "CAP" : "NUM",way*11,0,{8.6f,0.78f,0.92f,6,4.5f},orange,slant);
+            b.ink(i,-way*16,0).fill({{-8.5f,5},{0,-5.5f},{8.5f,5}}).paint(white,held);
+            return;
+        }
+        const float way=k.cx<b.p.width*(small ? 0.5f : 0.499f) ? 1 : -1;
+        b.text(i,q.main,way*3.2f*s,4.2f*s,big,white,slant);
+        // The full stop and comma are printed as high as the rest.
+        const bool low=*q.second=='.' || *q.second==',';
+        b.text(i,q.second,-way*7.4f*s,(low ? -12.f : -7.2f)*s,mark,orange,slant);
+    });
+}
+
+void paintHiptop(const MessengerPainter& b) {
+    using S=DeviceControlStyle;
+    const auto& t=b.t;
+    const auto& l=b.l;
+    Canvas& canvas=b.canvas;
+    const S style=b.p.style;
+    const bool second=style==S::hiptop2 || style==S::hiptop2Closed,open=style==S::hiptop1 || style==S::hiptop2;
+    const Rgb silver=second ? Rgb{178,183,186} : Rgb{150,144,140},plate=second ? Rgb{45,48,53} : Rgb{198,203,210};
+    const Rgb ends=second ? Rgb{184,180,177} : Rgb{150,144,140},line=second ? Rgb{96,98,102} : Rgb{84,79,76};
+    const Rgb white{228,230,226},teal{82,184,182},red=second ? Rgb{232,66,46} : Rgb{224,92,64},dark{56,54,52};
+    b.surface(silver);
+    paintSeam(canvas,t.body[l.body],0.9f,silver*0.6f,0.8f);
+    if(open) {
+        paintSeam(canvas,t.body[l.plate],1.3f,second ? Rgb{92,96,100} : Rgb{92,88,86},1,true);
+        paintSurface(canvas,t.body[l.plate],plate,1.5f);
+        if(second) {
+            // The number keys' ground, stippled red inside a red line.
+            const auto& o=t.body[l.numbers];
+            const auto& d=OutlineTile::get(canvas,o,6);
+            paintOver(canvas,o,0,[&](float x,float y) {
+                const float u=x+y,v=x-y;
+                const float dot=(0.5f+0.5f*std::cos(u*2.0944f))*(0.5f+0.5f*std::cos(v*2.0944f));
+                // Too fine to show as dots on small screens, where it's an even tint.
+                return canvas.edge(d(x,y))*(canvas.s>=1.4f ? 0.12f+0.62f*dot : 0.27f);
+            },[&](float,float,Rgb) {return red;});
+            paintSeam(canvas,o,0.75f,red);
+        }
+    }
+    b.each([&](size_t i,const KeyOutline& k) {
+        if(b.wheelPart(i))return;
+        const bool end=b.p.buttons[i].section!=DeviceControlSection::keyboard;
+        const int key=b.p.buttons[i].key-hiptopKey(0);
+        if(key==hiptopEnd || key==hiptopSend)return;
+        if(end) {
+            paintSeam(canvas,k,1.1f,line,1,true);
+            paintCap(canvas,k,CapLook{ends,4,0.16f,0.3f},b.down(i));
+        } else if(second) {
+            paintSeam(canvas,k,1.6f,Rgb{20,21,24},1,true);
+            paintCap(canvas,k,CapLook{Rgb{33,35,40},7,0.5f,0.2f,0.02f,Rgb{180,188,200}},b.down(i));
+        } else {
+            paintSeam(canvas,k,1.1f,Rgb{126,124,122},1,true);
+            paintCap(canvas,k,CapLook{Rgb{229,226,217},6,0.16f,0.5f},b.down(i));
+        }
+    });
+    b.wheel(second ? Rgb{26,29,34} : Rgb{18,18,20},second ? Rgb{66,71,79} : Rgb{62,62,66},second ? 6.f : 17.f);
+    // The direction pads: a clear grey cap in a dark ring with four dashes, and the first one's plain round key.
+    if(t.pad[0]>=0)b.units(size_t(t.pad[0]),[&] {
+        const float cx=t.padX,cy=t.padY;
+        const S60Brush brush{canvas,b.p,t,b.pressed,{1,0,0,0,1,0}};
+        if(second) {
+            paintSeam(canvas,t.nav,2.4f,Rgb{58,64,70},1,true);
+            paintCap(canvas,t.nav,CapLook{Rgb{112,124,130},6,0.3f,0.4f},false);
+            brush.pressPad(Rgb{20,24,30},0.4f);
+            const Rgb dash{54,54,50};
+            for(int n=0;n<4;++n)
+                KeyInk(canvas,cx,cy).arc(0,0,20,45+90*n-16,45+90*n+16,2.3f).paint(dash);
+        } else {
+            const KeyOutline round=KeyTrace{1,0,0,0,1,0}.circle(cx,cy,t.padR);
+            paintSeam(canvas,round,1.3f,Rgb{126,124,122},1,true);
+            paintCap(canvas,round,CapLook{Rgb{229,226,217},8,0.16f,0.5f},false);
+            OutlineTile::clear();
+            brush.pressPad(Rgb{70,66,60},0.35f);
+        }
+    });
+    if(open) {
+        // The lid's lower part, lying over the keyboard.
+        paintSeam(canvas,t.body[l.lid],second ? 3.f : 3.6f,second ? Rgb{24,26,29} : Rgb{96,92,90},0.8f,true);
+        paintSurface(canvas,t.body[l.lid],silver);
+    } else paintSeam(canvas,t.body[l.lid],1.1f,line);
+    const KeyInk::Lettering big{second ? 14.5f : 17.f,second ? 1.05f : 1.15f,0.9f},mark{second ? 9.5f : 11.5f,second ? 0.75f : 0.8f,0.88f},
+        number{11,1.25f,0.95f},word{second ? 8.6f : 10.f,second ? 0.72f : 0.8f,0.8f,6,4};
+    const float slant=0.2f;
+    b.each([&](size_t i,const KeyOutline&) {
+        const auto& q=l.prints[i];
+        const bool held=b.down(i);
+        const std::string what=q.main;
+        if(what.empty())return;
+        // Raised marks, an edge round the key's own colour.
+        auto raised=[&](auto draw,float w) {
+            auto edge=b.ink(i,0,0);draw(edge,w+0.9f);edge.paint(line,held);
+            auto fill=b.ink(i,0,0);draw(fill,w);fill.paint(ends*1.05f,held);
+        };
+        if(what=="menu") {
+            if(second)raised([](KeyInk& n,float w) {n.stroke({{-9,-16},{24,-16}},w).stroke({{7,-1},{24,-1}},w).stroke({{7,11},{24,11}},w);},2.6f);
+            else {
+                raised([](KeyInk& n,float w) {n.stroke({{-3,-35},{15,-17},{-3,1},{-21,-17}},w,-1,true);},0.9f);
+                raised([](KeyInk& n,float w) {n.stroke({{1,-24},{-8,-15},{1,-6}},w);},0.9f);
+                b.text(i,"MENU",-1,24,{12,1,0.85f},line);
+            }
+        } else if(what=="jump") {
+            if(second)raised([](KeyInk& n,float w) {
+                for(int k=1;k<8;++k)n.dot(8+15.5f*std::cos(degrees(45*k)),-1+15.5f*std::sin(degrees(45*k)),w);
+                n.dot(25,-1,w*1.75f);
+            },2.7f);
+            else {
+                raised([](KeyInk& n,float w) {n.arc(-2,32,16,0,360,w);},2);
+                b.text(i,"JUMP",-1,-12,{12,1,0.85f},line);
+            }
+        } else if(what=="cancel")raised([](KeyInk& n,float w) {
+            for(float x:{-1.f,1.f})for(float y:{-1.f,1.f})n.stroke({{-9+x*7,-3+y*7},{-9+x*14,-3+y*13}},w);
+        },2.4f);
+        else if(what=="done")raised([](KeyInk& n,float w) {n.stroke({{-16,-7},{0,10},{18,-9}},w).stroke({{-20,6},{-20,-11,0},{-4,-11}},w);},1.5f);
+        else if(what=="back") {
+            raised([](KeyInk& n,float w) {n.stroke({{-14,-4},{12,32}},w).stroke({{12,-4},{-14,32}},w);},1.2f);
+            b.text(i,"BACK",0,-30,{11,1,0.85f},line);
+        } else if(what=="end" || what=="send") {
+            if(held)paintSeam(canvas,t.keys[i],0.1f,Rgb{10,11,13},0.7f,true);
+            // Hung up over a diamond, or lifted.
+            const bool send=what=="send";
+            const Rgb mark{98,108,128};
+            KeyInk n(canvas,t.keys[i].cx+(send ? 0.f : -2.f),t.keys[i].cy+(send ? -1.f : 1.f),26,degrees(send ? 135 : -45));
+            inkHandset(n,false).paint(mark,held);
+            if(!send)b.ink(i,4.5f,8).fill({{-4.5f,0},{0,-4.5f},{4.5f,0},{0,4.5f}}).paint(mark,held);
+        } else if(what=="enter") {
+            b.ink(i,0,2).fill({{-16,3},{-4,-3.5f},{-4,9.5f}}).fill({{-5,0.5f},{9,0.5f},{12.5f,-3},{12.5f,-10},{16,-10},{16,0},{11,5.5f},{-5,5.5f}}).paint(white,held);
+        } else if(what=="return") {
+            b.text(i,"RETURN",0,-7.5f,{11.5f,0.95f,0.8f,6,4.5f},dark,slant);
+            b.ink(i,3,8).fill({{-16,1},{-9,-3.5f},{-9,5.5f}}).fill({{-9,-1},{13,-1},{13,-5},{17,-5},{17,3.5f},{-9,3.5f}}).stroke({{-20,-3},{-24,1},{-20,5}},0.8f).paint(red,held);
+        } else if(what=="del") {
+            b.text(i,"DEL",0,second ? -7.f : -8.f,{second ? 8.8f : 11.5f,0.9f,0.84f,6,5},second ? white : dark,second ? 0 : slant);
+            b.ink(i,0,6).fill({{-11,0},{-5,-4.6f},{10,-4.6f},{10,4.6f},{-5,4.6f}}).paint(second ? teal : red,held);
+            b.ink(i,2.5f,6).stroke({{-2.6f,-2.6f},{2.6f,2.6f}},0.75f).stroke({{2.6f,-2.6f},{-2.6f,2.6f}},0.75f).paint(second ? Rgb{33,35,40} : Rgb{229,226,217},held);
+        } else if(what=="sym") {
+            b.text(i,"SYM",4.5f,-1,{8.6f,0.72f,0.78f,6,4},white,slant);
+            b.ink(i,-9.5f,0).fill({{-3.6f,-5.5f},{0.4f,-9.5f},{4.4f,-5.5f}}).fill({{-3.6f,6},{0.4f,10},{4.4f,6}})
+                .stroke({{-2.4f,-3},{1.8f,-3}},0.6f).stroke({{-2.4f,0.2f},{1.8f,0.2f}},0.6f).stroke({{-2.4f,3.4f},{1.8f,3.4f}},0.6f).paint(white,held);
+        } else if(what=="shift" || what=="alt") {
+            const bool shift=what=="shift";
+            const Rgb colour=shift ? (second ? white : dark) : second ? teal : red;
+            b.text(i,shift ? "SHIFT" : "ALT",-0.5f,second ? 4.f : 1.5f,word,colour,slant);
+            b.ink(i,second ? 7.f : 8.f,second ? -4.5f : -7.5f).fill({{-5,2},{0.5f,-2},{5.5f,2}}).paint(colour,held);
+            b.text(i,q.third,-7,-8.5f,{8.6f,1.05f,0.95f},red,slant);
+        } else if(what=="power") {
+            b.ink(i,0,0).arc(0,0,12,0,360,1.6f).stroke({{0,-6},{0,6}},1.6f).paint(Rgb{58,186,104},held);
+        } else if(what=="space") {
+            if(second)b.ink(i,-33,-3).stroke({{-7.5f,0},{2,0}},0.9f).fill({{0.5f,-4},{6.5f,0},{0.5f,4}}).stroke({{8.4f,-4.4f},{8.4f,4.4f}},0.8f).paint(teal,held);
+        } else {
+            const bool comma=what==",",stop=what==".",at=what=="@";
+            const auto& digit=at ? KeyInk::Lettering{13,0.9f,0.9f} : big;
+            if(second) {
+                b.text(i,q.main,comma || stop ? -7.f : -3.5f,comma ? 0.f : stop ? 0.f : 4.2f,comma || stop ? KeyInk::Lettering{15.5f,1.3f,0.9f} : digit,white,at ? 0 : slant);
+                const bool low=*q.second=='_',both=*q.third!=0;
+                b.text(i,q.second,low ? 6.5f : stop ? 9.f : both ? -3.f : 8.5f,low ? 0.5f : *q.second=='-' ? -9.f : *q.second=='"' ? -7.f : -8.f,mark,teal,slant);
+                b.text(i,q.third,stop ? -4.f : 7.5f,-8,stop ? KeyInk::Lettering{11,1,0.9f} : number,red,slant);
+            } else {
+                b.text(i,q.main,comma || stop ? -4.f : -6.5f,comma ? -2.f : stop ? -4.f : 0.f,comma || stop ? KeyInk::Lettering{19,1.4f,0.9f} : digit,dark,at ? 0 : slant);
+                const bool low=*q.second=='_';
+                b.text(i,q.second,9.5f,low ? -1.f : comma || *q.second=='<' || *q.second=='>' ? -7.f : -2.f,mark,red,slant);
+            }
+        }
+    });
+}
+
+void paintMessenger(Canvas& canvas,const DeviceControlProfile& profile,DeviceKeyMask pressed) {
+    paintTraced(canvas,profile,*tracedKeys(profile.style),pressed,[&](DeviceKeyMask held) {
+        const MessengerPainter b{canvas,profile,held};
+        if(profile.style==DeviceControlStyle::blackberry950 || profile.style==DeviceControlStyle::blackberry957)paintBlackberry(b);
+        else paintHiptop(b);
+    },0,0,messengerLayout(profile.style)->screen);
+}
+
 // The music keys an N95 slides out at the other end.
 static void paintN95Media(Canvas& canvas,const DeviceControlProfile& p,DeviceKeyMask pressed) {
     const bool black=p.style==DeviceControlStyle::nokiaN95BlackMedia;
@@ -16269,6 +16544,12 @@ void drawDeviceControls(SDL_Renderer* renderer, const DeviceControlProfile& prof
         case DeviceControlStyle::nokiaE90Closed:
             paintTraced(canvas,profile,pressed,[&](DeviceKeyMask held) {paintNokiaCover(canvas,profile,held);});
             break;
+        case DeviceControlStyle::blackberry950:
+        case DeviceControlStyle::blackberry957:
+        case DeviceControlStyle::hiptop1:
+        case DeviceControlStyle::hiptop1Closed:
+        case DeviceControlStyle::hiptop2:
+        case DeviceControlStyle::hiptop2Closed: paintMessenger(canvas,profile,pressed);break;
         case DeviceControlStyle::nokia6600:
         case DeviceControlStyle::nokia7610:
         case DeviceControlStyle::nokia3650:
@@ -16439,7 +16720,10 @@ void drawDeviceSidebar(SDL_Renderer* renderer, const DeviceControlProfile& profi
                 paintS60Turned(canvas,black ? DeviceControlStyle::nokiaN95Black : DeviceControlStyle::nokiaN95,pressed);
             else if(black || profile.style==DeviceControlStyle::nokiaN95Media)
                 paintTraced(canvas,profile,pressed,[&](DeviceKeyMask held) {paintN95Media(canvas,profile,held);});
-            else if(nokiaCoverLayout(profile.style)) {
+            else if(messengerLayout(profile.style)) {
+                canvas.originY=float(screenHeight*u);
+                paintMessenger(canvas,profile,pressed);
+            } else if(nokiaCoverLayout(profile.style)) {
                 canvas.originY=float(screenHeight*u);
                 paintNokiaCover(canvas,profile,0);
                 OutlineTile::clear();

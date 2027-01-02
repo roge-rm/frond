@@ -176,7 +176,7 @@ int Ncp::Connect(const std::string& server, Opened opened, Data data, Closed clo
     c.opened = std::move(opened);
     c.data = std::move(data);
     c.closed = std::move(closed);
-    if (server == rfsvName) {
+    if (server == rfsvName || server == "SYS$RFSVU") {
         ConnectByName(n, server + ".*");
     } else {
         // Register the name through the link channel: [0][serial word][name][0].

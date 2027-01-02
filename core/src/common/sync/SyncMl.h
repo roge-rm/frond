@@ -111,6 +111,9 @@ class SyncMlServer {
     // where otherwise the sync stops. Throws SyncMlRefusal if none is left, or if another phone used this scope before.
     // Set before the first Handle.
     bool separateStores{false};
+    // With separateStores: the phone has a session for each store, so one it doesn't ask for may still come. Nothing is
+    // left out for that until LeaveRest, and a session whose store can't be synced is ended in the ordinary way.
+    bool ownSessions{false};
     // With separateStores: whether a deletion on the phone deletes the record, if nobody changed it since. Off, it waits
     // and is reported. A record with changes waits either way.
     bool allowProfileDeletes{false};
@@ -123,6 +126,11 @@ class SyncMlServer {
     std::string Handle(const std::string& request);
     // Call when a reply has gone out, so a cut before the next request leaves a count by kind.
     void ReplySent();
+    // With ownSessions, once the phone has stopped: leaves out the stores that haven't been synced. A session that
+    // didn't finish is dropped.
+    void LeaveRest(const std::string& why);
+    // Changes for the phone are out, and it hasn't finished the session.
+    bool Writing() const;
     // Whether a store's session has ended and its changes are in the profile.
     bool Finished(const std::string& store) const;
     const SyncMlResult& Result() const { return result; }
@@ -134,6 +142,7 @@ class SyncMlServer {
 
    private:
     struct Session;
+    void Leave(const std::string& name, const std::string& why);
     SyncProfile& profile;
     const std::string deviceKey, scope;
     const std::vector<SyncMlStore> stores;

@@ -25,6 +25,13 @@ struct InstallAnswer {
     std::vector<bool> on;
 };
 
+// The phone's installer ended without installing it.
+struct InstallStopped : std::runtime_error {
+    InstallStopped(const std::string& why, bool refused, bool began) : std::runtime_error(why), refused(refused), began(began) {}
+    const bool refused;  // one of its questions was answered no
+    const bool began;    // it had begun to install, so some of it may be on the phone
+};
+
 class InstallClient {
    public:
     using Ask = std::function<InstallAnswer(const InstallQuestion&)>;
@@ -60,8 +67,12 @@ class InstallClient {
         for (const auto unit : wide) Append16(request, unit);
         Append16(request, 0);
         std::string product, version, why;
-        bool refused = false;
+        bool refused = false, began = false;
+        uint64_t given = 0;
+        unsigned calls = 0;
         for (auto reply = Call(start, request);;) {
+            // Ends an installer that never does. It may read the file more than once.
+            Require(++calls < 100000 + sis.size() / 64);
             Reader in{reply};
             const auto message = in.Word16();
             Bytes answer;
@@ -80,6 +91,7 @@ class InstallClient {
                 case 1: {  // wants a part of the file
                     const auto offset = in.Word32(), count = in.Word32();
                     Require(count && offset <= sis.size() && count <= sis.size() - offset);
+                    Require((given += count) <= 16 * uint64_t(sis.size()) + (1u << 20));
                     progress(offset, sis.size());
                     answer.assign(sis.begin() + std::ptrdiff_t(offset), sis.begin() + std::ptrdiff_t(offset + count));
                     function = data;
@@ -189,11 +201,13 @@ class InstallClient {
                     const auto code = in.Word16();
                     const auto value = in.Word32();
                     if (code == error && why.empty()) why = Problem(int32_t(value));
-                    if (code == failed || code == done || code == cancelled) return Result(product, code == done, refused, why);
+                    if (code == failed || code == done || code == cancelled) return Result(product, code == done, refused, began, why);
+                    // A stage of the work. With an app to replace, more questions can come after it.
+                    if (code != error) began = true;
                     break;
                 }
                 case 0x10:
-                    return Result(product, false, true, why);
+                    return Result(product, false, true, began, why);
                 case 0x11:
                 case 0x12:
                     break;
@@ -273,10 +287,10 @@ class InstallClient {
         return "The phone's installer couldn't install this file (error " + std::to_string(code) + ").";
     }
 
-    static std::string Result(const std::string& product, bool ok, bool refused, const std::string& why) {
+    static std::string Result(const std::string& product, bool ok, bool refused, bool began, const std::string& why) {
         if (ok) return product;
-        if (!why.empty()) throw std::runtime_error(why);
-        throw std::runtime_error(refused ? "The install was stopped." : "The phone's installer stopped.");
+        if (!why.empty()) throw InstallStopped(why, refused, began);
+        throw InstallStopped(refused ? "The install was stopped." : "The phone's installer stopped.", refused, began);
     }
 
     Bytes Exchange(const Bytes& request) {

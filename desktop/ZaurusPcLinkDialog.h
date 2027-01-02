@@ -13,7 +13,7 @@ class ZaurusPcLinkDialog : public QDialog {
     Q_OBJECT
  public:
     ZaurusPcLinkDialog(DesktopClient& client, QWidget* parent);
-    void browse(const QString& profileFiles = {}, bool casioFiles = false);
+    void browse(int device, const QString& profileFiles = {});
     void machineStopped();
     void pump();
     void reply(const QString& command, bool ok, const QString& code, const QString& message);
@@ -44,8 +44,8 @@ class ZaurusPcLinkDialog : public QDialog {
     Job job{Job::none};
     bool haveListing{false}, removable{false};
     bool attaching{false}, ownsCable{false};
-    bool casio{};
-    bool usesPcFiles() const { return casio || !phoneFiles.isEmpty(); }
+    bool standalone{}, nokia{}, linda{};
+    bool usesPcFiles() const { return standalone || !phoneFiles.isEmpty(); }
     QString folder, requestedFolder, phoneFiles;
     QString uploadName, uploadPath;
     QLabel *path, *status;

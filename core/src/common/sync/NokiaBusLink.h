@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <exception>
 #include <utility>
 
 #include "NokiaUsb.h"
@@ -49,15 +50,21 @@ class NokiaBusLink final : public ObexLink {
         }, result);
         // size runs to the end of the request.
         if (!sent || result.status != Status::done || !usb->zeroLengthPacket || size % usb->outPacketSize) return result;
-        Wait([&] {
-            const auto answer = port().EpOut(usb->outEndpoint & 15, data + size, 0);
-            if (answer == UsbPacketResult::Stall) return Stalled(result, "The phone stalled OBEX transmit.");
-            return answer == UsbPacketResult::Ack;
-        }, result);
+        // The phone may have the whole request, so what step throws here waits for Receive.
+        try {
+            Wait([&] {
+                const auto answer = port().EpOut(usb->outEndpoint & 15, data + size, 0);
+                if (answer == UsbPacketResult::Stall) return Stalled(result, "The phone stalled OBEX transmit.");
+                return answer == UsbPacketResult::Ack;
+            }, result);
+        } catch (...) {
+            stopped = std::current_exception();
+        }
         return result;
     }
 
     Transfer Receive(uint8_t* data, size_t capacity, unsigned) override {
+        if (stopped) std::rethrow_exception(std::exchange(stopped, nullptr));
         Transfer result;
         // The guest runs between packets. One limit covers the whole reply, with its zero length packets.
         Wait([&] {
@@ -91,6 +98,7 @@ class NokiaBusLink final : public ObexLink {
     int selection = 0;
     unsigned receivePolls = 0;
     bool quick = false;
+    std::exception_ptr stopped;
     std::atomic<bool> cancelled{false};
 
     static bool Stalled(Transfer& result, const char* text) {

@@ -4,8 +4,9 @@
 #include <string>
 #include <vector>
 
-// What a connected phone has said about itself. Plain data, filled by IdentifyObex and DiscoverStoresByStartingSync.
-// Nothing here is guessed from a model name. Start with an empty one for each connection.
+// What a connected phone has said about itself. Plain data, filled by IdentifyObex and DiscoverStoresByStartingSync, or
+// IdentifyMRouter and a sync for the Sony Ericssons. Nothing here is guessed from a model name. Start with an empty one
+// for each connection.
 
 namespace frondSync {
 
@@ -25,7 +26,7 @@ struct PhoneStore {
 };
 
 struct PhoneCapabilities {
-    Known sync{}, files{}; // never no, as each of its services only speaks for itself
+    Known sync{}, files{}; // over OBEX never no, as each service only speaks for itself
     Known stores{};        // yes once the phone has answered for storeList. It may have others
     std::vector<PhoneStore> storeList;
     // No phone says these yet, so they stay unknown until they're tried.
@@ -37,7 +38,7 @@ struct PhoneIdentity {
     // Either is often the IMEI, so keep them private. They can differ, so pair by one of them only.
     std::string serial;                 // from the files service's capability object
     std::string deviceId;               // from DevInf
-    std::vector<std::string> services;  // the OBEX targets the phone lists, as it writes them
+    std::vector<std::string> services;  // the OBEX targets or mRouter services the phone lists, as it writes them
     PhoneCapabilities can;
 };
 

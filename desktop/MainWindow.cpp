@@ -4354,7 +4354,9 @@ void MainWindow::refresh() {
             state.wifiSecurity = runningPreferences.wifiSecurity;
         }
     }
-    state.pcLinkUse = !nokiaLinkJob.isEmpty() ? tr("PC Link in use")
+    const bool lindaSerial = frondFirmware::isLinda(runningDevice) && runningPreferences.serial != "off";
+    state.pcLinkUse = lindaSerial ? tr("Serial port in use")
+                    : !nokiaLinkJob.isEmpty() ? tr("PC Link in use")
                     : deviceTypeIsSpitz5(int(runningDevice)) && zaurusUsbDriveAttached ? tr("USB flash drive inserted")
                     : zaurusUsbCableAttached ? tr("USB cable connected") : QString();
     const bool runningPoodle = deviceTypeIsPoodle5(int(runningDevice));
@@ -4899,6 +4901,7 @@ void MainWindow::afterCradle() {
     if (deviceTypeIsJornada5(int(runningDevice)) && send("hp-pc-card")) return;
     if (frondFirmware::isGeofox(runningDevice) && send("geofox-modem-state")) return;
     send(frondFirmware::profile(runningDevice).frontend.holdPresent ? "hold-state" :
+         frondFirmware::isNokiaGeosMmc(runningDevice) ? "sd-state" :
          storageSupported() ? cardCommand("state", 0) :
          frondFirmware::hasCompactFlash(runningDevice) ? "cf-state" : "network-state");
 }
@@ -5097,7 +5100,8 @@ void MainWindow::barChosen(runningRules::Id id) {
         case Id::FullScreen: toggleFullScreen(); break;
         case Id::SyncManager: showSyncManager(); break;
         case Id::PcLink:
-            if (!nokiaLinkJob.isEmpty()) break;
+            if (!nokiaLinkJob.isEmpty() || (frondFirmware::isLinda(runningDevice) &&
+                (!client.available() || stopping || runningPreferences.serial != "off"))) break;
             if (frondFirmware::isNokiaGeos(runningDevice)) {
                 QMessageBox choices(this);
                 choices.setWindowTitle(tr("PC Link"));
@@ -5105,11 +5109,8 @@ void MainWindow::barChosen(runningRules::Id id) {
                 auto* share = choices.addButton(tr("Share a file over PC Link…"), QMessageBox::ActionRole);
                 auto* disconnect = choices.addButton(tr("Disconnect PC Link file share"), QMessageBox::ActionRole);
                 auto* backup = choices.addButton(tr("Back up over PC Link…"), QMessageBox::ActionRole);
-                QAbstractButton* restore = nullptr;
-                const auto type = DeviceType5(runningDevice);
-                if (type == deviceTypeNokia9000 || type == deviceTypeNokia9000i) {
-                    restore = choices.addButton(tr("Restore over PC Link…"), QMessageBox::ActionRole);
-                }
+                auto* restore = choices.addButton(tr("Restore over PC Link…"), QMessageBox::ActionRole);
+                restore->setEnabled(!frondFirmware::isNokiaGeosMmc(runningDevice) || (sdKnown && !cardPresent));
                 choices.addButton(QMessageBox::Cancel);
                 choices.exec();
                 if (choices.clickedButton() == share) {
@@ -5120,7 +5121,7 @@ void MainWindow::barChosen(runningRules::Id id) {
                 } else if (choices.clickedButton() == backup) {
                     const auto path = outputFile(tr("Back up Nokia"), tr("ZIP archives (*.zip)"), "Nokia.zip");
                     if (!path.isEmpty()) send("geos-pccom-backup", path);
-                } else if (restore && choices.clickedButton() == restore) {
+                } else if (choices.clickedButton() == restore) {
                     const auto path = QFileDialog::getOpenFileName(this, tr("Open Nokia backup"), {}, tr("ZIP archives (*.zip)"));
                     if (!path.isEmpty() && QMessageBox::question(this, tr("Restore Nokia"),
                             tr("Replace the selected data on the Nokia with data from this backup?"),
@@ -5128,7 +5129,7 @@ void MainWindow::barChosen(runningRules::Id id) {
                         send("geos-pccom-restore", path);
                 }
             } else {
-                zaurusPcLink->browse({}, int(runningDevice) == deviceTypeCasioBe300);
+                zaurusPcLink->browse(int(runningDevice));
             }
             break;
         case Id::Network: break;
@@ -6893,9 +6894,10 @@ void MainWindow::showSyncManager() {
             startSync();
         });
         connect(syncWindow, &SyncWindow::phoneFilesRequested, this, [this](const QString& folder) {
-            if (!client.available() || stopping || !frondFirmware::isRita(runningDevice)) return;
+            if (!client.available() || stopping || folder.isEmpty() ||
+                frondDesktopSync::protocol(runningDevice) != frondDesktopSync::Protocol::pcLink) return;
             syncWindow->hide();
-            zaurusPcLink->browse(folder);
+            zaurusPcLink->browse(int(runningDevice), folder);
         });
     }
     syncWindow->machineNames.clear();
@@ -6918,7 +6920,7 @@ void MainWindow::showSyncManager() {
                               : protocol == frondDesktopSync::Protocol::geos       ? "geos"
                               : protocol == frondDesktopSync::Protocol::pcLink     ? "symbian"
                                                                                    : "",
-                              frondFirmware::isRita(runningDevice));
+                              protocol == frondDesktopSync::Protocol::pcLink);
     syncWindow->setPcLinkBusy(!nokiaLinkJob.isEmpty());
     syncWindow->show();
     syncWindow->refresh();
