@@ -72,7 +72,7 @@ enum class DeviceArt { none, tx, e2, zire72, m515, iiix, tg50, zodiac, hpIpaq210
                                 nokia6630, nokia6680, nokiaN70, nokiaN72, nokiaN90, nokiaE61, nokiaN90Closed,
                                 nokiaN93, nokiaN93Twist, nokiaN95, nokiaN95Black, nokiaN95Media, nokiaN95BlackMedia, nokiaN93Closed, zaurusB500,
                                 zaurus5600,
-                                blackberry950, blackberry957 };
+                                blackberry950, blackberry957, hiptop1, hiptop1Closed, hiptop2, hiptop2Closed };
 // Settings and peripherals a device supports; the desktop and core gate on these.
 // backgroundPanel: the device menu keeps the machine running without drawing and fences its audio.
 // modem: a Hayes modem for the serial port, snap-on on the Palms and on the serial cable on the Psions (the core's
