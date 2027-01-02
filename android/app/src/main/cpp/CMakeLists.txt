@@ -307,6 +307,26 @@ if(FROND_JIT_DIFFERENTIAL AND TARGET dynarmic)
     add_executable(p900-boot-probe "${FROND_DEV}/tools/p900-boot-probe.cpp")
     target_compile_options(p900-boot-probe PRIVATE -O2 -g)
     target_link_libraries(p900-boot-probe PRIVATE frondcore log z)
+    # Generate the CE card program with the same host tools as the desktop web probe.
+    set(be300_web "${CMAKE_CURRENT_BINARY_DIR}/be300-web")
+    add_custom_command(OUTPUT "${be300_web}/guest.h"
+        COMMAND make "BE300_WEB=${be300_web}" "${be300_web}/guest.h"
+        WORKING_DIRECTORY "${FROND_REPO}"
+        DEPENDS "${FROND_DEV}/tools/be300-web/open.c" "${FROND_DEV}/tools/be300-dump/imports.S"
+                "${FROND_DEV}/tools/be300-dump/dump.ld" "${FROND_DEV}/tools/be300-dump/pe.py" "${FROND_DEV}/dev.mk"
+        VERBATIM)
+    add_executable(be300-boot-probe "${FROND_DEV}/tools/be300-boot-probe.cpp")
+    add_executable(be300-web-probe "${FROND_DEV}/tools/be300-web/probe.cpp" "${be300_web}/guest.h")
+    target_include_directories(be300-web-probe PRIVATE "${be300_web}")
+    # Match the desktop probe, which runs the MIPS dispatcher without Dynarmic.
+    target_compile_options(be300-web-probe PRIVATE -UFROND_DYNARMIC)
+    target_compile_definitions(be300-web-probe PRIVATE FROND_MIPS_COMPACT=1 FROND_MIPS_MAPS=1
+        FROND_MIPS_DISPATCH FROND_MIPS_MASK_ROM FROND_MIPS_DISPATCH_LOOP)
+    foreach(probe be300-boot-probe be300-web-probe)
+        target_include_directories(${probe} PRIVATE "${FROND_CORE}/src/mips")
+        target_compile_options(${probe} PRIVATE -O2 -g)
+        target_link_libraries(${probe} PRIVATE frondcore log z)
+    endforeach()
     add_executable(nokia-9300-boot-probe "${FROND_DEV}/tools/nokia-9300-boot-probe.cpp")
     target_compile_options(nokia-9300-boot-probe PRIVATE -O2 -g)
     target_link_libraries(nokia-9300-boot-probe PRIVATE frondcore log z)
