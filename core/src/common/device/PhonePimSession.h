@@ -126,11 +126,7 @@ class PhonePimSession : public Session {
             control.decide || control.decideMatch || control.decideRemovals)
             return {{ErrorCode::unsupported, {}, 0, true, "Use the phone's assigned sync settings."}};
         if (stores.use.empty()) {
-            if (separate) {
-                SyncMlResult result;
-                SyncMlServer::AddLeftOut(profile, key, scope, {}, r.decisions, result);
-                Took(result);
-            }
+            TakeLeftOut(r);
             return {{ErrorCode::unsupported, {}, 0, true, "The phone has no store Frond can sync." + Reasons(stores.left)}};
         }
         left = stores.left;
@@ -148,7 +144,10 @@ class PhonePimSession : public Session {
             }
             report.receipts.push_back(receipt);
         }
-        if (!enabled) return {{}, std::move(report)};
+        if (!enabled) {
+            TakeLeftOut(r);
+            return {{}, std::move(report)};
+        }
         if ((control.beforeFirstWrite && !control.beforeFirstWrite(nullptr)) || Cancelled())
             return {{ErrorCode::cancelled}};
         for (const auto& receipt : report.receipts) {
@@ -227,6 +226,13 @@ class PhonePimSession : public Session {
         return {{}, std::move(report)};
     }
 
+    // What waits when nothing is synced.
+    void TakeLeftOut(const SyncRequest& r) {
+        if (!separate) return;
+        frondSync::SyncMlResult result;
+        frondSync::SyncMlServer::AddLeftOut(profile, key, scope, {}, r.decisions, result);
+        Took(result);
+    }
     void Took(const frondSync::SyncMlResult& result) {
         waiting = result.waiting;
         compareAll = result.compareAll;

@@ -816,7 +816,7 @@ struct SyncMlServer::Session {
                                                        : Why::deleted;
                 ++(why == Why::missing || (why == Why::edited && allowDeletes) ? detail.deferred : detail.skipped);
                 Wait(s, why, KeptChange(s, r, row->second), PhoneId(row->second), row->second.baseHash, why == Why::missing && !whole);
-                if (!whole && !s.unsure.all && s.unsure.Has(r.id)) s.nextUnsure.ids.insert(r.id);
+                if (!whole && s.unsure.Has(r.id)) s.nextUnsure.ids.insert(r.id);
                 continue;
             }
             if (separate && !whole && s.unsure.Has(r.id)) {
