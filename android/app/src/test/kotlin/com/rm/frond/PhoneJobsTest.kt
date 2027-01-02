@@ -22,6 +22,18 @@ class PhoneJobsTest {
 
     @Test fun writesAnswers() = assertEquals("yes 101", PhoneJobs.chosen(listOf(true, false, true)))
 
+    @Test fun phoneFilesUseOnlyTheProvedLinks() {
+        val phones = Device.entries.mapNotNull { device ->
+            PhoneFileLink.forDevice(device)?.let { device.id to it }
+        }.toMap()
+        assertEquals(setOf("nokia-9300", "nokia-9300i", "nokia-9500"),
+            phones.filterValues { it == PhoneFileLink.NOKIA_USB && !it.canDeleteFolders }.keys)
+        assertEquals(setOf("sonyericsson-p800", "sonyericsson-p900", "sonyericsson-p910"),
+            phones.filterValues { it == PhoneFileLink.MROUTER && it.canDeleteFolders }.keys)
+        assertEquals(6, phones.size)
+        for (id in phones.keys) assertEquals(SyncProtocol.PC_LINK, SyncProtocol.forDevice(checkNotNull(Device.byId(id))))
+    }
+
     @Test fun onlyTheSonyEricssonPhonesHaveThem() {
         val phones = Device.entries.filter { it.rita }
         assertEquals(3, phones.size)

@@ -13,6 +13,7 @@
 
 #include "ConSvrSync.h"
 #include "NokiaSync.h"
+#include "PhoneInstallStatus.h"
 #include "SyncManager.h"
 #include "SyncMl.h"
 #include "SyncStore.h"
@@ -168,6 +169,7 @@ class PhoneSync {
         for (const auto& item : profile.PendingInstalls(key)) {
             if (item.target != "sis") continue;
             SyncManager::Get().Update([](SyncStatus& s) { s.stage = "install"; });
+            PhoneInstallStatus status;
             bool stopped = false;
             const auto step = [&] {
                 stopped = true;
@@ -178,6 +180,7 @@ class PhoneSync {
                 if (!ask) return InstallAnswer{};
                 stopped = true;
                 auto answer = ask(q);
+                status.Answer(q, answer);
                 stopped = false;
                 return answer;
             };
@@ -197,10 +200,13 @@ class PhoneSync {
                 ok = true;
                 installed += (installed.empty() ? "Installed " : ", ") + (product.empty() ? item.fileName : product);
             } catch (const std::exception& e) {
+                message = status.Failure(e);
+                if (status.uncertain) {
+                    if (!profile.FinishInstall(item.id, false, message))
+                        message += " Couldn't update the install queue. Check it before syncing again.";
+                    throw std::runtime_error(item.fileName + ": " + message);
+                }
                 if (stopped) throw;
-                message = e.what();
-                // An installer that stopped leaves the phone's service unusable.
-                if (message == "The phone's install connection closed.") message = "The phone's installer stopped. Restart the phone and try again.";
                 failed += (failed.empty() ? "" : " ") + item.fileName + ": " + message;
             }
             profile.FinishInstall(item.id, ok, message);

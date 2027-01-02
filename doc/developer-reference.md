@@ -563,6 +563,10 @@ Start the native core with `--pc-link-cable`, or attach the cable through the co
 
 When reopening a connected save, pass `--pc-link-cable` to attach the cable and let the phone register again. The `pc-link` event reports changes to the link state. File commands take paths such as `C:/Documents/example.jpg`. The `file-progress` event keeps the control request open during a transfer.
 
+### Nokia 9210 and 9210i cable
+
+Leave the serial port free. Use `pc-files-list`, `pc-files-get`, `pc-files-put` and `pc-files-delete` with the phone paths above. The only drive is `C:`. Each command opens and releases its own cable connection. An incomplete listing returns an error. Send files under new names and delete individual files only.
+
 ### Casio BE-300 PC Connect
 
 Use the file commands above with hex UTF-8 paths. An empty `pc-files-list` returns the single drive `C:`. Listing `C:/` opens the USB dock and shows the CE root, including `C:/Storage Card` when mounted. Another dock user gets `busy`. The dock disconnects after four idle guest seconds and reconnects on the next file operation.
@@ -616,6 +620,8 @@ Pass the stock `.c01` file with `--device nokia-9300` for 05.22, or `--device no
 Pass the E90’s `.c00` file with `--device nokia-e90`, and its language pack and user disk with the same two options.
 
 Send `fold` with `open` or `closed` to change views. With no argument it reports the current view. The `fold` event reports a change. Use `pc-link-mode` and `pc-link-state` for the USB cable. `nokia-pc-files` returns the PC Suite root drive listing as XML. `phone-sync` uses the assigned Sync Manager profile and exchanges PIM data over USB OBEX.
+
+Wait for `connected` before sending file commands. Use `pc-files-list`, `pc-files-get`, `pc-files-put`, `pc-files-put-replace`, `pc-files-mkdir` and `pc-files-delete` with the same arguments as on the P-series. An empty path lists the drives. Delete only works on individual files because the phone may hide some of a folder’s contents.
 
 ### Psion PLP
 

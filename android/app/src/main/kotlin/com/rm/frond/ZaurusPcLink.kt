@@ -21,6 +21,34 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 
+// Nokia USB can delete a folder with hidden files the phone left out of the listing.
+internal enum class PhoneFileLink(val canDeleteFolders: Boolean) {
+    MROUTER(true), NOKIA_USB(false);
+
+    companion object {
+        fun forDevice(device: Device): PhoneFileLink? = when {
+            device.rita -> MROUTER
+            device.nokiaS80 -> NOKIA_USB
+            else -> null
+        }
+    }
+}
+
+// These devices open Files directly, without a Sync Manager profile.
+internal enum class DirectFileLink(val canReplace: Boolean) {
+    CASIO(true), NOKIA_PLP(false);
+
+    fun available(serial: String) = this != NOKIA_PLP || serial == InfraredChoice.OFF
+
+    companion object {
+        fun forDevice(device: Device): DirectFileLink? = when {
+            device.id == "casio-be300" -> CASIO
+            device.linda -> NOKIA_PLP
+            else -> null
+        }
+    }
+}
+
 internal class ZaurusPcLink(
     private val host: ModelHost,
     private val link: ControlLink,
@@ -29,7 +57,8 @@ internal class ZaurusPcLink(
     private val onClose: () -> Unit,
     private val notify: (String) -> Unit,
     private val profileFiles: File? = null,
-    val casio: Boolean = false,
+    private val directLink: DirectFileLink? = null,
+    private val phoneLink: PhoneFileLink? = null,
 ) {
     data class Entry(val name: String, val directory: Boolean)
     private data class Download(val file: File, val name: String, val picking: Boolean = false)
@@ -49,9 +78,12 @@ internal class ZaurusPcLink(
     val saveName get() = download?.takeUnless { it.picking }?.name
     val idle get() = operation == null && download == null && !closing
     private var removable by mutableStateOf(false)
-    val phone get() = profileFiles != null
-    private val usesPcFiles get() = casio || phone
+    val phone get() = phoneLink != null
+    val direct get() = directLink != null
+    val canReplace get() = directLink?.canReplace != false
+    private val usesPcFiles get() = direct || phone
     val canChange get() = idle && usesPcFiles && folder.isNotEmpty() && !folder.startsWith("Z:")
+    fun canDelete(entry: Entry) = canChange && (!entry.directory || phoneLink?.canDeleteFolders == true)
     val choosingCard get() = removable && folder.isEmpty()
     val canSend get() = idle && entries != null && if (usesPcFiles) canChange else !choosingCard
     val pathLabel: String
@@ -131,6 +163,7 @@ internal class ZaurusPcLink(
             }
             when (clash) {
                 CardFiles.Clash.REPLACE -> {
+                    if (!canReplace) return null
                     phoneJob("put-replace", argument)
                     return target
                 }
@@ -159,17 +192,21 @@ internal class ZaurusPcLink(
     }
 
     fun makeFolder(name: String) = work("Making folder") {
+        if (!phone) return@work
         if (!validName(name)) throw IOException("Enter a folder name.")
         connect()
         phoneJob("mkdir", ControlLink.encode("$folder/$name"))
         list(folder)
     }
 
-    fun delete(entry: Entry) = work("Deleting") {
-        connect()
-        val path = "$folder/${entry.name}" + if (entry.directory) "/" else ""
-        phoneJob("delete", ControlLink.encode(path))
-        list(folder)
+    fun delete(entry: Entry) {
+        if (!canDelete(entry)) return
+        work("Deleting") {
+            connect()
+            val path = "$folder/${entry.name}" + if (entry.directory) "/" else ""
+            phoneJob("delete", ControlLink.encode(path))
+            list(folder)
+        }
     }
 
     fun startSave(): String? {
@@ -249,7 +286,7 @@ internal class ZaurusPcLink(
         // Recheck the cable after a guest reset. The reply can race with cancellation.
         try {
             if (!attached && pauseAudio) holdSound()
-            if (casio) {
+            if (direct) {
                 attached = true
                 return
             }
@@ -272,7 +309,8 @@ internal class ZaurusPcLink(
             }
             removable = reply.message == "removable"
             if (usesPcFiles && reply.message == "waiting") {
-                operation = "Waiting for PC connect mode"
+                val nokia = phoneLink == PhoneFileLink.NOKIA_USB
+                operation = if (nokia) "Waiting for USB" else "Waiting for PC connect mode"
                 val deadline = System.nanoTime() + 60_000_000_000L
                 while (true) {
                     delay(250)
@@ -281,7 +319,7 @@ internal class ZaurusPcLink(
                     if (state.message == "off") ownsCable = false
                     if (state.message == "connected") break
                     if (System.nanoTime() >= deadline || state.message == "off")
-                        throw IOException("Connect the phone in PC connect mode.")
+                        throw IOException(if (nokia) "The USB connection timed out." else "Connect the phone in PC connect mode.")
                 }
             }
         } catch (e: Exception) {
@@ -304,7 +342,7 @@ internal class ZaurusPcLink(
         val sound = pausedSound
         if (!attached && sound == null) return
         withContext(NonCancellable + Dispatchers.IO) {
-            if (casio && attached) link.request("pc-files-close", timeoutSeconds = 10)
+            if (direct && attached) link.request("pc-files-close", timeoutSeconds = 10)
             if (ownsCable) link.request("pc-link-mode", "off", timeoutSeconds = 20)
             if (attached && !usesPcFiles) link.request("zaurus-pc-link-close", timeoutSeconds = 10)
             if (sound != null) {
@@ -333,8 +371,10 @@ internal class ZaurusPcLink(
             }
         }
         folder = path
-        entries = listed.filter { validName(it.name) }
-            .sortedWith(compareByDescending<Entry> { it.directory }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+        entries = listed.filter {
+            validName(it.name) && (directLink != DirectFileLink.NOKIA_PLP || path.isNotEmpty() ||
+                it.directory && it.name == "C:")
+        }.sortedWith(compareByDescending<Entry> { it.directory }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
     }
 
     private suspend fun zaurusTransfer(direction: String, name: String, file: File) {

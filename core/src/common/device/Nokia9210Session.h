@@ -65,6 +65,9 @@ class Nokia9210Session final : public Session {
 
     static Error Failure(ErrorCode code, int32_t native = 0) {
         return {code, {}, native, true, code == ErrorCode::cancelled ? "Cancelled." :
+            code == ErrorCode::alreadyExists ? "That name is already taken." :
+            code == ErrorCode::busy ? "The Nokia file service is busy." :
+            code == ErrorCode::notFound ? "The file or folder wasn't found." :
             code == ErrorCode::timedOut ? "The Nokia cable timed out." :
             code == ErrorCode::refused ? "The Nokia refused this request." :
             "The Nokia file service could not complete the request."};
@@ -123,6 +126,7 @@ class Nokia9210Session final : public Session {
         return Failure(status == errDisconnected ? ErrorCode::disconnected :
             status == errNotFound || status == errPathNotFound ? ErrorCode::notFound :
             status == errAlreadyExists ? ErrorCode::alreadyExists :
+            status == errInUse || status == -16 ? ErrorCode::busy :
             status == errAccessDenied ? ErrorCode::refused :
             status == errCorrupt ? ErrorCode::badData : ErrorCode::failed, status);
     }
@@ -190,6 +194,20 @@ class Nokia9210Session final : public Session {
             error = {ErrorCode::incomplete, p.path, 0, true, "Some file names could not be read."};
         if (!error.ok() && !entries.empty()) error.code = ErrorCode::incomplete;
         return {error, std::move(entries)};
+    }
+
+    Result<Entry> DoStat(const Path& p) override {
+        std::string name;
+        if (p.path == "/" || !PathOnC(p, name)) return {Failure(ErrorCode::refused)};
+        const auto slash = p.path.rfind('/');
+        Path parent = p;
+        parent.path.resize(std::max<size_t>(slash, 1));
+        const auto listing = DoList(parent);
+        if (!listing.ok()) return {listing.error};
+        const auto leaf = p.path.substr(slash + 1);
+        for (const auto& entry : listing.value)
+            if (entry.name == leaf) return {{}, entry};
+        return {Failure(ErrorCode::notFound)};
     }
 
     Result<uint64_t> DoRead(const Path& p, const Sink& sink) override {

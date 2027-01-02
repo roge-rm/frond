@@ -52,7 +52,9 @@ enum class DeviceControlStyle { tx, e2, zire72, m515, iiix, tg50, zodiac, ipaq21
                                 jornada820, newtonMp2x00, collie, tosa, a300, nokia6600, nokia7610, nokia3650, nokia7650,
                                 nokia6630, nokia6680, nokiaN70, nokiaN72, nokiaN90, nokiaE61,
                                 nokiaN93, nokiaN93Twist, nokiaN95, nokiaN95Black, nokiaN95Media, nokiaN95BlackMedia, zaurusB500, zaurus5600,
-                                nr70v, nr70Tablet, nr70vTablet };
+                                nr70v, nr70Tablet, nr70vTablet,
+                                 blackberry950, blackberry957, hiptop1, hiptop1Closed, hiptop2, hiptop2Closed,
+                                 aximX50, aximX3, aximX3i, aximX5 };
 // Parts of a strip that can be hidden: the TG50's and h4350's keyboards and the TG50's side tab. A device with two
 // arrangements, like the Zodiac, puts its keys under the screen (below) or in panels either side of
 // it (around), and only the current arrangement's keys are shown.
@@ -341,6 +343,11 @@ constexpr KeyId mobilePro450Key(int n) { return KeyId(keyIdGeofoxKeyboard + n); 
 constexpr int mobilePro450KeyCount=61;
 constexpr KeyId veloKey(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
 constexpr int veloKeyCount=62;
+// BlackBerry 950 and 957 keyboard key n from the top left, and the Hiptops' with their other keys from hiptopMenu up.
+// Placeholders until a board maps them.
+constexpr KeyId blackberryKey(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
+constexpr KeyId hiptopKey(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
+constexpr int hiptopMenu=50, hiptopJump=51, hiptopCancel=52, hiptopEnd=53, hiptopSend=54;
 constexpr KeyId emateKey(int n) { return KeyId(keyIdGeofoxKeyboard + n); }
 constexpr int emateKeyCount=77;
 // Sony Ericsson P800, P900 and P910 flip key n (0 OK, 1 the flip's Back, 2 C, 3 Menu, then 1 to 9,
@@ -1152,6 +1159,31 @@ inline const DeviceControlProfile& aximX51vControls() {
     };
     static const DeviceControlProfile profile{480,aximX51vStripHeight,keys,std::size(keys),{181,49,118,102},46,{213,86,54,28},
                                               DeviceControlStyle::aximX51v,0.5f,1,0};
+    return profile;
+}
+// The Axim's face and body as the painter takes them, in strip units. side is how far the glass runs past the strip's
+// sides and body how far the silver does.
+struct AximFace {int side, body, bodyCorner, cornerW, cornerH, faceBottom, bodyBottom, bulge; float mark;};
+constexpr AximFace aximX51vFace{0,51,113,75,110,aximX51vFaceBottom,aximX51vBodyBottom,14,21};
+// Dell Axim X50 and X51 under their 240x320 LCD, 2 units per pixel. They have the X50v's and X51v's case and keys with
+// a 3.5 inch LCD in place of the 3.7 inch one, so beside the LCD everything is 1.057 times bigger and the glass is 14
+// units wider than the LCD each side. Checked against straight-on photos of an X51.
+constexpr AximFace aximX50Face{14,68,119,79,116,164,200,15,22};
+constexpr int aximX50StripHeight=202;
+inline const DeviceControlProfile& aximX50Controls() {
+    static const DeviceButton keys[] = {
+        {keyIdHard1, {18,57,46,46}, "Calendar", DeviceControlIcon::calendarGrid, 23},
+        {keyIdHard2, {103,57,46,46}, "Contacts", DeviceControlIcon::contacts, 23},
+        {keyIdHard3, {331,57,46,46}, "Inbox", DeviceControlIcon::inbox, 23},
+        {keyIdHard4, {416,57,46,46}, "Home", DeviceControlIcon::home, 23},
+        {keyIdUp, {177,52,126,54}, "Up", DeviceControlIcon::up},
+        {keyIdDown, {177,106,126,54}, "Down", DeviceControlIcon::down},
+        {keyIdLeft, {177,52,63,108}, "Left", DeviceControlIcon::left},
+        {keyIdRight, {240,52,63,108}, "Right", DeviceControlIcon::right},
+        {keyIdSelect, {211,91,58,30}, "Select", DeviceControlIcon::select},
+    };
+    static const DeviceControlProfile profile{480,aximX50StripHeight,keys,std::size(keys),{177,52,126,108},49,{211,91,58,30},
+                                              DeviceControlStyle::aximX50,0.5f,2,0};
     return profile;
 }
 // HP Jornada 720 and 728 under the 640x240 screen, 1 unit per pixel: the lid's edge and the
@@ -4309,17 +4341,19 @@ inline const NokiaCoverLayout* nokiaCoverLayout(DeviceControlStyle s) {
     }
 }
 // Pocket PCs under a 240-wide screen, two strip units per pixel, drawn from traced keys: the Compaq iPAQ H3600, H3700
-// and H3800, the HP Jornada 545 and 548, the Casio EM-500, E-700 and E-55 and the Philips Nino. The Casio A-51's
-// keyboard is one unit per pixel.
+// and H3800, the HP Jornada 545 and 548, the Casio EM-500, E-700 and E-55, the Philips Nino and the Dell Axim X3, X3i,
+// X30 and X5. The Casio A-51's keyboard is one unit per pixel.
 struct PocketPcLayout {
     std::vector<DeviceButton> buttons;
     TracedKeys traced;
     DeviceControlProfile profile{};
     // The body's parts: the front, the dish round each of the four app keys, then the iPAQs' hollow round the joypad
     // and its bevel and face. The Casios have a metal piece under each key, one joining the lower two, the groove round
-    // each, the ring round the controller and the dark plate over a silver front. The A-51 has its keyboard's well.
+    // each, the ring round the controller and the dark plate over a silver front. The A-51 has its keyboard's well. The
+    // Axims have the five-way's dish after the four keys', then each key's face inside its polished ring.
     static constexpr int front=0, dishes=1, hollow=5, bevel=6, face=7;
     static constexpr int metal=1, groove=3, ring=5, plate=6, well=1;
+    static constexpr int dish=5, faces=6, edgeKeys=10;
 
     explicit PocketPcLayout(DeviceControlStyle style) {
         using S=DeviceControlStyle;
@@ -4361,6 +4395,59 @@ struct PocketPcLayout {
         }
         if(style==S::casioA51) {
             casioA51();
+            return;
+        }
+        if(style==S::aximX3 || style==S::aximX3i) {
+            // The body is 1.39 times the screen's width, so the strip is the body's: 0.72 of a unit per half pixel. From
+            // the middle out and down from the print under the screen.
+            constexpr float k=0.72f;
+            const KeyTrace q{k,0,c,0,k,-64*k};
+            front({{c,137.5f},{480,132.5f,33}});
+            static const char* const names[]={"Calendar","Contacts","Inbox","Home"};
+            constexpr I icons[]={I::calendarGrid,I::contacts,I::inbox,I::home};
+            constexpr float x[]={-220,-131,131,220},row=152;
+            for(int i=0;i<4;++i)add(KeyId(keyIdHard1+i),names[i],icons[i],q.circle(x[i],row,31.5f*k));
+            // Half a key runs off each side, its touch area up to the window's edge.
+            auto half=[&](float from) {return m.outline({{from,45.8f,0},{36,45.8f,5},{36,81,5},{from,81,0}},18,63.4f);};
+            add(keyIdVoice,"Record",I::legend,half(0));
+            add(keyIdWireless,style==S::aximX3 ? "Media Player" : "Wireless",I::legend,keyMirrored(half(0),c));
+            // Nearly a pill: flat for the middle third, then round ends.
+            auto five=[&](float w,float h) {
+                KeyCurve half;
+                for(int i=0;i<=16;++i) {
+                    const float a=i*0.19634954f;
+                    half.push_back({w*(0.3f+0.7f*std::sin(a)),row-h*std::cos(a)});
+                }
+                return q.outline(keyBothSides(half,0),0,row);
+            };
+            for(float at:x)t.body.push_back(q.circle(at,row,37.5f*k));
+            t.body.push_back(five(79.5f,59));
+            for(float at:x)t.body.push_back(q.circle(at,row,26*k));
+            t.body.push_back(half(-30));
+            t.body.push_back(keyMirrored(half(-30),c));
+            t.nav=five(72.8f,53.5f);
+            t.select=q.outline({{-42,row-21,15},{42,row-21,15},{42,row+21,15},{-42,row+21,15}},0,row);
+            joypad(c,t.nav.cy,t.nav.x1-c,21*k,"Select",41,27);
+            finish(140);
+            return;
+        }
+        if(style==S::aximX5) {
+            // 0.79 of a unit per half pixel, as the body is wider than the screen. Its sides taper to the foot, where the
+            // real one runs on for another 90 half pixels under the five-way.
+            constexpr float k=0.79f;
+            const KeyTrace q{k,0,c,0,k,-56*k};
+            front({{c,187.5f},{449,184,42},{463,125},{469,100},{475,68},{479.5f,35},{484,0},{492,-60,0}});
+            static const char* const names[]={"Calendar","Contacts","Inbox","Home"};
+            constexpr I icons[]={I::calendarGrid,I::contacts,I::inbox,I::home};
+            constexpr float x[]={-220,-139,139,220},y[]={119,154,154,119},middle=175;
+            for(int i=0;i<4;++i)add(KeyId(keyIdHard1+i),names[i],icons[i],q.circle(x[i],y[i],33.5f*k));
+            for(int i=0;i<4;++i)t.body.push_back(q.circle(x[i],y[i],40*k));
+            t.body.push_back(q.circle(0,middle,88*k));
+            for(int i=0;i<4;++i)t.body.push_back(q.circle(x[i],y[i],26*k));
+            t.nav=q.circle(0,middle,85*k);
+            t.select=q.circle(0,middle,52.5f*k);
+            joypad(c,t.nav.cy,85*k,52.5f*k,"Select",52,52);
+            finish(190);
             return;
         }
         if(style==S::casioEm500 || style==S::casioE700 || style==S::casioE55) {
@@ -4412,14 +4499,16 @@ struct PocketPcLayout {
         traced.keys.push_back(o);
         buttons.push_back({key,o.bounds(),label,icon});
     }
-    void joypad(float x, float y, float reach, float inner, const char* middle) {
+    // far and tall are how far the direction marks sit from its middle, far 0 for the usual share of its reach.
+    void joypad(float x, float y, float reach, float inner, const char* middle, int far=0, int tall=43) {
         auto& t=traced;
         using I=DeviceControlIcon;
         const KeyId parts[5]={keyIdUp,keyIdDown,keyIdLeft,keyIdRight,keyIdSelect};
         const char* const names[5]={"Up","Down","Left","Right",middle};
         const I icons[5]={I::up,I::down,I::left,I::right,I::select};
-        const int cx=int(x),cy=int(y),far=int(reach*0.62f);
-        const SDL_Rect places[5]={{cx-10,cy-48,20,10},{cx-10,cy+38,20,10},{cx-far-10,cy-10,20,20},{cx+far-10,cy-10,20,20},{cx-12,cy-12,24,24}};
+        const int cx=int(x),cy=int(y);
+        if(!far)far=int(reach*0.62f);
+        const SDL_Rect places[5]={{cx-10,cy-tall-5,20,10},{cx-10,cy+tall-5,20,10},{cx-far-10,cy-10,20,20},{cx+far-10,cy-10,20,20},{cx-12,cy-12,24,24}};
         for(int i=0;i<5;++i) {
             t.pad[i]=int(buttons.size());
             t.keys.push_back({});
@@ -4535,6 +4624,9 @@ inline const PocketPcLayout* pocketPcLayout(DeviceControlStyle s) {
         case S::casioEm500: {static const PocketPcLayout layout(s);return &layout;}
         case S::casioE700: {static const PocketPcLayout layout(s);return &layout;}
         case S::casioE55: {static const PocketPcLayout layout(s);return &layout;}
+        case S::aximX3: {static const PocketPcLayout layout(s);return &layout;}
+        case S::aximX3i: {static const PocketPcLayout layout(s);return &layout;}
+        case S::aximX5: {static const PocketPcLayout layout(s);return &layout;}
         case S::philipsNino: {static const PocketPcLayout layout(s);return &layout;}
         case S::casioA51: {static const PocketPcLayout layout(s);return &layout;}
         default: return nullptr;
@@ -4639,6 +4731,270 @@ inline const HandheldPcLayout* handheldPcLayout(DeviceControlStyle s) {
         default: return nullptr;
     }
 }
+// Messengers with a thumb keyboard, drawn from traced keys: the RIM BlackBerry 950 and 957 (three units per pixel) and
+// the first two Danger Hiptops, their screens swivelled open over the keyboard or closed on it (two). The body carries
+// on up both sides of the screen. Lid keys are in units from the screen's top, the rest and every body shape from its
+// foot.
+struct MessengerLayout {
+    struct Print {const char* main; const char* second=""; const char* third="";};
+    std::vector<DeviceButton> buttons;
+    std::vector<Print> prints;
+    TracedKeys traced;
+    DeviceControlProfile profile{};
+    float screen=0;                            // the screen's height
+    // The body, then the wheel's slot and the wheel, and on a Hiptop the lid, the keyboard's plate and the line round
+    // the second one's number keys.
+    static constexpr int body=0, slot=1, wheel=2, lid=3, plate=4, numbers=5;
+
+    explicit MessengerLayout(DeviceControlStyle style) {
+        using S=DeviceControlStyle;
+        if(style==S::blackberry950)blackberry950();
+        else if(style==S::blackberry957)blackberry957();
+        else if(style==S::hiptop1 || style==S::hiptop1Closed)hiptop1(style==S::hiptop1);
+        else hiptop2(style==S::hiptop2);
+        profile.buttons=buttons.data();
+        profile.count=buttons.size();
+        profile.style=style;
+    }
+    MessengerLayout(const MessengerLayout&)=delete;
+
+ private:
+    static constexpr KeyTrace strip{1,0,0,0,1,0};
+    static constexpr auto keyboard=DeviceControlSection::keyboard, main=DeviceControlSection::main, side=DeviceControlSection::lid;
+    void add(KeyId key, const char* label, const KeyOutline& o, DeviceControlSection section, Print print) {
+        traced.keys.push_back(o);
+        buttons.push_back({key,o.bounds(),label,DeviceControlIcon::legend,0,section});
+        prints.push_back(print);
+    }
+    void add(KeyId key, const char* label, const KeyOutline& o, DeviceControlSection section) {add(key,label,o,section,Print{""});}
+    void finish(int width, int height, int left, int right, int unit, int tall, bool hides) {
+        profile={width,height,buttons.data(),buttons.size(),{},0,{},{},0.2f,unit,0,hides ? height : 0};
+        profile.lidLeft=left;profile.lidRight=right;
+        screen=float(tall*unit);
+    }
+    static KeyOutline box(float x0, float y0, float x1, float y1, float r) {
+        return strip.outline({{x0,y0,r},{x1,y0,r},{x1,y1,r},{x0,y1,r}},(x0+x1)*0.5f,(y0+y1)*0.5f);
+    }
+    // An oval key leaning at the top, by turn degrees from flat.
+    static KeyOutline leaning(float x, float y, float a, float b, float turn) {
+        const float c=std::cos(turn*0.017453293f),s=std::sin(turn*0.017453293f);
+        return KeyTrace{c,-s,x,s,c,y}.oval(0,0,a,b,2.1f);
+    }
+    // A wheel's three parts from y0 to y1, turned up, pressed and turned down, where its touches land.
+    void turns(float x0, float x1, float y0, float y1, DeviceControlSection section) {
+        static const KeyId ids[3]={keyIdJogUp,keyIdJogPress,keyIdJogDown};
+        static const char* const names[3]={"Wheel up","Wheel press","Wheel down"};
+        const float part=(y1-y0)/3;
+        for(int i=0;i<3;++i)add(ids[i],names[i],box(x0,y0+i*part+0.3f,x1,y0+(i+1)*part-0.3f,2),section);
+    }
+    struct Place {float x, y; const char* label; Print print;};
+
+    void blackberry950() {
+        constexpr float k=0.4357f;
+        const KeyTrace m{k,0,-175*k,0,k,-545*k};
+        static const Place keys[]={
+            {286,668,"Q",{"Q","1"}},{402,644,"W",{"W","2"}},{520,635,"E",{"E","3"}},{636,630,"R",{"R","4"}},{753,627,"T",{"T","5"}},
+            {869,627,"Y",{"Y","6"}},{985,630,"U",{"U","7"}},{1101,635,"I",{"I","8"}},{1216,648,"O",{"O","9"}},{1330,667,"P",{"P","0"}},
+            {279,795,"A",{"A","*"}},{398,774,"S",{"S","/"}},{516,757,"D",{"D","+"}},{635,748,"F",{"F","-"}},{752,745,"G",{"G","="}},
+            {868,745,"H",{"H",":"}},{984,750,"J",{"J","'"}},{1101,758,"K",{"K","\""}},{1216,771,"L",{"L","@"}},{1338,790,"Enter",{"enter"}},
+            {281,904,"Alt",{"alt"}},{402,897,"Z",{"Z","_"}},{518,878,"X",{"X","$"}},{635,862,"C",{"C",";"}},{755,857,"V",{"V","?"}},
+            {869,857,"B",{"B","!"}},{985,862,"N",{"N",","}},{1101,875,"M",{"M","."}},{1222,896,"Cap",{"cap"}},{808,962,"Symbol",{"symbol"}}};
+        int n=0;
+        for(const auto& p:keys) {
+            const auto c=m.at(p.x,p.y);
+            const KeyOutline o=n==19 ? m.outline({{1294,779},{1316,752},{1352,749},{1385,772},{1377,800},{1350,829},{1315,828},{1297,807}},p.x,p.y)
+                : n==20 ? m.outline({{236,884},{250,877},{305,879},{321,889},{318,914},{304,932},{286,931},{245,904}},p.x,p.y)
+                : n==28 ? m.outline({{1178,908},{1190,872},{1220,858},{1256,864},{1266,886},{1248,921},{1213,936},{1186,930}},p.x,p.y)
+                : n==29 ? m.oval(p.x,p.y,106,26,2.6f) : leaning(c.x,c.y,21.4f,16.4f,p.x<808 ? 55 : 125);
+            add(blackberryKey(n++),p.label,o,keyboard,p.print);
+        }
+        turns(504,539,24,114,side);
+        add(keyIdBack,"Escape",strip.outline({{502,134},{513,131},{522,140},{540,176},{538,185},{528,187},{504,180},{499,172}},512,164),side,{"back"});
+        traced.body.push_back(strip.outline({{8,-260,0},{538,-260,0},{539,-90},{544,-50},{551,-8},{552,40},{552,118,16},{482,206,34},{4,206,36},{0,110},{0,0},{5,-100}},250,60));
+        traced.body.push_back(box(501,20-195,541,118-195,7));
+        traced.body.push_back(box(504,24-195,539,114-195,5));
+        finish(552,204,63,93,3,65,true);
+    }
+    void blackberry957() {
+        const KeyTrace m{0.5647f,0,-97.5f*0.5647f,0,0.638f,-930*0.638f};
+        static const Place keys[]={
+            {172,1036,"Q",{"Q","1"}},{277,1023,"W",{"W","2"}},{381,1014,"E",{"E","3"}},{488,1009,"R",{"R","4"}},{595,1007,"T",{"T","5"}},
+            {705,1007,"Y",{"Y","6"}},{811,1009,"U",{"U","7"}},{917,1014,"I",{"I","8"}},{1022,1021,"O",{"O","9"}},{1128,1032,"P",{"P","0"}},
+            {175,1139,"A",{"A","*"}},{281,1127,"S",{"S","/"}},{386,1118,"D",{"D","+"}},{490,1111,"F",{"F","-"}},{597,1107,"G",{"G","="}},
+            {705,1107,"H",{"H",":"}},{811,1111,"J",{"J","'"}},{915,1116,"K",{"K","\""}},{1018,1123,"L",{"L","@"}},{1124,1132,"Backspace",{"back"}},
+            {184,1256,"Alt",{"alt"}},{288,1239,"Z",{"Z","$"}},{392,1225,"X",{"X","("}},{494,1216,"C",{"C",")"}},{598,1212,"V",{"V","?"}},
+            {705,1212,"B",{"B","!"}},{808,1215,"N",{"N",","}},{911,1221,"M",{"M","."}},{1015,1231,"Del",{"del"}},{1119,1243,"Enter",{"enter"}},
+            {419,1310,"Num",{"num"}},{652,1304,"Space",{"space"}},{885,1310,"Cap",{"cap"}}};
+        int n=0;
+        for(const auto& p:keys) {
+            const auto c=m.at(p.x,p.y);
+            const KeyOutline o=n==31 ? strip.outline({{c.x-82,c.y-10,9},{c.x-68,c.y-19,9},{c.x,c.y-20},{c.x+68,c.y-19,9},{c.x+82,c.y-10,9},{c.x+74,c.y+15,10},{c.x,c.y+18},{c.x-74,c.y+15,10}},c.x,c.y)
+                : n>=30 ? leaning(c.x,c.y,37,16,n==30 ? 4 : -4) : leaning(c.x,c.y,26.4f,20.2f,p.x<650 ? 56 : 124);
+            add(blackberryKey(n++),p.label,o,keyboard,p.print);
+        }
+        turns(584,618,64,160,side);
+        add(keyIdBack,"Escape",strip.outline({{579,262},{586,250},{606,232},{615,229},{620,240},{620,284},{614,295},{604,291},{586,275}},604,262),side,{"escape"});
+        traced.body.push_back(strip.outline({{6,-520,0},{618,-520,0},{621,-250},{624,0},{622,200},{618,273,0},{618,330,0},{6,330,0},{6,273,0},{2,200},{0,0},{3,-250}},300,60));
+        traced.body.push_back(box(581,60-480,624,164-480,9));
+        traced.body.push_back(box(584,64-480,618,160-480,6));
+        finish(624,273,72,72,3,160,true);
+    }
+    // A whole shape from its left half, which runs from the middle line back to it.
+    static KeyOutline mirrored(const KeyTrace& map, KeyCurve half, float middle, float y) {
+        for(size_t i=half.size()-1;--i;)half.push_back({2*middle-half[i].x,half[i].y,half[i].r});
+        return map.outline(half,middle,y);
+    }
+    // Moves an outline down.
+    static KeyOutline lowered(KeyOutline o, float y) {
+        for(auto& p:o.line)p.y+=y;
+        return KeyOutline(o.line,o.cx,o.cy+y);
+    }
+    void pad(float x, float y, float reach, float middle, DeviceControlSection section) {
+        static const KeyId ids[4]={keyIdUp,keyIdDown,keyIdLeft,keyIdRight};
+        static const char* const names[4]={"Up","Down","Left","Right"};
+        static const DeviceControlIcon icons[4]={DeviceControlIcon::up,DeviceControlIcon::down,DeviceControlIcon::left,DeviceControlIcon::right};
+        const int cx=int(x),cy=int(y),far=int(reach*0.66f);
+        const SDL_Rect places[4]={{cx-10,cy-far-8,20,16},{cx-10,cy+far-8,20,16},{cx-far-8,cy-10,16,20},{cx+far-8,cy-10,16,20}};
+        for(int i=0;i<4;++i) {
+            traced.pad[i]=int(buttons.size());
+            traced.keys.push_back({});
+            buttons.push_back({ids[i],places[i],names[i],icons[i],0,section});
+            prints.push_back({""});
+        }
+        traced.padX=x;traced.padY=y;traced.padR=reach;traced.padInner=middle;
+    }
+    // Open, the lid covers the top of the base, whose ends still show either side of it. Closed, the lid fills the
+    // space between the ends.
+    void hiptop2(bool open) {
+        constexpr float middle=368;
+        const KeyTrace m{0.628f,0,-290*0.628f,0,0.69f,-715*0.69f};
+        // Closed, the ends sit this much lower against the screen.
+        const float down=open ? 320 : 82;
+        const auto low=open ? main : side;
+        auto both=[&](const KeyCurve& left,float y) {return mirrored(strip,left,middle,y);};
+        const auto menu=strip.outline({{37,-58,13},{108,-63,4},{106,-5,4},{29,-1,5}},70,-32);
+        const auto jump=strip.outline({{24,158,18},{103,152,4},{102,210,4},{22,212,5},{18,184}},62,183);
+        const auto cap=strip.outline({{24,27,24},{58,24},{92,29,25},{98,76},{93,124,24},{57,128},{20,123,24},{14,76}},middle,77);
+        const float at=open ? 0 : 82;
+        add(hiptopKey(hiptopMenu),"Menu",lowered(menu,down),side,{"menu"});
+        add(hiptopKey(hiptopCancel),"Cancel",lowered(keyMirrored(menu,middle),down),side,{"cancel"});
+        add(hiptopKey(hiptopJump),"Jump",lowered(jump,at),low,{"jump"});
+        add(keyIdBack,"Done",lowered(keyMirrored(jump,middle),at),low,{"done"});
+        traced.nav=lowered(KeyOutline(cap.line,57,77),at);
+        pad(57,77+at,52,8,low);
+        // The phone keys above and below the wheel.
+        add(hiptopKey(hiptopEnd),"End call",strip.outline({{651,54+at},{655,32+at},{674,23+at},{692,28+at},{699,42+at},{700,56+at,2},{651,56+at,2}},675,42+at),low,{"end"});
+        turns(649,703,57+at,105+at,low);
+        add(hiptopKey(hiptopSend),"Call",strip.outline({{651,106+at,2},{700,106+at,2},{699,122+at},{690,139+at},{672,142+at},{656,132+at},{651,116+at}},675,122+at),low,{"send"});
+        const float shift=open ? 0 : 82-320;
+        if(open) {
+            traced.body.push_back(both({{middle,-79,0},{120,-79,0},{88,-78},{50,-68},{23,-46},{8,0},{1,70},{0,140},{5,200},{15,238},{34,258,0},{34,300,0},{middle,300,0}},100));
+        } else {
+            traced.body.push_back(both({{middle,-420,0},{112,-420,0},{112,-344},{55,-322},{28,-298},{12,-258},{4,-200},{0,-130},{4,-50},{13,-8},{32,20,0},{32,60,0},{middle,60,0}},-100));
+        }
+        // The slot is the dark column the wheel and both phone keys are in.
+        traced.body.push_back(lowered(strip.outline({{647,56},{651,29},{674,19},{695,25},{703,42},{704,55},{707,58,3},{707,104,3},{704,108},{702,126},{692,143},{672,146},{653,135},{647,116},
+                                                     {645,104,3},{645,58,3}},675,80),shift));
+        traced.body.push_back(lowered(box(649,57,703,105,3),shift));
+        if(open) {
+            traced.body.push_back(both({{middle,-400,0},{116,-400,0},{116,4,16},{126,12,10},{middle,12,0}},-100));
+            traced.body.push_back(both({{middle,-6,0},{121,-6,0},{119,40},{118,140},{124,212},{142,250,9},{middle,250,0}},100));
+            traced.body.push_back(m.outline({{862,814,16},{1056,814,12},{1058,880,8},{1086,882,12},{1088,947,8},{1120,949,12},{1122,1015,8},{1170,1017,14},{1170,1081,14},{971,1081,12},
+                                             {969,1016,8},{921,1014,12},{919,948,8},{888,946,12},{886,880,8},{862,878,16}},1000,930));
+            auto cut=[&](float x,float y,float w,float h) {
+                const auto c=m.at(x,y);
+                w*=0.314f;h*=0.345f;
+                return strip.outline({{c.x-w,c.y-h,6},{c.x,c.y-h-0.8f},{c.x+w,c.y-h,5},{c.x+w,c.y-h*0.1f},{c.x+w*0.72f,c.y+h*0.68f},{c.x+w*0.1f,c.y+h},{c.x-w,c.y+h,8}},c.x,c.y);
+            };
+            static const Place keys[]={
+                {577,779,"1",{"1","!"}},{642,779,"2",{"2","@"}},{708,779,"3",{"3","#"}},{773,779,"4",{"4","$"}},{838,779,"5",{"5","%"}},{903,779,"6",{"6","^"}},
+                {969,779,"7",{"7","&"}},{1035,779,"8",{"8","*"}},{1099,779,"9",{"9","("}},{1163,779,"0",{"0",")"}},
+                {570,845,"Q",{"q","`"}},{635,845,"W",{"w","|"}},{700,845,"E",{"e","\\"}},{765,845,"R",{"r","{"}},{830,845,"T",{"t","}"}},{895,845,"Y",{"y","","1"}},
+                {960,845,"U",{"u","_","2"}},{1025,845,"I",{"i","-","3"}},{1088,845,"O",{"o","+"}},{1150,845,"P",{"p","="}},
+                {595,912,"A",{"a"}},{660,912,"S",{"s","["}},{725,912,"D",{"d","]"}},{790,912,"F",{"f",":"}},{856,912,"G",{"g",";"}},{920,912,"H",{"h","","4"}},
+                {985,912,"J",{"j","","5"}},{1050,912,"K",{"k","\"","6"}},{1114,912,"L",{"l","'"}},{1180,912,"Del",{"del"}},
+                {560,980,"Sym",{"sym"}},{627,980,"Z",{"z"}},{692,980,"X",{"x"}},{758,980,"C",{"c"}},{823,980,"V",{"v","<"}},{888,980,"B",{"b",">"}},{952,980,"N",{"n","","7"}},
+                {1020,980,"M",{"m","","8"}},{1087,980,"Comma",{",","?","9"}},{1165,980,"Return",{"enter"}},
+                {612,1049,"Shift",{"shift"}},{679,1049,"Alt",{"alt"}},{746,1049,"At",{"@","~"}},{874,1049,"Space",{"space"}},{1003,1049,"Full stop",{".","/","*"}},
+                {1070,1049,"Right alt",{"alt","","0"}},{1137,1049,"Right shift",{"shift","","#"}}};
+            int n=0;
+            for(const auto& p:keys) {
+                const float w=n==39 ? 76 : n==43 ? 172 : 50;
+                add(hiptopKey(n),p.label,cut(p.x,p.y,w,n<10 ? 42 : 46),keyboard,p.print);
+                ++n;
+            }
+            finish(736,260,128,128,2,160,false);
+        } else {
+            traced.body.push_back(both({{middle,-420,0},{116,-420,0},{116,8,8},{124,16,6},{middle,16,0}},-100));
+            finish(736,20,128,128,2,160,false);
+        }
+    }
+    void hiptop1(bool open) {
+        constexpr float middle=350;
+        const KeyTrace m{0.498f,0,-47*0.498f,0,0.538f,-700*0.538f};
+        // Closed, the ends are fitted to the screen's height.
+        const float tall=open ? 1 : 0.947f,drop=open ? 0 : 6+46*tall-320;
+        const KeyTrace q{1,0,0,0,tall,drop};
+        const auto low=open ? main : side;
+        const float at=open ? 0 : 320;
+        auto both=[&](const KeyTrace& map,const KeyCurve& left,float y) {return mirrored(map,left,middle,y);};
+        add(hiptopKey(hiptopMenu),"Menu",lowered(q.outline({{93,-46,3},{78,110,3},{13,110,3},{20,50},{31,-8},{52,-37},{76,-46}},56,40),320),side,{"menu"});
+        add(hiptopKey(hiptopJump),"Jump",lowered(q.outline({{78,115,3},{79,230},{86,296,4},{44,290},{20,272},{10,232},{8,180},{12,115,3}},44,200),at),low,{"jump"});
+        turns(645,676,54*tall+drop+at,156*tall+drop+at,low);
+        add(keyIdBack,"Back",lowered(q.outline({{636,183,5},{691,183,4},{691,224},{679,284,6},{632,291,5},{636,240}},663,235),at),low,{"back"});
+        if(open)traced.body.push_back(both(strip,{{middle,-60,0},{110,-60,0},{84,-52},{52,-44},{30,-22},{14,52},{3,140},{0,190},{4,262},{18,300},{48,321},{100,331},{180,337},{260,339,0},{middle,339,0}},100));
+        else traced.body.push_back(both(q,{{middle,-200,0},{110,-200,0},{84,-52},{52,-46},{30,-22},{14,52},{3,140},{0,190},{4,256},{16,286},{40,304},{100,312},{180,314,0},{middle,314,0}},100));
+        traced.body.push_back(q.outline({{641,48,16},{680,48,16},{680,162,16},{641,162,16}},660,105));
+        traced.body.push_back(q.outline({{645,53,11},{676,53,11},{676,157,11},{645,157,11}},660,105));
+        if(open) {
+            traced.body.push_back(both(strip,{{middle,-400,0},{94,-400,0},{94,-60,0},{95,-18},{101,0},{116,8},{150,12},{210,14,0},{middle,14,0}},-100));
+            traced.body.push_back(both(strip,{{middle,-10,0},{97,-10,0},{92,60},{84,150},{82,210},{88,276},{104,304},{134,317},{190,323},{260,325,0},{middle,325,0}},100));
+            // Barrel shaped keys.
+            auto cap=[&](float x,float y,float w,float h) {
+                const auto c=m.at(x,y);
+                w*=0.249f;h*=0.269f;
+                return strip.outline({{c.x-w,c.y-h*0.86f,5},{c.x-w*0.55f,c.y-h*0.98f},{c.x,c.y-h},{c.x+w*0.55f,c.y-h*0.98f},{c.x+w,c.y-h*0.86f,5},
+                                      {c.x+w,c.y+h*0.82f,6},{c.x+w*0.55f,c.y+h*0.97f},{c.x,c.y+h},{c.x-w*0.55f,c.y+h*0.97f},{c.x-w,c.y+h*0.82f,6}},c.x,c.y);
+            };
+            static const Place keys[]={
+                {364,784,"1",{"1","!"}},{453,791,"2",{"2","\\"}},{541,796,"3",{"3","#"}},{630,799,"4",{"4","$"}},{719,801,"5",{"5","%"}},{808,801,"6",{"6","^"}},
+                {896,799,"7",{"7","&"}},{983,796,"8",{"8","*"}},{1069,791,"9",{"9","("}},{1155,784,"0",{"0",")"}},
+                {313,879,"Q",{"q"}},{404,886,"W",{"w"}},{495,892,"E",{"e"}},{584,896,"R",{"r"}},{674,898,"T",{"t","{"}},{766,899,"Y",{"y","}"}},
+                {855,897,"U",{"u","_"}},{944,894,"I",{"i","-"}},{1033,890,"O",{"o","+"}},{1118,884,"P",{"p","="}},{1203,875,"Del",{"del"}},
+                {357,999,"A",{"a"}},{450,1007,"S",{"s"}},{540,1012,"D",{"d"}},{632,1015,"F",{"f","["}},{722,1017,"G",{"g","]"}},{812,1016,"H",{"h",":"}},
+                {903,1013,"J",{"j",";"}},{992,1009,"K",{"k","\""}},{1079,1003,"L",{"l","'"}},{1186,992,"Return",{"return"}},
+                {303,1116,"Power",{"power"}},{396,1124,"Z",{"z"}},{488,1130,"X",{"x"}},{582,1134,"C",{"c"}},{675,1136,"V",{"v"}},{768,1136,"B",{"b"}},
+                {863,1134,"N",{"n","<"}},{953,1130,"M",{"m",">"}},{1038,1125,"Comma",{",","?"}},
+                {345,1228,"Shift",{"shift"}},{440,1236,"Alt",{"alt"}},{535,1240,"At",{"@","~"}},{770,1243,"Space",{"space"}},{1004,1232,"Full stop",{".","/"}}};
+            int n=0;
+            for(const auto& p:keys) {
+                const bool first=n<10,power=n==31;
+                const auto o=n==43 ? box(m.at(595,0).x,m.at(0,1208).y,m.at(945,0).x,m.at(0,1279).y,10)
+                                   : cap(p.x,p.y,n==30 ? 110 : n==20 ? 70 : n==39 ? 66 : 74,first ? 62 : n>=40 ? 66 : 76);
+                add(power ? keyIdPower : hiptopKey(n),p.label,o,keyboard,p.print);
+                ++n;
+            }
+            const auto round=m.at(1172,1147);
+            pad(round.x,round.y,44,7,keyboard);
+            finish(700,340,110,110,2,160,false);
+        } else {
+            traced.body.push_back(both(strip,{{middle,-420,0},{97,-420,0},{94,-240},{84,-130},{82,-80},{86,-30},{94,2},{110,12},{150,14,0},{middle,14,0}},-100));
+            finish(700,20,110,110,2,160,false);
+        }
+    }
+};
+inline const MessengerLayout* messengerLayout(DeviceControlStyle s) {
+    using S=DeviceControlStyle;
+    switch(s) {
+        case S::blackberry950: {static const MessengerLayout layout(s);return &layout;}
+        case S::blackberry957: {static const MessengerLayout layout(s);return &layout;}
+        case S::hiptop1: {static const MessengerLayout layout(s);return &layout;}
+        case S::hiptop1Closed: {static const MessengerLayout layout(s);return &layout;}
+        case S::hiptop2: {static const MessengerLayout layout(s);return &layout;}
+        case S::hiptop2Closed: {static const MessengerLayout layout(s);return &layout;}
+        default: return nullptr;
+    }
+}
 // The traced keys a style's art is drawn and hit from, null for one without them.
 inline const TracedKeys* tracedKeys(DeviceControlStyle s) {
     using S=DeviceControlStyle;
@@ -4653,6 +5009,7 @@ inline const TracedKeys* tracedKeys(DeviceControlStyle s) {
     if(const auto* cover=nokiaCoverLayout(s))return &cover->traced;
     if(const auto* pocket=pocketPcLayout(s))return &pocket->traced;
     if(const auto* handheld=handheldPcLayout(s))return &handheld->traced;
+    if(const auto* messenger=messengerLayout(s))return &messenger->traced;
     return nullptr;
 }
 
@@ -5300,7 +5657,11 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::tungstenT: return tungstenTControls(false);
         case DeviceArt::tungstenT2: return tungstenTControls(true);
         case DeviceArt::hpIpaqRx5915: return rx5915Controls();
+        // The X50v is the X51v's case, LCD and keys. Only the name on the glass differs, which isn't drawn.
+        case DeviceArt::aximX50v:
         case DeviceArt::aximX51v: return aximX51vControls();
+        case DeviceArt::aximX50:
+        case DeviceArt::aximX51: return aximX50Controls();
         case DeviceArt::ipaqH3600: return pocketPcLayout(DeviceControlStyle::ipaqH3600)->profile;
         case DeviceArt::ipaqH3700: return pocketPcLayout(DeviceControlStyle::ipaqH3700)->profile;
         case DeviceArt::ipaqH3800: return pocketPcLayout(DeviceControlStyle::ipaqH3800)->profile;
@@ -5310,6 +5671,12 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::collie: return zaurusFrontLayout(DeviceControlStyle::collie)->profile;
         case DeviceArt::zaurusB500: return zaurusFrontLayout(DeviceControlStyle::zaurusB500)->profile;
         case DeviceArt::zaurus5600: return zaurusFrontLayout(DeviceControlStyle::zaurus5600)->profile;
+        case DeviceArt::blackberry950: return messengerLayout(DeviceControlStyle::blackberry950)->profile;
+        case DeviceArt::blackberry957: return messengerLayout(DeviceControlStyle::blackberry957)->profile;
+        case DeviceArt::hiptop1: return messengerLayout(DeviceControlStyle::hiptop1)->profile;
+        case DeviceArt::hiptop1Closed: return messengerLayout(DeviceControlStyle::hiptop1Closed)->profile;
+        case DeviceArt::hiptop2: return messengerLayout(DeviceControlStyle::hiptop2)->profile;
+        case DeviceArt::hiptop2Closed: return messengerLayout(DeviceControlStyle::hiptop2Closed)->profile;
         case DeviceArt::jornada720: return jornada720Controls(DeviceControlStyle::jornada720);
         case DeviceArt::jornada728: return jornada720Controls(DeviceControlStyle::jornada728);
         case DeviceArt::jornada820: return jornada820Controls();
@@ -5323,6 +5690,12 @@ inline const DeviceControlProfile& deviceControls(DeviceArt art, bool gamepad) {
         case DeviceArt::casioEm500: return pocketPcLayout(DeviceControlStyle::casioEm500)->profile;
         case DeviceArt::casioE700: return pocketPcLayout(DeviceControlStyle::casioE700)->profile;
         case DeviceArt::casioBe300: return casioBe300Controls();
+        // The X3, X3i and X30 have the same front. On the ones without Wi-Fi the right edge key opens Media Player,
+        // an X30 without it uses aximX3.
+        case DeviceArt::aximX3: return pocketPcLayout(DeviceControlStyle::aximX3)->profile;
+        case DeviceArt::aximX3i:
+        case DeviceArt::aximX30: return pocketPcLayout(DeviceControlStyle::aximX3i)->profile;
+        case DeviceArt::aximX5: return pocketPcLayout(DeviceControlStyle::aximX5)->profile;
         case DeviceArt::philipsNino: return pocketPcLayout(DeviceControlStyle::philipsNino)->profile;
         case DeviceArt::newtonOmp: return newtonSilkControls(DeviceControlStyle::newtonOmp);
         case DeviceArt::sharpPi7000: return newtonSilkControls(DeviceControlStyle::newtonPi7000);
@@ -5433,6 +5806,8 @@ inline DeviceArt deviceClosedArt(DeviceArt art) {
         case DeviceArt::nokiaE90: return DeviceArt::nokiaE90Closed;
         case DeviceArt::nokiaN90: return DeviceArt::nokiaN90Closed;
         case DeviceArt::nokiaN93: return DeviceArt::nokiaN93Closed;
+        case DeviceArt::hiptop1: return DeviceArt::hiptop1Closed;
+        case DeviceArt::hiptop2: return DeviceArt::hiptop2Closed;
         default: return DeviceArt::none;
     }
 }
