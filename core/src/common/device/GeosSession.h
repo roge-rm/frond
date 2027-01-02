@@ -97,7 +97,7 @@ class GeosSession final : public Session {
         std::map<uint32_t, PimGuest> guests;
         std::vector<uint32_t> order;
         unsigned unsupported = 0;
-        if (!DecodeGeosContacts(data.value, guests, order, unsupported, capabilities.deviceStartsJobs))
+        if (!DecodeGeosContacts(data.value, guests, order, unsupported))
             return Fail(ErrorCode::badData, "Incomplete or ambiguous PC Suite Contacts export.");
         if (control.progress) control.progress({Progress::Stage::finishing, "Contacts", data.value.size(), data.value.size()});
         if (stopped()) return interrupted();
