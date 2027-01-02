@@ -13,9 +13,12 @@ namespace {
 
 using frondNet::MRouterStream;
 constexpr uint16_t port = 8080;
-constexpr int stepsPerSecond = 200;
+constexpr uint64_t second = 1000000000, stepTime = second / 200;
 // The phone writes a message's items before it answers, and shows its own dialogs first.
-constexpr int idleSeconds = 90;
+constexpr uint64_t idleLimit = 90 * second, busyLimit = 30 * second;
+// Well over what these phones can hold, for one that goes on without end.
+constexpr unsigned maxMessages = 10000;
+constexpr uint64_t longest = 6 * 3600 * second;
 
 }  // namespace
 
@@ -54,6 +57,10 @@ SyncMlResult SyncOverConSvr(frondNet::MRouterNetwork& network, SyncProfile& prof
     } listener{network.SyncServer()};
     listener.Get()->Close();
 
+    // The phone's time, or without a clock the steps taken, which doesn't count those of a ConSvr call.
+    uint64_t steps = 0;
+    const auto now = [&] { return pump.clock ? pump.clock() : steps * stepTime; };
+
     // Swapped for one that can't stop while the phone is told to give up.
     bool stopped = false;
     std::function<void()> step = [&] {
@@ -64,7 +71,7 @@ SyncMlResult SyncOverConSvr(frondNet::MRouterNetwork& network, SyncProfile& prof
     // The phone may still be ending a sync that was stopped. It has to find the port closed, or it goes on trying.
     std::optional<frondNet::mRouterFiles::Session> link;
     std::optional<ConSvr> service;
-    for (int i = 0;; ++i) {
+    for (const auto began = now();;) {
         try {
             link.emplace(network, network.Sync(), "sync", [&] { step(); }, std::chrono::seconds(60), pump.clock);
             service.emplace(*link);
@@ -74,10 +81,10 @@ SyncMlResult SyncOverConSvr(frondNet::MRouterNetwork& network, SyncProfile& prof
             // After a link that dropped, the phone waits for its old connection to time out.
             throw std::runtime_error("The phone's sync service isn't answering. Try again in five minutes or restart the phone.");
         }
-        if (i == 30) throw std::runtime_error("The phone is busy with another sync, or its Control panel is open.");
+        if (now() - began >= busyLimit) throw std::runtime_error("The phone is busy with another sync, or its Control panel is open.");
         service.reset();
         link.reset();
-        for (int j = 0; j < stepsPerSecond; ++j) pump.step();
+        for (const auto until = now() + second; now() < until; ++steps) pump.step();
     }
     auto& phone = *service;
     listener.Get()->Listen(port);
@@ -98,7 +105,10 @@ SyncMlResult SyncOverConSvr(frondNet::MRouterNetwork& network, SyncProfile& prof
         phone.Start(id, sync.name);
         std::string out;
         size_t written = 0;
-        int idle = 0, quiet = 0;
+        int quiet = 0;
+        unsigned messages = 0;
+        const auto began = now();
+        auto last = began, look = began + 2 * second;  // look: when to ask whether the phone is still at it
         bool writing = false;  // it finishes its writes once they start
         unsigned connection = listener.Get()->Connections();
         for (;;) {
@@ -111,20 +121,23 @@ SyncMlResult SyncOverConSvr(frondNet::MRouterNetwork& network, SyncProfile& prof
             }
             bool active = false;
             uint8_t data[4096];
-            while (const auto count = stream->Read(data, sizeof(data))) {
-                http.Add(data, count);
-                active = true;
-            }
             std::string body;
-            if (active)
-                for (auto event = http.Next(body); event != SyncMlHttp::Event::none; event = http.Next(body)) {
-                    if (event == SyncMlHttp::Event::expectContinue) {
-                        out += SyncMlHttp::Continue();
-                        continue;
-                    }
+            // One request at a time. What comes before its reply is out waits in the stream.
+            while (out.empty()) {
+                const auto event = http.Next(body);
+                if (event == SyncMlHttp::Event::none) {
+                    const auto count = stream->Read(data, sizeof(data));
+                    if (!count) break;
+                    http.Add(data, count);
+                    active = true;
+                } else if (event == SyncMlHttp::Event::expectContinue) {
+                    out = SyncMlHttp::Continue();
+                } else {
                     if (sync.trace) sync.trace(body);
+                    if (++messages > maxMessages) throw std::runtime_error("The phone's sync doesn't end.");
+                    out = SyncMlHttp::Reply(server.Handle(body));
+                    // Only from a phone the server took, as the key can be another one's.
                     if (sync.learn) LearnFromSyncMl(body, stores, *sync.learn);
-                    out += SyncMlHttp::Reply(server.Handle(body));
                     if (!writing && server.Writing()) {
                         // The last chance to stop, with no byte of the changes sent yet.
                         step();
@@ -132,6 +145,7 @@ SyncMlResult SyncOverConSvr(frondNet::MRouterNetwork& network, SyncProfile& prof
                         step = pump.run;
                     }
                 }
+            }
             while (written < out.size()) {
                 const auto count = std::min(out.size() - written, MRouterStream::segmentBytes);
                 if (!stream->Write(reinterpret_cast<const uint8_t*>(out.data()) + written, count)) break;
@@ -144,8 +158,14 @@ SyncMlResult SyncOverConSvr(frondNet::MRouterNetwork& network, SyncProfile& prof
                 written = 0;
             }
             step();
-            idle = active ? 0 : idle + 1;
-            if (idle && idle % (2 * stepsPerSecond) == 0) {
+            ++steps;
+            if (now() - began > longest) throw std::runtime_error("The phone's sync doesn't end.");
+            if (active) {
+                last = now();
+                look = last + 2 * second;
+                continue;
+            }
+            if (now() >= look) {
                 // The phone keeps its anchors after the last reply, so its sync has to end by itself.
                 quiet = phone.Busy() ? 0 : quiet + 1;
                 if (quiet && finished()) break;
@@ -154,8 +174,10 @@ SyncMlResult SyncOverConSvr(frondNet::MRouterNetwork& network, SyncProfile& prof
                     server.LeaveRest("The phone ended the sync without it.");
                     break;
                 }
+                look = now() + 2 * second;
+                continue;
             }
-            if (idle > idleSeconds * stepsPerSecond) {
+            if (now() - last > idleLimit) {
                 if (finished()) break;
                 throw std::runtime_error("The phone stopped answering.");
             }
@@ -163,9 +185,10 @@ SyncMlResult SyncOverConSvr(frondNet::MRouterNetwork& network, SyncProfile& prof
     } catch (...) {
         // Everything is saved here by then, and the phone was only ending its sync.
         if (!separate || !finished()) {
-            step = [&, left = sync.stopSeconds * stepsPerSecond]() mutable {
-                if (sync.stopSeconds && left-- <= 0) throw std::runtime_error("The phone didn't end its sync.");
+            step = [&, began = now()] {
+                if (sync.stopSeconds && now() - began >= uint64_t(sync.stopSeconds) * second) throw std::runtime_error("The phone didn't end its sync.");
                 pump.run();
+                ++steps;
             };
             try {
                 phone.Stop(id, sync.name);

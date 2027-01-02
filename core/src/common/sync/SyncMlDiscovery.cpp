@@ -34,15 +34,16 @@ PhoneStore& Asked(PhoneIdentity& phone, const std::string& name) {
     return list.back();
 }
 
-// The store a DevInf entry is about, by the phone's name for it or, if it never gave one, the name asked for.
-PhoneStore& Listed(PhoneIdentity& phone, const std::string& name) {
+// The store a DevInf entry is about, by the phone's name for it or, if it never gave one, the name asked for. None once
+// the phone listed too many.
+PhoneStore* Listed(PhoneIdentity& phone, const std::string& name) {
     auto& list = phone.can.storeList;
     const auto bare = Bare(name);
     for (auto& s : list)
-        if (!s.name.empty() && Bare(s.name) == bare) return s;
+        if (!s.name.empty() && Bare(s.name) == bare) return &s;
     for (auto& s : list)
-        if (s.name.empty() && Bare(s.asked) == bare) return s;
-    return list.emplace_back();
+        if (s.name.empty() && Bare(s.asked) == bare) return &s;
+    return list.size() < maxStores ? &list.emplace_back() : nullptr;
 }
 
 void ReadFormats(const SyncMlNode& store, const char* preferred, const char* others, std::vector<PhoneFormat>& out) {
@@ -72,7 +73,9 @@ void ReadDevInf(const SyncMlNode& info, PhoneIdentity& phone) {
         if (c.name != "DataStore" || name.empty()) continue;
         if (++count > maxStores) break;
         phone.can.stores = Known::yes;
-        auto& store = Listed(phone, name);
+        auto* const listed = Listed(phone, name);
+        if (!listed) continue;
+        auto& store = *listed;
         store.name = name;
         store.present = Known::yes;
         ReadFormats(c, "Rx-Pref", "Rx", store.receives);

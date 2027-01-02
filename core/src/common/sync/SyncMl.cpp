@@ -7,6 +7,7 @@
 #include <optional>
 #include <set>
 #include <stdexcept>
+#include <utility>
 
 #include "PhoneWaits.h"
 #include "PimRecovery.h"
@@ -1088,7 +1089,7 @@ std::string SyncMlServer::Handle(const std::string& request) {
                                  c.Text("MsgRef") == "1" && ParseId(c.Text("CmdRef"), number) && number && number <= stores.size())
                 forgot.insert(stores[number - 1].name);
 
-        bool last = false, alerted = false;
+        bool last = false, alerted = false, described = false;
         for (const auto& c : body->children) {
             const auto ref = c.Text("CmdID");
             if (c.name == "Final") {
@@ -1097,6 +1098,11 @@ std::string SyncMlServer::Handle(const std::string& request) {
                 status(ref, c.name, 200, "", c.Text("Item/Source/LocURI"));
             } else if (c.name == "Get") {
                 const std::string path = first ? "./devinf10" : "./devinf11";
+                // Once a message, or the reply grows far past it.
+                if (std::exchange(described, true)) {
+                    status(ref, c.name, 406, path, "");
+                    continue;
+                }
                 status(ref, c.name, 200, path, "");
                 std::string info = "<DevInf xmlns='syncml:devinf'>" + Element("VerDTD", first ? "1.0" : "1.1") +
                                    "<Man>Frond</Man><Mod>Sync Manager</Mod><DevID>frond</DevID><DevTyp>workstation</DevTyp>";

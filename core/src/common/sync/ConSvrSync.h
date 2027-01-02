@@ -34,9 +34,12 @@ struct ConSvrSync {
 struct ConSvrPump {
     std::function<void()> step;  // throws to stop the sync, and isn't used any more once it writes to the phone
     std::function<void()> run;   // never stops it. Used from the first write on, and to end the phone's sync
-    std::function<uint64_t()> clock;  // in nanoseconds for the phone's time limits, or the computer's
+    // In nanoseconds, for every time limit. Without it the steps are counted, and the phone's service has the computer's.
+    std::function<uint64_t()> clock;
 };
 
+// A sync that runs for more than 6 hours or 10000 messages fails as if the link broke.
+//
 // Throws when it fails, and the changes of a database that didn't finish are dropped. Those that did stay. partial, if
 // set, has the result so far then.
 SyncMlResult SyncOverConSvr(frondNet::MRouterNetwork& network, SyncProfile& profile, const std::string& key, const std::string& scope,
