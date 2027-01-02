@@ -25,7 +25,7 @@
 #include "savestate/Savestate.h"
 #include "sdcard.h"
 
-namespace frondTools { class Profiler; class GuestJobs; }
+namespace frondTools { class Profiler; class GuestJobs; class TimedInput; }
 struct ArmRam;
 class HostUartPort;
 class HostInfraredPort;
@@ -69,6 +69,16 @@ class SoC {
     virtual bool EnableGuestChannel() { return false; }
     // Programs a helper in the guest runs for the host, or null without the channel.
     virtual frondTools::GuestJobs* GuestJobs() { return nullptr; }
+    // Input the SoC delivers at exact cycles, or null, and the keys it can take.
+    virtual frondTools::TimedInput* TimedInput() { return nullptr; }
+    virtual bool TimedKey(KeyId) const { return false; }
+    // A marker from the host, as if a guest program had sent it between two instructions. False without the profiler.
+    virtual bool HostMarker(uint32_t id, uint32_t value) { (void)id, (void)value; return false; }
+    // The whole guest and its card, held in memory for this SoC only, so every run after a restore is the same, cycle
+    // for cycle. Null or false with the reason in why, and nothing changes. keepCard leaves the card as it is now.
+    virtual bool CheckpointsSupported() const { return false; }
+    virtual std::shared_ptr<const void> TakeCheckpoint(std::string& why) { (void)why; return nullptr; }
+    virtual bool RestoreCheckpoint(const void* saved, bool keepCard, std::string& why) { (void)saved, (void)keepCard, (void)why; return false; }
     // The battery setting (machine setting, never saved with the session); see BatteryPower.h. Runs on the SoC's
     // thread. False where the board has no battery input modelled yet, which keeps its fixed full battery.
     virtual bool BatterySupported() const { return false; }

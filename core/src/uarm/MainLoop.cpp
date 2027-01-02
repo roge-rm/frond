@@ -44,6 +44,11 @@ void MainLoop::SetTimesliceUsec(uint64_t usec) {
 }
 
 double MainLoop::Cycle(uint64_t now, bool paused) {
+    held = paused;
+    if (!hostWait && emulatedTime) {
+        PauseAt(now);
+        virtualTimeUsec -= timesliceUsec;
+    }
     if (paused) {
         PauseAt(now);
         return 0;
@@ -100,6 +105,7 @@ double MainLoop::Cycle(uint64_t now, bool paused) {
 uint64_t MainLoop::GetTimesliceSizeUsec() const { return timesliceUsec; }
 
 int64_t MainLoop::GetSuggestedDelayUsec(uint64_t now) const {
+    if (!hostWait && emulatedTime && !held) return 0;
     // Catch up in short batches without sleeping away the remaining headroom.
     return std::clamp<double>(timesliceUsec - (double(now) - virtualTimeUsec), 0, timesliceUsec);
 }

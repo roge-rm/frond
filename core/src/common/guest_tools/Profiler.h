@@ -138,7 +138,8 @@ class Profiler {
     void clearJit();
     size_t liveJit() const { return jit.size(); }
 
-    void marker(uint32_t id, uint32_t value);
+    // guest: from inside an instruction, which a window it ends then has as its last. Otherwise it comes between two.
+    void marker(uint32_t id, uint32_t value, bool guest = true);
     void log(std::string text);
 
     // The machine's side. prepare() comes before a step, then after it beginStep(), an add() for each
@@ -220,6 +221,19 @@ class Profiler {
         int32_t range{-1};
         int16_t wait{-1};
     };
+    // CPU time in nanoseconds, as far as the host gives it.
+    struct HostCpu {
+        struct Thread {
+            int id{};
+            std::string name;
+            uint64_t ns{};
+        };
+        std::optional<uint64_t> guestThread, process;
+        std::vector<Thread> threads;  // Linux only. One that ended in a window is only in process.
+        static HostCpu now();
+        void subtract(const HostCpu& start);
+        void add(const HostCpu& from, const HostCpu& to);
+    };
     struct Window {
         unsigned id{};
         ProfileOptions options;
@@ -230,7 +244,7 @@ class Profiler {
         std::vector<uint64_t> counters;
         std::map<uint32_t, std::vector<std::pair<std::string, std::string>>> spaces;  // As the window saw them
         uint64_t wallStart{}, wallNs{}, firstEvent{}, lostEvents{}, lostSamples{}, lostRanges{}, samples{};
-        std::optional<uint64_t> cpuStart, cpuNs;
+        HostCpu cpuStart, cpu;
         std::thread::id thread;
         std::deque<Row> rows;
         std::vector<uint32_t> index;  // Open addressing into rows, row + 1
@@ -243,6 +257,19 @@ class Profiler {
         Row running;  // Sampled mode, from the steps
     };
     using Live = std::map<std::pair<uint32_t, uint32_t>, Range>;  // By space and start
+
+   public:
+    // The ranges, which a machine's checkpoint keeps. Before it goes back, leaveRun() ends the open window and a
+    // trigger. Window and event numbers go on, so none is used twice.
+    class Checkpoint {
+        friend class Profiler;
+        Live jit, named;
+    };
+    Checkpoint checkpoint() const;
+    void leaveRun();
+    void restore(const Checkpoint& saved);
+
+   private:
 
     ProfileTarget target;
     std::string output, outputError;
@@ -263,7 +290,7 @@ class Profiler {
     size_t eventText{};
     uint64_t nextEvent{}, lostEvents{};
     uint64_t pausedWall{};
-    std::optional<uint64_t> pausedCpu;
+    HostCpu pausedCpu;
 
     uint64_t now() const { return target.units(target.context); }
     void notify() { if (target.changed) target.changed(target.context); }
@@ -284,7 +311,7 @@ class Profiler {
     std::string columnName(const ProfileColumn& column) const;
     std::string columnValue(const ProfileColumn& column, uint64_t value) const;
     std::string costs(const Row& row) const;
-    void appendWindowLine(const std::string& path) const;
+    void windowLine(std::ostream& file, bool header) const;
 };
 
 }  // namespace frondTools

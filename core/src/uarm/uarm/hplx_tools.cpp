@@ -40,11 +40,12 @@ uint32_t spaceOf(uint32_t address, uint8_t asid) { return address >= 0x80000000 
 
 struct Machine::Tools {
     explicit Tools(Machine& machine)
-        : profiler(target(machine)),
+        : profiler(target(machine)), input(profiler, machine.cpuHz),
           singleStep(machine.singleStep), runnerOn(machine.runnerOn) {}
 
     frondTools::Profiler profiler;
     frondTools::GuestJobs jobs{profiler};
+    frondTools::TimedInput input;
     bool channelOn{};
     std::string debugLine, faultLine;  // From the kernel's debug port
     const bool singleStep, runnerOn;
@@ -130,7 +131,7 @@ struct Machine::Tools {
             [](void* context, uint32_t address) {
                 return spaceOf(address, static_cast<Machine*>(context)->chip.cpu().mmu().asid());
             }};
-        const auto result = frondTools::channelCall(machine.tools->profiler, machine.tools->jobs, host, r[3], {r[4], r[5], r[6], r[7]});
+        const auto result = frondTools::channelCall(machine.tools->profiler, machine.tools->jobs, machine.tools->input, host, r[3], {r[4], r[5], r[6], r[7]});
         r[0] = uint32_t(result.status);
         r[1] = uint32_t(result.value);
         r[2] = uint32_t(result.value >> 32);
@@ -180,6 +181,58 @@ void Machine::readDebugPort(char value) {
         tools->faultLine.clear();
     }
     line.clear();
+}
+
+frondTools::TimedInput& Machine::timedInput() {
+    profiler();
+    return tools->input;
+}
+
+void Machine::hostMarker(uint32_t id, uint32_t value) {
+    profiler();
+    frondTools::toolMarker(tools->profiler, tools->jobs, tools->input, id, value, false);
+}
+
+struct Machine::Checkpoint {
+    MachineState board;
+    Sh7707::Soc::Checkpoint chip;
+    std::vector<uint8_t> ram;
+    frondTools::Profiler::Checkpoint ranges;
+    frondTools::GuestJobs::Checkpoint jobs;
+    frondTools::TimedInput input;
+    std::string debugLine, faultLine;
+};
+
+std::shared_ptr<const Machine::Checkpoint> Machine::checkpoint(std::string& why) {
+    flushClocks();
+    if (chip.busFault()) why = "the HP 360LX has stopped";
+    else if (cards[pcCardSocket].io.access) why = "take the PC Card out first";
+    else {
+        const auto& profiler = this->profiler();
+        return std::make_shared<Checkpoint>(Checkpoint{*this, chip.checkpoint(), ram, profiler.checkpoint(),
+                                                       tools->jobs.checkpoint(), tools->input, tools->debugLine, tools->faultLine});
+    }
+    return nullptr;
+}
+
+bool Machine::restore(const Checkpoint& saved, std::string& why) {
+    if (cards[pcCardSocket].io.access) {
+        why = "take the PC Card out first";
+        return false;
+    }
+    flushClocks();
+    tools->profiler.leaveRun();
+    tools->jobs.leaveRun();
+    static_cast<MachineState&>(*this) = saved.board;
+    chip.restore(saved.chip);
+    // The CPU keeps pointers into RAM.
+    std::copy(saved.ram.begin(), saved.ram.end(), ram.begin());
+    tools->profiler.restore(saved.ranges);
+    tools->jobs.restore(saved.jobs);
+    tools->input.restore(saved.input);
+    tools->debugLine = saved.debugLine;
+    tools->faultLine = saved.faultLine;
+    return true;
 }
 
 // Called between steps too, when the control socket ends a window.

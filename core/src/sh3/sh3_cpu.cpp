@@ -248,6 +248,25 @@ void Cpu::setRegisters(const Registers& registers) {
     memory.clearFetchPair();
 }
 
+void Cpu::forgetBlocks() {
+    blocks.reset();
+    blockRecent.reset();
+    blockSeen.reset();
+    blockMissPc = 1;
+    lastBlock = nullptr;
+    runningBlock = nullptr;
+}
+
+CpuState Cpu::checkpoint() {
+    forgetBlocks();
+    return *this;
+}
+
+void Cpu::restore(const CpuState& saved) {
+    static_cast<CpuState&>(*this) = saved;
+    forgetBlocks();
+}
+
 void Cpu::debugRegisters(const Registers& registers) {
     if (registers.pc != state.pc) {
         delay = {};

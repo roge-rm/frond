@@ -15,7 +15,39 @@ namespace Sh7707 {
 
 using ReadMap = Sh3::ReadMap;
 
-class Soc {
+// The on-chip modules and the bus as a checkpoint copies them. The CPU has its own.
+struct SocState {
+    SocState(ClockInput input, Io::Hooks hooks) : rtcOscillator(input.rtcOscillator), cpg(input), ports(hooks) {}
+
+    bool rtcOscillator;
+    Cpg cpg;
+    Bsc bsc;
+    Intc intc;
+    Timers timers;
+    Io ports;
+    Dmac dmac;
+    std::optional<Sh3::BusFault> fault;
+    Intc::Request wakeRequest{};
+    Intc::Request stepRequest{};
+    bool interruptSourcesDirty{true};
+    bool watchdogPending{};
+    // IRQ arbitration and DMA sample I/O on separate boundaries.
+    uint64_t irqIoGeneration{};
+    uint64_t dmaIoGeneration{UINT64_MAX};
+    // Clock advance alone respects the current limits. An access or input can move them.
+    uint64_t scheduleGeneration{};
+    bool clockBatchBarrier{};
+    uint64_t stepBusCycles{};
+    uint32_t previousBusAddress{};
+    bool previousBusWrite{};
+    bool previousBusAccess{};
+    uint64_t cpuBusTicksAhead{};
+    uint32_t previousDmaAddress{};
+    bool previousDmaWrite{};
+    bool previousDmaAccess{};
+};
+
+class Soc : private SocState {
    public:
     enum class Step { retired, exception, halted, busFault };
     using BusFault = Sh3::BusFault;
@@ -26,6 +58,13 @@ class Soc {
     Soc& operator=(const Soc&) = delete;
 
     void reset(bool powerOn = true);
+    // Between steps. A checkpoint is for the same object only, as it keeps the board's hooks.
+    struct Checkpoint {
+        SocState modules;
+        Sh3::CpuState cpu;
+    };
+    Checkpoint checkpoint();
+    void restore(const Checkpoint& saved);
     Step step(bool fast = false, Sh3::RunBudget budget = {});
     unsigned cpuCycles() const { return processor.pipelineCycles(); }
     uint64_t busCycles() const { return stepBusCycles; }
@@ -107,35 +146,9 @@ class Soc {
     Sh3::Bus external;
     const ReadMap* const readMap;
     const bool modelCost;
-    bool rtcOscillator;
     Sh3::Cpu processor;
-    Cpg cpg;
-    Bsc bsc;
-    Intc intc;
-    Timers timers;
-    Io ports;
-    Dmac dmac;
-    std::optional<BusFault> fault;
-    Intc::Request wakeRequest{};
-    Intc::Request stepRequest{};
-    bool interruptSourcesDirty{true};
-    bool watchdogPending{};
-    // IRQ arbitration and DMA sample I/O on separate boundaries.
-    uint64_t irqIoGeneration{};
-    uint64_t dmaIoGeneration{UINT64_MAX};
-    // Clock advance alone respects the current limits. An access or input can move them.
-    uint64_t scheduleGeneration{};
     mutable void (*flushDeferredClocks)(void*){};
-    bool clockBatchBarrier{};
-    uint64_t stepBusCycles{};
     BusMeter busMeter{};  // Called with the board's bus context
-    uint32_t previousBusAddress{};
-    bool previousBusWrite{};
-    bool previousBusAccess{};
-    uint64_t cpuBusTicksAhead{};
-    uint32_t previousDmaAddress{};
-    bool previousDmaWrite{};
-    bool previousDmaAccess{};
 
     void reset(bool powerOn, bool watchdog);
     bool read(uint32_t address, unsigned size, uint32_t& value, bool dma);

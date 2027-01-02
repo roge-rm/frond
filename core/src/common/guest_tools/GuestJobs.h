@@ -62,6 +62,15 @@ class GuestJobs {
     void machineReset();
     void machineStopped();
 
+    // What a checkpoint keeps: the job in progress, its results and the guest's numbers for both. Before the machine
+    // goes back, leaveRun() ends a job in progress as lost. restore() then goes on with the checkpoint's job under a
+    // new number, as the host's numbers aren't used twice.
+    struct Checkpoint;
+    Checkpoint checkpoint() const;
+    void leaveRun();
+    void restore(const Checkpoint& saved);
+    uint32_t current() { const auto* job = active(); return job ? job->id : 0; }
+
     // The host's side. service() is for the time limits and is cheap, so call it often.
     void service();
     bool settled(uint32_t job) const;  // Ended, or its condition came true and nobody killed it since
@@ -84,6 +93,7 @@ class GuestJobs {
     };
     struct Job {
         uint32_t id{};
+        uint32_t guestId{};  // What the helper knows it as, which a restore takes back
         State state{};
         std::string program, arguments, label, screen, reason;
         uint64_t limitMs = 300000, startMs = 60000;
@@ -103,7 +113,7 @@ class GuestJobs {
         enum class Screen { none, saved, failed } screenState{};
     };
     struct Result {
-        uint32_t number{}, job{};
+        uint32_t number{}, guestNumber{}, job{};
         uint64_t event{};
         std::string name, data;
         Profiler::Moment begun, ended;
@@ -114,7 +124,7 @@ class GuestJobs {
     std::deque<Job> jobs;  // Only the last can still be going
     std::deque<Result> results;
     size_t resultBytes{};
-    uint32_t nextJob = 1, nextResult = 1;
+    uint32_t nextJob = 1, nextResult = 1, nextGuestJob = 1, nextGuestResult = 1;
     std::optional<uint64_t> heardMs;  // The helper's last call
     uint32_t promisedMs{};            // and how long it was told to wait after it
     bool wantScreen{};
@@ -122,7 +132,8 @@ class GuestJobs {
     uint64_t now() const { return profiler.milliseconds(); }
     Job* active();
     const Job* find(uint32_t id) const;
-    Result* openResult(uint32_t number);
+    Result* openResult(uint32_t guestNumber);
+    void makeRoom();
     Answer answer(uint32_t first, uint64_t waitMs);
     Answer orders(Job& job);
     bool launched(const Job& job) const { return job.state == State::starting || job.state == State::running; }
@@ -133,6 +144,14 @@ class GuestJobs {
     Reply launch(const std::string& argument);
     std::optional<uint64_t> since(const std::string& text) const;
     std::string line(const Job& job) const;
+};
+
+struct GuestJobs::Checkpoint {
+    std::optional<Job> job;
+    std::vector<Result> results;  // The job's, and open ones
+    uint32_t nextGuestJob{}, nextGuestResult{};
+    std::optional<uint64_t> heardMs;
+    uint32_t promisedMs{};
 };
 
 }  // namespace frondTools

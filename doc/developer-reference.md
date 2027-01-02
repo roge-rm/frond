@@ -96,6 +96,7 @@ The core is in `core/` (based on CloudpilotEmu) and Dynarmic is in `vendor/dynar
 | `--ram-size MB` | RAM size, 16 or 32. |
 | `--mips N` | A fixed core clock in MHz (Uncapped passes 3000). Default: the device's own clock, as the guest sets it (CCCR and CLKCFG on the PXA devices). |
 | `--emulated-time` | Every guest second gets the full clock, however slow the host, and input replay times are guest time. A slow host runs slower in wall time instead of giving the guest fewer cycles. For tests. |
+| `--no-host-wait` | With `--emulated-time`, run guest time as fast as the host can, also while the guest sleeps. The guest's cycles stay the same. For tests. |
 | `--view-turn program\|window` | What turns the picture of a device whose OS turns its screen (the Zodiac): `program` keeps it upright for the running program, `window` for the window's shape. Default `program`. |
 | `--audio-period FRAMES` | Host audio period, 64 to 8192. Default 512. Low-latency audio sizes its limits from it; Android passes 1024 or more. |
 | `-q`, `--no-sound` | Start with audio off. |
@@ -775,6 +776,7 @@ The `ms-*` and `sd-*` commands exist on devices with that slot; the other gets `
 | `gamepad-attach`, `gamepad-detach` | Plug the TG50's game controller in or out. Its buttons are the keys `pad-up`, `pad-down`, `pad-left`, `pad-right`, `pad-a`, `pad-b`, `pad-x`, `pad-y`, `pad-home`, `pad-menu` and `pad-hold` (each press of `pad-hold` moves the slide). |
 | `keyboard-down NAME`, `keyboard-up NAME` | Infrared keyboard key by SDL scancode name, quoted if it has a space, such as `"Left Shift"`. |
 | `pause` | Hold the main loop's guest time and the replay until the `replay-continue` command, which picks up at the pause's time. Commands that run the guest themselves (`guest-ready`, `install`, `launch-app`, the database and card commands) still run it. |
+| `marker ID [VALUE]` | A guest profiler marker, as if the guest had sent it. HP 360LX only. |
 | `snapshot PATH` | Save the Palm screen as a PNG. The folder must exist. The path may be quoted. A failed snapshot is logged and the run goes on. |
 
 ```text
@@ -1429,7 +1431,7 @@ In `tools/` unless the name has a folder. Most take `--help`.
 | `packaging/library_list.py` | Writes `libraries.tsv`, the version and origin of every library in a package. The packaging scripts run it. |
 | `packaging/library-sources.py PACKAGE...` | Makes `out/Frond-VERSION-library-sources.tar`, the source of the libraries in those packages whose licences ask for it. `packaging/library-sources.tsv` says which do. Needs python3-yaml, zstd, 7z, unsquashfs and dpkg-deb. |
 | `installer_shims.py` | Finds the installer helpers for the packages, and stops if any are missing. |
-| `guest-channel/` | For HP 360LX test programs, with Frond started with `--guest-channel`. `frond_channel.h` sends markers, log lines, results and code ranges to Frond. Without the option, and on a real 360LX, the calls do nothing. `frond_sh3.asm` has its calls for Microsoft's SH-3 tools. `FrondJobs.exe` starts programs for Frond's `job-launch`, from `FrondJobs.c` (`make ce-jobs`). |
+| `guest-channel/` | For HP 360LX test programs, with Frond started with `--guest-channel`. `frond_channel.h` sends markers, log lines, results and code ranges to Frond. Without the option, and on a real 360LX, the calls do nothing. `frond_sh3.asm` has its calls for Microsoft's SH-3 tools. `FrondJobs.exe` starts programs for Frond's `job-launch`, from `FrondJobs.c` (`make ce-jobs`). `send.py` sends socket commands from a terminal and compares runs from a checkpoint. |
 | `frondbench/` | FrondBench, a Palm benchmark app (`make frondbench`). Its detailed run writes the format in `frondbench-ce/bench.h`. |
 | `frondbench-ce/` | FrondBench for Windows CE on ARM, MIPS and SH-3 (`make frondbench-ce frondbench-ce-mips frondbench-ce-sh3`). The results format is in `bench.h`. |
 | `frondbench-linux/` | FrondBench for the ARM Zaurus models (`make frondbench-linux`), a static program with its own system calls and an `.ipk` of it. Its results are in the same format. |

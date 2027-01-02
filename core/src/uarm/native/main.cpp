@@ -222,6 +222,7 @@ struct Options {
     optional<unsigned> newtonBackupBattery;
     bool newtonCardProtected, newtonCardEject, newtonCardReinsert;
     bool emulatedTime;  // --emulated-time
+    bool noHostWait;
     bool guestChannel;
     optional<string> profile, profileStart;
     optional<string> desktopSocket;
@@ -5528,6 +5529,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
             mainLoop.SetSpeed(speed, deviceProfileOriginalHz5(deviceType));
         }
         mainLoop.SetEmulatedTime(options.emulatedTime);
+        mainLoop.SetHostWait(!options.noHostWait);
         if (options.profileStart) {
             const auto reply = soc->GuestProfiler()->command("profile-start", *options.profileStart);
             if (!reply.ok) {
@@ -6620,7 +6622,7 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                 // the codec lets DMA and the guest stream deadlines run ahead.
                 const bool waitForAudio = !headless && soc->PcmOutputEnabled() && audioDriver.GetAudioBackpressure();
                 // A paused input replay holds every guest clock until replay-continue.
-                const bool replayPaused = replay.Paused();
+                const bool replayPaused = replay.Paused() || commandContext.guestHeld;
 
                 reportAudioUnderruns();
                 // SIR peers need character-sized handoffs. A full display slice can
@@ -7366,6 +7368,8 @@ int main(int argc, char** argv) {
         .help("give every guest second the full --mips, however slow the host, and time input replays in guest time")
         .default_value(false).implicit_value(true);
 
+    program.add_argument("--no-host-wait")
+        .help("with --emulated-time, run guest time as fast as the host can").default_value(false).implicit_value(true);
     program.add_argument("--guest-channel")
         .help("let guest programs send markers and log lines and register their code (HP 360LX)")
         .default_value(false).implicit_value(true);
@@ -7848,6 +7852,7 @@ int main(int argc, char** argv) {
                        .newtonCardEject = program.get<bool>("--newton-card-eject"),
                        .newtonCardReinsert = program.get<bool>("--newton-card-reinsert"),
                        .emulatedTime = program.get<bool>("--emulated-time"),
+                       .noHostWait = program.get<bool>("--no-host-wait"),
                        .guestChannel = program.get<bool>("--guest-channel"),
                        .profile = program.present("--profile"),
                        .profileStart = program.present("--profile-start"),

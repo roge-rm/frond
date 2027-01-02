@@ -14,6 +14,11 @@ class MachineDebugger final : public Sh3::DebugTarget {
     // Machine::step with the debugger around it. Waits while the guest is stopped.
     Sh7707::Soc::Step step(uint64_t budgetTicks);
     void halted(const std::string& why) { debugger.halted(why); }
+    // The guest went back to a checkpoint. Breakpoints stay.
+    void restored() {
+        debugger.restored();
+        unseen();
+    }
 
     uint64_t cycles() const override { return machine.ticks(); }
     uint64_t instructions() const override { return machine.retiredInstructions(); }

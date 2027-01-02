@@ -18,6 +18,7 @@ SOURCE_CXX = 						\
 	CPCrc.cpp 						\
 	guest_tools/GuestJobs.cpp \
 	guest_tools/Profiler.cpp \
+	guest_tools/TimedInput.cpp \
 	debug/Debugger.cpp					\
 	RndisHost.cpp					\
 	UsbDrive.cpp					\

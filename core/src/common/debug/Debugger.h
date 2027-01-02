@@ -113,6 +113,12 @@ class Debugger {
     }
     void completed(const Instruction& instruction);
     void unrecorded() { history.gap(); }
+    // The guest's clock went back, so what ran before isn't its history.
+    void restored() {
+        history.clear();
+        retries.clear();
+        steppingOver = false;
+    }
     // The guest can't run any more. Returns when no debugger is connected.
     void halted(const std::string& why);
 

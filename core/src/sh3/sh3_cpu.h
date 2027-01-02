@@ -37,13 +37,61 @@ struct RunBudget {
 
 enum class StepResult { retired, exception, sleeping };
 
-class Cpu {
+// Everything that decides what the CPU does next, so a checkpoint can copy it. Decoded blocks aren't in it, as they are
+// checked against memory as they run.
+struct CpuState {
+    struct Delay {
+        uint32_t origin{};
+        uint32_t target{};
+        bool active{};
+        bool fetchPrivileged{};
+    };
+
+    struct Interrupt {
+        uint16_t event{};
+        uint16_t event2{};
+        unsigned priority{};
+        bool ignoreBlock{};
+    };
+
+    // The data access a quiet instruction checked, when it hits the MRU line of its set.
+    struct QuietAccess {
+        uint32_t address;
+        uint32_t physical;
+        unsigned size;
+        Access access;
+        bool valid;
+    };
+
+    Pipeline pipeline;
+    Registers state;
+    Mmu memory;
+    Delay delay;
+    Interrupt interrupt;
+    uint32_t instructionPc{};
+    uint16_t lastEventCode{};
+    uint16_t lastWord{};  // The last instruction that ran in a step by itself
+    bool powerDown{};
+    unsigned retired{};
+    unsigned fastCycles{};
+    unsigned shortRetired{};
+    bool blockBranchT{};
+    bool blockReordered{};
+    unsigned interpretedRetired{};
+    QuietAccess quietAccess{};
+    bool fastExecuted{};
+};
+
+class Cpu : private CpuState {
    public:
     explicit Cpu(Bus bus, bool modelPipeline = false);
 
     void reset(uint32_t pc = 0xa0000000, bool powerOn = true);
     const Registers& registers() const { return state; }
     void setRegisters(const Registers& registers);
+    // Between steps. Both forget the decoded blocks, so what follows is the same each time, down to the counters.
+    CpuState checkpoint();
+    void restore(const CpuState& saved);
     // A debugger's change between steps: sleep and the pipeline stay, and so does a delay slot unless the PC moves.
     void debugRegisters(const Registers& registers);
     Mmu& mmu() { return memory; }
@@ -85,20 +133,6 @@ class Cpu {
     }
 
    private:
-    struct Delay {
-        uint32_t origin{};
-        uint32_t target{};
-        bool active{};
-        bool fetchPrivileged{};
-    };
-
-    struct Interrupt {
-        uint16_t event{};
-        uint16_t event2{};
-        unsigned priority{};
-        bool ignoreBlock{};
-    };
-
     // A decoded block runs ops until one would leave the quiet path, all on one clock boundary.
     // The op's word is in Block::words at the same index.
     struct BlockOp {
@@ -154,32 +188,8 @@ class Cpu {
     bool blockCodeStore{};  // An op stored into the running block's code
     Bus bus;
     const bool modelPipeline;
-    Pipeline pipeline;
-    Registers state;
-    Mmu memory;
-    Delay delay;
-    Interrupt interrupt;
-    uint32_t instructionPc{};
-    uint16_t lastEventCode{};
-    uint16_t lastWord{};  // The last instruction that ran in a step by itself
     void* hostCallContext{};
     bool (*hostCall)(void*, uint16_t, Registers&){};
-    bool powerDown{};
-    unsigned retired{};
-    unsigned fastCycles{};
-    unsigned shortRetired{};
-    bool blockBranchT{};
-    bool blockReordered{};
-    unsigned interpretedRetired{};
-    // The data access a quiet instruction checked, when it hits the MRU line of its set.
-    struct QuietAccess {
-        uint32_t address;
-        uint32_t physical;
-        unsigned size;
-        Access access;
-        bool valid;
-    } quietAccess{};
-    bool fastExecuted{};
 
     bool privileged() const;
     bool t() const;
@@ -216,6 +226,7 @@ class Cpu {
     bool blockEligible(Dynarmic::SH3::Op op, unsigned m, bool slot) const;
     bool buildBlock(Block& block, uint32_t pc, uint32_t physical, const uint8_t* lineBytes);
     void timeBlock(Block& block);
+    void forgetBlocks();
     bool runFast(RunBudget budget, unsigned& available, uint32_t& fetchedWord);
     unsigned fetchLine(const Block& block, unsigned line, Mmu::TouchUndo& undo);
     bool skipDelayLoop(RunBudget budget);

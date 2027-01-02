@@ -25,10 +25,10 @@ bool validAccess(uint32_t address, unsigned size) {
 }  // namespace
 
 Soc::Soc(Sh3::Bus external, ClockInput input, Io::Hooks hooks, bool modelCost, const ReadMap* readMap)
-    : external(external),
+    : SocState(input, hooks),
+      external(external),
       readMap(readMap),
       modelCost(modelCost),
-      rtcOscillator(input.rtcOscillator),
       processor({
           this,
           readMap ? +[](void* context, uint32_t address, unsigned size, uint32_t& value) {
@@ -61,9 +61,18 @@ Soc::Soc(Sh3::Bus external, ClockInput input, Io::Hooks hooks, bool modelCost, c
           } : nullptr,
           readMap,
           &fault,
-      }, modelCost),
-      cpg(input),
-      ports(hooks) {}
+      }, modelCost) {}
+
+Soc::Checkpoint Soc::checkpoint() {
+    flushClocks();
+    return {*this, processor.checkpoint()};
+}
+
+void Soc::restore(const Checkpoint& saved) {
+    flushClocks();
+    static_cast<SocState&>(*this) = saved.modules;
+    processor.restore(saved.cpu);
+}
 
 void Soc::reset(bool powerOn) {
     flushClocks();

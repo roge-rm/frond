@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdio>
 #include <ctime>
+#include <filesystem>
 #include <fstream>
 #include <limits>
 #include <numeric>
@@ -26,13 +27,13 @@ uint64_t wallNow() {
                         std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 
-std::optional<uint64_t> cpuNow() {
 #ifndef _WIN32
+std::optional<uint64_t> clockNow(clockid_t clock) {
     timespec time{};
-    if (!clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)) return uint64_t(time.tv_sec) * 1000000000 + uint64_t(time.tv_nsec);
-#endif
+    if (!clock_gettime(clock, &time)) return uint64_t(time.tv_sec) * 1000000000 + uint64_t(time.tv_nsec);
     return {};
 }
+#endif
 
 // The program's linker build id, or empty where there is none.
 std::string buildId() {
@@ -128,6 +129,54 @@ void addOptional(std::optional<uint64_t>& sum, const std::optional<uint64_t>& pa
 }
 
 }  // namespace
+
+Profiler::HostCpu Profiler::HostCpu::now() {
+    HostCpu now;
+#ifndef _WIN32
+    now.guestThread = clockNow(CLOCK_THREAD_CPUTIME_ID);
+    now.process = clockNow(CLOCK_PROCESS_CPUTIME_ID);
+#endif
+#ifdef __linux__
+    std::error_code error;
+    for (std::filesystem::directory_iterator at("/proc/self/task", error), end; !error && at != end; at.increment(error)) {
+        uint64_t id;
+        if (!number(at->path().filename().string(), id, INT32_MAX)) continue;
+        // The kernel's clock for a thread's CPU time, by its number
+        const auto ns = clockNow(clockid_t(~uint32_t(id) << 3 | 6));
+        if (!ns) continue;
+        Thread thread;
+        thread.id = int(id);
+        thread.ns = *ns;
+        std::getline(std::ifstream(at->path() / "comm"), thread.name);
+        now.threads.push_back(std::move(thread));
+    }
+#endif
+    return now;
+}
+
+void Profiler::HostCpu::add(const HostCpu& from, const HostCpu& to) {
+    if (guestThread && from.guestThread && to.guestThread) *guestThread += *to.guestThread - *from.guestThread;
+    if (process && from.process && to.process) *process += *to.process - *from.process;
+    for (auto& thread : threads)
+        for (const auto& late : to.threads) {
+            if (late.id != thread.id) continue;
+            for (const auto& early : from.threads)
+                if (early.id == thread.id) thread.ns += late.ns - early.ns;
+        }
+}
+
+// Leaves the time used since start.
+void Profiler::HostCpu::subtract(const HostCpu& start) {
+    const auto take = [](std::optional<uint64_t>& value, const std::optional<uint64_t>& from) {
+        if (value && from) *value -= *from;
+        else value.reset();
+    };
+    take(guestThread, start.guestThread);
+    take(process, start.process);
+    for (auto& thread : threads)
+        for (const auto& early : start.threads)
+            if (early.id == thread.id) thread.ns -= early.ns;
+}
 
 void Profiler::Row::add(const ProfileSample& part) {
     units += part.units;
@@ -251,7 +300,7 @@ void Profiler::begin(const Moment& at) {
         next.ranges.push_back({range, {}});
     }
     next.thread = std::this_thread::get_id();
-    next.cpuStart = cpuNow();
+    next.cpuStart = HostCpu::now();
     next.wallStart = wallNow();
 }
 
@@ -259,7 +308,9 @@ void Profiler::finish(const Moment& at) {
     auto& done = *window;
     done.wallNs = wallNow() - done.wallStart;
     // A thread clock only compares with itself.
-    if (const auto cpu = cpuNow(); cpu && done.cpuStart && done.thread == std::this_thread::get_id()) done.cpuNs = *cpu - *done.cpuStart;
+    if (done.thread != std::this_thread::get_id()) done.cpuStart.guestThread.reset();
+    done.cpu = HostCpu::now();
+    done.cpu.subtract(done.cpuStart);
     done.end = at;
     if (target.compiled) done.compiled = target.compiled(target.context) - done.compiledStart;
     if (target.deferred) done.deferredOut = target.deferred(target.context);
@@ -286,18 +337,40 @@ void Profiler::finish(const Moment& at) {
         std::fprintf(stderr, "profile: %s\n", error.c_str());
         return;
     }
-    appendWindowLine(output + "-windows.csv");
+    std::ofstream file(output + "-windows.csv", last->id == 1 ? std::ios::trunc : std::ios::app);
+    windowLine(file, last->id == 1);
 }
 
 void Profiler::hostPaused(bool on) {
     if (on) {
         pausedWall = wallNow();
-        pausedCpu = cpuNow();
+        pausedCpu = HostCpu::now();
         return;
     }
     if (!window) return;
     window->wallStart += wallNow() - pausedWall;
-    if (const auto cpu = cpuNow(); cpu && pausedCpu && window->cpuStart) *window->cpuStart += *cpu - *pausedCpu;
+    window->cpuStart.add(pausedCpu, HostCpu::now());
+}
+
+Profiler::Checkpoint Profiler::checkpoint() const {
+    Checkpoint saved;
+    saved.jit = jit;
+    saved.named = named;
+    return saved;
+}
+
+void Profiler::leaveRun() {
+    if (running()) stop(false);
+    disarm();
+    notify();
+}
+
+void Profiler::restore(const Checkpoint& saved) {
+    jit = saved.jit;
+    named = saved.named;
+    for (auto* ranges : {&jit, &named})
+        for (auto& [key, range] : *ranges) range.record = -1;
+    found.valid = false;
 }
 
 // Ranges
@@ -482,7 +555,7 @@ void Profiler::pushEvent(Event event) {
     }
 }
 
-void Profiler::marker(uint32_t id, uint32_t value) {
+void Profiler::marker(uint32_t id, uint32_t value, bool guest) {
     Event event;
     event.id = id;
     event.value = value;
@@ -493,10 +566,15 @@ void Profiler::marker(uint32_t id, uint32_t value) {
         if (!hit(window->options.stop, Kind::marker, id, nullptr)) return;
         finishPending = true;
         // One marker can end a window and start the next.
-        if (options.start.kind != Kind::marker || options.start.value != id || options.start.hit != 1 || repeatsLeft < 2) return;
-        --repeatsLeft;
-        beginPending = true;
-        pendingEvent = sequence;
+        if (options.start.kind == Kind::marker && options.start.value == id && options.start.hit == 1 && repeatsLeft >= 2) {
+            --repeatsLeft;
+            beginPending = true;
+            pendingEvent = sequence;
+        }
+        if (!guest) {
+            finish(moment());
+            notify();
+        }
     } else if (armed && hit(options.start, Kind::marker, id, nullptr)) {
         armed = false;
         beginPending = true;
@@ -718,7 +796,20 @@ void Profiler::writeJson(std::ostream& out) const {
     out << ",\n\"start\":{" << moment(done.start) << "},\"end\":{" << moment(done.end) << "},\n\"cycles\":"
         << cyclesText(done.end.units - done.start.units) << ",\"ns\":" << done.end.ns - done.start.ns
         << instructionField("instructions", windowInstructions(done)) << ",\"wall_ns\":" << done.wallNs;
-    if (done.cpuNs) out << ",\"guest_thread_cpu_ns\":" << *done.cpuNs;
+    if (done.cpu.guestThread) out << ",\"guest_thread_cpu_ns\":" << *done.cpu.guestThread;
+    if (done.cpu.process) out << ",\"process_cpu_ns\":" << *done.cpu.process;
+    if (!done.cpu.threads.empty()) {
+        // Threads that share a name are added up.
+        std::map<std::string, uint64_t> names;
+        for (const auto& thread : done.cpu.threads) names[thread.name] += thread.ns;
+        out << ",\n\"thread_cpu_ns\":{";
+        const char* comma = "";
+        for (const auto& [name, ns] : names) {
+            out << comma << quoted(name) << ':' << ns;
+            comma = ",";
+        }
+        out << '}';
+    }
     if (const auto agrees = balanced(done)) out << ",\"balanced\":" << flag(*agrees);
     if (target.deferred)
         out << ",\n\"deferred\":{\"in_cycles\":" << cyclesText(done.deferredIn) << ",\"out_cycles\":"
@@ -942,14 +1033,13 @@ void Profiler::writeCsv(std::ostream& out) const {
     }
 }
 
-void Profiler::appendWindowLine(const std::string& path) const {
-    std::ofstream file(path, last->id == 1 ? std::ios::trunc : std::ios::app);
+void Profiler::windowLine(std::ostream& file, bool header) const {
     const auto& done = *last;
     const auto optional = [](const std::optional<uint64_t>& number) { return number ? std::to_string(*number) : std::string(); };
-    if (done.id == 1)
+    if (header)
         file << "schema,window,label,machine,engine_requested,engine_ran,clock_hz,clock_changed,build,mode,rows_estimate,"
                 "totals_estimate,start_cycle,end_cycle,start_ns,end_ns,cycles,instructions,instruction_unit,wall_ns,"
-                "guest_thread_cpu_ns,balanced\n";
+                "guest_thread_cpu_ns,balanced,process_cpu_ns\n";
     const auto agrees = balanced(done);
     file << profileSchema << ',' << done.id << ',' << csvText(done.options.label) << ',' << csvText(target.machine) << ','
          << target.engine << ',' << ran(done) << ',' << done.clockHz << ',' << done.clockChanged << ',' << buildId() << ','
@@ -957,7 +1047,7 @@ void Profiler::appendWindowLine(const std::string& path) const {
          << target.estimatedTotals << ',' << cyclesText(done.start.units) << ',' << cyclesText(done.end.units) << ','
          << done.start.ns << ',' << done.end.ns << ',' << cyclesText(done.end.units - done.start.units) << ','
          << optional(windowInstructions(done)) << ',' << target.instructionUnit << ',' << done.wallNs << ','
-         << optional(done.cpuNs) << ',' << (agrees ? *agrees ? "1" : "0" : "") << '\n';
+         << optional(done.cpu.guestThread) << ',' << (agrees ? *agrees ? "1" : "0" : "") << ',' << optional(done.cpu.process) << '\n';
 }
 
 bool Profiler::save(const std::string& prefix, std::string& error) const {
@@ -1033,6 +1123,12 @@ Profiler::Reply Profiler::command(const std::string& name, const std::string& ar
         }
     };
     if (name == "profile-state") return {true, name, state()};
+    if (name == "profile-window") {
+        if (!last) return {false, "stopped", "No profile window has finished."};
+        std::ostringstream line;
+        windowLine(line, true);
+        return {true, name, line.str()};
+    }
     if (name == "profile-start") {
         ProfileOptions next;
         uint64_t value;

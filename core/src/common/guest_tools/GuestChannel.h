@@ -6,6 +6,7 @@
 
 #include "GuestJobs.h"
 #include "Profiler.h"
+#include "TimedInput.h"
 
 // The guest channel: a guest program talks to Frond through one reserved instruction, only when a start
 // option turned it on. Call numbers and results match tools/guest-channel/frond_channel.h.
@@ -43,7 +44,14 @@ struct ChannelResult {
     uint64_t value{};
 };
 
-inline ChannelResult channelCall(Profiler& profiler, GuestJobs& jobs, const ChannelHost& host, uint32_t call,
+// A marker from the guest, or from the host between two steps.
+inline void toolMarker(Profiler& profiler, GuestJobs& jobs, TimedInput& input, uint32_t id, uint32_t value, bool guest) {
+    profiler.marker(id, value, guest);
+    jobs.marker(id);
+    input.marker(id);
+}
+
+inline ChannelResult channelCall(Profiler& profiler, GuestJobs& jobs, TimedInput& input, const ChannelHost& host, uint32_t call,
                                  const std::array<uint32_t, 4>& args) {
     const auto result = [](Profiler::Status status) -> ChannelResult {
         switch (status) {
@@ -77,8 +85,7 @@ inline ChannelResult channelCall(Profiler& profiler, GuestJobs& jobs, const Chan
         case ChannelCall::cycles: return {ChannelStatus::ok, profiler.cycles()};
         case ChannelCall::milliseconds: return {ChannelStatus::ok, profiler.milliseconds()};
         case ChannelCall::marker:
-            profiler.marker(args[0], args[1]);
-            jobs.marker(args[0]);
+            toolMarker(profiler, jobs, input, args[0], args[1], true);
             return {};
         case ChannelCall::log:
             if (const auto read = text(args[0], args[1], channelMaxText, string); read.status != ChannelStatus::ok) return read;

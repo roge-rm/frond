@@ -11,13 +11,64 @@
 
 #include "BatteryPower.h"
 #include "guest_tools/GuestJobs.h"
+#include "guest_tools/TimedInput.h"
 #include "sh7707_soc.h"
 
 namespace HpLx {
 
 enum class Board { luke, spitfire };
 
-class Machine {
+// The board round the chip as a checkpoint copies it, without its RAM.
+struct MachineState {
+    struct IoCard {
+        void* context{};
+        void (*access)(void*, bool attribute, uint32_t offset, bool write, uint8_t*, unsigned){};
+        void (*reset)(void*){};
+        bool (*irq)(void*){};
+    };
+    struct Card {
+        CfAta ata{};
+        CfConfig config{};
+        CfAta::Bus storage{};
+        IoCard io{};
+    };
+    std::array<Card, 2> cards{};
+    std::array<uint8_t, 0x101> asic{};
+    std::string debug;
+    uint64_t elapsedHalfTicks{};
+    uint64_t idleSteps{};
+    uint64_t lastRunningHalfTicks{2};
+    uint64_t peripheralPhase{};
+    uint64_t busPhase{};
+    uint64_t rtcPhase{};
+    uint64_t executionDeadline{};
+    uint64_t deadlineGeneration{};
+    uint64_t deferredHalfTicks{};
+    uint64_t deferredSteps{};
+    uint64_t deferredBatches{};
+    Sh7707::ClockRates deferredRates{};
+    bool mayDeferUntilDeadline{};
+    bool previousQuietStep{};
+    std::array<uint16_t, 8> keysByRow{};
+    bool keysHeld{};
+    enum class PowerKey { released, chord, contact };
+    PowerKey powerKey{};
+    bool spaceWake{};
+    BatteryPower battery{};
+    bool penDown{};
+    uint16_t penX{};
+    uint16_t penY{};
+    uint64_t audioPhase{};
+    uint8_t audioLevel{};
+    bool audioActive{};
+    bool serialCable{}, serialCts{};
+    uint64_t retiredCount{};
+    uint64_t jitInstructions{};
+    uint64_t shortInstructions{};
+    uint64_t loopInstructions{};
+};
+
+class Machine : private MachineState {
    public:
     static constexpr unsigned screenWidth = 640;
     static constexpr unsigned screenHeight = 240;
@@ -52,6 +103,18 @@ class Machine {
     void softReset();
     void hardReset();
 
+    // The whole guest between steps, for the same Machine only: RAM, chip, board, cards without their contents, and the
+    // guest's side of the tools. What runs after each restore is the same, cycle for cycle. Refused with an I/O card in,
+    // whose state is the host's.
+    struct Checkpoint;
+    std::shared_ptr<const Checkpoint> checkpoint(std::string& why);
+    // Ends an open profile window and a job in progress first, as they belong to the run that is left behind.
+    bool restore(const Checkpoint& saved, std::string& why);
+    // Input at exact cycles. The caller delivers it.
+    frondTools::TimedInput& timedInput();
+    // A marker from the host, between steps.
+    void hostMarker(uint32_t id, uint32_t value);
+
     // A session keeps battery-backed RAM and starts a warm boot when loaded.
     bool saveState(std::vector<uint8_t>& out, std::string& why) const;
     bool loadState(const uint8_t* data, size_t size, std::string& why);
@@ -70,12 +133,7 @@ class Machine {
     void setSerialInputs(bool cable, bool cts);
     bool serialDtr() const;
     static constexpr unsigned pcCardSocket = 0, compactFlashSocket = 1;
-    struct IoCard {
-        void* context{};
-        void (*access)(void*, bool attribute, uint32_t offset, bool write, uint8_t*, unsigned){};
-        void (*reset)(void*){};
-        bool (*irq)(void*){};
-    };
+    using MachineState::IoCard;
     bool insertStorage(unsigned socket, CfAta::Bus bus);
     bool insertIoCard(IoCard card);
     void ejectCard(unsigned socket);
@@ -111,49 +169,13 @@ class Machine {
     const bool fillLoop;
     std::vector<uint8_t> ram;
     const Sh7707::ReadMap readMap;
-    std::array<uint8_t, 0x101> asic{};
-    std::string debug;
-    uint64_t elapsedHalfTicks{};
-    uint64_t idleSteps{};
-    uint64_t lastRunningHalfTicks{2};
-    uint64_t peripheralPhase{};
-    uint64_t busPhase{};
-    uint64_t rtcPhase{};
-    uint64_t executionDeadline{};
-    uint64_t deadlineGeneration{};
-    uint64_t deferredHalfTicks{};
-    uint64_t deferredSteps{};
-    uint64_t deferredBatches{};
-    Sh7707::ClockRates deferredRates{};
-    bool mayDeferUntilDeadline{};
-    bool previousQuietStep{};
-    std::array<uint16_t, 8> keysByRow{};
-    bool keysHeld{};
-    enum class PowerKey { released, chord, contact };
-    PowerKey powerKey{};
-    bool spaceWake{};
-    BatteryPower battery{};
-    bool penDown{};
-    uint16_t penX{};
-    uint16_t penY{};
     void* audioContext{};
     void (*audioOutput)(void*, uint32_t){};
-    uint64_t audioPhase{};
-    uint8_t audioLevel{};
-    bool audioActive{};
-    bool serialCable{}, serialCts{};
     void* serialContext{};
     SerialOutput serialOutput{};
     void* infraredContext{};
     SerialOutput infraredOutput{};
     void (*infraredChanged)(void*){};
-    struct Card {
-        CfAta ata{};
-        CfConfig config{};
-        CfAta::Bus storage{};
-        IoCard io{};
-    };
-    std::array<Card, 2> cards{};
     Sh7707::Soc chip;
     bool accessCard(uint32_t address, unsigned size, bool write, uint32_t& value);
     void resetCard(unsigned socket);
@@ -162,10 +184,6 @@ class Machine {
     bool singleStep{};  // Test-only single-instruction Exact
     bool runnerOn{};    // Decoded block runner, in Fast and Exact
     bool debugStep{};
-    uint64_t retiredCount{};
-    uint64_t jitInstructions{};
-    uint64_t shortInstructions{};
-    uint64_t loopInstructions{};
 
     struct Tools;  // hplx_tools.cpp
     std::shared_ptr<Tools> tools;

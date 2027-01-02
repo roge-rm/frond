@@ -26,6 +26,7 @@
 #include "BackgroundJob.h"
 #include "BoardLab.h"
 #include "Commands.h"
+#include "GuestTrials.h"
 #include "WifiSecurity.h"
 #include "DesktopMatches.h"
 #include "device_profile5.h"
@@ -257,7 +258,7 @@ class DesktopControl {
                 break;
             case DesktopChannel::Poll::request: {
                 const auto& command = request.command;
-                const bool work = command == "geos-sync" || command == "geos-pccom-contacts-state" || command.rfind("applications-", 0) == 0 || command.rfind("magiccap-", 0) == 0 || command == "guest-ready" || command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "db-list" || command == "reset" || command == "hard-reset" || command == "zaurus-update-mode" || command == "launch-app" || (command == "sync-start" && request.argument == "network") || command == "delete-db" || command == "input-replay" || command == "zaurus-install" || (command.rfind("psion-", 0) == 0 && command != "psion-keyboard-state") ||
+                const bool work = command == "geos-sync" || command == "geos-pccom-contacts-state" || command.rfind("applications-", 0) == 0 || command.rfind("magiccap-", 0) == 0 || command == "guest-ready" || command == "save" || (command == "install" || command == "install-copy") || (command == "export" || command == "export-db") || command == "db-list" || command == "reset" || command == "hard-reset" || command == "zaurus-update-mode" || command == "launch-app" || (command == "sync-start" && request.argument == "network") || command == "delete-db" || command == "input-replay" || command.rfind("checkpoint-", 0) == 0 || command == "zaurus-install" || (command.rfind("psion-", 0) == 0 && command != "psion-keyboard-state") ||
                                   command.rfind("pc-files-", 0) == 0 || (command.rfind("phone-", 0) == 0 && command != "phone-power" && command != "phone-sim" && command != "phone-signal" && command != "phone-state") ||
                                   command == "tosa-jacket" ||
                                   (command.rfind("jacket-cf-", 0) == 0 && command != "jacket-cf-state") ||
@@ -330,6 +331,7 @@ class DesktopControl {
         ctx.mainLoop.PauseAt(timestampUsec());
     }
 
+    GuestTrials trials;
     struct JobWait { std::string request; uint32_t job; };
     std::vector<JobWait> jobWaits;
 
@@ -2040,6 +2042,7 @@ class DesktopControl {
             ctx.replayStartedAt = commands::replayClockUsec(ctx);
             return {true, "hp-panel-key", path};
         }
+        if (const auto reply = trials.command(ctx, command, path)) return {reply->ok, reply->code, reply->text};
         if (command.compare(0, 8, "profile-") == 0) {
             auto* profiler = ctx.soc->GuestProfiler();
             if (!profiler) return {false, "unsupported", "The guest profiler is unavailable for this machine."};
