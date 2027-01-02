@@ -163,6 +163,7 @@ class Nokia9210Session final : public Session {
         auto error = Ask([&](auto done) { host.rfsv.OpenDir(path, done); }, handle);
         if (!error.ok()) return {error};
         std::vector<Entry> entries;
+        bool skipped = false;
         for (size_t pages = 0;; ++pages) {
             if (pages == 65536) { error = Failure(ErrorCode::badData); break; }
             if (Cancelled()) { error = Failure(ErrorCode::cancelled); break; }
@@ -171,7 +172,8 @@ class Nokia9210Session final : public Session {
             error = Ask([&](auto done) { host.rfsv.ReadDir(handle, done); }, page, whole);
             if (error.native == frondPlp::errEof) { error = {}; break; }
             if (!error.ok()) break;
-            if (!whole || page.size() > 65536 - entries.size()) {
+            if (!whole) skipped = true;
+            if (page.size() > 65536 - entries.size()) {
                 error = Failure(ErrorCode::badData);
                 break;
             }
@@ -184,6 +186,8 @@ class Nokia9210Session final : public Session {
             }
         }
         error = Close(handle, error);
+        if (error.ok() && skipped)
+            error = {ErrorCode::incomplete, p.path, 0, true, "Some file names could not be read."};
         if (!error.ok() && !entries.empty()) error.code = ErrorCode::incomplete;
         return {error, std::move(entries)};
     }

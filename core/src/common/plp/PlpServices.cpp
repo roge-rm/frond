@@ -135,7 +135,8 @@ void Rfsv32::DriveList(std::function<void(int32_t, uint32_t)> done) {
     });
 }
 
-std::vector<DirEntry> Rfsv32::ParseDir(const Bytes& d, bool* whole, bool unicode) {
+std::vector<DirEntry> Rfsv32::ParseDir(const Bytes& d, bool* whole, bool unicode, bool* framed) {
+    bool skipped = false;
     std::vector<DirEntry> out;
     size_t at = 0;
     const size_t header = unicode ? 40 : 36;
@@ -158,7 +159,7 @@ std::vector<DirEntry> Rfsv32::ParseDir(const Bytes& d, bool* whole, bool unicode
             for (size_t i = 0; i < longLen; ++i) wide.push_back(GetU16(d, n + 2 * i));
             e.name = frondStorage::fat::utf8(wide);
             if (frondStorage::fat::utf16(e.name) != wide || e.name.find('\0') != std::string::npos ||
-                e.name.find_first_of("/\\:\t\r\n") != std::string::npos) break;
+                e.name.find_first_of("/\\:\t\r\n") != std::string::npos) e.name.clear();
         } else {
             e.name.assign(d.begin() + n, d.begin() + n + longLen);
         }
@@ -168,11 +169,14 @@ std::vector<DirEntry> Rfsv32::ParseDir(const Bytes& d, bool* whole, bool unicode
         n += unit * shortLen;
         if (unicode) {
             if (extra > d.size() - n || align(n + extra) > d.size()) break;
-            if (e.name != "." && e.name != "..") out.push_back(std::move(e));
+            if (e.name.empty()) skipped = true;
+            else if (e.name != "." && e.name != "..") out.push_back(std::move(e));
         }
         at = align(n + extra);
     }
-    if (whole) *whole = at >= d.size() && (!unicode || !d.empty());
+    const bool complete = at >= d.size() && (!unicode || !d.empty());
+    if (framed) *framed = complete;
+    if (whole) *whole = complete && !skipped;
     return out;
 }
 
@@ -316,8 +320,9 @@ void Rfsv32::ReadDir(uint32_t handle, std::function<void(int32_t, std::vector<Di
     Bytes a;
     PutU32(a, handle);
     Request(readDir, a, [this, done](int32_t s, const Bytes& d) {
-        bool whole = true;
-        auto entries = s == errNone ? ParseDir(d, &whole, unicode) : std::vector<DirEntry>();
+        bool whole = true, framed = true;
+        auto entries = s == errNone ? ParseDir(d, &whole, unicode, &framed) : std::vector<DirEntry>();
+        if (unicode && !framed) s = errCorrupt;
         done(s, std::move(entries), whole);
     });
 }

@@ -97,7 +97,7 @@ class Rfsv32 final : public Server {
     // A folder or file taken a part at a time, by a handle the Psion holds until CloseHandle.
     using Handle = std::function<void(int32_t, uint32_t)>;
     void OpenDir(const std::string& path, Handle done);
-    // The next entries, errEof after the last. whole is false for a reply that was cut short.
+    // The next entries, errEof after the last. whole is false for a short reply or skipped names.
     void ReadDir(uint32_t handle, std::function<void(int32_t, std::vector<DirEntry>, bool whole)> done);
     void OpenRead(const std::string& path, Handle done);
     // Makes a file; errAlreadyExists when the name is taken.
@@ -120,7 +120,9 @@ class Rfsv32 final : public Server {
     // drive is a letter.
     void GetDriveInfo(char drive, std::function<void(int32_t, DriveInfo)> done);
 
-    static std::vector<DirEntry> ParseDir(const Bytes& data, bool* whole = nullptr, bool unicode = false);
+    // A framed page can still have names we cannot represent. Keep the other entries in that case.
+    static std::vector<DirEntry> ParseDir(const Bytes& data, bool* whole = nullptr, bool unicode = false,
+                                          bool* framed = nullptr);
 
    private:
     void Answer(const Bytes& message) override;
