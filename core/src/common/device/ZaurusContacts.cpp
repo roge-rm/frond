@@ -88,7 +88,7 @@ ZaurusContact Decode(uint32_t id, std::string bytes) {
     }
     ZaurusContact contact{id, {}, std::move(bytes), {}};
     static constexpr std::pair<unsigned, const char*> skipped[] = {
-        {4, "category"}, {11, "file as"}, {12, "last name pronunciation"},
+        {4, "category"}, {12, "last name pronunciation"},
         {13, "first name pronunciation"}, {14, "full name pronunciation"},
         {16, "company pronunciation"}, {28, "office"}, {29, "profession"},
         {30, "assistant"}, {31, "manager"}, {35, "home fax"}, {44, "spouse"},
@@ -96,8 +96,17 @@ ZaurusContact Decode(uint32_t id, std::string bytes) {
     };
     for (auto [i, label] : skipped)
         if (!fields[i].empty()) contact.omitted.push_back(label);
-    if (!fields[5].empty() && (!fields[7].empty() || !fields[8].empty()))
+    auto compact = [](std::string name) {
+        name.erase(std::remove(name.begin(), name.end(), ' '), name.end());
+        return name;
+    };
+    const auto first = compact(fields[8]), last = compact(fields[7]), full = compact(fields[5]);
+    if ((!first.empty() || !last.empty()) && !full.empty() && full != first + last && full != last + first)
         contact.omitted.push_back("full name");
+    const auto file = compact(fields[11]);
+    if (!file.empty() && file != full && file != last && file != first && file != compact(fields[15]) &&
+        file != last + "," + first)
+        contact.omitted.push_back("file as");
     if (!fields[27].empty() && !fields[41].empty()) contact.omitted.push_back("home webpage");
     if (!fields[43].empty() && fields[43] != fields[42]) contact.omitted.push_back("other email");
     if (fields[45][0] != '0' && fields[45][0] != '\0') contact.omitted.push_back("gender");
@@ -116,7 +125,6 @@ ZaurusContact Decode(uint32_t id, std::string bytes) {
         out["phone" + std::to_string(slot)] = fields[i];
         out["phoneLabel" + std::to_string(slot)] = std::to_string(label);
     }
-    Require(!out.empty());
     return contact;
 }
 }  // namespace

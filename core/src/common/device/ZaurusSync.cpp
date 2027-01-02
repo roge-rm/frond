@@ -113,7 +113,7 @@ class ZaurusSession final : public Session {
         std::map<uint32_t, PimGuest> guests;
         for (const auto& contact : read.value) {
             auto [it, added] = guests.try_emplace(contact.id);
-            if (!contact.id || !added || contact.fields.empty()) return {{ErrorCode::badData}};
+            if (!contact.id || !added) return {{ErrorCode::badData}};
             for (const char* label : contact.omitted) ++omitted[label];
             auto& guest = it->second;
             guest.id = contact.id;
@@ -154,6 +154,14 @@ class ZaurusSession final : public Session {
         plan.token = Hash(text);
         if (!preview && plan.token != *request.expected) return {{ErrorCode::changed}};
         if (stop()) return {stopped()};
+        // Keep all records in the token. An empty linked record still clears its mapped fields.
+        unsigned skipped = 0;
+        for (auto it = guests.begin(); it != guests.end();) {
+            if (it->second.record.fields.empty() && !links.count(it->first)) {
+                ++skipped;
+                it = guests.erase(it);
+            } else ++it;
+        }
         ImportBook book;
         PimSyncCounts counts;
         if (!MergePim(profile, contacts, PimAction::synchronize, scope, links, guests, book, judge, counts, why))
@@ -161,8 +169,11 @@ class ZaurusSession final : public Session {
         if (counts.uploaded || counts.deleted) return {{ErrorCode::refused}};
         plan.parts.push_back({{contacts}, 0, counts.downloaded, 0, counts.conflicts});
         plan.changes = judge.changes;
-        plan.note = std::to_string(guests.size()) + (guests.size() == 1 ? " contact" : " contacts") +
+        plan.note = std::to_string(read.value.size()) + (read.value.size() == 1 ? " contact" : " contacts") +
                     " on the Zaurus. Only the host library changes.";
+        if (skipped)
+            plan.note += " " + std::to_string(skipped) + (skipped == 1 ? " contact has" : " contacts have") +
+                         " nothing to import.";
         if (!omitted.empty()) {
             const char* separator = " Not imported: ";
             for (const auto& [label, count] : omitted) {
