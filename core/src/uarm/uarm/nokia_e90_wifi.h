@@ -6,6 +6,8 @@
 #include "omap2420_peripherals.h"
 #include "soc_OMAP2420.h"
 
+struct Omap2420SnapshotCodec;
+
 class NokiaE90Wifi {
    public:
     static constexpr uint32_t base = 0x4809a000, aperture = 0x100;
@@ -61,10 +63,11 @@ class NokiaE90Wifi {
     }
 
    private:
+    friend struct Omap2420SnapshotCodec;
     void updateRadio() { radio.setPins(settled, manualSelect ? selectLow : selected, nowNs); }
 
     omap2420::McSpi spi{2};
-    Cx3110x radio;
+    Cx3110x radio{true};
     uint64_t powerReady = UINT64_MAX, nowNs = 0;
     bool settled = false, selected = false, manualSelect = false, selectLow = false;
 };

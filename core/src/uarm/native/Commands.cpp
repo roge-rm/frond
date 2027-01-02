@@ -2,6 +2,7 @@
 
 #include "BoardLab.h"
 #include "Commands.h"
+#include "WifiSecurity.h"
 #include "Be300Soc.h"
 #include "GuestExport.h"
 #include "SerialPrinter.h"
@@ -245,6 +246,32 @@ namespace {
         static_cast<commands::Context*>(context)->audioDriver.Start();
     }
 
+    void CmdWifiSecurity(vector<string> args, cli::CommandEnvironment& env, void* context) {
+        auto& soc = *static_cast<commands::Context*>(context)->soc;
+        if (!supportsWifiSecurity(soc.GetDeviceType())) {
+            cout << "Wi-Fi security unavailable on this machine." << endl;
+            return;
+        }
+        if (args.size() > 1 || (!args.empty() && !setWifiSecurity(soc, args.front())))
+            return env.PrintUsage();
+        cout << "wifi-security: " << frondNet::WifiLab::Current().mode << endl;
+    }
+
+    void CmdWifiLab(vector<string> args, cli::CommandEnvironment& env, void* context) {
+        auto& soc = *static_cast<commands::Context*>(context)->soc;
+        if (!supportsWifiSecurity(soc.GetDeviceType()) || args.size() != 1 ||
+            !frondNet::WifiLab::Current().Set(args.front())) return env.PrintUsage();
+        cout << "wifi-lab: " << args.front() << endl;
+    }
+
+    void CmdWifiFault(vector<string> args, cli::CommandEnvironment& env, void* context) {
+        auto& soc = *static_cast<commands::Context*>(context)->soc;
+        if (args.size() != 1) return env.PrintUsage();
+        const auto result = wifiFault(soc, args.front());
+        if (result == WifiTestResult::argument) return env.PrintUsage();
+        if (result == WifiTestResult::unavailable) cout << "Wi-Fi test unavailable." << endl;
+    }
+
     void CmdHardwareLab(vector<string> args, cli::CommandEnvironment& env, void* context) {
         auto& ctx = *static_cast<commands::Context*>(context);
         if (args.size() != 1 || !frondLab::SetBoard(*ctx.soc, ctx.serialUart && !ctx.serialPort, args.front()))
@@ -270,8 +297,17 @@ namespace {
     }
 
     // On a Memory Stick device the card store holds the stick, so the SD commands refuse.
+    bool refuseColdMmcChange(SoC& soc) {
+        const auto device = soc.GetDeviceType();
+        if (device != deviceTypeNokia9110 && device != deviceTypeNokia9110i) return false;
+        cout << "Nokia 9110 MMC is attached when the emulator starts." << endl;
+        return true;
+    }
+
     bool refuseSd(void* context) {
-        if (!static_cast<commands::Context*>(context)->soc->GetMemoryStick()) return false;
+        auto& soc = *static_cast<commands::Context*>(context)->soc;
+        if (refuseColdMmcChange(soc)) return true;
+        if (!soc.GetMemoryStick()) return false;
         cout << "This device has no SD slot." << endl;
         return true;
     }
@@ -320,6 +356,7 @@ namespace {
     void CmdTakeOut(vector<string> args, cli::CommandEnvironment& env, void* context, bool stick) {
         if (!args.empty()) return env.PrintUsage();
         auto ctx = reinterpret_cast<commands::Context*>(context);
+        if (!stick && refuseColdMmcChange(*ctx->soc)) return;
         auto* ms = memoryStick(ctx);
         frondNative::CardIdentity identity{};
         bool protect = false;
@@ -347,6 +384,7 @@ namespace {
         auto ctx = reinterpret_cast<commands::Context*>(context);
         auto* ms = memoryStick(ctx);
         const auto device = ctx->soc->GetDeviceType();
+        if (!stick && refuseColdMmcChange(*ctx->soc)) return;
         frondNative::SdResult result;
         if (stick) {
             result = frondNative::putInMs(ctx->sessionFolder, ms, device, identity, protect);
@@ -1159,6 +1197,17 @@ namespace {
           .usage = "input-replay <file>",
           .description = "Load pen/key/snapshot events relative to now.",
           .cmd = CmdInputReplay},
+         {.name = "wifi-security", .usage = "wifi-security [open|wep|wpa|wpa2|mixed]",
+          .description = "Show or set Virtual Wi-Fi security.", .cmd = CmdWifiSecurity},
+         {.name = "wifi-security-state", .usage = "wifi-security-state",
+          .description = "Show Virtual Wi-Fi security.", .cmd = [](vector<string> args, cli::CommandEnvironment& env, void* context) {
+              if (!args.empty()) return env.PrintUsage();
+              CmdWifiSecurity({}, env, context);
+          }},
+         {.name = "wifi-lab", .usage = "wifi-lab signal|loss|online|ap|sleep|trace|rekey|latency|kbps=NUMBER",
+          .description = "Change a simulated Wi-Fi condition.", .cmd = CmdWifiLab},
+         {.name = "wifi-fault", .usage = "wifi-fault rekey|command|tx-done|data",
+          .description = "Rekey or drop the next T|X command reply, transmit interrupt or data frame.", .cmd = CmdWifiFault},
          {.name = "hardware-lab", .usage = "hardware-lab NAME=VALUE",
           .description = "Set a driver test condition for this run.", .cmd = CmdHardwareLab},
          {.name = "network-mode", .usage = "network-mode [disabled|wireless]",

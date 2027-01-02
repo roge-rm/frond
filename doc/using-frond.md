@@ -156,10 +156,14 @@ Newton machines use Exact. The NotePhone telephone, Marco radio, MessagePad 130 
 | Nokia 9300 | Symbian Series 80 | 640×200 inner, 128×128 cover | MMC | yes | yes | yes | GPRS on Frond’s virtual network | USB PC Link sync |
 | Nokia 9300i | Symbian Series 80 | 640×200 inner, 128×128 cover | MMC | yes | yes | yes | GPRS and Wi-Fi on Frond’s virtual network | USB PC Link sync |
 | Nokia 9500 | Symbian Series 80 | 640×200 inner, 128×128 cover | MMC | yes | yes | yes | GPRS and Wi-Fi on Frond’s virtual network | USB PC Link sync |
+| Nokia E90 | Symbian S60 3.1 | 800×352 inner, 240×320 cover | | | | | | |
 | Nokia 770 | Maemo 2.2 | 800×480 colour | RS-MMC | yes | | yes | Wi-Fi | |
 | Nokia N800 | Maemo 4.1 | 800×480 colour | two SD slots | yes | | yes | Wi-Fi, FM | USB |
 | Nokia N810 | Maemo 4.1 | 800×480 colour | miniSD, 2 GB internal | yes | | yes | Wi-Fi, serial GPS | USB |
 | Nokia N900 | Maemo 5 | 800×480 colour | microSD, 32 GB internal | yes | | yes | Wi-Fi, FM | USB |
+| **GEOS, x86** | | | | | | | | |
+| Nokia 9000 and 9000i | GEOS | 640×200 grey, 50×38 cover | | Speaker and Clock alarm | Infrared printer | | Circuit-switched data | PC Link cable backup and restore |
+| Nokia 9110 and 9110i | GEOS | 640×200 grey, 84×48 cover | MMC with machine stopped | PIT speaker | IrDA and infrared printer | | Circuit-switched data | PC Link cable backup, restore in the runner |
 | **Magic Cap, 68k** | | | | | | | | |
 | Sony Magic Link PIC-2000 | Magic Cap | 480×320 grey | PC Card | yes | yes | | built-in modem | Magic Bus serial |
 | Motorola Envoy | Magic Cap | 480×320 grey | PC Card | | | | | Magic Bus serial |
@@ -382,7 +386,10 @@ Which file each device takes. The sections below cover the ones that need more.
 | Nokia 9300 | Stock 05.22 core (`.c01`) and matching language pack (`.l18` or similar) | User disk (`.u18` or similar) |
 | Nokia 9300i | Stock 06.27 core (`.c01`) and matching language pack (`.l18` or similar) | User disk (`.u18` or similar) |
 | Nokia 9500 | Stock 06.27 core (`.c01`) and matching language pack (`.l18` or similar) | User disk (`.u18` or similar) |
+| Nokia E90 | Stock 300.34.84 or 400.34.93 core (`.c00`), language pack (`.v16` or `.v15`) and user disk (`.01U`), in any order | none |
 | Nokia 770 | | `nand.bin` from the [Maemo 2.2 firmware import](#nokia-770) |
+| Nokia 9000 and 9000i | Matching 4 MiB [PDA flash image](#nokia-9000-and-9000i) or original .001–.003 pieces on desktop | none |
+| Nokia 9110 and 9110i | Matching 4 MiB [PDA flash image](#nokia-9110-and-9110i) | none |
 | Nokia N800 | | `onenand.bin` from the [Diablo firmware import](#nokia-n800-and-n810) |
 | Nokia N810 | | `onenand.bin` from the [Diablo firmware import](#nokia-n800-and-n810) |
 | Nokia N900 | | Prepared [Maemo 5 machine](#nokia-n900) |
@@ -712,11 +719,85 @@ Assign a Sync Manager profile to the machine, attach the **USB cable** and choos
 
 On the 9300i and 9500, use the phone’s wireless LAN settings to find and join **Frond**. In the 9300i browser, choose **Easy WLAN** and then **Frond**. On the 9500, close the lid and open **Camera** from the phone’s menu to take a photo. Frond’s **Camera** setting picks the picture source. Preview and JPEG photos work, and video recording remains unavailable because it needs the phone’s separate DSP path.
 
+### Nokia E90
+
+In **Import firmware**, choose **Nokia E90** and pick the core, language pack and user disk of firmware 300.34.84 or 400.34.93, in any order. All three have to be from the same version. On first start, pick a country and city, then set the date and time.
+
+**Close lid** and **Open lid** switch between the cover screen with its keypad and the inner screen with its keyboard. On a hardware keyboard F1 to F8 are the application keys, Page Up and Page Down the soft keys beside the screen, Insert the middle of the directional pad, Home and End the call keys and F10 power. Closed, F1 and F2 are the soft keys.
+
 ### Nokia 770
 
 Run `python3 tools/nokia-770-import.py FIRMWARE MACHINE-FOLDER` on the stock Nokia 770 Maemo 2.2 combined update. In **Add machine → Nokia 770**, choose the `nand.bin` in the folder the importer creates.
 
 Frond saves the internal storage and card files with the machine. A live save reopens where you left off. If a host link or audio decoder was active during the save, Maemo starts from the saved storage. **Hard reset** restarts the tablet from power off and keeps files and settings. The buttons to the left of the screen are the directional pad, Back, Menu and Home. On a hardware keyboard, Escape is Back, F4 and F5 are Menu and Home, F6 is Full screen, F7 and F8 are Zoom in and Zoom out, and F10 is Power. The card slot takes RS-MMC images. To reset Maemo’s settings, use **Restore original settings** in the guest Control panel. **USB cable** connects the virtual host to Maemo’s mass-storage gadget. Use Frond’s MMC tools to copy files.
+
+### Nokia 9000 and 9000i
+
+Choose the matching model in **Add machine** and select a stock 4 MiB PDA flash file. The 9000 Winter release and the 9000i Lizzy 6.6.3 Spanish release have been tested. On desktop or in the standalone runner, you can also select the .001 file from the original update. Keep the .002 and .003 files beside it with the same base name.
+
+On a new machine with a blank user disk, hold **Shift+Esc+F** during boot, choose **Format** and follow the stock setup after the reboot. Formatting clears the user disk. The 9000 and 9000i keep files on their internal flash.
+
+Use the lid button to switch between the GEOS keyboard and cover keypad. In the standalone runner, press **F11**.
+
+On the cover, use the left soft key to open the phone menu, the arrows to move and the right soft key to go back. Choose **Dialled**, **Received** or **Missed**, then press **Call** to dial the displayed number. **ABC** shows help. The cover keeps its recent calls with the machine. To try a call locally, choose **Frond test phone** under **Phone peer** in the machine settings and dial `12025550102` from the cover.
+
+Enter a number on the cover, open **Menu → Phone book** and choose **Save**. To delete a saved number, select it, press **Clear** and confirm. **Messages** shows recent incoming texts. Use the arrows to change messages and **More** to read the next part. **Ring** switches the ringtone on or off. The phone book and messages stay with the machine.
+
+The virtual SIM starts with PIN `1234`. Frond saves the PIN with the machine, so use a test PIN. The SIM number list comes from the cover phone book.
+
+To send a local fax, open **Fax → Write fax**, add a recipient and press **Send**. Sent and received pages appear under **Messaging Centre → Faxes**. To receive a local test fax in the standalone runner, launch it with `--nokia-fax-input PAGE.g3` and answer the fax on the Communicator. Supply the raw Group 3 data for one page. The calls stay inside Frond.
+
+Open the lid during a call to continue in Telephone.
+
+For dial-up data, set **Network** to **Internet via host**. In stock Internet settings, define an access point with a dial-up number such as `2025550100` and leave the login script off. In WWW settings, choose and accept that access point before opening a page. On the Spanish 9000i keyboard, use the key labelled **Slash** in Frond to type a period for an IPv4 address.
+
+On the desktop, assign the machine a profile in **Sync settings** and choose **Receive from phone** for Contacts. In **Sync Manager**, choose **Receive contacts**. On the Nokia, open **System → Contacts import/export**, choose **Cable** and export. You can cancel while Frond waits. Frond keeps existing contacts when the phone sends only part of the address book.
+
+To export Contacts over the virtual cable, launch the standalone runner with `--pccom-contacts NEW.txt`. In **System → Contacts import/export**, choose **Cable** and export to the default `C:\NSERVER\CONTACTS.TXT`. To import Contacts on a separate run, launch with `--pccom-file CONTACTS.TXT` and choose **Import** using the same stock settings.
+
+To print a Note, set Frond’s **Infrared** connection to **Printer**. In the stock Notes print dialog, open **Select printer**, choose the HP LaserJet 5MP and start the print. Use **Save raw file** to save the PostScript job.
+
+Use **Battery** in machine settings to change the stock battery bars and toggle **Charging**.
+
+### Nokia 9110 and 9110i
+
+Choose the matching model in **Add machine** and select its stock 4 MiB PDA flash file. UK 6.08 for the 9110 and UK 7.04 for the 9110i have been tested. Frond creates the writable user disk when it adds the machine.
+
+On a new machine with a blank user disk, hold **Shift+Tab+F** during boot, confirm the stock format prompt and follow setup after the reboot. The format erases the user disk. Only use the chord on a new machine or when you intend to clear its files.
+
+Use the lid button to switch between the GEOS keyboard and the cover keypad. On the standalone runner, press **F11**. A saved machine reopens with its lid in the same position. You can switch between **Fast** and **Exact** in the machine settings.
+
+Enter a number on the cover, open **Menu → Phone book** and choose **Save**. To delete a saved number, select it, press **Clear** and confirm. **Messages** shows recent incoming texts. Use the arrows to change messages and **More** to read the next part. **Ring** switches the ringtone on or off. The phone book and messages stay with the machine.
+
+The virtual SIM starts with PIN `1234`. Frond saves the PIN with the machine, so use a test PIN. The SIM holds up to 20 contacts separately from the cover phone book.
+
+To use a memory card, choose a raw **MMC image** when adding the machine. On the standalone runner, pass it with `--sd` when starting a new machine. Frond copies the image, attaches it as drive A: and keeps the card with that machine. To change cards later, stop the machine and choose **Change MMC…** or **Remove MMC…** from its menu. Frond saves the outgoing card as a raw image before changing the machine. The next start is a cold boot.
+
+To connect over infrared, choose a connection or endpoint under **Infrared** in Frond. On the receiving Communicator, open **System → Infrared activation** and choose **Activate**. To send a business card from stock GEOS, open **SMS → Business cards**, open the card and choose **Transfer via IR**. Stock UK 6.08 and UK 7.04 both sent and received a business card in testing. To send a Note, select it in **Notes → Own texts** and choose **Menu → Transfer via IR**. Received Notes appear in **Downloaded files**.
+
+On the 9110, choose **Printer** under **Infrared** in Frond. In a stock Note, choose **Menu → Print → Printers**, select **HP LaserJet 5MP** and choose **Start**. Frond holds the raw print job for saving from its printer controls.
+
+To connect the stock **Terminal** app to a local byte stream, start the standalone runner with `--nokia-terminal 2025550101 unix:/absolute/path/to/terminal.sock` or `--nokia-terminal 2025550101 tcp:12345`. Connect a local peer to the listener before dialling. In **Internet → Terminal → Define**, create an 8-bit connection with the same number and press **Connect**. The listener carries raw terminal bytes. Other numbers use the Internet dial-up path.
+
+The standalone runner can expose the raw Nokia cable with `--serial pty`, `--serial unix:PATH`, `--serial tcp:PORT` or `--serial host:PATH`. The stock cable and infrared share one port. Select Cable in the stock app and use one raw connection or built-in PCCom operation at a time.
+
+On the desktop, assign the machine a profile in **Sync settings** and choose **Receive from phone** for Contacts. Leave the phone at the Desk with the cable free. In **Sync Manager**, choose **Receive contacts**. Frond starts PC Suite on the phone. The phone book needs at least one entry.
+
+To export Contacts, open a saved machine at the Desk with `frond SESSION --pccom-contacts NEW.txt`. Leave the cable free. Frond starts PC Suite on the phone and saves a new text file once the received card count matches the phone’s count. Use a phone book with at least one entry.
+
+To install an add-on by cable in the standalone runner, pass its package description and payload files with one `--pccom-file` option per file. For example, run `frond PDA_FLASH --pccom-file pickapic.ins --pccom-file pickapic.geo`. On the Communicator, open **System → Install/Remove software**, select **Cable** in Settings and press **Install**. Choose the package and press **Install** again.
+
+On desktop and Android choose **Back up over PC Link…**. On the 9000 and 9000i you can also choose **Restore over PC Link…**.
+
+In the standalone runner, start a backup with `--pccom-backup NEW.zip`. Open **System → Backup/Restore**, choose **Cable** and keep the default backup directory. Choose what to back up, then press **Backup** and confirm. Frond writes the ZIP when stock reports completion. To restore, launch with `--pccom-restore BACKUP.zip`, choose **Restore** on the Communicator and follow its prompts. Existing guest files with the same name can be overwritten. Frond leaves the ZIP unchanged and lets you save the machine once stock reports that restore is complete. If the transfer is interrupted, quit and reopen the pre-restore session. Cable backup and restore were tested with UK 6.08 and UK 7.04.
+
+For dial-up data, set **Network** to **Internet via host** in Frond. In GEOS, create an Internet access point with a dial-up number such as `2025550100` and leave the login script off. Select that access point when opening a page in WWW. Frond answers the emulated modem and connects through the host. Set **Network** to **Disabled** to drop the connection. Stock WWW loaded a local HTTP page on UK 6.08 and UK 7.04. On both versions, stock Mail fetched and opened a message from a local POP3 mailbox and hung up.
+
+In the Communicator, open **Fax → Write fax**, add a recipient and press **Send**. On a saved machine, open **Faxes** in the Messaging Centre to open or save the completed TIFF pages. The standalone runner can put the pages in another folder with `--nokia-fax-output /absolute/path/to/faxes`. The call stays inside Frond.
+
+To try calls and short text messages, set **Phone peer** to **Frond test phone** in the machine's connection settings and start the machine. Call or send a message to `+12025550102` in GEOS. The peer runs inside Frond and answers calls and replies to short messages. Call audio is unavailable.
+
+On the 9000 and 9110 families, Sync Manager only receives Contacts. It leaves the phone book unchanged. PC Suite exports have no permanent card IDs. Frond skips identical cards and asks about possible matches. On the 9110 and 9110i, Frond skips cards with characters outside printable ASCII, including accented letters, and counts them as unsupported. A card with a changed name and number may appear as a new contact.
 
 ### Sharp Zaurus SL-5500
 
@@ -1196,7 +1277,7 @@ Open **Messaging Centre…** from the Linux File menu or the Android Home menu. 
 
 Choose a machine under **To**, type your message and tap **Send**. **Attach** adds a JPEG under 300 KB on machines with picture messaging. Messages stay queued while the machine is stopped or its radio is off. Replies to the Centre's number, **+15550100000**, appear in the same conversation. To send between machines in the same Frond installation, use the destination number shown in the Centre. A renamed machine keeps its number and a copy gets its own. Frond uses virtual numbers for this feature.
 
-The **Faxes** tab shows completed Series 3a 3Fax pages by machine. Select a page to save the TIFF. These pages are stored with the machine and travel with its portable copies.
+The **Faxes** tab shows completed Series 3a and Nokia Communicator fax pages by machine. Select a page to save the TIFF. These pages are stored with the machine and travel with its portable copies.
 
 For pictures on a Treo 650 with GSM 1.20, set up the [GPRS service](#palm-treo-650) first. In stock Messaging, open **Options → Preferences → Network**, select **Manual** and tap **Edit**. Enter `10.0.2.5` as **Gateway Address** and `http://10.0.2.5:8080/mms` as **MMS URL**, then select the GPRS service with APN `frond`. The gateway is inside the emulated connection.
 
@@ -1277,9 +1358,13 @@ The T|X, Tungsten C and CLIÉ TJ37 have built-in Wi-Fi. On desktop and Android, 
 
 Tungsten E3 with the CloudPilot E3 v2 ROM uses the same card. Prepare its driver files with `python3 tools/prepare-e3-wifi.py WiFi_Installer1.2.prc e3-wifi-driver`. Install all the numbered PRCs from that folder, then soft reset Palm OS. Insert the card and join Frond as on the E2.
 
+**Virtual Wi-Fi (Frond)** defaults to Open. The iPAQ 210 also supports WPA2 and WPA. Developer choices let you test drivers on any Wi-Fi machine. Older Prism and Hermes cards use Frond’s experimental records in `PrismDriver.h`.
+After correcting the password on the iPAQ 210, switch WLAN off and on.
+To go back to Open, hold Frond in **View WLAN Networks**, choose **Remove Settings** and reconnect.
+
 The 68k Palms connect over PPP on their serial port, see [68k Palm serial and PPP](#68k-palm-serial-and-ppp). Choose a mode before opening a network app:
 
-- Virtual Wi-Fi (Frond): turn on Wi-Fi in Palm OS, scan and connect to the open **Frond** network. A virtual router gives it an address, DNS and IPv4 through the computer's or phone's connection, with no root, bridge or Wi-Fi adapter needed. The router is 10.0.2.2, so use that for a service on your computer. Blazer loads HTTP pages, but its old HTTPS is refused by most sites. For Network HotSync run `pilot-xfer -p net:127.0.0.1 -l` and enter 10.0.2.2 as the PC address in the Palm's HotSync setup.
+- Virtual Wi-Fi (Frond): turn on Wi-Fi in Palm OS, scan and connect to the **Frond** network. A virtual router gives it an address, DNS and IPv4 through the computer's or phone's connection, with no root, bridge or Wi-Fi adapter needed. The router is 10.0.2.2, so use that for a service on your computer. Blazer loads HTTP pages, but its old HTTPS is refused by most sites. For Network HotSync run `pilot-xfer -p net:127.0.0.1 -l` and enter 10.0.2.2 as the PC address in the Palm's HotSync setup.
 - Internet via host: forwards some 68k NetLib calls to host sockets. Blazer's Wi-Fi workflow doesn't work this way, use Virtual Wi-Fi.
 - Simulated echo server, Simulated connection timeout and Simulated disconnection are fixtures for testing apps. The echo server answers on `frond.test` port 7.
 
@@ -1777,6 +1862,18 @@ Frond answers the call locally and saves each transmitted page as a TIFF. Open *
 | 9500 camera | Take still photos in Camera on the cover screen |
 | Audio | Speaker and microphone. Headset and earpiece routing are unavailable |
 | USB PC Link | Contacts, appointments and tasks in Sync Manager |
+| Apps, phone storage and backup | The phone’s own installer and File manager. Frond’s application, file and backup controls are unavailable |
+
+### Nokia E90
+
+| Feature | Availability |
+|---|---|
+| Inner and cover screens | Keyboard, cover keypad and lid switching. Backlight levels are unavailable |
+| Battery and charging | Maximum, set level or host battery |
+| Phone | Calls, messages and mobile data are unavailable |
+| Sound, microphone and headset | Unavailable |
+| Cameras, GPS, infrared, Bluetooth, USB and Wi-Fi | Unavailable |
+| microSD and sync | Unavailable |
 | Apps, phone storage and backup | The phone’s own installer and File manager. Frond’s application, file and backup controls are unavailable |
 
 ### Psion Revo

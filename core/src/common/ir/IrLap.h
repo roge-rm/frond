@@ -44,6 +44,8 @@ class IrLap {
         // Answer a poll for a link we don't have with DM. The Dana keeps polling through DM answers
         // for ever, while silence lets its own disconnect time end the link.
         bool answerDm = true;
+        // Some guests finish checking for replies before their final discovery slot ends.
+        bool avoidFinalDiscoverySlot = false;
         // A link that has carried no print data (see LinkBusy) for this long ends without a word, 0
         // for never. A guest restored mid-print can hold a link and an LSAP it never sends on; a link
         // that has carried data stays up through polls.

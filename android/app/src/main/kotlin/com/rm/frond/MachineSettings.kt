@@ -180,6 +180,8 @@ data class MachineSettings(
     val headphonesIn: Boolean = false,
     // The emulated network's mode, for a device that has one. Applied at every start.
     val network: NetworkMode = NetworkMode.DISABLED,
+    val nokiaTestPhone: Boolean = false,
+    val wifiSecurity: WifiSecurity = WifiSecurity.OPEN,
     // Zodiac: Music output, the SoundFont's copy in the app's files (SoundFonts) and the MIDI device's name. With
     // nothing picked the game's own sound plays. Applied at every start.
     val musicOutput: MusicOutput = MusicOutput.FM,
@@ -217,7 +219,9 @@ data class MachineSettings(
         if (batteryLevel != DEFAULT_BATTERY_LEVEL) it.put("batteryLevel", batteryLevel)
         if (!batteryCharging) it.put("batteryCharging", false)
         if (headphonesIn) it.put("headphonesIn", true)
+        if (wifiSecurity != WifiSecurity.OPEN) it.put("wifiSecurity", wifiSecurity.id)
         if (network != NetworkMode.DISABLED) it.put("network", network.id)
+        if (nokiaTestPhone) it.put("nokiaTestPhone", true)
         if (!directStick) it.put("directStick", false)
         if (!hostGpu3d) it.put("hostGpu3d", false)
         if (!webPages) it.put("webPages", false)
@@ -266,16 +270,20 @@ data class MachineSettings(
 
     // A device without an engine choice runs Exact, whatever was saved. A port or microphone the device doesn't have
     // starts off, so an older session that had one on loads without it.
+    fun forEditor(device: Device): MachineSettings = if (device.nokiaGeos) forDevice(device) else this
+
     fun forDevice(device: Device): MachineSettings = copy(
         engine = if (device.engineChoice) engine else Engine.EXACT,
         speed = if (device.jornada) CpuSpeed.ORIGINAL else speed,
         infrared = if (device.has(Device.INFRARED) &&
+            (!device.nokiaGeos || infrared == InfraredChoice.PRINTER || InfraredChoice.normalise(infrared) == infrared) &&
             (!device.rita || device.infrared && infrared != InfraredChoice.PHONE && infrared != InfraredChoice.SYNC_MANAGER) &&
             (device.rita || InfraredChoice.direct(infrared) == null) &&
             (!infrared.startsWith(InfraredChoice.UNIX) || InfraredChoice.direct(infrared) != null) &&
             (infrared != InfraredChoice.PRINTER || device.infraredPrinterGreyed == null)) infrared else InfraredChoice.OFF,
         serial = when {
             !device.has(Device.SERIAL) -> InfraredChoice.OFF
+            device.nokiaGeos -> InfraredChoice.normalise(serial)
             serial == InfraredChoice.LOCAL_TALK && !device.runs(Device.LOCAL_TALK) -> InfraredChoice.OFF
             serial == InfraredChoice.KEYBOARD && !device.runs(Device.SERIAL_KEYBOARD) -> InfraredChoice.OFF
             else -> serial
@@ -283,7 +291,9 @@ data class MachineSettings(
         bluetooth = if (device.has(Device.BLUETOOTH) && (!device.rita || device.bluetooth && bluetooth != BluetoothChoice.PHONE))
             bluetooth else BluetoothChoice.OFF,
         microphone = microphone && device.has(Device.MICROPHONE),
+        wifiSecurity = if (wifiSecurity in device.wifiSecurityModes) wifiSecurity else WifiSecurity.OPEN,
         network = if (network in device.networkModes) network else NetworkMode.DISABLED,
+        nokiaTestPhone = nokiaTestPhone && device.nokiaGeos,
     )
 
     // The Revo Plus's model for the core.
@@ -375,7 +385,7 @@ data class MachineSettings(
                 else -> infrared
             },
             irSync = if (from == to) irSync else null,
-        )
+        ).forEditor(to)
 
     companion object {
         const val DEFAULT_CONTRAST = 50
@@ -429,7 +439,9 @@ data class MachineSettings(
                 batteryLevel = json.optInt("batteryLevel", DEFAULT_BATTERY_LEVEL).coerceIn(0, 100),
                 batteryCharging = json.optBoolean("batteryCharging", true),
                 headphonesIn = json.optBoolean("headphonesIn", false),
+                wifiSecurity = WifiSecurity.byId(json.optString("wifiSecurity")) ?: WifiSecurity.OPEN,
                 network = NetworkMode.byId(json.optString("network")) ?: NetworkMode.DISABLED,
+                nokiaTestPhone = json.optBoolean("nokiaTestPhone"),
                 musicOutput = MusicOutput.entries.firstOrNull { it.arg == json.optString("musicOutput") } ?: MusicOutput.FM,
                 soundFont = json.optString("soundFont", ""),
                 midiDevice = json.optString("midiDevice", ""),

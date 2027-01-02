@@ -7,6 +7,14 @@
 
 struct ArmMem;
 
+// The status both E90 panels answer command 0x09 with. The driver sets a panel up again when it reads back
+// anything but what it wrote.
+constexpr uint32_t nokiaE90PanelStatus(bool awake, bool on, uint8_t format, uint8_t gamma, uint8_t access) {
+    const uint32_t curve = gamma == 2 ? 1 : gamma == 4 ? 2 : gamma == 8 ? 3 : 0;
+    return (awake ? 1u << 31 | 1u << 17 : 0) | uint32_t(access & 0xfc) << 23 | uint32_t(format & 0x70) << 16 |
+           1u << 16 | (on ? 1u << 10 : 0) | curve << 6;
+}
+
 class Omap2420Display {
    public:
     static constexpr unsigned width = 800;
@@ -27,9 +35,15 @@ class Omap2420Display {
     uint64_t deadline() const { return transferDeadline; }
     bool irq() const;
     const uint16_t* pixels() const { return screen.data(); }
+    void attachCover() { cover.resize(240 * 320); }
+    const uint16_t* coverPixels() const { return cover.data(); }
     unsigned panelHeight() const { return rows; }
     unsigned frames() const { return completedFrames; }
     bool panelVisible() const;
+
+    // Makes the first DISPC_SYSSTATUS read after a soft reset report it still busy. The Symbian
+    // display driver waits for that.
+    void modelDispcResetBusy() { dispcResetModelled = true; }
 
     // The board owns the device on chip select 1.
     void connectRfbiCs1(RfbiTarget target, void* context) {
@@ -73,13 +87,15 @@ class Omap2420Display {
     std::array<uint8_t, 128> blizzard{};
     const Panel panel;
     const unsigned rows;
-    std::vector<uint16_t> screen;
+    std::vector<uint16_t> screen, cover;
     std::vector<uint16_t> transferPixels;
     ArmMem* transferMem = nullptr;
     uint64_t transferDeadline = UINT64_MAX;
     unsigned completedFrames = 0;
     bool transferPending = false;
     bool transferActive = false;
+    bool dispcResetModelled = false;
+    bool dispcResetBusy = false;
 
     RfbiTarget rfbiCs1 = nullptr;
     void* rfbiCs1Context = nullptr;
@@ -94,6 +110,9 @@ class Omap2420Display {
     uint8_t panelCommand = 0;
     unsigned panelReadIndex = 0;
     uint8_t panelFormat = 0x70;
+    // Only the E90's driver reads these back, in the panel status.
+    uint8_t panelGamma = 1;
+    uint8_t panelAccess = 0;
 };
 
 #endif

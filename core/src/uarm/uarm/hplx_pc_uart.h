@@ -11,7 +11,8 @@ namespace HpLx {
 // The 16550-compatible UART on the emulated PC Card modem.
 class PcUart final : public HostUartPort {
    public:
-    PcUart(void* clock, uint64_t (*time)(void*)) : clock(clock), time(time) {}
+    PcUart(void* clock, uint64_t (*time)(void*), bool rxFifoTiming = false)
+        : clock(clock), time(time), rxFifoTiming(rxFifoTiming) {}
 
     bool Attach(Read r, Write w, Active a, Detached d, void* c) override {
         if (peer) return false;
@@ -40,7 +41,7 @@ class PcUart final : public HostUartPort {
         divisor = 1;
         txIrq = txReady = true;
         rx.clear();
-        nextByte = 0;
+        nextByte = rxActivity = 0;
         ++disables;
         if (notify) notify(context);
     }
@@ -50,6 +51,7 @@ class PcUart final : public HostUartPort {
         UpdateInputs();
         return true;
     }
+    bool ReceiveEmpty() const { return rx.empty(); }
     bool WantsInput() const override { return ReceiverEnabled() && rx.size() < Capacity(); }
     bool ReceiverEnabled() const override { return !(mcr & 0x10); }
     uint32_t DisableCount() const override { return disables; }
@@ -68,8 +70,7 @@ class PcUart final : public HostUartPort {
             nextByte = now;
             return;
         }
-        const auto frameBits = 1u + (5 + (lcr & 3)) + (lcr & 4 ? 2 : 1) + (lcr & 8 ? 1 : 0);
-        const uint64_t spacing = uint64_t(frameBits) * 1000000000 / std::max(1u, Mode().baud);
+        const auto spacing = ByteTime();
         if (nextByte < now && now - nextByte > spacing * 16) nextByte = now;
         while (nextByte <= now && WantsInput()) {
             const auto byte = read(peer);
@@ -78,10 +79,12 @@ class PcUart final : public HostUartPort {
                 break;
             }
             rx.push_back(uint8_t(byte));
+            if (rxFifoTiming) rxActivity = nextByte;
             nextByte += spacing;
         }
     }
 
+    uint8_t ModemControl() const { return mcr; }
     bool Irq() const { return Interrupt() != 1; }
     void SetTransmitReady(bool ready) {
         if (ready && !txReady) txIrq = true;
@@ -101,6 +104,7 @@ class PcUart final : public HostUartPort {
         }
         if (wireState) {
             a.Do8(msr).Do8(hostPins).Do64(nextByte);
+            if (rxFifoTiming) a.Do64(rxActivity).DoBool(txReady);
             a.Require(!(hostPins & 0x0f), "PC Card UART modem signals");
         }
     }
@@ -118,6 +122,7 @@ class PcUart final : public HostUartPort {
                 if (rx.empty()) return 0;
                 const auto value = rx.front();
                 rx.pop_front();
+                if (rxFifoTiming && !rx.empty()) rxActivity = time(clock);
                 return value;
             }
             case 1: return ier;
@@ -147,7 +152,10 @@ class PcUart final : public HostUartPort {
         switch (reg) {
             case 0:
                 if (mcr & 0x10) {
-                    if (rx.size() < Capacity()) rx.push_back(value);
+                    if (rx.size() < Capacity()) {
+                        rx.push_back(value);
+                        if (rxFifoTiming) rxActivity = time(clock);
+                    }
                 } else if (write) {
                     write(value, peer);
                 }
@@ -187,10 +195,23 @@ class PcUart final : public HostUartPort {
     uint16_t divisor{1};
     uint8_t msr{}, hostPins{}, lcr{}, ier{}, mcr{}, fcr{}, scratch{};
     bool txIrq{true}, txReady{true};
+    const bool rxFifoTiming;
+    uint64_t rxActivity{};
+
+    uint64_t ByteTime() const {
+        const auto bits = 1u + (5 + (lcr & 3)) + (lcr & 4 ? 2 : 1) + (lcr & 8 ? 1 : 0);
+        return uint64_t(bits) * 1000000000 / std::max(1u, Mode().baud);
+    }
 
     unsigned Capacity() const { return fcr & 1 ? 16 : 1; }
     uint8_t Interrupt() const {
-        if ((ier & 1) && !rx.empty()) return 4;
+        if ((ier & 1) && !rx.empty()) {
+            if (!rxFifoTiming || !(fcr & 1)) return 4;
+            constexpr unsigned threshold[]{1, 4, 8, 14};
+            if (rx.size() >= threshold[fcr >> 6]) return 4;
+            const auto now = time(clock);
+            if (now >= rxActivity && now - rxActivity >= 4 * ByteTime()) return 0x0c;
+        }
         if ((ier & 2) && txIrq && txReady) return 2;
         if ((ier & 8) && (msr & 0x0f)) return 0;
         return 1;

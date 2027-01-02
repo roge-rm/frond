@@ -13,6 +13,27 @@ class SettingsFileTest {
     )
 
     @Test
+    fun geosPhonePeer() {
+        val on = MachineSettings(nokiaTestPhone = true)
+        for (id in listOf("nokia-9000", "nokia-9000i", "nokia-9110", "nokia-9110i")) {
+            val device = Device.byId(id)!!
+            for (enabled in listOf(false, true)) {
+                val entry = SettingsFile.machineEntry("Phone", id, on.copy(nokiaTestPhone = enabled), null)
+                assertEquals(enabled, entry.getJSONObject("settings").get("nokiaTestPhone"))
+                val target = on.copy(nokiaTestPhone = !enabled)
+                assertEquals(enabled, SettingsFile.applyMachine(target, entry, device).nokiaTestPhone)
+            }
+            assertTrue(SettingsFile.applyMachine(on, JSONObject(), device).nokiaTestPhone)
+            val bad = JSONObject().put("settings", JSONObject().put("nokiaTestPhone", "false"))
+            assertTrue(SettingsFile.applyMachine(on, bad, device).nokiaTestPhone)
+        }
+        assertTrue("Phone peer: off to on" in SettingsFile.machineChanges(MachineSettings(), on))
+        assertFalse(SettingsFile.machineEntry("Palm", Device.TX.id, on, null).getJSONObject("settings").has("nokiaTestPhone"))
+        val phone = SettingsFile.machineEntry("Phone", "nokia-9110", on, null)
+        assertFalse(SettingsFile.applyMachine(MachineSettings(), phone, Device.TX).nokiaTestPhone)
+    }
+
+    @Test
     fun autosaveSettings() {
         assertEquals(Autosave.OFF, Settings().autosave)
         for (mode in Autosave.entries) {

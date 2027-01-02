@@ -102,6 +102,8 @@ enum class ChunkType : uint32_t {
     omap3430 = 0x0470,
     omap3430Memory = 0x0480,
     nokiaN900Machine = 0x0490,
+    nokiaE90Machine = 0x04a0,
+    omap2420E90 = 0x04a1,
     palmOmap15xxExtras = 0x04f0,
     a300Asic3 = 0x0500,
     a300Adc = 0x0501,
@@ -133,6 +135,7 @@ enum class ChunkType : uint32_t {
     palmSdioWifi = 0x10100,
     libertasSdio = 0x10110,
     treoUsbBluetooth = 0x10120,
+    wifiSecurity = 0x10130,
 };
 
 inline ChunkType operator+(ChunkType chunkType, uint32_t index) {

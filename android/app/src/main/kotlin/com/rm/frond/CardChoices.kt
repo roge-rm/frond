@@ -340,8 +340,9 @@ object CardChoices {
         CardChoice.NONE -> "The copy has no card."
     }
 
-    // The Delete machine dialog's clause, when the machine holds a library card.
+    // The Delete machine dialog's clause, when the machine holds a card.
     fun deleteClause(sessions: File, dir: File): String? {
+        if (Cards.internalSlot(dir, 0) && File(dir, "sd.frondsd").isFile) return "Its MMC image will also be deleted."
         val held = (0 until Cards.SLOTS).filter { Cards.cardFileIn(dir, it) != null }
         if (held.isEmpty()) return null
         val names = held.map { n -> Cards.readSlot(dir, n).card?.let { Cards.readCard(Cards.entryDir(Cards.libraryFor(sessions), it))?.name } }

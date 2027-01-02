@@ -232,6 +232,8 @@ class RunningModel(
     fun endLinkJob() {
         linkCancel = null
         newtonDockBusy = false
+        nokiaPcBackupBusy = false
+        nokiaPcRestoreBusy = false
         busy = null
         canCancelFiles = false
         cancellingFiles = false
@@ -742,13 +744,14 @@ class RunningModel(
     }
 
     fun exportSpringboard(uri: Uri) = device("Exporting image", "Couldn't export the Springboard image", false) { l ->
-        springboardImage("Couldn't write the Springboard image.") { image ->
-            val reply = l.request("springboard-export", image.path)
-            if (!reply.ok) return@springboardImage reply.message
-            val output = activity.contentResolver.openOutputStream(uri, "wt")
-                ?: return@springboardImage "Couldn't open the chosen file."
-            output.use { out -> image.inputStream().use { it.copyTo(out) } }
-            null
+        val document = ExportDocument(activity.contentResolver, uri)
+        document.guard {
+            springboardImage("Couldn't write the Springboard image.") { image ->
+                val reply = l.request("springboard-export", image.path)
+                if (!reply.ok) return@springboardImage reply.message
+                document.copy(image, "Couldn't open the chosen file.")
+                null
+            }
         }
     }
 
@@ -775,13 +778,14 @@ class RunningModel(
     }
 
     fun exportMiniJamMmc(slot: String, uri: Uri) = device("Exporting image", "Couldn't export the MMC image", false) { l ->
-        springboardImage("Couldn't write the MMC image.") { image ->
-            val reply = l.request("springboard-mmc-export", "$slot ${image.path}")
-            if (!reply.ok) return@springboardImage reply.message
-            val output = activity.contentResolver.openOutputStream(uri, "wt")
-                ?: return@springboardImage "Couldn't open the chosen file."
-            output.use { out -> image.inputStream().use { it.copyTo(out) } }
-            null
+        val document = ExportDocument(activity.contentResolver, uri)
+        document.guard {
+            springboardImage("Couldn't write the MMC image.") { image ->
+                val reply = l.request("springboard-mmc-export", "$slot ${image.path}")
+                if (!reply.ok) return@springboardImage reply.message
+                document.copy(image, "Couldn't open the chosen file.")
+                null
+            }
         }
     }
 
@@ -793,6 +797,8 @@ class RunningModel(
             } finally {
                 image.delete()
             }
+        } catch (e: ExportUnopened) {
+            e.message
         } catch (_: java.io.IOException) {
             error
         } catch (_: SecurityException) {
@@ -866,12 +872,13 @@ class RunningModel(
 
     fun exportNewtonCard(slot: Int, uri: Uri) =
         device("Exporting image", "Couldn't export the PC Card image", false) { channel ->
-            temporaryCardImage("newton-card-", "Couldn't write the image.") { image ->
-                newtonCardRequest(channel, "export", "$slot ${image.path}")?.let { return@temporaryCardImage it }
-                val output = activity.contentResolver.openOutputStream(uri, "wt")
-                    ?: return@temporaryCardImage "Couldn't open the chosen file."
-                output.use { out -> image.inputStream().use { it.copyTo(out) } }
-                null
+            val document = ExportDocument(activity.contentResolver, uri)
+            document.guard {
+                temporaryCardImage("newton-card-", "Couldn't write the image.") { image ->
+                    newtonCardRequest(channel, "export", "$slot ${image.path}")?.let { return@temporaryCardImage it }
+                    document.copy(image, "Couldn't open the chosen file.")
+                    null
+                }
             }
         }
 
@@ -882,6 +889,8 @@ class RunningModel(
         } finally {
             image.delete()
         }
+    } catch (e: ExportUnopened) {
+        e.message
     } catch (_: java.io.IOException) {
         error
     } catch (_: SecurityException) {
@@ -936,13 +945,14 @@ class RunningModel(
 
     fun exportTosaJacketCard(uri: Uri) =
         device("Exporting image", "Couldn't export the jacket card", false) { channel ->
-            temporaryCardImage("jacket-card-", "Couldn't write the image.") { image ->
-                val reply = channel.request("jacket-cf-export", image.path, timeoutSeconds = 120)
-                if (!reply.ok) return@temporaryCardImage reply.message
-                val output = activity.contentResolver.openOutputStream(uri, "wt")
-                    ?: return@temporaryCardImage "Couldn't open the chosen file."
-                output.use { out -> image.inputStream().use { it.copyTo(out) } }
-                null
+            val document = ExportDocument(activity.contentResolver, uri)
+            document.guard {
+                temporaryCardImage("jacket-card-", "Couldn't write the image.") { image ->
+                    val reply = channel.request("jacket-cf-export", image.path, timeoutSeconds = 120)
+                    if (!reply.ok) return@temporaryCardImage reply.message
+                    document.copy(image, "Couldn't open the chosen file.")
+                    null
+                }
             }
         }
 
@@ -1178,7 +1188,8 @@ class RunningModel(
                     work(d)
                     null
                 } catch (e: Exception) {
-                    if (e is PalmDatabases.Failed) e.message else "Couldn't read or write the file."
+                    if (e is PalmDatabases.Failed || e is ExportUnopened || e is ExportMessage) e.message
+                else "Couldn't read or write the file."
                 }
             }
             busy = null
@@ -1365,22 +1376,30 @@ class RunningModel(
 
     // Saves this machine with its cards as a portable folder, zipped to `to`.
     fun exportPortable(to: android.net.Uri) = device("Exporting", "Couldn't export the portable folder", false) { l ->
-        val temp = File.createTempFile("portable-", "", activity.cacheDir).also { it.delete() }
-        try {
-            val reply = l.request("export-portable", File(temp, "portable").also { temp.mkdirs() }.path, timeoutSeconds = 600)
-            if (!reply.ok) return@device reply.message
-            val out = activity.contentResolver.openOutputStream(to) ?: return@device "Couldn't write the file."
-            java.util.zip.ZipOutputStream(out).use { zip ->
-                for (f in File(temp, "portable").walkTopDown().filter { it.isFile }) {
-                    zip.putNextEntry(java.util.zip.ZipEntry(f.relativeTo(File(temp, "portable")).path))
-                    f.inputStream().use { it.copyTo(zip, 1 shl 20) }
-                    zip.closeEntry()
+        val document = ExportDocument(activity.contentResolver, to)
+        document.guard {
+            val temp = File.createTempFile("portable-", "", activity.cacheDir).also { it.delete() }
+            try {
+                val reply = l.request("export-portable", File(temp, "portable").also { temp.mkdirs() }.path, timeoutSeconds = 600)
+                if (!reply.ok) return@guard reply.message
+                document.write(activity.cacheDir, "Couldn't write the file.") { out ->
+                    java.util.zip.ZipOutputStream(out).use { zip ->
+                        for (f in File(temp, "portable").walkTopDown().filter { it.isFile }) {
+                            zip.putNextEntry(java.util.zip.ZipEntry(f.relativeTo(File(temp, "portable")).path))
+                            f.inputStream().use { it.copyTo(zip, 1 shl 20) }
+                            zip.closeEntry()
+                        }
+                    }
                 }
+                activity.runOnUiThread { note = "Portable folder exported" }
+                null
+            } catch (_: java.io.IOException) {
+                "Couldn't write the file."
+            } catch (_: SecurityException) {
+                "Couldn't write the file."
+            } finally {
+                temp.deleteRecursively()
             }
-            activity.runOnUiThread { note = "Portable folder exported" }
-            null
-        } finally {
-            temp.deleteRecursively()
         }
     }
 
@@ -1766,6 +1785,22 @@ class RunningModel(
     }
 
     // Live, like the desktop's Network menu; changing it closes the Palm's connections.
+    fun changeWifiSecurity(mode: WifiSecurity) = device("Changing Wi-Fi security", "Couldn't change Wi-Fi security", false) { l ->
+        if (mode !in device.wifiSecurityModes) return@device "Wi-Fi security unavailable."
+        val reply = l.request("wifi-security", mode.id, timeoutSeconds = 30)
+        if (!reply.ok) return@device reply.message
+        val now = WifiSecurity.byId(reply.message) ?: return@device "Unknown Wi-Fi security mode."
+        activity.runOnUiThread { settings = settings.copy(wifiSecurity = now) }
+        try {
+            sessionId?.let { id ->
+                Sessions.updateSettings(activity.applicationContext, id) { it.copy(wifiSecurity = now) }
+            }
+            null
+        } catch (e: Exception) {
+            "Couldn't write the machine settings. Free some space and try again."
+        }
+    }
+
     fun changeNetwork(mode: NetworkMode) = device("Changing the network", "Couldn't change the network", false) { l ->
         val reply = l.request("network-mode", mode.id, timeoutSeconds = 30)
         if (!reply.ok) return@device reply.message
@@ -2263,31 +2298,38 @@ class RunningModel(
     fun saveIpaqPrint(uri: Uri) {
         val held = ipaqPrintFile
         device("Saving print output", "Couldn't save print output", false) { l ->
-            val file = held ?: try {
-                val dir = java.nio.file.Files.createTempDirectory(activity.cacheDir.toPath(), "ipaq-print-").toFile()
-                File(dir, "print.prn")
-            } catch (_: java.io.IOException) {
-                return@device "Couldn't prepare a local copy."
-            }
-            if (held == null) {
-                val reply = l.request("ipaq-usb-print", file.canonicalPath, timeoutSeconds = 30)
-                if (!reply.ok) {
-                    file.parentFile?.deleteRecursively()
-                    return@device reply.message
+            val document = ExportDocument(activity.contentResolver, uri)
+            document.guard {
+                val file = held ?: try {
+                    val dir = java.nio.file.Files.createTempDirectory(activity.cacheDir.toPath(), "ipaq-print-").toFile()
+                    File(dir, "print.prn")
+                } catch (_: java.io.IOException) {
+                    return@guard "Couldn't prepare a local copy."
                 }
-                activity.runOnUiThread { showUsbHost(reply) }
+                if (held == null) {
+                    val reply = l.request("ipaq-usb-print", file.canonicalPath, timeoutSeconds = 30)
+                    if (!reply.ok) {
+                        file.parentFile?.deleteRecursively()
+                        return@guard reply.message
+                    }
+                    activity.runOnUiThread { showUsbHost(reply) }
+                }
+                var damaged: String? = null
+                val saved = try {
+                    document.copy(file)
+                    true
+                } catch (e: ExportDamaged) {
+                    damaged = e.message
+                    false
+                } catch (_: java.io.IOException) {
+                    false
+                } catch (_: SecurityException) {
+                    false
+                }
+                if (saved) file.parentFile?.deleteRecursively()
+                activity.runOnUiThread { ipaqPrintFile = if (saved) null else file }
+                if (saved) null else damaged ?: "Couldn't write to that file."
             }
-            val saved = try {
-                val out = activity.contentResolver.openOutputStream(uri, "wt")
-                out != null && out.use { stream -> file.inputStream().use { it.copyTo(stream) }; true }
-            } catch (_: java.io.IOException) {
-                false
-            } catch (_: SecurityException) {
-                false
-            }
-            if (saved) file.parentFile?.deleteRecursively()
-            activity.runOnUiThread { ipaqPrintFile = if (saved) null else file }
-            if (saved) null else "Couldn't write to that file."
         }
     }
 
@@ -2455,6 +2497,7 @@ class RunningModel(
 
     var treoLid by mutableStateOf<String?>(null)
         private set
+
 
     fun readTreoLid() {
         val l = link ?: return
@@ -2751,7 +2794,16 @@ class RunningModel(
         activity.lifecycleScope.launch {
             try {
                 val reply = withContext(Dispatchers.IO) {
-                    val staging = uri?.let { File.createTempFile("newton-dock-", ".tmp", activity.cacheDir) }
+                    // Only an export's document is ours to remove.
+                    val document = uri?.takeIf { action != "install" && action != "restore" }
+                        ?.let { ExportDocument(activity.contentResolver, it) }
+                    var exported = false
+                    val staging = try {
+                        uri?.let { File.createTempFile("newton-dock-", ".tmp", activity.cacheDir) }
+                    } catch (e: java.io.IOException) {
+                        document?.discard()
+                        throw e
+                    }
                     try {
                         if (uri != null && staging != null && (action == "install" || action == "restore")) {
                             val source = activity.contentResolver.openInputStream(uri) ?: error("Couldn't open the file.")
@@ -2771,12 +2823,13 @@ class RunningModel(
                         }
                         val result = channel.request("newton-dock-$action", staging?.absolutePath.orEmpty(), timeoutSeconds = 180,
                             cancelRequested = { cancellingFiles })
-                        if (result.ok && uri != null && staging != null && action != "install" && action != "restore") {
-                            val output = activity.contentResolver.openOutputStream(uri, "wt") ?: error("Couldn't write the file.")
-                            output.use { to -> staging.inputStream().use { from -> from.copyTo(to) } }
+                        if (result.ok && document != null && staging != null) {
+                            document.copy(staging, "Couldn't write the file.") { cancellingFiles }
+                            exported = true
                         }
                         result
                     } finally {
+                        if (!exported) document?.discard()
                         staging?.delete()
                     }
                 }
@@ -2789,6 +2842,189 @@ class RunningModel(
             } finally {
                 endLinkJob()
             }
+        }
+    }
+
+    var nokiaPcBackupBusy by mutableStateOf(false)
+        private set
+
+    fun nokiaPcBackup(uri: Uri) {
+        val resolver = activity.contentResolver
+        fun discardDocument() {
+            runCatching {
+                NokiaBackupDocument.discardEmpty(resolver.openFileDescriptor(uri, "r")?.use { it.statSize }) {
+                    android.provider.DocumentsContract.deleteDocument(resolver, uri)
+                }
+            }
+        }
+
+        val channel = link
+        val cancelled = java.util.concurrent.atomic.AtomicBoolean()
+        if (channel == null || !device.nokiaGeos || waiting() ||
+            !beginLinkJob("Nokia PC Link backup") { cancelled.set(true) }) {
+            activity.lifecycleScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { discardDocument() }
+            }
+            return
+        }
+        nokiaPcBackupBusy = true
+        note = "Checking the backup file."
+        activity.lifecycleScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            var exported = false
+            try {
+                val reply = withContext(Dispatchers.IO) {
+                    NokiaBackupDocument.preflight {
+                        resolver.openFileDescriptor(uri, "rw")?.let { fd ->
+                            android.os.ParcelFileDescriptor.AutoCloseOutputStream(fd).use { output ->
+                                val size = fd.statSize
+                                if (size != 0L) size else {
+                                    output.channel.position(0)
+                                    output.channel.size()
+                                }
+                            }
+                        }
+                    }
+                    val start = withContext(Dispatchers.Main) {
+                        if (!cancelled.get()) note = "Start a cable backup in Backup/Restore on the Nokia."
+                        !cancelled.get()
+                    }
+                    if (!start) return@withContext ControlLink.Reply(false, "cancelled", "Nokia backup cancelled.")
+                    val folder = java.nio.file.Files.createTempDirectory(activity.cacheDir.toPath(), "nokia-backup-").toFile()
+                    val file = File(folder, "Nokia.zip")
+                    var terminal = false
+                    try {
+                        var state = channel.request("geos-pccom-backup", file.path, timeoutSeconds = 10)
+                        // A timed-out request may still attach the cable after the caller gives up.
+                        if (!state.ok && state.code !in setOf("timeout", "closed")) {
+                            terminal = true
+                            return@withContext state
+                        }
+                        while (state.ok && state.code == "pending") {
+                            kotlinx.coroutines.delay(1000)
+                            val command = if (cancelled.get()) "geos-pccom-backup-cancel" else "geos-pccom-backup-state"
+                            state = channel.request(command, timeoutSeconds = 10)
+                        }
+                        terminal = state.code in setOf("complete", "cancelled", "write")
+                        if (state.ok && state.code == "complete") {
+                            val export = withContext(Dispatchers.Main) {
+                                canCancelFiles = false
+                                !cancellingFiles
+                            }
+                            if (!export) return@withContext ControlLink.Reply(false, "cancelled", "Nokia backup cancelled.")
+                            // Check and write through the same descriptor, opened without truncation.
+                            val fd = resolver.openFileDescriptor(uri, "rw") ?: error("Could not open the backup file.")
+                            android.os.ParcelFileDescriptor.AutoCloseOutputStream(fd).use { output ->
+                                NokiaBackupDocument.write(fd.statSize, output) { file.inputStream().use { it.copyTo(output) } }
+                            }
+                            exported = true
+                        }
+                        state
+                    } finally {
+                        if (!terminal) withContext(kotlinx.coroutines.NonCancellable) {
+                            channel.request("geos-pccom-backup-cancel", timeoutSeconds = 10)
+                        }
+                        folder.deleteRecursively()
+                    }
+                }
+                if (reply.ok || reply.code == "cancelled") note = reply.message
+                else alert = "PC Link" to reply.message
+            } catch (problem: Exception) {
+                if (problem is kotlinx.coroutines.CancellationException) throw problem
+                alert = "PC Link" to (problem.message ?: "Could not write the backup file.")
+            } finally {
+                if (!exported)
+                    withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { discardDocument() }
+                endLinkJob()
+            }
+        }
+    }
+
+    var nokiaPcRestoreBusy by mutableStateOf(false)
+        private set
+
+    fun nokiaPcRestore(uri: Uri) {
+        val channel = link ?: return
+        val cancelled = java.util.concurrent.atomic.AtomicBoolean()
+        if (!device.nokiaGeos || device.nokiaGeosMmc || waiting() ||
+            !beginLinkJob("Nokia PC Link restore") { cancelled.set(true) }) return
+        nokiaPcRestoreBusy = true
+        activity.lifecycleScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            try {
+                val reply = withContext(Dispatchers.IO) {
+                    val file = File.createTempFile("nokia-restore-", ".zip", activity.cacheDir)
+                    var requested = false
+                    var terminal = false
+                    try {
+                        val copied = try {
+                            activity.contentResolver.openInputStream(uri)?.use {
+                                BoundedCardImage.copy(it, file, 17L * 1024 * 1024) { cancelled.get() }
+                            } == true
+                        } catch (problem: java.io.InterruptedIOException) {
+                            if (!cancelled.get()) throw problem
+                            return@withContext ControlLink.Reply(false, "cancelled", "Nokia restore cancelled.")
+                        }
+                        if (!copied) error("Could not read the backup ZIP. Its maximum size is 17 MiB.")
+                        if (cancelled.get())
+                            return@withContext ControlLink.Reply(false, "cancelled", "Nokia restore cancelled.")
+                        requested = true
+                        var state = channel.request("geos-pccom-restore", file.path, timeoutSeconds = 10)
+                        if (state.ok && state.code == "pending") withContext(Dispatchers.Main) {
+                            note = state.message
+                        }
+                        while (state.ok && state.code == "pending") {
+                            kotlinx.coroutines.delay(1000)
+                            val command = if (cancelled.get()) "geos-pccom-restore-cancel" else "geos-pccom-restore-state"
+                            state = channel.request(command, timeoutSeconds = 10)
+                        }
+                        terminal = state.code in setOf("complete", "cancelled", "restore", "rollback", "pc-link")
+                        state
+                    } finally {
+                        if (requested && !terminal) withContext(kotlinx.coroutines.NonCancellable) {
+                            channel.request("geos-pccom-restore-cancel", timeoutSeconds = 10)
+                        }
+                        file.delete()
+                    }
+                }
+                if (reply.ok || reply.code == "cancelled") note = reply.message
+                else alert = "PC Link" to reply.message
+            } catch (problem: Exception) {
+                if (problem is kotlinx.coroutines.CancellationException) throw problem
+                alert = "PC Link" to (problem.message ?: "Could not read the Nokia backup ZIP.")
+            } finally {
+                endLinkJob()
+            }
+        }
+    }
+
+    fun nokiaPcLink(uri: Uri? = null) {
+        if (!device.nokiaGeos) return
+        device(if (uri == null) "Disconnecting" else "Sharing file", "PC Link", false) { l ->
+            val reply = try {
+                if (uri == null) {
+                    l.request("geos-pccom-disconnect")
+                } else {
+                    val name = displayName(uri)
+                    if (name.isNullOrEmpty() || name == "." || name == ".." || name.any { it == '/' || it == '\\' })
+                        return@device "Choose a file with a DOS 8.3 filename."
+                    val folder = java.nio.file.Files.createTempDirectory(activity.cacheDir.toPath(), "nokia-pc-link-").toFile()
+                    try {
+                        val file = File(folder, name)
+                        val copied = activity.contentResolver.openInputStream(uri)?.use {
+                            BoundedCardImage.copy(it, file, 16L * 1024 * 1024)
+                        } == true
+                        if (!copied) return@device "Could not read the file. The share holds up to 16 MiB."
+                        l.request("geos-pccom-share", file.path)
+                    } finally {
+                        folder.deleteRecursively()
+                    }
+                }
+            } catch (problem: Exception) {
+                if (problem is kotlinx.coroutines.CancellationException) throw problem
+                return@device problem.message ?: "Could not open the PC Link file."
+            }
+            if (!reply.ok) return@device reply.message
+            activity.runOnUiThread { alert = "PC Link" to reply.message }
+            null
         }
     }
 
@@ -2812,59 +3048,61 @@ class RunningModel(
             else -> "Working"
         }
         device(label, "Frond Link", false) { l ->
-            try {
-                val reply = if (uri == null) {
-                    l.request(command, argument)
-                } else {
-                    val temp = java.nio.file.Files.createTempDirectory(activity.cacheDir.toPath(), "magiccap-").toFile()
-                    try {
-                        val file = File(temp, "card.img")
-                        if (command == "magiccap-backup" || command.startsWith("magiccap-export-card")) {
-                            val result = l.request(command, file.path)
-                            if (result.ok) {
-                                val output = activity.contentResolver.openOutputStream(uri, "wt")
-                                    ?: return@device "Couldn't write the chosen file."
-                                output.use { out -> file.inputStream().use { it.copyTo(out) } }
+            val document = uri?.takeIf { command == "magiccap-backup" || command.startsWith("magiccap-export-card") }
+                ?.let { ExportDocument(activity.contentResolver, it) }
+            document.guard {
+                try {
+                    val reply = if (uri == null) {
+                        l.request(command, argument)
+                    } else {
+                        val temp = java.nio.file.Files.createTempDirectory(activity.cacheDir.toPath(), "magiccap-").toFile()
+                        try {
+                            val file = File(temp, "card.img")
+                            if (command == "magiccap-backup" || command.startsWith("magiccap-export-card")) {
+                                val result = l.request(command, file.path)
+                                if (result.ok) {
+                                    document!!.copy(file, "Couldn't write the chosen file.")
+                                }
+                                result
+                            } else {
+                                val copied = activity.contentResolver.openInputStream(uri)?.use {
+                                    BoundedCardImage.copy(it, file, 64L * 1024 * 1024)
+                                } == true
+                                if (!copied) return@guard "Couldn't read the selected card or package."
+                                l.request(command, file.path)
                             }
-                            result
-                        } else {
-                            val copied = activity.contentResolver.openInputStream(uri)?.use {
-                                BoundedCardImage.copy(it, file, 64L * 1024 * 1024)
-                            } == true
-                            if (!copied) return@device "Couldn't read the selected card or package."
-                            l.request(command, file.path)
-                        }
-                    } finally {
-                        temp.deleteRecursively()
-                    }
-                }
-                if (!reply.ok) return@device reply.message
-                activity.runOnUiThread {
-                    if (command == "magiccap-package") {
-                        magicCapPackage = reply.code == "present"
-                        return@runOnUiThread
-                    }
-                    if (command == "magiccap-helper") magicCapPackage = true
-                    if (command == "magiccap-eject" && argument.startsWith("1")) magicCapPackage = false
-                    fun packages() = reply.message.lineSequence().filter { it.isNotEmpty() }.map { ControlLink.decode(it) }.toList()
-                    when (command) {
-                        "magiccap-apps" -> magicCapInstalled = packages()
-                        "magiccap-card-apps" -> magicCapCardApps = packages()
-                        "magiccap-install", "magiccap-delete" -> magicCapInstalled = emptyList()
-                        "magiccap-stage", "magiccap-backup-card", "magiccap-backup" ->
-                            magicCapCardApps = emptyList()
-                        "magiccap-helper", "magiccap-eject" -> {
-                            magicCapInstalled = emptyList()
-                            magicCapCardApps = emptyList()
+                        } finally {
+                            temp.deleteRecursively()
                         }
                     }
-                    magicCapStatus = if (reply.code == "packages") {
-                        if (reply.message.isEmpty()) "No packages." else null
-                    } else reply.message
+                    if (!reply.ok) return@guard reply.message
+                    activity.runOnUiThread {
+                        if (command == "magiccap-package") {
+                            magicCapPackage = reply.code == "present"
+                            return@runOnUiThread
+                        }
+                        if (command == "magiccap-helper") magicCapPackage = true
+                        if (command == "magiccap-eject" && argument.startsWith("1")) magicCapPackage = false
+                        fun packages() = reply.message.lineSequence().filter { it.isNotEmpty() }.map { ControlLink.decode(it) }.toList()
+                        when (command) {
+                            "magiccap-apps" -> magicCapInstalled = packages()
+                            "magiccap-card-apps" -> magicCapCardApps = packages()
+                            "magiccap-install", "magiccap-delete" -> magicCapInstalled = emptyList()
+                            "magiccap-stage", "magiccap-backup-card", "magiccap-backup" ->
+                                magicCapCardApps = emptyList()
+                            "magiccap-helper", "magiccap-eject" -> {
+                                magicCapInstalled = emptyList()
+                                magicCapCardApps = emptyList()
+                            }
+                        }
+                        magicCapStatus = if (reply.code == "packages") {
+                            if (reply.message.isEmpty()) "No packages." else null
+                        } else reply.message
+                    }
+                    null
+                } catch (e: java.io.IOException) {
+                    e.localizedMessage ?: "Couldn't read or write the selected file."
                 }
-                null
-            } catch (e: java.io.IOException) {
-                e.localizedMessage ?: "Couldn't read or write the selected file."
             }
         }
     }

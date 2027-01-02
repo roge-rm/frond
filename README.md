@@ -89,7 +89,9 @@ The full manual is [Using Frond](doc/using-frond.md).
 | Sony Ericsson | P800, P900 and P910i |
 | Sharp Zaurus | SL-5500, SL-A300, SL-B500 (SL-5600), SL-6000L, SL-C700, SL-C750, SL-C760, SL-C860, SL-C1000, SL-C3000, SL-C3100 and SL-C3200 |
 | Nokia Series 80 | 9210, 9210i, 9300, 9300i and 9500 |
+| Nokia S60 | E90 Communicator (firmware 300.34.84 or 400.34.93) |
 | Nokia Maemo | 770, N800, N810 and N900 |
+| Nokia Communicator | 9000, 9000i, 9110 and 9110i, running GEOS |
 | Apple Newton | MessagePad, MessagePad 100, 110, 120, 130, 2000 and 2100, eMate 300, Sharp ExpertPad PI-7000, Siemens NotePhone, Motorola Marco |
 | Magic Cap | Sony Magic Link PIC-2000 and Motorola Envoy |
 
@@ -102,7 +104,7 @@ What you get depends on the device.
 | | |
 |---|---|
 | [Machines](doc/using-frond.md#running-a-machine) | Saves where you left off. Each machine has its own settings, and you can duplicate, export and import it |
-| [Engines](doc/using-frond.md#engines) | Exact runs the device exactly. Fast is for slower computers and phones, on the SIBO Psions and most ARM devices |
+| [Engines](doc/using-frond.md#engines) | Exact runs the device exactly. Fast is for slower computers and phones, on the SIBO Psions, Nokia GEOS Communicators and most ARM devices |
 | [Controls](doc/using-frond.md#buttons-keys-and-controllers) | The device's own buttons and silkscreen, your keyboard or a game controller |
 | [Apps](doc/using-frond.md#apps) | Install PRC, PDB, CAB and SIS files, launch, export and delete apps |
 | [Storage](doc/using-frond.md#storage-cards) | SD, Memory Stick, CompactFlash, PC Card, Psion SSD and Visor Springboard modules, with a file manager |

@@ -977,6 +977,16 @@ bool icacheFetch(struct icache* ic, uint32_t va, bool privileged, uint_fast8_t* 
     }
     const uint32_t key = icacheFetchKey(ic, privileged);
 
+    if constexpr (armKindIsArm1136(msys)) {
+        if (ic->arm920ContinuationCount) {
+            ic->arm920ContinuationCount = 0;
+            if (sz == 4 && ic->arm920ContinuationPc == va) {
+                icacheDecodeFetch<msys, sz>(ic, ic->arm920Continuation[0], va, instr, decoded);
+                return true;
+            }
+        }
+    }
+
     // A buffer hit precedes translation. Enabling the MMU does not discard
     // instructions already fetched from the physical continuation address, so with
     // another key only domain and permission faults are taken, not translation faults.

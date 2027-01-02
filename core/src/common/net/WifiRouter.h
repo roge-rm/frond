@@ -30,6 +30,9 @@ class WifiRouter {
     ~WifiRouter();
     bool ActiveSyncControlConnected() const;
     bool Valid() const;
+    // Opt in only for radio links. USB and wired Ethernet share this router.
+    void Wireless();
+
     // One Ethernet frame from the guest, 14 to 1518 bytes.
     void Input(const uint8_t*, size_t, uint64_t now);
     // Runs timers and host sockets.
@@ -43,6 +46,7 @@ class WifiRouter {
     int AddUnixTcpForward(const std::string& path, uint32_t guest, uint16_t guestPort);
 
    private:
+    void Deliver(const uint8_t*, size_t, uint64_t);
     int AddForward(bool udp, uint16_t hostPort, uint32_t guest, uint16_t guestPort);
     struct Impl;
     std::unique_ptr<Impl> impl;

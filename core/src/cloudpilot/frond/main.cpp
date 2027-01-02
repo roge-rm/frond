@@ -1,3 +1,4 @@
+#include "net/WifiLab.h"
 #include "EmBattery.h"
 #include "HardwareControls.h"
 #include "../emulator/hardware/handera/EmTRGModem.h"
@@ -3846,7 +3847,7 @@ class Runner {
         static const char* const fileCommands[] = {"save", "install", "restore-databases", "export", "export-db", "input-replay"};
         static const char* const argumentCommands[] = {
             "launch-app",  "delete-db", "db-list", "serial-mode", "irda-mode", "display",   "hold",           "keyboard-attach",
-            "keyboard-key", "network-mode", "hardware-lab", "sound-mode", "speed", "microphone-mode", "usb-mode",
+            "keyboard-key", "network-mode", "hardware-lab", "wifi-security", "wifi-lab", "sound-mode", "speed", "microphone-mode", "usb-mode",
             "bluetooth-mode", "gdb-start", "usb-port", "printer", "irprinter", "battery", "sync-profile", "sync-start",
             "modem-sync", "rumble", "treo-lid", "swivel", "redwood-key", "camera-rotate", "camera-shutter", "tungsten-w-key"};
         const bool card = command.rfind("sd-", 0) == 0 || command.rfind("ms-", 0) == 0;
@@ -4169,6 +4170,20 @@ class Runner {
         }
 
         // State queries the desktop asks every device, answered as absent.
+        if (command == "wifi-security" || command == "wifi-security-state" || command == "wifi-lab") {
+            if (!deviceTypeIsDana5(profile->deviceType))
+                return {false, "unsupported", "Wi-Fi unavailable on this machine."};
+            auto& lab = frondNet::WifiLab::Current();
+            if (command == "wifi-lab") {
+                if (!lab.Set(argument)) return {false, "argument", "Invalid Wi-Fi test condition."};
+                return {true, "wifi-lab", argument};
+            }
+            if (command == "wifi-security") {
+                if (!lab.ValidMode(argument)) return {false, "argument", "Unknown Wi-Fi security mode."};
+                lab.Mode(argument);
+            }
+            return {true, "wifi-security", lab.mode};
+        }
         if (command == "hardware-lab") {
             if (!SetHardwareTest(argument)) return {false, "argument", "Invalid or unavailable hardware test."};
             return {true, "hardware-lab", argument};
@@ -5772,6 +5787,10 @@ bool parseOptions(int argc, char** argv, Options& options) {
             const char* v = value();
             if (!v || !frondPosix::IsAbsolutePath(v)) return false;
             options.saveOnDisconnect = v;
+        } else if (arg == "--wifi-security") {
+            const char* mode = value();
+            if (!mode || !frondNet::WifiLab::ValidMode(mode)) return false;
+            frondNet::WifiLab::Current().mode = mode;
         } else if (arg == "--usb") {
             // A device without a USB cradle takes it and ignores it, as the desktop passes it to all.
             const char* v = value();
@@ -5840,6 +5859,7 @@ int main(int argc, char** argv) {
 #endif
     if (argc == 2 && string(argv[1]) == "--version") return cout << "frond-68k 0.25.0" << endl, 0;
     Options options;
+    frondNet::WifiLab::Current().Reset();
     frondLab::Current() = {};
     if (!parseOptions(argc, argv, options)) {
         if (options.refused.empty()) return usage(), 2;
@@ -5932,7 +5952,8 @@ int main(int argc, char** argv) {
             return 1;
         }
     }
-    if ((!profile->capabilities.sound && (options.audioOutput || options.toneLog)) ||
+    if ((frondNet::WifiLab::Current().mode != "open" && !deviceTypeIsDana5(profile->deviceType)) ||
+        (!profile->capabilities.sound && (options.audioOutput || options.toneLog)) ||
         (!profile->capabilities.serial && options.serial!="off") ||
         (!profile->capabilities.infrared && options.irda!="off")) {
         cerr << "requested peripheral is not qualified for " << profile->name << endl;

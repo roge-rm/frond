@@ -16,6 +16,28 @@ enum class NetworkMode(val id: String, val label: String) {
     }
 }
 
+enum class WifiSecurity(val id: String, val label: String) {
+    OPEN("open", "Open"), WEP("wep", "WEP"), WPA("wpa", "WPA (TKIP)"), WPA2("wpa2", "WPA2 (CCMP)"), MIXED("mixed", "WPA + WPA2");
+
+    val title get() = when (this) {
+        OPEN -> "Wi-Fi security"
+        WEP -> "Wi-Fi security (ASCII key Frond)"
+        else -> "Wi-Fi security (password FrondWifi)"
+    }
+
+    fun developerOnly(device: Device) = this != OPEN && !(device.ipaq210 && (this == WPA2 || this == WPA))
+    fun labelFor(device: Device) = if (developerOnly(device)) "Developer $label" else label
+
+    fun arguments(device: Device) =
+        if (this != OPEN && this in device.wifiSecurityModes) listOf("--wifi-security", id) else emptyList()
+
+    companion object {
+        const val DRIVER_WARNING = "The guest may not connect."
+        val accessPointModes = listOf(OPEN, WPA2, WPA, MIXED, WEP)
+        fun byId(id: String) = entries.firstOrNull { it.id == id }
+    }
+}
+
 data class FirmwareVariant(
     val id: String, val norSize: Long, val headerOffset: Long,
     val cardName: String, val manufacturer: String,
@@ -165,7 +187,7 @@ data class Device internal constructor(
     val installsToCard: Boolean get() = rx1950 || rx5915 || h4350 || ipaq210
     // The core refuses rotate on the Revo; the 68k Palms have no rotate either.
     val rotates: Boolean get() = !runs68k && !epoc && !sibo && os != "newton-os"
-    val hardResetWorks: Boolean get() = id == "casio-be300" || a300 || zaurusCorgi || zaurusTosa || zaurusPoodle || collie || splitFirmware || palmOs || installsToCard || epoc || sibo || hp360lx || deviceEmulator || aximX51v || maemo || jornada || os == "newton-os"
+    val hardResetWorks: Boolean get() = id == "casio-be300" || a300 || zaurusCorgi || zaurusTosa || zaurusPoodle || collie || rita || nokiaS80 || palmOs || installsToCard || epoc || sibo || hp360lx || deviceEmulator || aximX51v || maemo || jornada || os == "newton-os"
     // Windows CE links to the infrared phone but its infrared dial-up isn't checked there: the choice is greyed with this.
     val irPhoneGreyed: String? get() = if (irPhone && (hp360lx || aximX51v || h4350 || rx1950 || jornada820)) HARDWARE_REASON else null
     val irPhoneUsable: Boolean get() = irPhone && irPhoneGreyed == null
@@ -248,8 +270,24 @@ data class Device internal constructor(
     val networkSupported: Boolean get() = runs(NETWORK)
     // Blazer 2 on these Treos reaches web pages through Frond's SPIN proxy (the Web pages setting).
     val webPages: Boolean get() = id == "treo-180" || id == "treo-180g" || id == "treo-270" || id == "treo-300"
+    internal val radioSecurityModes: List<WifiSecurity> get() = when {
+        id == "palm-tx" || lifeDrive || ipaq210 || rx5915 || rx1950 || h4350 || aximX51v || maemo || nokiaE90 ||
+            id == "nokia-9500" || id == "nokia-9300i" || id == "sony-clie-th55" || id == "sony-clie-vz90" ||
+            id == "sony-clie-tj37" -> WifiSecurity.entries
+        palmWifiCard || id == "palm-tungsten-c" || id == "sony-clie-ux50" || clieNx73 || zaurus || zaurusTosa ||
+            netBook || netPad || usbWifi || builtInWifi -> listOf(WifiSecurity.OPEN, WifiSecurity.WEP)
+        else -> emptyList()
+    }
+    // The simulated access point can test a driver even when the stock driver cannot join.
+    val wifiSecurityModes: List<WifiSecurity> get() =
+        if (radioSecurityModes.isEmpty()) emptyList() else WifiSecurity.accessPointModes
+    val separateWifiSecurity: Boolean get() = wifiSecurityModes.isNotEmpty() && networkModes.isEmpty()
     // The Network modes this device offers, none without an emulated network.
-    val networkModes: List<NetworkMode> get() = if (networkSupported && id != "palm-tungsten-w" && !nokiaS80) NetworkMode.offered(networkWifiOnly) else emptyList()
+    val networkModes: List<NetworkMode> get() = when {
+        !networkSupported || nokiaS80 || id == "palm-tungsten-w" -> emptyList()
+        nokiaGeos -> listOf(NetworkMode.DISABLED, NetworkMode.INTERNET)
+        else -> NetworkMode.offered(networkWifiOnly)
+    }
     val networkWifiOnly: Boolean get() = wifiOnlyNetwork || (palmWifiCard && !network)
     private val zire31: Boolean get() = id == "palm-zire-31"
     private val tungstenC: Boolean get() = id == "palm-tungsten-c" || id == "palm-tungsten-t3"
@@ -320,6 +358,7 @@ data class Device internal constructor(
     val jornada: Boolean get() = jornada720 || jornada820
     val hasSecondaryNand: Boolean get() = hasNand && !singleNand && !treoSdUpdater && !treo650 && !ipaq210 && !clieSplit && !palmUpdater
     val firmwareLabel: String get() = when {
+        nokiaGeos -> "PDA flash image"
         id == "casio-be300" -> "Boot ROM"
         a300 -> "NOR image (all.nb0)"
         linda -> "Packed NOR image"
@@ -354,11 +393,13 @@ data class Device internal constructor(
     // both on the machines left out here.
     val lowLatencyAudio: Boolean get() = hostAudio.lowLatency
     val linda: Boolean get() = cohort == "linda-nor"
+    val nokiaE90: Boolean get() = cohort == "nokia-e90-flash"
     val nokiaS80: Boolean get() = cohort == "nokia-s80-flash"
     // Folds shut to a portrait cover screen, which the core's fold command opens and closes.
-    val folds: Boolean get() = nokiaS80 || linda
-    val splitFirmware: Boolean get() = rita || nokiaS80
-    val lidCommand: String get() = if (folds) "fold" else "treo-lid"
+    val folds: Boolean get() = nokiaS80 || linda || nokiaE90
+    val splitFirmware: Boolean get() = rita || nokiaS80 || nokiaE90
+    val symbianMessaging: Boolean get() = rita || nokiaS80
+    val lidCommand: String get() = if (nokiaGeos) "geos-lid" else if (folds) "fold" else "treo-lid"
     // The core says which way round its screen is.
     val turnsScreen: Boolean get() = zodiac || zaurus || netPad || rx5915 || folds
     val rita: Boolean get() = cohort == "p800-flash" || cohort == "p900-flash" || cohort == "p910-flash"
@@ -375,7 +416,7 @@ data class Device internal constructor(
     // analogue stick and triggers that a controller drives through the core's own mapping.
     val zodiac: Boolean get() = cohort == "zodiac-nor"
     // The cores take --gdb on the PXA devices and the 68k ones.
-    val gdbServer: Boolean get() = !linda && (!clieSplit || clieNx) && !zodiac && !rx1950 && !rx5915 && !ipaq210 && !nandBoot && !epoc && !sibo && !hp360lx && !deviceEmulator && !maemo && !jornada && !collie
+    val gdbServer: Boolean get() = !nokiaE90 && !linda && (!clieSplit || clieNx) && !zodiac && !rx1950 && !rx5915 && !ipaq210 && !nandBoot && !epoc && !sibo && !hp360lx && !deviceEmulator && !maemo && !jornada && !collie
     // The HP iPAQ rx1950 (Windows Mobile 5): HP's CEBL.nbf as the NOR and CEOS.nbf as the NAND.
     val deviceEmulator: Boolean get() = id == DeviceEmulator.ID
     val rx1950: Boolean get() = id == RX1950_ID
@@ -415,7 +456,9 @@ data class Device internal constructor(
     // A 68k device has no JIT to pick and the HP 360LX and Jornadas always run Exact.
     val engineChoice: Boolean get() = !runs68k && !hp360lx && !jornada && os != "newton-os" && cohort != "magic-cap-rom"
     // These cores need an explicit Exact override.
-    val coreDefaultsFast: Boolean get() = a300 || splitFirmware || tungstenC || zaurus || collie || epoc || zire31 || nandBoot || h4350 || deviceEmulator || ipaq210 || treo650 || treoSdUpdater || centro || palmUpdater || tungstenSlider || palmOmap31x || (clieSplit && !clieNx) || aximX51v || nokiaN8x0 || rx5915
+    val nokiaGeosMmc: Boolean get() = id == "nokia-9110" || id == "nokia-9110i"
+    val nokiaGeos: Boolean get() = nokiaGeosMmc || id == "nokia-9000" || id == "nokia-9000i"
+    val coreDefaultsFast: Boolean get() = nokiaGeos || a300 || splitFirmware || tungstenC || zaurus || collie || epoc || zire31 || nandBoot || h4350 || deviceEmulator || ipaq210 || treo650 || treoSdUpdater || centro || palmUpdater || tungstenSlider || palmOmap31x || (clieSplit && !clieNx) || aximX51v || nokiaN8x0 || rx5915
     val buttons: List<String> get() = buttonsText.split('|')
 
     internal fun unresolvedFirmware(): Device = withFirmware(firmwareVariants.firstOrNull { !it.powerSupported })

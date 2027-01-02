@@ -25,6 +25,9 @@
 #include "omap2420_peripherals.h"
 #include "omap2420_power.h"
 #include "omap_onenand.h"
+#include "nokia_e90_dsp_bridge.h"
+#include "nokia_e90_io.h"
+#include "nokia_e90_secure.h"
 #include "patch_dispatch.h"
 #include "pxa270_OHCI.h"
 #include "system_state.h"
@@ -43,7 +46,8 @@ constexpr uint32_t kernelDelayPc = 0xc010a940;  // Diablo __delay on RX-34 and R
 constexpr uint32_t tagsAddress = 0x80000100, sramAddress = 0x40200000, sramSize = 0xa0000;
 constexpr uint32_t controlBase = 0x48000000, counterBase = 0x48004000, prcmBase = 0x48008000;
 constexpr uint32_t gpioBase = 0x48018000, dmaBase = 0x48056000, intcBase = 0x480fe000;
-constexpr uint32_t dspRamBase = 0x58000000, dspIpiBase = 0x59000000, dspMmuBase = 0x5a000000;
+constexpr uint32_t dspRamBase = 0x58000000, dspIpiBase = 0x59000000, dspMmuBase = 0x5a000000,
+                   ivaMailboxBase = 0x5c060000, ivaMmuBase = 0x5d000000;
 constexpr uint32_t stiBase = 0x48068000, stiChannels = 0x54000000;
 constexpr uint32_t sdrcBase = 0x68009000, gpmcBase = 0x6800a000;
 constexpr uint32_t mmcBase = 0x4809c000, mmcData = mmcBase + 0x20;
@@ -176,6 +180,7 @@ struct Omap2420::Impl {
     NokiaN810Aic33 aic33;
     bool aicReset = false;
     std::array<uint32_t, 0x54 / 4> dspIpi{};
+    std::array<uint32_t, 3> ivaIdle{};
     struct Slot {
         std::shared_ptr<CardBacking> backing;
         std::unique_ptr<VSD, decltype(&std::free)> card{nullptr, std::free};
@@ -211,10 +216,14 @@ struct Omap2420::Impl {
     std::array<omap2420::Timer, 12> timers;
     std::array<omap2420::Gpio, 4> gpio;
     std::array<uint32_t, 1024> prcm{}, systemControl{};
+    std::array<uint32_t, 16> vrfb{};
+    std::array<uint32_t, 9> mbxTranslation{};
     std::array<uint32_t, 64> sdrc{}, sti{};
     std::array<uint32_t, 128> gpmc{};
     std::array<omap2420::McSpi, 2> spi{omap2420::McSpi{4}, omap2420::McSpi{2}};
     const bool n810;
+    std::unique_ptr<NokiaE90Io> e90;
+    NokiaE90DspBridge e90Dsp{dsp, cpuHz};
     Omap2420Display display;
     NokiaN8x0Input input;
     bool touchReset = false;
@@ -227,16 +236,20 @@ struct Omap2420::Impl {
     uint32_t pendingMmcDma = 0;
     SerialHostHooks serial{};
     UnsupportedAccess unsupported = nullptr;
+    // Answers the E90's secure calls. Follows from the core, so a save doesn't need it.
+    const nokiaE90Secure::Core* e90Secure = nullptr;
     void* traceContext = nullptr;
     uint64_t cycle = 0, idle = 0;
     bool irq = false, fiq = false;
 
     Impl(Model model, const std::vector<uint8_t>& kernel, std::vector<uint8_t> oneNand,
-         const std::vector<Partition>& partitions, const std::string& commandLine, std::vector<uint8_t> otp)
+         const std::vector<Partition>& partitions, const std::string& commandLine, std::vector<uint8_t> otp,
+         const SymbianCore* symbianCore = nullptr)
         : bluetooth(cpuHz, model == Model::n810 ? "Nokia N810" : "Nokia N800", btAddress(model),
                     NokiaH4Radio::Firmware::csr),
           consoleUart(commandLine.find("console=ttyS1") != std::string::npos ? 2 : 0),
-          cameraSensor(model == Model::n810), n810(model == Model::n810), display(n810), input(n810) {
+          cameraSensor(model == Model::n810), n810(model == Model::n810),
+          display(n810), input(n810) {
         const char* skip = std::getenv("FROND_DELAY_SKIP");
         skipDelay = !skip || std::strcmp(skip, "0") != 0;
         spi[0].attach(0, {&input,
@@ -275,11 +288,24 @@ struct Omap2420::Impl {
         updateSensors();
         updateStorage();
         const auto tags = bootTags(model, partitions, commandLine, consoleUart);
-        if (kernel.empty() || kernel.size() > 4u * 1024 * 1024)
+        if (kernel.empty() || kernel.size() > (symbianCore ? ramBase + ramSize - symbianLoad : 4u * 1024 * 1024))
             throw std::invalid_argument("invalid OMAP2420 kernel size");
-        if (tags.bytes.size() > kernelAddress - tagsAddress)
+        if (!symbianCore && tags.bytes.size() > kernelAddress - tagsAddress)
             throw std::invalid_argument("OMAP2420 tags overlap the kernel");
+        if (symbianCore) {
+            // The SSI version field is provisional.
+            e90 = std::make_unique<NokiaE90Io>(*mem, 0x10000fff);
+            e90->setModemPower(true, 0);
+            e90->setSim(symbianCore->sim);
+            spi[0].attach(2, {&e90->innerPanel(),
+                              [](void* device, bool selected) { static_cast<Omap2420Display*>(device)->selectPanel(selected); },
+                              [](void* device, uint32_t word, unsigned bits, bool read) {
+                                  return static_cast<Omap2420Display*>(device)->exchangePanel(word, bits, read);
+                              }});
+        }
         if (!oneNand.empty()) flash = std::make_unique<OmapOneNand>(std::move(oneNand), std::move(otp));
+
+        if (e90 && flash) enableFlashIrq();
 
         mainRam.reset(ramInit(mem.get(), nullptr, ramBase, ramSize, &dram.data, true));
         internalRam.reset(ramInit(mem.get(), nullptr, sramAddress, sramSize, &sram.data, false));
@@ -290,13 +316,29 @@ struct Omap2420::Impl {
             !memRegionAdd(mem.get(), 0, 0x40000000, accessBus, this) ||
             !memRegionAdd(mem.get(), controlBase, 0x100000, accessBus, this) ||
             !memRegionAdd(mem.get(), stiChannels, 0x10000, accessStiChannel, this) ||
+            (symbianCore && !memRegionAdd(mem.get(), 0x50000000, 0x10000, accessBus, this)) ||
+            (symbianCore && !memRegionAdd(mem.get(), ivaMailboxBase, 0x11000, accessBus, this)) ||
+            (symbianCore && !memRegionAdd(mem.get(), ivaMmuBase, 0x1000, accessBus, this)) ||
+            (symbianCore && !memRegionAdd(mem.get(), 0x70000000, 0x10000000, accessVrfb, this)) ||
             !memRegionAdd(mem.get(), 0x68000000, 0x20000, accessBus, this))
             throw std::runtime_error("could not map OMAP2420 memory");
         ramSetNoFramebuffer(mainRam.get());
         ramSetNoFramebuffer(internalRam.get());
         ramSetNoFramebuffer(dspMemory.get());
-        std::memcpy(dram.data.buffer + tagsAddress - ramBase, tags.bytes.data(), tags.bytes.size());
-        std::memcpy(dram.data.buffer + kernelAddress - ramBase, kernel.data(), kernel.size());
+        if (symbianCore) {
+            std::memcpy(dram.data.buffer + symbianLoad - ramBase, kernel.data(), kernel.size());
+            // The records keep the places the stock loader gives them.
+            constexpr uint32_t certificatesAddress = ramBase + 0xf0000, protectedAppsAddress = ramBase + 0xf1000;
+            const auto& certificates = symbianCore->certificates;
+            const auto& apps = symbianCore->protectedApps;
+            if (certificates.size() > certificatesMax || apps.size() > protectedAppsMax)
+                throw std::invalid_argument("invalid E90 boot record size");
+            std::copy(certificates.begin(), certificates.end(), dram.data.buffer + certificatesAddress - ramBase);
+            std::copy(apps.begin(), apps.end(), dram.data.buffer + protectedAppsAddress - ramBase);
+        } else {
+            std::memcpy(dram.data.buffer + tagsAddress - ramBase, tags.bytes.data(), tags.bytes.size());
+            std::memcpy(dram.data.buffer + kernelAddress - ramBase, kernel.data(), kernel.size());
+        }
 
         prcm[0] = 0x10;
         prcm[0x60 / 4] = 1u << 6;                               // SYS_CLK = 12 MHz.
@@ -313,20 +355,33 @@ struct Omap2420::Impl {
         gpmc[0] = 0x20;
         gpmc[0x14 / 4] = 1;
         gpmc[0x54 / 4] = 1;
-        gpmc[0x78 / 4] = 0x0f44;                                // CS0 at 0x04000000.
+        gpmc[0x78 / 4] = symbianCore ? 0x0f48 : 0x0f44;  // CS0 at 0x08000000 on the E90.
         updateUsbPins();
         uart[consoleUart].setModem(hostUartCts | hostUartDsr | hostUartDcd);
 
-        core.reset(cpuInit(kernelAddress, mem.get(), ARM_MEMORY_SYSTEM_MMU, false, false, -1, 0x4107b362,
+        core.reset(cpuInit(symbianCore ? symbianLoad + 0x200 : kernelAddress, mem.get(), ARM_MEMORY_SYSTEM_MMU, false, false, -1, 0x4107b362,
                            0x1d192992, patches.get(), nullptr, state.get(), ArmCpuModel::arm1136jfs,
                            false, CpuDelayProfile::common, false));
         if (!core) throw std::runtime_error("could not initialise ARM1136");
         patchDispatchSetCpu(patches.get(), core.get());
         cpuArm920EnableWait(core.get());
         cpuSetAbortLogLimit(core.get(), true);
+        if (symbianCore) {
+            e90Secure = nokiaE90Secure::knownCore(kernel);
+            if (e90Secure) cpuArm1136SetCallStop(core.get(), e90Secure->gateway);
+            return;  // The core's bootstrap takes no register arguments.
+        }
         cpuSetReg(core.get(), 0, 0);
         cpuSetReg(core.get(), 1, model == Model::n800 ? 1271 : 1548);
         cpuSetReg(core.get(), 2, tagsAddress);
+    }
+
+    // The E90's direct boot needs OneNAND completion interrupts on GPIO26.
+    void enableFlashIrq() {
+        uint16_t config = 0;
+        flash->access(0x1e442, 2, false, &config);
+        config |= 0x20;
+        flash->access(0x1e442, 2, true, &config);
     }
 
     uint32_t timerSource(unsigned n) const {
@@ -475,20 +530,30 @@ struct Omap2420::Impl {
     }
 
     void updateInterrupts() {
-        intc.set(7, i2c[0].power().irq());
-        intc.set(24, camera.irq());
-        intc.set(25, display.irq());
-        intc.set(26, dspMailbox.irq());
-        for (unsigned i = 0; i < spi.size(); ++i) intc.set(65 + i, spi[i].irq());
-        for (unsigned i = 0; i < gpio.size(); ++i) intc.set(29 + i, gpio[i].irq());
-        for (unsigned i = 0; i < timers.size(); ++i) intc.set(37 + i, timers[i].irq());
-        for (unsigned i = 0; i < i2c.size(); ++i) intc.set(56 + i, i2c[i].irq());
-        for (unsigned i = 0; i < uart.size(); ++i) intc.set(72 + i, uart[i].irq());
-        intc.set(83, mmc.irqPending());
-        for (unsigned i = 0; i < 4; ++i) intc.set(12 + i, (dma[2 + i] & dma[6 + i]) != 0);
-        intc.select();
-        if (intc.signal(0) != irq) cpuIrq(core.get(), false, irq = intc.signal(0));
-        if (intc.signal(1) != fiq) cpuIrq(core.get(), true, fiq = intc.signal(1));
+        auto& controller = e90 ? e90->interrupts() : intc;
+        if (e90) {
+            spi[0].clockReceive();
+            controller.set(65, spi[0].irq());
+            controller.set(26, e90Dsp.irq());
+            if (flash) e90->setFlashIrq(flash->irq());
+        } else {
+            intc.set(7, i2c[0].power().irq());
+            intc.set(24, camera.irq());
+            intc.set(25, display.irq());
+            intc.set(26, dspMailbox.irq());
+            for (unsigned i = 0; i < spi.size(); ++i) intc.set(65 + i, spi[i].irq());
+            for (unsigned i = 0; i < gpio.size(); ++i) intc.set(29 + i, gpio[i].irq());
+            for (unsigned i = 0; i < i2c.size(); ++i) intc.set(56 + i, i2c[i].irq());
+            for (unsigned i = 0; i < uart.size(); ++i) intc.set(72 + i, uart[i].irq());
+            intc.set(83, mmc.irqPending());
+        }
+        for (unsigned i = 0; i < timers.size(); ++i) controller.set(37 + i, timers[i].irq());
+        for (unsigned i = 0; i < 4; ++i) controller.set(12 + i, (dma[2 + i] & dma[6 + i]) != 0);
+        controller.select();
+        const bool nextIrq = e90 ? e90->irq() : intc.signal(0);
+        if (nextIrq != irq) cpuIrq(core.get(), false, irq = nextIrq);
+        const bool nextFiq = e90 ? e90->fiq() : intc.signal(1);
+        if (nextFiq != fiq) cpuIrq(core.get(), true, fiq = nextFiq);
         if (irq || fiq) cpuArm920EndWait(core.get());
     }
 
@@ -504,6 +569,12 @@ struct Omap2420::Impl {
         updateUsbPins();
         if (flash) gpio[0].set(26, flash->irq());
         for (unsigned i = 0; i < timers.size(); ++i) timers[i].advance(now, cpuHz, timerSource(i));
+        if (e90) {
+            e90->advance(now);
+            e90Dsp.tick(now);
+            updateInterrupts();
+            return;
+        }
         if (now >= bluetooth.deadline()) {
             bluetooth.poll(now);
             updateBluetoothWake(now);
@@ -534,9 +605,10 @@ struct Omap2420::Impl {
         uint64_t event = std::min((cycle / cpuHz + 1) * cpuHz, usb.hostDeadline());
         for (unsigned i = 0; i < timers.size(); ++i)
             event = std::min(event, timers[i].deadline(cpuHz, timerSource(i)));
-        for (const auto& port : uart) event = std::min(event, port.deadline());
         for (auto pending = pendingMmcDma; pending; pending &= pending - 1)
             event = std::min(event, mmcDmaAt[__builtin_ctz(pending)]);
+        if (e90) return std::min({event, e90->deadline(), e90Dsp.deadline()});
+        for (const auto& port : uart) event = std::min(event, port.deadline());
         if (const auto wifiNs = wifi.deadlineNs(); wifiNs != UINT64_MAX) event = std::min(event, radioCycles(wifiNs));
         return std::min({event, display.deadline(), input.deadline(), dsp.deadline(), cbus.adcDeadline(),
                          bluetooth.deadline(), fmAudioAt, camera.deadline()});
@@ -553,6 +625,9 @@ struct Omap2420::Impl {
         }
         if (offset == 0x320 || offset == 0x420 || offset == 0x820) {
             if (!write) value = prcm[(offset - 0x20) / 4] & prcm[(offset - 0x10) / 4];
+            // The secure watchdog has no functional clock to turn on, only its interface clock.
+            if (!write && e90 && offset == 0x420) value |= prcm[0x410 / 4] & (1u << 4);
+            if (!write && e90 && offset == 0x820) value |= e90Dsp.awake();  // ST_DSP
             return true;
         }
         if (offset == 0x84) { if (!write) value = 0; return true; }
@@ -566,6 +641,17 @@ struct Omap2420::Impl {
             }
             return true;
         }
+        if (e90 && offset == 0x3e4) {
+            if (!write) value = prcm[0x3e0 / 4] & 3;  // GFX power transitions complete immediately.
+            return true;
+        }
+        if (e90 && offset == 0x8e4) {
+            // With FORCESTATE set the DSP domain takes the requested state, once released it wakes up.
+            const uint32_t control = prcm[0x8e0 / 4];
+            if (!write) value = control & (1u << 18) ? control & 3 : 0;
+            return true;
+        }
+        if (e90 && write && offset == 0x850) e90Dsp.setReset(value & 1);
         if (offset == 0x2e4 || offset == 0x1e4 || offset == 0x8e4) {
             if (!write) value = 3;
             return true;
@@ -590,12 +676,14 @@ struct Omap2420::Impl {
 
     static unsigned dmaRequest(uint32_t control) { return (control & 0x1f) | ((control >> 14) & 0x60); }
 
+    Omap1710Mmc& cardHost() { return e90 ? e90->cardHost() : mmc; }
+
     void startDma(unsigned channel, unsigned base, uint64_t now) {
         const unsigned request = dmaRequest(dma[base]);
         if (request == mmcDmaTx || request == mmcDmaRx) {
             const uint64_t words = uint64_t(dma[base + 5] & 0xffffff) * (dma[base + 6] & 0xffff);
             constexpr unsigned sourceHz = 96000000;
-            const auto clocks = words <= 1024 * 1024 ? mmc.transferClocks(words, cpuHz, sourceHz) : 0;
+            const auto clocks = words <= 1024 * 1024 ? cardHost().transferClocks(words, cpuHz, sourceHz) : 0;
             mmcDmaAt[channel] = now + std::max<uint64_t>(1, clocks);
             pendingMmcDma |= 1u << channel;
         } else {
@@ -662,7 +750,7 @@ struct Omap2420::Impl {
         };
         bool ok = dataType < 3 && (sourceMode < 2 || (usbTransfer && usbRead)) &&
                   (destMode < 2 || (usbTransfer && usbWrite)) && wordCount <= 1024 * 1024 &&
-                  (usbTransfer || spiTransfer || (mmcTransfer ? mmc.dmaReady(mmcWrite) : !(control & 0x00f8001fu))) &&
+                  (usbTransfer || spiTransfer || (mmcTransfer ? cardHost().dmaReady(mmcWrite) : !(control & 0x00f8001fu))) &&
                   (isRam(source, size) || isRam(dest, size));
         // Peripheral DMA leaves the FIFO address fixed.
         for (unsigned frame = 0; frame < frames && ok; ++frame)
@@ -718,11 +806,35 @@ struct Omap2420::Impl {
     }
 
     bool io(uint32_t address, uint_fast8_t size, bool write, uint32_t& value, uint64_t now) {
+        if (e90 && address - 0x50000000 < 0x4000 && size == 4 && !(address & 3)) {
+            const unsigned offset = address - 0x50000000;
+            // The driver writes eight page bases and waits for the table to become active.
+            if (offset - 0x1000 < sizeof(mbxTranslation)) {
+                auto& word = mbxTranslation[(offset - 0x1000) / 4];
+                if (write) word = offset == 0x1020 ? (value & 1) * 0x10001 : value;
+                else value = word;
+                return true;
+            }
+            // Provisional MBX revision 1.3 for the E90 driver probe.
+            if (!write && (offset == 0xf00 || offset == 0xf10 || offset - 0xff0 < 16)) {
+                value = offset == 0xf00 ? 0x01010000 : offset == 0xf10 ? 0x00010300 : 0;
+                return true;
+            }
+        }
+        if (e90 && e90->access(address, size, write, value, now)) return true;
         if (address - dspMmuBase < 0x1000 && size == 4) return dsp.mmu24xx(address - dspMmuBase, write, value);
         if (address - dspIpiBase < sizeof(dspIpi) && size == 4 && !(address & 3)) {
             if (address == dspIpiBase && !write) { value = 0x10; return true; }
             return omap2420::reg(dspIpi[(address - dspIpiBase) / 4], write, value);
         }
+        // The DSP driver puts the video processor, its MMU and its mailbox in standby before it stops the DSP domain.
+        if (e90 && size == 4) {
+            constexpr std::array idle{ivaMailboxBase + 0x10000, ivaMmuBase + 0x10, ivaMailboxBase + 0x10};
+            for (unsigned i = 0; i < idle.size(); ++i)
+                if (address == idle[i]) return omap2420::reg(ivaIdle[i], write, value);
+        }
+        if (e90 && address - Omap2420DspMailbox::base < 0x120 && size == 4)
+            return e90Dsp.access(address - Omap2420DspMailbox::base, write, value, now);
         if (address - Omap2420DspMailbox::base < 0x120 && size == 4)
             return dspMailbox.access(address - Omap2420DspMailbox::base, write, value, now);
         if (address - Omap2420Eac::base < 0x10a && size == 2)
@@ -755,6 +867,8 @@ struct Omap2420::Impl {
             else value = (word >> shift) & mask;
             return true;
         }
+        if (e90 && address - 0x68008100 < sizeof(vrfb) && size == 4)
+            return omap2420::reg(vrfb[(address - 0x68008100) / 4], write, value);
         if (address - sdrcBase < sizeof(sdrc) && size == 4)
             return omap2420::reg(sdrc[(address - sdrcBase) / 4], write, value);
         if (address - gpmcBase < sizeof(gpmc) && size == 4) {
@@ -810,6 +924,25 @@ struct Omap2420::Impl {
         return flash && (config & 0x40) ? address - base : OmapOneNand::windowBytes;
     }
 
+    // Each SMS context has four 16 MiB views with a pitch of 2048 pixels.
+    static bool accessVrfb(void* context, uint32_t address, uint_fast8_t size, bool write, void* data) {
+        auto& self = *static_cast<Impl*>(context);
+        const auto* regs = self.vrfb.data() + ((address >> 26) & 3) * 4;
+        const unsigned shift = regs[0] & 3;
+        const unsigned width = regs[1] & 0xffff, height = regs[1] >> 16;
+        const unsigned pixel = (address & 0xffffff) >> shift;
+        unsigned x = pixel % 2048, y = pixel / 2048;
+        switch ((address >> 24) & 3) {
+            case 1: std::swap(x, y); y = height - 1 - y; break;
+            case 2: x = width - 1 - x; y = height - 1 - y; break;
+            case 3: std::swap(x, y); x = width - 1 - x; break;
+        }
+        if (x >= width || y >= height) return false;
+        const uint64_t pa = regs[2] + ((uint64_t(y) * width + x) << shift) + (address & ((1u << shift) - 1));
+        if (pa < ramBase || pa + size > ramBase + ramSize) return false;
+        return memAccess(self.mem.get(), pa, size, write, data);
+    }
+
     static bool accessBus(void* context, uint32_t address, uint_fast8_t size, bool write, void* data) {
         auto& self = *static_cast<Impl*>(context);
         const uint64_t now = self.cycle + cpuCyclesInProgress(self.core.get());
@@ -839,6 +972,8 @@ struct Omap2420::Impl {
                 self.updateInterrupts();
                 return true;
             }
+            if (self.e90 && self.unsupported && !write && address < 0x10000)
+                self.unsupported(self.traceContext, {cpuGetRegExternal(self.core.get(), 15), address, 0, size, false});
             return false;
         }
         const bool inputBus = address - 0x48098000 < 0x100 || address - 0x48070000 < 0x40;
@@ -846,6 +981,9 @@ struct Omap2420::Impl {
         uint32_t value = 0;
         if (write) std::memcpy(&value, data, size);
         if (!self.io(address, size, write, value, now) && self.unsupported)
+            self.unsupported(self.traceContext, {cpuGetRegExternal(self.core.get(), 15), address, value, size, write});
+        // The Symbian probe also sees TAP IDCODE reads, which pick the core's silicon table.
+        if (self.e90 && self.unsupported && !write && address == 0x48014204)
             self.unsupported(self.traceContext, {cpuGetRegExternal(self.core.get(), 15), address, value, size, write});
         if (inputBus || (write && address - gpioBase < 0x8000)) self.updateInput(now);
         if (self.n810 && write && address - (gpioBase + 0x6000) < 0x2000) {
@@ -885,7 +1023,38 @@ Omap2420::Omap2420(Model model, const std::vector<uint8_t>& kernel, uint8_t* one
     impl->flash = std::make_unique<OmapOneNand>(oneNand);
 }
 
+Omap2420::Omap2420(SymbianCore options, const std::vector<uint8_t>& core, std::vector<uint8_t> oneNand, Engine engine)
+    : impl(std::make_unique<Impl>(Model::n800, core, std::move(oneNand), std::vector<Partition>{}, std::string{},
+                                 std::vector<uint8_t>{}, &options)) {
+    if (!setFast(engine != Engine::exact)) {
+        if (engine == Engine::fast) throw std::runtime_error("ARM1136 Fast engine is unavailable");
+        setFast(false);
+    }
+}
+
+Omap2420::Omap2420(SymbianCore options, const std::vector<uint8_t>& core, uint8_t* oneNand, Engine engine)
+    : Omap2420(std::move(options), core, std::vector<uint8_t>{}, engine) {
+    impl->flash = std::make_unique<OmapOneNand>(oneNand);
+    impl->enableFlashIrq();
+}
+
 Omap2420::~Omap2420() = default;
+
+void Omap2420::rebootSymbian(SymbianCore options, const std::vector<uint8_t>& core, bool powerCycle) {
+    auto next = std::make_unique<Impl>(Model::n800, core, std::vector<uint8_t>{}, std::vector<Partition>{},
+                                      std::string{}, std::vector<uint8_t>{}, &options);
+    next->e90->keepFrom(*impl->e90, impl->cycle);
+    next->storage[0].card = std::move(impl->storage[0].card);
+    next->flash = std::move(impl->flash);
+    const bool fast = impl->fast;
+    impl = std::move(next);
+    if (impl->flash) {
+        if (powerCycle) impl->flash->powerOn();
+        else impl->flash->warmReset();
+        impl->enableFlashIrq();
+    }
+    setFast(fast);
+}
 
 void Omap2420::reboot(const std::vector<uint8_t>& kernel, const std::vector<Partition>& partitions,
                      const std::string& commandLine, bool fast, bool powerCycle) {
@@ -901,12 +1070,16 @@ void Omap2420::reboot(const std::vector<uint8_t>& kernel, const std::vector<Part
     }
     setFast(fast);
 }
+
+bool Omap2420::resetRequested() const { return impl->e90 && (impl->prcm[0x450 / 4] & 2); }
+
 NAND* Omap2420::flashStorage() const { return impl->flash ? impl->flash->storage() : nullptr; }
 void Omap2420::powerOnFlash() { if (impl->flash) impl->flash->powerOn(); }
 uint64_t Omap2420::instructions() const { return impl->cycle - impl->idle; }
 
 ArmCpu* Omap2420::cpu() const { return impl->core.get(); }
 uint64_t Omap2420::idleCycles() const { return impl->idle; }
+uint64_t Omap2420::nextEvent() const { return impl->nextEvent(); }
 uint64_t Omap2420::cycles() const { return impl->cycle; }
 bool Omap2420::setFast(bool fast) {
     if (!cpuArm1136SetJit(cpu(), fast)) return false;
@@ -918,9 +1091,11 @@ bool Omap2420::setFast(bool fast) {
     return true;
 }
 
-const uint16_t* Omap2420::displayPixels() const { return impl->display.pixels(); }
-bool Omap2420::displayVisible() const { return impl->display.panelVisible(); }
-unsigned Omap2420::displayFrames() const { return impl->display.frames(); }
+const uint16_t* Omap2420::displayPixels() const { return (impl->e90 ? impl->e90->screen() : impl->display).pixels(); }
+const uint16_t* Omap2420::coverPixels() const { return impl->e90 ? impl->e90->screen().coverPixels() : nullptr; }
+bool Omap2420::displayVisible() const { return (impl->e90 ? impl->e90->screen() : impl->display).panelVisible(); }
+bool Omap2420::coverVisible() const { return impl->e90 && impl->e90->coverVisible(); }
+unsigned Omap2420::displayFrames() const { return (impl->e90 ? impl->e90->screen() : impl->display).frames(); }
 
 void Omap2420::setTouchRaw(unsigned x, unsigned y, bool pressed) {
     impl->input.setTouchRaw(x, y, pressed);
@@ -967,6 +1142,7 @@ bool Omap2420::setStorage(unsigned slot, std::shared_ptr<CardBacking> backing, b
         vsdSetWriteProtect(card.get(), writeProtected);
     }
     auto& socket = impl->storage[slot];
+    if (impl->e90 && slot == 0) impl->e90->setCard(card.get(), bool(card));
     socket.card = std::move(card);
     socket.backing = std::move(backing);
     impl->updateStorage();
@@ -978,7 +1154,7 @@ bool Omap2420::setStorageSlot(unsigned slot, bool inserted, bool writeProtected)
     if (slot >= impl->storage.size()) return false;
     if (!inserted) return setStorage(slot, nullptr);
     const auto sectors = sdCardStore(slot).sectorCount();
-    if (!sectors || sectors > UINT32_MAX) return false;
+    if (!sectors || sectors > UINT32_MAX || (impl->e90 && slot)) return false;
     const bool internal = impl->n810 && slot == 1;
     if (internal && sectors != 4194304) return false;
     auto card = slot == 0 ? vsdInit(sdCardRead, sdCardWrite, sectors, false)
@@ -987,6 +1163,7 @@ bool Omap2420::setStorageSlot(unsigned slot, bool inserted, bool writeProtected)
     if (internal) vsdSetLegacyMmc(card, true);
     vsdSetWriteProtect(card, writeProtected);
     auto& socket = impl->storage[slot];
+    if (impl->e90) impl->e90->setCard(card, true);
     socket.card.reset(card);
     socket.backing.reset();
     impl->updateStorage();
@@ -1140,6 +1317,19 @@ void Omap2420::setConsole(const SerialHostHooks& hooks) {
     impl->armUart(impl->consoleUart, impl->cycle);
 }
 
+bool Omap2420::setE90InnerKey(unsigned number, bool pressed) {
+    return impl->e90 && impl->e90->setInnerKey(number, pressed);
+}
+bool Omap2420::e90InnerKeyRoom() const { return impl->e90 && impl->e90->innerKeyRoom(); }
+bool Omap2420::setE90CoverKey(unsigned row, unsigned column, bool pressed) {
+    return impl->e90 && impl->e90->setCoverKey(row, column, pressed);
+}
+void Omap2420::setE90LidOpen(bool open) {
+    if (impl->e90) impl->e90->setLidOpen(open);
+}
+bool Omap2420::e90LidOpen() const { return impl->e90 && impl->e90->lidOpen(); }
+NokiaIsi* Omap2420::e90Phone() const { return impl->e90 ? &impl->e90->phoneSide() : nullptr; }
+
 void Omap2420::setUnsupportedAccess(UnsupportedAccess callback, void* context) {
     impl->unsupported = callback;
     impl->traceContext = context;
@@ -1153,6 +1343,10 @@ static void runOmap2420Until(Board& board, ArmCpu* cpu, uint64_t end, Sample sam
     const uint32_t* regs = cpuGetRegisters(cpu);
     while (board.cycle < end) {
         board.tick(board.cycle);
+        // The kernel gets there from ARM code, which ends a batch in both engines.
+        if (board.e90Secure && regs[15] == board.e90Secure->gateway && cpuIsThumb(cpu) &&
+            nokiaE90Secure::answer(cpu, *board.e90Secure))
+            continue;
         const uint64_t next = std::min(end, std::max(board.nextEvent(), board.cycle + 1));
         if (cpuArm920Waiting(cpu)) {
             board.idle += next - board.cycle;

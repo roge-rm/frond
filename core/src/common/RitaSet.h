@@ -21,10 +21,10 @@ class RitaSet {
     }
 
 public:
-    enum class Family { PSeries, S80 };
+    enum class Family { PSeries, S80, E90 };
     static constexpr std::array<const char*, 3> names{"core.bin", "language.bin", "c-drive.bin"};
     static constexpr size_t limit(Family family) {
-        return (family == Family::S80 ? 40u : 32u) << 20;
+        return (family == Family::E90 ? 96u : family == Family::S80 ? 40u : 32u) << 20;
     }
 
     static bool validName(std::string_view name) {

@@ -44,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.rm.frond.ExportDocument
 import com.rm.frond.DuplicateScan
 import com.rm.frond.Firmware
 import com.rm.frond.Session
@@ -171,12 +172,14 @@ internal fun SyncDeviceDialog(
         fileExportProfile = 0
         fileExportName = null
         if (uri != null && profile != 0L && name != null) work.run(change = false, task = {
-            val temp = File.createTempFile("sync-file-", ".tmp", context.cacheDir)
-            try {
-                SyncNative.call(context, "activesync-file-export", "profile" to profile, "device" to key, "name" to name, "path" to temp.path)
-                context.contentResolver.openOutputStream(uri)?.use { out -> temp.inputStream().use { it.copyTo(out) } }
-                    ?: throw IOException("Couldn't save the profile file.")
-            } finally { temp.delete() }
+            val document = ExportDocument(context.contentResolver, uri)
+            document.cleanup {
+                val temp = File.createTempFile("sync-file-", ".tmp", context.cacheDir)
+                try {
+                    SyncNative.call(context, "activesync-file-export", "profile" to profile, "device" to key, "name" to name, "path" to temp.path)
+                    document.copy(temp, "Couldn't save the profile file.")
+                } finally { temp.delete() }
+            }
         })
     }
 
@@ -450,23 +453,24 @@ internal fun SyncManagerScreen(
         val arg = exportRequest?.let(::JSONObject)
         exportRequest = null
         if (uri != null && arg != null) work.run(change = false, task = {
-            val profile = arg.getLong("profile")
-            if (arg.has("backup")) {
-                val source = arg.getJSONObject("backup")
-                val temp = File.createTempFile("sync-backup-", ".tmp", context.cacheDir)
-                try {
-                    call("backup", "profile" to profile, "device" to source.getString("device"),
-                        "key" to source.getString("key"), "path" to temp.path)
-                    context.contentResolver.openOutputStream(uri)?.use { out -> temp.inputStream().use { it.copyTo(out) } }
-                        ?: throw IOException("Couldn't write the backup.")
-                } finally { temp.delete() }
-            } else {
-                val kind = SyncKind.valueOf(arg.getString("kind"))
-                val records = call("records", "profile" to profile, "kind" to kind.wire).rows()
-                    .filter { !arg.has("id") || it.getLong("id") == arg.getLong("id") }
-                val data = SyncFiles.write(arg.getString("extension"), kind, records)
-                context.contentResolver.openOutputStream(uri)?.use { it.write(data.toByteArray()) }
-                    ?: throw IOException("Couldn't write the records.")
+            val document = ExportDocument(context.contentResolver, uri)
+            document.cleanup {
+                val profile = arg.getLong("profile")
+                if (arg.has("backup")) {
+                    val source = arg.getJSONObject("backup")
+                    val temp = File.createTempFile("sync-backup-", ".tmp", context.cacheDir)
+                    try {
+                        call("backup", "profile" to profile, "device" to source.getString("device"),
+                            "key" to source.getString("key"), "path" to temp.path)
+                        document.copy(temp, "Couldn't write the backup.")
+                    } finally { temp.delete() }
+                } else {
+                    val kind = SyncKind.valueOf(arg.getString("kind"))
+                    val records = call("records", "profile" to profile, "kind" to kind.wire).rows()
+                        .filter { !arg.has("id") || it.getLong("id") == arg.getLong("id") }
+                    val data = SyncFiles.write(arg.getString("extension"), kind, records)
+                    document.write(context.cacheDir, "Couldn't write the records.") { it.write(data.toByteArray()) }
+                }
             }
         }) { notice = "File saved" }
     }

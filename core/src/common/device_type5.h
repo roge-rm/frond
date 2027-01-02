@@ -165,6 +165,10 @@ enum DeviceType5 {
     deviceTypeClieTJ27 = 168,
     deviceTypeClieTJ35 = 169,
     deviceTypeClieTJ37 = 170,
+    deviceTypeNokia9000 = 175,
+    deviceTypeNokia9000i = 176,
+    deviceTypeNokia9110 = 177,
+    deviceTypeNokia9110i = 178,
     deviceTypeZaurusC700 = 179,
     deviceTypeZaurusC750 = 180,
     deviceTypeZaurusC760 = 181,
@@ -179,6 +183,7 @@ enum DeviceType5 {
     deviceTypeCasioBe300 = 187,
     deviceTypeNokia9210 = 188,
     deviceTypeNokia9210i = 189,
+    deviceTypeNokiaE90 = 192,
     deviceTypeInvalid = -1
 };
 
@@ -193,6 +198,11 @@ inline constexpr bool deviceTypeIsNewton5(int deviceType) {
 // Nokia Communicators with Series 80 2.0, all on the same OMAP1510 board.
 inline constexpr bool deviceTypeIsNokiaS80v25(int deviceType) {
     return deviceType == deviceTypeNokia9300 || deviceType == deviceTypeNokia9500 || deviceType == deviceTypeNokia9300i;
+}
+
+// The Communicators Frond runs that fold shut over an inner screen and keyboard, with a phone outside.
+inline constexpr bool deviceTypeIsNokiaCommunicator5(int deviceType) {
+    return deviceTypeIsLinda5(deviceType) || deviceTypeIsNokiaS80v25(deviceType) || deviceType == deviceTypeNokiaE90;
 }
 
 inline constexpr bool deviceTypeIsN8x05(int deviceType) {

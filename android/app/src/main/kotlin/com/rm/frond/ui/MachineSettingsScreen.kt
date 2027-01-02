@@ -47,6 +47,7 @@ import com.rm.frond.ShareGrants
 import com.rm.frond.BluetoothChoice
 import com.rm.frond.InfraredChoice
 import com.rm.frond.NetworkMode
+import com.rm.frond.WifiSecurity
 import com.rm.frond.SyncProtocol
 import com.rm.frond.supportsNetworkHotSync
 import com.rm.frond.LinkStore
@@ -81,6 +82,7 @@ fun MachineSettingsScreen(model: HomeModel) {
     form.onDevice = { model.chooseMachine(it) }
     val zSetup = known && !editing && draft.device.zaurus
     val psionBootSetup = known && !editing && draft.device.psionBootFiles
+    val nokiaGeosSetup = known && !editing && draft.device.nokiaGeosMmc
     val ready = if (zSetup) draft.zaurus.ready(draft.device) else model.firmwareReady[draft.device] == true
     val th55Bluetooth by produceState<Boolean?>(null, draft.device.id, form.nor, form.busy, ready) {
         value = if (draft.device.id != "sony-clie-th55" || form.busy || editing) null else withContext(Dispatchers.IO) {
@@ -106,6 +108,9 @@ fun MachineSettingsScreen(model: HomeModel) {
     val pickPsionCf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.choosePsionBoot { it.copy(existingCf = uri.toString()) }
     }
+    val pickNokiaGeosMmc = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) model.chooseNokiaGeosMmc(uri.toString())
+    }
     val pickThreeLink = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.chooseSiboAccessories { it.copy(link = uri.toString(), fax = null) }
     }
@@ -115,7 +120,7 @@ fun MachineSettingsScreen(model: HomeModel) {
     val pickAcornSpell = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.chooseSiboAccessories { it.copy(spell = uri.toString()) }
     }
-    if (zSetup || psionBootSetup || known && !editing && draft.device.threeLinkRom) CopyingDialog(model)
+    if (zSetup || psionBootSetup || nokiaGeosSetup || known && !editing && draft.device.threeLinkRom) CopyingDialog(model)
     model.alert?.let { (title, text) ->
         AlertDialog(onDismissRequest = { model.alert = null }, title = { Text(title) }, text = { Text(text) },
             confirmButton = { TextButton(onClick = { model.alert = null }) { Text("OK") } })
@@ -169,6 +174,11 @@ fun MachineSettingsScreen(model: HomeModel) {
                         if (picks.spell != null)
                             TextButton(onClick = { model.chooseSiboAccessories { it.copy(spell = null) } }) { Text("Clear Acorn Spell SSD") }
                     }
+                }
+                if (nokiaGeosSetup) {
+                    SetupImagePicker("MMC image (optional)", draft.nokiaGeosMmcUri) { pickNokiaGeosMmc.launch(arrayOf("*/*")) }
+                    if (draft.nokiaGeosMmcUri != null)
+                        TextButton(onClick = { model.chooseNokiaGeosMmc(null) }) { Text("Clear MMC image") }
                 }
                 if (psionBootSetup) {
                     val pick = draft.psionBoot
@@ -494,7 +504,7 @@ fun MachineSettingsScreen(model: HomeModel) {
                 if (rows.engine && draft.device.zodiac) MachineDirectStickRow(draft.settings, false) { model.changeMachineSettings(it) }
                 if (rows.engine && draft.device.aximX51v) MachineHostGpu3dRow(draft.settings, false) { model.changeMachineSettings(it) }
                 if (draft.device.infrared || draft.device.serialPort || draft.device.bluetooth || draft.device.clieHhe || draft.device.rita ||
-                    draft.device.networkModes.isNotEmpty() || draft.device.webPages)
+                    draft.device.networkModes.isNotEmpty() || draft.device.nokiaGeos || draft.device.separateWifiSecurity || draft.device.webPages)
                     Header("Connections", Modifier.padding(top = 16.dp))
                 if (syncId != null) TextButton(onClick = { syncOpen = true }) { Text("Sync settings") }
                 else if (editing && syncDevice.emateDiagnostics) UnavailableRow("Sync settings", syncDevice.newtonDockReason)
@@ -562,6 +572,19 @@ fun MachineSettingsScreen(model: HomeModel) {
                     val modes = draft.device.networkModes
                     Choice("Network", draft.settings.network.takeIf { it in modes } ?: NetworkMode.DISABLED, modes, { it.label }) {
                         model.changeMachineSettings(draft.settings.copy(network = it))
+                    }
+                }
+                if (draft.device.nokiaGeos) {
+                    Choice("Phone peer", draft.settings.nokiaTestPhone, listOf(false, true), { if (it) "Frond test phone" else "Off" }) {
+                        model.changeMachineSettings(draft.settings.copy(nokiaTestPhone = it))
+                    }
+                }
+                val securityModes = draft.device.wifiSecurityModes
+                if (securityModes.isNotEmpty() && (draft.device.separateWifiSecurity || draft.settings.network == NetworkMode.WIRELESS)) {
+                    val security = draft.settings.wifiSecurity.takeIf { it in securityModes } ?: WifiSecurity.OPEN
+                    Choice(security.title, security, securityModes, { it.labelFor(draft.device) },
+                        describe = { if (it.developerOnly(draft.device)) WifiSecurity.DRIVER_WARNING else null }) {
+                        model.changeMachineSettings(draft.settings.copy(wifiSecurity = it))
                     }
                 }
                 if (draft.device.webPages) MachineWebPagesRows(draft.settings, false) { model.changeMachineSettings(it) }

@@ -12,26 +12,26 @@ import java.io.RandomAccessFile
 import java.nio.file.Files
 
 internal object RitaFirmware {
-    val LIMIT get() = FirmwareStore.ritaLimit(false)
-    fun limit(device: Device) = FirmwareStore.ritaLimit(device.nokiaS80)
+    val LIMIT get() = FirmwareStore.ritaLimit("")
+    fun limit(device: Device) = FirmwareStore.ritaLimit(device.cohort)
     private const val SAVE_ERROR = "Couldn't save the firmware set."
     const val IN_USE = "The firmware set is in use. Try again."
     private val names = listOf("core.bin", "language.bin", "c-drive.bin")
 
-    class Set(val directory: File, private val s80: Boolean = false) {
+    class Set(val directory: File, private val nokia: Boolean = false) {
         val core = File(directory, names[0])
         val language = File(directory, names[1])
         val drive = File(directory, names[2])
         val complete get() = core.isFile && language.isFile && drive.isFile
-        val any get() = !s80 && File(directory, "any-firmware").isFile
-        val arguments get() = if (s80)
+        val any get() = !nokia && File(directory, "any-firmware").isFile
+        val arguments get() = if (nokia)
             listOf(core.path, "--nokia-language", language.path, "--nokia-user", drive.path)
         else listOf(core.path, "--p900-rolf", language.path, "--p900-cdrive", drive.path) +
             if (any) listOf("--any-firmware") else emptyList()
     }
 
-    fun active(target: File, s80: Boolean = false): Set? =
-        FirmwareStore.ritaActive(target.path, s80)?.let { Set(File(target, it), s80) }
+    fun active(target: File, cohort: String = ""): Set? =
+        FirmwareStore.ritaActive(target.path, cohort)?.let { Set(File(target, it), cohort.startsWith("nokia-")) }
 
     fun tryLock(target: File) = FileLocks.tryLock(File(target, "active-set.lock"))
 
@@ -63,17 +63,17 @@ internal object RitaFirmware {
         context: Context, device: Device, picks: List<Uri?>, any: Boolean,
         name: (Uri) -> String?, confirm: suspend () -> Boolean,
     ): String? = import(Firmware.folder(context, device), device, picks, any, name,
-        context.contentResolver::openInputStream, confirm, s80 = device.nokiaS80)
+        context.contentResolver::openInputStream, confirm)
 
     suspend fun <T : Any> import(
         target: File, device: Device, picks: List<T?>, any: Boolean,
-        name: (T) -> String?, open: (T) -> InputStream?, confirm: suspend () -> Boolean, s80: Boolean = device.nokiaS80,
+        name: (T) -> String?, open: (T) -> InputStream?, confirm: suspend () -> Boolean,
     ): String? {
         if (picks.size != names.size) return SAVE_ERROR
-        val limit = FirmwareStore.ritaLimit(s80)
+        val limit = limit(device)
         var pending: File? = null
         try {
-            val previous = withContext(Dispatchers.IO) { active(target, s80) }
+            val previous = withContext(Dispatchers.IO) { active(target, device.cohort) }
             val prepared = withContext(Dispatchers.IO) {
                 target.mkdirs()
                 if (Files.isSymbolicLink(target.toPath())) return@withContext SAVE_ERROR
@@ -84,7 +84,7 @@ internal object RitaFirmware {
                     if (uri != null && !copy({ open(uri) }, File(directory, names[index]), limit))
                         return@withContext "Couldn't read ${name(uri) ?: uri}."
                 }
-                val error = P900FirmwareNative.validate(device.id, directory.path, any && !s80)
+                val error = P900FirmwareNative.validate(device.id, directory.path, any && device.rita)
                 val marker = File(directory, "any-firmware")
                 if (error == null && marker.isFile) RandomAccessFile(marker, "rw").use { it.fd.sync() }
                 error
@@ -95,12 +95,12 @@ internal object RitaFirmware {
                 val directory = checkNotNull(pending)
                 val held = tryLock(target) ?: return@withContext IN_USE
                 held.use {
-                    if (active(target, s80)?.directory != previous?.directory) return@withContext IN_USE
+                    if (active(target, device.cohort)?.directory != previous?.directory) return@withContext IN_USE
                     val published = File(target, "set-" + java.util.UUID.randomUUID().toString().take(6))
                     if (Files.exists(published.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS) ||
                         !directory.renameTo(published)) return@withContext SAVE_ERROR
                     pending = published
-                    if (!FirmwareStore.ritaActivate(target.path, published.name, s80)) return@withContext SAVE_ERROR
+                    if (!FirmwareStore.ritaActivate(target.path, published.name, device.cohort)) return@withContext SAVE_ERROR
                     pending = null
                     null
                 }

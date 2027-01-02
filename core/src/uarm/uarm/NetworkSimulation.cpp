@@ -117,6 +117,18 @@ void NetworkSimulation::Reset() {
 void NetworkSimulation::Load(SavestateLoader<ChunkType>& loader) {
     mode = disabled;
     Reset();
+    wifi = {};
+    if (loader.HasChunk(ChunkType::wifiSecurity)) {
+        auto* security = loader.GetChunkOrFail(ChunkType::wifiSecurity, 0, "Wi-Fi security");
+        if (!security) return;
+        LoadChunkHelper reader(*security);
+        uint32_t size = 0;
+        reader.Do32(size);
+        if (!size || size > 65536) return loader.NotifyError();
+        std::vector<uint8_t> bytes(size);
+        reader.DoBuffer(bytes.data(), size);
+        if (!wifi.Load(bytes)) return loader.NotifyError();
+    }
     if (!loader.HasChunk(ChunkType::networkSimulation)) return;
     uint32_t version;
     auto* chunk = loader.GetChunkOrFail(ChunkType::networkSimulation, 1, "network", version);

@@ -1,7 +1,10 @@
 #include "wifi_access_point.h"
+#include "net/WifiFrames.h"
 
 #include <algorithm>
 #include <cstring>
+
+using frondNet::WifiLab;
 
 // Locally administered, "FrAP".
 const uint8_t WifiAccessPoint::bssid[6] = {0x02, 0x46, 0x72, 0x41, 0x50, 0x01};
@@ -26,7 +29,44 @@ namespace {
     }
 }
 
+const uint8_t* WifiAccessPoint::address() {
+    static constexpr uint8_t other[] = {2, 70, 114, 65, 80, 2};
+    return WifiLab::Current().ap ? other : bssid;
+}
+
+bool WifiAccessPoint::sync() {
+    auto& lab = WifiLab::Current();
+    if (generation != lab.generation) {
+        if (associated() && linkLost) linkLost();
+        reset();
+        generation = lab.generation;
+    }
+    return lab.online && !lab.sleep;
+}
+
+void WifiAccessPoint::handshake(uint64_t at) {
+    if (!auth) return;
+    if (auth->Deauthenticated()) {
+        auto f = header(fcDeauth,stationMac,address(),0);
+        put16(f,auth->Blocked() ? 14 : 15);
+        // Keep the countermeasure timer running while the station is disconnected.
+        auth->Disconnect();
+        station = idle;
+        queue.clear();
+        send(std::move(f),at);
+        return;
+    }
+    const auto e = auth->TakeFrame();
+    if (e.size() < 14) return;
+    auto f = header(fcData,e.data(),e.data()+6,fromDs);
+    f.insert(f.end(),snap,snap+6);
+    f.insert(f.end(),e.begin()+12,e.end());
+    if (auth->ProtectEapol() && !auth->SealData(f,false,++txNumber)) return;
+    send(std::move(f),at);
+}
+
 void WifiAccessPoint::reset() {
+    auth.reset();
     station = idle;
     std::memset(stationMac, 0, 6);
     sequence = 0;
@@ -38,19 +78,19 @@ std::vector<uint8_t> WifiAccessPoint::header(uint8_t type, const uint8_t* to, co
     std::vector<uint8_t> f = {type, flags, 0, 0};
     f.insert(f.end(), to, to + 6);
     // Management frames and frames from the DS: address 2 is the BSSID.
-    f.insert(f.end(), bssid, bssid + 6);
+    f.insert(f.end(), address(), address() + 6);
     f.insert(f.end(), from, from + 6);
     put16(f, uint16_t(sequence++ << 4));
     return f;
 }
 
 std::vector<uint8_t> WifiAccessPoint::beaconFrame(uint8_t type, const uint8_t* to, uint64_t now) {
-    auto f = header(type, to, bssid, 0);
+    auto f = header(type, to, address(), 0);
     const uint64_t tsf = now / 1000;
     for (int i = 0; i < 8; ++i) f.push_back(uint8_t(tsf >> (8 * i)));
     put16(f, 100);
     // ESS, short preamble.
-    put16(f, 0x0021);
+    put16(f, WifiLab::Current().mode == "open" ? 0x0021 : 0x0031);
     const size_t ssidLength = std::strlen(ssid);
     f.push_back(0);
     f.push_back(uint8_t(ssidLength));
@@ -60,7 +100,12 @@ std::vector<uint8_t> WifiAccessPoint::beaconFrame(uint8_t type, const uint8_t* t
     f.insert(f.end(), rates, rates + sizeof rates);
     f.push_back(3);
     f.push_back(1);
-    f.push_back(apChannel);
+    f.push_back(channelNumber());
+    Auth::Mode mode;
+    if (Auth::ParseMode(WifiLab::Current().mode, mode) && mode != Auth::Mode::open) {
+        auto ie = Auth::Elements(mode);
+        f.insert(f.end(),ie.begin(),ie.end());
+    }
     if (type == fcBeacon) {
         // TIM: DTIM count 0, period 1, nothing buffered.
         const uint8_t tim[] = {5, 4, 0, 1, 0, 0};
@@ -75,19 +120,21 @@ void WifiAccessPoint::send(std::vector<uint8_t> frame, uint64_t at) {
 }
 
 void WifiAccessPoint::tuned(unsigned channel, uint64_t now) {
-    if (channel == apChannel && toStation) {
+    if (sync() && channel == channelNumber() && toStation && !WifiLab::Current().Drop()) {
         auto f = beaconFrame(fcBeacon, broadcast, now);
-        toStation(f.data(), f.size(), apChannel, now);
+        toStation(f.data(), f.size(), channelNumber(), now);
         ++beacons;
     }
 }
 
 void WifiAccessPoint::stationFrame(const uint8_t* f, size_t size, unsigned channel, uint64_t now) {
-    if (channel != apChannel || size < 24) return;
+    auto& lab = WifiLab::Current();
+    if (!sync() || channel != channelNumber() || size < 24 || size > 2400 || lab.Drop()) return;
+    lab.Trace("station", f[0]);
     const uint8_t type = f[0] & 0xfc, flags = f[1];
     const uint8_t* addr1 = f + 4;
     const uint8_t* source = f + 10;
-    const bool forUs = !std::memcmp(addr1, bssid, 6);
+    const bool forUs = !std::memcmp(addr1, address(), 6);
     const uint64_t at = now + replyNs;
     switch (type) {
         case fcProbeRequest: {
@@ -104,12 +151,15 @@ void WifiAccessPoint::stationFrame(const uint8_t* f, size_t size, unsigned chann
             if (!forUs || size < 30) return;
             const uint16_t algorithm = uint16_t(f[24] | f[25] << 8), seq = uint16_t(f[26] | f[27] << 8);
             if (seq != 1) return;
-            auto r = header(fcAuth, source, bssid, 0);
+            auto r = header(fcAuth, source, address(), 0);
             put16(r, algorithm);
             put16(r, 2);
             // Open system only: shared key gets "algorithm not supported".
-            put16(r, algorithm == 0 ? 0 : 13);
-            if (algorithm == 0) {
+            const bool blocked = auth && auth->Blocked();
+            put16(r, algorithm ? 13 : blocked ? 1 : 0);
+            if (!algorithm && !blocked) {
+                if (std::memcmp(stationMac,source,6)) auth.reset();
+                if (auth) auth->Disconnect();
                 std::memcpy(stationMac, source, 6);
                 station = authenticatedState;
             }
@@ -120,31 +170,74 @@ void WifiAccessPoint::stationFrame(const uint8_t* f, size_t size, unsigned chann
         case fcReassocRequest: {
             if (!forUs) return;
             const bool known = station != idle && !std::memcmp(stationMac, source, 6);
-            auto r = header(type == fcAssocRequest ? fcAssocResponse : fcReassocResponse, source, bssid, 0);
-            put16(r, 0x0021);
-            // Status 0, or 9 "not authenticated".
-            put16(r, known ? 0 : 9);
+            auto r = header(type == fcAssocRequest ? fcAssocResponse : fcReassocResponse, source, address(), 0);
+            put16(r, WifiLab::Current().mode == "open" ? 0x0021 : 0x0031);
+            unsigned status = known ? 0 : 9;
+            if (known && lab.mode != "open" && lab.mode != "wep") {
+                const unsigned pos = type == fcAssocRequest ? 28 : 34;
+                Auth::Mode mode;
+                if (size < pos || !Auth::ParseMode(lab.mode,mode)) return;
+                Auth::Mac ap{}, sta{};
+                std::copy_n(address(),6,ap.begin());
+                std::copy_n(stationMac,6,sta.begin());
+                if (!auth) auth.emplace(mode,ap,sta);
+                if (!auth->Associate({f+pos,f+size})) status = 40;
+                lastUs = now/1000;
+                txNumber = 0;
+                rxNumbers.fill(0);
+            }
+            put16(r, status);
             put16(r, 0xc001);
             r.push_back(1);
             r.push_back(sizeof rates);
             r.insert(r.end(), rates, rates + sizeof rates);
-            if (known) station = associatedState;
+            if (!status) joinedAp = address();
+            if (known) station = status ? authenticatedState : associatedState;
             send(std::move(r), at);
+            if (!status) handshake(at+replyNs);
             return;
         }
         case fcDeauth:
         case fcDisassoc:
-            if (forUs && !std::memcmp(stationMac, source, 6)) station = type == fcDeauth ? idle : authenticatedState;
+            if (forUs && !std::memcmp(stationMac, source, 6)) {
+                station = type == fcDeauth ? idle : authenticatedState;
+                if (auth) auth->Disconnect();
+            }
             return;
+        case 0x88:
         case fcData: {
             // Data to the DS from the associated station: 802.11 + LLC/SNAP to Ethernet II.
             if (!(flags & toDs) || (flags & fromDs) || !forUs || !associated() || std::memcmp(stationMac, source, 6))
                 return;
-            if (flags & protectedFrame) return;
-            if (size < 24 + 8 || std::memcmp(f + 24, snap, 6)) return;
+            const unsigned start = type == fcData ? 24 : 26;
+            if (size < start + 8) return;
+            std::vector<uint8_t> plain;
+            if (flags & protectedFrame) {
+                plain.assign(f,f+size);
+                auto& last = rxNumbers[type == fcData ? 16 : f[24] & 15];
+                if (lab.mode == "wep") {
+                    if (!frondNet::wifi::Open(plain,lab.wepKey.data(),lab.wepKey.size(),0,last)) return;
+                } else if (!auth || !auth->OpenData(plain,last)) {
+                    if (auth && auth->Deauthenticated()) {
+                        lastUs = now/1000;
+                        handshake(at);
+                    }
+                    return;
+                }
+                f = plain.data();
+                size = plain.size();
+                if (size < start + 8) return;
+            }
+            if (std::memcmp(f + start, snap, 6)) return;
             std::vector<uint8_t> e(f + 16, f + 22);
             e.insert(e.end(), source, source + 6);
-            e.insert(e.end(), f + 30, f + size);
+            e.insert(e.end(), f + start + 6, f + size);
+            if (auth && auth->ProtectEapol() && !(flags & protectedFrame)) return;
+            if (auth && auth->Receive(e.data(), e.size())) {
+                handshake(at);
+                return;
+            }
+            if (lab.mode != "open" && !(flags & protectedFrame)) return;
             ++dataUp;
             if (ethernetOut && e.size() >= 14 && e.size() <= 1518) ethernetOut(e.data(), e.size());
             return;
@@ -155,25 +248,35 @@ void WifiAccessPoint::stationFrame(const uint8_t* f, size_t size, unsigned chann
 }
 
 void WifiAccessPoint::ethernetIn(const uint8_t* e, size_t size, uint64_t now) {
-    if (size < 14 || !associated()) return;
+    auto& lab = WifiLab::Current();
+    if (!sync() || size < 14 || size > 1518 || !associated()) return;
     // Unicast only to the station; group frames go to it too.
     if (!(e[0] & 1) && std::memcmp(e, stationMac, 6)) return;
     auto f = header(fcData, e, e + 6, fromDs);
     f.insert(f.end(), snap, snap + 6);
     f.insert(f.end(), e + 12, e + size);
+    if (lab.mode == "wep") {
+        if (!frondNet::wifi::Seal(f,lab.wepKey.data(),lab.wepKey.size(),0,++txNumber)) return;
+    } else if (lab.mode != "open" && (!auth || !auth->SealData(f,e[0] & 1,++txNumber))) return;
     ++dataDown;
     send(std::move(f), now);
 }
 
 void WifiAccessPoint::advance(uint64_t now, bool listening) {
+    const bool awake = sync();
+    if (auth && now/1000 > lastUs) {
+        auth->Advance(now/1000-lastUs);
+        lastUs = now/1000;
+        if (associated()) handshake(now);
+    }
     if (listening && now >= nextBeacon) {
-        if (nextBeacon) tuned(apChannel, now);
+        if (nextBeacon) tuned(channelNumber(), now);
         nextBeacon = (now / beaconNs + 1) * beaconNs;
     }
     while (!queue.empty() && queue.front().at <= now) {
         auto f = std::move(queue.front().frame);
         queue.pop_front();
-        if (toStation) toStation(f.data(), f.size(), apChannel, now);
+        if (awake && toStation && !WifiLab::Current().Drop()) toStation(f.data(), f.size(), channelNumber(), now);
     }
 }
 

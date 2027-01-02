@@ -220,6 +220,7 @@ struct DeviceControlView {
     bool lidClosed{false};
     // The P910 thumb keyboard sits on the inside of the open flip.
     bool p910FlipOpen{false};
+    bool nokiaGeosClosed{false};
     int flipCoveredRows{0};
     std::optional<SiboVariant> sibo;
     // Set for the Device Emulator: picks its bar in place of the device's art.
@@ -1464,7 +1465,7 @@ inline const DeviceControlProfile& mobilePro900Controls(DeviceControlStyle style
 // under it. Both keyboards hide like a flip. deviceClosedArt gives the closed view's art.
 // Nokia 9000 and 9000i. Open: the 640x200 screen at 1 unit per pixel with two scroll keys in a
 // column left of it and four command keys right of it, and the keyboard under it (see the table).
-// Closed: the 84x64 cover screen (a guess from its glass) at 2 units per pixel and the front's
+// Closed: the 50x38 cover at 3 units per pixel and the front's
 // soft keys, scroll rocker, C, ABC, Call and End over the 4x3 keypad.
 inline const DeviceControlProfile& nokia9000Controls(bool closed) {
     constexpr auto kb=DeviceControlSection::keyboard;
@@ -1570,8 +1571,8 @@ inline const DeviceControlProfile& nokia9000Controls(bool closed) {
         return p;
     }();
     static const DeviceControlProfile shut=[] {
-        DeviceControlProfile p{232,372,phone,std::size(phone),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::nokia9000Closed,0.3f,2,0,372};
-        p.lidLeft=32;p.lidRight=32;
+        DeviceControlProfile p{232,372,phone,std::size(phone),{0,0,0,0},0,{0,0,0,0},DeviceControlStyle::nokia9000Closed,0.3f,3,0,372};
+        p.lidLeft=42;p.lidRight=42;
         return p;
     }();
     return closed ? shut : open;
@@ -1979,7 +1980,7 @@ inline const DeviceControlProfile& nokia9110Controls(bool closed) {
         {communicatorKey(5), {504,19,69,24}, "Notes", DeviceControlIcon::legend, 10, kb},
         {communicatorKey(6), {592,19,74,24}, "Calendar", DeviceControlIcon::legend, 10, kb},
         {communicatorKey(7), {682,19,72,24}, "System", DeviceControlIcon::legend, 10, kb},
-        {communicatorKey(8), {795,19,42,24}, "Help", DeviceControlIcon::legend, 8, kb},
+        {communicatorKey(8), {795,19,42,24}, "Extras", DeviceControlIcon::legend, 8, kb},
         {communicatorKey(9), {16,52,64,32}, "1", DeviceControlIcon::legend, 0, kb},
         {communicatorKey(10), {92,52,64,32}, "2", DeviceControlIcon::legend, 0, kb},
         {communicatorKey(11), {169,52,64,32}, "3", DeviceControlIcon::legend, 0, kb},
@@ -5527,6 +5528,8 @@ inline const DeviceControlProfile& deviceControls(DeviceType5 device, const Devi
     auto art = device == deviceTypeTreo650 && view.treoSprint ? DeviceArt::treo650Sprint : deviceArt(device);
     if (art == DeviceArt::zaurusB500 && view.zaurus5600) art = DeviceArt::zaurus5600;
     if (art == DeviceArt::p910 && view.p910FlipOpen) art = DeviceArt::p910Open;
+    if (view.nokiaGeosClosed && (art == DeviceArt::nokia9000 || art == DeviceArt::nokia9110))
+        art = deviceClosedArt(art);
     if (view.fold && !view.fold->open) art = deviceClosedArt(art);
     const auto& profile=view.deviceEmulator
         ? deviceEmulatorControls(view.deviceEmulator->kind,view.deviceEmulator->screenWidth,view.deviceEmulator->screenHeight,

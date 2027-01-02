@@ -365,7 +365,7 @@ open class FrondActivity : SDLActivity() {
             if (name == "job-progress") runOnUiThread { menuModel?.phoneJobs?.progress(state) }
             if (name == "job-question") runOnUiThread { menuModel?.phoneQuestion(state) }
             if (name == "rita-flip") runOnUiThread { menuModel?.ritaFlipChanged(state) }
-            if ((name == "treo-lid" || name == "fold") && state in listOf("open", "closed")) onTreoLid(state == "open")
+            if ((name == "treo-lid" || name == "fold" || name == "geos-lid") && state in listOf("open", "closed")) onTreoLid(state == "open")
             if (name == "microphone") {
                 Log.i(TAG, "microphone: $state")
                 // The core turns capture off and on by itself too, around a TG50 sleep.
@@ -509,6 +509,7 @@ open class FrondActivity : SDLActivity() {
         val arguments = mutableListOf<String>()
         val session = sessionPath
         val device = launchDevice()
+        if (device.nokiaGeos && machineSettings.nokiaTestPhone) arguments += listOf("--nokia-phone-peer", "test")
         val machineFolder = session?.let { File(it).parentFile }
         // Any session file in the machine's folder loads, so a fresh start can't save over it.
         val saved = session?.let { path ->
@@ -547,7 +548,7 @@ open class FrondActivity : SDLActivity() {
                     startRefused = RitaFirmware.IN_USE
                     return device.coreFlags.toTypedArray()
                 }
-                val set = RitaFirmware.active(target, device.nokiaS80)?.takeIf { it.complete }
+                val set = RitaFirmware.active(target, device.cohort)?.takeIf { it.complete }
                 if (set == null) {
                     held.close()
                     startRefused = "Import the ${device.label} firmware first."
@@ -564,6 +565,10 @@ open class FrondActivity : SDLActivity() {
             if (device.geofox) arguments += listOf("--ram-size", machineSettings.geofoxRamMib.toString())
             if (!device.splitFirmware && !device.singleNand && !device.ipaq210 && !device.clieSplit && !device.palmUpdater && File(nand).isFile) arguments += listOf("--nand", nand)
             if (device.psionBootFiles && machineFolder != null) arguments += PsionProImages.arguments(machineFolder, device.netBook)
+            if (device.nokiaGeosMmc && machineFolder != null) {
+                val card = File(machineFolder, NokiaGeosMmc.IMAGE)
+                if (card.isFile) arguments += listOf("--sd", card.path)
+            }
             // The stored firmware, which Home passes as EXTRA_NOR too, takes the machine's any-firmware mark.
             if (!device.splitFirmware && File(nor).absoluteFile == Firmware.primaryFirmware(this, device).absoluteFile && Firmware.storedAnyFirmware(this, device))
                 arguments += "--any-firmware"
@@ -596,6 +601,7 @@ open class FrondActivity : SDLActivity() {
         if (device.coreDefaultsFast && machineSettings.engine == Engine.EXACT) arguments += listOf("--engine", "exact")
         val slider = MachineControl.request(device, MachineControl.Action.Slider, machineSettings.showKeyboard)
         if (slider != null) arguments += listOf(slider.name, slider.argument)
+        arguments += machineSettings.wifiSecurity.arguments(device)
         arguments += machineSettings.arguments(
             soundSupported = device.sound, tg50Controls = device.hostInput.keyboard && !device.hasSlider, jogControls = device.jogControls,
             gamepadSupported = device.hostInput.gamepad, m68k = device.runs68k, colourLcd = device.colourLcd,
@@ -608,10 +614,10 @@ open class FrondActivity : SDLActivity() {
             arguments += listOf("--sync-folder", SyncNative.root(this).path, "--sync-machine", it.id)
         }
         // A new machine on the "Other" Treo firmware has no messaging, even with a stock IPL.
-        messagingCapable = device.treo650 && (saved != null || treoPair == null || TreoFirmware.current(this) != TreoFirmware.other) &&
+        messagingCapable = device.nokiaGeos || device.treo650 && (saved != null || treoPair == null || TreoFirmware.current(this) != TreoFirmware.other) &&
             (if (saved != null) Sessions.treoVariant(saved)
             else TreoFirmware.variant(extras?.getString(EXTRA_NOR)?.let(::File) ?: treoPair!!.first)) == TreoFirmware.gsm ||
-            device.deviceEmulator && mde.radioEnabled(mdeImage?.cellular == true) || device.splitFirmware
+            device.deviceEmulator && mde.radioEnabled(mdeImage?.cellular == true) || device.symbianMessaging
         if (messagingCapable) machineId?.let {
             arguments += listOf("--messaging-folder", MessagingCentre.root(this).path, "--messaging-machine", it)
         }
@@ -712,7 +718,11 @@ open class FrondActivity : SDLActivity() {
         // Not while the file view has the card out: the slot must load swapped until it's back.
         machineFolder()?.let {
             Cards.clearSwap(it, if (it.canonicalFile == SdCard.editing?.canonicalFile) SdCard.editingSlot else null)
-            if (launchDevice().psionBootFiles && sessionFile(it) != null) PsionProImages.discard(it)
+            if (sessionFile(it) != null) {
+                val device = launchDevice()
+                if (device.psionBootFiles) PsionProImages.discard(it)
+                if (device.nokiaGeosMmc) File(it, NokiaGeosMmc.IMAGE).delete()
+            }
         }
     }
 
@@ -1251,6 +1261,10 @@ open class FrondActivity : SDLActivity() {
 
     private fun leave() {
         if (leaving) return
+        menuModel?.takeIf { it.nokiaPcRestoreBusy }?.let {
+            it.cancelFiles()
+            return
+        }
         leaving = true
         link.cancelFiles()
         runOnUiThread {
@@ -1318,7 +1332,7 @@ open class FrondActivity : SDLActivity() {
     // Saves the session on a thread, unless back is already saving it.
     fun saveInBackground() {
         val path = sessionPath ?: return
-        if (leaving) return
+        if (leaving || menuModel?.nokiaPcRestoreBusy == true) return
         Thread({
             synchronized(saveLock) {
                 if (leaving) return@Thread
@@ -1737,7 +1751,7 @@ open class FrondActivity : SDLActivity() {
             RunningMenu.Id.HIDE_BAR -> setBarShown(false)
             RunningMenu.Id.SAVE_COPY -> saveCopy(model)
             RunningMenu.Id.LOG -> model.showLog()
-            RunningMenu.Id.RESET, RunningMenu.Id.UPDATE_MODE, RunningMenu.Id.HARD_RESET, RunningMenu.Id.NETWORK -> Unit
+            RunningMenu.Id.RESET, RunningMenu.Id.UPDATE_MODE, RunningMenu.Id.HARD_RESET, RunningMenu.Id.NETWORK, RunningMenu.Id.WIFI_SECURITY -> Unit
         }
     }
 

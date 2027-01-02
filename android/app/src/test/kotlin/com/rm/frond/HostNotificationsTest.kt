@@ -41,7 +41,8 @@ class HostNotificationsTest {
                 "psion-3a", "acorn-pocket-book-2", "psion-3c", "psion-3mx",
                 "psion-siena", "psion-workabout", "psion-workabout-mx", "psion-series5",
                 "oregon-osaris", "geofox-one", "sonyericsson-p900", "sonyericsson-p800",
-                "sonyericsson-p910", "nokia-9210", "nokia-9210i", "nokia-9300", "nokia-9300i", "nokia-9500",
+                "nokia-9000", "nokia-9000i", "nokia-9110", "nokia-9110i",
+                "sonyericsson-p910", "nokia-9210", "nokia-9210i", "nokia-9300", "nokia-9300i", "nokia-9500", "nokia-e90",
                 "hp-360lx", "sharp-zaurus-sl-5500", "hp-jornada-720", "hp-jornada-728",
                 "hp-jornada-820", "casio-be300",
             ).forEach { put(it, 0) }

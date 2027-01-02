@@ -1,4 +1,6 @@
 #pragma once
+#include "net/PrismPrivacy.h"
+#include "net/PrismDriver.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -9,8 +11,8 @@
 #include <map>
 #include <vector>
 
-// HFA384x full-speed USB adapter for the Dana and the SL-6000L. One open network "Frond"
-// on channel 6. Owner and packet callback share one thread. The owner calls busReset() on a bus or machine reset and detach() on unplug.
+// HFA384x full-speed USB adapter for the Dana and the SL-6000L. One simulated network "Frond".
+// Owner and packet callback share one thread. The owner calls busReset() on a bus or machine reset and detach() on unplug.
 // An ad hoc network has nobody else on it: frames the guest sends go nowhere and none come in.
 //
 // Host side limits: the Dana's bus driver moves 512 bytes per ATL pass, so a 1568 byte frame
@@ -31,14 +33,15 @@ class UsbPrism2Adapter {
 
     // Ethernet II frame (14 to 1514 bytes) for the guest. False when dropped.
     bool receive(const uint8_t* frame, size_t size) {
-        if(!connected_ || adhoc() || size < 14 || size > 1514 || queuedRx >= kMaxRx) { ++rxDropped_; return false; }
+        refreshLab();
+        if(!connected_ || !privacyMatches() || adhoc() || size < 14 || size > 1514 || queuedRx >= kMaxRx || prismPrivacy::lab().Drop()) { ++rxDropped_; return false; }
         const size_t p = size - 14;
         std::vector<uint8_t> m(60, 0);
         put(m, 0, 0x2000);                  // status: RFC 1042 (the ROM strips SNAP)
-        m[6] = 27; m[7] = 80; m[8] = 110;   // silence, signal, 11 Mbit/s
+        m[6] = 27; m[7] = prismPrivacy::signal(80); m[8] = 110;   // silence, signal, 11 Mbit/s
         m[14] = 0x08; m[15] = 0x02;         // frame control: data, FromDS
         std::memcpy(&m[18], frame, 6);      // address1: destination
-        std::memcpy(&m[24], kBssid, 6);     // address2: BSSID
+        std::memcpy(&m[24], kBssid, 6); m[29] ^= prismPrivacy::lab().ap;
         std::memcpy(&m[30], frame + 6, 6);  // address3: source
         put(m, 44, uint16_t(8 + p));
         std::memcpy(&m[46], frame, 6);
@@ -56,6 +59,7 @@ class UsbPrism2Adapter {
     void setNetworkAvailable(bool available) {
         const bool changed = networkAvailable != available;
         networkAvailable = available;
+        if(!available) driver.Reset();
         if(!enabled_ || adhoc()) return;
         if(connected_ && !available) {
             connected_ = false;
@@ -75,6 +79,8 @@ class UsbPrism2Adapter {
 
     // Bus reset: default address, unconfigured, queues empty. Firmware state stays.
     void busReset() {
+        driver.Reset();
+        if(connected_ && !adhoc() && frondNet::PrismDriver::Handles(0xfcf0)) connected_ = false;
         address = configuration = 0; haltIn = haltOut = false; outToggle = false;
         phase = Phase::idle; pending = Action::none; data.clear(); cached.clear(); haveCache = false;
         fifo.clear(); queuedRx = 0; queuedBytes = 0; acc.clear(); skip = 0;
@@ -114,6 +120,11 @@ class UsbPrism2Adapter {
         if(o != n) return false;
         busReset();
         rids = std::move(in); enabled_ = en; connected_ = up;
+        generation = prismPrivacy::lab().generation;
+        if (up && !adhoc() && (!privacyMatches() || !prismPrivacy::available())) {
+            connected_ = false;
+            linkStatus(2);
+        }
         return true;
     }
 
@@ -136,7 +147,16 @@ class UsbPrism2Adapter {
         busReset();
         address = b.address; configuration = b.configuration; haltIn = b.haltIn; haltOut = b.haltOut; outToggle = b.outToggle;
         acc = std::move(inAcc); skip = inSkip; fifo = std::move(inFifo);
+        // Restoring the bus replaces the queue from load(). Keep the disconnect
+        // and discard any saved incoming data or link-up event from the old AP.
+        const bool mismatch = enabled_ && !adhoc() && (!privacyMatches() || !prismPrivacy::available());
+        if (mismatch) {
+            fifo.erase(std::remove_if(fifo.begin(), fifo.end(), [](const Message& m) {
+                return m.rx || (m.bytes.size() >= 8 && get(m.bytes, 0) == 0x8000 && get(m.bytes, 4) == 0xf200);
+            }), fifo.end());
+        }
         for(const auto& m : fifo) { queuedBytes += m.bytes.size(); queuedRx += m.rx; }
+        if (mismatch && configuration) linkStatus(2);
         return true;
     }
 
@@ -179,11 +199,34 @@ class UsbPrism2Adapter {
     static uint16_t get(const std::vector<uint8_t>& v, size_t o) { return uint16_t(v[o] | (v[o + 1] << 8)); }
 
     Model model;
+    frondNet::PrismDriver driver{kBssid};
     Mac mac{{0x02, 0, 0, 0, 0, 1}};
     TxSink txSink;
     std::map<uint16_t, std::vector<uint8_t>> rids;
     bool enabled_ = false, connected_ = false;
     bool networkAvailable = true;
+    uint64_t generation{};
+    bool privacyMatches() const {
+        if(frondNet::PrismDriver::Handles(0xfcf0)) return driver.Ready();
+        return prismPrivacy::lab().mode == "open" || prismPrivacy::matches(rids);
+    }
+    void refreshLab() {
+        if (generation == prismPrivacy::lab().generation) return;
+        generation = prismPrivacy::lab().generation;
+        driver.Reset();
+        if (!enabled_ || adhoc()) return;
+        if (connected_) {
+            connected_ = false;
+            for (auto it = fifo.begin(); it != fifo.end();) {
+                if (!it->rx) { ++it; continue; }
+                queuedBytes -= it->bytes.size();
+                --queuedRx;
+                it = fifo.erase(it);
+            }
+            linkStatus(2);
+        }
+        evaluateLink();
+    }
     unsigned address = 0, configuration = 0, value = 0, index = 0;
     bool haltIn = false, haltOut = false, outToggle = false, controlToggle = true, needZlp = false;
     bool haveCache = false, cacheToggle = false;
@@ -204,12 +247,15 @@ class UsbPrism2Adapter {
     std::vector<uint8_t> flight() const {
         if(acc.empty() && !skip && fifo.empty()) return {};
         std::vector<uint8_t> v{1};
-        add(v, uint16_t(skip)); add(v, uint16_t(acc.size()));
-        v.insert(v.end(), acc.begin(), acc.end());
+        // A driver handshake starts again after a load, including partial USB transfers.
+        const bool driverWrite = acc.size() >= 6 && get(acc, 0) == 2 && frondNet::PrismDriver::Handles(get(acc, 4));
+        add(v, uint16_t(skip)); add(v, driverWrite ? 0 : uint16_t(acc.size()));
+        if(!driverWrite) v.insert(v.end(), acc.begin(), acc.end());
         const size_t countAt = v.size();
         v.push_back(0);
         for(const auto& m : fifo) {
             if(m.rx && !m.pos) continue;
+            if(m.bytes.size() >= 6 && get(m.bytes, 0) == 0x8003 && frondNet::PrismDriver::Handles(get(m.bytes, 4))) continue;
             if(v[countAt] == 64 || v.size() + 5 + m.bytes.size() > kMaxFlight) break;
             v.push_back(m.rx ? 1 : 0); add(v, uint16_t(m.pos)); add(v, uint16_t(m.bytes.size()));
             v.insert(v.end(), m.bytes.begin(), m.bytes.end());
@@ -251,6 +297,7 @@ class UsbPrism2Adapter {
     }
 
     void resetConfig() {
+        driver.Reset();
         rids.clear();
         const auto addDefault = [this](const RidInfo& r) {
             auto& d = rids[r.rid];
@@ -288,7 +335,7 @@ class UsbPrism2Adapter {
         m.insert(m.end(), body.begin(), body.end());
         push(std::move(m));
     }
-    void linkStatus(uint16_t s) { std::vector<uint8_t> b; add(b, s); info(0xf200, b); }
+    void linkStatus(uint16_t s) { prismPrivacy::lab().Trace("prism-usb-link", s); std::vector<uint8_t> b; add(b, s); info(0xf200, b); }
 
     // Bytes the message needs (0 while undecided, SIZE_MAX when the framing is invalid) and
     // the length the host pads from.
@@ -299,7 +346,9 @@ class UsbPrism2Adapter {
             case 2: {
                 if(acc.size() < 4) return 0;
                 const unsigned f = get(acc, 2);
-                if(f < 1 || f > 29) return SIZE_MAX;
+                // The driver exchanges whole EAPOL frames through a single RID.
+                if(f < 1 || f > 257) return SIZE_MAX;
+                if(f > 29 && (acc.size() < 6 || !frondNet::PrismDriver::Handles(get(acc, 4)))) return SIZE_MAX;
                 padBase = 6 + 2 * f; return 4 + 2 * f;
             }
             case 3:
@@ -345,6 +394,7 @@ class UsbPrism2Adapter {
     }
 
     void command(uint16_t cmd, uint16_t p0) {
+        prismPrivacy::lab().Trace("prism-usb-command", cmd & 0x3f);
         const uint16_t code = cmd & 0x3f, err = 0x7f00 | code;
         switch(code) {
             case 0x00: fifo.clear(); queuedRx = queuedBytes = 0; resetConfig(); respond(0x8001, code); break;
@@ -355,7 +405,7 @@ class UsbPrism2Adapter {
                 break;
             case 0x02:
                 if(p0) { respond(0x8001, err); break; }
-                respond(0x8001, code); enabled_ = connected_ = false;
+                respond(0x8001, code); enabled_ = connected_ = false; driver.Reset();
                 break;
             case 0x11:
                 if(p0 == 0xf100) {
@@ -369,25 +419,45 @@ class UsbPrism2Adapter {
         }
     }
     // Connected after Enable for an ad hoc network, or when the desired SSID is empty or "Frond".
-    void evaluateLink() {
-        const auto& ssid = rids[0xfc02];
+    bool infrastructure() const {
+        const auto& ssid = rids.at(0xfc02);
         const unsigned len = get(ssid, 0);
-        const bool adhoc = get(rids[0xfc00], 0) == 0;
         const bool match = len == 0 || (len == 5 && !std::memcmp(&ssid[2], "Frond", 5));
-        if(adhoc || (match && networkAvailable)) { connected_ = true; linkStatus(1); }
+        return enabled_ && !adhoc() && match && networkAvailable && prismPrivacy::available();
+    }
+    void evaluateLink() {
+        if(adhoc() || (infrastructure() && privacyMatches())) { connected_ = true; linkStatus(1); }
     }
     void writeRid(uint16_t frmlen, uint16_t rid, const std::vector<uint8_t>& m) {
         const RidInfo* known = find(rid);
         const size_t n = size_t(frmlen - 1) * 2;
+        if(frondNet::PrismDriver::Handles(rid)) {
+            const bool station = rid != 0xfcf0 || (n >= mac.size() && std::equal(mac.begin(), mac.end(), m.begin()+6));
+            const bool ok = infrastructure() && station && driver.Write(rid, m.data()+6, n);
+            respond(0x8002, ok ? 0 : 0x7f00);
+            if(infrastructure() && connected_ != driver.Ready()) {
+                connected_ = driver.Ready();
+                linkStatus(connected_ ? 1 : 2);
+            }
+            return;
+        }
         if(!known || n > known->cap) { respond(0x8002, 0x7f00); return; }
         auto& d = rids[rid];
         std::fill(d.begin(), d.end(), 0);
         std::copy(m.begin() + 6, m.begin() + 6 + n, d.begin());
         respond(0x8002, 0);
+        if((rid == 0xfc00 || rid == 0xfc02) && frondNet::PrismDriver::Handles(0xfcf0)) {
+            driver.Reset();
+            if(connected_) { connected_ = false; linkStatus(2); }
+        }
+        if(connected_ && !adhoc() && !privacyMatches()) {
+            connected_ = false;
+            linkStatus(2);
+        }
         if(model == Model::tosa && rid == 0xfce5 && n == 38) {
             const auto len = get(d, 4);
             const bool match = len == 0 || (len == 5 && !std::memcmp(d.data() + 6, "Frond", 5));
-            const bool hit = networkAvailable && match && (get(d, 0) & 0x20);
+            const bool hit = networkAvailable && prismPrivacy::available() && match && (get(d, 0) & (1u << (prismPrivacy::channel() - 1)));
             std::vector<uint8_t> results{uint8_t(hit), 0, 0, 0};
             if(hit) {
                 const auto record = scanRecord();
@@ -399,7 +469,7 @@ class UsbPrism2Adapter {
     // FD89: header word 0 is the record stride in bytes, then 64-byte records.
     std::vector<uint8_t> scanRecords() const {
         std::vector<uint8_t> v;
-        const bool hit = networkAvailable && (get(rids.at(0xfce5), 0) & 0x20) && get(rids.at(0xfc00), 0) != 0;
+        const bool hit = networkAvailable && prismPrivacy::available() && (get(rids.at(0xfce5), 0) & (1u << (prismPrivacy::channel() - 1))) && get(rids.at(0xfc00), 0) != 0;
         add(v, 64); add(v, 0);
         if(hit) {
             const auto record = scanRecord();
@@ -409,9 +479,9 @@ class UsbPrism2Adapter {
     }
     static std::vector<uint8_t> scanRecord() {
         std::vector<uint8_t> r(64, 0);
-        put(r, 0, 6); put(r, 2, 27); put(r, 4, 80);
-        std::memcpy(&r[6], kBssid, 6);
-        put(r, 12, 100); put(r, 14, 1); put(r, 16, 5);
+        put(r, 0, prismPrivacy::channel()); put(r, 2, 27); put(r, 4, prismPrivacy::signal(80));
+        std::memcpy(&r[6], kBssid, 6); r[11] ^= prismPrivacy::lab().ap;
+        put(r, 12, 100); put(r, 14, prismPrivacy::capabilities()); put(r, 16, 5);
         std::memcpy(&r[18], "Frond", 5);
         const uint8_t rates[4] = {0x82, 0x84, 0x8b, 0x96};
         std::memcpy(&r[50], rates, 4);
@@ -452,13 +522,15 @@ class UsbPrism2Adapter {
                     else { put(d, 0, 5); std::memcpy(&d[2], "Frond", 5); }
                 }
                 break;
-            case 0xfd42: d.assign(6, 0); if(connected_) std::memcpy(d.data(), kBssid, 6); break;
-            case 0xfd43: d.assign(6, 0); if(connected_) { put(d, 0, 92); put(d, 2, 154); put(d, 4, 27); } break;
+            case 0xfd42: d.assign(6, 0); if(connected_) { std::memcpy(d.data(), kBssid, 6); d.back() ^= prismPrivacy::lab().ap; } break;
+            case 0xfd43: d.assign(6, 0); if(connected_) { put(d, 0, 92); put(d, 2, prismPrivacy::signal(154)); put(d, 4, 27); } break;
             case 0xfd44: d.assign(2, 0); if(connected_) put(d, 0, 8); break;
-            case 0xfdc1: d.assign(2, 0); if(connected_) put(d, 0, adhoc ? get(rids[0xfc03], 0) : 6); break;
+            case 0xfdc1: d.assign(2, 0); if(connected_) put(d, 0, adhoc ? get(rids[0xfc03], 0) : prismPrivacy::channel()); break;
             case 0xfd89: d = scanRecords(); break;
             default:
-                if(find(rid)) d = rids[rid]; else known = false;
+                if(frondNet::PrismDriver::Handles(rid)) d = driver.Read(rid);
+                else if(find(rid)) d = rids[rid];
+                else known = false;
         }
         std::vector<uint8_t> m;
         add(m, 0x8003);
@@ -481,7 +553,7 @@ class UsbPrism2Adapter {
             case 0xfd21: return encodeWords({0, 4, 1, 1, 9});
             case 0xfd22: return encodeWords({1, 1, 1, 1, 1});
             case 0xfd23: return encodeWords({1, 2, 1, 1, 4});
-            case 0xfd4f: return encodeWords({0});
+            case 0xfd4f: return encodeWords({uint16_t(prismPrivacy::wep())});
         }
         return {};
     }
@@ -511,10 +583,11 @@ class UsbPrism2Adapter {
             f.assign(m.begin() + 46, m.begin() + 58);
         }
         f.insert(f.end(), m.begin() + 66, m.end());
-        if(txSink) txSink(f);
+        if(connected_ && privacyMatches() && txSink && !prismPrivacy::lab().Drop()) txSink(f);
     }
 
     template<class Reply, class Packet> Reply packetImpl(const Packet& p) {
+        refreshLab();
         using Result = decltype(Reply{}.result);
         auto reply = [&](Result r) { return Reply{r, p.toggle, {}}; };
         if(p.lowSpeed || p.address != address) return reply(Result::noAnswer);

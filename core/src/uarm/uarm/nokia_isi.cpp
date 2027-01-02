@@ -5,6 +5,7 @@
 #include <string_view>
 #include <utility>
 
+#include "nokia_date.h"
 #include "../../common/radio/VirtualSim.h"
 #include "net/SlirpIp.h"
 
@@ -30,7 +31,8 @@ constexpr uint8_t smsSuccess = 0, smsInvalid = 2, smsNoSim = 9, smsNoNetwork = 0
 constexpr uint8_t smsRouteRelease = 0, smsRouteSet = 1, smsRouteSuspend = 2, smsRouteResume = 3, smsRouteUpdate = 4;
 constexpr size_t maxSmsPdu = 176;
 constexpr uint8_t callCreate = 0x01, callComingIndication = 0x03, callAnswer = 0x07, callRelease = 0x09, callQuery = 0x0d,
-                  callStatusIndication = 0x0f, callSetProperty = 0x21, callClearBlacklist = 0xa4;
+                  callStatusIndication = 0x0f, callSetProperty = 0x21, callCheckNumber = 0x28, callClearBlacklist = 0xa4;
+constexpr uint8_t series60Speech = 0xa5;
 constexpr uint8_t callProperty = 0x13, closedUserGroup = 0xa1;
 constexpr uint8_t callIdle = 0, callCreated = 1, callComing = 2, callProceeding = 3, callAlerting = 4, callIncomingAlert = 5,
                   callAnswered = 7, callActive = 8, callLocalRelease = 9, callRemoteRelease = 0x0a;
@@ -42,6 +44,9 @@ constexpr uint8_t checkObject = 0x1f, checkRequest = 1, checkReply = 2, checksum
 constexpr uint8_t stateNormal = 1, stateOff = 0x0a, stateStarted = 3, stateReached = 4;
 // The objects that ask to hear of a change of phone state, always the same two.
 constexpr uint8_t networkListener = 0x52, phoneStateListeners[] = {0x4a, networkListener};
+// The news of a changed time, and the object the E90's Custom.ldd subscribes to it with: its channel 0x40 as NokiaE90Io
+// numbers them.
+constexpr uint8_t clockChanged = 5, clockDriver = 0xc0;
 // Where the phone is registered, in the first block of a network answer.
 constexpr uint8_t networkOk = 0, homeNetwork = 0, notAllowed = 6, chosenByPhone = 2;
 constexpr uint8_t registrationBlock = 0, signalBlock = 4, cellBlock = 9, operatorBlock = 0x0a;
@@ -59,20 +64,6 @@ constexpr uint16_t batteryCurve[] = {330, 357, 369, 374, 378, 382, 387, 393, 400
 constexpr std::string_view serialNumber = "000000000000000";
 constexpr size_t recordLimit = 256;
 
-constexpr std::array<uint8_t, 12> monthDays{31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-unsigned daysIn(unsigned year, unsigned month) { return monthDays[month] + (month == 1 && !(year % 4)); }
-
-// Year (high byte first), month, day, hour, minute and second. Right for 2000 to 2099.
-std::array<uint8_t, 7> date(uint32_t seconds) {
-    uint32_t days = seconds / 86400;
-    unsigned year = 0, month = 0;
-    for (; days >= (year % 4 ? 365u : 366u); ++year) days -= year % 4 ? 365 : 366;
-    for (; days >= daysIn(year, month); ++month) days -= daysIn(year, month);
-    year += 2000;
-    return {uint8_t(year >> 8), uint8_t(year), uint8_t(month + 1), uint8_t(days + 1),
-            uint8_t(seconds / 3600 % 24), uint8_t(seconds / 60 % 60), uint8_t(seconds % 60)};
-}
-
 // A digit as the SIM keeps it. Past the end it's filler.
 uint8_t digit(std::string_view digits, size_t index) { return index < digits.size() ? digits[index] - '0' : 0x0f; }
 
@@ -89,15 +80,6 @@ std::array<uint8_t, 3> operatorNumber(std::string_view code) {
             uint8_t(digit(code, 4) << 4 | digit(code, 3))};
 }
 
-// Back to seconds since 2000, or nothing for a date the clock can't hold.
-std::optional<uint32_t> seconds(const std::array<uint8_t, 7>& date) {
-    const unsigned year = (date[0] << 8 | date[1]) - 2000u, month = date[2] - 1u, day = date[3] - 1u;
-    if (year >= 100 || month >= 12 || day >= daysIn(year, month) || date[4] > 23 || date[5] > 59 || date[6] > 59)
-        return std::nullopt;
-    uint32_t days = year * 365 + (year + 3) / 4 + day;
-    for (unsigned m = 0; m < month; ++m) days += daysIn(year, m);
-    return ((days * 24 + date[4]) * 60 + date[5]) * 60 + date[6];
-}
 }  // namespace
 
 struct NokiaIsi::Request {
@@ -135,6 +117,9 @@ void NokiaIsi::reply(const Request& request, uint8_t id, std::vector<uint8_t> da
 void NokiaIsi::receive(const uint8_t* message, size_t size, uint64_t now) {
     if (size < header) return;
     const Request request{message, size, now};
+    // The guest's notice that it had no use for a message. Answering one makes it send another.
+    constexpr uint8_t commonMessage = 0xf0;
+    if (request.id() == commonMessage) return;
     switch (message[resource]) {
         // The check made at every start. The reply is taken by its last byte.
         case interfaceCheck:
@@ -286,8 +271,11 @@ void NokiaIsi::call(const Request& request) {
     switch (request.id()) {
         case callSetProperty:
             // The closed user group is off on the local line.
-            if (request.data(0) == closedUserGroup)
-                reply(request, callSetProperty + 1, {closedUserGroup, 1, callProperty, 4, closedUserGroup, 0});
+            if (request.data(0) == closedUserGroup || series60)
+                reply(request, callSetProperty + 1, {request.data(0), 1, callProperty, 4, closedUserGroup, 0});
+            break;
+        case callCheckNumber:
+            if (series60) reply(request, callCheckNumber + 1, {0, 0});
             break;
         case callClearBlacklist: reply(request, callClearBlacklist + 1, {0, 0}); break;
         case callCreate: {
@@ -312,12 +300,19 @@ void NokiaIsi::call(const Request& request) {
                 }
                 at += size;
             }
-            if (mode == callSpeech && !number.empty() && sim && powered && line.Dial(number, radioTime(request.now))) {
+            if ((mode == callSpeech || (series60 && mode == series60Speech)) && !number.empty() && sim && powered && line.Dial(number, radioTime(request.now))) {
                 reply(request, callCreate + 1, {localCall, 0});
                 callStatus(callCreated, request.now);
                 callStatus(callProceeding, request.now);
                 callStatus(callAlerting, request.now);
                 // Finish delivering the call setup before handling a peer that answers immediately.
+                nextRadioPoll = request.now + clockHz / 10;
+            } else if (series60) {
+                // S60 waits for a refused call to end as one that started.
+                reply(request, callCreate + 1, {localCall, 0});
+                callStatus(callCreated, request.now);
+                callStatus(callRemoteRelease, request.now);
+                disconnectedCall = true;
                 nextRadioPoll = request.now + clockHz / 10;
             } else {
                 reply(request, callCreate + 1, {0, 1, callCause, 4, networkCause, unassignedNumber});
@@ -730,7 +725,7 @@ void NokiaIsi::nameService(const Request& request) {
         }
         case 5: {
             if (request.dataSize() < 10) break;
-            const bool added = names.count(name) || names.size() < 64;
+            const bool added = names.count(name) || names.size() < maxNames;
             if (added) names[name] = {request.data(6), request.data(7), request.data(8), 0};
             reply(request, 6, {uint8_t(!added), 0});
             if (added && name == uartDataport && request.data(7) && !hasCircuitPipe()) {
@@ -844,23 +839,40 @@ void NokiaIsi::packet(const Request& request) {
     }
 }
 
+std::vector<uint8_t> NokiaIsi::timeData(uint64_t now) const {
+    std::vector<uint8_t> data(20);
+    data[0] = 1;
+    if (clockSet) {
+        const auto date = nokiaDate(*clockSet + now / clockHz);
+        std::copy(date.begin(), date.end(), data.begin() + 6);
+        data[series60 ? 2 : 16] = 1;
+    }
+    return data;
+}
+
 void NokiaIsi::clock(const Request& request) {
     if (request.id() == 0x0a) {
-        std::vector<uint8_t> data(20);
-        data[0] = 1;
-        if (clockSet) {
-            const auto now = date(*clockSet + request.now / clockHz);
-            std::copy(now.begin(), now.end(), data.begin() + 6);
-            data[16] = 1;
-        }
-        reply(request, 0x0b, std::move(data));
+        reply(request, 0x0b, timeData(request.now));
     } else if (request.id() == 1) {
         std::array<uint8_t, 7> wanted;
         for (size_t i = 0; i < wanted.size(); ++i) wanted[i] = request.data(6 + i);
-        const auto time = seconds(wanted);
+        const auto time = nokiaSeconds(wanted);
         if (time) setClock(*time, request.now);
         reply(request, 2, {uint8_t(time ? 1 : 2), 0});
+        // S60 waits for the news of its own change, and skips the next one after it.
+        if (time && series60) reply(request, clockChanged, timeData(request.now));
     }
+}
+
+void NokiaIsi::forwardClock(uint64_t seconds, uint64_t now) {
+    if (!clockSet) return;
+    *clockSet += uint32_t(seconds);
+    if (!send || !series60) return;
+    const auto time = timeData(now);
+    std::vector<uint8_t> message{0, 0, 0, phoneClock, uint8_t(header - toObject + time.size()), 0, clockDriver, 0, 0,
+                                 clockChanged};
+    message.insert(message.end(), time.begin(), time.end());
+    send(sendContext, std::move(message), now);
 }
 
 // Requests name a record by group and number. Lengths are high byte first.
@@ -998,7 +1010,11 @@ void NokiaIsi::setBattery(const BatteryPower& value, uint64_t now, bool refresh)
     if (!now || !send) return;
     // Nokia.dsy subscribes on the same object it uses for its status requests.
     const auto changed = [&](uint8_t kind) {
-        send(sendContext, {0, 0, 0, phoneEnergy, 6, 0, networkListener, 0, 0, energyChanged, 0, kind}, now);
+        const auto tell = [&](uint8_t object) {
+            send(sendContext, {0, 0, 0, phoneEnergy, 6, 0, object, 0, 0, energyChanged, 0, kind}, now);
+        };
+        if (!series60) return tell(networkListener);
+        for (const uint8_t object : energyObjects) tell(object);
     };
     const bool powerChanged = previous.ExternalPower() != battery.ExternalPower();
     if (refresh || powerChanged || previous.ChargeInProgress() != battery.ChargeInProgress())
@@ -1008,6 +1024,7 @@ void NokiaIsi::setBattery(const BatteryPower& value, uint64_t now, bool refresh)
 
 void NokiaIsi::energy(const Request& request) {
     const auto percent = battery.Percent();
+    if (request.id() == chargerRequest || request.id() == batteryRequest) energyObjects.insert(request.message[fromObject]);
     switch (request.id()) {
         case 6:
             // The mask names the values wanted, each answered in a block of its own.

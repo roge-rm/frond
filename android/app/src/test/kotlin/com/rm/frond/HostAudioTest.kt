@@ -17,7 +17,7 @@ class HostAudioTest {
             assertEquals(id, d.microphone, d.hostAudio.microphone)
             val supported = d.sound && !d.runs68k && !d.zodiac && d.cohort != "clie-tj" && !d.tungstenSlider &&
                 !d.palmOmap31x && d.os != "magic-cap" && !d.epoc && !d.sibo && !d.nandBoot && !d.hp360lx &&
-                !d.deviceEmulator && !d.rita && !d.folds
+                !d.deviceEmulator && !d.rita && !d.folds && !d.nokiaGeos
             assertEquals(id, supported, d.lowLatencyAudio)
             val shown = !d.listsPresentOnly && !d.zodiac && d.cohort != "clie-tj" &&
                 !d.tungstenSlider && !d.palmOmap31x && id != "palm-z22"
@@ -29,7 +29,10 @@ class HostAudioTest {
             val codecJack = (d.clieHhe || d.cohort == "clie-tj" || d.clieNx || d.aximX51v || d.maemo ||
                 id == "apple-emate300" || d.palmOmap31x) && d.runs(Device.HEADPHONES)
             assertEquals(id, boardJack || codecJack, d.headphonesSupported)
-            if (d.rita || d.folds) {
+            if (d.nokiaE90) {
+                assertFalse(id, d.hostAudio.speaker)
+                assertFalse(id, d.hostAudio.microphone)
+            } else if (d.rita || d.folds) {
                 phones += id
                 assertTrue(id, d.hostAudio.speaker && d.hostAudio.microphone)
                 assertFalse(id, d.headphonesSupported)

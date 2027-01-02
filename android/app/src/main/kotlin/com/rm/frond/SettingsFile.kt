@@ -45,7 +45,7 @@ object SettingsFile {
     }
 
     // The keys both apps share, from one machine's settings.
-    fun sharedMachine(m: MachineSettings): JSONObject {
+    fun sharedMachine(m: MachineSettings, includePhonePeer: Boolean = true): JSONObject {
         val o = JSONObject().put("smoothing", m.smoothing).put("sound", m.sound).put("fastAudio", m.fastAudio)
             .put("microphone", m.microphone).put("showKeyboard", m.showKeyboard).put("screenOnly", m.screenOnly)
             .put("touchControls", m.touchControls?.arg ?: "app")
@@ -58,6 +58,9 @@ object SettingsFile {
             .put("series5RamMib", m.series5RamMib).put("siboRamKib", m.siboRamKib).put("workaboutSerial", m.workaboutSerial)
             .put("workaboutNicd", m.workaboutNicd).put("sienaLanguage", m.sienaLanguage).put("romLanguage", m.romLanguage).put("osarisRamMib", m.osarisRamMib).put("geofoxRamMib", m.geofoxRamMib)
             .put("geofoxKeyboard", m.geofoxKeyboard)
+        if (m.wifiSecurity != WifiSecurity.OPEN) o.put("wifiSecurity", m.wifiSecurity.id)
+        if (m.network != NetworkMode.DISABLED) o.put("network", m.network.id)
+        if (includePhonePeer) o.put("nokiaTestPhone", m.nokiaTestPhone)
         if (m.contrastSet) o.put("contrast", m.contrast)
         m.gamepad?.let { o.put("gamepad", it) }
         val d = m.deviceEmulatorSettings
@@ -83,7 +86,8 @@ object SettingsFile {
     }
 
     fun machineEntry(name: String, deviceId: String, m: MachineSettings, controllerMap: String?): JSONObject =
-        JSONObject().put("name", name).put("device", deviceId).put("settings", sharedMachine(m))
+        JSONObject().put("name", name).put("device", deviceId)
+            .put("settings", sharedMachine(m, includePhonePeer = Device.byId(deviceId)?.nokiaGeos == true))
             .put("android", androidExtras(m, controllerMap))
 
     fun fileText(app: JSONObject?, machines: List<JSONObject>): String {
@@ -137,6 +141,9 @@ object SettingsFile {
             speed = CpuSpeed.entries.firstOrNull { it.arg == s.optString("speed") } ?: m.speed,
             barShown = bool("barShown", m.barShown), showMips = bool("showMips", m.showMips), rumble = bool("rumble", m.rumble),
             directStick = bool("directStick", m.directStick), hostGpu3d = bool("hostGpu3d", m.hostGpu3d), headphonesIn = bool("headphonesIn", m.headphonesIn),
+            network = NetworkMode.byId(s.optString("network")) ?: m.network,
+            nokiaTestPhone = bool("nokiaTestPhone", m.nokiaTestPhone),
+            wifiSecurity = WifiSecurity.byId(s.optString("wifiSecurity")) ?: m.wifiSecurity,
             webPages = bool("webPages", m.webPages), webBlockLocal = bool("webBlockLocal", m.webBlockLocal),
             batteryMode = BatteryMode.entries.firstOrNull { it.arg == s.optString("batteryMode") } ?: m.batteryMode,
             batteryLevel = if (s.opt("batteryLevel") is Number) s.getInt("batteryLevel").coerceIn(0, 100) else m.batteryLevel,
@@ -180,7 +187,7 @@ object SettingsFile {
         "showKeyboard" to "Show keyboard", "screenOnly" to "Screen only", "touchControls" to "Touch controls", "jogControls" to "Jog controls",
         "jogControlsLandscape" to "Jog controls in landscape", "engine" to "Engine", "speed" to "Speed", "contrast" to "Contrast",
         "barShown" to "Bar", "showMips" to "CPU speed readout", "rumble" to "Rumble", "directStick" to "Direct stick", "hostGpu3d" to "Host GPU 3D", "webPages" to "Web pages", "webBlockLocal" to "Block local sites",
-        "headphonesIn" to "Headphones", "batteryMode" to "Battery", "batteryLevel" to "Battery level", "batteryCharging" to "Charging",
+        "network" to "Network", "nokiaTestPhone" to "Phone peer", "wifiSecurity" to "Wi-Fi security", "headphonesIn" to "Headphones", "batteryMode" to "Battery", "batteryLevel" to "Battery level", "batteryCharging" to "Charging",
         "infrared" to "Infrared", "serial" to "Serial port", "bluetooth" to "Bluetooth", "usbPort" to "USB port",
         "wifiModule" to "Wi-Fi module", "psionModel" to "Model", "gamepad" to "Game controller", "controllerMap" to "Controls",
         "size" to "Screen size", "barMode" to "Top bar", "resume" to "Resume last machine on startup",

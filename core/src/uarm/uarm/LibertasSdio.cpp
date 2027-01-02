@@ -52,23 +52,54 @@ using libertas::le32;
 class LibertasSdio::Functions final : public SdioFunctions {
    public:
     explicit Functions(NetworkSimulation& network) : network(network) {}
-    void Attach(SdioCard& owner) { card = &owner; }
+    ~Functions() { network.DetachWifi(this); }
+    void Attach(SdioCard& owner) {
+        card = &owner;
+        network.AttachWifi(this, [this] { DropLink(); });
+    }
+
+    void DropLink() {
+        router.reset();
+        const auto data = [](const auto& packet) { return le16(packet, 2) == packetData; };
+        if (phase == running && data(input)) input.clear();
+        if (!outgoing.empty() && data(outgoing.front())) outputPosition = 0;
+        outgoing.erase(std::remove_if(outgoing.begin(), outgoing.end(), data), outgoing.end());
+        if (outgoing.empty()) causes &= ~upload;
+        if (associated) {
+            associated = false;
+            network.wifi.Disconnect();
+            Queue(packetEvent, {9, 0, 0, 0});
+        }
+        UpdateIrq();
+    }
 
     void Poll(uint64_t now) {
         this->now = now;
         if (network.Frozen()) return;
-        if (!Wireless() && associated) {
+        if (associated && network.wifi.Lost(now)) {
+            DropLink();
+            return;
+        }
+        if (associated && !Wireless()) {
             associated = false;
+            network.wifi.Disconnect();
             router.reset();
             Queue(packetEvent, {9, 0, 0, 0});  // Disassociated.
             return;
         }
         if (!associated) return;
-        if (!router) router = std::make_unique<frondNet::WifiRouter>();
+        if (outgoing.size() < maxDataQueued && network.wifi.Protected()) {
+            const auto packet = network.wifi.Next();
+            if (!packet.empty()) Queue(packetData, libertas::ReceiveFrame(packet));
+        }
+        if (!router) {
+            router = std::make_unique<frondNet::WifiRouter>();
+            router->Wireless();
+        }
         router->Poll(now);
         std::vector<uint8_t> frame;
         while (outgoing.size() < maxDataQueued && router->Receive(frame)) {
-            if (frame.size() < 14 || frame.size() > 1518) continue;
+            if (frame.size() < 14 || frame.size() > 1518 || !network.wifi.Receive(frame.data(), true)) continue;
             if (trace) std::fprintf(stderr, "8686 RX %zu bytes EtherType %02x%02x\n",
                                     frame.size(), frame[12], frame[13]);
             Queue(packetData, libertas::ReceiveFrame(frame));
@@ -86,6 +117,7 @@ class LibertasSdio::Functions final : public SdioFunctions {
         outputPosition = 0;
         causes = 0;
         associated = false;
+        network.wifi.Disconnect();
         if (!network.Frozen()) DropHost();
         UpdateIrq();
     }
@@ -232,7 +264,7 @@ class LibertasSdio::Functions final : public SdioFunctions {
             const auto id = le16(command, 0);
             if (trace) std::fprintf(stderr, "8686 command %04x, %u bytes\n", id, declared);
             const bool wasAssociated = associated;
-            Queue(packetCommand, libertas::Reply(command, Wireless(), associated, true));
+            Queue(packetCommand, libertas::Reply(command, Wireless(), associated, true, false, &network.wifi));
             if (wasAssociated != associated && !network.Frozen()) {
                 if (associated) {
                     if (trace) std::fprintf(stderr, "8686 associated with Frond\n");
@@ -245,7 +277,11 @@ class LibertasSdio::Functions final : public SdioFunctions {
                 size > length - 4u - offset) return;
             if (trace) std::fprintf(stderr, "8686 TX %u bytes EtherType %02x%02x\n",
                                     size, input[offset + 16], input[offset + 17]);
-            if (!router) router = std::make_unique<frondNet::WifiRouter>();
+            if (!router) {
+                router = std::make_unique<frondNet::WifiRouter>();
+                router->Wireless();
+            }
+            if (!network.wifi.Send(input.data() + 4 + offset, size, true)) return;
             router->Input(input.data() + 4 + offset, size, now);
         }
     }
@@ -261,7 +297,10 @@ class LibertasSdio::Functions final : public SdioFunctions {
         UpdateIrq();
     }
 
-    void UpdateIrq() { card->SetPending(causes & registers[4] ? 2 : 0); }
+    void UpdateIrq() {
+        libertas::Lab().Trace("Libertas SDIO interrupt", causes & registers[4]);
+        card->SetPending(causes & registers[4] ? 2 : 0);
+    }
 
     NetworkSimulation& network;
     SdioCard* card{};

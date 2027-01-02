@@ -64,7 +64,6 @@ import androidx.compose.ui.unit.dp
 import com.rm.frond.R
 import com.rm.frond.BarMode
 import com.rm.frond.Device
-import com.rm.frond.NetworkMode
 import com.rm.frond.NetRelay
 import com.rm.frond.RunningModel
 import com.rm.frond.RunningBar
@@ -231,9 +230,17 @@ private fun Bar(state: RunningBarState, actions: RunningBarActions) {
                     else -> Unit
                 }
                 val dock = state.model?.takeIf { it.newtonDockBusy }
+                val nokiaLink = state.model?.takeIf { it.nokiaPcBackupBusy || it.nokiaPcRestoreBusy }
                 if (dock != null) add(BarOption("Cancel Newton Dock", 7, !dock.cancellingFiles, dock::cancelFiles) {
                     Icon(Icons.Filled.Close, contentDescription = "Cancel Newton Dock")
                 })
+                else if (nokiaLink != null) {
+                    val label = if (nokiaLink.nokiaPcRestoreBusy) "Cancel Nokia restore" else "Cancel Nokia backup"
+                    add(BarOption(label, 7, nokiaLink.canCancelFiles && !nokiaLink.cancellingFiles,
+                        nokiaLink::cancelFiles) {
+                        Icon(Icons.Filled.Close, contentDescription = label)
+                    })
+                }
                 else if (device?.os == "newton-os" && !device.newtonDock) add(BarOption("Sync", 2, false, {}) {
                     Icon(painterResource(R.drawable.ic_hotsync), contentDescription = device.newtonDockReason)
                 })
@@ -320,7 +327,7 @@ private fun Menu(state: RunningBarState, actions: RunningBarActions) {
                 onClick = {
                     state.menuOpen = false
                     when (row.id) {
-                        RunningMenu.Id.RESET, RunningMenu.Id.UPDATE_MODE, RunningMenu.Id.HARD_RESET, RunningMenu.Id.NETWORK -> state.dialog = row.id
+                        RunningMenu.Id.RESET, RunningMenu.Id.UPDATE_MODE, RunningMenu.Id.HARD_RESET, RunningMenu.Id.NETWORK, RunningMenu.Id.WIFI_SECURITY -> state.dialog = row.id
                         else -> actions.menuRow(row.id)
                     }
                 },
@@ -370,7 +377,7 @@ private fun MenuDialogs(state: RunningBarState, actions: RunningBarActions) {
         confirmButton = { TextButton(onClick = { actions.answerPartnership(true) }) { Text("Set up") } },
         dismissButton = { TextButton(onClick = { actions.answerPartnership(false) }) { Text("Connect as guest") } },
     )
-    if (!model.newtonDockBusy) BusyDialog(model)
+    if (!model.newtonDockBusy && !model.nokiaPcBackupBusy && !model.nokiaPcRestoreBusy) BusyDialog(model)
     AlertBox(model)
     CardPickerDialogs(model)
     if (model.path != null) {
@@ -438,7 +445,11 @@ private fun MenuDialogs(state: RunningBarState, actions: RunningBarActions) {
             state.dialog = null
             model.hardReset(saveFirst)
         }
-        RunningMenu.Id.NETWORK -> NetworkDialog(model.network, NetworkMode.offered(device.networkWifiOnly), { state.dialog = null }) { mode ->
+        RunningMenu.Id.NETWORK, RunningMenu.Id.WIFI_SECURITY -> NetworkDialog(
+            model.network, device.networkModes, { state.dialog = null },
+            model.settings.wifiSecurity, device,
+            { state.dialog = null; model.changeWifiSecurity(it) },
+        ) { mode ->
             state.dialog = null
             model.changeNetwork(mode)
         }

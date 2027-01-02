@@ -86,9 +86,9 @@ class RitaFirmwareTest {
         val set = RitaFirmware.Set(tmp.newFolder("set-x1ABc2"))
         for (image in listOf(set.core, set.language, set.drive)) image.writeText(image.name)
         assertEquals(32L shl 20, RitaFirmware.LIMIT)
-        assertEquals(40L shl 20, FirmwareStore.ritaLimit(true))
-        assertTrue(FirmwareStore.ritaActivate(target.path, set.directory.name, true))
-        assertEquals(set.directory, RitaFirmware.active(target, true)?.directory)
+        assertEquals(40L shl 20, FirmwareStore.ritaLimit("nokia-s80-flash"))
+        assertTrue(FirmwareStore.ritaActivate(target.path, set.directory.name, "nokia-s80-flash"))
+        assertEquals(set.directory, RitaFirmware.active(target, "nokia-s80-flash")?.directory)
         val selection = File(target, "active-set")
         selection.appendText("\n")
         assertNull(RitaFirmware.active(target))
@@ -97,10 +97,45 @@ class RitaFirmwareTest {
         outside.writeText("keep")
         assertTrue(set.core.delete())
         java.nio.file.Files.createSymbolicLink(set.core.toPath(), outside.toPath())
-        assertNull(RitaFirmware.active(target, true))
-        assertFalse(FirmwareStore.ritaActivate(target.path, set.directory.name, true))
+        assertNull(RitaFirmware.active(target, "nokia-s80-flash"))
+        assertFalse(FirmwareStore.ritaActivate(target.path, set.directory.name, "nokia-s80-flash"))
         assertNull(RitaFirmware.remove(target))
         assertEquals("keep", outside.readText())
+    }
+
+    @Test fun nokiaE90RejectsUnrelatedFilesEvenWithOtherFirmwareAllowed() = runBlocking {
+        val device = checkNotNull(Device.byId("nokia-e90"))
+        assertEquals(96L shl 20, Firmware.pickLimit(device))
+        val file = tmp.newFile("wrong.c00").apply { writeText("wrong") }
+        val error = RitaFirmware.import(tmp.root, device, listOf(file, null, null), true,
+            { it.name }, File::inputStream, { error("Unexpected confirmation") })
+        assertTrue(checkNotNull(error).contains("Nokia E90"))
+        assertNull(RitaFirmware.active(tmp.root, device.cohort))
+    }
+
+    @Test fun nokiaE90OrdersTheFilesAndKeepsThePreviousSetOnFailure() = runBlocking {
+        val old = System.getenv("FROND_NOKIA_E90_IMAGES")
+        val newer = System.getenv("FROND_NOKIA_E90_400_IMAGES")
+        assumeTrue(old != null && newer != null)
+        val device = checkNotNull(Device.byId("nokia-e90"))
+        suspend fun install(files: List<File?>) = RitaFirmware.import(tmp.root, device, files, false,
+            { it.name }, File::inputStream, { true })
+        val oldPack = File(old, "ra6_300.34.84_prd.v16")
+        assertNull(install(listOf(File(old, "ra6_300.34.84_prd.c00"), oldPack, File(old, "ra6_300.34.84.01U"))))
+        val first = checkNotNull(RitaFirmware.active(tmp.root, device.cohort))
+        val core = File(newer, "ra6_400.34.93_prd.c00")
+        val pack = File(newer, "ra6_400.34.93_prd.v15")
+        val user = File(newer, "ra6_400.34.93.01U")
+        for (file in listOf(core, pack, user)) assertEquals(device.id, P900FirmwareNative.detectNokia(file.path))
+        assertTrue(checkNotNull(install(listOf(core, oldPack, user))).contains("language pack"))
+        assertEquals(first.directory, RitaFirmware.active(tmp.root, device.cohort)?.directory)
+        assertNull(install(listOf(pack, user, core)))
+        val set = checkNotNull(RitaFirmware.active(tmp.root, device.cohort))
+        assertFalse(first.directory.exists())
+        assertEquals(listOf(core.length(), pack.length(), user.length()),
+            listOf(set.core.length(), set.language.length(), set.drive.length()))
+        assertEquals(listOf(set.core.path, "--nokia-language", set.language.path, "--nokia-user", set.drive.path),
+            set.arguments)
     }
 
     @Test fun nokia9300UsesTheSameImportAndLaunchFiles() = checkNokia("nokia-9300", "FROND_NOKIA_9300_IMAGES", "RAE6n5221")
@@ -118,11 +153,11 @@ class RitaFirmwareTest {
         assertTrue(files[0].length() <= Firmware.pickLimit(device))
         assertEquals(device.id, P900FirmwareNative.detectNokia(files[0].path))
         val rejected = RitaFirmware.import(tmp.root, device, listOf(files[0], null, files[2]), false,
-            { it.name }, File::inputStream, { error("Unexpected confirmation") }, s80 = true)
+            { it.name }, File::inputStream, { error("Unexpected confirmation") })
         assertTrue(checkNotNull(rejected).contains("language pack"))
         val other = checkNotNull(Device.byId(if (id == "nokia-9500") "nokia-9300i" else "nokia-9500"))
         val wrong = RitaFirmware.import(tmp.root, other, files, false,
-            { it.name }, File::inputStream, { error("Unexpected confirmation") }, s80 = true)
+            { it.name }, File::inputStream, { error("Unexpected confirmation") })
         assertTrue(checkNotNull(wrong).contains("another Nokia"))
         assertEquals(id == "nokia-9500", device.camera)
         if (id == "nokia-9300i") {
@@ -133,8 +168,8 @@ class RitaFirmwareTest {
             assertEquals("MMC", device.cardLabel)
         }
         assertNull(RitaFirmware.import(tmp.root, device, files, false,
-            { it.name }, File::inputStream, { error("Unexpected confirmation") }, s80 = true))
-        val set = checkNotNull(RitaFirmware.active(tmp.root, s80 = true))
+            { it.name }, File::inputStream, { error("Unexpected confirmation") }))
+        val set = checkNotNull(RitaFirmware.active(tmp.root, device.cohort))
         assertTrue(set.complete)
         assertEquals(listOf(set.core.path, "--nokia-language", set.language.path, "--nokia-user", set.drive.path),
             set.arguments)

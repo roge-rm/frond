@@ -2856,6 +2856,10 @@ uint32_t cpuArm1136JitKernelStep(ArmCpu* cpu, uint32_t* regs, uint32_t& cpsr, ui
     return clocks;
 }
 
+bool cpuArm1136CallStopAt(const ArmCpu* cpu, uint32_t pc, bool thumb) {
+    return thumb && (pc | 1) == cpu->arm1136CallStop;
+}
+
 static bool cpuArm1136StartBlock(ArmCpu* cpu, uint32_t pc) {
     const auto* line = cpuArm1136RefreshLine(cpu, pc, cpu->T);
     if (!line) return false;
@@ -2873,7 +2877,7 @@ uint32_t cpuPrvCycleArm1136Jit(ArmCpu* cpu, uint32_t cycles) {
         // With SCTLR.L4 set, loading PC must preserve ARM state even for odd addresses.
         if (!(cpu->armv6Status & ARM_SR_E) &&
             !(*cpu->cp15ControlWord & 0x8000) && !cpu->costMemory &&
-            !(pc & (cpu->T ? 1u : 3u)) && cpuArm1136StartBlock(cpu, pc)) {
+            !cpu->ic->arm920ContinuationCount && !(pc & (cpu->T ? 1u : 3u)) && cpuArm1136StartBlock(cpu, pc)) {
             jitArm1136Context(cpu->jit, icacheFetchKey(cpu->ic, cpu->privileged));
             uint32_t cpsr = cpuPrvMaterializeCPSR(cpu);
             int stop;
@@ -2886,6 +2890,8 @@ uint32_t cpuPrvCycleArm1136Jit(ArmCpu* cpu, uint32_t cycles) {
             cpu->T = (cpsr & ARM_SR_T) != 0;
             cpu->armv6Status = (cpu->armv6Status & ~ARM_SR_GE) | (cpsr & ARM_SR_GE);
             if (acc >= cycles || cpu->slowPath) break;
+            // The board gets the call first. If it starts a batch here again the guest's own code runs.
+            if (acc && cpuArm1136CallStopAt(cpu, cpu->regs[REG_NO_PC], cpu->T)) break;
             if (stop == FROND_JIT_COLD || stop == FROND_JIT_TAIL) {
                 // Give cold straight-line code one chance to warm at its start.
                 const bool thumb = cpu->T;
