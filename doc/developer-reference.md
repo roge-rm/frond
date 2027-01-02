@@ -1391,7 +1391,7 @@ In `tools/` unless the name has a folder. Most take `--help`.
 | `packaging/library_list.py` | Writes `libraries.tsv`, the version and origin of every library in a package. The packaging scripts run it. |
 | `packaging/library-sources.py PACKAGE...` | Makes `out/Frond-VERSION-library-sources.tar`, the source of the libraries in those packages whose licences ask for it. `packaging/library-sources.tsv` says which do. Needs python3-yaml, zstd, 7z, unsquashfs and dpkg-deb. |
 | `installer_shims.py` | Finds the installer helpers for the packages, and stops if any are missing. |
-| `guest-channel/` | `frond_channel.h`, for HP 360LX test programs that send markers, log lines and code ranges to Frond. Start Frond with `--guest-channel`. Without it, and on a real 360LX, the calls do nothing. |
+| `guest-channel/` | For HP 360LX test programs, with Frond started with `--guest-channel`. `frond_channel.h` sends markers, log lines, results and code ranges to Frond. Without the option, and on a real 360LX, the calls do nothing. `frond_sh3.asm` has its calls for Microsoft's SH-3 tools. `FrondJobs.exe` starts programs for Frond's `job-launch`, from `FrondJobs.c` (`make ce-jobs`). |
 | `frondbench/` | FrondBench, a Palm benchmark app (`make frondbench`). Its detailed run writes the format in `frondbench-ce/bench.h`. |
 | `frondbench-ce/` | FrondBench for Windows CE on ARM, MIPS and SH-3 (`make frondbench-ce frondbench-ce-mips frondbench-ce-sh3`). The results format is in `bench.h`. |
 | `frondbench-linux/` | FrondBench for the ARM Zaurus models (`make frondbench-linux`), a static program with its own system calls and an `.ipk` of it. Its results are in the same format. |

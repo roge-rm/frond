@@ -609,7 +609,8 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
         const bool hplx = profile->detect == DeviceDetect5::hplxRom;
         if (hplx && (contents.nor.size() != HpLx::romBytes ||
                      (!anySession && !HpLx::firmwareSize(contents.nor.data(), contents.nor.size())) ||
-                     !contents.nand.empty() || !contents.media.empty() ||
+                     !contents.nand.empty() || std::any_of(contents.media.begin(), contents.media.end(),
+                         [](const auto& media) { return media.kind != frondMachine::kindCf; }) ||
                      !contents.memory.empty() || contents.savestate.empty())) {
             cerr << "HP 360LX session requires its ROM and saved machine state" << endl;
             return false;
@@ -5941,6 +5942,10 @@ RevoVariant revoVariant(DeviceType5 device, const SocRevo& soc) {
                     saved = sdlRenderer->SaveFramebuffer(path, blank);
                 });
                 return saved;
+            };
+            commandContext.saveScreen = [&, snapshot](const std::string& path) {
+                bool blank = false;
+                return snapshot(path.c_str(), blank);
             };
 
             // FROND_FRAME_TRACE=FILE: a line per frame handed over: host time, guest time and the host time the

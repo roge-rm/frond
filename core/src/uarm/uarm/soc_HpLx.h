@@ -32,6 +32,8 @@ class SocHpLx final : public SoC {
         return true;
     }
 
+    frondTools::GuestJobs* GuestJobs() override { return machine.guestJobs(); }
+
     void Reset() override;
     void HardReset() override;
     bool Save() override;

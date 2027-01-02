@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <string>
 
+#include "GuestJobs.h"
 #include "Profiler.h"
 
 // The guest channel: a guest program talks to Frond through one reserved instruction, only when a start
@@ -14,6 +15,8 @@ enum class ChannelCall : uint32_t {
     version, cycles, milliseconds, marker, log,
     profileStart, profileStop, profileLap,
     rangeAdd, rangeRetire, rangeRetireSpan, rangeName,
+    jobHello, jobNext, jobText, jobStarted, jobPoll, jobDone,
+    resultBegin, resultData, resultEnd,
     count,
 };
 
@@ -40,7 +43,7 @@ struct ChannelResult {
     uint64_t value{};
 };
 
-inline ChannelResult channelCall(Profiler& profiler, const ChannelHost& host, uint32_t call,
+inline ChannelResult channelCall(Profiler& profiler, GuestJobs& jobs, const ChannelHost& host, uint32_t call,
                                  const std::array<uint32_t, 4>& args) {
     const auto result = [](Profiler::Status status) -> ChannelResult {
         switch (status) {
@@ -61,14 +64,25 @@ inline ChannelResult channelCall(Profiler& profiler, const ChannelHost& host, ui
         return {status, status == ChannelStatus::notPresent ? missing : 0};
     };
     const auto space = [&](uint32_t address) { return host.space(host.context, address); };
+    const auto job = [](const GuestJobs::Answer& answer) -> ChannelResult {
+        return {ChannelStatus::ok, uint64_t(answer.waitMs) << 32 | answer.first};
+    };
+    const auto stored = [](GuestJobs::Status status) {
+        return status == GuestJobs::Status::ok ? ChannelStatus::ok
+             : status == GuestJobs::Status::limit ? ChannelStatus::limit : ChannelStatus::badArgument;
+    };
     std::string string;
     switch (ChannelCall(call)) {
         case ChannelCall::version: return {ChannelStatus::ok, channelVersion};
         case ChannelCall::cycles: return {ChannelStatus::ok, profiler.cycles()};
         case ChannelCall::milliseconds: return {ChannelStatus::ok, profiler.milliseconds()};
-        case ChannelCall::marker: profiler.marker(args[0], args[1]); return {};
+        case ChannelCall::marker:
+            profiler.marker(args[0], args[1]);
+            jobs.marker(args[0]);
+            return {};
         case ChannelCall::log:
             if (const auto read = text(args[0], args[1], channelMaxText, string); read.status != ChannelStatus::ok) return read;
+            jobs.log(string);
             profiler.log(std::move(string));
             return {};
         case ChannelCall::profileStart: {
@@ -90,6 +104,31 @@ inline ChannelResult channelCall(Profiler& profiler, const ChannelHost& host, ui
         case ChannelCall::rangeName:
             if (const auto read = text(args[2], args[3], Profiler::maxName, string); read.status != ChannelStatus::ok) return read;
             return result(profiler.addNamed(string, args[0], args[1], space(args[0])));
+        case ChannelCall::jobHello: {
+            GuestJobs::Answer answer;
+            return jobs.hello(args[0], answer) ? job(answer) : ChannelResult{ChannelStatus::badArgument, 0};
+        }
+        case ChannelCall::jobNext: return job(jobs.next());
+        case ChannelCall::jobText: {
+            std::array<uint8_t, 8> bytes;
+            if (!jobs.text(args[0], args[1], args[2], bytes)) return {ChannelStatus::badArgument, 0};
+            uint64_t value = 0;
+            for (unsigned i = 0; i < bytes.size(); ++i) value |= uint64_t(bytes[i]) << 8 * i;
+            return {ChannelStatus::ok, value};
+        }
+        case ChannelCall::jobStarted: return job(jobs.started(args[0], args[1], args[2]));
+        case ChannelCall::jobPoll: return job(jobs.poll(args[0]));
+        case ChannelCall::jobDone: jobs.done(args[0], args[1], args[2]); return {};
+        case ChannelCall::resultBegin: {
+            uint32_t number = 0;
+            if (const auto read = text(args[0], args[1], Profiler::maxName, string); read.status != ChannelStatus::ok) return read;
+            const auto status = stored(jobs.resultBegin(std::move(string), number));
+            return {status, number};
+        }
+        case ChannelCall::resultData:
+            if (const auto read = text(args[1], args[2], channelMaxText, string); read.status != ChannelStatus::ok) return read;
+            return {stored(jobs.resultData(args[0], string)), 0};
+        case ChannelCall::resultEnd: return {stored(jobs.resultEnd(args[0])), 0};
         default: return {ChannelStatus::unknownCall, 0};
     }
 }

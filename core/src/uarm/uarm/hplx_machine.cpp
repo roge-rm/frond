@@ -840,6 +840,7 @@ bool Machine::write(uint32_t address, unsigned size, uint32_t value) {
     if (size != 1 || !asicRegister(offset)) return false;
     if (offset == debugData) {
         debug.push_back(char(value & 0xff));
+        if (tools) readDebugPort(char(value & 0xff));
     } else {
         asic[offset] = uint8_t(value);
     }

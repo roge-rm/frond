@@ -10,7 +10,7 @@
 #include <vector>
 
 #include "BatteryPower.h"
-#include "guest_tools/Profiler.h"
+#include "guest_tools/GuestJobs.h"
 #include "sh7707_soc.h"
 
 namespace HpLx {
@@ -45,6 +45,8 @@ class Machine {
     // same results and timing. The guest channel's instruction is illegal until it is turned on.
     frondTools::Profiler& profiler();
     void enableGuestChannel();
+    // Programs started from the host, or null with the channel off.
+    frondTools::GuestJobs* guestJobs();
     // A debugger holds the guest from on to off. A profile leaves that host time out.
     void hostPaused(bool on);
     void softReset();
@@ -172,6 +174,7 @@ class Machine {
     Sh7707::Soc::Step plainStep(uint64_t budgetTicks, bool batchClocks);
     Sh7707::Soc::Step observedStep(uint64_t budgetTicks, bool batchClocks);
     void resetTools();
+    void readDebugPort(char value);
     void updateObserving();
     bool read(uint32_t address, unsigned size, uint32_t& value);
     bool write(uint32_t address, unsigned size, uint32_t value);

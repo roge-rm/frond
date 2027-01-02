@@ -16,6 +16,7 @@ SOURCE_CXX = 						\
 	CardImage.cpp 					\
 	CardVolume.cpp 					\
 	CPCrc.cpp 						\
+	guest_tools/GuestJobs.cpp \
 	guest_tools/Profiler.cpp \
 	debug/Debugger.cpp					\
 	RndisHost.cpp					\

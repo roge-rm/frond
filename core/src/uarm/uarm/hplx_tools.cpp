@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cstdio>
 
 #include "guest_tools/GuestChannel.h"
 #include "hplx_machine.h"
@@ -43,6 +44,9 @@ struct Machine::Tools {
           singleStep(machine.singleStep), runnerOn(machine.runnerOn) {}
 
     frondTools::Profiler profiler;
+    frondTools::GuestJobs jobs{profiler};
+    bool channelOn{};
+    std::string debugLine, faultLine;  // From the kernel's debug port
     const bool singleStep, runnerOn;
     std::array<uint64_t, columnCount> bus{};  // This step's transfers, costs in bus cycles
 
@@ -126,7 +130,7 @@ struct Machine::Tools {
             [](void* context, uint32_t address) {
                 return spaceOf(address, static_cast<Machine*>(context)->chip.cpu().mmu().asid());
             }};
-        const auto result = frondTools::channelCall(machine.tools->profiler, host, r[3], {r[4], r[5], r[6], r[7]});
+        const auto result = frondTools::channelCall(machine.tools->profiler, machine.tools->jobs, host, r[3], {r[4], r[5], r[6], r[7]});
         r[0] = uint32_t(result.status);
         r[1] = uint32_t(result.value);
         r[2] = uint32_t(result.value >> 32);
@@ -141,7 +145,41 @@ frondTools::Profiler& Machine::profiler() {
 
 void Machine::enableGuestChannel() {
     profiler();
+    tools->channelOn = true;
     chip.cpu().setHostCall(this, &Tools::call);
+}
+
+frondTools::GuestJobs* Machine::guestJobs() {
+    if (!tools || !tools->channelOn) return nullptr;
+    if (chip.busFault()) tools->jobs.machineStopped();
+    return &tools->jobs;
+}
+
+// Windows CE ends a program that faults without telling anyone who waits for it, but its kernel prints two lines to the
+// debug port first, and only for a fault that no handler took:
+//   Exception 040 Thread=8c7fd248 Proc=2c779bae 'program.exe'
+//   AKY=00000081 PC=000111c0 RA=0001115e TEA=7ffffff0
+// Proc is the process ID. AKY has a bit for each process slot the thread may use.
+void Machine::readDebugPort(char value) {
+    if (!tools->channelOn) return;
+    auto& line = tools->debugLine;
+    if (value != '\n') {
+        if (line.size() < 256) line += value;
+        return;
+    }
+    unsigned code, keys, pc, address, thread, process;
+    int used = 0;
+    constexpr const char* first = "Exception %x Thread=%x Proc=%x '%n";
+    if (sscanf(line.c_str(), first, &code, &thread, &process, &used) == 3 && used) {
+        tools->faultLine = line;
+    } else if (!tools->faultLine.empty() && sscanf(line.c_str(), "AKY=%x PC=%x RA=%*x TEA=%x", &keys, &pc, &address) == 3) {
+        sscanf(tools->faultLine.c_str(), first, &code, &thread, &process, &used);
+        auto name = tools->faultLine.substr(size_t(used));
+        name.resize(std::min(name.find('\''), name.size()));
+        tools->jobs.fault({process, keys, code, pc, address, std::move(name), {}});
+        tools->faultLine.clear();
+    }
+    line.clear();
 }
 
 // Called between steps too, when the control socket ends a window.
@@ -158,7 +196,11 @@ void Machine::hostPaused(bool on) {
 }
 
 void Machine::resetTools() {
-    if (tools) tools->profiler.clearJit();
+    if (!tools) return;
+    tools->profiler.clearJit();
+    tools->jobs.machineReset();
+    tools->debugLine.clear();
+    tools->faultLine.clear();
 }
 
 Sh7707::Soc::Step Machine::observedStep(uint64_t budgetTicks, bool batchClocks) {

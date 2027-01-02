@@ -13,6 +13,9 @@
  * PREF @r15 and FROND_MAGIC in r0. A real SH-3 only prefetches the top of the stack, which changes no register and
  * can't fault. With a channel r0 comes back as the channel's version. Code that uses the word by itself has to ask too.
  *
+ * GCC needs only this file. Other compilers get the same functions from frond_sh3.asm beside it, which SHASM assembles.
+ * The calls that take a name or text read it from your memory: see frond_text_call.
+ *
  * Copyright (c) 2027 Frond contributors
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
@@ -48,7 +51,19 @@ enum frond_call_number {
     FROND_RANGE_ADD = 8,         /* start, length, tag, generation: retires what it overlaps */
     FROND_RANGE_RETIRE = 9,      /* tag, generation */
     FROND_RANGE_RETIRE_SPAN = 10, /* start, length: every range it touches */
-    FROND_RANGE_NAME = 11        /* start, length, name, name length */
+    FROND_RANGE_NAME = 11,       /* start, length, name, name length */
+    /* For a helper that starts programs for the host (tools/guest-channel/FrondJobs.c). The value of hello, next,
+       started and poll is a word and the milliseconds until the helper's next call. */
+    FROND_JOB_HELLO = 12,        /* helper version */
+    FROND_JOB_NEXT = 13,         /* gives a job number, or 0 */
+    FROND_JOB_TEXT = 14,         /* job, field, offset: gives 8 bytes of UTF-8, zeros past the end */
+    FROND_JOB_STARTED = 15,      /* job, process ID, its slot or 0xffffffff: gives an order */
+    FROND_JOB_POLL = 16,         /* job: gives an order */
+    FROND_JOB_DONE = 17,         /* job, outcome, exit or error code */
+    /* A named file of results, kept by Frond for the host. */
+    FROND_RESULT_BEGIN = 18,     /* name, name length: gives its number */
+    FROND_RESULT_DATA = 19,      /* number, data, length up to FROND_MAX_TEXT: adds to it */
+    FROND_RESULT_END = 20        /* number: it is whole */
 };
 
 enum frond_status {
@@ -69,22 +84,48 @@ enum frond_profile_mode {
     FROND_SAMPLED = 2  /* the PC every interval cycles */
 };
 
+enum frond_job {
+    FROND_HELPER_VERSION = 1,
+    FROND_JOB_PROGRAM = 0, FROND_JOB_ARGUMENTS = 1,     /* fields */
+    FROND_JOB_CARRY_ON = 0, FROND_JOB_END = 1,          /* orders */
+    FROND_JOB_EXITED = 0, FROND_JOB_NOT_STARTED = 1,    /* outcomes */
+    FROND_JOB_ENDED = 2, FROND_JOB_STILL_RUNNING = 3    /* at Frond's order */
+};
+
 typedef struct {
     unsigned int status;
     unsigned int low, high;
 } frond_result;
 
+/* In frond_sh3.asm, for compilers without GCC's inline assembly. */
+#ifdef __cplusplus
+extern "C" {
+#endif
+extern unsigned int frond_probe(unsigned int magic);
+extern unsigned int frond_invoke(unsigned int magic, unsigned int call, const unsigned int *args, frond_result *out);
+#ifdef __cplusplus
+}
+#endif
+
 #ifndef FROND_CONSTANTS_ONLY
+
+#if defined(__GNUC__)
+typedef unsigned long long frond_uint64;
+#define FROND_INLINE static __inline__
+#else
+typedef unsigned __int64 frond_uint64;
+#define FROND_INLINE static __inline
+#endif
 
 #if defined(__GNUC__) && defined(__sh__)
 /* The channel's version, or 0 when there is none. Safe on any SH-3. */
-static __inline__ unsigned int frond_version(void) {
+FROND_INLINE unsigned int frond_version(void) {
     register unsigned int r0 __asm__("r0") = FROND_MAGIC;
     __asm__ __volatile__("pref @r15" : "+r"(r0));
     return r0 == FROND_MAGIC ? 0 : r0;
 }
 
-static __inline__ frond_result frond_call(unsigned int call, unsigned int a, unsigned int b, unsigned int c,
+FROND_INLINE frond_result frond_call(unsigned int call, unsigned int a, unsigned int b, unsigned int c,
                                           unsigned int d) {
     frond_result result = {FROND_NO_CHANNEL, 0, 0};
     if (!frond_version()) return result;
@@ -107,6 +148,20 @@ static __inline__ frond_result frond_call(unsigned int call, unsigned int a, uns
     }
     return result;
 }
+#elif defined(SHx) || defined(_SH3_) || defined(__sh__)
+FROND_INLINE unsigned int frond_version(void) { return frond_probe(FROND_MAGIC); }
+
+FROND_INLINE frond_result frond_call(unsigned int call, unsigned int a, unsigned int b, unsigned int c,
+                                     unsigned int d) {
+    unsigned int args[4];
+    frond_result result;
+    args[0] = a;
+    args[1] = b;
+    args[2] = c;
+    args[3] = d;
+    frond_invoke(FROND_MAGIC, call, args, &result);
+    return result;
+}
 #else
 #error "The Frond guest channel has no instruction for this processor yet"
 #endif
@@ -117,7 +172,7 @@ static __inline__ frond_result frond_call(unsigned int call, unsigned int a, uns
 #define FROND_TOUCH(address) ((void)*(volatile const unsigned char *)(address))
 #endif
 
-static __inline__ frond_result frond_text_call(unsigned int call, unsigned int a, unsigned int b, unsigned int c,
+FROND_INLINE frond_result frond_text_call(unsigned int call, unsigned int a, unsigned int b, unsigned int c,
                                                unsigned int d) {
     int tries = 8;
     for (;;) {
@@ -127,37 +182,62 @@ static __inline__ frond_result frond_text_call(unsigned int call, unsigned int a
     }
 }
 
-static __inline__ unsigned int frond_marker(unsigned int id, unsigned int value) {
+FROND_INLINE unsigned int frond_marker(unsigned int id, unsigned int value) {
     return frond_call(FROND_MARKER, id, value, 0, 0).status;
 }
 
-static __inline__ unsigned long long frond_cycles(void) {
+FROND_INLINE frond_uint64 frond_cycles(void) {
     frond_result result = frond_call(FROND_CYCLES, 0, 0, 0, 0);
-    return (unsigned long long)result.high << 32 | result.low;
+    return (frond_uint64)result.high << 32 | result.low;
 }
 
-static __inline__ unsigned int frond_log(const char *text, unsigned int length) {
+FROND_INLINE unsigned int frond_log(const char *text, unsigned int length) {
     return frond_text_call(FROND_LOG, (unsigned int)text, length, 0, 0).status;
 }
 
-static __inline__ unsigned int frond_profile_start(unsigned int mode, unsigned int interval, const char *label,
+FROND_INLINE unsigned int frond_profile_start(unsigned int mode, unsigned int interval, const char *label,
                                                    unsigned int length) {
     return frond_text_call(FROND_PROFILE_START, mode, interval, (unsigned int)label, length).status;
 }
 
-static __inline__ unsigned int frond_profile_stop(void) { return frond_call(FROND_PROFILE_STOP, 0, 0, 0, 0).status; }
+FROND_INLINE unsigned int frond_profile_stop(void) { return frond_call(FROND_PROFILE_STOP, 0, 0, 0, 0).status; }
 
-static __inline__ unsigned int frond_profile_lap(const char *label, unsigned int length) {
+FROND_INLINE unsigned int frond_profile_lap(const char *label, unsigned int length) {
     return frond_text_call(FROND_PROFILE_LAP, (unsigned int)label, length, 0, 0).status;
 }
 
-static __inline__ unsigned int frond_range_add(const void *start, unsigned int length, unsigned int tag,
+FROND_INLINE unsigned int frond_range_add(const void *start, unsigned int length, unsigned int tag,
                                                unsigned int generation) {
     return frond_call(FROND_RANGE_ADD, (unsigned int)start, length, tag, generation).status;
 }
 
-static __inline__ unsigned int frond_range_retire(unsigned int tag, unsigned int generation) {
+FROND_INLINE unsigned int frond_range_retire(unsigned int tag, unsigned int generation) {
     return frond_call(FROND_RANGE_RETIRE, tag, generation, 0, 0).status;
+}
+
+/* Adds up to FROND_MAX_TEXT bytes to the result with this number. */
+FROND_INLINE frond_result frond_result_part(unsigned int number, const void *data, unsigned int length) {
+    int tries = 8;
+    for (;;) {
+        frond_result result = frond_call(FROND_RESULT_DATA, number, (unsigned int)data, length, 0);
+        if (result.status != FROND_NOT_PRESENT || !tries--) return result;
+        FROND_TOUCH(result.low);
+    }
+}
+
+/* Sends a whole result under a name of visible characters, with no spaces, quotes or backslashes. */
+FROND_INLINE unsigned int frond_send_result(const char *name, unsigned int name_length, const void *data,
+                                            unsigned int length) {
+    const char *from = (const char *)data;
+    frond_result result = frond_text_call(FROND_RESULT_BEGIN, (unsigned int)name, name_length, 0, 0);
+    unsigned int number = result.low;
+    while (result.status == FROND_OK && length) {
+        unsigned int part = length < FROND_MAX_TEXT ? length : FROND_MAX_TEXT;
+        result = frond_result_part(number, from, part);
+        from += part;
+        length -= part;
+    }
+    return result.status == FROND_OK ? frond_call(FROND_RESULT_END, number, 0, 0, 0).status : result.status;
 }
 
 #endif /* FROND_CONSTANTS_ONLY */

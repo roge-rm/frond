@@ -1,0 +1,138 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <deque>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "Profiler.h"
+
+// Programs started in the guest from the host. A helper in the guest asks the guest channel for a job, runs it and
+// reports how it ended, and this keeps the jobs, their results and the time limits. Nothing here knows the CPU or the
+// OS: the helper does the OS's part, and the machine reports faults and resets.
+// Everything runs on the emulation thread.
+namespace frondTools {
+
+class GuestJobs {
+   public:
+    static constexpr uint32_t helperVersion = 1;
+    static constexpr size_t maxProgram = 259, maxArguments = 1023, maxConditionText = 255, maxPath = 4095;
+    static constexpr size_t maxJobs = 256, maxResults = 1024, maxResult = 4u << 20, maxResultBytes = 32u << 20;
+    static constexpr uint32_t idleWaitMs = 250;    // Between a helper's questions with nothing to do
+    static constexpr uint64_t answerMs = 10000;    // A helper is late after this, on top of its wait
+    static constexpr uint64_t maxTimeMs = 7 * 86400000ull;
+
+    enum class State { queued, starting, running, exited, fault, timeout, killed, failed, lost };
+    enum class Outcome : uint32_t { exited, notStarted, ended, stillRunning, count };
+    enum class Field : uint32_t { program, arguments, count };
+    enum class Action : uint32_t { carryOn, end };
+    enum class Status { ok, argument, limit };
+
+    explicit GuestJobs(Profiler& profiler) : profiler(profiler) {}
+
+    // The guest's calls.
+    struct Answer {
+        uint32_t first{}, waitMs{};  // A job number or an Action, and how long until the helper's next call
+    };
+    bool hello(uint32_t version, Answer& answer);  // A helper started. It runs nothing yet.
+    Answer next();
+    bool text(uint32_t job, uint32_t field, uint32_t offset, std::array<uint8_t, 8>& bytes) const;  // Zeros past the end
+    // process is the OS's number for it and slot the address space it's in, if the OS has those. A fault the machine
+    // reports is matched with them.
+    Answer started(uint32_t job, uint32_t process, uint32_t slot);
+    Answer poll(uint32_t job);
+    void done(uint32_t job, uint32_t outcome, uint32_t code);
+    Status resultBegin(std::string name, uint32_t& number);
+    Status resultData(uint32_t number, std::string_view data);
+    Status resultEnd(uint32_t number);
+    void marker(uint32_t id);
+    void log(std::string_view text);
+
+    // The machine's side. A fault is one no program handled, which ends the process.
+    struct Fault {
+        uint32_t process{}, slots{};  // Where it happened, and a bit for each slot its thread works for
+        uint32_t code{}, pc{}, address{};
+        std::string name;  // As the OS names the process
+        Profiler::Moment at;
+    };
+    void fault(Fault fault);
+    void machineReset();
+    void machineStopped();
+
+    // The host's side. service() is for the time limits and is cheap, so call it often.
+    void service();
+    bool settled(uint32_t job) const;  // Ended, or its condition came true and nobody killed it since
+    // A file the screen should be saved to now, or null. Answer with screenTaken().
+    const std::string* screenWanted() const { return wantScreen ? &jobs.back().screen : nullptr; }
+    void screenTaken(bool saved);
+
+    struct Reply : Profiler::Reply {
+        uint32_t waitFor{};  // Answer with state() once this job is settled instead
+    };
+    Reply command(const std::string& name, const std::string& argument);
+    Reply state(uint32_t job) const;
+
+   private:
+    struct Condition {
+        enum class Kind { none, marker, log } kind{};
+        uint32_t marker{};
+        std::string text;
+        uint64_t hit = 1;
+    };
+    struct Job {
+        uint32_t id{};
+        State state{};
+        std::string program, arguments, label, screen, reason;
+        uint64_t limitMs = 300000, startMs = 60000;
+        uint32_t pollMs = 1000;
+        std::optional<ProfileOptions> profile;
+        std::string profileState;
+        unsigned window{};
+        Condition until;
+        std::optional<Profiler::Moment> reached;
+        Profiler::Moment queued, ended;
+        std::optional<Profiler::Moment> launched;
+        uint64_t queuedMs{}, launchedMs{};
+        uint64_t firstEvent{}, lastEvent{};
+        uint32_t process{}, slot = UINT32_MAX, code{};
+        bool hasCode{}, killAsked{}, killSent{}, leftRunning{}, overTime{};
+        std::optional<Fault> fault;
+        enum class Screen { none, saved, failed } screenState{};
+    };
+    struct Result {
+        uint32_t number{}, job{};
+        uint64_t event{};
+        std::string name, data;
+        Profiler::Moment begun, ended;
+        bool open = true, complete{};
+    };
+
+    Profiler& profiler;
+    std::deque<Job> jobs;  // Only the last can still be going
+    std::deque<Result> results;
+    size_t resultBytes{};
+    uint32_t nextJob = 1, nextResult = 1;
+    std::optional<uint64_t> heardMs;  // The helper's last call
+    uint32_t promisedMs{};            // and how long it was told to wait after it
+    bool wantScreen{};
+
+    uint64_t now() const { return profiler.milliseconds(); }
+    Job* active();
+    const Job* find(uint32_t id) const;
+    Result* openResult(uint32_t number);
+    Answer answer(uint32_t first, uint64_t waitMs);
+    Answer orders(Job& job);
+    bool launched(const Job& job) const { return job.state == State::starting || job.state == State::running; }
+    bool over(const Job& job) const;
+    void askScreen(Job& job);
+    void end(Job& job, State state, std::string reason, bool guest);
+    void reach(Job& job);
+    Reply launch(const std::string& argument);
+    std::optional<uint64_t> since(const std::string& text) const;
+    std::string line(const Job& job) const;
+};
+
+}  // namespace frondTools

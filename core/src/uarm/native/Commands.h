@@ -82,6 +82,8 @@ namespace commands {
         // The Zodiac before its first window: speed-state gives "- MIPS" so the unit doesn't change once it has one.
         bool speedPending{false};
         bool testPalmWifi{false};
+        // Saves the screen as a PNG, as a replay snapshot does. Unset without a renderer.
+        std::function<bool(const std::string& path)> saveScreen{};
     };
 
     // The input replay's clock in us: guest time under --emulated-time, else host time. A reset

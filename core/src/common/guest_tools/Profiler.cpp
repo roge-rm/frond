@@ -10,6 +10,8 @@
 #include <sstream>
 #include <tuple>
 
+#include "ToolText.h"
+
 #ifdef __linux__
 #include <link.h>
 
@@ -64,26 +66,6 @@ std::string buildId() {
     return text;
 }
 
-// Guest text can hold any byte: one above 0x7f is written as its Latin-1 character.
-std::string escaped(const std::string& text) {
-    std::string out;
-    for (const char value : text) {
-        const auto byte = uint8_t(value);
-        if (byte == '"' || byte == '\\') (out += '\\') += value;
-        else if (byte == '\n') out += "\\n";
-        else if (byte == '\r') out += "\\r";
-        else if (byte == '\t') out += "\\t";
-        else if (byte < 0x20 || byte > 0x7e) {
-            char code[8];
-            std::snprintf(code, sizeof(code), "\\u%04x", byte);
-            out += code;
-        } else out += value;
-    }
-    return out;
-}
-
-std::string quoted(const std::string& text) { return '"' + escaped(text) + '"'; }
-
 // CSV doubles its quotes. Line breaks are escaped first, so every record stays on one line.
 std::string csvText(const std::string& text) {
     std::string out = "\"";
@@ -93,35 +75,6 @@ std::string csvText(const std::string& text) {
         else out += value;
     }
     return out + '"';
-}
-
-std::string hex(uint32_t value) {
-    char text[12];
-    std::snprintf(text, sizeof(text), "0x%08x", value);
-    return text;
-}
-
-bool number(const std::string& text, uint64_t& value, uint64_t limit = UINT64_MAX, bool hexOnly = false) {
-    std::string digits = text;
-    unsigned base = hexOnly ? 16 : 10;
-    if (digits.size() > 2 && digits[0] == '0' && (digits[1] == 'x' || digits[1] == 'X')) {
-        digits.erase(0, 2);
-        base = 16;
-    }
-    if (digits.empty() || digits.size() > 20) return false;
-    uint64_t result = 0;
-    for (const char digit : digits) {
-        unsigned part;
-        if (digit >= '0' && digit <= '9') part = unsigned(digit - '0');
-        else if (digit >= 'a' && digit <= 'f') part = unsigned(digit - 'a') + 10;
-        else if (digit >= 'A' && digit <= 'F') part = unsigned(digit - 'A') + 10;
-        else return false;
-        if (part >= base || result > (UINT64_MAX - part) / base) return false;
-        result = result * base + part;
-    }
-    if (result > limit) return false;
-    value = result;
-    return true;
 }
 
 // marker:ID[#HIT] or pc:HEX[@SPACE][/ISA][#HIT]
@@ -153,10 +106,6 @@ bool parseTrigger(std::string text, ProfileTrigger& trigger, bool thumb) {
     if (!number(text, value, UINT32_MAX, trigger.kind == ProfileTrigger::Kind::pc)) return false;
     trigger.value = uint32_t(value);
     return true;
-}
-
-const char* modeName(ProfileMode mode) {
-    return mode == ProfileMode::every ? "every" : mode == ProfileMode::ranges ? "ranges" : "sampled";
 }
 
 const char* isaName(Isa isa) { return isa == Isa::arm ? "arm" : isa == Isa::thumb ? "thumb" : ""; }
@@ -1046,6 +995,12 @@ std::string Profiler::state() const {
     return text.str();
 }
 
+std::optional<uint64_t> Profiler::lastMarker(uint32_t id) const {
+    for (auto event = eventList.rbegin(); event != eventList.rend(); ++event)
+        if (!event->text && event->id == id) return event->sequence;
+    return {};
+}
+
 std::string Profiler::events(uint64_t from) const {
     constexpr size_t limit = 12000;
     std::string lines;
@@ -1085,9 +1040,7 @@ Profiler::Reply Profiler::command(const std::string& name, const std::string& ar
             const auto equals = word.find('=');
             const auto key = word.substr(0, equals), text = equals == word.npos ? "" : word.substr(equals + 1);
             if (key == "label" && !text.empty()) next.label = text;
-            else if (key == "mode" && text == "every") next.mode = ProfileMode::every;
-            else if (key == "mode" && text == "ranges") next.mode = ProfileMode::ranges;
-            else if (key == "mode" && text == "sampled") next.mode = ProfileMode::sampled;
+            else if (key == "mode" && parseMode(text, next.mode)) continue;
             else if (key == "interval" && number(text, value)) next.interval = value;
             else if (key == "length" && number(text, value)) next.length = value;
             else if (key == "repeat" && number(text, value)) next.repeat = value;

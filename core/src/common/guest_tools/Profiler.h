@@ -168,7 +168,11 @@ class Profiler {
     void writeCsv(std::ostream& out) const;
     std::string state() const;
     std::string events(uint64_t from) const;
+    uint64_t nextEventNumber() const { return nextEvent; }
+    std::optional<uint64_t> lastMarker(uint32_t id) const;  // Its event number
+    unsigned nextWindow() const { return windows + 1; }
     uint64_t cycles() const { return now() / target.unitsPerCycle; }
+    uint64_t cyclesOf(const Moment& moment) const { return moment.units / target.unitsPerCycle; }
     uint64_t milliseconds() const { return target.nanoseconds(target.context) / 1000000; }
     Moment moment() const { return {now(), target.nanoseconds(target.context), target.instructions(target.context)}; }
     // Host time from on to off isn't counted in an open window.

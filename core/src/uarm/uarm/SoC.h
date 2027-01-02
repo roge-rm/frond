@@ -25,7 +25,7 @@
 #include "savestate/Savestate.h"
 #include "sdcard.h"
 
-namespace frondTools { class Profiler; }
+namespace frondTools { class Profiler; class GuestJobs; }
 struct ArmRam;
 class HostUartPort;
 class HostInfraredPort;
@@ -67,6 +67,8 @@ class SoC {
     virtual frondTools::Profiler* GuestProfiler() { return nullptr; }
     // Lets guest programs call Frond (tools/guest-channel). False where the CPU has no instruction for it.
     virtual bool EnableGuestChannel() { return false; }
+    // Programs a helper in the guest runs for the host, or null without the channel.
+    virtual frondTools::GuestJobs* GuestJobs() { return nullptr; }
     // The battery setting (machine setting, never saved with the session); see BatteryPower.h. Runs on the SoC's
     // thread. False where the board has no battery input modelled yet, which keeps its fixed full battery.
     virtual bool BatterySupported() const { return false; }
