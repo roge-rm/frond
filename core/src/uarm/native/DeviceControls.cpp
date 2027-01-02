@@ -5503,9 +5503,9 @@ class OutlineTile {
 };
 
 // Paints a bar drawn from traced keys. The bar at rest is kept for each of the last three canvases, a strip and the
-// columns either side of the screen, so a press only paints the held keys' patches again. paint draws the whole bar for the keys it's given,
-// in one of a style's variants (its keyboard lit). shift is how far right of the strip's units a bar centres itself,
-// and lidTop how far above the strip's units the lid keys' start.
+// columns either side of the screen, so a press only paints the held keys' patches again. paint draws the whole bar
+// for the keys it's given, in one of a style's variants (its keyboard lit). shift is how far right of the strip's
+// units a bar centres itself, and lidTop how far above the strip's units the lid keys start.
 template <class Paint>
 void paintTraced(Canvas& canvas, const DeviceControlProfile& profile, const TracedKeys& t, DeviceKeyMask pressed, Paint paint, int variant=0, float shift=0, float lidTop=0) {
     struct Rest {
@@ -15806,7 +15806,6 @@ static void paintS60Turned(Canvas& canvas,DeviceControlStyle upright,DeviceKeyMa
         canvas.pixels[size_t(y)*canvas.w+x]=art.pixels[size_t(x)*art.w+art.w-1-y];
 }
 
-// The music keys an N95 slides out at the other end.
 // A BlackBerry's or a Hiptop's body, wheel and keys, for the strip and for the columns beside the screen above it.
 struct MessengerPainter {
     Canvas& canvas;
@@ -16065,6 +16064,7 @@ void paintMessenger(Canvas& canvas,const DeviceControlProfile& profile,DeviceKey
     },0,0,messengerLayout(profile.style)->screen);
 }
 
+// The music keys an N95 slides out at the other end.
 static void paintN95Media(Canvas& canvas,const DeviceControlProfile& p,DeviceKeyMask pressed) {
     const bool black=p.style==DeviceControlStyle::nokiaN95BlackMedia;
     const S60Brush b{canvas,p,*tracedKeys(p.style),pressed,{1,0,0,0,1,0}};
