@@ -1592,6 +1592,7 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
         model.readUsbHost()
         model.readCradle()
         model.readSyncPorts()
+        model.readNokiaMmc()
         model.readHpCards()
         onDispose { model.stopBluetoothRefresh() }
     }
@@ -1606,23 +1607,22 @@ private fun ConnectionsSheet(model: RunningModel, state: RunningBarState, action
             if (uri != null) { actions.closeSheet(); model.nokiaPcBackup(uri) }
         }
         SheetAction("Back up over PC Link…", enabled = model.busy == null) { backup.launch("Nokia.zip") }
-        if (!device.nokiaGeosMmc) {
-            var restoreFile by rememberSaveable { mutableStateOf<android.net.Uri?>(null) }
-            val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> restoreFile = uri }
-            SheetAction("Restore over PC Link…", enabled = model.busy == null) { restore.launch(arrayOf("*/*")) }
-            restoreFile?.let { uri ->
-                AlertDialog(
-                    onDismissRequest = { restoreFile = null },
-                    title = { Text("Restore Nokia") },
-                    text = { Text("Replace the selected data on the Nokia with data from this backup?") },
-                    confirmButton = { TextButton(onClick = {
-                        restoreFile = null
-                        actions.closeSheet()
-                        model.nokiaPcRestore(uri)
-                    }) { Text("Restore") } },
-                    dismissButton = { TextButton(onClick = { restoreFile = null }) { Text("Cancel") } },
-                )
-            }
+        var restoreFile by rememberSaveable { mutableStateOf<android.net.Uri?>(null) }
+        val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> restoreFile = uri }
+        SheetAction("Restore over PC Link…", enabled = model.busy == null &&
+            RunningModel.nokiaRestoreAvailable(device, model.state)) { restore.launch(arrayOf("*/*")) }
+        restoreFile?.let { uri ->
+            AlertDialog(
+                onDismissRequest = { restoreFile = null },
+                title = { Text("Restore Nokia") },
+                text = { Text("Replace the selected data on the Nokia with data from this backup?") },
+                confirmButton = { TextButton(onClick = {
+                    restoreFile = null
+                    actions.closeSheet()
+                    model.nokiaPcRestore(uri)
+                }) { Text("Restore") } },
+                dismissButton = { TextButton(onClick = { restoreFile = null }) { Text("Cancel") } },
+            )
         }
         SheetAction("Share a file over PC Link…", enabled = model.busy == null) { pick.launch(arrayOf("*/*")) }
         SheetAction("Disconnect PC Link file share", enabled = model.busy == null) { model.nokiaPcLink() }

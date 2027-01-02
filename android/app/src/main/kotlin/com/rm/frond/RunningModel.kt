@@ -2661,6 +2661,9 @@ class RunningModel(
     }
 
     companion object {
+        internal fun nokiaRestoreAvailable(device: Device, state: SdCard.State): Boolean =
+            device.nokiaGeos && (!device.nokiaGeosMmc || state == SdCard.State.NONE)
+
         // The core link the saved Network mode has gone onto.
         private var networkAppliedLink: java.lang.ref.WeakReference<ControlLink>? = null
 
@@ -2942,10 +2945,20 @@ class RunningModel(
     var nokiaPcRestoreBusy by mutableStateOf(false)
         private set
 
+    // The 9110 MMC is attached at startup, outside the card library.
+    fun readNokiaMmc() {
+        val channel = link ?: return
+        if (!device.nokiaGeosMmc || waitingForGdb) return
+        activity.lifecycleScope.launch {
+            val reply = withContext(Dispatchers.IO) { channel.request("sd-state", timeoutSeconds = 5) }
+            state = if (reply.ok) SdCard.parseState(reply.message, false) else SdCard.State.UNKNOWN
+        }
+    }
+
     fun nokiaPcRestore(uri: Uri) {
         val channel = link ?: return
         val cancelled = java.util.concurrent.atomic.AtomicBoolean()
-        if (!device.nokiaGeos || device.nokiaGeosMmc || waiting() ||
+        if (!nokiaRestoreAvailable(device, state) || waiting() ||
             !beginLinkJob("Nokia PC Link restore") { cancelled.set(true) }) return
         nokiaPcRestoreBusy = true
         activity.lifecycleScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
