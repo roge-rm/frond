@@ -140,6 +140,7 @@ struct SyncMlServer::Session {
     std::map<std::pair<int, int>, size_t> commands;  // our message and command numbers to a write
     std::map<std::pair<int, int>, std::string> alerts;  // and to the database an Alert was for
     bool merged{false}, opened{false}, ended{false};
+    bool left{false};  // a store it was for was left out
     size_t maxMessage{0};
     SyncMlResult result;
 
@@ -971,6 +972,21 @@ void SyncMlServer::Stop() {
     }
 }
 
+void SyncMlServer::Leave(const std::string& name, const std::string& why) {
+    const bool again = !result.left.emplace(name, why).second;
+    const auto its = scope + "/syncml/" + name;
+    if (const auto full = Session::NextIsFull(profile, deviceKey, its); !full.empty()) result.compareAll[name] = full;
+    if (!again) Session::LeftOut(profile, deviceKey, its, name, choices, result);
+}
+
+void SyncMlServer::LeaveRest(const std::string& why) {
+    Stop();
+    for (const auto& store : stores)
+        if (!Finished(store.name) && !result.left.count(store.name)) Leave(store.name, why);
+}
+
+bool SyncMlServer::Writing() const { return session && session->merged && session->sent; }
+
 bool SyncMlServer::Wanted(SyncProfile& profile, const std::string& deviceKey, const SyncMlStore& store) {
     return std::any_of(store.kinds.begin(), store.kinds.end(),
                        [&](PimKind kind) { return profile.GetPimAction(deviceKey, kind) != PimAction::skip; });
@@ -1058,18 +1074,16 @@ std::string SyncMlServer::Handle(const std::string& request) {
         };
         // Before the merge only, as the writes point to their stores.
         const auto leave = [&](const std::string& name, const std::string& why) {
-            const bool again = !result.left.emplace(name, why).second;  // first, as why can be the store's own
+            Leave(name, why);  // first, as why can be the store's own
             s.stores.erase(name);
-            const auto its = scope + "/syncml/" + name;
-            if (const auto full = Session::NextIsFull(profile, deviceKey, its); !full.empty()) result.compareAll[name] = full;
-            if (!again) Session::LeftOut(profile, deviceKey, its, name, choices, result);
+            s.left = true;
         };
         const auto refused = [](const std::string& code) { return "The phone refused it (" + code + ")."; };
 
         // 508 to the Alerts that asked for the sync: the phone doesn't know what it had before.
         std::set<std::string> forgot;
         for (const auto& c : body->children)
-            if (uint32_t number; separateStores && reply == 1 && c.name == "Status" && c.Text("Cmd") == "Alert" &&
+            if (uint32_t number; separateStores && !ownSessions && reply == 1 && c.name == "Status" && c.Text("Cmd") == "Alert" &&
                                  c.Text("Data") == "508" &&
                                  c.Text("MsgRef") == "1" && ParseId(c.Text("CmdRef"), number) && number && number <= stores.size())
                 forgot.insert(stores[number - 1].name);
@@ -1105,6 +1119,7 @@ std::string SyncMlServer::Handle(const std::string& request) {
                 const auto* info = find(target);
                 if (!info || (code != "200" && code != "201") || s.merged || result.left.count(info->name)) {
                     status(ref, c.name, info ? 406 : 404, target, source);
+                    if (info && result.left.count(info->name)) s.left = true;
                     if (info && separateStores && !s.merged) leave(info->name, "The phone asked for another type of sync (" + code + ").");
                     continue;
                 }
@@ -1214,7 +1229,7 @@ std::string SyncMlServer::Handle(const std::string& request) {
                     throw SyncMlRefusal("The phone refused the sync (" + std::to_string(code) + ").");
                 if (c.Text("Cmd") == "Alert" && code >= 400) {
                     // The first message answers the Alerts that asked for the sync, one for each store in order.
-                    if (separateStores && reply == 1) {
+                    if (separateStores && !ownSessions && reply == 1) {
                         if (message == 1 && number && number <= stores.size() && code != 508) leave(stores[number - 1].name, refused(c.Text("Data")));
                         continue;
                     }
@@ -1259,7 +1274,9 @@ std::string SyncMlServer::Handle(const std::string& request) {
                 if (separateStores) {
                     for (const auto& store : stores) {
                         const auto at = s.stores.find(store.name);
-                        if (at == s.stores.end()) leave(store.name, "The phone didn't offer it.");
+                        if (at == s.stores.end()) {
+                            if (!ownSessions) leave(store.name, "The phone didn't offer it.");
+                        }
                         else if (!at->second.synced) leave(store.name, "The phone ended the sync without sending it.");
                         else if (!at->second.bad.empty()) leave(store.name, at->second.bad);
                         // A phone can give the whole number once, or that of each message.
@@ -1267,10 +1284,14 @@ std::string SyncMlServer::Handle(const std::string& request) {
                                  at->second.announcedSum != at->second.received)
                             leave(store.name, "The phone didn't send as many items as it said.");
                     }
-                    if (s.stores.empty()) throw SyncMlRefusal("The phone didn't sync any of the stores.");
+                    if (s.stores.empty() && !ownSessions) throw SyncMlRefusal("The phone didn't sync any of the stores.");
                 }
-                if (s.stores.empty()) throw std::runtime_error("The phone asked to sync something Frond doesn't know.");
-                s.MergeAll(decisions);
+                if (s.stores.empty() && ownSessions && s.left) {
+                    s.ended = true;
+                } else {
+                    if (s.stores.empty()) throw std::runtime_error("The phone asked to sync something Frond doesn't know.");
+                    s.MergeAll(decisions);
+                }
             }
         } else if (s.sent == s.writes.size()) {
             if (last) {

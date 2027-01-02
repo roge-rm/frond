@@ -693,7 +693,7 @@ class DesktopControl {
         }
         // The phone takes a few seconds to register once the cable is in.
         void WaitForLink() {
-            for (int i = 0; i < 30 * 200 && !rita.PcLink()->MRouterRegistered(); ++i) Pump();
+            for (int i = 0; i < 30 * 200 && !rita.PcLink()->Registered(); ++i) Pump();
         }
         // The event is the kind, then the text and each item in hex, with 1 or 0 before an item that is on or off. The
         // answer is "no", or "yes" with the item chosen or a 1 or 0 for each.
@@ -801,7 +801,7 @@ class DesktopControl {
                                                       msCtrlrInserted(rita->GetMemoryStick())};
         if (command == "phone-backups") {
             // Only reads the profile's folder.
-            frondNet::SlirpIp none(nullptr, 1500, frondNet::SlirpIp::Mode::mRouter);
+            frondNet::MRouterNetwork none;
             std::string text;
             for (const auto& name : frondSync::PhoneBackup(none, options, {}, {}, {}).List()) text += encode(name) + '\n';
             return {true, "backups", text};

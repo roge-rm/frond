@@ -15,7 +15,7 @@
 #include "p900_machine.h"
 #include "mmiodev_MemoryStickController.h"
 #include "MemoryStickCard.h"
-#include "net/SlirpIp.h"
+#include "net/MRouterNetwork.h"
 #include "radio/MmsService.h"
 
 class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickSlot {
@@ -157,11 +157,7 @@ class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickS
             pcLink.reset();
             return true;
         }
-        auto network = std::make_unique<frondNet::SlirpIp>(nullptr, 1500, frondNet::SlirpIp::Mode::mRouter);
-        if (!network->Valid()) {
-            why = "Could not start the PC link network.";
-            return false;
-        }
+        auto network = std::make_unique<frondNet::MRouterNetwork>();
         if (!machine->connectMRouter(*network, true)) {
             why = "The connector is in use.";
             return false;
@@ -172,9 +168,9 @@ class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickS
     }
     const char* PcLinkState() const {
         if (!pcLink) return "off";
-        return pcLink->MRouterRegistered() ? "connected" : "waiting";
+        return pcLink->Registered() ? "connected" : "waiting";
     }
-    frondNet::SlirpIp* PcLink() { return pcLink.get(); }
+    frondNet::MRouterNetwork* PcLink() { return pcLink.get(); }
     bool& PcUploadsChecked(char drive) { return pcUploadsChecked[drive - 'A']; }
 
     RitaBoard::Flip Flip() const { return machine->hardware().flipState(); }
@@ -280,7 +276,7 @@ class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickS
         pcUploadsChecked.fill(false);
         if (pcLink) {
             pcLink->Reset();
-            if (!pcLink->Valid() || !machine->connectMRouter(*pcLink, true)) pcLink.reset();
+            if (!machine->connectMRouter(*pcLink, true)) pcLink.reset();
         }
         if (infraredHooks.read) Infrared().SetHooks(&infraredHooks);
         penHeld = false;
@@ -399,7 +395,7 @@ class RitaSoc final : public SoC, private HostInfraredPort, private MemoryStickS
     P900Machine::Engine engine;
     // The session's firmware field holds the merged core followed by the factory C: image.
     std::vector<uint8_t> firmware, saved;
-    std::unique_ptr<frondNet::SlirpIp> pcLink;
+    std::unique_ptr<frondNet::MRouterNetwork> pcLink;
     std::shared_ptr<frondRadio::MessagingRouter> messaging;
     std::shared_ptr<frondRadio::MmsService> messagingMms;
     std::string messagingNumber;

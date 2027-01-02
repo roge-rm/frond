@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "SyncMl.h"
 #include "net/MRouterFiles.h"
 
 namespace frondSync {
@@ -32,8 +33,24 @@ class ConSvr {
 
     explicit ConSvr(frondNet::mRouterFiles::Stream& stream) : stream(stream) { Expect(hello, Word(1)); }
 
-    // Makes the phone's profile of this name match, and gives its ID.
-    uint32_t Prepare(const std::string& name, const std::string& uri, const std::vector<Task>& tasks) {
+    // What the phone can sync, each with its own name. Changes nothing.
+    struct Adapter {
+        uint32_t id{0};
+        std::string name;
+    };
+    std::vector<Adapter> Adapters() {
+        const auto data = Expect(adapters, {});
+        std::vector<Adapter> out;
+        for (Reader in{data}; in.More();) {
+            const auto id = in.Word();
+            out.push_back({id, in.Text()});
+        }
+        return out;
+    }
+
+    // Makes the phone's profile of this name match, and gives its ID. One that has another address or other databases is
+    // replaced, or refused if replace is off.
+    uint32_t Prepare(const std::string& name, const std::string& uri, const std::vector<Task>& tasks, bool replace = true) {
         const auto id = Find(name);
         if (id) {
             auto profile = Read(id, name);
@@ -48,6 +65,7 @@ class ConSvr {
                 if (changed) Expect(update, profile.raw);
                 return id;
             }
+            if (!replace) throw SyncMlRefusal("The phone already has other Remote sync settings called " + name + ".");
             Expect(remove, Named(id, name));
         }
         auto payload = Word(0);
@@ -57,14 +75,11 @@ class ConSvr {
         Add(payload, httpTransport);
         Add(payload, std::string("HTTP"));
         // The P800's Remote sync closes with an error when a task's names aren't its adapter's own.
-        const auto offered = Expect(adapters, {});
+        const auto offered = Adapters();
         for (const auto& task : tasks) {
             std::string adapter;
-            for (Reader in{offered}; adapter.empty() && in.More();) {
-                const auto id = in.Word();
-                const auto text = in.Text();
-                if (id == task.adapter) adapter = text;
-            }
+            for (const auto& o : offered)
+                if (adapter.empty() && o.id == task.adapter) adapter = o.name;
             if (adapter.empty()) throw std::runtime_error("The phone can't sync " + task.name + ".");
             Add(payload, 0);
             Add(payload, adapter);

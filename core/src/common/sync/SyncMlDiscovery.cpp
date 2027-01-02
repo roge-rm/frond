@@ -181,4 +181,37 @@ void DiscoverStoresByStartingSync(ObexClient& client, const SyncMlDiscovery& req
     client.Finish();
 }
 
+void LearnFromSyncMl(const std::string& message, const std::vector<SyncMlStore>& stores, PhoneIdentity& phone) {
+    SyncMlNode root;
+    std::string error;
+    if (!ParseSyncMlXml(message, root, error)) return;
+    const auto* body = root.Find("SyncBody");
+    if (!body) return;
+    SyncMlDiscovery request;
+    request.stores.clear();
+    for (const auto& s : stores) request.stores.push_back({s.name, s.type});
+    bool refused = false;
+    try {
+        ReadMessage(*body, request, false, phone, refused);
+    } catch (const std::exception&) {
+        return;  // the phone refused the sync, which the server tells
+    }
+    // A store that was listed before the phone asked to sync it is there twice now.
+    auto& list = phone.can.storeList;
+    for (size_t i = 0; i < list.size();) {
+        const auto one = list[i];
+        const auto two = std::find_if(list.begin(), list.end(), [&](const PhoneStore& s) { return !s.asked.empty() && Bare(s.name) == Bare(one.name); });
+        if (!one.asked.empty() || one.name.empty() || two == list.end()) {
+            ++i;
+            continue;
+        }
+        if (two->formats == Known::unknown) {
+            const auto asked = two->asked;
+            *two = one;
+            two->asked = asked;
+        }
+        list.erase(list.begin() + std::ptrdiff_t(i));
+    }
+}
+
 }  // namespace frondSync

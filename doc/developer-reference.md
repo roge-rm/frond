@@ -589,6 +589,8 @@ A deletion on the phone leaves the profile's record alone until `PhonePimSetup::
 
 Give `deviceKey` the result of `PhonePairingKey` for the phone's device ID or its serial, and use the same one every time. If both are empty, make up a key for each phone the user adds. Don't use the model name.
 
+A P800, P900 or P910i on its desk stand or cable uses an `MRouterLink` from `core/src/common/sync` in place of the `ObexLink`. Open the serial port with 8N1, RTS/CTS flow control and DTR on. The speed of a real phone isn't confirmed yet, so make it a setting. On the phone, turn on **Control panel → Connections → Cable → PC connect**. `MRouterClient::Connect` waits for the phone and `IdentifyMRouter` lists its services and stores. Both only read, but the phone writes files of its own when it connects. Then make a `PhonePimSession` with the client. Every sync adds settings with the name in `PhonePimSetup::remoteSync` to the phone's Remote sync, also a receive-only one. The phone only says its model, ID and formats during a sync, so keep `Phone()` from the first one and pass it to later sessions. Make up a `deviceKey` for each phone, as the P900's ID is too short for `PhonePairingKey`. Until then all stores are receive only. Call `Serve` while the connection is idle and `Close` at the end.
+
 ### Nokia 9300
 
 Pass the stock `.c01` file with `--device nokia-9300` for 05.22, or `--device nokia-9300i` or `--device nokia-9500` with the model’s own 06.27 set. Supply the matching flash files with `--nokia-language FILE` and `--nokia-user FILE`. Saved machines include the firmware.

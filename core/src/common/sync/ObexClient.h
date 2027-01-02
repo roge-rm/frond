@@ -88,6 +88,19 @@ struct ObexLinkError : std::runtime_error {
     const ObexLink::Status status;
 };
 
+// Throws unless the link's call is done.
+inline void CheckLink(const ObexLink::Transfer& result) {
+    const char* text = "The phone link failed.";
+    switch (result.status) {
+        case ObexLink::Status::done: return;
+        case ObexLink::Status::timeout: text = "The phone stopped answering."; break;
+        case ObexLink::Status::cancelled: text = "Cancelled."; break;
+        case ObexLink::Status::disconnected: text = "The phone was disconnected."; break;
+        case ObexLink::Status::failed: break;
+    }
+    throw ObexLinkError(result.status, result.error.empty() ? text : result.error);
+}
+
 // The phone answered a request with something other than success.
 struct ObexRefusal : std::runtime_error {
     explicit ObexRefusal(uint8_t status)
@@ -123,7 +136,7 @@ class ObexClient {
         if (state == State::connected) throw std::runtime_error("The phone is already connected.");
         if (state == State::closed) {
             spent = true;
-            Ready(link.Open(timeoutMs));
+            CheckLink(link.Open(timeoutMs));
             spent = false;
             state = State::open;
         }
@@ -232,7 +245,7 @@ class ObexClient {
     Packet connection;
 
     void Usable() const {
-        Ready(late);
+        CheckLink(late);
         if (spent) throw std::runtime_error("The phone link has to be opened again.");
     }
     void Connected() const {
@@ -243,7 +256,7 @@ class ObexClient {
     void CloseLink() {
         Usable();
         spent = true;
-        Ready(link.Close(timeoutMs));
+        CheckLink(link.Close(timeoutMs));
         spent = false;
         state = State::closed;
     }
@@ -262,7 +275,7 @@ class ObexClient {
         unsigned Left() const {
             if (!limited) return 0;
             const auto left = std::chrono::ceil<std::chrono::milliseconds>(end - Clock::now()).count();
-            if (left <= 0) Ready({ObexLink::Status::timeout, 0, {}});
+            if (left <= 0) CheckLink({ObexLink::Status::timeout, 0, {}});
             return unsigned(left);
         }
 
@@ -271,18 +284,6 @@ class ObexClient {
         const bool limited;
         const Clock::time_point end;
     };
-
-    static void Ready(const ObexLink::Transfer& result) {
-        const char* text = "The phone link failed.";
-        switch (result.status) {
-            case ObexLink::Status::done: return;
-            case ObexLink::Status::timeout: text = "The phone stopped answering."; break;
-            case ObexLink::Status::cancelled: text = "Cancelled."; break;
-            case ObexLink::Status::disconnected: text = "The phone was disconnected."; break;
-            case ObexLink::Status::failed: break;
-        }
-        throw ObexLinkError(result.status, result.error.empty() ? text : result.error);
-    }
 
     Packet Request(uint8_t opcode) const {
         Packet out{opcode, 0, 0};
@@ -303,8 +304,8 @@ class ObexClient {
             sent += std::min(result.size, left);
             // All of it may be out even when the link reports a failure.
             if (sent == request.size() && transmitted && *transmitted) (*transmitted)();
-            Ready(result);
-            if (!result.size || result.size > left) Ready({ObexLink::Status::failed, 0, {}});
+            CheckLink(result);
+            if (!result.size || result.size > left) CheckLink({ObexLink::Status::failed, 0, {}});
         }
 
         Packet response;
@@ -313,10 +314,10 @@ class ObexClient {
         while (!Whole(response)) {
             std::array<uint8_t, ObexLink::receiveCapacity> bytes;
             result = link.Receive(bytes.data(), bytes.size(), receiving.Left());
-            if (result.size > bytes.size()) Ready({ObexLink::Status::failed, 0, {}});
+            if (result.size > bytes.size()) CheckLink({ObexLink::Status::failed, 0, {}});
             response.insert(response.end(), bytes.begin(), bytes.begin() + result.size);
             // A reply that is all here still answers its request.
-            if (!Whole(response)) Ready(result);
+            if (!Whole(response)) CheckLink(result);
         }
         if (response.size() != Read16(response, 1)) throw std::runtime_error("Invalid OBEX packet length.");
         // Running out of time as the reply came in does no harm.

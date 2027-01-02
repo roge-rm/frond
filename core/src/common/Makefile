@@ -106,6 +106,8 @@ SOURCE_CXX = 						\
 	device/PocketOutlookPim.cpp \
 	device/PalmDevice.cpp \
 	sync/PhoneBackup.cpp \
+	sync/ConSvrSync.cpp \
+	sync/MRouterPhone.cpp \
 	sync/SyncMl.cpp \
 	sync/SyncMlDoc.cpp \
 	sync/SyncMlWbxml.cpp \

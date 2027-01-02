@@ -4,7 +4,7 @@
 // libslirp behind an IP-only link such as PPP. libslirp wants Ethernet frames, so this wraps
 // the guest's packets in Ethernet, answers slirp's ARP for the guest and strips Ethernet from
 // what comes back. Same 10.0.2.x layout as the Wi-Fi router: the guest is 10.0.2.15, the host
-// 10.0.2.2 and the DNS proxy 10.0.2.3, or mRouterAddresses for an mRouter PC link.
+// 10.0.2.2 and the DNS proxy 10.0.2.3.
 // Single-threaded; time is guest nanoseconds.
 // Built into libcommon-net.a so only the cores link libslirp.
 
@@ -24,23 +24,12 @@ namespace palmNet { class Gateway; }
 
 namespace frondNet {
 
-class MRouterStream;
-
 class SlirpIp : public IpNetwork {
    public:
-    enum class Mode { internet, mRouter };
-    explicit SlirpIp(std::shared_ptr<frondSync::ActiveSyncSession> activeSync = {}, size_t mtu = 1500,
-                     Mode mode = Mode::internet);
+    explicit SlirpIp(std::shared_ptr<frondSync::ActiveSyncSession> activeSync = {}, size_t mtu = 1500);
     ~SlirpIp() override;
     IpAddresses Addresses() const override;
     bool Valid() const;
-    bool MRouterRegistered() const;
-    // The PC link's connections: to the phone's file, backup and sync services, and from the
-    // phone's SyncML client to the PC.
-    std::weak_ptr<MRouterStream> MRouterFiles();
-    std::weak_ptr<MRouterStream> MRouterBackup();
-    std::weak_ptr<MRouterStream> MRouterSync();
-    std::weak_ptr<MRouterStream> MRouterSyncServer();
     int AddLoopbackTcpForward(uint16_t hostPort, uint16_t guestPort);
     void EnableZodiacNetSyncWakeup();
     // Answers DHCP INFORM, which slirp drops, with the DNS and NetBIOS name servers.
@@ -62,7 +51,6 @@ class SlirpIp : public IpNetwork {
     struct Impl;
     std::shared_ptr<frondSync::ActiveSyncSession> activeSync;
     const size_t mtu;
-    const Mode mode;
     bool dhcpInform{false};
     std::unique_ptr<Impl> impl;
     std::shared_ptr<frondRadio::MmsService> mmsService;

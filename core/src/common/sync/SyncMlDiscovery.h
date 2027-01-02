@@ -2,6 +2,7 @@
 
 #include "ObexClient.h"
 #include "PhoneIdentity.h"
+#include "SyncMl.h"
 
 namespace frondSync {
 
@@ -30,5 +31,9 @@ struct SyncMlDiscovery {
 // phone refuses the sync, the link breaks or a reply is bad, keeping what was learned before it. Check
 // client.Reusable() before the next job.
 void DiscoverStoresByStartingSync(ObexClient& client, const SyncMlDiscovery& request, PhoneIdentity& phone);
+
+// Adds what one of the phone's messages says about itself, for a phone that connects to this computer as a SyncML client.
+// stores have the PC's names for its databases. A message it can't read adds nothing.
+void LearnFromSyncMl(const std::string& message, const std::vector<SyncMlStore>& stores, PhoneIdentity& phone);
 
 }  // namespace frondSync
