@@ -47,7 +47,8 @@ struct PhonePimSetup {
 //
 // To settle one, put its change's id with one of the allowed decisions in the next request's decisions. No expected is
 // needed. The id only fits this phone, its store and both sides as they were, so an older choice does nothing and is in
-// UnusedChoices(). If nothing was saved all of them are, and can be given again.
+// UnusedChoices(). If nothing was saved all of them are, and can be given again. Those for a store that was left out are
+// in UntriedChoices().
 //
 // The job keeps the profile locked and the link alive. A link that polls calls Checkpoint before each bounded step.
 // Without that, Cancel waits for the phone's next message. A sync that has begun to write always finishes first.
@@ -70,6 +71,8 @@ class PhonePimSession : public Session {
     const std::vector<frondSync::SyncMlWaiting>& Waiting() const { return waiting; }
     // The ids in the last request's decisions that didn't fit what was there.
     const std::vector<std::string>& UnusedChoices() const { return unused; }
+    // Those for a store that was left out, so nobody looked at them. Give them again next time.
+    const std::vector<std::string>& UntriedChoices() const { return untried; }
 
     void Checkpoint() const {
         if (!writing && Cancelled()) throw std::runtime_error("Sync cancelled.");
@@ -98,7 +101,7 @@ class PhonePimSession : public Session {
     const frondSync::PhoneStores stores;
     std::map<std::string, std::string> left;
     std::vector<frondSync::SyncMlWaiting> waiting;
-    std::vector<std::string> unused;
+    std::vector<std::string> unused, untried;
     bool allowProfileDeletes{false};
     bool writing{false};  // owner thread only, through the last phone acknowledgement
 
@@ -109,6 +112,7 @@ class PhonePimSession : public Session {
         using namespace frondSync;
         waiting.clear();
         unused.clear();
+        untried.clear();
         if (separate)
             for (const auto& choice : r.decisions) unused.push_back(choice.first);
         if (!r.within || r.deviceKey != key || !r.profile.empty() || !r.root.empty() ||
@@ -171,7 +175,9 @@ class PhonePimSession : public Session {
         }
         if (failure.ok()) {
             waiting = std::move(result.waiting);
-            unused.erase(std::remove_if(unused.begin(), unused.end(), [&](const auto& id) { return result.used.count(id); }), unused.end());
+            untried.assign(result.untried.begin(), result.untried.end());
+            unused.erase(std::remove_if(unused.begin(), unused.end(),
+                                        [&](const auto& id) { return result.used.count(id) || result.untried.count(id); }), unused.end());
         }
         for (const auto& [store, why] : result.left) left[store] = why;
         report.changed = result.deviceChanged || !result.unconfirmed.empty();
@@ -206,6 +212,7 @@ class PhonePimSession : public Session {
         if (separate)
             for (const auto& [store, why] : result.compareAll)
                 report.message += " " + store + ": " + why + " The next sync compares everything.";
+        if (!untried.empty()) report.message += " " + std::to_string(untried.size()) + " choices are for a store that wasn't synced.";
         if (!unused.empty()) report.message += " " + std::to_string(unused.size()) + " choices didn't fit any more.";
         if (result.refused || !result.unconfirmed.empty())
             return {{ErrorCode::incomplete, {}, 0, false, report.message}, std::move(report)};

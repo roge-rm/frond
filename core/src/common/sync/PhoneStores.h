@@ -31,7 +31,8 @@ struct PhoneStores {
 // If two stores have the same format, the one that was asked for by name is used. If that doesn't settle it neither is,
 // so remove one from storeList to choose.
 //
-// A store that has both formats is only used for contacts, and left says so too. Its other items stay on the phone.
+// A store that has both formats is used for contacts, or for the calendar if another store has the contacts. left says
+// so too. Its other items stay on the phone.
 //
 // A 9300, 9300i or 9500 that has already synced doesn't repeat its formats. Frond knows them, so maker and model are
 // enough there. For other phones keep the PhoneIdentity of the first discovery.

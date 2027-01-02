@@ -82,7 +82,8 @@ PhoneStores ChoosePhoneStores(const PhoneIdentity& phone, bool allowWrites) {
         if (const auto used = std::find_if(out.use.begin(), out.use.end(), [&](const SyncMlStore& u) { return u.name == name; });
             used != out.use.end()) {
             for (const auto& f : NokiaSyncStores())
-                if (f.type != used->type && Has(s.sends, f)) out.left[name] = "Only its contacts are synced, as it also has other items.";
+                if (f.type != used->type && Has(s.sends, f)) out.left[name] = used->type == "text/x-vcard" ? "Only its contacts are synced, as it also has other items."
+                                                                     : "Only its calendar and tasks are synced, as it also has other items.";
             continue;
         }
         const bool readable = std::any_of(NokiaSyncStores().begin(), NokiaSyncStores().end(),

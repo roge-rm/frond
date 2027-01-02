@@ -56,6 +56,9 @@ bool StillItem(const std::string& before, const std::string& after) {
     return !one.empty() && !two.empty() && one[0] == two[0] && one[0].compare(0, 8, "address:") != 0;
 }
 
+// The same item, unchanged.
+bool SameItem(const std::string& before, const std::string& after) { return before == after || SameVItem(before, after); }
+
 // The records that may be on the phone already without a link: their IDs, or all.
 struct Unsure {
     bool all{false};
@@ -78,7 +81,11 @@ struct Unsure {
 };
 
 // What a held row says about the phone's item.
-constexpr char keptDeleted[] = "deleted", keptArchived[] = "archived", keptMissing[] = "missing";
+// changed: there's an item under its ID that may be the same one or another.
+constexpr char keptDeleted[] = "deleted", keptArchived[] = "archived", keptMissing[] = "missing", keptChanged[] = "changed";
+
+constexpr char mayBeThere[] = "An item may already be on the phone from an earlier sync.";
+constexpr size_t hashSize = 64;
 
 }  // namespace
 
@@ -107,6 +114,7 @@ struct SyncMlServer::Session {
         std::set<std::string> edited;
         std::map<PimKind, PimAction> actions;
         std::map<uint32_t, Incoming> items;
+        std::set<uint32_t> archived;  // without separate stores, where items doesn't have them
     };
     struct Write {
         Store* store{nullptr};
@@ -117,6 +125,7 @@ struct SyncMlServer::Session {
         int64_t record{0}, revision{0};
         std::string send, view;
         bool answered{false}, accepted{false}, recovery{false};
+        bool kept{false};  // the record waits until the phone has taken this
     };
 
     std::string id, lastMessage, lastReply;
@@ -155,7 +164,6 @@ struct SyncMlServer::Session {
                 if (writes[i].store == &s && writes[i].command[0] == 'A') unsure.ids.insert(writes[i].record), added = true;
             // If this fails the mark for all of them stays, which is safe.
             profile.SetDeviceValue(deviceKey, "syncml-unsure:" + s.scope, unsure.Text());
-            if (!unsure.Any()) profile.SetDeviceValue(deviceKey, "syncml-edited:" + s.scope, "");
             if (added && out) out->compareAll[name] = "The sync broke off while new items were being sent.";
         }
     }
@@ -283,30 +291,70 @@ struct SyncMlServer::Session {
             Check(error.empty(), error);
             for (const auto& [id, item] : s.items) {
                 if (!item.deleted) continue;
-                PimLink was;
-                if (const auto link = links.find(id); link != links.end()) {
-                    was = link->second;
-                } else {
-                    for (const auto& [record, row] : kept)
-                        if (PhoneId(row) == id && row.codec != keptDeleted) was = {id, record, row.baseRevision, row.baseHash};
-                }
-                const auto local = was.recordId ? profile.FindPimRecord(was.recordId) : std::nullopt;
+                // A record that waits already may have lost its ID to another item, which is the one that's gone now.
+                const auto link = links.find(id);
+                if (link == links.end()) continue;
+                const auto row = kept.find(link->second.recordId);
+                if (row != kept.end() && row->second.codec != keptDeleted) continue;
+                const auto local = profile.FindPimRecord(link->second.recordId);
                 if (local && Action(s, local->kind) != PimAction::skip)
-                    Keep(s, kept, was, local->kind, item.archived ? keptArchived : keptDeleted);
+                    Keep(s, kept, link->second, local->kind, item.archived ? keptArchived : keptDeleted);
             }
             s.unsure = Unsure(profile.DeviceValue(deviceKey, "syncml-unsure:" + s.scope));
             const auto before = profile.DeviceValue(deviceKey, "syncml-edited:" + s.scope);
-            for (size_t at = 0; at + 64 <= before.size(); at += 64) s.edited.insert(before.substr(at, 64));
-            std::string edited = before;
+            s.edited = Hashes(before);
+            auto edited = s.edited;
             if (!s.slow && !s.info->receiveOnly)
                 for (const auto& [id, item] : s.items)
-                    if (!item.deleted && !item.added && links.count(id)) edited += Hash(std::to_string(id) + "\n" + item.text);
-            if (edited != before) Check(profile.SetDeviceValue(deviceKey, "syncml-edited:" + s.scope, edited, &error), error);
+                    if (!item.deleted && !item.added && links.count(id)) edited.insert(Hash(std::to_string(id) + "\n" + item.text));
+            if (edited != s.edited) Check(profile.SetDeviceValue(deviceKey, "syncml-edited:" + s.scope, Join(edited), &error), error);
             if (!s.info->receiveOnly) Check(profile.SetDeviceValue(deviceKey, "syncml-unsure:" + s.scope, "*", &error), error);
         }
         Check(profile.CommitPimChange(error), error);
         open = false;
         prepared = true;
+    }
+
+    static std::set<std::string> Hashes(const std::string& text) {
+        std::set<std::string> out;
+        for (size_t at = 0; at + hashSize <= text.size(); at += hashSize) out.insert(text.substr(at, hashSize));
+        return out;
+    }
+    static std::string Join(const std::set<std::string>& hashes) {
+        std::string out;
+        for (const auto& hash : hashes) out += hash;
+        return out;
+    }
+
+    // ---- Without separate stores: records whose item the phone archived. They stay as they are until they're changed
+    // in the profile or the item is back.
+
+    struct Archived {
+        uint32_t phoneId{0};
+        int64_t revision{0};
+    };
+    using ArchivedRecords = std::map<int64_t, Archived>;
+    ArchivedRecords ReadArchived(const Store& s) {
+        ArchivedRecords out;
+        const auto text = profile.DeviceValue(deviceKey, "syncml-archived:" + s.scope);
+        for (const char* at = text.c_str(); *at;) {
+            char* end = nullptr;
+            int64_t n[3];
+            for (auto& value : n) {
+                value = std::strtoll(at, &end, 10);
+                if (end == at || (*end != ':' && *end != ',')) throw std::runtime_error("The phone's sync state is damaged.");
+                at = end + 1;
+            }
+            out[n[0]] = {uint32_t(n[1]), n[2]};
+        }
+        return out;
+    }
+    void SaveArchived(const Store& s, const ArchivedRecords& archived) {
+        std::string text, error;
+        for (const auto& [record, a] : archived)
+            text += std::to_string(record) + ":" + std::to_string(a.phoneId) + ":" + std::to_string(a.revision) + ",";
+        const auto name = "syncml-archived:" + s.scope;
+        if (text != profile.DeviceValue(deviceKey, name)) Check(profile.SetDeviceValue(deviceKey, name, text, &error), error);
     }
 
     // Whether a full list really is one. Some phones only send changes whatever they're asked.
@@ -341,6 +389,8 @@ struct SyncMlServer::Session {
         RedactSyncChange(change);
         result.waiting.push_back({why, s.info->name, std::move(change), phoneId, copy.empty() ? "" : Name(s, copy)});
     }
+    // It waits for an answer about the item that has its ID.
+    static bool InDoubt(const PimHeld& row) { return row.codec == keptChanged; }
     SyncChange KeptChange(const Store& s, const PimRecord& local, const PimHeld& row) const {
         SyncChange c;
         c.kind = local.kind;
@@ -349,6 +399,7 @@ struct SyncMlServer::Session {
         c.id = "gone:" + std::to_string(local.id) + ":" + std::to_string(local.revision) + ":" + row.clientId + ":" + row.codec +
                ":" + Hash(row.baseHash);
         c.allowed = {SyncDecision::defer};
+        if (InDoubt(row)) return c;
         if (allowDeletes) c.allowed.push_back(SyncDecision::handheld);
         else c.why = SyncChange::Why::deletes;
         if (!s.info->receiveOnly) c.allowed.push_back(SyncDecision::computer);
@@ -375,6 +426,13 @@ struct SyncMlServer::Session {
         Check(error.empty(), error);
         Kept kept;
         bool whole = false;
+        ArchivedRecords archived;
+        if (!separate) {
+            archived = ReadArchived(s);
+            for (const auto id : s.archived)
+                if (const auto link = links.find(id); link != links.end() && !s.items.count(id))
+                    archived[link->second.recordId] = {id, link->second.revision};
+        }
         if (separate) {
             kept = ReadKept(s);
             // An item that's back under its old ID.
@@ -386,7 +444,7 @@ struct SyncMlServer::Session {
                 const auto link = links.find(id);
                 const bool linked = link != links.end() && link->second.recordId == record;
                 const bool back = item != s.items.end() && !item->second.deleted && (linked || link == links.end()) &&
-                                  StillItem(row.baseHash, item->second.text);
+                                  (InDoubt(row) ? SameItem(row.baseHash, item->second.text) : StillItem(row.baseHash, item->second.text));
                 if (local && !back) continue;
                 Drop(s, kept, record);
                 if (!local || linked) continue;
@@ -395,6 +453,18 @@ struct SyncMlServer::Session {
                 links.emplace(id, again);
             }
             whole = Whole(s, links, kept);
+            // There's no item in doubt any more: it's gone as well, can't be compared or has a record of its own.
+            for (auto& [record, row] : kept) {
+                if (!InDoubt(row)) continue;
+                const auto item = s.items.find(PhoneId(row));
+                PimRecord now;
+                if (item == s.items.end() ? !whole
+                                          : !item->second.deleted && !links.count(item->first) &&
+                                                ReadVItem(item->second.text, now) == VItem::mapped && now.kind == row.kind)
+                    continue;
+                row.codec = keptMissing;
+                Check(profile.SaveHeldChange(s.scope, row, error), error);
+            }
         }
         std::set<int64_t> matched;
         std::vector<uint32_t> unlinked;
@@ -431,18 +501,35 @@ struct SyncMlServer::Session {
             const bool gone = local.deleted || local.archived;
             const bool localChanged = local.revision != link.revision;
             const bool overwrite = act == PimAction::desktopOverwrites;
+            const bool edited = present && s.edited.count(Hash(std::to_string(id) + "\n" + item->second.text));
             if (separate) {
                 // Not the item the record belongs to any more: it was deleted, isn't listed or its ID has another one.
                 PimRecord now;
-                const bool missing = present ? ((s.slow || item->second.added) &&
-                                                !StillItem(link.guestHash, item->second.text) &&
-                                                !s.edited.count(Hash(std::to_string(id) + "\n" + item->second.text))) ||
-                                                   (ReadVItem(item->second.text, now) != VItem::unreadable && now.kind != local.kind)
-                                             : s.slow;
-                if (missing || kept.count(local.id)) {
-                    if (!kept.count(local.id)) Keep(s, kept, link, local.kind, keptMissing);
+                const auto state = present ? ReadVItem(item->second.text, now) : VItem::unreadable;
+                bool missing = present ? state != VItem::unreadable && now.kind != local.kind : s.slow, doubt = false;
+                if (present && !missing && !edited && (s.slow || item->second.added)) {
+                    const bool still = StillItem(link.guestHash, item->second.text);
+                    // It may be the same one with another name, or edited since the phone lost its anchor.
+                    if (act == PimAction::synchronize && s.slow && state == VItem::mapped)
+                        doubt = !still || (!s.trusted && !SameItem(link.guestHash, item->second.text));
+                    missing = !still && !doubt;
+                }
+                if (missing || doubt || kept.count(local.id)) {
+                    if (!kept.count(local.id)) Keep(s, kept, link, local.kind, doubt ? keptChanged : keptMissing);
                     Unlink(s, id);
                     if (present) unlinked.push_back(id);
+                    continue;
+                }
+            }
+            if (const auto mark = archived.find(local.id); mark != archived.end()) {
+                const bool still = present && StillItem(link.guestHash, item->second.text);
+                if (gone || overwrite || still || mark->second.phoneId != id ||
+                    (localChanged && act == PimAction::synchronize && !present)) {
+                    archived.erase(mark);
+                } else {
+                    matched.insert(local.id);
+                    // Another item has the ID now.
+                    if (present) Unlink(s, id), unlinked.push_back(id);
                     continue;
                 }
             }
@@ -472,7 +559,8 @@ struct SyncMlServer::Session {
                 unlinked.push_back(id);
                 continue;
             }
-            if (s.slow && !s.trusted && !SameVItem(link.guestHash, text)) {
+            // With separate stores what's left here is the same item, and one in doubt waits.
+            if (s.slow && !s.trusted && (!separate || act != PimAction::synchronize) && !SameVItem(link.guestHash, text)) {
                 Unlink(s, id);
                 unlinked.push_back(id);
                 continue;
@@ -521,6 +609,7 @@ struct SyncMlServer::Session {
                 if (row.codec != keptMissing || whole) Drop(s, kept, record);
                 continue;
             }
+            if (InDoubt(row)) continue;  // asked about with its item
             const auto change = KeptChange(s, *local, row);
             const auto choice = Choice(s, change);
             const bool fits = choice && change.Allows(*choice);
@@ -550,6 +639,9 @@ struct SyncMlServer::Session {
                     records.push_back(std::move(r));
                 }
         }
+        std::map<uint32_t, int64_t> waits;  // the records in doubt, by the phone's ID
+        for (const auto& [record, row] : kept)
+            if (InDoubt(row)) waits.emplace(PhoneId(row), record);
         std::map<uint32_t, PimRecord> unmatched;
         for (const auto id : unlinked) {
             const auto& text = s.items.at(id).text;
@@ -587,12 +679,26 @@ struct SyncMlServer::Session {
         for (const auto& r : records)
             if (!matched.count(r.id) && action(r.kind) == PimAction::synchronize) recovery.Add(r);
         SyncJudge judge;
-        judge.decideMatch = [&](const SyncChange& change) { return Choice(s, change).value_or(SyncDecision::defer); };
+        judge.decideMatch = [&](const SyncChange& change) {
+            const auto choice = Choice(s, change).value_or(SyncDecision::defer);
+            return s.info->receiveOnly && choice == SyncDecision::computer ? SyncDecision::defer : choice;
+        };
         if (separate) decisions = &judge;
-        for (const auto& [id, guest] : unmatched) {
+        // First those that only wait for this item.
+        std::vector<std::pair<uint32_t, const PimRecord*>> order;
+        for (const auto& [id, guest] : unmatched)
+            if (const auto record = waits.find(id); record != waits.end() && kept.count(record->second))
+                for (const auto& r : records)
+                    if (r.id == record->second && r.kind == guest.kind && action(r.kind) == PimAction::synchronize) order.push_back({id, &r});
+        std::set<uint32_t> first;
+        for (const auto& [id, r] : order) first.insert(id);
+        for (const auto& [id, guest] : unmatched)
+            if (!first.count(id)) order.push_back({id, nullptr});
+        for (const auto& [id, known] : order) {
+            const auto& guest = unmatched.at(id);
             const auto& text = s.items.at(id).text;
             judge.changes.clear();
-            auto [decision, local] = recovery.Find(id, guest, decisions);
+            auto [decision, local] = known ? recovery.Ask(id, guest, *known, judge) : recovery.Find(id, guest, decisions);
             // The profile's version can't go to the phone.
             if (s.info->receiveOnly && decision == SyncDecision::computer) decision = SyncDecision::defer;
             if (separate && local) {
@@ -601,7 +707,7 @@ struct SyncMlServer::Session {
                         choice && (decision == SyncDecision::defer ? *choice == decision : c.Allows(*choice)))
                         result.used.insert(Name(s, c.id));
                 if (decision == SyncDecision::defer) WaitMatch(s, judge.changes, *local, guest, id);
-                else if (decision != SyncDecision::both) Drop(s, kept, local->id);
+                else if (decision == SyncDecision::handheld || (known && decision == SyncDecision::both)) Drop(s, kept, local->id);
             }
             if (decision == SyncDecision::computer || decision == SyncDecision::handheld)
                 Check(recovery.Remember(profile, local->id, error), error);
@@ -615,11 +721,13 @@ struct SyncMlServer::Session {
             } else if (decision == SyncDecision::computer) {
                 const auto before = writes.size();
                 const auto unsupported = result.pcOnly;
+                const bool waited = kept.count(local->id);
                 Push(s, *local, id, text, false);
                 matched.insert(local->id);
                 // An unsupported or refused replacement has no link to retry against.
                 if (result.pcOnly != unsupported) Full(s, "The phone didn't take the version that was chosen.");
-                if (writes.size() != before) writes.back().recovery = true;
+                if (writes.size() != before) writes.back().recovery = true, writes.back().kept = waited;
+                else if (result.pcOnly == unsupported) Drop(s, kept, local->id);
             } else {
                 const auto added = SaveIncoming(s, id, guest, text, PimRecord{}, nullptr);
                 Check(recovery.Remember(profile, added, error), error);
@@ -627,14 +735,19 @@ struct SyncMlServer::Session {
             }
         }
         for (const auto& r : records) {
-            if (separate && recovery.Held(r.id)) s.nextUnsure.ids.insert(r.id);  // it may be the item it looks like
+            const auto waiting = kept.find(r.id);
+            const bool doubt = waiting != kept.end() && InDoubt(waiting->second);
+            if (separate && !doubt && recovery.Held(r.id)) s.nextUnsure.ids.insert(r.id);  // it may be the item it looks like
             if (matched.count(r.id) || recovery.Held(r.id)) continue;
+            if (action(r.kind) != PimAction::desktopOverwrites)
+                if (const auto mark = archived.find(r.id); mark != archived.end() && mark->second.revision == r.revision) continue;
             auto& detail = result.details[r.kind];
             if (const auto row = kept.find(r.id); row != kept.end()) {
                 using Why = SyncMlWaiting::Why;
                 const bool edited = r.revision != row->second.baseRevision;
                 const auto& how = row->second.codec;
-                const auto why = how == keptMissing    ? Why::missing
+                if (doubt) Full(s, "A possible match is waiting for an answer.");
+                const auto why = how == keptMissing || doubt ? Why::missing
                                  : how == keptArchived ? Why::archived
                                  : edited              ? Why::edited
                                                        : Why::deleted;
@@ -667,6 +780,25 @@ struct SyncMlServer::Session {
             if (action(r.kind) == PimAction::handheldOverwrites) DeleteLocal(r);
             else Push(s, r, 0, "", false);
         }
+        if (separate) return;
+        for (const auto& link : profile.PimLinks(s.scope, error))
+            if (const auto mark = archived.find(link.recordId); mark != archived.end() && mark->second.phoneId != link.guestId) archived.erase(mark);
+        Check(error.empty(), error);
+        for (auto it = archived.begin(); it != archived.end();) {
+            const auto r = profile.FindPimRecord(it->first);
+            it = r && !r->deleted && !r->archived ? std::next(it) : archived.erase(it);
+        }
+        SaveArchived(s, archived);
+    }
+
+    // Why the next sync of a store compares everything, from what the profile has. Empty if it may not have to.
+    static std::string NextIsFull(SyncProfile& profile, const std::string& deviceKey, const std::string& scope) {
+        const auto value = [&](const char* name) { return profile.DeviceValue(deviceKey, name + scope); };
+        const auto why = value("syncml-why:");
+        if (!value("syncml-unsure:").empty()) return why.empty() ? mayBeThere : why;
+        if (!value("syncml-anchor:").empty()) return {};
+        if (!why.empty()) return why;
+        return value("syncml-kinds:").empty() ? "It hasn't been synced before." : "The last sync left something open.";
     }
 
     void MergeAll(SyncJudge* decisions) {
@@ -717,6 +849,8 @@ struct SyncMlServer::Session {
                 r.id = w.record;
                 r.revision = w.revision;
                 Link(*w.store, w.phoneId, r, w.view);
+                std::string error;
+                if (w.kept) Check(profile.RemoveHeldChange(w.store->scope, w.record, error), error);
                 ++counts.uploaded;
             }
         }
@@ -744,8 +878,16 @@ struct SyncMlServer::Session {
                 Check(profile.SetDeviceValue(deviceKey, "syncml-unsure:" + s.scope, unsure.Text(), &error), error);
                 Check(profile.SetDeviceValue(deviceKey, "syncml-edited:" + s.scope, "", &error), error);
             }
-            if (s.forceSlow || (separate && unsure.Any()))
-                result.compareAll[name] = s.why.empty() ? "An item may already be on the phone from an earlier sync." : s.why;
+            const bool full = s.forceSlow || (separate && unsure.Any());
+            const std::string why = !full ? "" : s.why.empty() ? mayBeThere : s.why;
+            if (full) result.compareAll[name] = why;
+            if (!separate) continue;
+            // For a sync that leaves this store out: why, and the choices it can't look at.
+            std::set<std::string> asked;
+            for (const auto& w : result.waiting)
+                if (w.store == name) asked.insert(w.change.id);
+            Check(profile.SetDeviceValue(deviceKey, "syncml-why:" + s.scope, why, &error), error);
+            Check(profile.SetDeviceValue(deviceKey, "syncml-asked:" + s.scope, Join(asked), &error), error);
         }
         if (!phone.empty()) Check(profile.SetDeviceValue(deviceKey, "syncml-phone:" + scope, phone, &error), error);
         Check(profile.CommitPimChange(error), error);
@@ -763,6 +905,12 @@ SyncMlServer::~SyncMlServer() = default;
 void SyncMlServer::Stop() {
     if (session) session->Stop(&result);
     session.reset();
+    if (!separateStores) return;
+    for (const auto& store : stores) {
+        if (Finished(store.name) || result.compareAll.count(store.name)) continue;
+        if (const auto why = Session::NextIsFull(profile, deviceKey, scope + "/syncml/" + store.name); !why.empty())
+            result.compareAll[store.name] = why;
+    }
 }
 
 bool SyncMlServer::Wanted(SyncProfile& profile, const std::string& deviceKey, const SyncMlStore& store) {
@@ -839,6 +987,10 @@ std::string SyncMlServer::Handle(const std::string& request) {
         const auto leave = [&](const std::string& name, const std::string& why) {
             result.left.emplace(name, why);  // first, as why can be the store's own
             s.stores.erase(name);
+            const auto its = scope + "/syncml/" + name;
+            if (const auto full = Session::NextIsFull(profile, deviceKey, its); !full.empty()) result.compareAll[name] = full;
+            for (const auto& id : Session::Hashes(profile.DeviceValue(deviceKey, "syncml-asked:" + its)))
+                if (choices.count(id)) result.untried.insert(id);
         };
         const auto refused = [](const std::string& code) { return "The phone refused it (" + code + ")."; };
 
@@ -958,6 +1110,7 @@ std::string SyncMlServer::Handle(const std::string& request) {
                         const bool archived = remove && (change.Find("SftDel") || change.Find("Archive"));
                         if (!archived || separateStores)
                             store->second.items[id] = {data ? data->text : std::string(), remove, archived, add};
+                        else store->second.archived.insert(id);
                         status(change.Text("CmdID"), change.name, add ? 201 : 200, "", source);
                     }
                 }
@@ -1092,6 +1245,7 @@ std::string SyncMlServer::Handle(const std::string& request) {
         if (ended) {
             for (const auto& [name, store] : s.stores) {
                 finished[name] = true;
+                result.compareAll.erase(name);  // from a session that broke off
                 for (const auto& [kind, action] : store.actions)
                     if (action != PimAction::skip) result.details[kind].finished = true;
             }

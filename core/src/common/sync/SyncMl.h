@@ -51,11 +51,11 @@ struct SyncMlRefusal : std::runtime_error {
 // Something left as it is on both sides until the caller chooses, or a later sync settles it.
 struct SyncMlWaiting {
     enum class Why {
-        match,     // an unlinked phone item that looks like an unlinked record
+        match,     // a phone item that may be this record: they look alike, or it has the ID of the record's item
         deleted,   // the phone deleted it
         edited,    // the phone deleted it, and the record was changed in the profile
         archived,  // the phone only took it off itself, as an archive or soft delete
-        missing,   // not in a full list, which doesn't say that it was deleted
+        missing,   // not in the phone's list, which doesn't say that it was deleted
         unsure,    // a new record that may be on the phone already, from an add it didn't answer
     };
     Why why{Why::match};
@@ -89,7 +89,10 @@ struct SyncMlResult {
     // With separateStores, from the stores that finished: what waits, and the ids of the choices that were used.
     std::vector<SyncMlWaiting> waiting{};
     std::set<std::string> used{};
-    // The stores that are compared in full next time, and why. Also set when a sync broke off.
+    // Choices for what waits in a store that was left out, so they weren't looked at. Give them again.
+    std::set<std::string> untried{};
+    // The stores that are compared in full next time as far as Frond knows, and why. Also set when a sync broke off and
+    // for stores that were left out.
     std::map<std::string, std::string> compareAll{};
 };
 

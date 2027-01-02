@@ -191,7 +191,7 @@ bool UpgradeToHeld(sqlite3* db, const fs::path& folder, bool made, bool& upgrade
 }
 
 // What's held in the profile at this path, of one device or of all. Nothing for one that can't be read.
-std::vector<HeldCount> HeldAt(const fs::path& path, const std::string& deviceKey) {
+std::vector<HeldCount> HeldAt(const fs::path& path, const std::string& deviceKey, const std::string& generation = {}) {
     std::vector<HeldCount> out;
     std::error_code ec;
     sqlite3* db = nullptr;
@@ -199,11 +199,21 @@ std::vector<HeldCount> HeldAt(const fs::path& path, const std::string& deviceKey
         sqlite3_busy_timeout(db, 5000);
         Query q(db, "SELECT scope,kind,sum(op='add'),sum(op='edit'),sum(op='delete') FROM pim_held GROUP BY scope,kind ORDER BY scope,kind");
         while (q.Row()) {
-            // The scope is "airsync:<device>/<folder>".
+            // The scope is "airsync:<device>/<folder>", or "<device>/<generation>/syncml/<store>" for a phone. What a phone
+            // left before it was reassigned has an older generation, and can't be decided any more.
             const auto scope = q.Text(0);
-            const auto from = scope.find(':') + 1;
-            const auto device = scope.substr(from, scope.rfind('/') - from);
-            if (deviceKey.empty() || device == deviceKey)
+            std::string device;
+            bool current = true;
+            if (const auto store = scope.find("/syncml/"); scope.rfind("airsync:", 0) != 0 && store != std::string::npos) {
+                const auto end = store ? scope.rfind('/', store - 1) : std::string::npos;
+                if (end == std::string::npos) continue;
+                device = scope.substr(0, end);
+                current = deviceKey.empty() || scope.substr(end + 1, store - end - 1) == generation;
+            } else {
+                const auto from = scope.find(':') + 1;
+                device = scope.substr(from, scope.rfind('/') - from);
+            }
+            if (deviceKey.empty() || (current && device == deviceKey))
                 out.push_back({device, PimKind(q.Int(1)), unsigned(q.Int(2)), unsigned(q.Int(3)), unsigned(q.Int(4))});
         }
     }
@@ -403,7 +413,7 @@ std::vector<Assignment> SyncLibrary::Assignments() {
 std::vector<HeldCount> SyncLibrary::Held(const std::string& deviceKey) {
     const auto assigned = FindAssignment(deviceKey);
     const auto profile = assigned ? FindProfile(assigned->profileId) : std::nullopt;
-    return profile ? HeldAt(fs::path(ProfilePath(*profile)) / "profile.db", deviceKey) : std::vector<HeldCount>();
+    return profile ? HeldAt(fs::path(ProfilePath(*profile)) / "profile.db", deviceKey, assigned->generation) : std::vector<HeldCount>();
 }
 
 bool SyncLibrary::Assign(const std::string& deviceKey, int64_t profileId, std::string& error, const std::string& kind, bool leaveHeld) {
