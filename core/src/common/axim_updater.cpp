@@ -27,9 +27,10 @@ void transform(uint8_t* data, size_t size, const Key& key, bool swapped) {
         for (size_t i = 0; i < size / 2; i += 2) std::swap(data[i], data[size - 1 - i]);
 }
 
-// The bootloader's padding shows its key. Swapping keeps a byte's parity, so
-// each half of the key (even and odd bytes) is the commonest one that repeats
-// from one 128-byte block to the next. It is right or inverted, for 00 or FF.
+// The bootloader's padding shows its key. Swapping moves every even byte to the
+// other end of the image, so the even and odd bytes of a block can come from
+// different runs of padding. Each half of the key is the commonest one that
+// repeats from one 128-byte block to the next. It is right or inverted, for 00 or FF.
 bool paddingKey(const uint8_t* data, size_t size, Key& key) {
     for (size_t lane = 0; lane < 2; ++lane) {
         std::map<std::array<uint8_t, keyBytes / 2>, unsigned> runs;
