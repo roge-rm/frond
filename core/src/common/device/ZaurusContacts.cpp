@@ -86,7 +86,24 @@ ZaurusContact Decode(uint32_t id, std::string bytes) {
         }
         CheckText(fields[i]);
     }
-    ZaurusContact contact{id, {}, std::move(bytes)};
+    ZaurusContact contact{id, {}, std::move(bytes), {}};
+    static constexpr std::pair<unsigned, const char*> skipped[] = {
+        {4, "category"}, {11, "file as"}, {12, "last name pronunciation"},
+        {13, "first name pronunciation"}, {14, "full name pronunciation"},
+        {16, "company pronunciation"}, {28, "office"}, {29, "profession"},
+        {30, "assistant"}, {31, "manager"}, {35, "home fax"}, {44, "spouse"},
+        {48, "nickname"}, {49, "children"}, {51, "groups"}
+    };
+    for (auto [i, label] : skipped)
+        if (!fields[i].empty()) contact.omitted.push_back(label);
+    if (!fields[5].empty() && (!fields[7].empty() || !fields[8].empty()))
+        contact.omitted.push_back("full name");
+    if (!fields[27].empty() && !fields[41].empty()) contact.omitted.push_back("home webpage");
+    if (!fields[43].empty() && fields[43] != fields[42]) contact.omitted.push_back("other email");
+    if (fields[45][0] != '0' && fields[45][0] != '\0') contact.omitted.push_back("gender");
+    for (unsigned i : {46, 47})
+        if (fields[i].find_first_not_of('\0') != std::string::npos)
+            contact.omitted.push_back(i == 46 ? "birthday" : "anniversary");
     auto& out = contact.fields;
     for (auto [i, key] : columns)
         if (!fields[i].empty()) out.emplace(key, fields[i]);

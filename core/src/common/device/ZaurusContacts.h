@@ -5,6 +5,7 @@
 
 #include <functional>
 #include <map>
+#include <vector>
 
 namespace frondDevice {
 
@@ -12,6 +13,7 @@ struct ZaurusContact {
     uint32_t id;
     std::map<std::string, std::string> fields;
     std::string raw;
+    std::vector<const char*> omitted;
     static void ClearMapped(std::map<std::string, std::string>& fields);
 };
 

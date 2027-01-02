@@ -109,10 +109,12 @@ class ZaurusSession final : public Session {
         if (stop()) return {stopped()};
         if (!read.ok()) return {read.error};
 
+        std::map<std::string, unsigned> omitted;
         std::map<uint32_t, PimGuest> guests;
         for (const auto& contact : read.value) {
             auto [it, added] = guests.try_emplace(contact.id);
             if (!contact.id || !added || contact.fields.empty()) return {{ErrorCode::badData}};
+            for (const char* label : contact.omitted) ++omitted[label];
             auto& guest = it->second;
             guest.id = contact.id;
             guest.record.kind = contacts;
@@ -160,7 +162,15 @@ class ZaurusSession final : public Session {
         plan.parts.push_back({{contacts}, 0, counts.downloaded, 0, counts.conflicts});
         plan.changes = judge.changes;
         plan.note = std::to_string(guests.size()) + (guests.size() == 1 ? " contact" : " contacts") +
-                    " on the Zaurus. Only the host library changes. Some fields are omitted.";
+                    " on the Zaurus. Only the host library changes.";
+        if (!omitted.empty()) {
+            const char* separator = " Not imported: ";
+            for (const auto& [label, count] : omitted) {
+                plan.note += separator + label + " (" + std::to_string(count) + ")";
+                separator = ", ";
+            }
+            plan.note += ".";
+        }
         report.message = plan.note;
         if (stop()) return {stopped()};
         if (reassigned()) return {{ErrorCode::changed}};
