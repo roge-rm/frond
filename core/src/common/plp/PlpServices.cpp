@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <memory>
 
+#include "../storage/FatNames.h"
+
 namespace frondPlp {
 
 void PutU16(Bytes& b, uint16_t v) {
@@ -21,12 +23,20 @@ uint32_t GetU32(const Bytes& b, size_t at) {
     return uint32_t(b[at]) | uint32_t(b[at + 1]) << 8 | uint32_t(b[at + 2]) << 16 | uint32_t(b[at + 3]) << 24;
 }
 
-namespace {
-void PutName(Bytes& b, const std::string& name) {
-    PutU16(b, uint16_t(name.size()));
-    b.insert(b.end(), name.begin(), name.end());
+bool Rfsv32::PutName(Bytes& b, const std::string& path) const {
+    if (unicode) {
+        // SYS$RFSVU counts path bytes on requests and UTF-16 units in directory replies.
+        const auto wide = frondStorage::fat::utf16(path);
+        if (wide.empty() || wide.size() > 255 || path.find('\0') != std::string::npos ||
+            frondStorage::fat::utf8(wide) != path) return false;
+        PutU16(b, uint16_t(2 * wide.size()));
+        for (auto unit : wide) PutU16(b, unit);
+    } else {
+        PutU16(b, uint16_t(path.size()));
+        b.insert(b.end(), path.begin(), path.end());
+    }
+    return true;
 }
-}  // namespace
 
 void Server::Open(std::function<void(bool)> done) {
     if (IsOpen()) {
@@ -125,29 +135,44 @@ void Rfsv32::DriveList(std::function<void(int32_t, uint32_t)> done) {
     });
 }
 
-std::vector<DirEntry> Rfsv32::ParseDir(const Bytes& d, bool* whole) {
+std::vector<DirEntry> Rfsv32::ParseDir(const Bytes& d, bool* whole, bool unicode) {
     std::vector<DirEntry> out;
     size_t at = 0;
-    while (at + 36 <= d.size()) {
-        uint32_t shortLen = GetU32(d, at), longLen = GetU32(d, at + 32);
+    const size_t header = unicode ? 40 : 36;
+    const size_t unit = unicode ? 2 : 1;
+    const auto align = [](size_t n) { return (n + 3) & ~size_t(3); };
+    while (at < d.size() && header <= d.size() - at) {
+        const size_t base = at + (unicode ? 4 : 0);
+        const size_t shortLen = GetU32(d, at), longLen = GetU32(d, base + 32);
+        const size_t extra = unicode ? GetU32(d, at + 4) : 0;
         DirEntry e;
-        e.attributes = GetU32(d, at + 4);
-        e.size = GetU32(d, at + 8);
-        e.modified = uint64_t(GetU32(d, at + 12)) | uint64_t(GetU32(d, at + 16)) << 32;
-        for (int i = 0; i < 3; i++) e.uid[i] = GetU32(d, at + 20 + 4 * i);
-        size_t n = at + 36;
-        if (longLen > d.size() - n) break;
-        e.name.assign(d.begin() + n, d.begin() + n + longLen);
-        n += longLen;
-        n = (n + 3) & ~size_t(3);
-        out.push_back(std::move(e));
-        // A short name that runs past the reply: what follows can't be told.
-        if (shortLen && (n > d.size() || shortLen > d.size() - n)) break;
-        n += shortLen;
-        n = (n + 3) & ~size_t(3);
-        at = n;
+        e.attributes = GetU32(d, base + 4);
+        e.size = GetU32(d, base + 8);
+        e.modified = uint64_t(GetU32(d, base + 12)) | uint64_t(GetU32(d, base + 16)) << 32;
+        for (int i = 0; i < 3; i++) e.uid[i] = GetU32(d, base + 20 + 4 * i);
+        size_t n = at + header;
+        if (longLen > (d.size() - n) / unit) break;
+        if (unicode) {
+            if (!longLen || longLen > 255 || shortLen > 255) break;
+            std::u16string wide;
+            for (size_t i = 0; i < longLen; ++i) wide.push_back(GetU16(d, n + 2 * i));
+            e.name = frondStorage::fat::utf8(wide);
+            if (frondStorage::fat::utf16(e.name) != wide || e.name.find('\0') != std::string::npos ||
+                e.name.find_first_of("/\\:\t\r\n") != std::string::npos) break;
+        } else {
+            e.name.assign(d.begin() + n, d.begin() + n + longLen);
+        }
+        n = align(n + unit * longLen);
+        if (!unicode) out.push_back(std::move(e));
+        if ((shortLen || unicode) && (n > d.size() || shortLen > (d.size() - n) / unit)) break;
+        n += unit * shortLen;
+        if (unicode) {
+            if (extra > d.size() - n || align(n + extra) > d.size()) break;
+            if (e.name != "." && e.name != "..") out.push_back(std::move(e));
+        }
+        at = align(n + extra);
     }
-    if (whole) *whole = at >= d.size();
+    if (whole) *whole = at >= d.size() && (!unicode || !d.empty());
     return out;
 }
 
@@ -155,7 +180,7 @@ void Rfsv32::Dir(const std::string& path, std::function<void(int32_t, std::vecto
     Bytes a;
     // Hidden, system and folders as well as plain files, with their UIDs.
     PutU32(a, hidden | system | directory | 0x10000000);
-    PutName(a, path);
+    if (!PutName(a, path)) return done(errCorrupt, {});
     Request(openDir, a, [this, done](int32_t status, const Bytes& d) {
         if (status != errNone || d.size() < 4) {
             done(status, {});
@@ -169,7 +194,14 @@ void Rfsv32::Dir(const std::string& path, std::function<void(int32_t, std::vecto
             PutU32(h, handle);
             Request(readDir, h, [this, handle, entries, step, done](int32_t s, const Bytes& r) {
                 if (s == errNone) {
-                    auto more = ParseDir(r);
+                    bool whole;
+                    auto more = ParseDir(r, &whole, unicode);
+                    if (unicode && (!whole || r.empty())) {
+                        CloseHandle(handle, [](int32_t) {});
+                        done(errCorrupt, {});
+                        *step = nullptr;
+                        return;
+                    }
                     entries->insert(entries->end(), more.begin(), more.end());
                     (*step)();
                     return;
@@ -188,7 +220,7 @@ void Rfsv32::Dir(const std::string& path, std::function<void(int32_t, std::vecto
 void Rfsv32::ReadFile(const std::string& path, std::function<void(int32_t, Bytes)> done) {
     Bytes a;
     PutU32(a, shareReaders);
-    PutName(a, path);
+    if (!PutName(a, path)) return done(errCorrupt, {});
     Request(openFile, a, [this, done](int32_t status, const Bytes& d) {
         if (status != errNone || d.size() < 4) {
             done(status, {});
@@ -200,7 +232,7 @@ void Rfsv32::ReadFile(const std::string& path, std::function<void(int32_t, Bytes
         *step = [this, handle, data, step, done] {
             Bytes r;
             PutU32(r, handle);
-            PutU32(r, readChunk);
+            PutU32(r, ReadSize());
             Request(readFile, r, [this, handle, data, step, done](int32_t s, const Bytes& chunk) {
                 if (s == errNone && !chunk.empty()) {
                     data->insert(data->end(), chunk.begin(), chunk.end());
@@ -221,7 +253,7 @@ void Rfsv32::ReadFile(const std::string& path, std::function<void(int32_t, Bytes
 void Rfsv32::WriteFile(const std::string& path, const Bytes& bytes, std::function<void(int32_t)> done) {
     Bytes a;
     PutU32(a, readWrite);
-    PutName(a, path);
+    if (!PutName(a, path)) return done(errCorrupt);
     auto data = std::make_shared<Bytes>(bytes);
     Request(replaceFile, a, [this, data, done](int32_t status, const Bytes& d) {
         if (status != errNone || d.size() < 4) {
@@ -263,7 +295,7 @@ void Rfsv32::WriteFile(const std::string& path, const Bytes& bytes, std::functio
 void Rfsv32::OpenHandle(uint16_t command, uint32_t mode, const std::string& path, Handle done) {
     Bytes a;
     PutU32(a, mode);
-    PutName(a, path);
+    if (!PutName(a, path)) return done(errCorrupt, 0);
     Request(command, a, [done](int32_t s, const Bytes& d) {
         if (s == errNone && d.size() < 4) s = errCorrupt;
         done(s, s == errNone ? GetU32(d, 0) : 0);
@@ -283,9 +315,9 @@ void Rfsv32::Replace(const std::string& path, Handle done) { OpenHandle(replaceF
 void Rfsv32::ReadDir(uint32_t handle, std::function<void(int32_t, std::vector<DirEntry>, bool)> done) {
     Bytes a;
     PutU32(a, handle);
-    Request(readDir, a, [done](int32_t s, const Bytes& d) {
+    Request(readDir, a, [this, done](int32_t s, const Bytes& d) {
         bool whole = true;
-        auto entries = s == errNone ? ParseDir(d, &whole) : std::vector<DirEntry>();
+        auto entries = s == errNone ? ParseDir(d, &whole, unicode) : std::vector<DirEntry>();
         done(s, std::move(entries), whole);
     });
 }
@@ -293,7 +325,7 @@ void Rfsv32::ReadDir(uint32_t handle, std::function<void(int32_t, std::vector<Di
 void Rfsv32::ReadPart(uint32_t handle, std::function<void(int32_t, Bytes)> done) {
     Bytes a;
     PutU32(a, handle);
-    PutU32(a, readChunk);
+    PutU32(a, ReadSize());
     Request(readFile, a, [done](int32_t s, const Bytes& d) { done(s, d); });
 }
 
@@ -312,7 +344,7 @@ void Rfsv32::CloseHandle(uint32_t handle, std::function<void(int32_t)> done) {
 
 void Rfsv32::Delete(const std::string& path, std::function<void(int32_t)> done) {
     Bytes a;
-    PutName(a, path);
+    if (!PutName(a, path)) return done(errCorrupt);
     Request(deleteFile, a, [done](int32_t s, const Bytes&) { done(s); });
 }
 
@@ -320,7 +352,7 @@ void Rfsv32::MakeDir(const std::string& path, std::function<void(int32_t)> done)
     std::string p = path;
     if (p.empty() || p.back() != '\\') p += '\\';
     Bytes a;
-    PutName(a, p);
+    if (!PutName(a, p)) return done(errCorrupt);
     Request(mkDirAll, a, [done](int32_t s, const Bytes&) { done(s); });
 }
 
@@ -328,14 +360,14 @@ void Rfsv32::RemoveDir(const std::string& path, std::function<void(int32_t)> don
     std::string p = path;
     if (p.empty() || p.back() != '\\') p += '\\';
     Bytes a;
-    PutName(a, p);
+    if (!PutName(a, p)) return done(errCorrupt);
     Request(rmDir, a, [done](int32_t s, const Bytes&) { done(s); });
 }
 
 void Rfsv32::Rename(const std::string& from, const std::string& to, std::function<void(int32_t)> done) {
     Bytes a;
-    PutName(a, from);
-    PutName(a, to);
+    if (!PutName(a, from)) return done(errCorrupt);
+    if (!PutName(a, to)) return done(errCorrupt);
     Request(renameFile, a, [done](int32_t s, const Bytes&) { done(s); });
 }
 
@@ -343,7 +375,7 @@ void Rfsv32::SetAttributes(const std::string& path, uint32_t set, uint32_t clear
     Bytes a;
     PutU32(a, set);
     PutU32(a, clear);
-    PutName(a, path);
+    if (!PutName(a, path)) return done(errCorrupt);
     Request(setAtt, a, [done](int32_t s, const Bytes&) { done(s); });
 }
 
@@ -351,7 +383,7 @@ void Rfsv32::SetModified(const std::string& path, uint64_t modified, std::functi
     Bytes a;
     PutU32(a, uint32_t(modified));
     PutU32(a, uint32_t(modified >> 32));
-    PutName(a, path);
+    if (!PutName(a, path)) return done(errCorrupt);
     Request(setModified, a, [done](int32_t s, const Bytes&) { done(s); });
 }
 
@@ -675,7 +707,7 @@ void Wprt::Answer(const Bytes& m) {
 }
 
 Host::Host(std::function<uint64_t()> clock, const Link::Options& options)
-    : link(options), ncp(link), rfsv(ncp), rpcs(ncp), rclip(ncp), wprt(ncp), clock(std::move(clock)) {}
+    : link(options), ncp(link), rfsv(ncp, options.peer), rpcs(ncp), rclip(ncp), wprt(ncp), clock(std::move(clock)) {}
 
 void Host::Service() {
     const uint64_t now = clock();

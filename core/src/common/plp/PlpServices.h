@@ -72,7 +72,8 @@ class Rfsv32 final : public Server {
     enum OpenMode : uint32_t { shareReaders = 0x0001, shareAny = 0x0002, readWrite = 0x0200 };
     static constexpr uint32_t readChunk = 2000;
 
-    explicit Rfsv32(Ncp& ncp) : Server(ncp, "SYS$RFSV") {}
+    explicit Rfsv32(Ncp& ncp, Peer peer = Peer::psion)
+        : Server(ncp, peer == Peer::nokia9210 ? "SYS$RFSVU" : "SYS$RFSV"), unicode(peer == Peer::nokia9210) {}
     void Request(uint16_t command, const Bytes& arguments, Reply reply);
 
     // Drive letters present, bit 0 for A.
@@ -119,11 +120,15 @@ class Rfsv32 final : public Server {
     // drive is a letter.
     void GetDriveInfo(char drive, std::function<void(int32_t, DriveInfo)> done);
 
-    static std::vector<DirEntry> ParseDir(const Bytes& data, bool* whole = nullptr);
+    static std::vector<DirEntry> ParseDir(const Bytes& data, bool* whole = nullptr, bool unicode = false);
 
    private:
     void Answer(const Bytes& message) override;
     void OpenHandle(uint16_t command, uint32_t mode, const std::string& path, Handle done);
+    bool PutName(Bytes& bytes, const std::string& path) const;
+    const bool unicode;
+    // Keep a Nokia read reply, including its eight-byte header, in one 250-byte NCP fragment.
+    uint32_t ReadSize() const { return unicode ? 240 : readChunk; }
     uint16_t operation{0};
 };
 
