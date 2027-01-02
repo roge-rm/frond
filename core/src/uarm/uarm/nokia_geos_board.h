@@ -72,7 +72,7 @@ public:
     void write(uint32_t address, unsigned bytes, uint32_t value) override;
     uint32_t in(uint16_t port, unsigned bytes) override;
     void out(uint16_t port, unsigned bytes, uint32_t value) override;
-    x86::StepResult step();
+    x86::StepResult step(bool* shutdownReset = nullptr);
     void setKey(unsigned column, unsigned row, bool pressed);
     void setLidOpen(bool open);
     bool lidOpen() const { return lidOpened; }

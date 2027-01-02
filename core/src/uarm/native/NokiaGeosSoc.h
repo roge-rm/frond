@@ -65,8 +65,9 @@ public:
                 jam = keyInvalid;
             }
             frond::x86::StepResult result;
+            bool shutdownReset;
             try {
-                result = board.step();
+                result = board.step(&shutdownReset);
             } catch (...) {
                 RollBackManagedRestore(RestoreState::failed);
                 throw;
@@ -77,7 +78,7 @@ public:
                 throw std::runtime_error(std::string(deviceName5(type)) + " stopped at " + instruction);
             }
             if (restoreState == RestoreState::pending) {
-                if (pccom->restoreTransferFailed()) {
+                if (shutdownReset || pccom->restoreTransferFailed()) {
                     RollBackManagedRestore(RestoreState::failed);
                     return budget;
                 }
