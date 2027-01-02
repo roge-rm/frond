@@ -223,6 +223,7 @@ void H4350Board::Load(SavestateLoader<ChunkType>& loader) {
         codec = Uda1380{};
         codecAddressPending = codecSelected = false;
         AudioBoundary();
+        if (audioQueue) audioQueueClear(audioQueue);
     } else AudioState(helper);
     if (version >= 3) sd.State(helper);
     else sd.Reset();
@@ -273,10 +274,11 @@ void H4350Board::SetAudioQueue(AudioQueue* queue) {
     if (audioQueue) audioQueueClear(audioQueue);
 }
 
+// The guest stopped or changed its stream. What it already sent still plays.
 void H4350Board::AudioBoundary() {
     outputPhase = 0;
     outputSum[0] = outputSum[1] = 0;
-    if (audioQueue) audioQueueClear(audioQueue);
+    if (audioQueue) audioQueueEnd(audioQueue);
 }
 
 void H4350Board::SetMicrophoneSource(const AudioInputSource* source) {

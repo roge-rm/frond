@@ -20,13 +20,15 @@ public:
     void SetQueue(AudioQueue* next) {
         if (queue == next) return;
         Boundary();
+        if (queue) audioQueueClear(queue);
         queue = next;
         if (queue) audioQueueClear(queue);
     }
 
+    // The guest stopped or changed its stream. What it already sent still plays.
     void Boundary() {
         resampler = {};
-        if (queue) audioQueueClear(queue);
+        if (queue) audioQueueEnd(queue);
     }
 
     void Output(uint32_t frame, bool playing, bool msb, uint32_t numerator,

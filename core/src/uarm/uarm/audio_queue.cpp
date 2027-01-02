@@ -37,6 +37,7 @@ struct AudioQueue {
     uint64_t generation{0};
     AudioQueueAccounting accounting{};
     uint32_t lastPushed{0};
+    bool ended{};
 
     // Guest time marks, oldest first from markFirst, in a ring. At least markSpacingNs apart unless no frame came
     // in between, so the ring covers a few seconds, more than the deepest queue.
@@ -110,6 +111,7 @@ void audioQueuePush(struct AudioQueue* audioQueue, uint32_t sample) {
     // A constant level, zero or not, is silence; only a change counts as sound.
     if (sample != audioQueue->lastPushed) ++audioQueue->accounting.nonSilent;
     audioQueue->lastPushed = sample;
+    audioQueue->ended = false;
 }
 
 size_t audioQueuePopChunk(struct AudioQueue* audioQueue, uint32_t* destination, size_t count) {
@@ -131,7 +133,7 @@ size_t audioQueuePendingSamples(struct AudioQueue* audioQueue) {
 
 AudioQueueState audioQueueGetState(struct AudioQueue* audioQueue) {
     AUDIO_QUEUE_LOCK;
-    return {audioQueue->pending, audioQueue->generation, audioQueue->accounting.committed};
+    return {audioQueue->pending, audioQueue->generation, audioQueue->accounting.committed, audioQueue->ended};
 }
 
 size_t audioQueuePopChunkIfGeneration(struct AudioQueue* audioQueue, uint32_t* destination,
@@ -188,6 +190,11 @@ void audioQueueMark(struct AudioQueue* audioQueue, uint64_t guestNs) {
         --audioQueue->markCount;
     }
     audioQueue->marks[(audioQueue->markFirst + audioQueue->markCount++) % AudioQueue::markSlots] = {committed, guestNs};
+}
+
+void audioQueueEnd(struct AudioQueue* audioQueue) {
+    AUDIO_QUEUE_LOCK;
+    audioQueue->ended = true;
 }
 
 void audioQueueClear(struct AudioQueue* audioQueue) {

@@ -127,8 +127,9 @@ void SdlAudioDriver::AudioCallback(uint8_t* stream, int len) {
         underrunCount.fetch_add(1, std::memory_order_relaxed);
     }
     // Once the guest's sound has stopped, play what's left: the end of a sound, or a sound shorter than the
-    // start threshold, that would otherwise wait for the next one.
-    const bool flushing = audioBuffering && samplesPending && quietFrames >= quietFlushFrames;
+    // start threshold, that would otherwise wait for the next one. Codecs that see the stream stop say so at once.
+    const bool flushing = audioBuffering && samplesPending &&
+        (queueState.ended || quietFrames >= quietFlushFrames);
     if (flushing) drained = false;
 
     if (!audioBackpressure && samplesPending > backpressureThresholdStart) audioBackpressure = true;
