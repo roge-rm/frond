@@ -200,6 +200,7 @@ bool SocIpaq210::GuestToolsStopForGdb() const { return !ArmTools::supported(cpu)
 ArmTools* SocIpaq210::MakeArmTools() {
     if (!ArmTools::supported(cpu)) return nullptr;
     return new ArmTools(cpu, {this, "ipaq-210", "pxa310",
+        [](void* context) { return static_cast<SocIpaq210*>(context)->clocks; },
         [](void* context, uint32_t clocks) {
             const auto& soc = *static_cast<SocIpaq210*>(context);
             const __uint128_t units = __uint128_t(soc.ticks) * timerUnit + soc.timerPhase + __uint128_t(clocks) * soc.batchPhase;
@@ -255,10 +256,6 @@ uint64_t SocIpaq210::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
         if (!idle && spinning) cpuSpinPass(cpu, executed = budget);
         else if (!idle) executed = cpuCycleAnyKind(cpu, !batching && board->PeripheralStepPending() ? 1 : budget);
         const uint32_t elapsed = idle ? idle : executed;
-        if (__builtin_expect(armTools != nullptr, 0)) {
-            if (idle) armTools->waited(asleep ? ArmTools::powerSleep : ArmTools::idle, idle);
-            else armTools->ran(executed, false);
-        }
         if (!elapsed) break;
         runInstructions += executed;
         consumed += uint64_t(elapsed) * unitsPerCycle;
@@ -269,6 +266,11 @@ uint64_t SocIpaq210::Run(uint64_t maxCycles, uint64_t cyclesPerSecond) {
             stepPhase = (elapsed + stepPhase) % clocksPerStep;
         }
         Advance(elapsed, phasePerCycle, steps, asleep);
+        if (__builtin_expect(armTools != nullptr, 0))
+            armTools->after(elapsed, asleep          ? ArmTools::Wait::sleep
+                                     : idle          ? ArmTools::Wait::idle
+                                     : spinning      ? ArmTools::Wait::idleLoop
+                                                     : ArmTools::Wait::none);
         if (board->DmaMemoryWrites() != written) cpuSpinRecheck(cpu);
         if (HostInputPending()) break;
     }
@@ -309,6 +311,7 @@ uint32_t SocIpaq210::TicksToEvent(bool asleep, bool spinning) {
 }
 
 void SocIpaq210::Advance(uint64_t elapsed, uint64_t phasePerCycle, uint32_t steps, bool wasAsleep) {
+    clocks += elapsed;
     const bool asleep = PowerSleeping();
     if (sleepingAudio != asleep) {
         sleepingAudio = asleep;
@@ -972,7 +975,7 @@ bool SocIpaq210::Load(size_t size, void* data) {
     for (unsigned i = 1; i < 3; ++i) pxaUartSuspendExternal(board->Uart(i));
     const bool swapped = cardSwapped;
     const auto radioAddress = bluetoothAddress;
-    if (armTools) armTools->beforeLoad();
+    if (armTools) armTools->beforeStateReplaced("load");
     if (!loader.Load(data, size, *this)) {
         for (unsigned i = 1; i < 3; ++i) {
             pxaUartResumeExternal(board->Uart(i), true);
@@ -1034,6 +1037,7 @@ void SocIpaq210::Reset() {
     } clock{board->Rtc()};
     Savestate<ChunkType> clockState;
     if (!clockState.Save(clock)) return;
+    if (armTools) armTools->beforeStateReplaced("reset");
     SavestateLoader<ChunkType> loader;
     if (!loader.Load(powerOnState->GetBuffer(), powerOnState->GetSize(), *this)) {
         std::fputs("iPAQ 210: could not reset the board\n", stderr);

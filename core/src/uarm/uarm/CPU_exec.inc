@@ -3749,6 +3749,19 @@ static FORCE_INLINE bool cpuPrvArm610Bootstrap(const ArmCpu* cpu, uint32_t instr
     return branch || mov || control;
 }
 
+// True if the instruction at curInstrPC was a call to the guest tools, which then took its place.
+template <bool observed>
+static FORCE_INLINE bool cpuPrvObservedCall(struct ArmCpu *cpu, bool thumb) {
+    if constexpr (!observed) return false;
+    else return unlikely(cpu->regs[0] == armChannelMagic) && cpu->observer->channel && cpu->observer->call(cpu->curInstrPC, thumb);
+}
+
+// Whether the condition of an instruction with this slot cost holds.
+static inline bool cpuPrvSlotPasses(const struct ArmCpu *cpu, uint32_t slot) {
+    const uint32_t cond = slot >> 8;
+    return cond == 14 || !table_conditions[((cpu->flags & 0xf0000000UL) >> 24) | cond];
+}
+
 // cpuCycleArm and cpuCycleThumb without a debugger, injected call or native PC break.
 // After a fetch from a valid icache line it runs on through that line for as long as
 // each instruction leaves the PC at the next one, the epoch holds and the next slot is
@@ -3760,14 +3773,6 @@ template <int memorySystemKind, int size, bool fastRom = false, bool strongArm =
           bool observed = false>
 ATTR_EMCC_NOINLINE static uint32_t cpuCycleLine(struct ArmCpu *cpu, uint32_t cycles) {
     ArmObserver *const observer = observed ? cpu->observer : nullptr;
-    const auto called = [cpu, observer](uint32_t pc) {
-        if constexpr (!observed) return false;
-        else return unlikely(cpu->regs[0] == armChannelMagic) && observer->channel && observer->call(pc, size == 2);
-    };
-    const auto passes = [cpu](uint32_t slot) {
-        const uint32_t cond = slot >> 8;
-        return cond == 14 || table_conditions[((cpu->flags & 0xf0000000UL) >> 24) | cond];
-    };
     // The ARM925T keeps its code in ic->cache, as the MMU cores do.
     constexpr bool alwaysFetch = (armKindIsV4T(memorySystemKind) && memorySystemKind != ARM_MEMORY_SYSTEM_ARM925T) ||
                                  armKindIsArm926(memorySystemKind);
@@ -3888,11 +3893,11 @@ ATTR_EMCC_NOINLINE static uint32_t cpuCycleLine(struct ArmCpu *cpu, uint32_t cyc
             const uint32_t issue = cpuPrvSlotCharge<strongArm>(cpu, ic->lastCost);
             auto how = ArmObserver::End::ran;
             if constexpr (observed)
-                if (!passes(ic->lastCost)) how = ArmObserver::End::skipped;
+                if (!cpuPrvSlotPasses(cpu, ic->lastCost)) how = ArmObserver::End::skipped;
             acc += issue - 1;
             cycleAcc = acc;
             cpu->regs[REG_NO_PC] = pc + size;
-            if (called(pc)) {
+            if (cpuPrvObservedCall<observed>(cpu, size == 2)) {
                 // The channel took its place.
             } else if (armKindIsArm710(memorySystemKind) && size == 4 && !cpuPrvArm610Bootstrap(cpu, instr))
                 execFn_invalid<memorySystemKind, false>(cpu, instr);
@@ -3933,11 +3938,11 @@ ATTR_EMCC_NOINLINE static uint32_t cpuCycleLine(struct ArmCpu *cpu, uint32_t cyc
             auto how = ArmObserver::End::ran;
             if constexpr (!oneClock) issue = cpuPrvSlotCharge<strongArm>(cpu, line->cost[offset >> 1]);
             if constexpr (observed)
-                if (!passes(line->cost[offset >> 1])) how = ArmObserver::End::skipped;
+                if (!cpuPrvSlotPasses(cpu, line->cost[offset >> 1])) how = ArmObserver::End::skipped;
             acc += issue;
             cycleAcc = acc;
             cpu->regs[REG_NO_PC] = pc + size;
-            if (called(pc)) {
+            if (cpuPrvObservedCall<observed>(cpu, size == 2)) {
                 // The channel took its place.
             } else if (armKindIsArm710(memorySystemKind) && size == 4 && !cpuPrvArm610Bootstrap(cpu, instr))
                 execFn_invalid<memorySystemKind, false>(cpu, instr);
@@ -3976,9 +3981,9 @@ ATTR_EMCC_NOINLINE static uint32_t cpuCycleLine(struct ArmCpu *cpu, uint32_t cyc
     return acc;
 }
 
-// debug is cpu->debugStub != NULL, which is fixed when the CPU is created.
+// debug is cpu->debugStub != NULL, which is fixed when the CPU is created. observed is as in cpuCycleLine.
 // cycleAcc is what peripherals see through cyclesInProgress; acc is the loop's copy.
-template <int memorySystemKind, bool injected, bool debug>
+template <int memorySystemKind, bool injected, bool debug, bool observed = false>
 ATTR_EMCC_NOINLINE static uint32_t cpuCycleThumb(struct ArmCpu *cpu, uint32_t cycles) {
     uint32_t cycleAcc = 0;
     uint32_t acc = 0;
@@ -4003,6 +4008,9 @@ ATTR_EMCC_NOINLINE static uint32_t cpuCycleThumb(struct ArmCpu *cpu, uint32_t cy
             cpu->curInstrPC = cpu->regs[REG_NO_PC];
             if (!cpu->T) return acc;
         }
+
+        if constexpr (observed)
+            if (cpu->observer->steps) cpu->observer->begin(cpu->curInstrPC, true);
 
         acc += 1;
         cycleAcc = acc;
@@ -4032,17 +4040,23 @@ ATTR_EMCC_NOINLINE static uint32_t cpuCycleThumb(struct ArmCpu *cpu, uint32_t cy
 
         if (!ok) {
             cpuPrvHandleMemErr<memorySystemKind>(cpu, cpu->curInstrPC, false, true, fsr);
+            if constexpr (observed) cpu->observer->end(1, ArmObserver::End::fetchFailed);
             return acc;  // exit here so that debugger can see us execute first instr
                          // of execption handler
         }
-        acc += cpuPrvSlotCharge(cpu, cost) - 1;
+        const uint32_t issue = cpuPrvSlotCharge(cpu, cost);
+        acc += issue - 1;
         cycleAcc = acc;
+        auto how = ArmObserver::End::ran;
+        if constexpr (observed)
+            if (!cpuPrvSlotPasses(cpu, cost)) how = ArmObserver::End::skipped;
 
         cpu->regs[REG_NO_PC] += 2;
 
-        cpuPrvDecompressExecFn(decoded)(cpu, translatedInstr);
+        if (!cpuPrvObservedCall<observed>(cpu, true)) cpuPrvDecompressExecFn(decoded)(cpu, translatedInstr);
 
         cpuPrvTakeCharge(cpu, acc, cycleAcc);
+        if constexpr (observed) cpu->observer->end(issue, how);
         if constexpr (debug) {
             gdbStubInstructionExecuted(cpu->debugStub);
         }
@@ -4058,7 +4072,7 @@ ATTR_EMCC_NOINLINE static uint32_t cpuCycleThumb(struct ArmCpu *cpu, uint32_t cy
     return acc;
 }
 
-template <int memorySystemKind, bool injected, bool debug>
+template <int memorySystemKind, bool injected, bool debug, bool observed = false>
 ATTR_EMCC_NOINLINE static uint32_t cpuCycleArm(struct ArmCpu *cpu, uint32_t cycles) {
     uint32_t cycleAcc = 0;
     uint32_t acc = 0;
@@ -4082,6 +4096,9 @@ ATTR_EMCC_NOINLINE static uint32_t cpuCycleArm(struct ArmCpu *cpu, uint32_t cycl
             cpu->curInstrPC = cpu->regs[REG_NO_PC];
             if (cpu->T) return acc;
         }
+
+        if constexpr (observed)
+            if (cpu->observer->steps) cpu->observer->begin(cpu->curInstrPC, false);
 
         acc += 1;
         cycleAcc = acc;
@@ -4111,19 +4128,29 @@ ATTR_EMCC_NOINLINE static uint32_t cpuCycleArm(struct ArmCpu *cpu, uint32_t cycl
 
         if (!ok) {
             cpuPrvHandleMemErr<memorySystemKind>(cpu, cpu->curInstrPC, false, true, fsr);
+            if constexpr (observed) cpu->observer->end(1, ArmObserver::End::fetchFailed);
             return acc;  // exit here so that debugger can see us execute first instr
                          // of execption handler
         }
-        acc += cpuPrvSlotCharge(cpu, cost) - 1;
+        const uint32_t issue = cpuPrvSlotCharge(cpu, cost);
+        acc += issue - 1;
         cycleAcc = acc;
+        auto how = ArmObserver::End::ran;
+        if constexpr (observed)
+            if (!cpuPrvSlotPasses(cpu, cost)) how = ArmObserver::End::skipped;
 
         cpu->regs[REG_NO_PC] += 4;
-        if (armKindIsArm710(memorySystemKind) && !cpuPrvArm610Bootstrap(cpu, instr))
+        if (cpuPrvObservedCall<observed>(cpu, false)) {
+            // The channel took its place.
+        } else if (armKindIsArm710(memorySystemKind) && !cpuPrvArm610Bootstrap(cpu, instr))
             execFn_invalid<memorySystemKind, false>(cpu, instr);
         else if (!glesHleInterpret(cpu, acc, cycleAcc))
             cpuPrvDecompressExecFn(decoded)(cpu, instr);
+        else
+            how = ArmObserver::End::hosted;
 
         cpuPrvTakeCharge(cpu, acc, cycleAcc);
+        if constexpr (observed) cpu->observer->end(issue, how);
         if constexpr (debug) {
             gdbStubInstructionExecuted(cpu->debugStub);
         }
@@ -4160,13 +4187,18 @@ static FORCE_INLINE uint32_t cpuPrvCycleBody(struct ArmCpu *cpu, uint32_t cycles
     if (armMemorySystemOf(memorySystemKind) == ARM_MEMORY_SYSTEM_MMU && cpu->jit && unlikely(icacheFetchUnwatched(cpu->ic)))
         icacheWatchFetchBuffers(cpu->ic);
 #endif
-    if constexpr (memorySystemKind == ARM_MEMORY_SYSTEM_MMU && !injected) {
+    if constexpr (memorySystemKind == ARM_MEMORY_SYSTEM_MMU) {
         if (unlikely(cpu->observer != nullptr)) {
             cpu->observer->pace = cpu->modePace;
             // In Fast this is the interpreter's batch while a slow path reason is set.
-            if (!cpu->modePace && (!cpuJitOn(cpu) || cpu->slowPath) && !cpu->debugStub && !cpu->nativePc[0])
+            const bool interpreted = injected || !cpuJitOn(cpu) || cpu->slowPath || (cpu->nativePc[0] && !cpu->jitNativePcBreak);
+            if (!cpu->modePace && interpreted && !cpu->debugStub) {
+                if (injected || cpu->nativePc[0])
+                    return cpu->T ? cpuCycleThumb<memorySystemKind, injected, false, true>(cpu, cycles)
+                                  : cpuCycleArm<memorySystemKind, injected, false, true>(cpu, cycles);
                 return cpu->T ? cpuCycleLine<memorySystemKind, 2, false, false, false, false, true>(cpu, cycles)
                               : cpuCycleLine<memorySystemKind, 4, false, false, false, false, true>(cpu, cycles);
+            }
         }
     }
     if (cpu->modePace) return cpuCyclePace(cpu, cycles);

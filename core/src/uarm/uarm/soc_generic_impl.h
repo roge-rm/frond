@@ -71,6 +71,7 @@ bool SocGeneric<T>::ExecuteInjected(uint64_t maxCycles, uint64_t cyclesPerSecond
 
 template <class T>
 void SocGeneric<T>::Reset() {
+    if (armTools) armTools->beforeStateReplaced("reset");
     this->BeforeStateReplacement();
     this->StateReplaced(SoC::StateReplacement::reset);
     paceBreakSyscall = 0;
@@ -147,7 +148,7 @@ bool SocGeneric<T>::Load(size_t savestateSize, void* savestateData) {
         jammedKey = keyInvalid;
         releaseJammedKeyAt = 0;
     }
-    if (armTools) armTools->beforeLoad();
+    if (armTools) armTools->beforeStateReplaced("load");
     this->BeforeStateReplacement();
 
     if (!loader.Load(savestateData, savestateSize, *this)) {
@@ -257,26 +258,25 @@ uint64_t SocGeneric<T>::RunUntil(uint64_t maxCycles, uint64_t cyclesPerSecond) {
         if (cyclesToAdvance > left) cyclesToAdvance = left;
 
         uint64_t cyclesAdvanced;
+        auto wait = ArmTools::Wait::none;
+        if (__builtin_expect(armTools != nullptr, 0)) armTools->before();
 
         if (!injected && sleeping) {
             cyclesAdvanced = cyclesToAdvance;
-            if (__builtin_expect(armTools != nullptr, 0)) {
-                armTools->before();
-                armTools->waited(this->PowerSleeping() ? ArmTools::powerSleep : ArmTools::idle, cyclesAdvanced);
-            }
+            wait = this->PowerSleeping() ? ArmTools::Wait::sleep : ArmTools::Wait::idle;
         } else if (!injected && spinSkip && cpuSpinSkipping(cpu)) {
             // A program's idle loop: the time to the next task goes with nothing run.
             cyclesAdvanced = std::min<uint64_t>(cyclesToAdvance, UINT32_MAX);
             cpuSpinPass(cpu, uint32_t(cyclesAdvanced));
+            wait = ArmTools::Wait::idleLoop;
             this->runInstructions += cyclesAdvanced;
         } else {
-            if (__builtin_expect(armTools != nullptr, 0)) armTools->before();
             cyclesAdvanced = cpuCycle<T::MEMORY_SYSTEM_KIND, injected>(cpu, cyclesToAdvance);
-            if (__builtin_expect(armTools != nullptr, 0)) armTools->ran(uint32_t(cyclesAdvanced), injected);
             this->runInstructions += cyclesAdvanced;
         }
 
         scheduler->Advance(cyclesAdvanced, rate);
+        if (__builtin_expect(armTools != nullptr, 0)) armTools->after(cyclesAdvanced, wait, injected);
         if constexpr (!injected) {
             if (this->guestResetRequested) {
                 this->guestResetRequested = false;

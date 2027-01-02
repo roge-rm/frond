@@ -245,6 +245,7 @@ class Profiler {
         Moment start, end;
         uint64_t clockHz{};
         bool clockChanged{};
+        const char* endedBy{};  // Set when the machine was replaced under it
         uint64_t compiledStart{}, compiled{}, deferredIn{}, deferredOut{}, settled{};
         std::vector<uint64_t> counters;
         std::map<uint32_t, std::vector<std::pair<std::string, std::string>>> spaces;  // As the window saw them
@@ -264,14 +265,14 @@ class Profiler {
     using Live = std::map<std::pair<uint32_t, uint32_t>, Range>;  // By space and start
 
    public:
-    // The ranges, which a machine's checkpoint keeps. Before it goes back, leaveRun() ends the open window and a
-    // trigger. Window and event numbers go on, so none is used twice.
+    // The ranges, which a machine's checkpoint keeps. Before it goes back, leaveRun() ends the open window, which
+    // gives why as its "ended_by", and a trigger. Window and event numbers go on, so none is used twice.
     class Checkpoint {
         friend class Profiler;
         Live jit, named;
     };
     Checkpoint checkpoint() const;
-    void leaveRun();
+    void leaveRun(const char* why);
     void restore(const Checkpoint& saved);
 
    private:

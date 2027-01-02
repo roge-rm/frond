@@ -69,16 +69,20 @@ frondTools::ProfileTarget ArmTools::target() {
     target.totalsOnly = fast;
     target.clockHz = machine.rate(machine.context);
     if (!fast) target.columns = columns;
-    target.waits = {"idle", "sleep"};
+    target.waits = {"idle", "sleep", "idle_loop"};
     target.hosted = {"pace", "gles", "guest_call"};
     target.counters = {{"pace_instructions", false}};
     target.thumb = true;
     if (machine.windowsCe) target.slotShift = 25, target.slotCount = 32;
     target.context = this;
-    target.units = [](void* context) { return static_cast<ArmTools*>(context)->now(); };
+    // The board's own clocks, so a batch that was never reported leaves the window's parts short of its cycles.
+    target.units = [](void* context) {
+        const auto& tools = *static_cast<ArmTools*>(context);
+        return tools.machine.clocks(tools.machine.context) + tools.ahead();
+    };
     target.nanoseconds = [](void* context) {
         const auto& tools = *static_cast<ArmTools*>(context);
-        return tools.machine.nanoseconds(tools.machine.context, cpuCyclesInProgress(tools.cpu));
+        return tools.machine.nanoseconds(tools.machine.context, uint32_t(tools.ahead()));
     };
     target.instructions = [](void* context) {
         const auto& tools = *static_cast<ArmTools*>(context);
@@ -107,7 +111,9 @@ frondTools::ProfileTarget ArmTools::target() {
     return target;
 }
 
-uint64_t ArmTools::now() const { return finished + cpuCyclesInProgress(cpu); }
+// Clocks run that aren't on the board's clock yet.
+uint64_t ArmTools::ahead() const { return outerClocks + cpuCyclesInProgress(cpu); }
+uint64_t ArmTools::now() const { return finished + ahead(); }
 
 // Windows CE runs every process under one table and maps the running one at address 0, so that entry tells them apart.
 // It only takes effect with a TLB flush.
@@ -162,42 +168,62 @@ void ArmTools::hosted(Hosted routine, uint64_t units) {
 void ArmTools::marker(uint32_t id, uint32_t value) { frondTools::toolMarker(profile, jobs, input, id, value, false); }
 
 void ArmTools::before() {
+    const auto progress = cpuCyclesInProgress(cpu);
+    if (!progress && !outer.empty()) {  // A call that failed never came back to after()
+        outer.clear();
+        outerClocks = 0;
+        seen = finished;
+    }
     steps = !fast && profile.active();
     cpuSetObserver(cpu, profile.active() || channelOn ? this : nullptr);
     channel = channelOn;
-    ArmObserver::pace = false;
     if (!profile.active()) {
-        seen = finished;
+        seen = now();
         exceptions = cpuExceptionSequence(cpu);
-        return;
+    } else {
+        profile.prepare();
+        profile.clock(machine.rate(machine.context));
     }
-    profile.prepare();
-    profile.clock(machine.rate(machine.context));
+    outer.push_back({progress, ArmObserver::pace});
+    outerClocks += progress;
+    ArmObserver::pace = false;
 }
 
-void ArmTools::ran(uint32_t clocks, bool injected) {
+void ArmTools::after(uint64_t clocks, Wait wait, bool injected) {
     finished += clocks;
     open = false;
-    if (ArmObserver::pace) paceOps += clocks / cpuPaceCost(cpu);
-    if (injected || ArmObserver::pace) {
+    const bool wasPace = ArmObserver::pace;
+    if (!outer.empty()) {
+        outerClocks -= outer.back().clocks;
+        ArmObserver::pace = outer.back().pace;
+        outer.pop_back();
+    }
+    const auto at = now();
+    if (wait != Wait::none) {
+        seen = at;
+        profile.addWait(unsigned(wait), clocks);
+        if (profile.sampleDue()) profile.sample({}, int(wait));
+    } else if (injected || wasPace) {
+        if (wasPace) paceOps += clocks / cpuPaceCost(cpu);
         interrupts();
-        if (finished > seen) hosted(injected ? guestCall : Hosted::pace, finished - seen);
-        seen = finished;
+        if (at > seen) hosted(injected ? guestCall : Hosted::pace, at - seen);
+        seen = at;
     } else {
-        sweep(finished);
+        sweep(at);
     }
     profile.endStep();
 }
 
-void ArmTools::waited(Wait wait, uint64_t clocks) {
-    finished += clocks;
-    seen = finished;
-    profile.addWait(wait, clocks);
-    if (profile.sampleDue()) profile.sample({}, wait);
-    profile.endStep();
+void ArmTools::beforeStateReplaced(const char* why) {
+    // What a failed call ran is in the window but never gets on the clock.
+    if (!outer.empty()) outerClocks = seen > finished ? seen - finished : 0;
+    profile.leaveRun(why);
 }
 
 void ArmTools::stateReplaced() {
+    outer.clear();
+    outerClocks = 0;
+    seen = finished;
     jobs.machineReset();
     profile.clearJit();
     last.valid = false;
@@ -219,7 +245,7 @@ void ArmTools::begin(uint32_t pc, bool thumb) {
     const auto at = now();
     quiet = at + longStep < quietUntil;
     if (quiet) {
-        start.units = at;
+        from = at;
         part.pc = pc;
         part.isa = thumb ? frondTools::Isa::thumb : frondTools::Isa::arm;
         return;
@@ -228,6 +254,7 @@ void ArmTools::begin(uint32_t pc, bool thumb) {
     profile.prepare();
     part = {};
     place(part, pc, thumb);
+    from = at;
     start = profile.moment();
     charges = {};
     open = true;
@@ -246,9 +273,9 @@ void ArmTools::end(uint32_t issue, End how) {
         if (how != End::hosted && at < quietUntil) return;
         quietUntil = 0;
         if (how == End::hosted) {
-            sweep(start.units);
+            sweep(from);
             seen = at;
-            hosted(gles, at - start.units);
+            hosted(gles, at - from);
         } else {
             sweep(at);
             ProfileSample routine;
@@ -265,7 +292,7 @@ void ArmTools::end(uint32_t issue, End how) {
         if (const auto place = cpuObservedPlace(cpu, part.pc); place.mapped && place.modified == part.modified.value_or(part.pc))
             part.physical = place.physical;
     const auto at = now(), taken = cpuExceptionSequence(cpu);
-    part.units = at - start.units;
+    part.units = at - from;
     seen = at;
     const bool exception = taken != exceptions;
     exceptions = taken;

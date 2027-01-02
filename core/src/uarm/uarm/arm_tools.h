@@ -10,14 +10,16 @@
 #include "guest_tools/GuestChannel.h"
 
 // The ARM side of the guest profiler and channel, for a SoC that runs the CPU in batches with cpuCycle. The SoC calls
-// before() and ran() around each batch and waited() for time the CPU doesn't run. None of it changes the guest. The CPU
-// must not run after this is gone.
+// before() ahead of each batch and after() once the batch is on its clock. None of it changes the guest. The CPU must not
+// run after this is gone.
 class ArmTools final : private ArmObserver {
    public:
-    enum Wait : unsigned { idle, powerSleep };
+    // What passed the time in place of the CPU. idleLoop: a program's idle loop, skipped (spin_skip.h).
+    enum class Wait { none = -1, idle, sleep, idleLoop };
     struct Machine {
         void* context;
         std::string name, cpu;
+        uint64_t (*clocks)(void*);  // All CPU clocks that have been on the board's clock, counted where it moves
         uint64_t (*nanoseconds)(void*, uint32_t inProgress);  // Guest time, that many clocks into a batch
         uint64_t (*rate)(void*);                              // Clocks a second now
         bool windowsCe;
@@ -37,9 +39,8 @@ class ArmTools final : private ArmObserver {
     void marker(uint32_t id, uint32_t value);  // From the host, between batches
 
     void before();
-    void ran(uint32_t clocks, bool injected);
-    void waited(Wait wait, uint64_t clocks);
-    void beforeLoad() { profile.leaveRun(); }  // While the old state's time still holds
+    void after(uint64_t clocks, Wait wait, bool injected = false);
+    void beforeStateReplaced(const char* why);  // While the old state's time still holds
     void stateReplaced();
 
    private:
@@ -53,6 +54,7 @@ class ArmTools final : private ArmObserver {
     enum Hosted : unsigned { pace, gles, guestCall };
 
     frondTools::ProfileTarget target();
+    uint64_t ahead() const;
     uint64_t now() const;
     uint32_t spaceNow(const ArmPlace& place);
     void place(frondTools::ProfilePlace& at, uint32_t pc, bool thumb);
@@ -67,11 +69,19 @@ class ArmTools final : private ArmObserver {
     Machine machine;
     const bool fast;
     bool channelOn{};
-    uint64_t finished{};      // Clocks of the batches and waits that are over
+    uint64_t finished{};      // Clocks of the batches and waits reported with after(), which has to agree with the board's
     uint64_t seen{};          // now() up to which everything was reported
     uint64_t instructions{};  // Since the tools began, while they looked
     uint64_t paceOps{};
     uint64_t exceptions{};    // The CPU's count when last looked at
+
+    // A guest call that Frond makes from inside another one runs while that one's batch isn't on the clock yet.
+    struct Outer {
+        uint32_t clocks;
+        bool pace;
+    };
+    std::vector<Outer> outer;
+    uint64_t outerClocks{};
 
     // Sampling needs no place for an instruction that ends well before the next sample, so those are only counted.
     uint64_t quietUntil{};
@@ -80,6 +90,7 @@ class ArmTools final : private ArmObserver {
 
     // The running instruction
     bool open{};
+    uint64_t from{};  // now() at its start
     frondTools::ProfileSample part;
     frondTools::Profiler::Moment start;
 

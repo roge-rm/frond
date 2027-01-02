@@ -364,8 +364,12 @@ Profiler::Checkpoint Profiler::checkpoint() const {
     return saved;
 }
 
-void Profiler::leaveRun() {
-    if (running()) stop(false);
+void Profiler::leaveRun(const char* why) {
+    if (running()) {
+        prepare();
+        window->endedBy = why;
+        stop(false);
+    }
     disarm();
     notify();
 }
@@ -824,6 +828,7 @@ void Profiler::writeJson(std::ostream& out) const {
         out << '}';
     }
     if (const auto agrees = balanced(done)) out << ",\"balanced\":" << flag(*agrees);
+    if (done.endedBy) out << ",\"ended_by\":" << quoted(done.endedBy);
     if (target.deferred)
         out << ",\n\"deferred\":{\"in_cycles\":" << cyclesText(done.deferredIn) << ",\"out_cycles\":"
             << cyclesText(done.deferredOut) << ",\"unattributed_cycles\":" << cyclesText(done.settled) << '}';

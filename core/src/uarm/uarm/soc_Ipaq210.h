@@ -155,6 +155,7 @@ private:
     // In the batch under way, so they take one step at its end. Not saved.
     bool nandStarted = false, graphicsStarted = false;
     uint64_t ticks = 0, timerPhase = 0;
+    uint64_t clocks = 0;  // CPU clocks of every Advance so far. Not saved
     // Fast runs the CPU to the next board event; Exact stops at every OS timer tick. batchPhase is timerPhase's
     // step for each clock of the run under way, for timer accesses inside it. NAND, DMA and graphics work takes a step every
     // clocksPerStep clocks in both engines, whatever the memory charges are; stepPhase is the clocks into the next one.

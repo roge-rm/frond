@@ -3606,6 +3606,7 @@ ArmTools* SocPXA::MakeArmTools() {
     const auto* profile = deviceProfile5(type);
     const bool windowsCe = h4350Board || x51vBoard;
     return new ArmTools(cpu, {this, profile ? profile->name : "pxa", socRev == 2 ? "pxa27x" : "pxa25x",
+        [](void* context) { return static_cast<SocPXA*>(context)->scheduler->Clocks(); },
         [](void* context, uint32_t clocks) {
             const auto& soc = *static_cast<SocPXA*>(context);
             return soc.scheduler->GetTime() + soc.scheduler->ElapsedNsec(clocks, soc.runningCyclesPerSecond);

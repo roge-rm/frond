@@ -221,7 +221,7 @@ bool Machine::restore(const Checkpoint& saved, std::string& why) {
         return false;
     }
     flushClocks();
-    tools->profiler.leaveRun();
+    tools->profiler.leaveRun("restore");
     tools->jobs.leaveRun();
     static_cast<MachineState&>(*this) = saved.board;
     chip.restore(saved.chip);
